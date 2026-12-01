@@ -28,6 +28,7 @@ def _reconfigure_patches(**overrides):
         is_service_running=MagicMock(return_value=True),
         stop_service=MagicMock(return_value=True),
         wait_for_service_stop=MagicMock(return_value=True),
+        wait_for_service_settled=MagicMock(return_value="inactive"),
         start_service=MagicMock(return_value=False),
         set_api_url=MagicMock(),
     )
@@ -51,8 +52,9 @@ class TestReconfigureRevertHint:
         assert result.exit_code == 1, result.output
         assert "Failed to restart server." in result.output
         assert (
-            "Run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' to revert."
-            in result.output
+            "Run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' "
+            "and then 'chaotic system start' to revert."
+            in " ".join(result.output.split())
         )
         # The literal, un-interpolated placeholder must never appear.
         assert "{current_host}" not in result.output
@@ -99,6 +101,8 @@ def installed(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "is_port_in_use", lambda *a, **k: False)
     monkeypatch.setattr(system, "stop_service", lambda *a, **k: True)
     monkeypatch.setattr(system, "wait_for_service_stop", lambda *a, **k: True)
+    monkeypatch.setattr(system, "wait_for_service_settled", lambda *a, **k: "inactive")
+    monkeypatch.setattr(system, "service_state", lambda: "failed")
     monkeypatch.setattr(system, "set_api_url", MagicMock())
     return unit_dir, server_json, info, service, sock
 
@@ -169,7 +173,7 @@ class TestReconfigureRollback:
 
         assert result.exit_code == 1
         out = " ".join(result.output.split())
-        assert "Restored server.json and the service file." in out
+        assert "Restored server.json, the service file and chaotic.socket as they were." in out
         assert "did not start under the previous configuration either" in out
         assert _json.loads(server_json.read_text()) == info
 
@@ -185,7 +189,8 @@ class TestReconfigureRollback:
         assert start.call_count == 1  # nothing started after the failure
         out = " ".join(result.output.split())
         assert "No previous service file to go back to" in out
-        assert "Run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' to revert." in out
+        assert "Run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' and then 'chaotic system start' to revert." in out
+        assert "The server is DOWN." in out
         assert _json.loads(server_json.read_text())["port"] == 24300  # untouched, as said
 
     def test_a_start_that_never_answers_is_rolled_back(self, installed, monkeypatch):
@@ -200,9 +205,50 @@ class TestReconfigureRollback:
 
         assert result.exit_code == 1, result.output
         out = " ".join(result.output.split())
-        assert "did not answer on http://localhost:24300" in out
+        assert "is not running on http://localhost:24300" in out
         assert "Reconfigure rolled back" in out
         assert len(stops) == 2  # the restart's stop, then the silent server's
         assert _json.loads(server_json.read_text()) == info
         assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
         system.set_api_url.assert_not_called()
+
+    def test_a_slow_start_that_is_running_is_not_rolled_back(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        monkeypatch.setattr(system, "start_service", lambda: True)
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: False)
+        monkeypatch.setattr(system, "service_state", lambda: "active")
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 0, result.output
+        assert "may still be starting" in result.output
+        assert _json.loads(server_json.read_text())["port"] == 24300
+
+    def test_a_stop_that_does_not_settle_restores_nothing(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        starts = MagicMock(return_value=False)
+        monkeypatch.setattr(system, "start_service", starts)
+        monkeypatch.setattr(system, "wait_for_service_settled", lambda *a, **k: "deactivating")
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1
+        out = " ".join(result.output.split())
+        assert "did not stop cleanly (service state 'deactivating')" in out
+        assert starts.call_count == 1  # no restart after the failure
+        assert _json.loads(server_json.read_text())["port"] == 24300  # new files kept, as said
+
+    def test_the_health_check_after_rollback_uses_the_units_address(self, installed, monkeypatch):
+        """server.json may disagree with the unit (CHT-1676); the server
+        ran where the unit said."""
+        unit_dir, server_json, info, service, sock = installed
+        server_json.write_text(_json.dumps({**info, "port": 24299}))
+        starts = iter([False, True])
+        health = MagicMock(return_value=True)
+        monkeypatch.setattr(system, "start_service", lambda: next(starts))
+        monkeypatch.setattr(system, "health_check", health)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1, result.output
+        health.assert_called_once_with(24267, host="127.0.0.1")
