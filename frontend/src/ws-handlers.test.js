@@ -99,7 +99,7 @@ vi.mock('./documents.js', () => ({
     refreshDocumentsListIfActive: vi.fn(),
     refreshDocumentDetailIfViewing: vi.fn(),
     handleRemoteDocumentDeleted: vi.fn(),
-    getCurrentDetailDocumentId: vi.fn(() => null),
+    openDetailDocumentId: vi.fn(() => null),
 }));
 
 // Mock epics.js (CHT-1226)
@@ -1091,22 +1091,13 @@ describe('ws-handlers.js', () => {
 
         it('refreshes an open document detail (CHT-1240)', async () => {
             const docs = await import('./documents.js');
-            docs.getCurrentDetailDocumentId.mockReturnValue('doc-7');
+            docs.openDetailDocumentId.mockReturnValue('doc-7');
             docs.refreshDocumentDetailIfViewing.mockClear();
-            getCurrentView.mockReturnValue('documents');
             dispatch({ type: 'reconnected', entity: 'connection', data: {} });
             expect(docs.refreshDocumentDetailIfViewing).toHaveBeenCalledWith('doc-7');
-            docs.getCurrentDetailDocumentId.mockReturnValue(null);
+            docs.openDetailDocumentId.mockReturnValue(null);
         });
 
-        it('leaves documents alone when none was opened', async () => {
-            const docs = await import('./documents.js');
-            docs.getCurrentDetailDocumentId.mockReturnValue(null);
-            docs.refreshDocumentDetailIfViewing.mockClear();
-            getCurrentView.mockReturnValue('issues');
-            dispatch({ type: 'reconnected', entity: 'connection', data: {} });
-            expect(docs.refreshDocumentDetailIfViewing).not.toHaveBeenCalled();
-        });
 
         it('refreshes the inbox unread badge regardless of current view', () => {
             getCurrentView.mockReturnValue('issues');

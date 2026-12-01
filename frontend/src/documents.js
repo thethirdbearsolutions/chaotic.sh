@@ -61,6 +61,9 @@ let detailNavNextId = null;  // Next document id for keyboard nav (CHT-1213)
 // navigateTo()'s standard view switch — detail routes bypass it entirely, so
 // that check is never true in production; see CHT-1213 doc-edit audit).
 let currentDetailDocumentId = null;
+// Bumped by every viewDocument() that is not a refresh (CHT-1240), so a
+// refresh that resolves after the user opened another document drops.
+let viewDocumentNavigationId = 0;
 
 function isViewingDocumentDetail(documentId) {
     if (currentDetailDocumentId !== documentId) return false;
@@ -405,13 +408,13 @@ export function refreshDocumentsListIfActive() {
 }
 
 /**
- * The id of the document loaded into the detail view, or null (CHT-1240).
- * It may still be set after the view was left: refreshDocumentDetailIfViewing()
- * checks the view is showing before it refetches.
+ * The id of the document the detail view is showing, or null when it is
+ * not showing one (CHT-1240).
  * @returns {string|null}
  */
-export function getCurrentDetailDocumentId() {
-  return currentDetailDocumentId || null;
+export function openDetailDocumentId() {
+  return currentDetailDocumentId && isViewingDocumentDetail(currentDetailDocumentId)
+    ? currentDetailDocumentId : null;
 }
 
 /**
@@ -429,7 +432,7 @@ export function getCurrentDetailDocumentId() {
  */
 export function refreshDocumentDetailIfViewing(documentId) {
   if (!isViewingDocumentDetail(documentId)) return;
-  viewDocument(documentId, false).catch(e => console.error('Failed to refresh document detail:', e));
+  viewDocument(documentId, false, { refresh: true });
 }
 
 /**
@@ -444,7 +447,7 @@ export function refreshDocumentDetailIfViewing(documentId) {
  */
 export function handleRemoteDocumentDeleted(documentId, title) {
   if (!isViewingDocumentDetail(documentId)) return;
-  showToast(`Document "${title || 'Untitled'}" was deleted`, 'warning');
+  showToast(title ? `Document "${title}" was deleted` : 'This document was deleted, or you can no longer see it', 'warning');
   navigateTo('documents');
 }
 
@@ -905,7 +908,19 @@ function wireDocumentCommentForm(documentId, signal, projectId = null) {
  * @param {string} documentId - Document ID
  * @param {boolean} pushHistory - Whether to update browser history
  */
-export async function viewDocument(documentId, pushHistory = true) {
+/**
+ * @param {string} documentId
+ * @param {boolean} [pushHistory=true]
+ * @param {{refresh?: boolean}} [options] refresh: a background re-render of
+ *   the document already on screen (a live event or a reconnect, CHT-1240).
+ *   It renders nothing if the user has since opened another document or
+ *   left the page, never switches the view itself, and treats a 404 as the
+ *   document having been deleted (or hidden) rather than as a load error.
+ */
+export async function viewDocument(documentId, pushHistory = true, { refresh = false } = {}) {
+  const navigationId = refresh ? viewDocumentNavigationId : ++viewDocumentNavigationId;
+  const stale = () => refresh
+    && (navigationId !== viewDocumentNavigationId || !isViewingDocumentDetail(documentId));
   try {
     // Record the list's scroll position synchronously, before any await, so
     // a slow fetch can't capture a position the user has since scrolled away
@@ -914,6 +929,7 @@ export async function viewDocument(documentId, pushHistory = true) {
     if (pushHistory) saveScrollPosition();
 
     const doc = await api.getDocument(documentId);
+    if (stale()) return;
     currentDetailDocumentId = doc.id;
 
     // Update URL
@@ -921,9 +937,11 @@ export async function viewDocument(documentId, pushHistory = true) {
       history.pushState({ documentId }, '', `/document/${documentId}`);
     }
 
-    document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
     const detailView = document.getElementById('document-detail-view');
-    detailView.classList.remove('hidden');
+    if (!refresh) {
+      document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
+      detailView.classList.remove('hidden');
+    }
 
     // Fetch comments (renders an inline error + Retry on failure, CHT-1213 —
     // previously this silently omitted the whole section)
@@ -1004,6 +1022,8 @@ export async function viewDocument(documentId, pushHistory = true) {
       sidebarLinkedHtml = '<span class="sidebar-load-error">Couldn\'t load linked issues</span>';
     }
 
+    // Last await above: a refresh the user has moved on from renders nothing.
+    if (stale()) return;
     detailView.querySelector('#document-detail-content').innerHTML = `
       <div class="detail-layout">
         <div class="detail-main">
@@ -1171,7 +1191,13 @@ export async function viewDocument(documentId, pushHistory = true) {
     };
     document.addEventListener('keydown', detailKeyHandler, { signal: docDetailSignal });
   } catch (e) {
-    showApiError('load document', e);
+    if (!refresh) {
+      showApiError('load document', e);
+    } else if (e?.status === 404) {
+      handleRemoteDocumentDeleted(documentId);
+    } else if (!stale()) {
+      console.error('Failed to refresh document detail:', e);
+    }
   }
 }
 

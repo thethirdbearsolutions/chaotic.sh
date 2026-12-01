@@ -13,6 +13,7 @@ import {
   deleteDocument,
   refreshDocumentsListIfActive,
   refreshDocumentDetailIfViewing,
+  openDetailDocumentId,
   handleRemoteDocumentDeleted,
   handleBulkMove,
   bulkDeleteDocuments,
@@ -1239,6 +1240,60 @@ describe('refreshDocumentsListIfActive / refreshDocumentDetailIfViewing (CHT-121
     refreshDocumentDetailIfViewing('doc-1'); // the one that's open
     await Promise.resolve();
     expect(api.getDocument).toHaveBeenCalledWith('doc-1');
+  });
+
+  describe('refresh mode (CHT-1240)', () => {
+    const open = async () => {
+      api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Test', updated_at: '2024-01-01' });
+      api.getDocumentComments.mockResolvedValue([]);
+      await viewDocument('doc-1');
+    };
+
+    it('a document gone during the outage leaves the page with a toast, not a load error', async () => {
+      await open();
+      showToast.mockClear();
+      mockNavigateTo.mockClear();
+      api.getDocument.mockRejectedValue(Object.assign(new Error('Not found'), { status: 404 }));
+
+      await viewDocument('doc-1', false, { refresh: true });
+
+      expect(showToast).toHaveBeenCalledWith(expect.stringContaining('deleted'), 'warning');
+      expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('Failed'), expect.anything());
+      expect(mockNavigateTo).toHaveBeenCalledWith('documents');
+    });
+
+    it('a refresh that resolves after the user opened another document renders nothing', async () => {
+      await open();
+      let release;
+      api.getDocument.mockImplementationOnce(() => new Promise(r => { release = r; }));
+      const refresh = viewDocument('doc-1', false, { refresh: true });
+      api.getDocument.mockResolvedValue({ id: 'doc-2', title: 'Other', updated_at: '2024-01-02' });
+      await viewDocument('doc-2');
+      release({ id: 'doc-1', title: 'Stale', updated_at: '2024-01-01' });
+      await refresh;
+
+      expect(document.getElementById('document-detail-content').innerHTML).not.toContain('Stale');
+      expect(document.getElementById('document-detail-content').innerHTML).toContain('Other');
+    });
+
+    it('a refresh does not bring back a page the user left', async () => {
+      await open();
+      let release;
+      api.getDocument.mockImplementationOnce(() => new Promise(r => { release = r; }));
+      const refresh = viewDocument('doc-1', false, { refresh: true });
+      document.getElementById('document-detail-view').classList.add('hidden');  // left
+      release({ id: 'doc-1', title: 'Test', updated_at: '2024-01-01' });
+      await refresh;
+
+      expect(document.getElementById('document-detail-view').classList.contains('hidden')).toBe(true);
+    });
+
+    it('openDetailDocumentId is the shown document, and null once the page is left', async () => {
+      await open();
+      expect(openDetailDocumentId()).toBe('doc-1');
+      document.getElementById('document-detail-view').classList.add('hidden');
+      expect(openDetailDocumentId()).toBeNull();
+    });
   });
 
   it('refreshDocumentDetailIfViewing does nothing when no document detail is open', () => {
