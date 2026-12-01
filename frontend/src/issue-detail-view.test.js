@@ -1912,6 +1912,20 @@ describe('issue-detail-view', () => {
             localStorage.removeItem('chaotic_description_draft_i1');
         });
 
+        it('cancel turns a "Draft" button back into "Edit" (CHT-1235)', async () => {
+            setCurrentDetailIssue({ id: 'i1', description: 'Original' });
+            localStorage.setItem('chaotic_description_draft_i1', 'Draft');
+            document.querySelector('.section-header')?.insertAdjacentHTML('beforeend',
+                '<button class="description-edit-btn has-draft" data-issue-id="i1"><span class="draft-indicator">Draft</span></button>');
+
+            await editDescription('i1');
+            document.getElementById('cancel-description-edit').click();
+
+            const btn = document.querySelector('.description-edit-btn[data-issue-id="i1"]');
+            expect(btn.classList.contains('has-draft')).toBe(false);
+            expect(btn.textContent).toContain('Edit');
+        });
+
         it('clears description draft on cancel (CHT-1041)', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Original' });
             localStorage.setItem('chaotic_description_draft_i1', 'Draft');

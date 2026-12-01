@@ -1319,6 +1319,9 @@ export async function editDescription(issueId) {
             return;
         }
         if (header) header.style.display = '';
+        // The header's Edit button still says "Draft" if one existed when
+        // the editor opened (PR #570 review).
+        syncDescriptionDraftBadge(issueId);
         contentDiv.className = `description-content markdown-body ${!issue.description ? 'empty' : ''}`;
         contentDiv.setAttribute('data-action', 'edit-description');
         contentDiv.setAttribute('data-issue-id', issue.id);
