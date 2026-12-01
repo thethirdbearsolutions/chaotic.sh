@@ -199,6 +199,7 @@ vi.mock('./issue-store.js', () => ({
 }));
 vi.mock('./state.js', () => ({
     getCurrentView: vi.fn(),
+    getCurrentProject: vi.fn(),
     getSelectedIssueIndex: vi.fn(),
     setSelectedIssueIndex: vi.fn(),
     getSelectedDocIndex: vi.fn(),
@@ -514,6 +515,32 @@ describe('app.js view registrations', () => {
 });
 
 describe('app.js router configuration', () => {
+    describe('restoreProject (CHT-1233)', () => {
+        it('selects the URL\'s project when it differs and exists', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-a');
+            getCurrentProject.mockReturnValue('p-b');
+            getProjects.mockReturnValue([{ id: 'p-a' }, { id: 'p-b' }]);
+            setCurrentProject.mockClear();
+            routerConfig.restoreProject();
+            expect(setCurrentProject).toHaveBeenCalledWith('p-a');
+        });
+
+        it('leaves an unchanged project alone, so subscribers do not re-run', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-a');
+            getCurrentProject.mockReturnValue('p-a');
+            getProjects.mockReturnValue([{ id: 'p-a' }]);
+            setCurrentProject.mockClear();
+            routerConfig.restoreProject();
+            expect(setCurrentProject).not.toHaveBeenCalled();
+        });
+    });
+
     it('configures detailRoute for issue paths', () => {
         const result = routerConfig.detailRoute(['issue', 'CHT-123']);
         expect(result).toBe(true);
