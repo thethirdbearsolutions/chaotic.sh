@@ -1479,14 +1479,32 @@ def status():
 
 
 @cli.command("whoami")
+@json_option
 @handle_error
 def whoami():
     """Show current authenticated identity."""
     if not has_credential():
-        console.print("[red]Not authenticated.[/red] Run `chaotic login` or set an API key.")
+        if is_json_output():
+            output_json({"error": "Not authenticated. Run `chaotic login` or set an API key.",
+                         "error_code": "not_authenticated"})
+        else:
+            console.print("[red]Not authenticated.[/red] Run `chaotic login` or set an API key.")
         raise SystemExit(1)
 
     user = client.get_me()
+    if is_json_output():
+        # The user as the server reports it, plus how this CLI signs in:
+        # the key's first 12 characters only, as the text output shows
+        # (CHT-1181).
+        api_key = get_api_key()
+        if api_key:
+            auth = {"method": "api_key", "key_prefix": api_key[:12]}
+        elif get_token():
+            auth = {"method": "jwt"}
+        else:
+            auth = {"method": None}
+        output_json({**user, "auth": auth})
+        return
 
     console.print(f"[bold]User:[/bold] {esc(user['name'])}")
     console.print(f"[bold]Email:[/bold] {esc(user['email'])}")

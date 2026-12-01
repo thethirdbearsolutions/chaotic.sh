@@ -23,6 +23,24 @@ def _main():
     return sys.modules['cli.main']
 
 
+def _next_pending(rituals_list):
+    """The ritual `ritual pending` names: the first one not yet attested,
+    else the first one (attested, awaiting approval or approved)."""
+    for candidate in rituals_list:
+        if not candidate.get("attestation"):
+            return candidate
+    return rituals_list[0] if rituals_list else None
+
+
+def _pending_json(ticket_id, rituals_list):
+    """`ritual pending --json` (CHT-1181): the same answer and exit status
+    as the text output, as one JSON object on stdout."""
+    nxt = _next_pending(rituals_list)
+    _main().output_json({"ticket": ticket_id, "next": nxt, "pending_rituals": rituals_list})
+    approved = nxt is not None and nxt.get("attestation") and nxt["attestation"].get("approved_at")
+    raise SystemExit(0 if nxt is None or approved else 1)
+
+
 def register(cli):
     """Register ritual commands on the CLI group."""
 
@@ -223,6 +241,7 @@ def register(cli):
 
     @ritual.command("pending")
     @click.argument("ticket_id", required=False)
+    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_pending(ticket_id):
@@ -230,6 +249,11 @@ def register(cli):
 
         Without arguments, shows the next pending sprint ritual (during limbo).
         With a TICKET_ID argument, shows the next pending ticket ritual.
+
+        With --json: {"ticket", "next", "pending_rituals"}, where "next" is
+        the ritual the text output names (null when none is pending). The
+        exit status is the same as without --json: 1 while a ritual still
+        waits on an attestation or an approval.
         """
         m = _main()
         project_id = m.get_current_project()
@@ -241,6 +265,8 @@ def register(cli):
                 raise SystemExit(1)
             pending_rituals = _client().get_pending_issue_rituals(issue["id"])
             rituals_list = pending_rituals.get("pending_rituals", [])
+            if m.is_json_output():
+                _pending_json(ticket_id, rituals_list)
             if not rituals_list:
                 console.print(f"[green]No pending rituals for {esc(ticket_id)}.[/green]")
                 return
@@ -272,6 +298,8 @@ def register(cli):
         else:
             status = _client().get_limbo_status(project_id)
             pending_rituals = status.get("pending_rituals", [])
+            if m.is_json_output():
+                _pending_json(None, pending_rituals)
             if not pending_rituals:
                 console.print("[green]No pending sprint rituals.[/green]")
                 return
@@ -598,6 +626,7 @@ def register(cli):
     @ritual.command("status")
     @click.argument("identifier", required=False)
     @click.option("--ticket", "ticket_id", help="Show ticket-level ritual status for an issue (e.g., CHT-123)")
+    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_status(identifier, ticket_id):
@@ -625,6 +654,9 @@ def register(cli):
 
             issue = _client().get_issue_by_identifier(effective_ticket_id)
             status = _client().get_pending_issue_rituals(issue["id"])
+            if m.is_json_output():
+                m.output_json(status)
+                return
             pending = status.get("pending_rituals", [])
             completed = status.get("completed_rituals", [])
 
@@ -665,6 +697,9 @@ def register(cli):
         else:
             # Show sprint limbo status
             status = _client().get_limbo_status(project_id)
+            if m.is_json_output():
+                m.output_json(status)
+                return
 
             if status["in_limbo"]:
                 pending_count = len(status["pending_rituals"])
@@ -817,6 +852,7 @@ def register(cli):
 
     @ritual.command("history")
     @click.option("--limit", "-n", type=int, default=20, help="Number of entries to show (default: 20)")
+    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_history(limit):
@@ -824,6 +860,9 @@ def register(cli):
         m = _main()
         project_id = m.get_current_project()
         entries = _client().get_ritual_history(project_id, limit=limit)
+        if m.is_json_output():
+            m.output_json(entries)
+            return
 
         if not entries:
             console.print("[dim]No attestation history found.[/dim]")
@@ -944,6 +983,7 @@ def register(cli):
         pass
 
     @ritual_group.command("list")
+    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_group_list():
@@ -951,6 +991,9 @@ def register(cli):
         m = _main()
         project_id = m.get_current_project()
         groups = _client().get_ritual_groups(project_id)
+        if m.is_json_output():
+            m.output_json(groups)
+            return
 
         if not groups:
             console.print("[yellow]No ritual groups configured.[/yellow]")

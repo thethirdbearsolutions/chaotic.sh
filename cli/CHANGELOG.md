@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Fixed
+
+- Every read command now answers `--json` with JSON instead of quietly printing text. `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list` and `profile list`/`current`/`show` used to ignore it, e.g. `chaotic ritual pending CHT-12 --json` (CHT-1181).
+
 ## [0.1.3] - 2026-11-05
 
 File attachments, profile photos and a team roster, CLI writes that are

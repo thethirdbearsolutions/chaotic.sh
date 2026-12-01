@@ -122,8 +122,15 @@ Under `--json`:
   an unknown flag all produce `{"error": ...}` on stdout (exit 2), with
   the usage text on stderr.
 
-Run `chaotic <command> --help` to check whether a given command supports
-`--json` — it's listed in the flag help text, not hidden.
+Every command that reads something takes `--json`, including `whoami`,
+`budget`, `ritual pending`/`status`/`history`/`group list` and
+`profile list`/`current`/`show` (`whoami` and the profile commands show an
+API key only as its first characters, never in full). `ritual pending
+--json` keeps the text mode's exit status: 1 while a ritual still waits.
+The commands without it are writes that print a one-line confirmation,
+interactive ones, and the server-side `system` commands; a test holds the
+list (`cli/tests/test_json_everywhere.py`). Run `chaotic <command> --help`
+to check a given command: `--json` is listed in the flag help text.
 
 ### Writes that get no answer
 

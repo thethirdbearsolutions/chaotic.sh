@@ -1,0 +1,221 @@
+"""--json on every read command (CHT-1181).
+
+A command that silently ignores --json breaks a script that pipes its
+output into a JSON parser, so every command takes --json unless it is
+listed below as one that has nothing to report as data.
+"""
+import json
+from unittest.mock import MagicMock, patch
+
+import click
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def mock_dependencies(patched_client, patched_auth, patched_project):
+    yield
+
+
+# Commands without --json, each for a reason: interactive or long-running
+# (init, login, mcp, system logs), a local or server-side operation with no
+# data to return (use, set-key, system start), or a write that prints a
+# one-line confirmation. A new read command must take --json; a new write
+# that returns data should too. Remove a name here when its command gains it.
+WITHOUT_JSON = {
+    "upgrade",
+    "config set-session-identity", "config set-registrar-key-via", "config set-url",
+    "profile create", "profile delete",
+    "auth logout", "auth set-key", "auth clear-key",
+    "auth keys create", "auth keys revoke", "auth connections revoke",
+    "team use", "team remove-member", "team leave", "team role", "team cancel-invite",
+    "project use", "project update",
+    "label create", "label update", "label delete",
+    "agent create", "agent delete", "agent keys create", "agent keys revoke",
+    "epic create", "doc open", "issue open", "ticket open",
+    "sprint close", "sprint update",
+    "ritual attest", "ritual create", "ritual update", "ritual delete", "ritual restore",
+    "ritual approve", "ritual reject", "ritual complete", "ritual force-clear",
+    "ritual group create", "ritual group update", "ritual group delete",
+    "mcp", "template delete", "template export",
+    "system install", "system status", "system start", "system stop", "system reconfigure",
+    "system logs", "system upgrade", "system backup",
+    "system audit removed-members", "system audit shared-addresses",
+    "system config list", "system config get", "system config set", "system config unset",
+    "system config adopt", "system config check",
+    # JSON-aware through the global flag (`chaotic --json init`), without
+    # a subcommand --json of their own.
+    "init", "quickstart", "auth signup", "auth login",
+}
+
+
+def _leaves(cmd, path=()):
+    if isinstance(cmd, click.Group):
+        for name, sub in cmd.commands.items():
+            yield from _leaves(sub, path + (name,))
+    else:
+        yield " ".join(path), cmd
+
+
+def test_every_command_takes_json_or_is_listed():
+    from cli.main import cli
+
+    leaves = dict(_leaves(cli))
+    missing = sorted(
+        name for name, cmd in leaves.items()
+        if name not in WITHOUT_JSON and "json_output" not in [p.name for p in cmd.params]
+    )
+    assert not missing, f"commands ignoring --json: {missing}"
+    stale = sorted(name for name in WITHOUT_JSON if name not in leaves or "json_output" in [p.name for p in leaves[name].params])
+    assert not stale, f"WITHOUT_JSON lists commands that are gone or take --json: {stale}"
+
+
+def _json(result):
+    return json.loads(result.stdout)
+
+
+class TestWhoami:
+    def test_json_with_api_key(self, cli_runner):
+        from cli.main import cli, client
+        client.get_me = MagicMock(return_value={"name": "Ada", "email": "ada@example.com", "is_agent": True})
+        with patch("cli.main.has_credential", return_value=True), \
+             patch("cli.main.get_api_key", return_value="ck_abcdefghijklmnopqrstuvwxyz"):
+            result = cli_runner.invoke(cli, ["whoami", "--json"])
+        assert result.exit_code == 0, result.output
+        data = _json(result)
+        assert data["name"] == "Ada" and data["is_agent"] is True
+        assert data["auth"] == {"method": "api_key", "key_prefix": "ck_abcdefghi"}
+        assert "ck_abcdefghijklmnopqrstuvwxyz" not in result.stdout
+
+    def test_global_flag_jwt(self, cli_runner):
+        from cli.main import cli, client
+        client.get_me = MagicMock(return_value={"name": "Bob", "email": "bob@example.com"})
+        with patch("cli.main.has_credential", return_value=True):
+            result = cli_runner.invoke(cli, ["--json", "whoami"])
+        assert result.exit_code == 0, result.output
+        assert _json(result)["auth"] == {"method": "jwt"}
+
+    def test_not_authenticated_is_a_json_error(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.has_credential", return_value=False):
+            result = cli_runner.invoke(cli, ["whoami", "--json"])
+        assert result.exit_code == 1
+        assert _json(result)["error_code"] == "not_authenticated"
+
+
+PENDING = {"name": "run-tests", "prompt": "Did you?", "approval_mode": "auto", "attestation": None}
+ATTESTED = {"name": "design", "prompt": "Design?", "approval_mode": "review",
+            "attestation": {"note": "x", "approved_at": None}}
+
+
+class TestRitualPending:
+    def test_ticket_json_names_next_and_keeps_exit_status(self, cli_runner):
+        from cli.main import cli, client
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i1"})
+        client.get_pending_issue_rituals = MagicMock(return_value={"pending_rituals": [ATTESTED, PENDING]})
+        result = cli_runner.invoke(cli, ["ritual", "pending", "APP-1", "--json"])
+        assert result.exit_code == 1
+        data = _json(result)
+        assert data["ticket"] == "APP-1"
+        assert data["next"]["name"] == "run-tests"
+        assert [r["name"] for r in data["pending_rituals"]] == ["design", "run-tests"]
+
+    def test_sprint_json_nothing_pending_exits_zero(self, cli_runner):
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": False, "pending_rituals": []})
+        result = cli_runner.invoke(cli, ["--json", "ritual", "pending"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == {"ticket": None, "next": None, "pending_rituals": []}
+
+    def test_approved_next_exits_zero(self, cli_runner):
+        from cli.main import cli, client
+        approved = {**ATTESTED, "attestation": {"approved_at": "2026-01-01T00:00:00Z"}}
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": True, "pending_rituals": [approved]})
+        result = cli_runner.invoke(cli, ["ritual", "pending", "--json"])
+        assert result.exit_code == 0
+        assert _json(result)["next"]["name"] == "design"
+
+
+class TestRitualReads:
+    def test_status_ticket_json(self, cli_runner):
+        from cli.main import cli, client
+        status = {"pending_rituals": [PENDING], "completed_rituals": []}
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i1"})
+        client.get_pending_issue_rituals = MagicMock(return_value=status)
+        result = cli_runner.invoke(cli, ["ritual", "status", "APP-1", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == status
+
+    def test_status_sprint_json(self, cli_runner):
+        from cli.main import cli, client
+        status = {"in_limbo": True, "pending_rituals": [PENDING], "completed_rituals": []}
+        client.get_limbo_status = MagicMock(return_value=status)
+        result = cli_runner.invoke(cli, ["--json", "ritual", "status"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == status
+
+    def test_history_json(self, cli_runner):
+        from cli.main import cli, client
+        entries = [{"ritual_name": "run-tests", "attested_at": "2026-01-01T00:00:00Z"}]
+        client.get_ritual_history = MagicMock(return_value=entries)
+        result = cli_runner.invoke(cli, ["ritual", "history", "-n", "5", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == entries
+        client.get_ritual_history.assert_called_once_with("test-project-123", limit=5)
+
+    def test_group_list_json_empty(self, cli_runner):
+        from cli.main import cli, client
+        client.get_ritual_groups = MagicMock(return_value=[])
+        result = cli_runner.invoke(cli, ["ritual", "group", "list", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == []
+
+
+class TestBudget:
+    def test_budget_shortcut_takes_json(self, cli_runner):
+        from cli.main import cli, client
+        sprint = {"id": "s1", "name": "Sprint 3", "budget": 20, "points_spent": 5}
+        client.get_current_sprint = MagicMock(return_value=sprint)
+        result = cli_runner.invoke(cli, ["budget", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result)["name"] == "Sprint 3"
+
+
+class TestProfiles:
+    def test_list_json(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.list_profiles", return_value=["default", "ops"]), \
+             patch("cli.main.get_effective_profile", return_value="ops"):
+            result = cli_runner.invoke(cli, ["profile", "list", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == [{"name": "default", "active": False}, {"name": "ops", "active": True}]
+
+    def test_show_json_masks_the_key(self, cli_runner):
+        from cli.main import cli
+        cfg = {"api_url": "http://localhost:24267/api", "api_key": "ck_secretsecretsecret1234",
+               "current_team": "t1"}
+        with patch("cli.main.list_profiles", return_value=["ops"]), \
+             patch("cli.main.load_global_config", return_value=cfg):
+            result = cli_runner.invoke(cli, ["profile", "show", "ops", "--json"])
+        assert result.exit_code == 0, result.output
+        data = _json(result)
+        assert data["auth"] == {"method": "api_key", "key_masked": "ck_secre...1234"}
+        assert data["current_team"] == "t1"
+        assert "secretsecret" not in result.stdout
+
+    def test_show_missing_is_a_json_error(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.list_profiles", return_value=[]):
+            result = cli_runner.invoke(cli, ["profile", "show", "nope", "--json"])
+        assert result.exit_code == 1
+        assert _json(result)["error_code"] == "not_found"
+
+    def test_current_json_never_prints_the_token(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.get_effective_profile", return_value="default"), \
+             patch("cli.main.get_profile", return_value=None), \
+             patch("cli.main.load_config", return_value={"token": "eyJsecret"}):
+            result = cli_runner.invoke(cli, ["profile", "current", "--json"])
+        assert result.exit_code == 0, result.output
+        data = _json(result)
+        assert data["auth"] == {"method": "jwt"} and data["source"] == "default"
+        assert "eyJsecret" not in result.stdout

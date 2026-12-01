@@ -603,6 +603,7 @@ def register(cli):
 
     # Also register the 'budget' shortcut at the CLI root level
     @cli.command("budget")
+    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def budget_shortcut():

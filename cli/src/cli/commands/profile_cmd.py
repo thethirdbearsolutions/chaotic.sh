@@ -12,6 +12,28 @@ def _main():
     return sys.modules['cli.main']
 
 
+def _mask_key(key):
+    return f"{key[:8]}...{key[-4:]}" if len(key) > 12 else "***"
+
+
+def _profile_json(name, cfg):
+    """A profile's settings for --json, with no secret in it: the API key
+    masked as the text output masks it, the token only as present (CHT-1181)."""
+    if cfg.get("api_key"):
+        auth = {"method": "api_key", "key_masked": _mask_key(cfg["api_key"])}
+    elif cfg.get("token"):
+        auth = {"method": "jwt"}
+    else:
+        auth = {"method": None}
+    return {
+        "name": name,
+        "api_url": cfg.get("api_url"),
+        "auth": auth,
+        "current_team": cfg.get("current_team"),
+        "current_project": cfg.get("current_project"),
+    }
+
+
 def _show_profile_details(name, cfg):
     """Display profile details in a consistent format."""
     console.print(f"[bold]Profile:[/bold] {esc(name)}")
@@ -20,9 +42,7 @@ def _show_profile_details(name, cfg):
     console.print(f"  API URL: {esc(api_url)}")
 
     if cfg.get("api_key"):
-        key = cfg["api_key"]
-        masked = f"{key[:8]}...{key[-4:]}" if len(key) > 12 else "***"
-        console.print(f"  Auth: API key ({esc(masked)})")
+        console.print(f"  Auth: API key ({esc(_mask_key(cfg['api_key']))})")
     elif cfg.get("token"):
         console.print("  Auth: JWT token")
     else:
@@ -51,10 +71,15 @@ def register(cli):
         pass
 
     @profile.command("list")
+    @_main().json_option
     def profile_list():
         """List all available profiles."""
         m = _main()
         profiles = m.list_profiles()
+        if m.is_json_output():
+            current = m.get_effective_profile()
+            m.output_json([{"name": p, "active": p == current} for p in profiles])
+            return
         if not profiles:
             console.print("[yellow]No profiles found in ~/.chaotic/[/yellow]")
             console.print("Create one with: chaotic profile create <name>")
@@ -71,11 +96,20 @@ def register(cli):
         console.print(f"[dim]Set profile with: CHAOTIC_PROFILE=<name> or --profile <name>[/dim]")
 
     @profile.command("current")
+    @_main().json_option
     def profile_current():
         """Show the currently active profile."""
         m = _main()
         current = m.get_effective_profile()
         source = "CHAOTIC_PROFILE" if m.get_profile() else "default"
+
+        if m.is_json_output():
+            try:
+                cfg = m.load_config()
+            except Exception:
+                cfg = {}
+            m.output_json({**_profile_json(current, cfg), "source": source})
+            return
 
         console.print(f"[bold]Active profile:[/bold] {esc(current)}")
         console.print(f"[dim]Source: {esc(source)}[/dim]")
@@ -151,6 +185,7 @@ def register(cli):
 
     @profile.command("show")
     @click.argument("name")
+    @_main().json_option
     def profile_show(name):
         """Show details for a specific profile."""
         m = _main()
@@ -158,6 +193,8 @@ def register(cli):
         # Check profile exists
         existing = m.list_profiles()
         if name not in existing:
+            if m.is_json_output():
+                m.output_json({"error": f"Profile '{name}' not found.", "error_code": "not_found"})
             console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
             console.print(f"[dim]Available profiles: {esc(', '.join(existing) if existing else 'none')}[/dim]")
             raise SystemExit(1)
@@ -168,6 +205,10 @@ def register(cli):
             cfg = m.load_global_config()
         finally:
             m.set_profile(None)
+
+        if m.is_json_output():
+            m.output_json(_profile_json(name, cfg))
+            return
 
         _show_profile_details(name, cfg)
 
