@@ -1341,6 +1341,16 @@ def me():
     console.print(Panel(f"[bold]{esc(user['name'])}[/bold]\n{esc(user['email'])}", title="Current User"))
 
 
+def _display_path(path) -> str:
+    """``path`` with the home directory written as ``~`` (CHT-1196)."""
+    from pathlib import Path
+    path = Path(path)
+    try:
+        return str(Path("~") / path.relative_to(Path.home()))
+    except ValueError:
+        return str(path)
+
+
 # Shortcut: 'status' to show current context
 @cli.command("status")
 @json_option
@@ -1388,7 +1398,8 @@ def status():
     if local_config:
         config_type_markup = f"[dim](local: {esc(local_config)})[/dim]"
     else:
-        config_type_markup = "[dim](global ~/.chaotic)[/dim]"
+        # The real global directory: CHAOTIC_HOME moves it (CHT-1196).
+        config_type_markup = f"[dim](global {esc(_display_path(get_global_config_file().parent))})[/dim]"
 
     # Show profile if not default
     current_profile = get_effective_profile()

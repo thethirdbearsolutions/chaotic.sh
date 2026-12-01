@@ -277,3 +277,33 @@ class TestStatus:
         assert result.exit_code == 0
         assert 'No team selected' in result.output
         assert 'No project selected' in result.output
+
+
+class TestStatusGlobalConfigLabel:
+    """The context header names the global directory actually in use (CHT-1196)."""
+
+    def _status(self, cli_runner, config_file):
+        from cli.main import cli
+
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'), \
+             patch('cli.main.get_global_config_file', return_value=config_file):
+            return cli_runner.invoke(cli, ['status'])
+
+    def test_chaotic_home_elsewhere_is_shown(self, cli_runner, tmp_path):
+        result = self._status(cli_runner, tmp_path / "alt-home" / "config.json")
+        assert result.exit_code == 0
+        flat = _flat(result.output)
+        assert f"(global {tmp_path / 'alt-home'})" in flat
+        assert "~/.chaotic" not in flat
+
+    def test_default_home_is_abbreviated(self, cli_runner):
+        from pathlib import Path
+
+        result = self._status(cli_runner, Path.home() / ".chaotic" / "config.json")
+        assert result.exit_code == 0
+        assert "(global ~/.chaotic)" in _flat(result.output)
