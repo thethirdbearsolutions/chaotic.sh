@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, Back and Forward now bring back the project you were in. Going from one project's issues to another's and pressing Back used to show the first page's view with the second project still selected (CHT-1233).
+- In the web app, Back and Forward now bring back the project named in the page's address. Going from one project's Epics or Documents to another's and pressing Back used to show the first page with the second project still selected (CHT-1233).
 
 ## [0.1.3] - 2026-11-05
 

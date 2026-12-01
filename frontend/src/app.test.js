@@ -543,6 +543,20 @@ describe('app.js router configuration', () => {
             expect(setCurrentProject).not.toHaveBeenCalled();
         });
 
+        it('from Back/Forward, ignores a project the team no longer has', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects, adoptProjectFromHistory } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-gone');
+            getCurrentProject.mockReturnValue('p-b');
+            getProjects.mockReturnValue([{ id: 'p-b' }]);
+            setCurrentProject.mockClear();
+            adoptProjectFromHistory.mockClear();
+            routerConfig.restoreProject({ fromHistory: true });
+            expect(adoptProjectFromHistory).not.toHaveBeenCalled();
+            expect(setCurrentProject).not.toHaveBeenCalled();
+        });
+
         it('leaves an unchanged project alone, so subscribers do not re-run', async () => {
             const { getProjectFromUrl } = await import('./url-helpers.js');
             const { getProjects } = await import('./projects.js');
