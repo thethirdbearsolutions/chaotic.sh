@@ -1406,7 +1406,8 @@ def status():
     if current_profile != "default":
         config_type_markup = f"[cyan](profile: {esc(current_profile)})[/cyan] {config_type_markup}"
 
-    console.print(f"[bold]Current Context[/bold] {config_type_markup}\n")
+    # soft_wrap: a long path stays on one line, copyable (CHT-1196).
+    console.print(f"[bold]Current Context[/bold] {config_type_markup}\n", soft_wrap=True)
 
     # Auth status (CHT-478)
     if has_credential():

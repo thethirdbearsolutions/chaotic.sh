@@ -295,10 +295,12 @@ class TestStatusGlobalConfigLabel:
             return cli_runner.invoke(cli, ['status'])
 
     def test_chaotic_home_elsewhere_is_shown(self, cli_runner, tmp_path):
+        tmp_path = tmp_path / ("long-directory-name-" * 4)
         result = self._status(cli_runner, tmp_path / "alt-home" / "config.json")
         assert result.exit_code == 0
+        # Unwrapped: a long path is on one line, so it can be copied.
+        assert f"(global {tmp_path / 'alt-home'})" in result.output
         flat = _flat(result.output)
-        assert f"(global {tmp_path / 'alt-home'})" in flat
         assert "~/.chaotic" not in flat
 
     def test_default_home_is_abbreviated(self, cli_runner):
