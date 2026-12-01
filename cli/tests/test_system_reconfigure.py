@@ -97,7 +97,9 @@ def installed(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "save_server_json", lambda d: server_json.write_text(_json.dumps(d)))
     monkeypatch.setattr(system, "is_server_installed", lambda: True)
     monkeypatch.setattr(system, "is_service_running", lambda: True)
-    monkeypatch.setattr(system, "_socket_active", lambda: True)
+    # The service is running, so whether the socket listens matters only
+    # after the stop: there, by default, it does not.
+    monkeypatch.setattr(system, "_socket_active", lambda: False)
     monkeypatch.setattr(system, "is_port_in_use", lambda *a, **k: False)
     monkeypatch.setattr(system, "stop_service", lambda *a, **k: True)
     monkeypatch.setattr(system, "wait_for_service_stop", lambda *a, **k: True)
@@ -212,16 +214,44 @@ class TestReconfigureRollback:
         assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
         system.set_api_url.assert_not_called()
 
-    def test_a_slow_start_that_is_running_is_not_rolled_back(self, installed, monkeypatch):
+    def test_a_slow_start_gets_a_second_window(self, installed, monkeypatch):
         unit_dir, server_json, info, service, sock = installed
         monkeypatch.setattr(system, "start_service", lambda: True)
-        monkeypatch.setattr(system, "health_check", lambda *a, **k: False)
+        answers = iter([False, True])
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: next(answers))
         monkeypatch.setattr(system, "service_state", lambda: "active")
 
         result = _reconfigure(["--port", "24300"])
 
         assert result.exit_code == 0, result.output
-        assert "may still be starting" in result.output
+        assert "waiting longer" in result.output
+        assert _json.loads(server_json.read_text())["port"] == 24300
+
+    def test_a_crash_loop_that_reads_active_is_rolled_back(self, installed, monkeypatch):
+        """A unit cycling through "active" never answers: after the second
+        window it is a failed start, not a slow one (PR #565 re-review)."""
+        unit_dir, server_json, info, service, sock = installed
+        monkeypatch.setattr(system, "start_service", lambda: True)
+        answers = iter([False, False, True])  # new port twice, then the old one
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: next(answers))
+        monkeypatch.setattr(system, "service_state", lambda: "active")
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1, result.output
+        assert "Reconfigure rolled back" in " ".join(result.output.split())
+        assert _json.loads(server_json.read_text()) == info
+        system.set_api_url.assert_not_called()
+
+    def test_a_socket_still_listening_after_the_stop_restores_nothing(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        monkeypatch.setattr(system, "start_service", lambda: False)
+        monkeypatch.setattr(system, "_socket_active", lambda: True)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1
+        assert "socket still listening" in " ".join(result.output.split())
         assert _json.loads(server_json.read_text())["port"] == 24300
 
     def test_a_stop_that_does_not_settle_restores_nothing(self, installed, monkeypatch):

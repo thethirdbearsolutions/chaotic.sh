@@ -3214,10 +3214,12 @@ def system_reconfigure(host, port, yes, force):
             healthy = health_check(new_port, host=new_host)
             console.print("[green]OK[/green]" if healthy else "[yellow]TIMEOUT[/yellow]")
             if not healthy and service_state() == "active":
-                # Running but not answering yet (a slow cold start): not a
-                # failure to roll back over (PR #565 review).
-                console.print("Server may still be starting. Check 'chaotic system status'.")
-                healthy = True
+                # Possibly a slow cold start, possibly a unit crash-looping
+                # through "active": one reading cannot tell them apart. A
+                # second window; still silent then is a failed start.
+                console.print("The service is up but not answering yet; waiting longer...", end=" ")
+                healthy = health_check(new_port, host=new_host)
+                console.print("[green]OK[/green]" if healthy else "[yellow]TIMEOUT[/yellow]")
         if not healthy:
             if started:
                 # systemctl said yes but the unit is not running (a classic
@@ -3251,6 +3253,10 @@ def _reconfigure_failed(previous_info, path, previous, previous_socket, backup, 
     # leave units running that a later start would not re-bind.
     stopped = stop_service()
     state = wait_for_service_settled()
+    if stopped and state in _STOPPED_STATES and _socket_active():
+        # The service stopped but its socket still listens on the new
+        # address; a start would not re-bind it.
+        state = "socket still listening"
     if not (stopped and state in _STOPPED_STATES):
         console.print(f"[red]The server did not stop cleanly (service state '{esc(state)}'), "
                       f"so the previous files were not put back.[/red]")
