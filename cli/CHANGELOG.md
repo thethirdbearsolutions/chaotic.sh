@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- On an issue page in the web app, the description's Edit button now changes to "Draft" as soon as you change the description in the Edit Issue dialog, so you can see you have unsaved changes, and back to "Edit" when you undo them, or discard the draft with Cancel in the description editor on the page. It used to wait until the page was redrawn (CHT-1235).
+- On an issue page in the web app, the description's Edit button now turns to "Draft" as soon as you change the description in the Edit Issue dialog, and back to "Edit" when you undo that or discard the draft with Cancel in the page's description editor. It used to wait for a redraw (CHT-1235).
 - `chaotic status` now names the global config directory it reads, and `status --json` reports it as `global_config_dir`. With `CHAOTIC_HOME=/srv/chaotic` set, the header reads `(global /srv/chaotic)` instead of always claiming `~/.chaotic` (CHT-1196).
 - Scripts can now use `--json` with `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list`, `template export` and `profile list`/`current`/`show`, which used to ignore it. Not being logged in or having no team or project set is now a JSON error too. `ritual status` with a blank ticket id now exits 2, not 0 (CHT-1181).
 - If `chaotic system reconfigure` changes the host or port and the server then fails to start, your previous settings are now restored and the server restarted as it was, with a message saying so. It used to leave the server down on the new settings (CHT-773).
