@@ -14,6 +14,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - `chaotic system reconfigure` no longer leaves a broken server behind when the server fails to start on the new host or port. It stops it, puts `server.json`, the service file and `chaotic.socket` back, starts the server as it was, and says so (CHT-773).
 - Opening a web app link in a new tab now keeps the project you are in. Ctrl/cmd-click, middle-click, "Open in new tab" or a copied link on a sidebar item or the Issues List/Board toggle used to open with no project, or with another tab's (CHT-1205).
 - In the web app, Back and Forward now bring back the project named in the page's address. Going from one project's Epics or Documents to another's and pressing Back used to show the first page with the second project still selected (CHT-1233).
+- An open document in the web app now catches up after live updates reconnect. Edits and comments made by others while your connection was down used to stay hidden until the next change arrived; a document deleted meanwhile now closes with a notice instead of an error (CHT-1240).
 
 ## [0.1.3] - 2026-11-05
 
