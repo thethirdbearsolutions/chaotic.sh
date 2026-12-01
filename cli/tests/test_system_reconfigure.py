@@ -207,7 +207,7 @@ class TestReconfigureRollback:
 
         assert result.exit_code == 1, result.output
         out = " ".join(result.output.split())
-        assert "is not running on http://localhost:24300" in out
+        assert "is not answering on http://localhost:24300" in out
         assert "Reconfigure rolled back" in out
         assert len(stops) == 2  # the restart's stop, then the silent server's
         assert _json.loads(server_json.read_text()) == info
@@ -251,7 +251,7 @@ class TestReconfigureRollback:
         result = _reconfigure(["--port", "24300"])
 
         assert result.exit_code == 1
-        assert "socket still listening" in " ".join(result.output.split())
+        assert "chaotic.socket is still listening" in " ".join(result.output.split())
         assert _json.loads(server_json.read_text())["port"] == 24300
 
     def test_a_stop_that_does_not_settle_restores_nothing(self, installed, monkeypatch):

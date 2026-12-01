@@ -3224,7 +3224,7 @@ def system_reconfigure(host, port, yes, force):
             if started:
                 # systemctl said yes but the unit is not running (a classic
                 # unit's bind failure, say): a failed start (CHT-773).
-                console.print(f"[red]The server is not running on "
+                console.print(f"[red]The server is not answering on "
                               f"http://{esc(_display_host(new_host))}:{esc(new_port)}.[/red]")
             else:
                 console.print("[red]Failed to restart server.[/red]")
@@ -3256,7 +3256,7 @@ def _reconfigure_failed(previous_info, path, previous, previous_socket, backup, 
     if stopped and state in _STOPPED_STATES and _socket_active():
         # The service stopped but its socket still listens on the new
         # address; a start would not re-bind it.
-        state = "socket still listening"
+        state = "inactive, but chaotic.socket is still listening"
     if not (stopped and state in _STOPPED_STATES):
         console.print(f"[red]The server did not stop cleanly (service state '{esc(state)}'), "
                       f"so the previous files were not put back.[/red]")
