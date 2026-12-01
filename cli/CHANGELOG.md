@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Fixed
+
+- `chaotic system reconfigure` no longer leaves a stopped server behind when the new host or port fails to start. It puts `server.json`, the service file and `chaotic.socket` back, starts the server as it was, and says so (CHT-773).
+
 ## [0.1.3] - 2026-11-05
 
 File attachments, profile photos and a team roster, CLI writes that are

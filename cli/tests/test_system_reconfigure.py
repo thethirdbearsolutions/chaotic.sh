@@ -57,3 +57,127 @@ class TestReconfigureRevertHint:
         # The literal, un-interpolated placeholder must never appear.
         assert "{current_host}" not in result.output
         assert "{current_port}" not in result.output
+
+
+# --- Rollback on a failed restart (CHT-773) --------------------------------
+
+import json as _json
+
+import pytest
+
+from cli import system
+from cli.system import SYSTEMD_SERVICE, SYSTEMD_SOCKET, generate_systemd_service, generate_systemd_socket
+
+SECRET = "s3cr3t-0123456789abcdef"  # gitleaks:allow (test fixture)
+
+
+@pytest.fixture
+def installed(tmp_path, monkeypatch):
+    """A Linux install in socket mode on 127.0.0.1:24267, its files under
+    tmp_path, every systemctl call recorded and succeeding."""
+    unit_dir = tmp_path / "systemd-user"
+    unit_dir.mkdir()
+    monkeypatch.setattr(system, "get_os", lambda: "linux")
+    monkeypatch.setattr(system, "socket_activation_supported", lambda: True)
+    monkeypatch.setattr(system, "get_systemd_user_dir", lambda: unit_dir)
+    monkeypatch.setattr(system, "get_socket_file_path", lambda: unit_dir / SYSTEMD_SOCKET)
+    monkeypatch.setattr(system, "get_service_file_path", lambda: unit_dir / SYSTEMD_SERVICE)
+    monkeypatch.setattr(system, "SERVICE_BACKUP_DIR", tmp_path / "service-backups")
+    monkeypatch.setattr(system, "run_command", MagicMock(return_value=MagicMock(returncode=0, stdout="")))
+    service = generate_systemd_service(24267, SECRET, "127.0.0.1", socket=True)
+    sock = generate_systemd_socket(24267, "127.0.0.1")
+    (unit_dir / SYSTEMD_SERVICE).write_text(service)
+    (unit_dir / SYSTEMD_SOCKET).write_text(sock)
+    server_json = tmp_path / "server.json"
+    info = {"host": "127.0.0.1", "port": 24267, "secret_key": SECRET, "settings": {}}
+    server_json.write_text(_json.dumps(info))
+    monkeypatch.setattr(system, "load_server_json", lambda: _json.loads(server_json.read_text()))
+    monkeypatch.setattr(system, "save_server_json", lambda d: server_json.write_text(_json.dumps(d)))
+    monkeypatch.setattr(system, "is_server_installed", lambda: True)
+    monkeypatch.setattr(system, "is_service_running", lambda: True)
+    monkeypatch.setattr(system, "_socket_active", lambda: True)
+    monkeypatch.setattr(system, "is_port_in_use", lambda *a, **k: False)
+    monkeypatch.setattr(system, "stop_service", lambda *a, **k: True)
+    monkeypatch.setattr(system, "wait_for_service_stop", lambda *a, **k: True)
+    monkeypatch.setattr(system, "set_api_url", MagicMock())
+    return unit_dir, server_json, info, service, sock
+
+
+def _reconfigure(args):
+    return CliRunner().invoke(system.system, ["reconfigure", *args, "--yes"])
+
+
+class TestReconfigureRollback:
+
+    def test_failed_start_restores_every_file_and_restarts(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        starts = iter([False, True])
+        health = MagicMock(return_value=True)
+        monkeypatch.setattr(system, "start_service", lambda: next(starts))
+        monkeypatch.setattr(system, "health_check", health)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1, result.output
+        assert _json.loads(server_json.read_text()) == info
+        assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
+        assert (unit_dir / SYSTEMD_SOCKET).read_text() == sock
+        health.assert_called_once_with(24267, host="127.0.0.1")
+        out = " ".join(result.output.split())
+        assert "Failed to restart server." in out
+        assert "Reconfigure rolled back: the server runs on http://localhost:24267 as before." in out
+        system.set_api_url.assert_not_called()
+
+    def test_a_socket_the_rewrite_removed_comes_back(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        starts = iter([False, True])
+        monkeypatch.setattr(system, "start_service", lambda: next(starts))
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
+        monkeypatch.setattr(system, "validate_host", lambda h: True)
+
+        result = _reconfigure(["--host", "chaotic.internal"])  # a name: no socket
+
+        assert result.exit_code == 1, result.output
+        assert (unit_dir / SYSTEMD_SOCKET).read_text() == sock
+        assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
+
+    def test_a_socket_the_rewrite_created_is_removed(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        classic = generate_systemd_service(24267, SECRET, "localhost", socket=False)
+        (unit_dir / SYSTEMD_SERVICE).write_text(classic)
+        (unit_dir / SYSTEMD_SOCKET).unlink()
+        server_json.write_text(_json.dumps({**info, "host": "localhost"}))
+        starts = iter([False, True])
+        monkeypatch.setattr(system, "start_service", lambda: next(starts))
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
+
+        result = _reconfigure(["--host", "127.0.0.1"])  # an address: socket mode
+
+        assert result.exit_code == 1, result.output
+        assert not (unit_dir / SYSTEMD_SOCKET).exists()
+        assert (unit_dir / SYSTEMD_SERVICE).read_text() == classic
+        assert _json.loads(server_json.read_text())["host"] == "localhost"
+
+    def test_old_config_failing_too_is_said(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        monkeypatch.setattr(system, "start_service", lambda: False)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1
+        out = " ".join(result.output.split())
+        assert "Restored server.json and the service file." in out
+        assert "did not start under the previous configuration either" in out
+        assert _json.loads(server_json.read_text()) == info
+
+    def test_no_previous_service_file_falls_back_to_the_hint(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        monkeypatch.setattr(system, "_current_service_file", lambda: (unit_dir / SYSTEMD_SERVICE, None, None))
+        start = MagicMock(return_value=False)
+        monkeypatch.setattr(system, "start_service", start)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1
+        assert start.call_count == 1  # nothing started after the failure
+        assert "Run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' to revert." in result.output
