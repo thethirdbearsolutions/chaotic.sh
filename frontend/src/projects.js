@@ -7,7 +7,7 @@ import { api } from './api.js';
 import { escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getSavedProject, setSavedProject } from './storage.js';
-import { getCurrentTeam, getCurrentProject, setCurrentProject, getCurrentView, setCurrentView, subscribe } from './state.js';
+import { getCurrentTeam, getCurrentProject, setCurrentProject, setCurrentProjectQuietly, getCurrentView, setCurrentView, subscribe } from './state.js';
 import { updateUrlWithProject } from './url-helpers.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo } from './router.js';
@@ -30,6 +30,19 @@ export const ALL_PROJECTS = 'all';
 export function syncProjectSwitcher(projectId = getCurrentProject()) {
   const el = document.getElementById(PROJECT_SWITCHER_ID);
   if (el) el.value = projectId || '';
+}
+
+/**
+ * Take the project a Back/Forward entry names (CHT-1233): what the central
+ * subscriber below does, minus the address rewrite (the entry already has
+ * its address) and without waking the views' subscribers (the routed page
+ * loads itself for this project).
+ * @param {string} projectId
+ */
+export function adoptProjectFromHistory(projectId) {
+  setCurrentProjectQuietly(projectId);
+  if (projectId) setSavedProject(projectId);
+  syncProjectSwitcher(projectId);
 }
 
 // Central subscriber: sync the switcher + localStorage when currentProject changes

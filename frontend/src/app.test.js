@@ -132,6 +132,7 @@ vi.mock('./teams.js', () => ({
     loadTeamAgents: vi.fn(),
 }));
 vi.mock('./projects.js', () => ({
+    adoptProjectFromHistory: vi.fn(),
     getProjects: vi.fn().mockReturnValue([]),
     loadProjects: vi.fn().mockResolvedValue(),
     renderProjects: vi.fn(),
@@ -200,6 +201,7 @@ vi.mock('./issue-store.js', () => ({
 vi.mock('./state.js', () => ({
     subscribe: vi.fn(),
     getCurrentView: vi.fn(),
+    getCurrentProject: vi.fn(),
     getSelectedIssueIndex: vi.fn(),
     setSelectedIssueIndex: vi.fn(),
     getSelectedDocIndex: vi.fn(),
@@ -517,6 +519,60 @@ describe('app.js view registrations', () => {
 });
 
 describe('app.js router configuration', () => {
+    describe('restoreProject (CHT-1233)', () => {
+        it('selects the URL\'s project when it differs and exists', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-a');
+            getCurrentProject.mockReturnValue('p-b');
+            getProjects.mockReturnValue([{ id: 'p-a' }, { id: 'p-b' }]);
+            setCurrentProject.mockClear();
+            routerConfig.restoreProject();
+            expect(setCurrentProject).toHaveBeenCalledWith('p-a');
+        });
+
+        it('from Back/Forward, adopts the project quietly instead (subscribers would rewrite the entry)', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects, adoptProjectFromHistory } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-a');
+            getCurrentProject.mockReturnValue('p-b');
+            getProjects.mockReturnValue([{ id: 'p-a' }, { id: 'p-b' }]);
+            setCurrentProject.mockClear();
+            adoptProjectFromHistory.mockClear();
+            routerConfig.restoreProject({ fromHistory: true });
+            expect(adoptProjectFromHistory).toHaveBeenCalledWith('p-a');
+            expect(setCurrentProject).not.toHaveBeenCalled();
+        });
+
+        it('from Back/Forward, ignores a project the team no longer has', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects, adoptProjectFromHistory } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-gone');
+            getCurrentProject.mockReturnValue('p-b');
+            getProjects.mockReturnValue([{ id: 'p-b' }]);
+            setCurrentProject.mockClear();
+            adoptProjectFromHistory.mockClear();
+            routerConfig.restoreProject({ fromHistory: true });
+            expect(adoptProjectFromHistory).not.toHaveBeenCalled();
+            expect(setCurrentProject).not.toHaveBeenCalled();
+        });
+
+        it('leaves an unchanged project alone, so subscribers do not re-run', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-a');
+            getCurrentProject.mockReturnValue('p-a');
+            getProjects.mockReturnValue([{ id: 'p-a' }]);
+            setCurrentProject.mockClear();
+            routerConfig.restoreProject();
+            expect(setCurrentProject).not.toHaveBeenCalled();
+        });
+    });
+
     it('configures detailRoute for issue paths', () => {
         const result = routerConfig.detailRoute(['issue', 'CHT-123']);
         expect(result).toBe(true);

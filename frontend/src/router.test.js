@@ -566,6 +566,25 @@ describe('router', () => {
             expect(setCurrentView).toHaveBeenCalledWith('board');
         });
 
+        it('restores the entry\'s project before routing a Back (CHT-1233)', () => {
+            const order = [];
+            const restorer = vi.fn(() => order.push('restore'));
+            const detailPopstate = vi.fn(() => { order.push('detail'); return true; });
+            registerViews({ 'issues': vi.fn(() => order.push('view')) });
+            configureRouter({ restoreProject: restorer, detailPopstate });
+            initRouter();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { view: 'issue', identifier: 'APP-1' } }));
+            // initRouter() listeners from earlier tests run too: each one
+            // restores before it routes.
+            expect(order.slice(0, 2)).toEqual(['restore', 'detail']);
+            expect(restorer).toHaveBeenCalledWith({ fromHistory: true });
+            order.length = 0;
+            detailPopstate.mockImplementation(() => false);
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { view: 'issues' } }));
+            expect(order[0]).toBe('restore');
+            expect(setCurrentView).toHaveBeenCalledWith('issues');
+        });
+
         it('delegates to detailPopstate handler first', () => {
             const detailPopstate = vi.fn((state) => {
                 if (state.issueId) return true;
