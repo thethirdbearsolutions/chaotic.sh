@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a sidebar link in a new tab (ctrl/cmd-click, middle-click, "Open in new tab") in the web app now keeps the project you are in, as a plain click does. The new tab used to open the view with no project selected (CHT-1205).
+
 ## [0.1.3] - 2026-11-05
 
 File attachments, profile photos and a team roster, CLI writes that are

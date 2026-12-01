@@ -229,6 +229,7 @@ vi.mock('./router.js', () => ({
     registerViews: vi.fn((views) => { registeredViews = views; }),
     initRouter: vi.fn(),
     primeRoute: vi.fn(),
+    syncNavHref: vi.fn(),
 }));
 vi.mock('./ws-handlers.js', () => ({ registerWsHandlers: vi.fn() }));
 vi.mock('./sidebar.js', () => ({ toggleSidebar: vi.fn(), closeSidebar: vi.fn() }));
@@ -270,7 +271,7 @@ import { initApp, showSignedOut } from './init.js';
 import { initIssueTooltip } from './issue-tooltip.js';
 import { closeSidebar } from './sidebar.js';
 import { hideTooltip } from './issue-tooltip.js';
-import { navigateTo, navigateToEpicByIdentifier } from './router.js';
+import { navigateTo, navigateToEpicByIdentifier, syncNavHref } from './router.js';
 import { isQuoteTooltipVisible } from './quote-comment.js';
 import { createKeyboardHandler, createModifierKeyHandler, createListNavigationHandler, createDocListNavigationHandler, createInboxNavigationHandler, createSidebarNavigationHandler, createSimpleListNavigationHandler, isAnyDetailViewActive, focusMainContent } from './keyboard.js';
 import { initEventDelegation } from './event-delegation.js';
@@ -1190,6 +1191,14 @@ describe('initSidebarNav DOM bindings', () => {
         const link = container.querySelector('[data-view="issues"]');
         link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
         expect(focusMainContent).not.toHaveBeenCalled();
+    });
+
+    // CHT-1205: the href carries the project before the browser can use it
+    it.each(['mouseenter', 'focus', 'mousedown'])('%s on a nav link syncs its href', (type) => {
+        syncNavHref.mockClear();
+        const link = container.querySelector('[data-view="issues"]');
+        link.dispatchEvent(new Event(type));
+        expect(syncNavHref).toHaveBeenCalledWith(link);
     });
 
     // CHT-1183: real hrefs on nav items; modified clicks fall through to the browser

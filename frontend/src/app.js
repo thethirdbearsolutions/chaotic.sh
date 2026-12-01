@@ -122,6 +122,7 @@ import {
     configureRouter,
     registerViews,
     primeRoute,
+    syncNavHref,
 } from './router.js';
 import { registerWsHandlers } from './ws-handlers.js';
 import { toggleSidebar, closeSidebar } from './sidebar.js';
@@ -498,6 +499,11 @@ function initSidebarNav() {
     // Navigation items — use data-view attribute (CHT-1183: real hrefs;
     // let modified clicks fall through to the browser for new-tab behavior)
     document.querySelectorAll('.sidebar-nav .nav-item[data-view]').forEach(item => {
+        // Before the browser can use the href (CHT-1205): the status bar on
+        // hover, a modified or middle click, the context menu, Enter.
+        for (const type of ['mouseenter', 'focus', 'mousedown']) {
+            item.addEventListener(type, () => syncNavHref(item));
+        }
         item.addEventListener('click', (e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();

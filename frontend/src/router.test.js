@@ -32,6 +32,8 @@ import {
     saveScrollPosition,
     primeRoute,
     setActiveNav,
+    navHref,
+    syncNavHref,
 } from './router.js';
 
 describe('router', () => {
@@ -739,6 +741,36 @@ describe('router', () => {
             const popstateCalls = addEventSpy.mock.calls.filter(c => c[0] === 'popstate');
             expect(popstateCalls.length).toBe(1);
             addEventSpy.mockRestore();
+        });
+    });
+
+    describe('navHref / syncNavHref (CHT-1205)', () => {
+        it('adds the project to project-scoped views', () => {
+            getProjectFromUrl.mockReturnValue('p 1');
+            expect(navHref('issues')).toBe('/issues?project=p%201');
+            expect(navHref('my-issues')).toBe('/?project=p%201');
+            expect(navHref('documents')).toBe('/documents?project=p%201');
+        });
+
+        it('leaves team-wide views and a missing project bare', () => {
+            getProjectFromUrl.mockReturnValue('p1');
+            expect(navHref('settings')).toBe('/settings');
+            expect(navHref('people')).toBe('/people');
+            getProjectFromUrl.mockReturnValue(null);
+            expect(navHref('issues')).toBe('/issues');
+            expect(navHref('my-issues')).toBe('/');
+        });
+
+        it('rewrites a link href to match, and ignores an element with no view', () => {
+            getProjectFromUrl.mockReturnValue('p2');
+            const link = document.querySelector('[data-view="issues"]');
+            link.setAttribute('href', '/issues');
+            syncNavHref(link);
+            expect(link.getAttribute('href')).toBe('/issues?project=p2');
+            const bare = document.createElement('a');
+            syncNavHref(bare);
+            expect(bare.hasAttribute('href')).toBe(false);
+            expect(() => syncNavHref(null)).not.toThrow();
         });
     });
 });

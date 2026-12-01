@@ -103,6 +103,29 @@ const detailRouteSection = {
 const navItemFor = { board: 'issues', rituals: 'projects' };
 
 /**
+ * The address a sidebar item for `view` opens: the path, plus ?project=
+ * for a project-scoped view, as navigateTo() builds it for a plain click.
+ */
+export function navHref(view) {
+    const path = view === 'my-issues' ? '/' : `/${view}`;
+    const projectId = viewsWithProject.includes(view) ? getProjectFromUrl() : null;
+    return projectId ? `${path}?project=${encodeURIComponent(projectId)}` : path;
+}
+
+/**
+ * Point a sidebar link's href at navHref() of its view. Run just before the
+ * browser can use the href (hover, focus, mouse down), so a ctrl/cmd/middle
+ * click, "open in new tab" or a copied link keeps the project a plain click
+ * keeps (CHT-1205). The static hrefs in index.html carry no project.
+ */
+export function syncNavHref(item) {
+    const view = item?.dataset?.view;
+    if (!view) return;
+    const href = navHref(view);
+    if (item.getAttribute('href') !== href) item.setAttribute('href', href);
+}
+
+/**
  * Mark the sidebar nav item for `view` active and clear the others.
  */
 export function setActiveNav(view) {
