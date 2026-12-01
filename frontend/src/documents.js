@@ -64,6 +64,9 @@ let currentDetailDocumentId = null;
 // Bumped by every viewDocument() that is not a refresh (CHT-1240), so a
 // refresh that resolves after the user opened another document drops.
 let viewDocumentNavigationId = 0;
+// Bumped by every viewDocument(), so of two overlapping refreshes only the
+// later one renders.
+let viewDocumentRefreshSeq = 0;
 
 function isViewingDocumentDetail(documentId) {
     if (currentDetailDocumentId !== documentId) return false;
@@ -919,8 +922,11 @@ function wireDocumentCommentForm(documentId, signal, projectId = null) {
  */
 export async function viewDocument(documentId, pushHistory = true, { refresh = false } = {}) {
   const navigationId = refresh ? viewDocumentNavigationId : ++viewDocumentNavigationId;
-  const stale = () => refresh
-    && (navigationId !== viewDocumentNavigationId || !isViewingDocumentDetail(documentId));
+  const refreshSeq = ++viewDocumentRefreshSeq;
+  // A newer navigation always wins; a refresh also yields to a newer
+  // refresh and to the user having left the page.
+  const stale = () => navigationId !== viewDocumentNavigationId
+    || (refresh && (refreshSeq !== viewDocumentRefreshSeq || !isViewingDocumentDetail(documentId)));
   try {
     // Record the list's scroll position synchronously, before any await, so
     // a slow fetch can't capture a position the user has since scrolled away
@@ -1191,11 +1197,13 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
     };
     document.addEventListener('keydown', detailKeyHandler, { signal: docDetailSignal });
   } catch (e) {
-    if (!refresh) {
+    if (stale()) {
+      // The user has moved on: no toast, no navigation.
+    } else if (!refresh) {
       showApiError('load document', e);
     } else if (e?.status === 404) {
       handleRemoteDocumentDeleted(documentId);
-    } else if (!stale()) {
+    } else {
       console.error('Failed to refresh document detail:', e);
     }
   }

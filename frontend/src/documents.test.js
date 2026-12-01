@@ -1276,6 +1276,52 @@ describe('refreshDocumentsListIfActive / refreshDocumentDetailIfViewing (CHT-121
       expect(document.getElementById('document-detail-content').innerHTML).toContain('Other');
     });
 
+    it('a 404 on a refresh the user has moved on from says nothing', async () => {
+      await open();
+      showToast.mockClear();
+      mockNavigateTo.mockClear();
+      let fail;
+      api.getDocument.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+      const refresh = viewDocument('doc-1', false, { refresh: true });
+      api.getDocument.mockResolvedValue({ id: 'doc-2', title: 'Other', updated_at: '2024-01-02' });
+      await viewDocument('doc-2');
+      fail(Object.assign(new Error('Not found'), { status: 404 }));
+      await refresh;
+
+      expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('deleted'), 'warning');
+      expect(mockNavigateTo).not.toHaveBeenCalled();
+    });
+
+    it('of two overlapping refreshes, only the later one renders', async () => {
+      await open();
+      let releaseFirst;
+      api.getDocument.mockImplementationOnce(() => new Promise(r => { releaseFirst = r; }));
+      const first = viewDocument('doc-1', false, { refresh: true });
+      api.getDocument.mockResolvedValueOnce({ id: 'doc-1', title: 'Newer', updated_at: '2024-01-03' });
+      await viewDocument('doc-1', false, { refresh: true });
+      releaseFirst({ id: 'doc-1', title: 'Older', updated_at: '2024-01-02' });
+      await first;
+
+      const html = document.getElementById('document-detail-content').innerHTML;
+      expect(html).toContain('Newer');
+      expect(html).not.toContain('Older');
+    });
+
+    it('a slow click does not render over a newer one', async () => {
+      await open();
+      let releaseA;
+      api.getDocument.mockImplementationOnce(() => new Promise(r => { releaseA = r; }));
+      const a = viewDocument('doc-a');
+      api.getDocument.mockResolvedValueOnce({ id: 'doc-b', title: 'Bee', updated_at: '2024-01-03' });
+      await viewDocument('doc-b');
+      releaseA({ id: 'doc-a', title: 'Aye', updated_at: '2024-01-02' });
+      await a;
+
+      const html = document.getElementById('document-detail-content').innerHTML;
+      expect(html).toContain('Bee');
+      expect(html).not.toContain('Aye');
+    });
+
     it('a refresh does not bring back a page the user left', async () => {
       await open();
       let release;
