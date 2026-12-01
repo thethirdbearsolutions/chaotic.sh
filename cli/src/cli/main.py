@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 import webbrowser
+from pathlib import Path
+
 import click
 import httpx
 from rich.markup import escape
@@ -1342,12 +1344,14 @@ def me():
 
 
 def _display_path(path) -> str:
-    """``path`` with the home directory written as ``~`` (CHT-1196)."""
-    from pathlib import Path
-    path = Path(path)
+    """``path`` made absolute, with the home directory written as ``~``
+    (CHT-1196). Absolute first: CHAOTIC_HOME is not ~-expanded, so a
+    CHAOTIC_HOME of "~/alt" is a directory named "~" under the current
+    directory, and must not print as if it were under home."""
+    path = Path(path).absolute()
     try:
         return str(Path("~") / path.relative_to(Path.home()))
-    except ValueError:
+    except (ValueError, RuntimeError):  # RuntimeError: no home directory
         return str(path)
 
 
@@ -1363,6 +1367,9 @@ def status():
         result = {
             "profile": get_effective_profile(),
             "config_path": str(local_cfg) if local_cfg else None,
+            # The global directory, absolute (CHT-1196): credentials come
+            # from it even when a local config names the team/project.
+            "global_config_dir": str(get_global_config_file().parent.absolute()),
             "authenticated": has_credential(),
             "user": None,
             "team_id": get_current_team(),
