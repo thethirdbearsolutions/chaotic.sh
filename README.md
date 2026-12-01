@@ -60,11 +60,15 @@ Then set up your account:
 ```bash
 chaotic auth signup --name "Your Name" --email you@example.com --password "a strong password"
 chaotic team create "My Team" TEAM
-chaotic init
+chaotic project create "My Project" APP
 ```
 
-(Or skip typing out flags and run `chaotic quickstart` instead, which walks
-through account/team/project setup interactively.)
+Each line signs you in or selects what it creates, so `chaotic issue
+create "First issue"` works next. (Or skip typing out flags and run
+`chaotic quickstart` instead, which walks through account/team/project
+setup interactively. `chaotic init` is for connecting another machine to
+a server you already have an account on: it signs in through your
+browser.)
 
 Open http://localhost:24267 for the web UI.
 
