@@ -486,10 +486,6 @@ function initIssuesView() {
 }
 
 /**
- * Initialize sidebar/nav event listeners (CHT-1057)
- * Replaces inline onclick handlers on sidebar, nav, and mobile header elements.
- */
-/**
  * Keep a view link's href carrying the current project (CHT-1205), so a
  * new tab, a middle click or a copied link opens what a plain click does.
  * Synced at startup and on each project change, and again just before the
@@ -503,6 +499,10 @@ function watchNavHref(link) {
     }
 }
 
+/**
+ * Initialize sidebar/nav event listeners (CHT-1057)
+ * Replaces inline onclick handlers on sidebar, nav, and mobile header elements.
+ */
 function initSidebarNav() {
     subscribe((key) => { if (key === 'currentProject') syncAllNavHrefs(); });
 

@@ -123,10 +123,11 @@ export function syncAllNavHrefs() {
 }
 
 /**
- * Point a sidebar link's href at navHref() of its view. Run just before the
- * browser can use the href (hover, focus, mouse down), so a ctrl/cmd/middle
- * click, "open in new tab" or a copied link keeps the project a plain click
- * keeps (CHT-1205). The static hrefs in index.html carry no project.
+ * Point a view link's href (a sidebar item or a List/Board toggle link) at
+ * navHref() of its view, so a ctrl/cmd/middle click, "open in new tab" or
+ * a copied link opens this tab's project (CHT-1205). app.js runs it at
+ * startup, on each project change, and on hover, focus, pointer down and
+ * the context menu. The static hrefs in index.html carry no project.
  */
 export function syncNavHref(item) {
     const view = item?.dataset?.view;
