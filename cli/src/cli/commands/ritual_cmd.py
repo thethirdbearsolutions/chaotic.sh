@@ -992,7 +992,15 @@ def register(cli):
         project_id = m.get_current_project()
         groups = _client().get_ritual_groups(project_id)
         if m.is_json_output():
-            m.output_json(groups)
+            # Each group with its member rituals, as the text lists them.
+            rituals = _client().get_rituals(project_id) if groups else []
+            m.output_json([
+                {**g, "rituals": [
+                    {"name": r["name"], "weight": r.get("weight"), "percentage": r.get("percentage")}
+                    for r in rituals if r.get("group_id") == g["id"]
+                ]}
+                for g in groups
+            ])
             return
 
         if not groups:

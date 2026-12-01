@@ -162,6 +162,18 @@ class TestRitualReads:
         assert _json(result) == entries
         client.get_ritual_history.assert_called_once_with("test-project-123", limit=5)
 
+    def test_group_list_json_carries_members(self, cli_runner):
+        from cli.main import cli, client
+        client.get_ritual_groups = MagicMock(return_value=[{"id": "g1", "name": "checks", "selection_mode": "random_one"}])
+        client.get_rituals = MagicMock(return_value=[
+            {"name": "lint", "group_id": "g1", "weight": 2.0, "percentage": None},
+            {"name": "retro", "group_id": None},
+        ])
+        result = cli_runner.invoke(cli, ["ritual", "group", "list", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == [{"id": "g1", "name": "checks", "selection_mode": "random_one",
+                                  "rituals": [{"name": "lint", "weight": 2.0, "percentage": None}]}]
+
     def test_group_list_json_empty(self, cli_runner):
         from cli.main import cli, client
         client.get_ritual_groups = MagicMock(return_value=[])
@@ -219,3 +231,31 @@ class TestProfiles:
         data = _json(result)
         assert data["auth"] == {"method": "jwt"} and data["source"] == "default"
         assert "eyJsecret" not in result.stdout
+
+
+class TestPreconditionErrorsAreJson:
+    """A missing login, team or project answers --json with one JSON
+    object on stdout, as other failures do (CHT-1181 private loop)."""
+
+    def test_no_project(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.get_current_project", return_value=None), \
+             patch("cli.main.default_project", return_value=None, create=True):
+            result = cli_runner.invoke(cli, ["budget", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "no_project"
+
+    def test_no_team(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.get_current_team", return_value=None), \
+             patch("cli.main._default_scope", new=lambda: None):
+            result = cli_runner.invoke(cli, ["--json", "ritual", "group", "list"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "no_team"
+
+    def test_not_authenticated(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.has_credential", return_value=False):
+            result = cli_runner.invoke(cli, ["ritual", "history", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "not_authenticated"
