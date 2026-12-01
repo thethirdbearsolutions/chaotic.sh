@@ -5,7 +5,7 @@
  * Uses a registration pattern so the router has zero knowledge of specific views.
  */
 
-import { getCurrentView, setCurrentView } from './state.js';
+import { getCurrentView, setCurrentView, getCurrentProject } from './state.js';
 import { getProjectFromUrl } from './url-helpers.js';
 
 // View handler registry: { viewName: loadFunction }
@@ -103,13 +103,23 @@ const detailRouteSection = {
 const navItemFor = { board: 'issues', rituals: 'projects' };
 
 /**
- * The address a sidebar item for `view` opens: the path, plus ?project=
- * for a project-scoped view, as navigateTo() builds it for a plain click.
+ * The address a link to `view` should open in a new tab: the path, plus
+ * ?project= for a project-scoped view. The project is this tab's current
+ * one (null for "All projects"), not the saved one, which every tab
+ * shares (PR #567 review).
  */
 export function navHref(view) {
     const path = view === 'my-issues' ? '/' : `/${view}`;
-    const projectId = viewsWithProject.includes(view) ? getProjectFromUrl() : null;
+    const projectId = viewsWithProject.includes(view) ? getCurrentProject() : null;
     return projectId ? `${path}?project=${encodeURIComponent(projectId)}` : path;
+}
+
+/**
+ * syncNavHref() every sidebar link and Issues List/Board toggle link.
+ */
+export function syncAllNavHrefs() {
+    document.querySelectorAll('.sidebar-nav .nav-item[data-view], .issues-layout-toggle a[data-view]')
+        .forEach(syncNavHref);
 }
 
 /**

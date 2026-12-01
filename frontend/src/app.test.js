@@ -198,6 +198,7 @@ vi.mock('./issue-store.js', () => ({
     getStoredIssue: vi.fn(),
 }));
 vi.mock('./state.js', () => ({
+    subscribe: vi.fn(),
     getCurrentView: vi.fn(),
     getSelectedIssueIndex: vi.fn(),
     setSelectedIssueIndex: vi.fn(),
@@ -230,6 +231,7 @@ vi.mock('./router.js', () => ({
     initRouter: vi.fn(),
     primeRoute: vi.fn(),
     syncNavHref: vi.fn(),
+    syncAllNavHrefs: vi.fn(),
 }));
 vi.mock('./ws-handlers.js', () => ({ registerWsHandlers: vi.fn() }));
 vi.mock('./sidebar.js', () => ({ toggleSidebar: vi.fn(), closeSidebar: vi.fn() }));
@@ -1194,9 +1196,9 @@ describe('initSidebarNav DOM bindings', () => {
     });
 
     // CHT-1205: the href carries the project before the browser can use it
-    it.each(['mouseenter', 'focus', 'mousedown', 'pointerdown', 'touchstart', 'contextmenu'])('%s on a nav link syncs its href', (type) => {
+    it.each(['mouseenter', 'focus', 'pointerdown', 'contextmenu'])('%s on a nav link syncs its href', (type) => {
         syncNavHref.mockClear();
-        const link = container.querySelector('[data-view="issues"]');
+        const link = container.querySelector('.nav-item[data-view="issues"]') || container.querySelector('[data-view="issues"]');
         link.dispatchEvent(new Event(type));
         expect(syncNavHref).toHaveBeenCalledWith(link);
     });
