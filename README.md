@@ -64,7 +64,10 @@ chaotic project create "My Project" APP
 ```
 
 Each line signs you in or selects what it creates, so `chaotic issue
-create "First issue"` works next. (Or skip typing out flags and run
+create "First issue"` works next. The team and project you select are
+saved for the current directory (in a `.chaotic` file there, or at the
+root of the git repository you are in), so run later commands from the
+same place, or pass `--project`. (Or skip typing out flags and run
 `chaotic quickstart` instead, which walks through account/team/project
 setup interactively. `chaotic init` is for connecting another machine to
 a server you already have an account on: it signs in through your
