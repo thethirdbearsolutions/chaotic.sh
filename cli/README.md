@@ -28,8 +28,8 @@ chaotic config set-url https://your-api-server.com
 
 ### Sign up / Login
 ```bash
-chaotic auth signup
-chaotic auth login
+chaotic auth signup --name "Your Name" --email you@example.com --password "a strong password"
+chaotic auth login --email you@example.com --password "a strong password"
 ```
 
 ### Verify your email address
