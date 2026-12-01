@@ -143,7 +143,9 @@ import {
     noteSkippedDetailRefresh,
     abandonIssueLoad,
     ritualsAwaitingApproval,
+    syncDescriptionDraftBadge,
 } from './issue-detail-view.js';
+import { setDescriptionDraft as storeDescriptionDraft } from './storage.js';
 
 // Combine every registerActions({...}) call this module made at import time
 // into one lookup, so tests can invoke a delegated handler directly (CHT-1214)
@@ -2536,5 +2538,26 @@ describe('issue-detail-view', () => {
 
             expect(showApiError).toHaveBeenCalledWith('remove relation', expect.objectContaining({ message: 'not found' }));
         });
+    });
+});
+
+describe('syncDescriptionDraftBadge (CHT-1235)', () => {
+    it('flips the Edit button to Draft and back with the stored draft, for that issue only', () => {
+        document.body.innerHTML = `
+            <button class="description-edit-btn" data-issue-id="i1">Edit<span class="sr-only"> description</span></button>
+            <button class="description-edit-btn" data-issue-id="i2">Edit<span class="sr-only"> description</span></button>`;
+        const [one, two] = document.querySelectorAll('.description-edit-btn');
+
+        storeDescriptionDraft('i1', 'half-written', 'old');
+        syncDescriptionDraftBadge('i1');
+        expect(one.classList.contains('has-draft')).toBe(true);
+        expect(one.querySelector('.draft-indicator').textContent).toBe('Draft');
+        expect(two.classList.contains('has-draft')).toBe(false);
+
+        storeDescriptionDraft('i1', null);
+        syncDescriptionDraftBadge('i1');
+        expect(one.classList.contains('has-draft')).toBe(false);
+        expect(one.textContent).toContain('Edit');
+        document.body.innerHTML = '';
     });
 });

@@ -9,7 +9,7 @@ import { api } from './api.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { escapeHtml, escapeAttr } from './utils.js';
 import { getEstimateOptions, loadProjects } from './projects.js';
-import { viewIssue } from './issue-detail-view.js';
+import { viewIssue, syncDescriptionDraftBadge } from './issue-detail-view.js';
 import { navigateTo } from './router.js';
 import { loadIssues } from './issues-view.js';
 import { registerActions } from './event-delegation.js';
@@ -125,6 +125,9 @@ export async function showEditIssueModal(issueId) {
                 } else {
                     setDescriptionDraft(issueId, null);
                 }
+                // The issue page behind the modal shows the same draft
+                // (CHT-1235).
+                syncDescriptionDraftBadge(issueId);
             });
         }
     } catch (e) {

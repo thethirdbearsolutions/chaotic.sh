@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Fixed
+
+- On an issue page in the web app, the description's Edit button turns into "Draft" as soon as you type a description change in the Edit Issue dialog, and back when you undo it, instead of only after the page re-renders (CHT-1235).
+
 ## [0.1.3] - 2026-11-05
 
 File attachments, profile photos and a team roster, CLI writes that are

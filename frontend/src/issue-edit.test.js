@@ -40,6 +40,7 @@ vi.mock('./projects.js', () => ({
 
 vi.mock('./issue-detail-view.js', () => ({
     viewIssue: vi.fn().mockResolvedValue(),
+    syncDescriptionDraftBadge: vi.fn(),
 }));
 
 vi.mock('./router.js', () => ({
@@ -57,7 +58,7 @@ vi.mock('./event-delegation.js', () => ({
 import { api } from './api.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { loadProjects } from './projects.js';
-import { viewIssue } from './issue-detail-view.js';
+import { viewIssue, syncDescriptionDraftBadge } from './issue-detail-view.js';
 import { navigateTo } from './router.js';
 import { loadIssues } from './issues-view.js';
 import { registerActions } from './event-delegation.js';
@@ -123,6 +124,20 @@ describe('issue-edit', () => {
         // draft, never silently; stale/legacy drafts warn and stay unloaded
         // (PR #209 review finding 1).
         describe('description draft persistence (CHT-1214)', () => {
+            it('typing in the modal updates the issue page\'s draft badge (CHT-1235)', async () => {
+                await showEditIssueModal('issue-1');
+                syncDescriptionDraftBadge.mockClear();
+                const descEl = document.getElementById('edit-issue-description');
+                descEl.value = 'changed';
+                descEl.dispatchEvent(new Event('input'));
+                expect(getDescriptionDraft('issue-1')).toBe('changed');
+                expect(syncDescriptionDraftBadge).toHaveBeenCalledWith('issue-1');
+                descEl.value = 'Original description';
+                descEl.dispatchEvent(new Event('input'));
+                expect(getDescriptionDraft('issue-1')).toBeNull();
+                expect(syncDescriptionDraftBadge).toHaveBeenCalledTimes(2);
+            });
+
             it('loads server description when there is no draft', async () => {
                 await showEditIssueModal('issue-1');
 

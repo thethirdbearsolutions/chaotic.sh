@@ -31,6 +31,35 @@ import { attachRichComposer, focusComposer, isRichComposerBusy, captureComposerF
 // Re-exported here too so existing imports of these from issue-detail-view.js
 // (this module's own test file, epic-detail-view.js) keep working unchanged.
 import { processTextNodes, addIssueLinks, addIssueLinksAndMentions, renderCommentContent, renderDescriptionContent } from './rich-text.js';
+
+/**
+ * The description Edit button's label: "Draft" while an unsaved
+ * description draft exists, else "Edit".
+ * @param {boolean} hasDraft
+ */
+function descriptionEditLabel(hasDraft) {
+    return hasDraft
+        ? '<span class="draft-indicator" title="Unsaved draft">Draft</span><span class="sr-only">: edit description (unsaved draft)</span>'
+        : 'Edit<span class="sr-only"> description</span>';
+}
+
+/**
+ * Bring an issue's description Edit/Draft button in line with its stored
+ * draft, without re-rendering the page (CHT-1235). The Edit Issue modal
+ * writes the same draft slot, and the page behind it used to keep showing
+ * "Edit" (or a stale "Draft") until the next full render.
+ * @param {string} issueId
+ */
+export function syncDescriptionDraftBadge(issueId) {
+    const hasDraft = !!getDescriptionDraft(issueId);
+    document.querySelectorAll('.description-edit-btn[data-issue-id]').forEach(btn => {
+        if (btn.dataset.issueId !== issueId) return;
+        if (btn.classList.contains('has-draft') === hasDraft) return;
+        btn.classList.toggle('has-draft', hasDraft);
+        btn.innerHTML = descriptionEditLabel(hasDraft);
+    });
+}
+
 export { processTextNodes, addIssueLinks, addIssueLinksAndMentions, renderCommentContent, renderDescriptionContent };
 
 // Module state
@@ -862,9 +891,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
                     <div class="issue-detail-description">
                         <div class="section-header description-edit-row">
                             <button type="button" class="description-edit-btn${getDescriptionDraft(issue.id) ? ' has-draft' : ''}" data-action="edit-description" data-issue-id="${escapeAttr(issue.id)}">
-                                ${getDescriptionDraft(issue.id)
-                                    ? '<span class="draft-indicator" title="Unsaved draft">Draft</span><span class="sr-only">: edit description (unsaved draft)</span>'
-                                    : 'Edit<span class="sr-only"> description</span>'}
+                                ${descriptionEditLabel(!!getDescriptionDraft(issue.id))}
                             </button>
                         </div>
                         <div class="description-content markdown-body ${!issue.description ? 'empty' : ''}" data-action="edit-description" data-issue-id="${escapeAttr(issue.id)}">
