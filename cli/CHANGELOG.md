@@ -7,10 +7,6 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
-### Fixed
-
-- The README's manual-install setup can be pasted as is: its third line is now `chaotic project create "My Project" APP` instead of `chaotic init`, which waited on a browser sign-in and created no project (CHT-1227).
-
 ## [0.1.3] - 2026-11-05
 
 File attachments, profile photos and a team roster, CLI writes that are
