@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Fixed
+
+- `chaotic status` now names the global config directory it reads, and `status --json` reports it as `global_config_dir`. With `CHAOTIC_HOME=/srv/chaotic` set, the header reads `(global /srv/chaotic)` instead of always claiming `~/.chaotic` (CHT-1196).
+
 ## [0.1.3] - 2026-11-05
 
 File attachments, profile photos and a team roster, CLI writes that are

@@ -277,3 +277,79 @@ class TestStatus:
         assert result.exit_code == 0
         assert 'No team selected' in result.output
         assert 'No project selected' in result.output
+
+
+class TestStatusGlobalConfigLabel:
+    """The context header names the global directory actually in use (CHT-1196)."""
+
+    def _status(self, cli_runner, config_file):
+        from cli.main import cli
+
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'), \
+             patch('cli.main.get_global_config_file', return_value=config_file):
+            return cli_runner.invoke(cli, ['status'])
+
+    def test_chaotic_home_elsewhere_is_shown(self, cli_runner, tmp_path, monkeypatch):
+        monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "somebody")
+        tmp_path = tmp_path / ("long-directory-name-" * 4)
+        result = self._status(cli_runner, tmp_path / "alt-home" / "config.json")
+        assert result.exit_code == 0
+        # Unwrapped: a long path is on one line, so it can be copied.
+        assert f"(global {tmp_path / 'alt-home'})" in result.output
+        flat = _flat(result.output)
+        assert "~/.chaotic" not in flat
+
+    def test_default_home_is_abbreviated(self, cli_runner):
+        from pathlib import Path
+
+        result = self._status(cli_runner, Path.home() / ".chaotic" / "config.json")
+        assert result.exit_code == 0
+        assert "(global ~/.chaotic)" in _flat(result.output)
+
+    def test_the_real_global_directory_reaches_the_label(self, cli_runner, tmp_path, monkeypatch):
+        """Not patching get_global_config_file: the directory config.py
+        reads (set from CHAOTIC_HOME at import) is what status prints."""
+        from cli import config
+        from cli.main import cli
+        monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "somebody")
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path / "srv" / "chaotic")
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'):
+            result = cli_runner.invoke(cli, ['status'])
+        assert f"(global {tmp_path / 'srv' / 'chaotic'})" in result.output
+
+    def test_a_relative_or_tilde_home_prints_absolute(self, cli_runner, tmp_path, monkeypatch):
+        """CHAOTIC_HOME="~/alt" is not expanded: it is ./~/alt, and must
+        not print as if it were under the home directory."""
+        from pathlib import Path
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "somebody")
+        result = self._status(cli_runner, Path("~/alt") / "config.json")
+        assert f"(global {tmp_path / '~' / 'alt'})" in result.output
+
+    def test_markup_in_the_path_is_printed_literally(self, cli_runner, tmp_path, monkeypatch):
+        monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "somebody")
+        result = self._status(cli_runner, tmp_path / "[red]x" / "config.json")
+        assert "[red]x" in result.output
+
+    def test_json_names_the_global_directory(self, cli_runner, tmp_path):
+        import json as _j
+        from cli.main import cli
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'), \
+             patch('cli.main.get_global_config_file', return_value=tmp_path / "h" / "config.json"):
+            result = cli_runner.invoke(cli, ['status', '--json'])
+        assert _j.loads(result.stdout)["global_config_dir"] == str(tmp_path / "h")

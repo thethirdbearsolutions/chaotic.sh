@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 import webbrowser
+from pathlib import Path
+
 import click
 import httpx
 from rich.markup import escape
@@ -1341,6 +1343,18 @@ def me():
     console.print(Panel(f"[bold]{esc(user['name'])}[/bold]\n{esc(user['email'])}", title="Current User"))
 
 
+def _display_path(path) -> str:
+    """``path`` made absolute, with the home directory written as ``~``
+    (CHT-1196). Absolute first: CHAOTIC_HOME is not ~-expanded, so a
+    CHAOTIC_HOME of "~/alt" is a directory named "~" under the current
+    directory, and must not print as if it were under home."""
+    path = Path(path).absolute()
+    try:
+        return str(Path("~") / path.relative_to(Path.home()))
+    except (ValueError, RuntimeError):  # RuntimeError: no home directory
+        return str(path)
+
+
 # Shortcut: 'status' to show current context
 @cli.command("status")
 @json_option
@@ -1353,6 +1367,9 @@ def status():
         result = {
             "profile": get_effective_profile(),
             "config_path": str(local_cfg) if local_cfg else None,
+            # The global directory, absolute (CHT-1196): credentials come
+            # from it even when a local config names the team/project.
+            "global_config_dir": str(get_global_config_file().parent.absolute()),
             "authenticated": has_credential(),
             "user": None,
             "team_id": get_current_team(),
@@ -1388,14 +1405,16 @@ def status():
     if local_config:
         config_type_markup = f"[dim](local: {esc(local_config)})[/dim]"
     else:
-        config_type_markup = "[dim](global ~/.chaotic)[/dim]"
+        # The real global directory: CHAOTIC_HOME moves it (CHT-1196).
+        config_type_markup = f"[dim](global {esc(_display_path(get_global_config_file().parent))})[/dim]"
 
     # Show profile if not default
     current_profile = get_effective_profile()
     if current_profile != "default":
         config_type_markup = f"[cyan](profile: {esc(current_profile)})[/cyan] {config_type_markup}"
 
-    console.print(f"[bold]Current Context[/bold] {config_type_markup}\n")
+    # soft_wrap: a long path stays on one line, copyable (CHT-1196).
+    console.print(f"[bold]Current Context[/bold] {config_type_markup}\n", soft_wrap=True)
 
     # Auth status (CHT-478)
     if has_credential():
