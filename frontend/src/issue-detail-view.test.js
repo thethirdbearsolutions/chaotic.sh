@@ -143,7 +143,9 @@ import {
     noteSkippedDetailRefresh,
     abandonIssueLoad,
     ritualsAwaitingApproval,
+    syncDescriptionDraftBadge,
 } from './issue-detail-view.js';
+import { setDescriptionDraft as storeDescriptionDraft } from './storage.js';
 
 // Combine every registerActions({...}) call this module made at import time
 // into one lookup, so tests can invoke a delegated handler directly (CHT-1214)
@@ -1910,6 +1912,20 @@ describe('issue-detail-view', () => {
             localStorage.removeItem('chaotic_description_draft_i1');
         });
 
+        it('cancel turns a "Draft" button back into "Edit" (CHT-1235)', async () => {
+            setCurrentDetailIssue({ id: 'i1', description: 'Original' });
+            localStorage.setItem('chaotic_description_draft_i1', 'Draft');
+            document.querySelector('.section-header')?.insertAdjacentHTML('beforeend',
+                '<button class="description-edit-btn has-draft" data-issue-id="i1"><span class="draft-indicator">Draft</span></button>');
+
+            await editDescription('i1');
+            document.getElementById('cancel-description-edit').click();
+
+            const btn = document.querySelector('.description-edit-btn[data-issue-id="i1"]');
+            expect(btn.classList.contains('has-draft')).toBe(false);
+            expect(btn.textContent).toContain('Edit');
+        });
+
         it('clears description draft on cancel (CHT-1041)', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Original' });
             localStorage.setItem('chaotic_description_draft_i1', 'Draft');
@@ -2536,5 +2552,26 @@ describe('issue-detail-view', () => {
 
             expect(showApiError).toHaveBeenCalledWith('remove relation', expect.objectContaining({ message: 'not found' }));
         });
+    });
+});
+
+describe('syncDescriptionDraftBadge (CHT-1235)', () => {
+    it('flips the Edit button to Draft and back with the stored draft, for that issue only', () => {
+        document.body.innerHTML = `
+            <button class="description-edit-btn" data-issue-id="i1">Edit<span class="sr-only"> description</span></button>
+            <button class="description-edit-btn" data-issue-id="i2">Edit<span class="sr-only"> description</span></button>`;
+        const [one, two] = document.querySelectorAll('.description-edit-btn');
+
+        storeDescriptionDraft('i1', 'half-written', 'old');
+        syncDescriptionDraftBadge('i1');
+        expect(one.classList.contains('has-draft')).toBe(true);
+        expect(one.querySelector('.draft-indicator').textContent).toBe('Draft');
+        expect(two.classList.contains('has-draft')).toBe(false);
+
+        storeDescriptionDraft('i1', null);
+        syncDescriptionDraftBadge('i1');
+        expect(one.classList.contains('has-draft')).toBe(false);
+        expect(one.textContent).toContain('Edit');
+        document.body.innerHTML = '';
     });
 });

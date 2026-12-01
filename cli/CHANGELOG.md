@@ -9,12 +9,13 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- On an issue page in the web app, the description's Edit button now turns to "Draft" as soon as you change the description in the Edit Issue dialog, and back to "Edit" when you undo that or discard the draft with Cancel in the page's description editor. It used to wait for a redraw (CHT-1235).
 - `chaotic status` now names the global config directory it reads, and `status --json` reports it as `global_config_dir`. With `CHAOTIC_HOME=/srv/chaotic` set, the header reads `(global /srv/chaotic)` instead of always claiming `~/.chaotic` (CHT-1196).
-- `--json` now works on `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list`, `template export` and `profile list`/`current`/`show`, which used to ignore it and print text, e.g. `chaotic ritual pending CHT-12 --json`. A missing login, team or project is now a JSON error too, and `ritual status` with a blank ticket id is a usage error (exit 2) instead of exiting 0 (CHT-1181).
-- `chaotic system reconfigure` no longer leaves a broken server behind when the server fails to start on the new host or port. It stops it, puts `server.json`, the service file and `chaotic.socket` back, starts the server as it was, and says so (CHT-773).
+- Scripts can now use `--json` with `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list`, `template export` and `profile list`/`current`/`show`, which used to ignore it. Not being logged in or having no team or project set is now a JSON error too. `ritual status` with a blank ticket id now exits 2, not 0 (CHT-1181).
+- If `chaotic system reconfigure` changes the host or port and the server then fails to start, your previous settings are now restored and the server restarted as it was, with a message saying so. It used to leave the server down on the new settings (CHT-773).
 - Opening a web app link in a new tab now keeps the project you are in. Ctrl/cmd-click, middle-click, "Open in new tab" or a copied link on a sidebar item or the Issues List/Board toggle used to open with no project, or with another tab's (CHT-1205).
-- In the web app, Back and Forward now bring back the project named in the page's address. Going from one project's Epics or Documents to another's and pressing Back used to show the first page with the second project still selected (CHT-1233).
-- An open document in the web app now catches up after live updates reconnect. Edits and comments made by others while your connection was down used to stay hidden until the next change arrived; a document deleted meanwhile now closes with a notice instead of an error (CHT-1240).
+- Back and Forward in the web app now switch to the right project. Going from one project's Epics or Documents page to another project's and pressing Back used to show the first project's page with the second project still selected (CHT-1233).
+- An open document in the web app now catches up when your connection comes back. Edits and comments others made while you were offline used to stay hidden until the next change arrived; a document deleted meanwhile now closes with a notice instead of an error (CHT-1240).
 
 ## [0.1.3] - 2026-11-05
 
