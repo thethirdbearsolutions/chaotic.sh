@@ -16,7 +16,7 @@ import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSpri
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh } from './issue-detail-view.js';
-import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted } from './documents.js';
+import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, getCurrentDetailDocumentId } from './documents.js';
 import { navigateTo } from './router.js';
 import { showToast } from './ui.js';
 import { formatPriority, formatIssueType } from './utils.js';
@@ -650,4 +650,8 @@ function handleReconnected() {
     // (CHT-1237), so refresh it as well, not instead.
     const detailIssueId = openDetailIssueId();
     if (detailIssueId) refreshOpenDetail(detailIssueId);
+    // An open document too (CHT-1240): a missed edit or comment would
+    // otherwise stay unseen until the next one arrives.
+    const detailDocumentId = getCurrentDetailDocumentId();
+    if (detailDocumentId) refreshDocumentDetailIfViewing(detailDocumentId);
 }

@@ -417,6 +417,16 @@ export function refreshDocumentsListIfActive() {
  * document id actually loaded into this view and its DOM visibility.
  * @param {string} documentId
  */
+/**
+ * The id of the document loaded into the detail view, or null (CHT-1240).
+ * It may still be set after the view was left: refreshDocumentDetailIfViewing()
+ * checks the view is showing before it refetches.
+ * @returns {string|null}
+ */
+export function getCurrentDetailDocumentId() {
+  return currentDetailDocumentId || null;
+}
+
 export function refreshDocumentDetailIfViewing(documentId) {
   if (!isViewingDocumentDetail(documentId)) return;
   viewDocument(documentId, false).catch(e => console.error('Failed to refresh document detail:', e));
