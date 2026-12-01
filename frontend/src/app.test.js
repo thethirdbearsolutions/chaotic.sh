@@ -1194,7 +1194,7 @@ describe('initSidebarNav DOM bindings', () => {
     });
 
     // CHT-1205: the href carries the project before the browser can use it
-    it.each(['mouseenter', 'focus', 'mousedown'])('%s on a nav link syncs its href', (type) => {
+    it.each(['mouseenter', 'focus', 'mousedown', 'pointerdown', 'touchstart', 'contextmenu'])('%s on a nav link syncs its href', (type) => {
         syncNavHref.mockClear();
         const link = container.querySelector('[data-view="issues"]');
         link.dispatchEvent(new Event(type));

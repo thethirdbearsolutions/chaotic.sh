@@ -500,8 +500,10 @@ function initSidebarNav() {
     // let modified clicks fall through to the browser for new-tab behavior)
     document.querySelectorAll('.sidebar-nav .nav-item[data-view]').forEach(item => {
         // Before the browser can use the href (CHT-1205): the status bar on
-        // hover, a modified or middle click, the context menu, Enter.
-        for (const type of ['mouseenter', 'focus', 'mousedown']) {
+        // hover, a modified or middle click, the context menu, Enter, and a
+        // touch long-press (pointerdown/touchstart; contextmenu for the
+        // keyboard's menu key).
+        for (const type of ['mouseenter', 'focus', 'mousedown', 'pointerdown', 'touchstart', 'contextmenu']) {
             item.addEventListener(type, () => syncNavHref(item));
         }
         item.addEventListener('click', (e) => {
