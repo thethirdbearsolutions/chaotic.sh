@@ -113,6 +113,7 @@ import {
     setCurrentProject,
     setCurrentDetailIssue,
     setCurrentDetailSprints,
+    subscribe,
 } from './state.js';
 import { initIssueTooltip, hideTooltip } from './issue-tooltip.js';
 import {
@@ -122,6 +123,8 @@ import {
     configureRouter,
     registerViews,
     primeRoute,
+    syncNavHref,
+    syncAllNavHrefs,
 } from './router.js';
 import { registerWsHandlers } from './ws-handlers.js';
 import { toggleSidebar, closeSidebar } from './sidebar.js';
@@ -483,10 +486,26 @@ function initIssuesView() {
 }
 
 /**
+ * Keep a view link's href carrying the current project (CHT-1205), so a
+ * new tab, a middle click or a copied link opens what a plain click does.
+ * Synced at startup and on each project change, and again just before the
+ * browser can use it (hover, focus, pointer or touch press, context menu),
+ * which covers a change this tab did not see.
+ */
+function watchNavHref(link) {
+    syncNavHref(link);
+    for (const type of ['mouseenter', 'focus', 'pointerdown', 'contextmenu']) {
+        link.addEventListener(type, () => syncNavHref(link), { passive: true });
+    }
+}
+
+/**
  * Initialize sidebar/nav event listeners (CHT-1057)
  * Replaces inline onclick handlers on sidebar, nav, and mobile header elements.
  */
 function initSidebarNav() {
+    subscribe((key) => { if (key === 'currentProject') syncAllNavHrefs(); });
+
     // Team selector dropdown
     const teamSelector = document.querySelector('.team-selector');
     if (teamSelector) teamSelector.addEventListener('click', () => toggleTeamDropdown());
@@ -498,6 +517,7 @@ function initSidebarNav() {
     // Navigation items — use data-view attribute (CHT-1183: real hrefs;
     // let modified clicks fall through to the browser for new-tab behavior)
     document.querySelectorAll('.sidebar-nav .nav-item[data-view]').forEach(item => {
+        watchNavHref(item);
         item.addEventListener('click', (e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();
@@ -514,6 +534,7 @@ function initSidebarNav() {
     // layouts carry the toggle. Focus follows to the same toggle in the
     // view it opened, since the one clicked is now hidden.
     document.querySelectorAll('.issues-layout-toggle a[data-view]').forEach(link => {
+        watchNavHref(link);
         link.addEventListener('click', (e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();

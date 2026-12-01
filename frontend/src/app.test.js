@@ -198,6 +198,7 @@ vi.mock('./issue-store.js', () => ({
     getStoredIssue: vi.fn(),
 }));
 vi.mock('./state.js', () => ({
+    subscribe: vi.fn(),
     getCurrentView: vi.fn(),
     getSelectedIssueIndex: vi.fn(),
     setSelectedIssueIndex: vi.fn(),
@@ -229,6 +230,8 @@ vi.mock('./router.js', () => ({
     registerViews: vi.fn((views) => { registeredViews = views; }),
     initRouter: vi.fn(),
     primeRoute: vi.fn(),
+    syncNavHref: vi.fn(),
+    syncAllNavHrefs: vi.fn(),
 }));
 vi.mock('./ws-handlers.js', () => ({ registerWsHandlers: vi.fn() }));
 vi.mock('./sidebar.js', () => ({ toggleSidebar: vi.fn(), closeSidebar: vi.fn() }));
@@ -270,7 +273,7 @@ import { initApp, showSignedOut } from './init.js';
 import { initIssueTooltip } from './issue-tooltip.js';
 import { closeSidebar } from './sidebar.js';
 import { hideTooltip } from './issue-tooltip.js';
-import { navigateTo, navigateToEpicByIdentifier } from './router.js';
+import { navigateTo, navigateToEpicByIdentifier, syncNavHref, syncAllNavHrefs } from './router.js';
 import { isQuoteTooltipVisible } from './quote-comment.js';
 import { createKeyboardHandler, createModifierKeyHandler, createListNavigationHandler, createDocListNavigationHandler, createInboxNavigationHandler, createSidebarNavigationHandler, createSimpleListNavigationHandler, isAnyDetailViewActive, focusMainContent } from './keyboard.js';
 import { initEventDelegation } from './event-delegation.js';
@@ -1140,6 +1143,7 @@ describe('initSidebarNav DOM bindings', () => {
                 <a class="nav-item" data-view="issues" href="/issues">Issues</a>
                 <a class="nav-item" data-view="board" href="/board">Board</a>
             </nav>
+            <nav class="issues-layout-toggle"><a data-view="board" href="/board">Board</a></nav>
             <div class="user-menu"></div>
             <div class="sidebar-backdrop"></div>
             <button id="hamburger-btn"></button>
@@ -1190,6 +1194,31 @@ describe('initSidebarNav DOM bindings', () => {
         const link = container.querySelector('[data-view="issues"]');
         link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
         expect(focusMainContent).not.toHaveBeenCalled();
+    });
+
+    // CHT-1205: the href carries the project before the browser can use it
+    it.each(['mouseenter', 'focus', 'pointerdown', 'contextmenu'])('%s on a nav link syncs its href', (type) => {
+        syncNavHref.mockClear();
+        const link = container.querySelector('.nav-item[data-view="issues"]');
+        link.dispatchEvent(new Event(type));
+        expect(syncNavHref).toHaveBeenCalledWith(link);
+    });
+
+    it('pointerdown on a List/Board toggle link syncs its href too', () => {
+        syncNavHref.mockClear();
+        const link = container.querySelector('.issues-layout-toggle a[data-view="board"]');
+        link.dispatchEvent(new Event('pointerdown'));
+        expect(syncNavHref).toHaveBeenCalledWith(link);
+    });
+
+    it('a project change re-syncs every view link; other keys do not', async () => {
+        const { subscribe } = await import('./state.js');
+        const listeners = subscribe.mock.calls.map(c => c[0]);
+        syncAllNavHrefs.mockClear();
+        listeners.forEach(fn => fn('currentView', 'issues'));
+        expect(syncAllNavHrefs).not.toHaveBeenCalled();
+        listeners.forEach(fn => fn('currentProject', 'p1'));
+        expect(syncAllNavHrefs).toHaveBeenCalled();
     });
 
     // CHT-1183: real hrefs on nav items; modified clicks fall through to the browser

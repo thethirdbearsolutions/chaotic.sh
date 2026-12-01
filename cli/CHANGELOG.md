@@ -12,6 +12,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - `chaotic status` now names the global config directory it reads, and `status --json` reports it as `global_config_dir`. With `CHAOTIC_HOME=/srv/chaotic` set, the header reads `(global /srv/chaotic)` instead of always claiming `~/.chaotic` (CHT-1196).
 - `--json` now works on `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list`, `template export` and `profile list`/`current`/`show`, which used to ignore it and print text, e.g. `chaotic ritual pending CHT-12 --json`. A missing login, team or project is now a JSON error too, and `ritual status` with a blank ticket id is a usage error (exit 2) instead of exiting 0 (CHT-1181).
 - `chaotic system reconfigure` no longer leaves a broken server behind when the server fails to start on the new host or port. It stops it, puts `server.json`, the service file and `chaotic.socket` back, starts the server as it was, and says so (CHT-773).
+- Opening a web app link in a new tab now keeps the project you are in. Ctrl/cmd-click, middle-click, "Open in new tab" or a copied link on a sidebar item or the Issues List/Board toggle used to open with no project, or with another tab's (CHT-1205).
 
 ## [0.1.3] - 2026-11-05
 

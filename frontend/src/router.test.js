@@ -7,9 +7,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 // A one-field store, so primeRoute()'s null and handleRoute()'s fallback
 // can be observed (CHT-1971).
 let mockView = 'my-issues';
+let mockProject = null;
 vi.mock('./state.js', () => ({
     setCurrentView: vi.fn((v) => { mockView = v; }),
     getCurrentView: vi.fn(() => mockView),
+    getCurrentProject: vi.fn(() => mockProject),
 }));
 
 // Mock url-helpers.js
@@ -32,6 +34,9 @@ import {
     saveScrollPosition,
     primeRoute,
     setActiveNav,
+    navHref,
+    syncNavHref,
+    syncAllNavHrefs,
 } from './router.js';
 
 describe('router', () => {
@@ -739,6 +744,54 @@ describe('router', () => {
             const popstateCalls = addEventSpy.mock.calls.filter(c => c[0] === 'popstate');
             expect(popstateCalls.length).toBe(1);
             addEventSpy.mockRestore();
+        });
+    });
+
+    describe('navHref / syncNavHref (CHT-1205)', () => {
+        afterEach(() => { mockProject = null; });
+
+        it('adds this tab\'s current project to project-scoped views', () => {
+            mockProject = 'p 1';
+            expect(navHref('issues')).toBe('/issues?project=p%201');
+            expect(navHref('my-issues')).toBe('/?project=p%201');
+            expect(navHref('board')).toBe('/board?project=p%201');
+        });
+
+        it('ignores the saved project other tabs share (PR #567 review)', () => {
+            mockProject = 'mine';
+            getProjectFromUrl.mockReturnValue('theirs');
+            expect(navHref('issues')).toBe('/issues?project=mine');
+            mockProject = null;  // "All projects" in this tab
+            expect(navHref('issues')).toBe('/issues');
+        });
+
+        it('leaves team-wide views bare', () => {
+            mockProject = 'p1';
+            expect(navHref('settings')).toBe('/settings');
+            expect(navHref('people')).toBe('/people');
+            expect(navHref('inbox')).toBe('/inbox');
+        });
+
+        it('rewrites a link href to match, and ignores an element with no view', () => {
+            mockProject = 'p2';
+            const link = document.querySelector('[data-view="issues"]');
+            link.setAttribute('href', '/issues');
+            syncNavHref(link);
+            expect(link.getAttribute('href')).toBe('/issues?project=p2');
+            const bare = document.createElement('a');
+            syncNavHref(bare);
+            expect(bare.hasAttribute('href')).toBe(false);
+            expect(() => syncNavHref(null)).not.toThrow();
+        });
+
+        it('syncAllNavHrefs covers sidebar items and the List/Board toggle', () => {
+            mockProject = 'p3';
+            document.body.innerHTML = `
+                <nav class="sidebar-nav"><a class="nav-item" data-view="epics" href="/epics"></a></nav>
+                <nav class="issues-layout-toggle"><a data-view="board" href="/board"></a></nav>`;
+            syncAllNavHrefs();
+            expect(document.querySelector('[data-view="epics"]').getAttribute('href')).toBe('/epics?project=p3');
+            expect(document.querySelector('[data-view="board"]').getAttribute('href')).toBe('/board?project=p3');
         });
     });
 });
