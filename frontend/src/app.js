@@ -71,6 +71,7 @@ import {
     showCreateProjectRitualModal,
     chooseAllProjects,
     syncProjectSwitcher,
+    adoptProjectFromHistory,
     PROJECT_SWITCHER_ID,
 } from './projects.js';
 import { getProjectFromUrl } from './url-helpers.js';
@@ -198,13 +199,14 @@ configureRouter({
         }
         return false;
     },
-    restoreProject: () => {
+    restoreProject: ({ fromHistory = false } = {}) => {
         const urlProject = getProjectFromUrl();
         // Unchanged: setting it again would re-run every project
         // subscriber (the issues view clears its filters), on each Back.
         if (urlProject === getCurrentProject()) return;
         if (urlProject && getProjects().some(p => p.id === urlProject)) {
-            setCurrentProject(urlProject);
+            if (fromHistory) adoptProjectFromHistory(urlProject);
+            else setCurrentProject(urlProject);
         }
     },
     issueNavigate: (identifier) => viewIssueByPath(identifier),

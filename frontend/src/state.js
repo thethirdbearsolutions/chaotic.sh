@@ -194,6 +194,13 @@ export const setCurrentTeam = (team) => setState('currentTeam', team);
 
 export const getCurrentProject = () => state.currentProject;
 export const setCurrentProject = (projectId) => setState('currentProject', projectId || null);
+/**
+ * Set the current project without notifying subscribers (CHT-1233). Only
+ * for Back/Forward, where the page about to be routed loads itself for
+ * this project: a subscriber run now would act for the page being left
+ * (the issues view's rewrites the address of the entry being entered).
+ */
+export const setCurrentProjectQuietly = (projectId) => { state.currentProject = projectId || null; };
 
 export const getCurrentDetailIssue = () => state.currentDetailIssue;
 export const setCurrentDetailIssue = (issue) => setState('currentDetailIssue', issue);

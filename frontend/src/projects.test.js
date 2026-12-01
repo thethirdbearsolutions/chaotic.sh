@@ -29,6 +29,7 @@ import {
   saveProjectSettingsRules,
   chooseCurrentProject,
   chooseAllProjects,
+  adoptProjectFromHistory,
   ALL_PROJECTS,
 } from './projects.js';
 import { api } from './api.js';
@@ -1415,5 +1416,27 @@ describe('project rules: epic and assignee knobs', () => {
     await viewProjectSettings('proj-1');
     await saveProjectSettingsRules();
     expect(api.updateProject.mock.calls[0][1]).not.toHaveProperty('default_epic_id');
+  });
+});
+
+describe('adoptProjectFromHistory (CHT-1233)', () => {
+  it('sets the project, switcher and saved project without rewriting the address or waking subscribers', async () => {
+    const { subscribe } = await import('./state.js');
+    document.body.innerHTML = '<select id="project-switcher"><option value="p-a">A</option><option value="p-b">B</option></select>';
+    setCurrentProject('p-b');
+    const seen = [];
+    const unsubscribe = subscribe((key) => seen.push(key));
+    const replace = vi.spyOn(history, 'replaceState');
+
+    adoptProjectFromHistory('p-a');
+
+    expect(getCurrentProject()).toBe('p-a');
+    expect(document.getElementById('project-switcher').value).toBe('p-a');
+    expect(getSavedProjectId()).toBe('p-a');
+    expect(seen).not.toContain('currentProject');
+    expect(replace).not.toHaveBeenCalled();
+    replace.mockRestore();
+    if (typeof unsubscribe === 'function') unsubscribe();
+    document.body.innerHTML = '';
   });
 });

@@ -329,8 +329,9 @@ export function initRouter() {
     window.addEventListener('popstate', (e) => {
         // The entry's ?project= wins over whatever project the page now
         // has selected, as it does on a reload (CHT-1233): Back from
-        // project B's issues to project A's shows A again.
-        if (onRestoreProject) onRestoreProject();
+        // project B's issues to project A's shows A again. Quietly: the
+        // routing below loads the page for it.
+        if (onRestoreProject) onRestoreProject({ fromHistory: true });
 
         // Try detail popstate handler first (issues, documents, sprints)
         if (e.state && onDetailPopstate && onDetailPopstate(e.state)) {

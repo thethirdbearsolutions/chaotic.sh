@@ -572,6 +572,7 @@ describe('router', () => {
             // initRouter() listeners from earlier tests run too: each one
             // restores before it routes.
             expect(order.slice(0, 2)).toEqual(['restore', 'detail']);
+            expect(restorer).toHaveBeenCalledWith({ fromHistory: true });
             order.length = 0;
             detailPopstate.mockImplementation(() => false);
             window.dispatchEvent(new PopStateEvent('popstate', { state: { view: 'issues' } }));
