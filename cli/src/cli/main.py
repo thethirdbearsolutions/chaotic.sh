@@ -198,6 +198,9 @@ def require_auth(f):
     """Decorator to require authentication."""
     def wrapper(*args, **kwargs):
         if not has_credential():
+            if is_json_output():
+                output_json({"error": "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key'.",
+                             "error_code": "not_authenticated"})
             console.print(
                 "[red]Not authenticated.[/red] Run 'chaotic auth login' or 'chaotic auth set-key' "
                 "first, or 'chaotic quickstart' to get set up."
@@ -398,6 +401,10 @@ def require_team(f):
     def wrapper(*args, **kwargs):
         _defaulting(_default_scope)
         if not get_current_team():
+            if is_json_output():
+                # One JSON object on stdout, like every other --json failure (CHT-1181).
+                output_json({"error": "No team selected. Run 'chaotic team list' to see available teams.",
+                             "error_code": "no_team"})
             console.print(
                 "[red]No team selected.[/red] Run 'chaotic team list' to see available teams, "
                 "or 'chaotic quickstart' if you don't have one yet."
@@ -415,6 +422,9 @@ def require_project(f):
     def wrapper(*args, **kwargs):
         _defaulting(lambda: get_current_project() or default_project())
         if not get_current_project():
+            if is_json_output():
+                output_json({"error": "No project selected. Run 'chaotic project list' to see available projects.",
+                             "error_code": "no_project"})
             console.print(
                 "[red]No project selected.[/red] Run 'chaotic project list' to see available "
                 "projects, or 'chaotic quickstart' if you don't have one yet."
@@ -1498,14 +1508,32 @@ def status():
 
 
 @cli.command("whoami")
+@json_option
 @handle_error
 def whoami():
     """Show current authenticated identity."""
     if not has_credential():
-        console.print("[red]Not authenticated.[/red] Run `chaotic login` or set an API key.")
+        if is_json_output():
+            output_json({"error": "Not authenticated. Run `chaotic auth login` or set an API key.",
+                         "error_code": "not_authenticated"})
+        else:
+            console.print("[red]Not authenticated.[/red] Run `chaotic auth login` or set an API key.")
         raise SystemExit(1)
 
     user = client.get_me()
+    if is_json_output():
+        # The user as the server reports it, plus how this CLI signs in:
+        # the key's first 12 characters only, as the text output shows
+        # (CHT-1181).
+        api_key = get_api_key()
+        if api_key:
+            auth = {"method": "api_key", "key_prefix": api_key[:12]}
+        elif get_token():
+            auth = {"method": "jwt"}
+        else:
+            auth = {"method": None}
+        output_json({**user, "auth": auth})
+        return
 
     console.print(f"[bold]User:[/bold] {esc(user['name'])}")
     console.print(f"[bold]Email:[/bold] {esc(user['email'])}")

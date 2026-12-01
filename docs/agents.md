@@ -298,7 +298,8 @@ safe. It may have landed: look (`issue_view`) before you send it again,
 or you may do it twice. The CLI's `--json` errors are the flat
 `{"error": "...", "error_code": "..."}`, and add `connect_error`,
 `timeout`, `network_error`, `usage_error`, `command_error`,
-`confirmation_required`, `aborted`, `internal_error` and
+`confirmation_required`, `aborted`, `internal_error`,
+`not_authenticated`, `no_team`, `no_project`, `profile_not_found` and
 `write_not_sent` (the time ran out before the write was sent; safe to
 resend). Governance
 errors keep their structure (`pending_rituals`, `arrears_by`, `override`
