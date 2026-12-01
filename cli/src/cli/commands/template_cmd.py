@@ -390,6 +390,8 @@ def register(cli):
         text = _yaml_dump(doc)
         if output_path:
             Path(output_path).write_text(text)
+            if _main().is_json_output():
+                _main().output_json({"name": name, "path": str(output_path)})
             console.print(f"[green]Exported template '{esc(name)}' to {esc(output_path)}[/green]")
         else:
             click.echo(text, nl=False)

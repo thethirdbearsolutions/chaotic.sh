@@ -310,4 +310,15 @@ class TestReviewFollowUps:
         with patch("cli.main.list_profiles", return_value=["default"]), \
              patch("cli.main.get_effective_profile", return_value="default"):
             result = cli_runner.invoke(cli, ["--json", "profile", "list"])
+        assert result.exit_code == 0, result.output
         assert _json(result) == [{"name": "default", "active": True}]
+
+    def test_template_export_to_a_file_says_where(self, cli_runner, tmp_path):
+        from cli.main import cli
+        out = tmp_path / "t.yaml"
+        with patch("cli.commands.template_cmd._resolve_template", return_value={"id": "t1"}), \
+             patch("cli.commands.template_cmd._template_to_doc", return_value={"name": "starter"}):
+            result = cli_runner.invoke(cli, ["template", "export", "starter", "-o", str(out), "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == {"name": "starter", "path": str(out)}
+        assert out.read_text().strip()
