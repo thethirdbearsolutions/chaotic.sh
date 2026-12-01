@@ -17,10 +17,12 @@ def mock_dependencies(patched_client, patched_auth, patched_project):
 
 
 # Commands without --json, each for a reason: interactive or long-running
-# (init, login, mcp, system logs), a local or server-side operation with no
-# data to return (use, set-key, system start), or a write that prints a
-# one-line confirmation. A new read command must take --json; a new write
-# that returns data should too. Remove a name here when its command gains it.
+# (init, login, mcp, system logs), a local or server-side operation that
+# manages the server rather than reading Chaotic data (use, set-key, every
+# `system` command), or a write. Some of those writes return data and
+# should take --json too (agent/auth keys create, epic/ritual create):
+# CHT-2155. A new read command must take --json. Remove a name here when
+# its command gains it.
 WITHOUT_JSON = {
     "upgrade",
     "config set-session-identity", "config set-registrar-key-via", "config set-url",
@@ -36,7 +38,7 @@ WITHOUT_JSON = {
     "ritual attest", "ritual create", "ritual update", "ritual delete", "ritual restore",
     "ritual approve", "ritual reject", "ritual complete", "ritual force-clear",
     "ritual group create", "ritual group update", "ritual group delete",
-    "mcp", "template delete", "template export",
+    "mcp", "template delete",
     "system install", "system status", "system start", "system stop", "system reconfigure",
     "system logs", "system upgrade", "system backup",
     "system audit removed-members", "system audit shared-addresses",
@@ -115,7 +117,7 @@ class TestRitualPending:
         result = cli_runner.invoke(cli, ["ritual", "pending", "APP-1", "--json"])
         assert result.exit_code == 1
         data = _json(result)
-        assert data["ticket"] == "APP-1"
+        assert data["ticket"] == "APP-1" and data["waiting"] is True
         assert data["next"]["name"] == "run-tests"
         assert [r["name"] for r in data["pending_rituals"]] == ["design", "run-tests"]
 
@@ -124,7 +126,7 @@ class TestRitualPending:
         client.get_limbo_status = MagicMock(return_value={"in_limbo": False, "pending_rituals": []})
         result = cli_runner.invoke(cli, ["--json", "ritual", "pending"])
         assert result.exit_code == 0, result.output
-        assert _json(result) == {"ticket": None, "next": None, "pending_rituals": []}
+        assert _json(result) == {"ticket": None, "waiting": False, "next": None, "pending_rituals": []}
 
     def test_approved_next_exits_zero(self, cli_runner):
         from cli.main import cli, client
@@ -219,7 +221,7 @@ class TestProfiles:
         with patch("cli.main.list_profiles", return_value=[]):
             result = cli_runner.invoke(cli, ["profile", "show", "nope", "--json"])
         assert result.exit_code == 1
-        assert _json(result)["error_code"] == "not_found"
+        assert _json(result)["error_code"] == "profile_not_found"
 
     def test_current_json_never_prints_the_token(self, cli_runner):
         from cli.main import cli
@@ -235,7 +237,7 @@ class TestProfiles:
 
 class TestPreconditionErrorsAreJson:
     """A missing login, team or project answers --json with one JSON
-    object on stdout, as other failures do (CHT-1181 private loop)."""
+    object on stdout, as other failures do (CHT-1181)."""
 
     def test_no_project(self, cli_runner):
         from cli.main import cli
@@ -259,3 +261,53 @@ class TestPreconditionErrorsAreJson:
             result = cli_runner.invoke(cli, ["ritual", "history", "--json"])
         assert result.exit_code == 1
         assert json.loads(result.stdout)["error_code"] == "not_authenticated"
+
+
+class TestReviewFollowUps:
+    """From the PR review: paths that left stdout empty or untested."""
+
+    def test_all_attested_but_unapproved_still_waits(self, cli_runner):
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": True, "pending_rituals": [ATTESTED]})
+        result = cli_runner.invoke(cli, ["ritual", "pending", "--json"])
+        assert result.exit_code == 1
+        data = _json(result)
+        assert data["waiting"] is True and data["next"]["name"] == "design"
+
+    def test_ritual_status_blank_ticket_is_a_json_usage_error(self, cli_runner):
+        from cli.main import cli
+        result = cli_runner.invoke(cli, ["ritual", "status", "  ", "--json"])
+        assert result.exit_code == 2
+        assert _json(result)["error_code"] == "usage_error"
+
+    def test_transactions_with_no_active_sprint_is_an_empty_list(self, cli_runner):
+        from cli.main import cli, client
+        client.get_sprints = MagicMock(return_value=[])
+        result = cli_runner.invoke(cli, ["sprint", "transactions", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == []
+
+    def test_template_export_json(self, cli_runner):
+        from cli.main import cli
+        doc = {"name": "starter", "rituals": []}
+        with patch("cli.commands.template_cmd._resolve_template", return_value={"id": "t1"}), \
+             patch("cli.commands.template_cmd._template_to_doc", return_value=doc):
+            result = cli_runner.invoke(cli, ["--json", "template", "export", "starter"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == doc
+
+    def test_budget_text_still_prints(self, cli_runner):
+        from cli.main import cli, client
+        client.get_current_sprint = MagicMock(return_value={"id": "s1", "name": "Sprint 3", "budget": 20, "points_spent": 5})
+        result = cli_runner.invoke(cli, ["budget"])
+        assert result.exit_code == 0, result.output
+        assert "Sprint 3" in result.output
+        with pytest.raises(ValueError):
+            json.loads(result.stdout)
+
+    def test_profile_list_global_flag(self, cli_runner):
+        from cli.main import cli
+        with patch("cli.main.list_profiles", return_value=["default"]), \
+             patch("cli.main.get_effective_profile", return_value="default"):
+            result = cli_runner.invoke(cli, ["--json", "profile", "list"])
+        assert _json(result) == [{"name": "default", "active": True}]

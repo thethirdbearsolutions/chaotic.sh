@@ -36,9 +36,13 @@ def _pending_json(ticket_id, rituals_list):
     """`ritual pending --json` (CHT-1181): the same answer and exit status
     as the text output, as one JSON object on stdout."""
     nxt = _next_pending(rituals_list)
-    _main().output_json({"ticket": ticket_id, "next": nxt, "pending_rituals": rituals_list})
     approved = nxt is not None and nxt.get("attestation") and nxt["attestation"].get("approved_at")
-    raise SystemExit(0 if nxt is None or approved else 1)
+    waiting = not (nxt is None or approved)
+    # "waiting" says what the exit status says, for a caller that reads
+    # only the JSON.
+    _main().output_json({"ticket": ticket_id, "waiting": waiting, "next": nxt,
+                         "pending_rituals": rituals_list})
+    raise SystemExit(1 if waiting else 0)
 
 
 def register(cli):
@@ -250,10 +254,10 @@ def register(cli):
         Without arguments, shows the next pending sprint ritual (during limbo).
         With a TICKET_ID argument, shows the next pending ticket ritual.
 
-        With --json: {"ticket", "next", "pending_rituals"}, where "next" is
-        the ritual the text output names (null when none is pending). The
-        exit status is the same as without --json: 1 while a ritual still
-        waits on an attestation or an approval.
+        With --json: {"ticket", "waiting", "next", "pending_rituals"},
+        where "next" is the ritual the text output names (null when none is
+        pending). The exit status is the same as without --json: 1 while a
+        ritual still waits on an attestation or an approval ("waiting").
         """
         m = _main()
         project_id = m.get_current_project()
@@ -261,8 +265,7 @@ def register(cli):
         if ticket_id:
             issue = _client().get_issue_by_identifier(ticket_id)
             if not issue:
-                console.print(f"[red]Issue '{esc(ticket_id)}' not found.[/red]")
-                raise SystemExit(1)
+                raise click.ClickException(f"Issue '{ticket_id}' not found.")
             pending_rituals = _client().get_pending_issue_rituals(issue["id"])
             rituals_list = pending_rituals.get("pending_rituals", [])
             if m.is_json_output():
@@ -649,8 +652,7 @@ def register(cli):
             # Show ticket-level ritual status
             effective_ticket_id = effective_ticket_id.strip()
             if not effective_ticket_id:
-                console.print("[red]Ticket ID cannot be empty.[/red]")
-                return
+                raise click.UsageError("Ticket ID cannot be empty.")
 
             issue = _client().get_issue_by_identifier(effective_ticket_id)
             status = _client().get_pending_issue_rituals(issue["id"])

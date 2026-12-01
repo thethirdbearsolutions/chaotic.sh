@@ -115,6 +115,7 @@ Under `--json`:
   there is one: the server's (e.g. `sprint_in_arrears`), or the CLI's
   own `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
+  `not_authenticated`, `no_team`, `no_project`, `profile_not_found`,
   `write_not_sent` and `write_outcome_unknown` (below). A batch command's failed items
   (`sprint add`, `sprint remove`) carry the same fields.
 - This holds even for errors Click raises before your command runs — an
@@ -122,14 +123,15 @@ Under `--json`:
   an unknown flag all produce `{"error": ...}` on stdout (exit 2), with
   the usage text on stderr.
 
-Every command that reads something takes `--json`, including `whoami`,
-`budget`, `ritual pending`/`status`/`history`/`group list` and
-`profile list`/`current`/`show` (`whoami` and the profile commands show an
-API key only as its first characters, never in full). `ritual pending
---json` keeps the text mode's exit status: 1 while a ritual still waits.
-The commands without it are writes that print a one-line confirmation,
-interactive ones, and the server-side `system` commands; a test holds the
-list (`cli/tests/test_json_everywhere.py`). Run `chaotic <command> --help`
+Every command that reads Chaotic data takes `--json`, including `whoami`,
+`budget`, `ritual pending`/`status`/`history`/`group list`,
+`template export` and `profile list`/`current`/`show` (`whoami` and the
+profile commands show an API key only masked, never in full). `ritual
+pending --json` keeps the text mode's exit status, 1 while a ritual still
+waits, and says the same in its `waiting` field. The commands without
+`--json` are some writes, interactive ones, and the `system` commands,
+which manage the local server and print text; a test holds the list
+(`cli/tests/test_json_everywhere.py`). Run `chaotic <command> --help`
 to check a given command: `--json` is listed in the flag help text.
 
 ### Writes that get no answer

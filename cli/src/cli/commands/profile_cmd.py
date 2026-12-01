@@ -117,13 +117,11 @@ def register(cli):
         # Show profile details
         try:
             cfg = m.load_config()
-            if cfg.get("token"):
+            # An API key wins over a token, as in the client (CHT-1181).
+            if cfg.get("api_key"):
+                console.print(f"[dim]Auth: API key ({esc(_mask_key(cfg['api_key']))})[/dim]")
+            elif cfg.get("token"):
                 console.print("[dim]Auth: JWT token[/dim]")
-            elif cfg.get("api_key"):
-                # Mask API key
-                key = cfg["api_key"]
-                masked = f"{key[:8]}...{key[-4:]}" if len(key) > 12 else "***"
-                console.print(f"[dim]Auth: API key ({esc(masked)})[/dim]")
             else:
                 console.print("[yellow]Auth: Not configured[/yellow]")
         except Exception:
@@ -194,7 +192,7 @@ def register(cli):
         existing = m.list_profiles()
         if name not in existing:
             if m.is_json_output():
-                m.output_json({"error": f"Profile '{name}' not found.", "error_code": "not_found"})
+                m.output_json({"error": f"Profile '{name}' not found.", "error_code": "profile_not_found"})
             console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
             console.print(f"[dim]Available profiles: {esc(', '.join(existing) if existing else 'none')}[/dim]")
             raise SystemExit(1)

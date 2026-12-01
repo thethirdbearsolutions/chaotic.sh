@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- Every read command now answers `--json` with JSON instead of quietly printing text. `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list` and `profile list`/`current`/`show` used to ignore it, e.g. `chaotic ritual pending CHT-12 --json`. A missing login, team or project is now a JSON error too (CHT-1181).
+- `--json` now works on `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list`, `template export` and `profile list`/`current`/`show`, which used to ignore it and print text, e.g. `chaotic ritual pending CHT-12 --json`. A missing login, team or project is now a JSON error too (CHT-1181).
 
 ## [0.1.3] - 2026-11-05
 
