@@ -576,6 +576,8 @@ def register(cli):
             project_id = m.get_current_project()
             sprints = _client().get_sprints(project_id, status="active")
             if not sprints:
+                if m.is_json_output():
+                    m.output_json([])  # no active sprint: no transactions (CHT-1181)
                 console.print("[yellow]No active sprint found.[/yellow]")
                 return
             sprint_id = sprints[0]["id"]
@@ -603,6 +605,7 @@ def register(cli):
 
     # Also register the 'budget' shortcut at the CLI root level
     @cli.command("budget")
+    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def budget_shortcut():

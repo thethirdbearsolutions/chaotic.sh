@@ -5,7 +5,7 @@
  * Uses a registration pattern so the router has zero knowledge of specific views.
  */
 
-import { getCurrentView, setCurrentView } from './state.js';
+import { getCurrentView, setCurrentView, getCurrentProject } from './state.js';
 import { getProjectFromUrl } from './url-helpers.js';
 
 // View handler registry: { viewName: loadFunction }
@@ -101,6 +101,40 @@ const detailRouteSection = {
 // them (CHT-2076): Board is the Issues list in another layout, and the
 // rituals route opens Project settings, reached from Projects.
 const navItemFor = { board: 'issues', rituals: 'projects' };
+
+/**
+ * The address a link to `view` should open in a new tab: the path, plus
+ * ?project= for a project-scoped view. The project is this tab's current
+ * one (null for "All projects"), not the saved one, which every tab
+ * shares (PR #567 review).
+ */
+export function navHref(view) {
+    const path = view === 'my-issues' ? '/' : `/${view}`;
+    const projectId = viewsWithProject.includes(view) ? getCurrentProject() : null;
+    return projectId ? `${path}?project=${encodeURIComponent(projectId)}` : path;
+}
+
+/**
+ * syncNavHref() every sidebar link and Issues List/Board toggle link.
+ */
+export function syncAllNavHrefs() {
+    document.querySelectorAll('.sidebar-nav .nav-item[data-view], .issues-layout-toggle a[data-view]')
+        .forEach(syncNavHref);
+}
+
+/**
+ * Point a view link's href (a sidebar item or a List/Board toggle link) at
+ * navHref() of its view, so a ctrl/cmd/middle click, "open in new tab" or
+ * a copied link opens this tab's project (CHT-1205). app.js runs it at
+ * startup, on each project change, and on hover, focus, pointer down and
+ * the context menu. The static hrefs in index.html carry no project.
+ */
+export function syncNavHref(item) {
+    const view = item?.dataset?.view;
+    if (!view) return;
+    const href = navHref(view);
+    if (item.getAttribute('href') !== href) item.setAttribute('href', href);
+}
 
 /**
  * Mark the sidebar nav item for `view` active and clear the others.
@@ -327,6 +361,11 @@ export function initRouter() {
     if (initialized) return;
     initialized = true;
     window.addEventListener('popstate', (e) => {
+        // The entry's ?project= wins over whatever project the page now
+        // has selected, as it does on a reload (CHT-1233): Back from
+        // project B's issues to project A's shows A again. Quietly: the
+        // routing below loads the page for it.
+        if (onRestoreProject) onRestoreProject({ fromHistory: true });
 
         // Try detail popstate handler first (issues, documents, sprints)
         if (e.state && onDetailPopstate && onDetailPopstate(e.state)) {

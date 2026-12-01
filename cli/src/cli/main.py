@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 import webbrowser
+from pathlib import Path
+
 import click
 import httpx
 from rich.markup import escape
@@ -196,6 +198,9 @@ def require_auth(f):
     """Decorator to require authentication."""
     def wrapper(*args, **kwargs):
         if not has_credential():
+            if is_json_output():
+                output_json({"error": "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key'.",
+                             "error_code": "not_authenticated"})
             console.print(
                 "[red]Not authenticated.[/red] Run 'chaotic auth login' or 'chaotic auth set-key' "
                 "first, or 'chaotic quickstart' to get set up."
@@ -396,6 +401,10 @@ def require_team(f):
     def wrapper(*args, **kwargs):
         _defaulting(_default_scope)
         if not get_current_team():
+            if is_json_output():
+                # One JSON object on stdout, like every other --json failure (CHT-1181).
+                output_json({"error": "No team selected. Run 'chaotic team list' to see available teams.",
+                             "error_code": "no_team"})
             console.print(
                 "[red]No team selected.[/red] Run 'chaotic team list' to see available teams, "
                 "or 'chaotic quickstart' if you don't have one yet."
@@ -413,6 +422,9 @@ def require_project(f):
     def wrapper(*args, **kwargs):
         _defaulting(lambda: get_current_project() or default_project())
         if not get_current_project():
+            if is_json_output():
+                output_json({"error": "No project selected. Run 'chaotic project list' to see available projects.",
+                             "error_code": "no_project"})
             console.print(
                 "[red]No project selected.[/red] Run 'chaotic project list' to see available "
                 "projects, or 'chaotic quickstart' if you don't have one yet."
@@ -1341,6 +1353,18 @@ def me():
     console.print(Panel(f"[bold]{esc(user['name'])}[/bold]\n{esc(user['email'])}", title="Current User"))
 
 
+def _display_path(path) -> str:
+    """``path`` made absolute, with the home directory written as ``~``
+    (CHT-1196). Absolute first: CHAOTIC_HOME is not ~-expanded, so a
+    CHAOTIC_HOME of "~/alt" is a directory named "~" under the current
+    directory, and must not print as if it were under home."""
+    path = Path(path).absolute()
+    try:
+        return str(Path("~") / path.relative_to(Path.home()))
+    except (ValueError, RuntimeError):  # RuntimeError: no home directory
+        return str(path)
+
+
 # Shortcut: 'status' to show current context
 @cli.command("status")
 @json_option
@@ -1353,6 +1377,9 @@ def status():
         result = {
             "profile": get_effective_profile(),
             "config_path": str(local_cfg) if local_cfg else None,
+            # The global directory, absolute (CHT-1196): credentials come
+            # from it even when a local config names the team/project.
+            "global_config_dir": str(get_global_config_file().parent.absolute()),
             "authenticated": has_credential(),
             "user": None,
             "team_id": get_current_team(),
@@ -1388,14 +1415,16 @@ def status():
     if local_config:
         config_type_markup = f"[dim](local: {esc(local_config)})[/dim]"
     else:
-        config_type_markup = "[dim](global ~/.chaotic)[/dim]"
+        # The real global directory: CHAOTIC_HOME moves it (CHT-1196).
+        config_type_markup = f"[dim](global {esc(_display_path(get_global_config_file().parent))})[/dim]"
 
     # Show profile if not default
     current_profile = get_effective_profile()
     if current_profile != "default":
         config_type_markup = f"[cyan](profile: {esc(current_profile)})[/cyan] {config_type_markup}"
 
-    console.print(f"[bold]Current Context[/bold] {config_type_markup}\n")
+    # soft_wrap: a long path stays on one line, copyable (CHT-1196).
+    console.print(f"[bold]Current Context[/bold] {config_type_markup}\n", soft_wrap=True)
 
     # Auth status (CHT-478)
     if has_credential():
@@ -1479,14 +1508,32 @@ def status():
 
 
 @cli.command("whoami")
+@json_option
 @handle_error
 def whoami():
     """Show current authenticated identity."""
     if not has_credential():
-        console.print("[red]Not authenticated.[/red] Run `chaotic login` or set an API key.")
+        if is_json_output():
+            output_json({"error": "Not authenticated. Run `chaotic auth login` or set an API key.",
+                         "error_code": "not_authenticated"})
+        else:
+            console.print("[red]Not authenticated.[/red] Run `chaotic auth login` or set an API key.")
         raise SystemExit(1)
 
     user = client.get_me()
+    if is_json_output():
+        # The user as the server reports it, plus how this CLI signs in:
+        # the key's first 12 characters only, as the text output shows
+        # (CHT-1181).
+        api_key = get_api_key()
+        if api_key:
+            auth = {"method": "api_key", "key_prefix": api_key[:12]}
+        elif get_token():
+            auth = {"method": "jwt"}
+        else:
+            auth = {"method": None}
+        output_json({**user, "auth": auth})
+        return
 
     console.print(f"[bold]User:[/bold] {esc(user['name'])}")
     console.print(f"[bold]Email:[/bold] {esc(user['email'])}")

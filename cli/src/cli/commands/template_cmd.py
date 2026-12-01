@@ -372,6 +372,7 @@ def register(cli):
     @click.argument("name")
     @click.option("-o", "--output", "output_path", type=click.Path(dir_okay=False),
                   help="Write to a file instead of stdout")
+    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_export(name, output_path):
@@ -381,9 +382,16 @@ def register(cli):
         The output round-trips through 'chaotic template import'.
         """
         template = _resolve_template(name)
-        text = _yaml_dump(_template_to_doc(template))
+        doc = _template_to_doc(template)
+        if _main().is_json_output() and not output_path:
+            # The same document as JSON instead of YAML (CHT-1181).
+            _main().output_json(doc)
+            return
+        text = _yaml_dump(doc)
         if output_path:
             Path(output_path).write_text(text)
+            if _main().is_json_output():
+                _main().output_json({"name": name, "path": str(output_path)})
             console.print(f"[green]Exported template '{esc(name)}' to {esc(output_path)}[/green]")
         else:
             click.echo(text, nl=False)
