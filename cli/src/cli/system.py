@@ -3037,8 +3037,9 @@ def system_reconfigure(host, port, yes, force):
     new file would drop or change anything the current one sets other
     than HOST and PORT, such as a setting added by hand: adopt those
     first with 'chaotic system config adopt'. The previous file is kept.
-    If the server fails to start under the new settings, server.json and
-    the service file are put back and the server is started as it was.
+    If the server fails to start or answer under the new settings,
+    server.json and the service file are put back and the server is
+    started as it was.
     """
     if not is_server_installed():
         console.print("[red]Chaotic server is not installed.[/red]")
@@ -3194,23 +3195,34 @@ def system_reconfigure(host, port, yes, force):
             console.print(f"[dim]Previous config was: host={esc(current_host)} port={esc(current_port)}[/dim]")
             console.print("Try 'chaotic system stop' and then 'chaotic system start' manually.")
             raise SystemExit(1)
-        if start_service():
+        started = start_service()
+        if started:
             console.print("Waiting for health check...", end=" ")
-            if health_check(new_port, host=new_host):
-                console.print("[green]OK[/green]")
+            healthy = health_check(new_port, host=new_host)
+            console.print("[green]OK[/green]" if healthy else "[yellow]TIMEOUT[/yellow]")
+        if not started or not healthy:
+            if started:
+                # systemctl said yes but nothing answers (a classic unit's
+                # bind failure, say): as good as a failed start (CHT-773).
+                console.print(f"[red]The server did not answer on "
+                              f"http://{esc(_display_host(new_host))}:{esc(new_port)}.[/red]")
+                stop_service()
+                wait_for_service_stop(timeout=10)
             else:
-                console.print("[yellow]TIMEOUT[/yellow]")
-                console.print("Server may still be starting. Check 'chaotic system status'.")
-        else:
-            console.print("[red]Failed to restart server.[/red]")
+                console.print("[red]Failed to restart server.[/red]")
             console.print("Rolling back to the previous configuration...")
             outcome = _roll_back_reconfigure(previous_info, path, previous, previous_socket)
-            if outcome == "not_restored":
-                console.print("[red]Could not put the previous files back.[/red]")
+            if outcome != "restarted" and outcome != "not_started":
+                if outcome == "no_previous":
+                    console.print(f"[red]No previous service file to go back to; "
+                                  f"the new one stays at {esc(service_path)}.[/red]")
+                else:
+                    console.print("[red]Could not put the previous files back.[/red]")
                 console.print(f"[dim]Previous config was: host={esc(current_host)} port={esc(current_port)}[/dim]")
                 if backup is not None:
                     console.print(f"[dim]The previous service file is kept at {esc(backup)}[/dim]")
                 console.print(f"Run 'chaotic system reconfigure --host {esc(current_host)} --port {esc(current_port)}' to revert.")
+                console.print("See 'chaotic system logs' for why the server did not start.")
                 raise SystemExit(1)
             console.print("Restored server.json and the service file.")
             if outcome == "not_started":
@@ -3220,11 +3232,14 @@ def system_reconfigure(host, port, yes, force):
             console.print("Waiting for health check...", end=" ")
             if health_check(current_port, host=current_host):
                 console.print("[green]OK[/green]")
+                console.print(f"[yellow]Reconfigure rolled back: the server runs on "
+                              f"http://{esc(_display_host(current_host))}:{esc(current_port)} as before.[/yellow]")
             else:
                 console.print("[yellow]TIMEOUT[/yellow]")
-                console.print("Server may still be starting. Check 'chaotic system status'.")
-            console.print(f"[yellow]Reconfigure rolled back: the server runs on "
-                          f"http://{esc(_display_host(current_host))}:{esc(current_port)} as before.[/yellow]")
+                console.print(f"[yellow]Reconfigure rolled back to "
+                              f"http://{esc(_display_host(current_host))}:{esc(current_port)}, but the server "
+                              f"is not answering yet. Check 'chaotic system status'.[/yellow]")
+            console.print("See 'chaotic system logs' for why the new settings did not start.")
             raise SystemExit(1)
     else:
         console.print("[dim]Server was not running; skipping restart.[/dim]")
@@ -3245,12 +3260,13 @@ def _roll_back_reconfigure(previous_info: dict, service_path: Path | None,
     the service file and (on Linux) chaotic.socket back as they were, then
     start the server under them. The service is already stopped, so the
     start re-reads both units. Returns "restarted", "not_started" (the
-    files are back but the start failed) or "not_restored" (a file could
-    not be put back, and nothing was started). Never raises."""
+    files are back but the start failed), "not_restored" (a file could
+    not be put back, and nothing was started) or "no_previous" (there was
+    no previous service file, so nothing was touched). Never raises."""
     if service_path is None or previous_service is None:
         # No previous file to go back to (none, or it could not be read):
-        # the files would disagree, so start nothing.
-        return "not_restored"
+        # the files would disagree, so change and start nothing.
+        return "no_previous"
     try:
         save_server_json(previous_info)
         _write_private_file(service_path, previous_service)

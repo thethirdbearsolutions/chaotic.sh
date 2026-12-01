@@ -135,9 +135,12 @@ class TestReconfigureRollback:
         monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
         monkeypatch.setattr(system, "validate_host", lambda h: True)
 
-        result = _reconfigure(["--host", "chaotic.internal"])  # a name: no socket
+        # A name: no socket. --force, since the classic unit drops the
+        # socket-mode lines reconfigure otherwise refuses to lose.
+        result = _reconfigure(["--host", "chaotic.internal", "--force"])
 
         assert result.exit_code == 1, result.output
+        assert "Reconfigure rolled back" in " ".join(result.output.split())
         assert (unit_dir / SYSTEMD_SOCKET).read_text() == sock
         assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
 
@@ -180,4 +183,26 @@ class TestReconfigureRollback:
 
         assert result.exit_code == 1
         assert start.call_count == 1  # nothing started after the failure
-        assert "Run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' to revert." in result.output
+        out = " ".join(result.output.split())
+        assert "No previous service file to go back to" in out
+        assert "Run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' to revert." in out
+        assert _json.loads(server_json.read_text())["port"] == 24300  # untouched, as said
+
+    def test_a_start_that_never_answers_is_rolled_back(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        monkeypatch.setattr(system, "start_service", lambda: True)
+        answers = iter([False, True])  # new port silent, old port back
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: next(answers))
+        stops = []
+        monkeypatch.setattr(system, "stop_service", lambda *a, **k: stops.append(1) or True)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1, result.output
+        out = " ".join(result.output.split())
+        assert "did not answer on http://localhost:24300" in out
+        assert "Reconfigure rolled back" in out
+        assert len(stops) == 2  # the restart's stop, then the silent server's
+        assert _json.loads(server_json.read_text()) == info
+        assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
+        system.set_api_url.assert_not_called()
