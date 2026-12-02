@@ -2203,3 +2203,23 @@ describe('ApiClient', () => {
     });
   });
 });
+
+describe('followMove (CHT-2115)', () => {
+    const moved = (url) => ({ error_code: 'moved_elsewhere', moved_to: { url } });
+
+    it('sends the browser to the new instance', async () => {
+        const { followMove } = await import('./api.js');
+        const location = { assign: vi.fn() };
+        expect(followMove(moved('https://new.example/issue/APP2-3'), location)).toBe(true);
+        expect(location.assign).toHaveBeenCalledWith('https://new.example/issue/APP2-3');
+    });
+
+    it('ignores anything but an http(s) moved_elsewhere', async () => {
+        const { followMove } = await import('./api.js');
+        const location = { assign: vi.fn() };
+        expect(followMove(moved('javascript:alert(1)'), location)).toBe(false);
+        expect(followMove({ error_code: 'other', moved_to: { url: 'https://x' } }, location)).toBe(false);
+        expect(followMove(null, location)).toBe(false);
+        expect(location.assign).not.toHaveBeenCalled();
+    });
+});

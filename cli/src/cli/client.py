@@ -1097,6 +1097,22 @@ class Client:
                                 team_id=team_id, plan_hash=plan_hash)
         return self._request("POST", path, content_file=archive_path, timeout=timeout)
 
+    def mark_project_moved(self, project_id: str, target_url: str, key_map: dict | None = None) -> dict:
+        """Mark a project as moved to another instance (CHT-2115)."""
+        return self._request("POST", f"/projects/{project_id}/moved",
+                             {"target_url": target_url, "key_map": key_map or {}})
+
+    def unmark_project_moved(self, project_id: str) -> dict:
+        return self._request("DELETE", f"/projects/{project_id}/moved")
+
+    def mark_team_moved(self, team_id: str, target_url: str, key_map: dict | None = None) -> dict:
+        """Mark a whole team as moved to another instance (CHT-2115)."""
+        return self._request("POST", f"/teams/{team_id}/moved",
+                             {"target_url": target_url, "key_map": key_map or {}})
+
+    def unmark_team_moved(self, team_id: str) -> dict:
+        return self._request("DELETE", f"/teams/{team_id}/moved")
+
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")
 

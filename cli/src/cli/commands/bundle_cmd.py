@@ -108,6 +108,63 @@ def _print_plan(plan: dict) -> None:
 def register(cli):
     """Register the export and import commands on the CLI group."""
 
+    @cli.command("moved")
+    @click.option("--project", "project_ref", help="The project that moved (key, name or id)")
+    @click.option("--team", "team_ref", help="The whole team that moved (key, name or id)")
+    @click.option("--to", "target_url", help="The other instance's address, e.g. https://chaotic.example.com")
+    @click.option("--key", "key_pairs", multiple=True, metavar="OLD=NEW",
+                  help="A project key the import renamed (repeatable)")
+    @click.option("--undo", is_flag=True, help="Lift the mark: everything answers here again")
+    @_main().json_option
+    @_main().require_auth
+    @_main().handle_error
+    def moved(project_ref, team_ref, target_url, key_pairs, undo):
+        """Mark a project or team as moved to another Chaotic instance.
+
+        Do this after importing it there. From then on its issues,
+        documents and the rest answer with where they went (410
+        moved_elsewhere): the web app follows, the CLI and MCP show the new
+        address, and nothing here can be changed. Nothing is deleted;
+        --undo lifts the mark. Owners and admins only.
+
+        \b
+          chaotic moved --project APP --to https://chaotic.example.com
+          chaotic moved --project APP --to https://chaotic.example.com --key APP=APP2
+          chaotic moved --project APP --undo
+        """
+        m = _main()
+        if bool(project_ref) == bool(team_ref):
+            raise click.UsageError("Give exactly one of --project and --team.")
+        if undo == bool(target_url):
+            raise click.UsageError("Give --to (to mark it) or --undo (to lift the mark).")
+        key_map = {}
+        for pair in key_pairs:
+            old, sep, new = pair.partition("=")
+            if not sep or not old or not new:
+                raise click.UsageError(f"--key takes OLD=NEW, not {pair!r}")
+            key_map[old.strip().upper()] = new.strip().upper()
+        client = _client()
+        if team_ref:
+            kind, row_id, what = "team", resolve_team_id(team_ref), f"team {team_ref}"
+        else:
+            if not m.get_current_team():
+                raise click.ClickException("No team selected. Run 'chaotic team use <key>' first.")
+            project = m.resolve_project(project_ref)
+            kind, row_id, what = "project", project["id"], f"project {project['key']}"
+        if kind == "team":
+            result = client.unmark_team_moved(row_id) if undo else client.mark_team_moved(row_id, target_url, key_map)
+        else:
+            result = (client.unmark_project_moved(row_id) if undo
+                      else client.mark_project_moved(row_id, target_url, key_map))
+        if m.is_json_output():
+            m.output_json(result)
+            return
+        if undo:
+            console.print(f"[green]{esc(what)} is no longer marked as moved.[/green]")
+        else:
+            console.print(f"[green]{esc(what)} now points to {esc(result['target_url'])}.[/green]")
+            console.print("[dim]Undo with --undo; deleting it here makes the move final.[/dim]")
+
     @cli.command("import")
     @click.argument("bundle", type=click.Path(exists=True))
     @click.option("--into-team", "team_ref", help="Import into this existing team (key, name or id) "

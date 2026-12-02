@@ -38,6 +38,7 @@ from app.oxyde_models.ritual import (
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.template import OxydeTemplate
 from app.oxyde_models.bundle_import import OxydeImport
+from app.oxyde_models.migrated_scope import OxydeMigratedScope
 from app.oxyde_models.oauth import (
     OxydeOAuthClient,
     OxydeOAuthAuthorizationRequest,
@@ -88,6 +89,7 @@ __all__ = [
     "OxydeInboxEntry",
     "OxydeTemplate",
     "OxydeImport",
+    "OxydeMigratedScope",
     "OxydeOAuthClient",
     "OxydeOAuthAuthorizationRequest",
     "OxydeHolderSession",

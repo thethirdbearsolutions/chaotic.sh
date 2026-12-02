@@ -116,7 +116,9 @@ async def delete_team(team_id: str, current_user: CurrentUser):
     """Delete a team."""
     team_service = TeamService()
     # Visible (else 404, as if missing), then owner (403) (CHT-1785).
-    team = await visible_team(current_user, team_id)
+    # A team marked as moved can still be deleted: that is what makes a
+    # migration final (CHT-2115).
+    team = await visible_team(current_user, team_id, allow_moved=True)
 
     member = await team_service.get_member(team_id, current_user.id)
     if not member or member.role != TeamRole.OWNER:

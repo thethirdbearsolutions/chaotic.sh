@@ -189,7 +189,8 @@ async def delete_project(project_id: str, current_user: CurrentUser):
     team_service = TeamService()
 
     # Visible first (else 404, as if missing), then the admin rule (403).
-    project = await visible_project(current_user, project_id)
+    # A project marked as moved can still be deleted (CHT-2115).
+    project = await visible_project(current_user, project_id, allow_moved=True)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(

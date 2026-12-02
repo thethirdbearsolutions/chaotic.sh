@@ -765,6 +765,30 @@ admin of that team may. Agents can't import.
   Chunked import is CHT-2166.
 - A team logo comes along; memberships don't (the plan warns how many).
 
+## After a migration: leaving redirects
+
+Once a project or team has been imported elsewhere, an owner or admin
+marks it on the source:
+
+```bash
+chaotic moved --project APP --to https://chaotic.example.com --key APP=APP2
+```
+
+Give `--key` for each project key the import renamed. The API equivalent
+is `POST /api/projects/{id}/moved` or `/api/teams/{id}/moved`, with
+`DELETE` to undo.
+
+From then on every route that loads one of its rows answers **410
+`moved_elsewhere`**, reads and writes alike, with `moved_to`: the
+instance, the project's key there and, for an issue, its identifier and
+web URL there. The web app follows the URL; the CLI and MCP show it. A
+caller who can't see the row still gets its 404, so the mark is never an
+oracle.
+
+Nothing is deleted. `--undo` lifts the mark, and deleting the project or
+team (still allowed while it's marked) makes the move final. A marked
+project or team can still be exported.
+
 ## Writing a converter
 
 Build the records with the models in `chaotic_bundle`, write them with

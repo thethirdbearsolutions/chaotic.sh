@@ -96,13 +96,27 @@ async def can_see_project(user, project) -> bool:
     return project is not None and await check_user_project_access(user, project)
 
 
-async def visible_project(user, project_id: str | None, detail: str = "Project not found"):
-    """The project, or ``not_found(detail)``."""
+async def _moved(project, issue=None) -> None:
+    """After visibility: a project (or its team) marked as moved to
+    another instance answers 410 ``moved_elsewhere`` with where it went
+    (CHT-2115). Only a caller who can see the row gets that."""
+    from app.services.migration_redirect_service import refuse_if_moved
+
+    await refuse_if_moved(project, issue)
+
+
+async def visible_project(user, project_id: str | None, detail: str = "Project not found", *,
+                          allow_moved: bool = False):
+    """The project, or ``not_found(detail)``; 410 ``moved_elsewhere``
+    when it moved to another instance, unless ``allow_moved`` (deleting
+    it, or lifting the mark)."""
     from app.services.project_service import ProjectService
 
     project = await ProjectService().get_by_id(project_id) if project_id else None
     if not await can_see_project(user, project):
         raise not_found(detail)
+    if not allow_moved:
+        await _moved(project)
     return project
 
 
@@ -136,6 +150,7 @@ async def _project_in_team(user, project_id: str | None, team_id: str):
         if not (is_project_scoped_agent(user) or await is_in_team_directory(user, team_id)):
             return None, False
         return project, False
+    await _moved(project)
     return project, True
 
 
@@ -199,6 +214,7 @@ async def visible_issue(user, issue_id: str | None, detail: str = "Issue not fou
     project = await _project_of(issue)
     if issue is None or not await can_see_project(user, project):
         raise not_found(detail)
+    await _moved(project, issue)
     return issue, project
 
 
@@ -211,6 +227,7 @@ async def visible_issue_by_identifier(user, identifier: str):
     project = await _project_of(issue)
     if issue is None or not await can_see_project(user, project):
         raise not_found("Issue not found")
+    await _moved(project, issue)
     return issue, project
 
 
@@ -225,6 +242,7 @@ async def visible_attachment(user, attachment_id: str, detail: str = "Attachment
     project = await _project_of(issue)
     if issue is None or not await can_see_project(user, project):
         raise not_found(detail)
+    await _moved(project, issue)
     return attachment, issue, project
 
 
@@ -236,6 +254,7 @@ async def visible_sprint(user, sprint_id: str | None, detail: str = "Sprint not 
     project = await _project_of(sprint)
     if sprint is None or not await can_see_project(user, project):
         raise not_found(detail)
+    await _moved(project)
     return sprint, project
 
 
@@ -247,6 +266,7 @@ async def visible_ritual(user, ritual_id: str, *, include_inactive: bool = False
     project = await _project_of(ritual)
     if ritual is None or not await can_see_project(user, project):
         raise not_found("Ritual not found")
+    await _moved(project)
     return ritual, project
 
 
@@ -258,6 +278,7 @@ async def visible_ritual_group(user, group_id: str):
     project = await _project_of(group)
     if group is None or not await can_see_project(user, project):
         raise not_found("Ritual group not found")
+    await _moved(project)
     return group, project
 
 
@@ -268,6 +289,10 @@ async def visible_document(user, document_id: str | None, detail: str = "Documen
     document = await DocumentService().get_by_id(document_id) if document_id else None
     if document is None or not await can_access_document(user, document):
         raise not_found(detail)
+    if document.project_id:
+        await _moved(await _project_of(document))
+    else:
+        await _team_moved(document.team_id)
     return document
 
 
@@ -286,14 +311,26 @@ async def visible_label(user, label_id: str, detail: str = "Label not found"):
     return label
 
 
-async def visible_team(user, team_id: str, detail: str = "Team not found"):
+async def _team_moved(team_id: str) -> None:
+    from app.services.migration_redirect_service import active_mark, moved
+
+    mark = await active_mark(team_id, None)
+    if mark is not None:
+        raise moved(mark)
+
+
+async def visible_team(user, team_id: str, detail: str = "Team not found", *, allow_moved: bool = False):
     """The team, or ``not_found(detail)``. Seeing a team is being in it
-    (``is_in_team_directory``): a project-scoped agent sees its own."""
+    (``is_in_team_directory``): a project-scoped agent sees its own.
+    A team marked as moved to another instance answers 410
+    ``moved_elsewhere``, unless ``allow_moved`` (CHT-2115)."""
     from app.services.team_service import TeamService
 
     team = await TeamService().get_by_id(team_id)
     if team is None or not await is_in_team_directory(user, team_id):
         raise not_found(detail)
+    if not allow_moved:
+        await _team_moved(team.id)
     return team
 
 

@@ -8,6 +8,19 @@ import { ATTACHMENT_ID_RE } from './attachment-refs.js';
 
 const API_BASE = '/api';
 
+/**
+ * Send the browser to where a moved project or team now lives: a 410
+ * ``moved_elsewhere`` whose ``moved_to.url`` is an http(s) address.
+ * Anything else is left alone. Returns whether it navigated.
+ */
+export function followMove(detail, location = globalThis.location) {
+    if (!detail || detail.error_code !== 'moved_elsewhere' || !detail.moved_to) return false;
+    const url = detail.moved_to.url;
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !location) return false;
+    location.assign(url);
+    return true;
+}
+
 export class ApiClient {
     constructor() {
         this.token = getToken();
@@ -95,6 +108,10 @@ export class ApiClient {
             const error = new Error(detail);
             error.status = response.status;
             error.detail = result.detail;
+            // A project or team that moved to another Chaotic instance
+            // (CHT-2115): a page load follows it there; a write shows the
+            // message, which names the new address.
+            if (method === 'GET') followMove(result.detail);
             throw error;
         }
 
