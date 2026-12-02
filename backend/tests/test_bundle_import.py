@@ -497,3 +497,56 @@ async def test_document_artifact_refs_point_at_the_imported_document(db, tmp_pat
     new_spec = await OxydeDocument.objects.filter(title="Spec v2").first()
     refs = {r["artifact_ref"] for r in await execute_raw("SELECT artifact_ref FROM ritual_attestations")}
     assert refs == {new_spec.id, "https://ci.example/1"}
+
+
+@pytest.mark.asyncio
+async def test_a_run_takes_the_write_lock_before_planning(db, tmp_path, monkeypatch):
+    """#573 re-review N1: the first statement of the run's transaction is a
+    write, so nothing can commit between its plan and its writes."""
+    from app.services import bundle_import_service as svc
+    rich, bundle, importer = await _fresh_import(tmp_path)
+    seen = []
+    real = svc.execute_raw
+
+    async def spy(sql, params=None, **kw):
+        seen.append(sql)
+        return await real(sql, params, **kw)
+
+    with bundle:
+        imp = BundleImporter(bundle, importer=importer, team_id=None)
+        plan = await imp.plan()
+        monkeypatch.setattr(svc, "execute_raw", spy)
+        await imp.run(plan["plan_hash"])
+    assert seen[0].startswith("UPDATE imports")
+
+
+@pytest.mark.asyncio
+async def test_an_empty_project_elsewhere_keeps_its_numbers(db, tmp_path):
+    """#573 re-review N4: a key any project on the instance has is taken,
+    even with no issues yet."""
+    from app.oxyde_models.project import OxydeProject
+    from app.oxyde_models.team import OxydeTeam
+    rich, bundle, importer = await _fresh_import(tmp_path)
+    other = await OxydeTeam.objects.create(name="Other", key="OTH")
+    await OxydeProject.objects.create(team_id=other.id, name="Theirs", key="APP")
+    with bundle:
+        plan = await BundleImporter(bundle, importer=importer, team_id=None).plan()
+    assert [(p["source_key"], p["key"]) for p in plan["projects"]][0] == ("APP", "APP2")
+
+
+@pytest.mark.asyncio
+async def test_uploads_are_bounded_per_person_and_in_total(db, client, tmp_path, monkeypatch):
+    """#573 re-review N2."""
+    from app.api import bundles
+    rich = await build_rich_team(default_root())
+    data = await _archive(tmp_path, rich)
+    bob = rich.user_ids["bob"]
+    monkeypatch.setattr(bundles, "_uploads", {bob: 1})
+    resp = await client.post("/api/imports", content=data, headers=_headers(bob))
+    assert resp.status_code == 429
+    monkeypatch.setattr(bundles, "_uploads", {"a": 1, "b": 1})
+    resp = await client.post("/api/imports", content=data, headers=_headers(bob))
+    assert resp.status_code == 429
+    monkeypatch.setattr(bundles, "_uploads", {})
+    resp = await client.post("/api/imports", content=data, headers=_headers(bob))
+    assert resp.status_code == 200 and bundles._uploads == {}

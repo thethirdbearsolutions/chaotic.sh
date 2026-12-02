@@ -174,6 +174,11 @@ async def export_project(project_id: str, current_user: CurrentUser, _app: NotAp
 # The largest bundle archive an import takes, compressed.
 IMPORT_MAX_BYTES = 4 * 1024 ** 3
 _importing = False
+# Uploads being received and unpacked at once, and per person: each can
+# take an archive's size plus its unpacked size in temporary space, so
+# they are bounded too (#573 re-review N2).
+MAX_CONCURRENT_UPLOADS = 2
+_uploads: dict[str, int] = {}
 IMPORT_ADMIN_ONLY = {
     "error_code": "import_admin_only",
     "message": "Only a human owner or admin of the team can import into it.",
@@ -243,10 +248,16 @@ async def import_bundle(
             "error_code": "plan_hash_required",
             "message": "Dry-run first, then send its plan_hash with dry_run=false."})
     # The upload and unpacking happen before the import slot is taken:
-    # a slow upload must not hold it (#573 M5).
-    workdir = Path(tempfile.mkdtemp(prefix="chaotic-import-"))
+    # a slow upload must not hold it (#573 M5). They take an upload slot
+    # instead: at most MAX_CONCURRENT_UPLOADS at once, one per person.
+    if sum(_uploads.values()) >= MAX_CONCURRENT_UPLOADS or _uploads.get(current_user.id):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=dict(IMPORT_BUSY),
+                            headers={"Retry-After": "60"})
+    _uploads[current_user.id] = 1
+    workdir = None
     bundle = None
     try:
+        workdir = Path(tempfile.mkdtemp(prefix="chaotic-import-"))
         await _receive(request, workdir / "bundle.tar.gz")
         try:
             bundle = await anyio.to_thread.run_sync(cb.Bundle.open, workdir / "bundle.tar.gz")
@@ -269,6 +280,8 @@ async def import_bundle(
         finally:
             _importing = False
     finally:
+        _uploads.pop(current_user.id, None)
         if bundle is not None:
             await anyio.to_thread.run_sync(bundle.close)
-        await anyio.to_thread.run_sync(lambda: shutil.rmtree(workdir, ignore_errors=True))
+        if workdir is not None:
+            await anyio.to_thread.run_sync(lambda: shutil.rmtree(workdir, ignore_errors=True))
