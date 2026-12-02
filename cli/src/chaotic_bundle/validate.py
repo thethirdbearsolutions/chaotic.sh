@@ -44,8 +44,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-import re
 import typing
+from urllib.parse import urlsplit
 
 from .container import Bundle, BundleError
 from .schema import RECORD_TYPES, activity_value_rules
@@ -230,7 +230,11 @@ def _project_of(seen: Seen, type_name: str, rid: str | None) -> str | None:
     return rec.project
 
 
-_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://\S+$")
+def is_url(ref: str) -> bool:
+    """An absolute URL, by the backend's rule: a scheme and a host
+    (``urlsplit``), whatever else it holds (PR #572 review F2)."""
+    parts = urlsplit(ref)
+    return bool(parts.scheme and parts.netloc)
 
 
 def _check_artifact(seen: Seen, report: "_Report", rec: _Slim, file: str) -> None:
@@ -238,7 +242,7 @@ def _check_artifact(seen: Seen, report: "_Report", rec: _Slim, file: str) -> Non
     absolute URL, whatever the ritual's artifact setting is now (it can
     change after the attestation): never a source row id."""
     ref = rec.artifact_ref
-    if ref is None or ref in seen["document"] or _URL.match(ref):
+    if ref is None or ref in seen["document"] or is_url(ref):
         return
     report.add("dangling_ref", f"{rec.id!r}: artifact_ref {ref!r} is neither a document of the bundle nor "
                "a URL", file, rec.line)
