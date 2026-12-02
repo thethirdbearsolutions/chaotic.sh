@@ -44,6 +44,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+import re
 import typing
 
 from .container import Bundle, BundleError
@@ -73,7 +74,7 @@ MAX_PROBLEMS = 200
 _KEEP: dict[str, tuple[str, ...]] = {
     "person": ("is_agent", "agent_kind", "email"),
     "project": ("key", "issue_count"),
-    "ritual": ("trigger", "artifact"),
+    "ritual": ("trigger",),
     "attestation": ("artifact_ref",),
     "label": ("name",),
     "template": ("name",),
@@ -229,15 +230,18 @@ def _project_of(seen: Seen, type_name: str, rid: str | None) -> str | None:
     return rec.project
 
 
+_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://\S+$")
+
+
 def _check_artifact(seen: Seen, report: "_Report", rec: _Slim, file: str) -> None:
-    """For a ritual whose artifact is a document, ``artifact_ref`` names a
-    document of the bundle (its bundle ID), never a source row id."""
-    ritual = seen["ritual"].get(rec.ritual)
-    if ritual is None or ritual.artifact != "document" or rec.artifact_ref is None:
+    """``artifact_ref`` is a document of the bundle (its bundle ID) or an
+    absolute URL, whatever the ritual's artifact setting is now (it can
+    change after the attestation): never a source row id."""
+    ref = rec.artifact_ref
+    if ref is None or ref in seen["document"] or _URL.match(ref):
         return
-    if rec.artifact_ref not in seen["document"]:
-        report.add("dangling_ref", f"{rec.id!r}: artifact_ref names document {rec.artifact_ref!r}, which is "
-                   "not in the bundle", file, rec.line)
+    report.add("dangling_ref", f"{rec.id!r}: artifact_ref {ref!r} is neither a document of the bundle nor "
+               "a URL", file, rec.line)
 
 
 def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:

@@ -932,18 +932,17 @@ def test_a_moved_issue_keeps_attestations_of_its_old_projects_rituals(tmp_path):
 
 
 def test_document_artifact_refs_name_bundle_documents(tmp_path):
-    """#572 I2: a document ritual's artifact_ref is a document bundle ID."""
+    """#572 I2/N2: an artifact_ref is a document bundle ID or a URL, by
+    value, whatever the ritual's artifact setting says now."""
     d = small_bundle(tmp_path / "b", extra=[
         cb.Ritual(id="ritual-7", project="project-1", name="doc", prompt="p", trigger="ticket_close",
-                  artifact="document"),
+                  artifact="url"),  # switched after a document attestation
         cb.Attestation(id="attestation-7", ritual="ritual-7", issue="issue-1", artifact_ref="document-1"),
         cb.Attestation(id="attestation-8", ritual="ritual-1", issue="issue-1", artifact_ref="https://x.example/pr/1"),
     ])
     assert problems(d) == set()
     d2 = small_bundle(tmp_path / "c", extra=[
-        cb.Ritual(id="ritual-7", project="project-1", name="doc", prompt="p", trigger="ticket_close",
-                  artifact="document"),
-        cb.Attestation(id="attestation-7", ritual="ritual-7", issue="issue-1",
+        cb.Attestation(id="attestation-7", ritual="ritual-1", issue="issue-1",
                        artifact_ref="5f0c-raw-source-id"),
     ])
     assert "dangling_ref" in problems(d2)

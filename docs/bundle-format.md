@@ -220,7 +220,7 @@ record, never text bodies. It checks that:
   a document's sprint (when it has a project), and a sprint attestation's
   ritual. An issue's attestations may name another project's rituals,
   because they stay with the issue when it moves.
-- a document ritual's `artifact_ref` names a document of the bundle
+- an `artifact_ref` is an absolute URL or a document of the bundle
 - an attachment's comment is on the attachment's issue
 - the bundle has exactly one team, and a project bundle has exactly one
   project
@@ -516,7 +516,7 @@ ritual always belongs to the sprint's project.
 | `attested_by` | → person or null | |
 | `attested_at` | datetime or null | |
 | `note` | string or null | |
-| `artifact_ref` | string or null | A URL. For a ritual whose `artifact` is `document`, the document's bundle ID. |
+| `artifact_ref` | string or null | An absolute URL, or a document's bundle ID, whatever the ritual's `artifact` setting is now. |
 | `approved_by` | → person or null | |
 | `approved_at` | datetime or null | |
 

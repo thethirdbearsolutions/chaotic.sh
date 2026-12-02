@@ -422,9 +422,9 @@ class Attestation(Record):
     """A ritual attestation, of an issue (ticket rituals) or a sprint
     (sprint rituals): exactly one of ``issue`` and ``sprint`` is set. An
     issue's attestations stay with it when it moves to another project,
-    so its ritual may be another project's. ``artifact_ref`` is a URL, or,
-    for a ritual whose artifact is a document, that document's bundle
-    ID."""
+    so its ritual may be another project's. ``artifact_ref`` is an
+    absolute URL or a document's bundle ID, judged by the value, not by
+    the ritual's artifact setting, which can change after the fact."""
 
     ritual: RitualRef
     issue: IssueRef | None = None
