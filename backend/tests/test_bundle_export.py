@@ -526,3 +526,44 @@ def test_pages_refuses_a_query_it_would_corrupt():
         asyncio.run(e._pages("SELECT * FROM labels", [], "id").__anext__())
     with pytest.raises(AssertionError):
         asyncio.run(e._pages("SELECT * FROM labels WHERE a = 1 GROUP BY b", [], "id").__anext__())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("range_header", ["bytes=999999999-", "bytes=abc", "bytes=0-10"])
+async def test_a_range_header_neither_leaks_the_slot_nor_the_archive(db, client, range_header):
+    """Final re-review F1: FileResponse answers a bad Range without its
+    background task; the export ignores Range and cleans up in finally."""
+    import tempfile
+    from pathlib import Path
+    from app.api import bundles
+    rich = await build_rich_team(default_root())
+    before = set(Path(tempfile.gettempdir()).glob("chaotic-export-*"))
+    resp = await client.get(f"/api/teams/{rich.team_id}/export",
+                            headers={**_headers(rich.user_ids["alice"]), "Range": range_header})
+    assert resp.status_code == 200
+    with cb.read_bytes(resp.content) as b:
+        assert b.count("issue") == 5
+    assert bundles._running == 0
+    assert set(Path(tempfile.gettempdir()).glob("chaotic-export-*")) == before
+
+
+@pytest.mark.asyncio
+async def test_a_failed_send_still_cleans_up(db, monkeypatch):
+    """The send failing (a client gone) still removes the archive and
+    frees the slot."""
+    from app.api import bundles
+    rich = await build_rich_team(default_root())
+    resp = await bundles._archive(team_id=rich.team_id, project_id=None, name="ENG")
+    assert bundles._running == 1
+    workdir = str(resp.path).rsplit("/", 1)[0]
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        raise OSError("client went away")
+
+    with pytest.raises(OSError):
+        await resp({"type": "http", "method": "GET", "headers": []}, receive, send)
+    import os
+    assert bundles._running == 0 and not os.path.exists(workdir)

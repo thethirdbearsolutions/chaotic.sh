@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from importlib import metadata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -36,6 +35,7 @@ from typing import Any, AsyncIterator
 
 import anyio
 import chaotic_bundle as cb
+from chaotic_bundle.validate import is_url
 from oxyde import execute_raw
 
 from app import enums
@@ -104,9 +104,6 @@ def _generator_version() -> str | None:
         return None
 
 
-_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://\S+$")
-
-
 def _split_order(order: str) -> list[str]:
     """Split an ORDER BY list on its top-level commas (not those inside a
     COALESCE(...))."""
@@ -166,8 +163,8 @@ class BundleExporter:
     async def _pages(self, sql: str, params: list[Any], order: str) -> AsyncIterator[dict[str, Any]]:
         """Yield the rows of ``sql``, ``PAGE`` at a time, in ``order``, by
         keyset: each page starts after the last row's sort key, compared
-        as a row value, so every page costs the same however deep (OFFSET
-        made each page cost more than the last, PR #572 review I4). A page
+        as a row value, so a page does not cost more the deeper it is
+        (OFFSET made each cost more than the last, PR #572 review I4). A page
         still costs what its query plan does: per-issue rows of a table
         without an issue_id index (issue_activities) scan it each page,
         which CHT-2165 fixes.
@@ -209,7 +206,7 @@ class BundleExporter:
         bid = self.ids.get("document", ref)
         if bid is not None:
             return bid
-        if _URL.match(ref):
+        if is_url(ref):
             return ref
         self._leave_out("artifact reference(s) to documents outside this bundle, cleared")
         return None

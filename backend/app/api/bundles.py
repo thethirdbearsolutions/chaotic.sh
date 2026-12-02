@@ -30,7 +30,6 @@ from pathlib import Path
 import anyio
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
-from starlette.background import BackgroundTask
 
 import chaotic_bundle as cb
 from app.api.deps import CurrentUser, NotAppSession
@@ -106,20 +105,40 @@ async def _archive(*, team_id: str, project_id: str | None, name: str) -> FileRe
         _release()
         raise
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    return FileResponse(
+
+    def cleanup() -> None:
+        try:
+            shutil.rmtree(workdir, ignore_errors=True)
+        finally:
+            _release()
+
+    return _ExportFile(
         archive,
         media_type=ARCHIVE_MEDIA_TYPE,
         filename=f"{name}-{stamp}.chaotic.tar.gz",
         headers={"Cache-Control": "no-store"},
-        background=BackgroundTask(_cleanup, workdir, _release),
+        cleanup=cleanup,
     )
 
 
-def _cleanup(workdir: Path, release) -> None:
-    try:
-        shutil.rmtree(workdir, ignore_errors=True)
-    finally:
-        release()
+class _ExportFile(FileResponse):
+    """The archive, sent whole, then its directory removed and the export
+    slot released, however the send ends: finished, failed, cancelled, or
+    refused by the file response itself. A ``Range`` header is ignored:
+    FileResponse answers a bad one (416, 400) without running a background
+    task, which once leaked both (PR #572 review F1), and an export is
+    never resumed by range anyway."""
+
+    def __init__(self, path: Path, *, cleanup, **kwargs):
+        super().__init__(path, **kwargs)
+        self._cleanup = cleanup
+
+    async def __call__(self, scope, receive, send) -> None:
+        scope = {**scope, "headers": [(k, v) for k, v in scope.get("headers", []) if k.lower() != b"range"]}
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await anyio.to_thread.run_sync(self._cleanup)
 
 
 @router.get("/teams/{team_id}/export", response_class=FileResponse)
