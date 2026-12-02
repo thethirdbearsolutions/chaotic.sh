@@ -102,7 +102,7 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
     bob = await user("bob@example.com", "Bob", bio="Builds", pronouns="he/him")
     ada = await user("ada@example.com", "Ada", is_active=False, tagline="Was here")  # a former member: an author only
     stranger = await user("zed@example.com", "Zed")  # another team's; named only by an old activity
-    bot = await user("bot-7f3a@agents.example", "Ziggy", is_agent=True, kind=AgentKind.ASSISTANT,
+    bot = await user("bot-7f3a@agents.example", "Ziggy", is_agent=True, kind=AgentKind.SERVICE,
                      parent_user_id=alice.id, agent_team_id=team.id, tagline="Beep")
     for u, role in ((alice, TeamRole.OWNER), (bob, TeamRole.MEMBER), (bot, TeamRole.MEMBER)):
         await OxydeTeamMember.objects.create(team_id=team.id, user_id=u.id, role=role)
@@ -244,6 +244,9 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
                                                author_id=ada.id, created_at=at(8))
     await OxydeDocumentLabel.objects.create(document_id=spec.id, label_id=bug.id)
     await OxydeDocumentIssue.objects.create(document_id=spec.id, issue_id=epic.id)
+    # The leaf's attestation names the spec as its artifact (a document
+    # ref, which the import must point at the imported document).
+    await execute_raw("UPDATE ritual_attestations SET artifact_ref = ? WHERE issue_id = ?", [spec.id, leaf.id])
     await OxydeDocumentComment.objects.create(document_id=spec.id, author_id=bob.id, content="LGTM",
                                               created_at=at(9), updated_at=at(9))
     notes = await OxydeDocument.objects.create(team_id=team.id, author_id=bob.id, sprint_id=s_limbo.id,

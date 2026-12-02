@@ -324,6 +324,24 @@ async def test_export_import_export_gives_the_same_bundle(db, tmp_path, journal)
     one, two = _normalise(_load(tmp_path / "one")), _normalise(_load(tmp_path / "two"))
     for rtype in cb.RECORD_TYPES:
         assert one[rtype.name] == two[rtype.name], f"{rtype.name} changed in the round trip"
+    # Every field of every record type holds a real value somewhere in the
+    # first export: a field the exporter dropped (always null, empty or
+    # its default) would pass the comparison above, both exports losing it
+    # alike (PR #574 re-review).
+    raw = _load(tmp_path / "one")
+    # Fields a team bundle never fills, each covered elsewhere.
+    never_in_a_team_bundle = {
+        "issue_relation.related_identifier": "only a project bundle's (test_bundle_export.py asserts it)",
+    }
+    dull = []
+    for rtype in cb.RECORD_TYPES:
+        for name, info in rtype.model.model_fields.items():
+            default = info.get_default(call_default_factory=True)
+            if not any(rec.get(name) not in (None, [], {}, "") and rec.get(name) != default
+                       for rec in raw[rtype.name]):
+                if f"{rtype.name}.{name}" not in never_in_a_team_bundle:
+                    dull.append(f"{rtype.name}.{name}")
+    assert not dull, f"the export never fills: {', '.join(dull)}"
     # What each export left out, too (PR #574 review M3).
     with cb.Bundle.open(tmp_path / "one") as a, cb.Bundle.open(tmp_path / "two") as b:
         assert a.manifest.notes == b.manifest.notes
