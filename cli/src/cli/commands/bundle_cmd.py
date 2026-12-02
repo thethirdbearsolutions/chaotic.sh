@@ -137,6 +137,9 @@ def register(cli):
           chaotic import app.chaotic.tar.gz --into-team ENG
         """
         m = _main()
+        if m.is_json_output() and not (yes or dry_run):
+            # Before anything is uploaded (#573 M11).
+            raise click.ClickException("Pass --yes to import with --json (or --dry-run to see the plan).")
         client = _client()
         team_id = resolve_team_id(team_ref) if team_ref else None
         with tempfile.TemporaryDirectory(prefix="chaotic-import-") as workdir:
@@ -160,8 +163,6 @@ def register(cli):
             if not m.is_json_output():
                 _print_plan(plan)
             if not yes:
-                if m.is_json_output():
-                    raise click.ClickException("Pass --yes to import with --json (or --dry-run to see the plan).")
                 if not click.confirm("Import this?", default=False):
                     console.print("[dim]Cancelled; nothing was imported.[/dim]")
                     return
@@ -208,14 +209,15 @@ def register(cli):
         client = _client()
         if team_ref:
             what = f"team {team_ref}"
-            path = client.export_team_path(resolve_team_id(team_ref))
+            team_id = resolve_team_id(team_ref)
+            fetch = lambda out: client.export_team(team_id, out)  # noqa: E731
         else:
             if not m.get_current_team():
                 # A project key resolves within the current team.
                 raise click.ClickException("No team selected. Run 'chaotic team use <key>' first.")
             project = m.resolve_project(project_ref)
             what = f"project {project['key']}"
-            path = client.export_project_path(project["id"])
+            fetch = lambda out: client.export_project(project["id"], out)  # noqa: E731
 
         target_dir = Path(output_path).parent if output_path else Path.cwd()
         if not target_dir.is_dir():
@@ -231,7 +233,7 @@ def register(cli):
             with os.fdopen(fd, "wb") as out:
                 if not m.is_json_output():
                     console.print(f"[dim]Exporting {esc(what)}...[/dim]")
-                info = client.download_to(path, out)
+                info = fetch(out)
             final = Path(output_path) if output_path else target_dir / safe_name(info["filename"])
             try:
                 with cb.Bundle.open(tmp) as bundle:

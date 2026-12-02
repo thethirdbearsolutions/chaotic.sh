@@ -948,3 +948,11 @@ def test_document_artifact_refs_name_bundle_documents(tmp_path):
                        artifact_ref="5f0c-raw-source-id"),
     ])
     assert "dangling_ref" in problems(d2)
+
+
+def test_issue_numbers_are_bounded():
+    """PR #573 C1: no bundle can carry a number that would overflow."""
+    with pytest.raises(ValidationError):
+        cb.Issue(id="i", project="p", number=10 ** 9 + 1, identifier="A-1", title="t")
+    with pytest.raises(ValidationError):
+        cb.Project(id="p", key="APP", name="n", issue_count=9223372036854775806)

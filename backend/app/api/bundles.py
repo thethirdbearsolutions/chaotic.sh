@@ -142,7 +142,10 @@ class _ExportFile(FileResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            await anyio.to_thread.run_sync(self._cleanup)
+            # Shielded: a cancellation that ended the send must not also
+            # cancel the cleanup (re-review V2).
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._cleanup)
 
 
 @router.get("/teams/{team_id}/export", response_class=FileResponse)
@@ -239,11 +242,10 @@ async def import_bundle(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
             "error_code": "plan_hash_required",
             "message": "Dry-run first, then send its plan_hash with dry_run=false."})
-    if _importing:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=dict(IMPORT_BUSY),
-                            headers={"Retry-After": "60"})
-    _importing = True
+    # The upload and unpacking happen before the import slot is taken:
+    # a slow upload must not hold it (#573 M5).
     workdir = Path(tempfile.mkdtemp(prefix="chaotic-import-"))
+    bundle = None
     try:
         await _receive(request, workdir / "bundle.tar.gz")
         try:
@@ -253,6 +255,10 @@ async def import_bundle(
         except cb.BundleError as e:
             raise HTTPException(status_code=422, detail={"error_code": "invalid_bundle", "message": str(e),
                                                          "problems": [str(e)]})
+        if _importing:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=dict(IMPORT_BUSY),
+                                headers={"Retry-After": "60"})
+        _importing = True
         try:
             importer = BundleImporter(bundle, importer=current_user, team_id=team_id)
             if dry_run:
@@ -261,7 +267,8 @@ async def import_bundle(
         except ImportRefused as e:
             raise HTTPException(status_code=e.status_code, detail=e.detail())
         finally:
-            await anyio.to_thread.run_sync(bundle.close)
+            _importing = False
     finally:
-        _importing = False
+        if bundle is not None:
+            await anyio.to_thread.run_sync(bundle.close)
         await anyio.to_thread.run_sync(lambda: shutil.rmtree(workdir, ignore_errors=True))

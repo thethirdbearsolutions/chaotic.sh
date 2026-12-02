@@ -206,26 +206,118 @@ async def test_collisions_rename_keys_alias_old_names_and_skip_taken_ones(db, tm
 
 
 @pytest.mark.asyncio
-async def test_renamed_projects_alias_their_old_identifiers(db, tmp_path):
-    """A fresh instance where only the project key is taken (by another
-    team's project with no issues): APP becomes APP2 and APP-3 still
-    finds the imported issue."""
+async def test_a_renamed_projects_old_identifiers_do_not_alias_into_a_key_it_does_not_own(db, tmp_path):
+    """#573 I1: APP is taken here, so the project becomes APP2. Its old
+    identifiers (APP-n) are not aliased: an alias under APP would feed the
+    numbering of the other team's APP project."""
     from app.oxyde_models.issue_alias import OxydeIssueAlias
     from app.oxyde_models.project import OxydeProject
     from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
     from app.enums import TeamRole
+    from app.services.issue_move_service import next_free_number
     rich, bundle, importer = await _fresh_import(tmp_path)
+    other = await OxydeTeam.objects.create(name="Other", key="OTH")
+    theirs = await OxydeProject.objects.create(team_id=other.id, name="Theirs", key="APP", issue_count=1)
+    from app.oxyde_models.issue import OxydeIssue
+    await OxydeIssue.objects.create(project_id=theirs.id, identifier="APP-1", number=1, title="Theirs")
     target = await OxydeTeam.objects.create(name="Target", key="TGT")
     await OxydeTeamMember.objects.create(team_id=target.id, user_id=importer.id, role=TeamRole.OWNER)
-    await OxydeProject.objects.create(team_id=target.id, name="Mine", key="APP")
     with bundle:
         imp = BundleImporter(bundle, importer=importer, team_id=target.id)
         plan = await imp.plan()
-        assert plan["team"]["action"] == "existing"
+        assert "APP-3" in plan["skipped_aliases"]
         await imp.run(plan["plan_hash"])
-    alias = await OxydeIssueAlias.objects.filter(identifier="APP-3").first()
-    issue = await execute_raw("SELECT identifier FROM issues WHERE id = ?", [alias.issue_id])
-    assert issue[0]["identifier"] == "APP2-3"
+    assert not await OxydeIssueAlias.objects.filter(identifier="APP-3").exists()
+    assert await next_free_number("APP") == 2  # the other team's APP numbering is untouched
+    # OPS kept its key, so its own alias came along.
+    assert await OxydeIssueAlias.objects.filter(identifier="OPS-9").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_hostile_alias_cannot_claim_another_teams_numbers(db, tmp_path):
+    """#573 C1: an alias under someone else's key is never imported, and a
+    huge number is refused by the format itself."""
+    from app.services.issue_move_service import next_free_number
+    from tests.test_bundle_format_helpers import tamper
+    rich = await build_rich_team(default_root())
+    path = await _export(tmp_path, rich)
+    tamper(path, "issue_aliases.jsonl", lambda rows: [{**rows[0], "identifier": "PROJ-500"}])
+    importer = await _user("mallory@example.com")
+    with cb.Bundle.open(path, verify=False) as bundle:
+        imp = BundleImporter(bundle, importer=importer, team_id=None)
+        plan = await imp.plan()
+        assert "PROJ-500" in plan["skipped_aliases"]
+        await imp.run(plan["plan_hash"])
+    assert await next_free_number("PROJ") == 1
+    tamper(path, "issue_aliases.jsonl", lambda rows: [{**rows[0], "identifier": "OPS-9223372036854775806"}])
+    tamper(path, "projects.jsonl", lambda rows: [{**r, "issue_count": 9223372036854775806} for r in rows])
+    with cb.Bundle.open(path, verify=False) as bundle:
+        with pytest.raises(ImportRefused) as e:
+            await BundleImporter(bundle, importer=importer, team_id=None).plan()
+    assert e.value.error_code == "invalid_bundle"
+
+
+@pytest.mark.asyncio
+async def test_a_new_team_import_is_not_repeated(db, tmp_path):
+    """#573 I3: the same bundle by the same person as a new team twice."""
+    rich, bundle, importer = await _fresh_import(tmp_path)
+    with bundle:
+        imp = BundleImporter(bundle, importer=importer, team_id=None)
+        await imp.run((await imp.plan())["plan_hash"])
+        with pytest.raises(ImportRefused) as e:
+            await BundleImporter(bundle, importer=importer, team_id=None).plan()
+    assert e.value.error_code == "already_imported" and e.value.details["team_key"] == "ENG"
+
+
+@pytest.mark.asyncio
+async def test_relations_by_identifier_link_only_to_what_an_earlier_import_brought(db, tmp_path):
+    """#573 I5: OPS-1 is outside the APP bundle. In a team where an
+    unrelated OPS-1 exists the relation is dropped; after importing the
+    OPS bundle from the same source, the APP bundle's relation links to
+    it."""
+    from app.oxyde_models.issue import OxydeIssueRelation
+    rich = await build_rich_team(default_root())
+    app_path = await _export(tmp_path, rich, "app", "APP")
+    ops_path = await _export(tmp_path, rich, "ops", "OPS")
+    await _wipe()
+    importer = await _user("alice@example.com")
+    with cb.Bundle.open(ops_path) as b:
+        imp = BundleImporter(b, importer=importer, team_id=None)
+        team_id = (await imp.run((await imp.plan())["plan_hash"]))["team"]["id"]
+    with cb.Bundle.open(app_path) as b:
+        imp = BundleImporter(b, importer=importer, team_id=team_id)
+        plan = await imp.plan()
+        assert plan["relations_by_identifier"] == {"linked": 1, "dropped": 0}
+        await imp.run(plan["plan_hash"])
+    ops1 = (await execute_raw("SELECT id FROM issues WHERE identifier = 'OPS-1'"))[0]["id"]
+    assert await OxydeIssueRelation.objects.filter(related_issue_id=ops1).exists()
+
+
+@pytest.mark.asyncio
+async def test_an_unrelated_issue_with_the_same_identifier_is_not_linked(db, tmp_path):
+    from app.oxyde_models.issue import OxydeIssue
+    from app.oxyde_models.project import OxydeProject
+    from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
+    from app.enums import TeamRole
+    rich = await build_rich_team(default_root())
+    app_path = await _export(tmp_path, rich, "app", "APP")
+    await _wipe()
+    importer = await _user("alice@example.com")
+    team = await OxydeTeam.objects.create(name="T", key="TGT")
+    await OxydeTeamMember.objects.create(team_id=team.id, user_id=importer.id, role=TeamRole.OWNER)
+    ops = await OxydeProject.objects.create(team_id=team.id, name="Unrelated", key="OPS", issue_count=1)
+    await OxydeIssue.objects.create(project_id=ops.id, identifier="OPS-1", number=1, title="Not that one")
+    with cb.Bundle.open(app_path) as b:
+        imp = BundleImporter(b, importer=importer, team_id=team.id)
+        plan = await imp.plan()
+        assert plan["relations_by_identifier"] == {"linked": 0, "dropped": 1}
+
+
+def test_email_less_people_of_different_bundles_do_not_merge():
+    """#573 M2."""
+    from app.services.bundle_import_service import placeholder_email
+    p = cb.Person(id="gh-user-1", name="octo")
+    assert placeholder_email("ENG", p, "https://a:ENG") != placeholder_email("ENG", p, "https://b:ENG")
 
 
 @pytest.mark.asyncio

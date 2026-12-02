@@ -250,7 +250,8 @@ Field constraints are part of the schema itself:
 - colors are free text, as in the backend
 - emails have an `@`
 - names and titles are non-empty
-- counts, budgets and estimates are non-negative
+- counts, budgets and estimates are non-negative, and issue numbers and
+  `issue_count` are at most 10⁹
 
 It does not check whether a particular target can take the bundle (key
 collisions, people unknown there). That is the job of the import's dry run.
@@ -732,10 +733,14 @@ admin of that team may. Agents can't import.
 
 - A project key is kept if no project of the team has it and no issue or
   old identifier anywhere on the instance starts with it. Otherwise it
-  becomes `KEY2`, `KEY3` and so on, and every issue's old identifier
-  becomes an alias, so `APP-12` still finds it, unless that identifier
-  already names something here.
-- A new team's key follows the same rule.
+  becomes `KEY2`, `KEY3` and so on.
+- Old identifiers (the bundle's aliases) are imported only under a key the
+  import keeps. Issue numbers are allocated per key across the whole
+  instance, so an alias under any other key would reach into another
+  team's numbering. That means a renamed project's old identifiers don't
+  redirect. The plan lists every identifier that won't
+  (`skipped_aliases`).
+- A new team's key is kept unless another team has it, else `KEY2`, …
 - Labels are reused by name. A template is reused when its name and body
   match, else imported as `name (imported)`.
 
@@ -744,14 +749,21 @@ admin of that team may. Agents can't import.
 - Everything is written in one transaction, inserted directly. Nothing
   charges a budget, fires a ritual, notifies anyone or broadcasts.
 - History keeps its authors, actors and times.
-- A relation given by `related_identifier` is linked when an issue of the
-  team has that identifier.
+- A relation given by `related_identifier` is linked only to an issue of
+  the team that an earlier import from the same source instance brought
+  in. An unrelated issue that happens to have that identifier is never
+  linked. The plan counts both cases (`relations_by_identifier`).
+- The same bundle can't be imported twice into one team, nor twice by the
+  same person as a new team (`already_imported`).
 - Attachment files go into this instance's store.
 - Each import is recorded internally: an `imports` table, and an
   `import_id` on the issues and documents it created. Neither is shown by
   the API or the app.
 - One import runs at a time per server, and an archive may be at most
-  4 GiB.
+  4 GiB. The upload is received before the import slot is taken.
+- The whole import is one transaction, so other writes wait for it.
+  Chunked import is CHT-2166.
+- A team logo comes along; memberships don't (the plan warns how many).
 
 ## Writing a converter
 
