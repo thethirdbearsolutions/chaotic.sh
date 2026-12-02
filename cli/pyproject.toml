@@ -64,10 +64,10 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/cli", "src/chaotic_mcp_tools"]
+packages = ["src/cli", "src/chaotic_mcp_tools", "src/chaotic_bundle"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/cli", "src/chaotic_mcp_tools"]
+include = ["src/cli", "src/chaotic_mcp_tools", "src/chaotic_bundle"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
