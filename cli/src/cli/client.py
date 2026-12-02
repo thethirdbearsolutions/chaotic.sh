@@ -3,6 +3,8 @@ import re
 import sys
 import time
 import uuid
+import os
+
 import httpx
 from urllib.parse import quote, unquote, urlencode
 from cli.config import get_api_url, get_token, get_api_key
@@ -242,6 +244,12 @@ class _WriteAttempts:
         return response
 
 
+def _file_chunks(path: str, size: int = 256 * 1024):
+    with open(path, "rb") as f:
+        while chunk := f.read(size):
+            yield chunk
+
+
 def disposition_filename(header: str | None) -> str | None:
     """The file name a Content-Disposition header gives: its RFC 5987
     `filename*` when it has one, else its quoted `filename`."""
@@ -318,6 +326,7 @@ class Client:
     def _request(
         self, method: str, path: str, data: dict = None, *, as_configured: bool = False,
         content: bytes | None = None, raw: bool = False,
+        stream_into=None, content_file: str | None = None, timeout: float | None = None,
     ) -> dict | None:
         """Make API request.
 
@@ -341,6 +350,13 @@ class Client:
         sets for bytes); `raw` returns a successful answer's body
         unparsed, as {"content": bytes, "content_type",
         "content_disposition"} (an attachment's bytes, CHT-1996).
+
+        `stream_into` (a binary file) receives a successful answer's body as
+        it arrives, never held whole, and the call returns {"bytes",
+        "content_type", "filename"} (a bundle export, CHT-2113).
+        `content_file` sends that file as the body, streamed, read afresh
+        for each attempt (a bundle import, CHT-2114). `timeout` replaces
+        the read timeout for a call that is slow on purpose.
         """
         ref = credential = None
         if not as_configured:
@@ -360,7 +376,15 @@ class Client:
         method = method.upper()
         write = method in WRITE_METHODS
         idempotency_key = uuid.uuid4().hex if write else None
-        with httpx.Client(timeout=WRITE_TIMEOUT if write else READ_TIMEOUT) as client:
+        client_timeout = WRITE_TIMEOUT if write else READ_TIMEOUT
+        # An explicit timeout is for a call that is slow on purpose (a
+        # bundle import or export): it is sent once, with that timeout,
+        # outside the write-retry machinery, whose per-attempt timeouts
+        # would cut it short (PR #573 re-review N3).
+        call_timeout = None if timeout is None else httpx.Timeout(timeout, connect=10.0)
+        if call_timeout is not None:
+            client_timeout = call_timeout
+        with httpx.Client(timeout=client_timeout) as client:
             send = getattr(client, method.lower())
 
             def _send(credential, timeout=None):
@@ -370,18 +394,27 @@ class Client:
                 kwargs = {"headers": headers}
                 if data is not None:
                     kwargs["json"] = data
-                if timeout is not None:
+                if call_timeout is not None:
+                    kwargs["timeout"] = call_timeout
+                elif timeout is not None:
                     kwargs["timeout"] = timeout
                 if content is not None:
                     # A raw body (a profile picture, CHT-1992; an
                     # attachment, CHT-1996).
                     kwargs["content"] = content
                     kwargs["headers"] = {**kwargs["headers"], "Content-Type": "application/octet-stream"}
+                if content_file is not None:
+                    kwargs["content"] = _file_chunks(content_file)
+                    kwargs["headers"] = {**kwargs["headers"], "Content-Type": "application/gzip",
+                                         "Content-Length": str(os.path.getsize(content_file))}
+                if stream_into is not None:
+                    request = client.build_request(method, url, **kwargs)
+                    return client.send(request, stream=True)
                 return send(url, **kwargs)
 
             # One write's attempts, the key and the deadline included,
             # span the 401 re-register below.
-            attempts = _WriteAttempts(method, path, self._sleep, self._clock) if write else None
+            attempts = _WriteAttempts(method, path, self._sleep, self._clock) if write and call_timeout is None else None
 
             def send_once(credential):
                 if attempts is None:
@@ -390,6 +423,8 @@ class Client:
 
             response = send_once(key)
             if ref and response.status_code == 401:
+                if stream_into is not None:
+                    response.read()
                 # Expired or revoked: register again, once. Within a
                 # write's deadline (CHT-1957), registration included.
                 token = None
@@ -407,6 +442,22 @@ class Client:
                 response = send_once(key)
             if attempts is not None:
                 response = attempts.settle(response)
+
+            if stream_into is not None:
+                try:
+                    if response.is_success:
+                        written = 0
+                        for chunk in response.iter_bytes():
+                            stream_into.write(chunk)
+                            written += len(chunk)
+                        return {
+                            "bytes": written,
+                            "content_type": response.headers.get("content-type"),
+                            "filename": disposition_filename(response.headers.get("content-disposition")),
+                        }
+                    response.read()
+                finally:
+                    response.close()
 
             if raw and response.is_success:
                 headers = getattr(response, "headers", None) or {}
@@ -1020,6 +1071,22 @@ class Client:
         "filename"}: the name the server gave in Content-Disposition."""
         result = self._request("GET", f"/attachments/{attachment_id}/content", raw=True)
         return {**result, "filename": disposition_filename(result.get("content_disposition"))}
+
+    def _download_to(self, path: str, out, *, timeout: float = 600.0) -> dict:
+        """Stream a GET's body into the binary file ``out`` without holding
+        it in memory (a bundle export, CHT-2113), and return
+        {"bytes", "content_type", "filename"}. A failure raises APIError
+        as ``_request`` would, with nothing written to ``out``. Exports can
+        take a while to build, so the read timeout is long."""
+        return self._request("GET", path, stream_into=out, timeout=timeout)
+
+    def export_team(self, team_id: str, out) -> dict:
+        """A whole team's bundle archive, streamed into ``out`` (CHT-2113)."""
+        return self._download_to(f"/teams/{team_id}/export", out)
+
+    def export_project(self, project_id: str, out) -> dict:
+        """One project's bundle archive, streamed into ``out`` (CHT-2113)."""
+        return self._download_to(f"/projects/{project_id}/export", out)
 
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")

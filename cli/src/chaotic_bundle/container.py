@@ -220,6 +220,7 @@ class BundleWriter:
         self._blobs = BlobsEntry()
         self._closed = False
         self._types = {t.model: t for t in RECORD_TYPES}
+        self.manifest: Manifest | None = None  # set by close()
 
     def __enter__(self) -> "BundleWriter":
         return self

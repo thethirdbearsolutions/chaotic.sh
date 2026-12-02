@@ -1566,6 +1566,7 @@ from .commands import await_cmd as _await_mod
 from .commands import mcp_cmd as _mcp_mod
 from .commands import inbox_cmd as _inbox_mod
 from .commands import template_cmd as _template_mod
+from .commands import bundle_cmd as _bundle_mod
 
 _config_mod.register(cli)
 _profile_mod.register(cli)
@@ -1583,6 +1584,7 @@ _await_mod.register(cli)
 _mcp_mod.register(cli)
 _inbox_mod.register(cli)
 _template_mod.register(cli)
+_bundle_mod.register(cli)
 
 cli.add_command(system)
 
