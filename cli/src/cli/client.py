@@ -1088,6 +1088,15 @@ class Client:
         """One project's bundle archive, streamed into ``out`` (CHT-2113)."""
         return self._download_to(f"/projects/{project_id}/export", out)
 
+    def import_bundle(self, archive_path: str, *, team_id: str | None = None, dry_run: bool = True,
+                      plan_hash: str | None = None, timeout: float = 900.0) -> dict:
+        """POST a bundle archive to /imports (CHT-2114), streamed from the
+        file, and return the plan (dry run) or the result. A run that did
+        go through is refused as already_imported if sent again."""
+        path = self._with_query("/imports", dry_run="true" if dry_run else "false",
+                                team_id=team_id, plan_hash=plan_hash)
+        return self._request("POST", path, content_file=archive_path, timeout=timeout)
+
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")
 

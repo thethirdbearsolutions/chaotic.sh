@@ -1,4 +1,4 @@
-"""Bundle export endpoints (CHT-2113).
+"""Bundle export and import endpoints (CHT-2113, CHT-2114).
 
 ``GET /api/teams/{team_id}/export`` and ``GET /api/projects/{project_id}/export``
 answer a gzip-compressed tar archive of a bundle (docs/bundle-format.md).
@@ -28,14 +28,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import anyio
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 
 import chaotic_bundle as cb
 from app.api.deps import CurrentUser, NotAppSession
 from app.api.visibility import visible_project, visible_team
-from app.auth.access import reads
+from app.auth.access import reads, writes
+from app.schemas.bundle import ImportPlanResponse, ImportResultResponse
 from app.services.bundle_export_service import BundleExporter
+from app.services.bundle_import_service import BundleImporter, ImportRefused
 from app.services.team_service import TeamService
 
 logger = logging.getLogger(__name__)
@@ -162,3 +166,122 @@ async def export_project(project_id: str, current_user: CurrentUser, _app: NotAp
     project = await visible_project(current_user, project_id)
     await _require_export(current_user, project.team_id)
     return await _archive(team_id=project.team_id, project_id=project.id, name=project.key)
+
+
+# --------------------------------------------------------------------------
+# Import (CHT-2114)
+
+# The largest bundle archive an import takes, compressed.
+IMPORT_MAX_BYTES = 4 * 1024 ** 3
+_importing = False
+# Uploads being received and unpacked at once, and per person: each can
+# take an archive's size plus its unpacked size in temporary space, so
+# they are bounded too (#573 re-review N2).
+MAX_CONCURRENT_UPLOADS = 2
+_uploads: dict[str, int] = {}
+IMPORT_ADMIN_ONLY = {
+    "error_code": "import_admin_only",
+    "message": "Only a human owner or admin of the team can import into it.",
+}
+IMPORT_HUMANS_ONLY = {
+    "error_code": "import_humans_only",
+    "message": "Only a person can import a bundle; agents cannot.",
+}
+IMPORT_BUSY = {
+    "error_code": "import_busy",
+    "message": "Another import is running on this server; try again in a minute.",
+}
+
+
+async def _receive(request: Request, dest: Path) -> int:
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isascii() and declared.isdigit() and int(declared) > IMPORT_MAX_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail={
+            "error_code": "import_too_large", "message": f"A bundle archive may be at most {IMPORT_MAX_BYTES} bytes."})
+    size = 0
+    with open(dest, "wb") as f:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > IMPORT_MAX_BYTES:
+                raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail={
+                    "error_code": "import_too_large",
+                    "message": f"A bundle archive may be at most {IMPORT_MAX_BYTES} bytes."})
+            await anyio.to_thread.run_sync(f.write, chunk)
+    if size == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
+            "error_code": "import_empty", "message": "Send the bundle archive as the request body."})
+    return size
+
+
+@router.post("/imports", response_model=None)
+@writes
+async def import_bundle(
+    request: Request,
+    current_user: CurrentUser,
+    _app: NotAppSession,
+    team_id: Annotated[str | None, Query()] = None,
+    dry_run: Annotated[bool, Query()] = True,
+    plan_hash: Annotated[str | None, Query(max_length=64)] = None,
+) -> ImportPlanResponse | ImportResultResponse:
+    """Import a bundle archive (the raw request body, a .tar.gz from
+    ``chaotic export`` or a converter): into the team ``team_id``, whose
+    human owners and admins may, or as a new team that any person may
+    create and then owns.
+
+    ``dry_run`` (the default) answers the plan and changes nothing; a run
+    (``dry_run=false``) must send that plan's ``plan_hash`` and does it all
+    in one transaction, or 409 ``plan_changed`` when the target has changed
+    since. 422 ``invalid_bundle`` lists what is wrong with the bundle;
+    409 ``already_imported`` when this bundle already went into this
+    team. One import runs at a time per server (429 ``import_busy``)."""
+    global _importing
+    # Visibility first: a team the caller cannot see answers like a
+    # missing one, whoever asks (CLAUDE.md, Access Control).
+    team = await visible_team(current_user, team_id) if team_id is not None else None
+    if current_user.is_agent:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(IMPORT_HUMANS_ONLY))
+    if team is not None:
+        if not await TeamService().is_team_admin(team.id, current_user.id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(IMPORT_ADMIN_ONLY))
+    if not dry_run and not plan_hash:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
+            "error_code": "plan_hash_required",
+            "message": "Dry-run first, then send its plan_hash with dry_run=false."})
+    # The upload and unpacking happen before the import slot is taken:
+    # a slow upload must not hold it (#573 M5). They take an upload slot
+    # instead: at most MAX_CONCURRENT_UPLOADS at once, one per person.
+    if sum(_uploads.values()) >= MAX_CONCURRENT_UPLOADS or _uploads.get(current_user.id):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=dict(IMPORT_BUSY),
+                            headers={"Retry-After": "60"})
+    _uploads[current_user.id] = 1
+    workdir = None
+    bundle = None
+    try:
+        workdir = Path(tempfile.mkdtemp(prefix="chaotic-import-"))
+        await _receive(request, workdir / "bundle.tar.gz")
+        try:
+            bundle = await anyio.to_thread.run_sync(cb.Bundle.open, workdir / "bundle.tar.gz")
+        except cb.BundleVersionError as e:
+            raise HTTPException(status_code=422, detail={"error_code": "bundle_version", "message": str(e)})
+        except cb.BundleError as e:
+            raise HTTPException(status_code=422, detail={"error_code": "invalid_bundle", "message": str(e),
+                                                         "problems": [str(e)]})
+        if _importing:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=dict(IMPORT_BUSY),
+                                headers={"Retry-After": "60"})
+        _importing = True
+        try:
+            importer = BundleImporter(bundle, importer=current_user, team_id=team_id)
+            if dry_run:
+                return ImportPlanResponse(**await importer.plan())
+            return ImportResultResponse(**await importer.run(plan_hash))
+        except ImportRefused as e:
+            raise HTTPException(status_code=e.status_code, detail=e.detail())
+        finally:
+            _importing = False
+    finally:
+        _uploads.pop(current_user.id, None)
+        if bundle is not None:
+            await anyio.to_thread.run_sync(bundle.close)
+        if workdir is not None:
+            await anyio.to_thread.run_sync(lambda: shutil.rmtree(workdir, ignore_errors=True))

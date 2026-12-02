@@ -48,6 +48,9 @@ class OxydeIssue(Model):
     # An epic's status follows its children (CHT-1901) until someone sets
     # it by hand, which pins it here. Ignored for other issue types.
     status_pinned: bool = Field(default=False)
+    # The bundle import that created it (CHT-2114); internal only, never
+    # in a response (see OxydeImport).
+    import_id: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     labels: list["OxydeLabel"] = Field(default_factory=list, db_m2m=True, db_through="OxydeIssueLabel")

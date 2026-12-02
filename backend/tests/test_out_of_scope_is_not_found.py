@@ -396,6 +396,9 @@ ROUTES = [
     ("GET", "/api/teams/{team}", None, "team"),
     ("PATCH", "/api/teams/{team}", {"name": "x"}, "team"),
     ("GET", "/api/teams/{team}/export", None, "team"),
+    # Bundle import into a team (CHT-2114): the team is checked before the
+    # body is read, so an empty body reaches the answer.
+    ("POST", "/api/imports?team_id={team}", None, "team"),
     ("DELETE", "/api/teams/{team}", None, "team"),
     ("GET", "/api/teams/{team}/agents", None, "team"),
     ("GET", "/api/teams/{team}/roster", None, "team"),
