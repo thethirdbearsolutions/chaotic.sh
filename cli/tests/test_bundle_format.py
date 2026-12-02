@@ -694,8 +694,9 @@ def test_value_constraints():
         cb.Issue(id="i", project="p", number=1, identifier="A-1", title="")
     with pytest.raises(ValidationError):
         cb.Project(id="p", key="lower", name="n")
-    with pytest.raises(ValidationError):
-        cb.Label(id="l", name="n", color="red")
+    # Colours stay free text, as in the backend (re-review N1).
+    assert cb.Label(id="l", name="n", color="red").color == "red"
+    assert cb.Project(id="p", key="APP", name="n", color="").color == ""
     with pytest.raises(ValidationError):
         cb.Person(id="p", name="n", email="not-an-email")
     with pytest.raises(ValidationError):
@@ -774,3 +775,116 @@ def test_validator_keeps_no_text(tmp_path, monkeypatch):
     assert kept
     for values in kept:
         assert not {"description", "content", "body", "prompt", "note", "title"} & set(values)
+
+
+# --------------------------------------------------------------------------
+# PR #571 re-review
+
+
+def test_pack_refuses_a_manifest_naming_outside_files(tmp_path):
+    """N2: pack() packs only the known record files, so a manifest cannot
+    pull ../secret or an absolute path into the archive."""
+    d = small_bundle(tmp_path / "b")
+    (tmp_path / "secret.txt").write_text("secret")
+    m = json.loads((d / "manifest.json").read_text())
+    for name in ("../secret.txt", str(tmp_path / "secret.txt")):
+        bad = dict(m, files={**m["files"], name: m["files"]["labels.jsonl"]})
+        (d / "manifest.json").write_text(json.dumps(bad))
+        with pytest.raises(BundleError, match="not part of a bundle"):
+            pack(d, io.BytesIO())
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("2024-05-01", datetime(2024, 5, 1, tzinfo=timezone.utc)),
+    ("2024-05-01T10:00:00+00", datetime(2024, 5, 1, 10, tzinfo=timezone.utc)),
+    ("2024-05-01 10:00:00-05", datetime(2024, 5, 1, 15, tzinfo=timezone.utc)),
+])
+def test_bare_dates_and_hour_offsets(text, expected):
+    """N3: Linear's date-only due dates, PostgreSQL's +00 offsets."""
+    assert cb.Issue(id="i", project="p", number=1, identifier="A-1", title="t", due_date=text).due_date == expected
+
+
+def test_tar_of_dot_reads(tmp_path):
+    """N7: `tar czf b.tgz -C dir .` has a '.' member."""
+    d = small_bundle(tmp_path / "b")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        tar.add(d, arcname=".")
+    with cb.read_bytes(buf.getvalue()) as b:
+        assert b.count("issue") == 2
+
+
+def test_hidden_files_are_ignored(tmp_path):
+    """N8: a Finder .DS_Store neither breaks opening nor gets packed."""
+    d = small_bundle(tmp_path / "b")
+    (d / ".DS_Store").write_bytes(b"junk")
+    (d / "blobs" / ".DS_Store").write_bytes(b"junk")
+    with Bundle.open(d) as b:
+        assert cb.validate(b) == []
+    buf = io.BytesIO()
+    pack(d, buf)
+    with tarfile.open(fileobj=io.BytesIO(buf.getvalue())) as tar:
+        assert not any(".DS_Store" in n for n in tar.getnames())
+
+
+def test_activity_rules(tmp_path):
+    """N5: excluded activity types, wire-form enum values, and id values
+    as references."""
+    d = small_bundle(tmp_path / "b", extra=[
+        cb.IssueActivity(id="issue_activity-2", issue="issue-1", activity_type="email_delivery_failed",
+                         field_name="email", new_value="bob@example.com"),
+        cb.IssueActivity(id="issue_activity-3", issue="issue-1", activity_type="status_changed",
+                         field_name="status", old_value="BACKLOG", new_value="todo"),
+        cb.IssueActivity(id="issue_activity-4", issue="issue-1", activity_type="assigned",
+                         field_name="assignee_id", new_value="person-404"),
+    ])
+    assert {"excluded_activity", "activity_enum", "dangling_ref"} <= problems(d)
+
+
+def test_relation_by_identifier_to_an_issue_in_the_bundle_counts_as_a_duplicate(tmp_path):
+    """N6: issue-2 already relates to issue-1 (APP-1) by bundle id."""
+    d = small_bundle(tmp_path / "b", extra=[
+        cb.IssueRelation(id="issue_relation-7", issue="issue-2", related_identifier="APP-1"),
+    ])
+    assert "duplicate_relation" in problems(d)
+
+
+def test_duplicate_issue_identifiers_are_reported_on_issues(tmp_path):
+    d = small_bundle(tmp_path / "b")
+    _rewrite(d, "issues.jsonl", lambda rows: [rows[0], {**rows[1], "identifier": "APP-1"}])
+    with Bundle.open(d, verify=False) as b:
+        dup = [p for p in cb.validate(b) if p.code == "duplicate_identifier"]
+    assert dup and dup[0].file == "issues.jsonl"
+
+
+def test_default_epic_must_be_an_epic_and_attestations_match_triggers(tmp_path):
+    d = small_bundle(tmp_path / "b", extra=[
+        cb.Attestation(id="attestation-5", ritual="ritual-1", sprint="sprint-1"),  # a ticket_close ritual
+    ])
+    _rewrite(d, "projects.jsonl", lambda rows: [{**rows[0], "default_epic": "issue-2"}])
+    assert {"default_epic_not_epic", "attestation_subject"} <= problems(d)
+
+
+def test_old_bundles_must_list_their_files_and_types_can_come_and_go(tmp_path, monkeypatch):
+    """N4: at an older version the file list is still exact: a v1 bundle
+    missing a v1 file is refused; a file added in v2 is not expected of
+    it; a file removed in v2 is still allowed in it."""
+    d = small_bundle(tmp_path / "b")
+    fake = {1: mig.Migration(1, "adds widgets, drops aliases",
+                             added_files=frozenset({"widgets.jsonl"}),
+                             removed_files=frozenset({"issue_aliases.jsonl"}))}
+    from chaotic_bundle import schema
+    widget = schema.RecordType("label", cb.Label)  # stand-in model
+    widget.name, widget.file = "widget", "widgets.jsonl"
+    monkeypatch.setattr(cb.schema, "SCHEMA_VERSION", 2)
+    types = tuple(t for t in cb.RECORD_TYPES if t.name != "issue_alias") + (widget,)
+    from chaotic_bundle import container
+    monkeypatch.setattr(container, "RECORD_TYPES", types)
+    with Bundle.open(d, migrations=fake) as b:
+        assert b.manifest.schema_version == 2
+    m = json.loads((d / "manifest.json").read_text())
+    del m["files"]["issue_comments.jsonl"]
+    (d / "manifest.json").write_text(json.dumps(m))
+    (d / "issue_comments.jsonl").unlink()
+    with pytest.raises(BundleError, match="does not list issue_comments.jsonl"):
+        Bundle.open(d, migrations=fake)

@@ -66,6 +66,12 @@ class Migration:
     upgrade_manifest: ManifestUpgrade = _same_manifest
     rename_files: dict[str, str] = field(default_factory=dict)
     rename_types: dict[str, str] = field(default_factory=dict)
+    # Files new at from_version + 1 (absent before), and files at
+    # from_version that the next version no longer has (their records are
+    # dropped). Both keep the reader's file-list check exact at every
+    # version.
+    added_files: frozenset[str] = frozenset()
+    removed_files: frozenset[str] = frozenset()
 
 
 # from_version -> the migration to from_version + 1. Empty while version 1
@@ -114,6 +120,25 @@ def _back(name: str, steps: list[Migration], attr: str) -> list[str]:
                 break
         else:
             names.insert(0, names[0])
+    return names
+
+
+def files_at_source(current_files: list[str], steps: list[Migration]) -> set[str]:
+    """The record files a bundle at the first step's from_version has:
+    today's, traced back through renames, without those added since, plus
+    those removed since."""
+    names: set[str] = set()
+    for f in current_files:
+        trail = _back(f, steps, "rename_files")
+        # trail[k] is the name at steps[k].from_version; added at step k
+        # means absent at every version up to and including k's.
+        if any(trail[k + 1] in step.added_files for k, step in enumerate(steps)):
+            continue
+        names.add(trail[0])
+    for k, step in enumerate(steps):
+        for gone in step.removed_files:
+            if all(gone not in s.added_files for s in steps[:k]):
+                names.add(_back(gone, steps[:k], "rename_files")[0])
     return names
 
 

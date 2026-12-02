@@ -44,8 +44,10 @@ from typing import Any
 
 from pydantic import ValidationError
 
+import typing
+
 from .container import Bundle, BundleError
-from .schema import RECORD_TYPES
+from .schema import ACTIVITY_ENUM_FIELDS, ACTIVITY_ID_FIELDS, RECORD_TYPES
 
 
 @dataclass(frozen=True)
@@ -71,10 +73,11 @@ MAX_PROBLEMS = 200
 _KEEP: dict[str, tuple[str, ...]] = {
     "person": ("is_agent", "agent_kind", "email"),
     "project": ("key", "issue_count"),
+    "ritual": ("trigger",),
     "label": ("name",),
     "template": ("name",),
     "sprint": ("status",),
-    "issue": ("number", "identifier"),
+    "issue": ("number", "identifier", "issue_type"),
     "issue_alias": ("identifier",),
     "issue_relation": ("related_identifier",),
     "issue_revision": ("version",),
@@ -151,6 +154,8 @@ def validate(bundle: Bundle) -> list[Problem]:
                 if rec.id in records:
                     report.add("duplicate_id", f"duplicate {rtype.name} id {rec.id!r}", rtype.file, lineno)
                     continue
+                if rtype.name == "issue_activity":
+                    _check_activity(rec, seen, report, lineno)
                 records[rec.id] = _Slim(lineno, {k: getattr(rec, k) for k in keep})
         except BundleError as e:
             report.add("unreadable_file", str(e), rtype.file)
@@ -162,6 +167,30 @@ def validate(bundle: Bundle) -> list[Problem]:
     _check_refs(seen, report)
     _check_rules(bundle, seen, report)
     return report.result()
+
+
+_ENUM_VALUES = {field: set(typing.get_args(lit)) for field, lit in ACTIVITY_ENUM_FIELDS.items()}
+
+
+def _check_activity(rec, seen: "Seen", report: "_Report", line: int) -> None:
+    """The spec's rules for activity values, checked as each is read (the
+    types an id field names come earlier in file order)."""
+    file = "issue_activities.jsonl"
+    if rec.activity_type == "email_delivery_failed":
+        report.add("excluded_activity", f"activity {rec.id!r}: email_delivery_failed activities are never "
+                   "in a bundle", file, line)
+        return
+    target = ACTIVITY_ID_FIELDS.get(rec.field_name or "")
+    allowed = _ENUM_VALUES.get(rec.field_name or "")
+    for value in (rec.old_value, rec.new_value):
+        if value is None:
+            continue
+        if target is not None and value not in seen.get(target, {}):
+            report.add("dangling_ref", f"activity {rec.id!r}: {rec.field_name} value names {target} {value!r}, "
+                       "which is not in the bundle", file, line)
+        if allowed is not None and value not in allowed:
+            report.add("activity_enum", f"activity {rec.id!r}: {rec.field_name} value {value!r} is not the wire "
+                       f"form of one", file, line)
 
 
 def _ref_values(value: Any) -> list[str]:
@@ -240,9 +269,13 @@ def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
         for n in _dupes(numbers):
             report.add("duplicate_number", f"project {project_id!r} has more than one issue number {n}",
                        "issues.jsonl")
-    names = [i.identifier for i in issues.values()] + [a.identifier for a in seen["issue_alias"].values()]
-    for v in _dupes(names):
-        report.add("duplicate_identifier", f"{v!r} names more than one issue or alias", "issue_aliases.jsonl")
+    issue_names = [i.identifier for i in issues.values()]
+    for v in _dupes(issue_names):
+        report.add("duplicate_identifier", f"{v!r} names more than one issue", "issues.jsonl")
+    alias_names = [a.identifier for a in seen["issue_alias"].values()]
+    for v in _dupes(alias_names) + sorted(set(alias_names) & set(issue_names)):
+        report.add("duplicate_identifier", f"alias {v!r} names more than one issue or alias", "issue_aliases.jsonl")
+    by_identifier = {i.identifier: iid for iid, i in issues.items()}
     for alias in seen["issue_alias"].values():
         key, _, number = alias.identifier.rpartition("-")
         if key in key_to_project and number.isdigit() and int(number) > key_to_project[key][1].issue_count:
@@ -294,6 +327,10 @@ def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
         if other is not None and other != p.id:
             report.add("cross_project_ref", f"project {p.id!r}: its default epic is in another project",
                        "projects.jsonl", p.line)
+        epic = issues.get(p.default_epic) if p.default_epic else None
+        if epic is not None and epic.issue_type != "epic":
+            report.add("default_epic_not_epic", f"project {p.id!r}: its default epic is not an epic",
+                       "projects.jsonl", p.line)
 
     people = seen["person"]
     for p in people.values():
@@ -317,7 +354,8 @@ def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
         if rel.related_issue == rel.issue or (own and rel.related_identifier == own.identifier):
             report.add("self_relation", f"relation {rel.id!r} relates an issue to itself",
                        "issue_relations.jsonl", rel.line)
-        pairs[(rel.issue, rel.related_issue or f"identifier:{rel.related_identifier}")] += 1
+        other = rel.related_issue or by_identifier.get(rel.related_identifier) or f"identifier:{rel.related_identifier}"
+        pairs[(rel.issue, other)] += 1
     for pair, c in pairs.items():
         if c > 1:
             report.add("duplicate_relation", f"issue {pair[0]!r} has {c} relations to the same issue",
@@ -331,6 +369,11 @@ def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
             continue
         subject = ("issue", att.issue) if att.issue else ("sprint", att.sprint)
         subjects[(att.ritual, subject)] += 1
+        ritual = seen["ritual"].get(att.ritual)
+        if ritual is not None and (ritual.trigger == "every_sprint") != (subject[0] == "sprint"):
+            report.add("attestation_subject", f"attestation {att.id!r}: a {ritual.trigger} ritual is attested "
+                       f"on {'a sprint' if ritual.trigger == 'every_sprint' else 'an issue'}, not a {subject[0]}",
+                       "attestations.jsonl", att.line)
         other = _project_of(seen, *subject)
         ritual_project = _project_of(seen, "ritual", att.ritual)
         if other is not None and ritual_project is not None and other != ritual_project:

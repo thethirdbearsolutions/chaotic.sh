@@ -67,8 +67,8 @@ Scope = Literal["team", "project"]
 # not by datetime.fromisoformat, which on Python 3.10 takes only 3 or 6
 # fractional digits.
 _ISO = re.compile(
-    r"^(?P<date>\d{4}-\d{2}-\d{2})[T ](?P<h>\d{2}):(?P<m>\d{2})(?::(?P<s>\d{2})(?:[.,](?P<f>\d+))?)?"
-    r"(?P<tz>Z|z|[+-]\d{2}:?\d{2})?$"
+    r"^(?P<date>\d{4}-\d{2}-\d{2})(?:[T ](?P<h>\d{2}):(?P<m>\d{2})(?::(?P<s>\d{2})(?:[.,](?P<f>\d+))?)?"
+    r"(?P<tz>Z|z|[+-]\d{2}(?::?\d{2})?)?)?$"
 )
 
 
@@ -80,9 +80,12 @@ def parse_datetime(text: str) -> datetime:
     tz = m["tz"] or ""
     if tz in ("Z", "z"):
         tz = "+00:00"
+    elif len(tz) == 3:  # an hour-only offset, as PostgreSQL writes it: "+00"
+        tz = f"{tz}:00"
     elif tz and ":" not in tz:
         tz = f"{tz[:3]}:{tz[3:]}"
-    return datetime.fromisoformat(f"{m['date']}T{m['h']}:{m['m']}:{m['s'] or '00'}.{frac}{tz}")
+    # A bare date (Linear's due dates) is midnight UTC.
+    return datetime.fromisoformat(f"{m['date']}T{m['h'] or '00'}:{m['m'] or '00'}:{m['s'] or '00'}.{frac}{tz}")
 
 
 def _utc(value: Any) -> Any:
@@ -142,7 +145,9 @@ CommentRef = Ref("issue_comment")
 DocumentRef = Ref("document")
 
 Text = Annotated[str, Field(min_length=1)]
-Color = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{3,8}$")]
+# The backend keeps colours as free text (a CSS name, a hex code, even
+# ""), so a bundle does too: it must carry whatever a real row holds.
+Color = str
 Key = Annotated[str, Field(min_length=2, max_length=10, pattern=r"^[A-Z0-9]+$")]
 NonNegative = Annotated[int, Field(ge=0)]
 Finite = Annotated[float, Field(allow_inf_nan=False)]

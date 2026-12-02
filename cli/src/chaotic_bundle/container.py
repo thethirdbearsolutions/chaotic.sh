@@ -344,6 +344,10 @@ def pack(directory: str | os.PathLike, out: str | os.PathLike | IO[bytes], *,
     if not _is_regular(manifest_path):
         raise BundleError(f"{directory} has no {MANIFEST}; it is not a finished bundle")
     listed = json.loads(manifest_path.read_text(encoding="utf-8")).get("files", {})
+    known = {t.file for t in RECORD_TYPES}
+    strangers = sorted(set(listed) - known)
+    if strangers:
+        raise BundleError(f"{MANIFEST} lists files that are not part of a bundle: {', '.join(strangers)}")
     names = [MANIFEST] + sorted(listed)
     blobs = directory / BLOBS
     if blobs.is_dir() and not blobs.is_symlink():
@@ -465,7 +469,7 @@ def _unpack(archive: str | os.PathLike | IO[bytes], dest: Path, *,
                 name = member.name
                 parts = Path(name).parts
                 if (name.startswith("/") or "\\" in name or ".." in parts or (parts and _DRIVE.match(parts[0]))
-                        or not parts):
+                        or (not parts and not member.isdir())):
                     raise BundleError(f"unsafe path in archive: {name!r}")
                 if member.isdir():
                     bounded.headers()
@@ -606,23 +610,19 @@ class Bundle:
             self._tempdir.cleanup()
             self._tempdir = None
 
-    def _expected_files(self) -> dict[str, RecordType]:
-        """Record file names at the bundle's own version -> today's type."""
-        return {_migrations.file_name_at(t.file, self._steps): t for t in RECORD_TYPES}
-
     def verify_files(self) -> None:
         listed = getattr(self, "_listed_at_source", set(self.manifest.files))
-        expected = self._expected_files()
-        unknown = sorted(set(listed) - set(expected))
+        expected = _migrations.files_at_source([t.file for t in RECORD_TYPES], self._steps)
+        unknown = sorted(set(listed) - expected)
         if unknown:
             raise BundleError(f"{MANIFEST} lists files that are not part of a bundle: {', '.join(unknown)}")
-        if not self._steps:
-            missing = sorted(set(expected) - set(listed))
-            if missing:
-                raise BundleError(f"{MANIFEST} does not list {', '.join(missing)}")
+        missing = sorted(expected - set(listed))
+        if missing:
+            raise BundleError(f"{MANIFEST} does not list {', '.join(missing)}")
         for entry_path in self.root.iterdir():
             name = entry_path.name
-            if name in (MANIFEST, BLOBS) or name in listed:
+            # Hidden files (a Finder .DS_Store) are never read or packed.
+            if name in (MANIFEST, BLOBS) or name in listed or name.startswith("."):
                 continue
             raise BundleError(f"{name} is in the bundle but not in {MANIFEST}")
         for name in sorted(listed):
@@ -640,6 +640,8 @@ class Bundle:
             raise BundleError(f"{BLOBS} is not a directory")
         if blobs.is_dir():
             for path in blobs.iterdir():
+                if path.name.startswith(".") and not path.is_dir():
+                    continue
                 if not _BLOB_NAME.match(path.name) or not _is_regular(path):
                     raise BundleError(f"{BLOBS}/{path.name} is not a blob (a regular file named by its sha256)")
                 digest, size = _sha256_file(path)

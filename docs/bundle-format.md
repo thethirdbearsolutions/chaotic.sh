@@ -65,7 +65,9 @@ A bundle is untrusted input. A reader:
   small archive could declare a header of gigabytes.
 
 In a directory, a reader never follows a link: a record file, blob or
-manifest that isn't a regular file is refused.
+manifest that isn't a regular file is refused. Hidden files (names starting
+with `.`, such as a Finder `.DS_Store`) are ignored, and never read or
+packed.
 
 ## Conventions
 
@@ -89,8 +91,11 @@ manifest that isn't a regular file is refused.
   a `Z`, for example `2026-01-02T03:04:05.678901Z`. A reader accepts the
   RFC 3339 / ISO 8601 extended form: `T` or a space, any number of
   fractional digits (beyond six are cut, so nanoseconds are fine), and `Z`,
-  `±HH:MM` or `±HHMM`. A datetime with no offset is taken as UTC.
-- **JSON limits.** NaN and Infinity are not JSON and are refused. A string
+  `±HH:MM`, `±HHMM` or `±HH`. A datetime with no offset is taken as UTC,
+  and a bare date (`2024-05-01`) as midnight UTC.
+- **JSON limits.** NaN and Infinity are not JSON and are refused. A float
+  field refuses them, and inside a free-form object (`body`, `conditions`)
+  they are written as `null`. A string
   holding a lone surrogate, which UTF-8 can't carry, makes that one line
   ASCII-escaped. A line may be at most 64 MiB, and JSON nested too deeply
   to parse is reported as a problem, never a crash.
@@ -160,7 +165,8 @@ On open, a reader checks the format, then the version, then the file list
 and each file's size and sha256. It refuses:
 
 - a listed name that isn't one of the version's record files
-- at the current version, a record file that isn't listed
+- a record file of that version that isn't listed (at any version, older
+  ones included)
 - any file in the bundle's root that the manifest doesn't list
 
 It also checks that every entry under `blobs/` is a regular file named by
@@ -176,13 +182,15 @@ its own sha256, and that the blob totals match.
 - Each bump adds one `Migration` to `MIGRATIONS` in
   `chaotic_bundle/migrations.py`, from the version before. A migration can:
   - rename files and record types
+  - add files (`added_files`, absent from older bundles) and remove them
+    (`removed_files`, whose records are dropped)
   - upgrade the manifest
   - turn each raw record of version N into a record of version N+1,
     supplying defaults for what N lacked. Each record upgrade is called
     with the type's name at version N.
 
-  A type added in N+1 needs nothing: its file is simply absent from an
-  older bundle, which reads as empty. A migration must handle every valid
+  A file added in N+1 is absent from an older bundle and reads as empty.
+  A migration must handle every valid
   record of version N. It may drop a record only when N+1 has no way to
   express it, and its description must say so. Merging types or moving
   records between them can't be expressed yet. The first migration that
@@ -228,11 +236,16 @@ record, never text bodies. It checks that:
 - every agent has a human owner, and only agents carry agent fields
 - each relation names exactly one other side, never itself
 - every attachment's blob is present, with the stated size
+- a project's default epic is an epic, and an attestation's subject
+  matches its ritual's trigger (a sprint for `every_sprint`, an issue
+  otherwise)
+- activities follow their rules: no `email_delivery_failed`, enum fields
+  in wire form, and id fields naming records in the bundle
 
 Field constraints are part of the schema itself:
 
 - keys are 2 to 10 characters of `A-Z0-9`
-- colors are `#` and 3 to 8 hex digits
+- colors are free text, as in the backend
 - emails have an `@`
 - names and titles are non-empty
 - counts, budgets and estimates are non-negative
