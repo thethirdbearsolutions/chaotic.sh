@@ -909,3 +909,41 @@ def test_ritual_and_move_activities_are_free_text(tmp_path):
                          old_value="raw-source-user-id", new_value="close"),
     ])
     assert "dangling_ref" in problems(d2)
+
+
+def test_a_moved_issue_keeps_attestations_of_its_old_projects_rituals(tmp_path):
+    """#572 C1: issue moves keep attestations, naming the old project's
+    ritual. Valid; a sprint attestation across projects is not."""
+    d = small_bundle(tmp_path / "b", scope="team", extra=[
+        cb.Project(id="project-2", key="OPS", name="Ops", issue_count=1),
+        cb.Sprint(id="sprint-9", project="project-2", name="Ops sprint"),
+        cb.Issue(id="issue-9", project="project-2", number=1, identifier="OPS-1", title="moved in"),
+        cb.Attestation(id="attestation-9", ritual="ritual-1", issue="issue-9"),
+        cb.Rejection(id="rejection-9", ritual="ritual-1", issue="issue-9", note="n"),
+    ])
+    assert problems(d) == set()
+    d2 = small_bundle(tmp_path / "c", scope="team", extra=[
+        cb.Project(id="project-2", key="OPS", name="Ops", issue_count=1),
+        cb.Sprint(id="sprint-9", project="project-2", name="Ops sprint"),
+        cb.Ritual(id="ritual-9", project="project-1", name="retro", prompt="p", trigger="every_sprint"),
+        cb.Attestation(id="attestation-9", ritual="ritual-9", sprint="sprint-9"),
+    ])
+    assert "cross_project_ref" in problems(d2)
+
+
+def test_document_artifact_refs_name_bundle_documents(tmp_path):
+    """#572 I2: a document ritual's artifact_ref is a document bundle ID."""
+    d = small_bundle(tmp_path / "b", extra=[
+        cb.Ritual(id="ritual-7", project="project-1", name="doc", prompt="p", trigger="ticket_close",
+                  artifact="document"),
+        cb.Attestation(id="attestation-7", ritual="ritual-7", issue="issue-1", artifact_ref="document-1"),
+        cb.Attestation(id="attestation-8", ritual="ritual-1", issue="issue-1", artifact_ref="https://x.example/pr/1"),
+    ])
+    assert problems(d) == set()
+    d2 = small_bundle(tmp_path / "c", extra=[
+        cb.Ritual(id="ritual-7", project="project-1", name="doc", prompt="p", trigger="ticket_close",
+                  artifact="document"),
+        cb.Attestation(id="attestation-7", ritual="ritual-7", issue="issue-1",
+                       artifact_ref="5f0c-raw-source-id"),
+    ])
+    assert "dangling_ref" in problems(d2)

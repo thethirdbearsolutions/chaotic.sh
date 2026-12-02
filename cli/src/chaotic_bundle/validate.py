@@ -73,7 +73,8 @@ MAX_PROBLEMS = 200
 _KEEP: dict[str, tuple[str, ...]] = {
     "person": ("is_agent", "agent_kind", "email"),
     "project": ("key", "issue_count"),
-    "ritual": ("trigger",),
+    "ritual": ("trigger", "artifact"),
+    "attestation": ("artifact_ref",),
     "label": ("name",),
     "template": ("name",),
     "sprint": ("status",),
@@ -82,7 +83,7 @@ _KEEP: dict[str, tuple[str, ...]] = {
     "issue_relation": ("related_identifier",),
     "issue_revision": ("version",),
     "document_revision": ("version",),
-    "rejection": ("superseded_at",),
+    "rejection": ("superseded_at", "artifact_ref"),
     "attachment": ("sha256", "size"),
 }
 
@@ -228,6 +229,17 @@ def _project_of(seen: Seen, type_name: str, rid: str | None) -> str | None:
     return rec.project
 
 
+def _check_artifact(seen: Seen, report: "_Report", rec: _Slim, file: str) -> None:
+    """For a ritual whose artifact is a document, ``artifact_ref`` names a
+    document of the bundle (its bundle ID), never a source row id."""
+    ritual = seen["ritual"].get(rec.ritual)
+    if ritual is None or ritual.artifact != "document" or rec.artifact_ref is None:
+        return
+    if rec.artifact_ref not in seen["document"]:
+        report.add("dangling_ref", f"{rec.id!r}: artifact_ref names document {rec.artifact_ref!r}, which is "
+                   "not in the bundle", file, rec.line)
+
+
 def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
     teams = seen["team"]
     if len(teams) != 1:
@@ -370,11 +382,16 @@ def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
             report.add("attestation_subject", f"attestation {att.id!r}: a {ritual.trigger} ritual is attested "
                        f"on {'a sprint' if ritual.trigger == 'every_sprint' else 'an issue'}, not a {subject[0]}",
                        "attestations.jsonl", att.line)
-        other = _project_of(seen, *subject)
-        ritual_project = _project_of(seen, "ritual", att.ritual)
-        if other is not None and ritual_project is not None and other != ritual_project:
-            report.add("cross_project_ref", f"attestation {att.id!r}: its ritual and its {subject[0]} are in "
-                       "different projects", "attestations.jsonl", att.line)
+        # An issue keeps its attestations when it moves to another project,
+        # still naming the old project's rituals, so only a sprint's must
+        # match its ritual's project.
+        if subject[0] == "sprint":
+            other = _project_of(seen, *subject)
+            ritual_project = _project_of(seen, "ritual", att.ritual)
+            if other is not None and ritual_project is not None and other != ritual_project:
+                report.add("cross_project_ref", f"attestation {att.id!r}: its ritual and its sprint are in "
+                           "different projects", "attestations.jsonl", att.line)
+        _check_artifact(seen, report, att, "attestations.jsonl")
     for (ritual, subject), c in subjects.items():
         if c > 1:
             report.add("duplicate_attestation", f"ritual {ritual!r} has {c} attestations for {subject[0]} "
@@ -383,10 +400,7 @@ def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
     for rej in seen["rejection"].values():
         if rej.superseded_at is None:
             outstanding[(rej.ritual, rej.issue)] += 1
-        other, ritual_project = _project_of(seen, "issue", rej.issue), _project_of(seen, "ritual", rej.ritual)
-        if other is not None and ritual_project is not None and other != ritual_project:
-            report.add("cross_project_ref", f"rejection {rej.id!r}: its ritual and its issue are in different "
-                       "projects", "rejections.jsonl", rej.line)
+        _check_artifact(seen, report, rej, "rejections.jsonl")
     for (ritual, issue), c in outstanding.items():
         if c > 1:
             report.add("duplicate_rejection", f"ritual {ritual!r} has {c} outstanding rejections for issue "

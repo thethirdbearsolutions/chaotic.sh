@@ -159,7 +159,7 @@ packed.
 | `source` | Where the data came from. `instance` is the source's base URL when known, and the redirects of CHT-2115 point back at it. `team_key` and `project_keys` are the keys there. |
 | `files` | Every record file, an empty one included: its record count, byte size and sha256. A bundle at the current schema version lists exactly the record files of that version. |
 | `blobs` | The number of blobs and their total size. |
-| `notes` | What a converter could not carry over, in words. An export from Chaotic leaves it empty. |
+| `notes` | What could not be carried over, in words: what a converter dropped, or what an export left out and why. |
 
 On open, a reader checks the format, then the version, then the file list
 and each file's size and sha256. It refuses:
@@ -217,8 +217,10 @@ record, never text bodies. It checks that:
   names one twice
 - references agree on project: an issue's sprint and parent, a ritual's
   group, a ritual group's last selected ritual, a project's default epic,
-  a document's sprint (when it has a project), and what an attestation or
-  rejection is about
+  a document's sprint (when it has a project), and a sprint attestation's
+  ritual. An issue's attestations may name another project's rituals,
+  because they stay with the issue when it moves.
+- a document ritual's `artifact_ref` names a document of the bundle
 - an attachment's comment is on the attachment's issue
 - the bundle has exactly one team, and a project bundle has exactly one
   project
@@ -500,7 +502,10 @@ are identifiers (`OLD-7`), so neither follows them
 ### `attestations.jsonl`
 
 A ritual attestation. It is of an issue (ticket rituals) or a sprint
-(sprint rituals): exactly one of `issue` and `sprint` is set.
+(sprint rituals): exactly one of `issue` and `sprint` is set. An issue keeps
+its attestations, and its rejections, when it moves to another project, so
+an issue's ritual may belong to another project of the bundle. A sprint's
+ritual always belongs to the sprint's project.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -511,7 +516,7 @@ A ritual attestation. It is of an issue (ticket rituals) or a sprint
 | `attested_by` | → person or null | |
 | `attested_at` | datetime or null | |
 | `note` | string or null | |
-| `artifact_ref` | string or null | |
+| `artifact_ref` | string or null | A URL. For a ritual whose `artifact` is `document`, the document's bundle ID. |
 | `approved_by` | → person or null | |
 | `approved_at` | datetime or null | |
 
