@@ -138,7 +138,10 @@ class _ExportFile(FileResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            await anyio.to_thread.run_sync(self._cleanup)
+            # Shielded: a cancellation that ended the send must not also
+            # cancel the cleanup (re-review V2).
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._cleanup)
 
 
 @router.get("/teams/{team_id}/export", response_class=FileResponse)
