@@ -1,4 +1,4 @@
-"""`chaotic export`: a team or a project as a bundle archive (CHT-2113).
+"""`chaotic export` and `chaotic import`: bundles (CHT-2113, CHT-2114).
 
 The server builds the bundle (docs/bundle-format.md) from one snapshot
 and sends it as a .tar.gz; this streams it to a file, then opens it with
@@ -62,8 +62,121 @@ def _publish(tmp: str, final: Path, force: bool) -> None:
     os.unlink(tmp)
 
 
+def _archive_of(path: Path, workdir: str) -> Path:
+    """A bundle archive for ``path``: itself, or a directory packed."""
+    if path.is_dir():
+        out = Path(workdir) / "bundle.tar.gz"
+        cb.pack(path, out)
+        return out
+    return path
+
+
+def _print_plan(plan: dict) -> None:
+    team = plan["team"]
+    verb = "a new team" if team["action"] == "create" else "the existing team"
+    console.print(f"[bold]Import into {esc(verb)} {esc(team['key'])} ({esc(team['name'])})[/bold]")
+    for p in plan["projects"]:
+        renamed = f" (renamed from {p['source_key']})" if p["renamed"] else ""
+        console.print(f"  project {esc(p['key'])}{esc(renamed)}: {esc(p['name'])}")
+    counts = plan["counts"]
+    summary = (f"{counts.get('issue', 0)} issue(s), {counts.get('issue_comment', 0)} comment(s), "
+               f"{counts.get('document', 0)} document(s), {counts.get('attachment', 0)} attachment(s)")
+    console.print(f"  {esc(summary)}")
+    by_action: dict[str, list[str]] = {}
+    for person in plan["people"]:
+        by_action.setdefault(person["action"], []).append(person["name"])
+    labels = {
+        "matched": "matched to accounts here",
+        "placeholder": "placeholders from an earlier import",
+        "new_placeholder": "new placeholders (cannot sign in, not invited)",
+        "agent": "agents from an earlier import",
+        "new_agent": "agents re-created (no keys)",
+    }
+    for action, names in by_action.items():
+        shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+        console.print(f"  {esc(len(names))} {esc(labels.get(action, action))}: {esc(shown)}")
+    for kind in ("labels", "templates"):
+        new = [x for x in plan[kind] if x["action"] == "create"]
+        if new:
+            console.print(f"  {esc(len(new))} new {esc(kind)}, {esc(len(plan[kind]) - len(new))} reused")
+    for w in plan["warnings"]:
+        console.print(f"  [yellow]Warning:[/yellow] {esc(w)}")
+    for n in plan["notes"]:
+        console.print(f"  [dim]Note from the bundle:[/dim] {esc(n)}")
+
+
 def register(cli):
-    """Register the export command on the CLI group."""
+    """Register the export and import commands on the CLI group."""
+
+    @cli.command("import")
+    @click.argument("bundle", type=click.Path(exists=True))
+    @click.option("--into-team", "team_ref", help="Import into this existing team (key, name or id) "
+                                                  "instead of creating one")
+    @click.option("--dry-run", is_flag=True, help="Show the plan and stop")
+    @click.option("-y", "--yes", is_flag=True, help="Do not ask before importing")
+    @_main().json_option
+    @_main().require_auth
+    @_main().handle_error
+    def import_(bundle, team_ref, dry_run, yes):
+        """Import a bundle: an archive from `chaotic export` or a converter,
+        or a bundle directory.
+
+        Without --into-team it creates a new team, which you own. With it,
+        the projects go into that team; you must be its owner or admin.
+        Keys that are taken here are renamed (APP -> APP2), and the old
+        identifiers keep working.
+
+        People are matched by email to members of the team (and you).
+        Everyone else becomes a placeholder account that cannot sign in
+        and is never invited; agents are re-created without keys.
+
+        It always shows the plan first and asks before changing anything.
+
+        \b
+          chaotic import eng.chaotic.tar.gz --dry-run
+          chaotic import app.chaotic.tar.gz --into-team ENG
+        """
+        m = _main()
+        client = _client()
+        team_id = resolve_team_id(team_ref) if team_ref else None
+        with tempfile.TemporaryDirectory(prefix="chaotic-import-") as workdir:
+            archive = _archive_of(Path(bundle), workdir)
+            try:
+                with cb.Bundle.open(archive) as opened:
+                    problems = cb.validate(opened)
+            except (cb.BundleError, cb.BundleVersionError) as e:
+                raise click.ClickException(f"{bundle} is not a readable bundle: {e}")
+            if problems:
+                listed = "\n".join(f"  {p}" for p in problems[:20])
+                more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""
+                raise click.ClickException(f"{bundle} does not validate:\n{listed}{more}")
+            plan = client.import_bundle(str(archive), team_id=team_id, dry_run=True)
+            if dry_run:
+                if m.is_json_output():
+                    m.output_json(plan)
+                else:
+                    _print_plan(plan)
+                return
+            if not m.is_json_output():
+                _print_plan(plan)
+            if not yes:
+                if m.is_json_output():
+                    raise click.ClickException("Pass --yes to import with --json (or --dry-run to see the plan).")
+                if not click.confirm("Import this?", default=False):
+                    console.print("[dim]Cancelled; nothing was imported.[/dim]")
+                    return
+            result = client.import_bundle(str(archive), team_id=team_id, dry_run=False,
+                                          plan_hash=plan["plan_hash"])
+        if m.is_json_output():
+            m.output_json(result)
+            return
+        team = result["team"]
+        console.print(f"[green]Imported into team {esc(team['key'])} ({esc(team['name'])})[/green]")
+        for p in result["projects"]:
+            console.print(f"  {esc(p['source_key'])} -> {esc(p['key'])}")
+        for w in result["warnings"]:
+            console.print(f"  [yellow]Warning:[/yellow] {esc(w)}")
+        console.print(f"[dim]Switch to it with 'chaotic team use {esc(team['key'])}'.[/dim]")
 
     @cli.command("export")
     @click.option("--project", "project_ref", help="Export this project (key, name or id)")

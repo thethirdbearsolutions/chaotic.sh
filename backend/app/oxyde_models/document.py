@@ -20,6 +20,8 @@ class OxydeDocument(Model):
     title: str = Field()
     content: str | None = Field(default=None)
     icon: str | None = Field(default=None)
+    # The bundle import that created it (CHT-2114); internal only.
+    import_id: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     labels: list["OxydeLabel"] = Field(default_factory=list, db_m2m=True, db_through="OxydeDocumentLabel")

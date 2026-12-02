@@ -30,6 +30,7 @@ class OxydeDocument(Model):
     title: str
     content: str | None
     icon: str | None
+    import_id: str | None
     created_at: datetime
     updated_at: datetime
     author_id: str | None
@@ -99,6 +100,16 @@ class OxydeDocumentQuery(Query[OxydeDocument]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        import_id: str | None = None,
+        import_id__contains: str | None = None,
+        import_id__icontains: str | None = None,
+        import_id__startswith: str | None = None,
+        import_id__istartswith: str | None = None,
+        import_id__endswith: str | None = None,
+        import_id__iendswith: str | None = None,
+        import_id__iexact: str | None = None,
+        import_id__in: list[str] | None = None,
+        import_id__isnull: bool | None = None,
         project_id: str | None = None,
         project_id__contains: str | None = None,
         project_id__icontains: str | None = None,
@@ -213,6 +224,16 @@ class OxydeDocumentQuery(Query[OxydeDocument]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        import_id: str | None = None,
+        import_id__contains: str | None = None,
+        import_id__icontains: str | None = None,
+        import_id__startswith: str | None = None,
+        import_id__istartswith: str | None = None,
+        import_id__endswith: str | None = None,
+        import_id__iendswith: str | None = None,
+        import_id__iexact: str | None = None,
+        import_id__in: list[str] | None = None,
+        import_id__isnull: bool | None = None,
         project_id: str | None = None,
         project_id__contains: str | None = None,
         project_id__icontains: str | None = None,
@@ -269,7 +290,7 @@ class OxydeDocumentQuery(Query[OxydeDocument]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["author", "-author", "author_id", "-author_id", "content", "-content", "created_at", "-created_at", "icon", "-icon", "id", "-id", "project_id", "-project_id", "sprint_id", "-sprint_id", "team_id", "-team_id", "title", "-title", "updated_at", "-updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["author", "-author", "author_id", "-author_id", "content", "-content", "created_at", "-created_at", "icon", "-icon", "id", "-id", "import_id", "-import_id", "project_id", "-project_id", "sprint_id", "-sprint_id", "team_id", "-team_id", "title", "-title", "updated_at", "-updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -285,7 +306,7 @@ class OxydeDocumentQuery(Query[OxydeDocument]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "import_id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -309,7 +330,7 @@ class OxydeDocumentQuery(Query[OxydeDocument]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "import_id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -317,11 +338,11 @@ class OxydeDocumentQuery(Query[OxydeDocument]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "import_id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> "OxydeDocumentQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "project_id", "sprint_id", "team_id", "title", "updated_at"], flat: bool = False) -> "OxydeDocumentQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "import_id", "project_id", "sprint_id", "team_id", "title", "updated_at"], flat: bool = False) -> "OxydeDocumentQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -500,6 +521,16 @@ class OxydeDocumentManager(QueryManager[OxydeDocument]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        import_id: str | None = None,
+        import_id__contains: str | None = None,
+        import_id__icontains: str | None = None,
+        import_id__startswith: str | None = None,
+        import_id__istartswith: str | None = None,
+        import_id__endswith: str | None = None,
+        import_id__iendswith: str | None = None,
+        import_id__iexact: str | None = None,
+        import_id__in: list[str] | None = None,
+        import_id__isnull: bool | None = None,
         project_id: str | None = None,
         project_id__contains: str | None = None,
         project_id__icontains: str | None = None,
@@ -614,6 +645,16 @@ class OxydeDocumentManager(QueryManager[OxydeDocument]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        import_id: str | None = None,
+        import_id__contains: str | None = None,
+        import_id__icontains: str | None = None,
+        import_id__startswith: str | None = None,
+        import_id__istartswith: str | None = None,
+        import_id__endswith: str | None = None,
+        import_id__iendswith: str | None = None,
+        import_id__iexact: str | None = None,
+        import_id__in: list[str] | None = None,
+        import_id__isnull: bool | None = None,
         project_id: str | None = None,
         project_id__contains: str | None = None,
         project_id__icontains: str | None = None,
@@ -670,11 +711,11 @@ class OxydeDocumentManager(QueryManager[OxydeDocument]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> OxydeDocumentQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "import_id", "project_id", "sprint_id", "team_id", "title", "updated_at"]) -> OxydeDocumentQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "project_id", "sprint_id", "team_id", "title", "updated_at"], flat: bool = False) -> OxydeDocumentQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["author", "author_id", "content", "created_at", "icon", "id", "import_id", "project_id", "sprint_id", "team_id", "title", "updated_at"], flat: bool = False) -> OxydeDocumentQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -831,6 +872,7 @@ class OxydeDocumentManager(QueryManager[OxydeDocument]):
         created_at: datetime | None = None,
         icon: str | None = None,
         id: str | None = None,
+        import_id: str | None = None,
         project_id: str | None = None,
         sprint_id: str | None = None,
         team_id: str | None = None,

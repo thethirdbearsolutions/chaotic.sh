@@ -77,3 +77,24 @@ def test_an_expired_session_key_is_renewed_once(server, monkeypatch):
     out = io.BytesIO()
     assert Client().download_to("/teams/t/export", out)["bytes"] == 2
     assert seen == ["Bearer key-1", "Bearer key-2"] and out.getvalue() == b"ok"
+
+
+def test_import_streams_the_archive_with_its_query(server, tmp_path):
+    archive = tmp_path / "b.tar.gz"
+    archive.write_bytes(b"x" * 600_000)
+    server.answer = staticmethod(lambda r: httpx.Response(200, json={"plan_hash": "h"}))
+    assert Client().import_bundle(str(archive), team_id="t-1", dry_run=False, plan_hash="h") == {"plan_hash": "h"}
+    (request,) = server.seen
+    assert request.method == "POST" and request.url.path == "/api/imports"
+    assert dict(request.url.params) == {"dry_run": "false", "team_id": "t-1", "plan_hash": "h"}
+    assert request.headers["content-length"] == "600000" and request.read() == b"x" * 600_000
+
+
+def test_import_errors_raise(server, tmp_path):
+    archive = tmp_path / "b.tar.gz"
+    archive.write_bytes(b"x")
+    server.answer = staticmethod(lambda r: httpx.Response(409, json={"detail": {
+        "error_code": "plan_changed", "message": "The target changed since the dry run"}}))
+    with pytest.raises(APIError) as e:
+        Client().import_bundle(str(archive))
+    assert e.value.status_code == 409 and "changed" in str(e.value)

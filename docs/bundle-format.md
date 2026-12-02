@@ -691,6 +691,68 @@ An agent scoped to a project outside the bundle is exported inactive and
 without a project. If someone reactivates it on the target, it becomes
 team-wide there.
 
+## Importing
+
+```bash
+chaotic import eng.chaotic.tar.gz --dry-run
+```
+
+```bash
+chaotic import app.chaotic.tar.gz --into-team ENG
+```
+
+The API is `POST /api/imports?dry_run=true|false[&team_id=…][&plan_hash=…]`
+with the archive as the raw body. The CLI validates the bundle, shows the
+server's dry-run plan, asks, and then runs exactly that plan. The server
+refuses a run whose `plan_hash` no longer matches what it would do
+(`plan_changed`), and a bundle already imported into that team
+(`already_imported`).
+
+**Who may import.** Without `--into-team`, any person may import, and the
+import creates a new team that person owns. With it, a human owner or
+admin of that team may. Agents can't import.
+
+**People.**
+
+- A human matches an existing account by email, but only among the target
+  team's members and the importer. An instance superuser can match any
+  account. Matching across the whole instance would tell anyone who can
+  create a team which emails have accounts.
+- Everyone else becomes a **placeholder**: an account that can't sign in,
+  is never invited, and can't be claimed (CHT-2163). Its address is
+  rewritten to `imported.<hash>@imported.invalid`, keyed by the team and the
+  original email, so importing again into the same team reuses it.
+- Agents are re-created under their owner's account, without keys. An
+  agent is active only if it was active at the source and its owner is a
+  real account here. `can_register` is never restored.
+- Nobody but the importer is added to the team. Membership is access, so
+  it's the admin's to grant.
+
+**Keys and names.**
+
+- A project key is kept if no project of the team has it and no issue or
+  old identifier anywhere on the instance starts with it. Otherwise it
+  becomes `KEY2`, `KEY3` and so on, and every issue's old identifier
+  becomes an alias, so `APP-12` still finds it, unless that identifier
+  already names something here.
+- A new team's key follows the same rule.
+- Labels are reused by name. A template is reused when its name and body
+  match, else imported as `name (imported)`.
+
+**What a run does.**
+
+- Everything is written in one transaction, inserted directly. Nothing
+  charges a budget, fires a ritual, notifies anyone or broadcasts.
+- History keeps its authors, actors and times.
+- A relation given by `related_identifier` is linked when an issue of the
+  team has that identifier.
+- Attachment files go into this instance's store.
+- Each import is recorded internally: an `imports` table, and an
+  `import_id` on the issues and documents it created. Neither is shown by
+  the API or the app.
+- One import runs at a time per server, and an archive may be at most
+  4 GiB.
+
 ## Writing a converter
 
 Build the records with the models in `chaotic_bundle`, write them with

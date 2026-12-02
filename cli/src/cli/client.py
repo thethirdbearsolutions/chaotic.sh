@@ -3,6 +3,8 @@ import re
 import sys
 import time
 import uuid
+import os
+
 import httpx
 from urllib.parse import quote, unquote, urlencode
 from cli.config import get_api_url, get_token, get_api_key
@@ -1068,6 +1070,55 @@ class Client:
             "content_type": response.headers.get("content-type"),
             "filename": disposition_filename(response.headers.get("content-disposition")),
         }
+
+    def import_bundle(self, archive_path: str, *, team_id: str | None = None, dry_run: bool = True,
+                      plan_hash: str | None = None, timeout: float = 900.0) -> dict:
+        """POST a bundle archive to /imports (CHT-2114), streamed from the
+        file, and return the plan (dry run) or the result. Not retried: a
+        run is refused as already_imported if it did go through, and the
+        caller dry-runs again."""
+        ref = credential = None
+        try:
+            ref = session_identity.active_ref()
+            if ref:
+                credential, api_url = session_identity.registrar_settings()
+        except session_identity.SessionIdentityError as exc:
+            raise self._session_error(exc) from exc
+        if not ref:
+            api_url = get_api_url()
+        key = self._session_key(ref, credential, api_url) if ref else None
+        key_header = bool(ref) and session_identity.registrar_key_via() == "header"
+        query = {"dry_run": "true" if dry_run else "false"}
+        if team_id:
+            query["team_id"] = team_id
+        if plan_hash:
+            query["plan_hash"] = plan_hash
+        url = f"{api_url}/imports?{urlencode(query)}"
+        size = os.path.getsize(archive_path)
+
+        def body():
+            with open(archive_path, "rb") as f:
+                while chunk := f.read(256 * 1024):
+                    yield chunk
+
+        with httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
+            for attempt in (1, 2):
+                headers = {**self._headers(key, key_header=key_header),
+                           "Content-Type": "application/gzip", "Content-Length": str(size)}
+                response = client.post(url, content=body(), headers=headers)
+                if ref and attempt == 1 and response.status_code == 401:
+                    key = self._session_key(ref, credential, api_url, failed_key=key)
+                    continue
+                break
+        try:
+            result = response.json()
+        except Exception:
+            raise APIError(f"Server returned {response.status_code} with non-JSON body",
+                           status_code=response.status_code)
+        if not response.is_success:
+            detail = result.get("detail", "Unknown error")
+            raise APIError(self._format_error(detail), status_code=response.status_code, detail=detail)
+        return result
 
     def export_team_path(self, team_id: str) -> str:
         return f"/teams/{team_id}/export"
