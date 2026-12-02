@@ -377,8 +377,13 @@ class Client:
         write = method in WRITE_METHODS
         idempotency_key = uuid.uuid4().hex if write else None
         client_timeout = WRITE_TIMEOUT if write else READ_TIMEOUT
-        if timeout is not None:
-            client_timeout = httpx.Timeout(timeout, connect=10.0)
+        # An explicit timeout is for a call that is slow on purpose (a
+        # bundle import or export): it is sent once, with that timeout,
+        # outside the write-retry machinery, whose per-attempt timeouts
+        # would cut it short (PR #573 re-review N3).
+        call_timeout = None if timeout is None else httpx.Timeout(timeout, connect=10.0)
+        if call_timeout is not None:
+            client_timeout = call_timeout
         with httpx.Client(timeout=client_timeout) as client:
             send = getattr(client, method.lower())
 
@@ -389,7 +394,9 @@ class Client:
                 kwargs = {"headers": headers}
                 if data is not None:
                     kwargs["json"] = data
-                if timeout is not None:
+                if call_timeout is not None:
+                    kwargs["timeout"] = call_timeout
+                elif timeout is not None:
                     kwargs["timeout"] = timeout
                 if content is not None:
                     # A raw body (a profile picture, CHT-1992; an
@@ -407,7 +414,7 @@ class Client:
 
             # One write's attempts, the key and the deadline included,
             # span the 401 re-register below.
-            attempts = _WriteAttempts(method, path, self._sleep, self._clock) if write else None
+            attempts = _WriteAttempts(method, path, self._sleep, self._clock) if write and call_timeout is None else None
 
             def send_once(credential):
                 if attempts is None:

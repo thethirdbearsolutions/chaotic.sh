@@ -79,3 +79,15 @@ def test_an_expired_session_key_is_renewed_once(server, monkeypatch):
     out = io.BytesIO()
     assert Client()._download_to("/teams/t/export", out)["bytes"] == 2
     assert seen == ["Bearer key-1", "Bearer key-2"] and out.getvalue() == b"ok"
+
+
+
+def test_an_explicit_timeout_reaches_the_wire(server):
+    """PR #573 re-review N3: a long call keeps its own read timeout, for a
+    write too."""
+    seen = []
+    server.answer = staticmethod(lambda r: (seen.append(r.extensions["timeout"]["read"]),
+                                            httpx.Response(200, json={"ok": True}))[1])
+    Client()._request("POST", "/imports", content=b"x", timeout=900.0)
+    Client()._download_to("/teams/t/export", io.BytesIO())
+    assert seen == [900.0, 600.0]
