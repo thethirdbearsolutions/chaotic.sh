@@ -22,7 +22,11 @@ async def _export(tmp_path, rich, name="bundle", project_key=None):
 
 
 async def _wipe() -> None:
-    """Every data row gone: this database becomes an empty instance."""
+    """Every data row and attachment file gone: this database becomes an
+    empty instance (with the files left, an import that never copied one
+    would pass, PR #574 review C1)."""
+    import shutil
+    shutil.rmtree(default_root(), ignore_errors=True)
     tables = [r["name"] for r in await execute_raw(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
         "AND name != 'oxyde_migrations'")]

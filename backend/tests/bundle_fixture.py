@@ -24,6 +24,9 @@ from oxyde import execute_raw
 
 from app.enums import (
     ActivityType,
+    EstimateScale,
+    RitualArtifact,
+    UnestimatedHandling,
     AgentKind,
     ApprovalMode,
     DocumentActivityType,
@@ -42,7 +45,14 @@ T0 = datetime(2026, 3, 1, 9, 0, 0, tzinfo=timezone.utc)
 
 
 def at(minutes: int) -> datetime:
-    return T0 + timedelta(minutes=minutes)
+    """Irregular on purpose (seconds and microseconds), so a round trip
+    that truncated or rounded a time would show (PR #574 review I3)."""
+    return T0 + timedelta(minutes=minutes, seconds=minutes % 59, microseconds=1000 * minutes + 17)
+
+
+def later(when: datetime) -> datetime:
+    """An updated_at that is not its created_at."""
+    return when + timedelta(hours=1, seconds=3, microseconds=251)
 
 
 @dataclass
@@ -83,17 +93,17 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
     from app.oxyde_models.user import OxydeUser
 
     team = await OxydeTeam.objects.create(name="Engineering", key=team_key, description="Builds things",
-                                          created_at=at(0))
+                                          logo_url="https://cdn.example/eng.png", created_at=at(0))
 
     async def user(email, name, **kw):
         return await OxydeUser.objects.create(email=email, name=name, hashed_password="!", created_at=at(0), **kw)
 
-    alice = await user("alice@example.com", "Alice", pronouns="she/her", bio="Lead")
-    bob = await user("bob@example.com", "Bob")
-    ada = await user("ada@example.com", "Ada")  # a former member: an author only
+    alice = await user("alice@example.com", "Alice", pronouns="she/her", bio="Lead", tagline="Ships it")
+    bob = await user("bob@example.com", "Bob", bio="Builds", pronouns="he/him")
+    ada = await user("ada@example.com", "Ada", is_active=False, tagline="Was here")  # a former member: an author only
     stranger = await user("zed@example.com", "Zed")  # another team's; named only by an old activity
     bot = await user("bot-7f3a@agents.example", "Ziggy", is_agent=True, kind=AgentKind.ASSISTANT,
-                     parent_user_id=alice.id, agent_team_id=team.id)
+                     parent_user_id=alice.id, agent_team_id=team.id, tagline="Beep")
     for u, role in ((alice, TeamRole.OWNER), (bob, TeamRole.MEMBER), (bot, TeamRole.MEMBER)):
         await OxydeTeamMember.objects.create(team_id=team.id, user_id=u.id, role=role)
 
@@ -101,22 +111,30 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
     await OxydeTeamMember.objects.create(team_id=other_team.id, user_id=stranger.id, role=TeamRole.OWNER)
 
     app_ = await OxydeProject.objects.create(team_id=team.id, name="App", key="APP", lead_id=alice.id,
+                                             description="The app", icon="📱",
                                              human_rituals_required=True, require_epic_on_close=True,
-                                             default_sprint_budget=20, created_at=at(1))
+                                             require_estimate_on_claim=True, require_assignee_on_claim=True,
+                                             estimate_scale=EstimateScale.TSHIRT,
+                                             unestimated_handling=UnestimatedHandling.BLOCK_UNTIL_ESTIMATED,
+                                             default_sprint_budget=20, created_at=at(1), updated_at=later(at(1)))
     ops = await OxydeProject.objects.create(team_id=team.id, name="Ops", key="OPS", color="#ff0000",
                                             created_at=at(2))
+    # Ziggy works only in APP (a project-scoped agent).
+    await execute_raw("UPDATE users SET agent_project_id = ? WHERE id = ?", [app_.id, bot.id])
     rich = RichTeam(team.id, {"APP": app_.id, "OPS": ops.id},
                     {"alice": alice.id, "bob": bob.id, "ada": ada.id, "bot": bot.id, "stranger": stranger.id})
 
-    bug = await OxydeLabel.objects.create(team_id=team.id, name="bug", color="#f85149", created_at=at(1))
+    bug = await OxydeLabel.objects.create(team_id=team.id, name="bug", color="#f85149", description="Broken",
+                                          created_at=at(1))
     await OxydeLabel.objects.create(team_id=team.id, name="unused", created_at=at(1))
     await OxydeTemplate.objects.create(team_id=team.id, name="starter", description="Defaults",
                                        body=json.dumps({"version": 1, "sections": {"labels": [{"name": "bug"}]}}),
-                                       created_at=at(1), updated_at=at(1))
+                                       created_at=at(1), updated_at=later(at(1)))
 
     s_done = await OxydeSprint.objects.create(project_id=app_.id, name="Sprint 1", status=SprintStatus.COMPLETED,
-                                              activated_at=at(3), closed_at=at(50), budget=20, points_spent=5,
-                                              created_at=at(3))
+                                              description="The first", activated_at=at(3), closed_at=at(50),
+                                              budget=20, budget_explicit=True, points_spent=5,
+                                              created_at=at(3), updated_at=later(at(3)))
     s_limbo = await OxydeSprint.objects.create(project_id=app_.id, name="Sprint 2", status=SprintStatus.ACTIVE,
                                                activated_at=at(50), budget=20, points_spent=3, limbo=True,
                                                created_at=at(4))
@@ -129,7 +147,9 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
                                                conditions=json.dumps({"estimate__gte": 2}), group_id=group.id,
                                                created_at=at(5))
     r_sprint = await OxydeRitual.objects.create(project_id=app_.id, name="retro", prompt="Retro done?",
-                                                trigger=RitualTrigger.EVERY_SPRINT, created_at=at(6))
+                                                trigger=RitualTrigger.EVERY_SPRINT, artifact=RitualArtifact.URL,
+                                                note_required=False, weight=2.5, percentage=40.0,
+                                                created_at=at(6), updated_at=later(at(6)))
     await OxydeRitual.objects.create(project_id=app_.id, name="old", prompt="Retired", is_active=False,
                                      created_at=at(6))
     await OxydeRitualGroup.objects.filter(id=group.id).update(last_selected_ritual_id=r_close.id)
@@ -138,7 +158,7 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
         key = "APP" if project is app_ else "OPS"
         i = await OxydeIssue.objects.create(project_id=project.id, identifier=f"{key}-{number}", number=number,
                                             title=title, creator_id=kw.pop("creator_id", alice.id),
-                                            created_at=at(10 + number), updated_at=at(10 + number), **kw)
+                                            created_at=at(10 + number), updated_at=later(at(10 + number)), **kw)
         rich.issue_ids[i.identifier] = i.id
         return i
 
@@ -169,7 +189,7 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
                                                        author_id=bob.id, created_at=at(12))
 
     comment = await OxydeIssueComment.objects.create(issue_id=leaf.id, author_id=bot.id, content="Done, see file",
-                                                     created_at=at(39), updated_at=at(39))
+                                                     created_at=at(39), updated_at=later(at(39)))
     await OxydeIssueComment.objects.create(issue_id=leaf.id, author_id=ada.id, content="Thanks",
                                            created_at=at(41), updated_at=at(41))
     for n, (atype, fname, old, new, who) in enumerate([
@@ -191,12 +211,15 @@ async def build_rich_team(blob_root: Path, *, team_key: str = "ENG") -> RichTeam
                                                 attested_at=at(38), note="All green", approved_by=alice.id,
                                                 approved_at=at(39))
     await OxydeRitualAttestation.objects.create(ritual_id=r_sprint.id, sprint_id=s_limbo.id, attested_by=alice.id,
-                                                attested_at=at(60), note="Retro held")
+                                                attested_at=at(60), note="Retro held",
+                                                artifact_ref="https://notes.example/retro/2")
     await OxydeRitualRejection.objects.create(ritual_id=r_close.id, issue_id=leaf.id, attested_by_id=bot.id,
                                               attested_at=at(35), attestation_note="Mostly green",
+                                              artifact_ref="https://ci.example/run/41",
                                               rejected_by_id=alice.id, rejected_at=at(36), note="Not all",
                                               superseded_at=at(38))
     await OxydeBudgetTransaction.objects.create(sprint_id=s_done.id, issue_id=leaf.id, user_id=bot.id, points=3,
+                                                tokens=125000,
                                                 issue_identifier="APP-3", issue_title="Leaf", sprint_name="Sprint 1",
                                                 created_at=at(40))
     await OxydeBudgetTransaction.objects.create(sprint_id=s_done.id, issue_id=None, user_id=bob.id, points=2,

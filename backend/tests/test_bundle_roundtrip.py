@@ -39,16 +39,23 @@ from tests.bundle_fixture import build_rich_team
 # What the bundle carries, table by table and column by column
 
 # table -> {column: what carries it, or why not}. A column whose value is
-# "carried" goes into the bundle; any other value is the reason it does not.
+# "carried" goes into the bundle and back into the database, and the round
+# trip compares it. EXPORTED is a column the bundle carries but an import
+# deliberately does not write back (a documented mapping, tested in
+# test_bundle_import.py); any other value is the reason it is not carried.
 CARRIED = "carried"
+EXPORTED = "exported; the import maps it instead (CHT-2114 decisions)"
 TABLES: dict[str, dict[str, str]] = {
     "teams": {
         "id": "instance id: becomes a bundle ID", "name": CARRIED, "key": CARRIED, "description": CARRIED,
         "logo_url": CARRIED, "created_at": CARRIED, "updated_at": CARRIED,
     },
     "users": {
-        "id": "instance id: becomes a bundle ID", "email": CARRIED, "name": CARRIED, "bio": CARRIED,
-        "pronouns": CARRIED, "tagline": CARRIED, "is_active": CARRIED, "created_at": CARRIED,
+        "id": "instance id: becomes a bundle ID", "name": CARRIED, "bio": CARRIED,
+        "pronouns": CARRIED, "tagline": CARRIED, "created_at": CARRIED,
+        # Placeholders and agents get rewritten addresses; placeholders are
+        # never active.
+        "email": EXPORTED, "is_active": EXPORTED,
         "is_agent": CARRIED, "kind": CARRIED, "parent_user_id": CARRIED, "agent_project_id": CARRIED,
         "agent_team_id": "implied: an agent of the bundle's team",
         "hashed_password": "a credential", "is_superuser": "an instance privilege",
@@ -60,7 +67,9 @@ TABLES: dict[str, dict[str, str]] = {
         "email_folded": "derived from email",
     },
     "team_members": {
-        "id": "instance id", "team_id": "implied", "user_id": CARRIED, "role": CARRIED, "joined_at": CARRIED,
+        "id": "instance id", "team_id": "implied",
+        # Memberships are not imported: only the importer joins.
+        "user_id": EXPORTED, "role": EXPORTED, "joined_at": EXPORTED,
     },
     "labels": {
         "id": "instance id: becomes a bundle ID", "team_id": "implied", "name": CARRIED, "color": CARRIED,
@@ -226,6 +235,11 @@ async def test_the_fixture_has_a_row_in_every_carried_table(db):
 
 
 async def _wipe() -> None:
+    """Every row and every attachment file gone: an empty instance. The
+    blob store too, or an import that never copied a file would pass
+    (PR #574 review C1)."""
+    import shutil
+    shutil.rmtree(default_root(), ignore_errors=True)
     tables = [r["name"] for r in await execute_raw(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
         "AND name != 'oxyde_migrations'")]
@@ -241,20 +255,20 @@ def _load(path) -> dict[str, list[dict]]:
         return {t.name: [r.model_dump(mode="json") for r in b.records(t.name)] for t in cb.RECORD_TYPES}
 
 
-def _normalise(bundle: dict[str, list[dict]]) -> dict[str, list[dict]]:
+def _normalise(bundle: dict[str, list[dict]], importer: str = "Alice") -> dict[str, list[dict]]:
     """Take out what is instance-specific, and nothing else:
 
     * person bundle IDs: people are numbered by email, and placeholder
       and agent addresses are rewritten on import, so a person is named
       by their (unique, in the fixture) name instead, in every reference;
-    * a person's email, activity and role: placeholders get a rewritten
-      address and are inactive, agents a new address, and memberships are
-      not imported (only the importer is a member), so these are the
-      import's documented mappings, checked by test_bundle_import.py;
-    * a matched person's profile (bio, pronouns, tagline, created_at): the
-      target's account is the person, with its own;
+    * every person's email, team_role and joined_at (the EXPORTED columns:
+      rewritten addresses, memberships not imported), and a human's
+      is_active (placeholders are inactive);
+    * the importer's own profile (bio, pronouns, tagline, created_at):
+      their account here is the person, with its own;
     * the team's created_at and updated_at: the import creates the team.
-    Everything else, every other bundle ID included, must be identical.
+    Everything else, every other bundle ID and every other person field
+    included, must be identical.
     """
     name_of = {p["id"]: f"person:{p['name']}" for p in bundle["person"]}
     out: dict[str, list[dict]] = {}
@@ -271,7 +285,13 @@ def _normalise(bundle: dict[str, list[dict]]) -> dict[str, list[dict]]:
                     if rule == "person" and rec[key] is not None:
                         rec[key] = name_of[rec[key]]
             if rtype.name == "person":
-                rec = {k: rec[k] for k in ("name", "is_agent", "agent_kind", "owner", "project")}
+                for k in ("email", "team_role", "joined_at"):
+                    rec.pop(k)
+                if not rec["is_agent"]:
+                    rec.pop("is_active")
+                if rec["name"] == importer:
+                    for k in ("bio", "pronouns", "tagline", "created_at"):
+                        rec.pop(k)
                 rec["id"] = f"person:{rec['name']}"
             if rtype.name == "team":
                 rec.pop("created_at")
@@ -304,9 +324,31 @@ async def test_export_import_export_gives_the_same_bundle(db, tmp_path, journal)
     one, two = _normalise(_load(tmp_path / "one")), _normalise(_load(tmp_path / "two"))
     for rtype in cb.RECORD_TYPES:
         assert one[rtype.name] == two[rtype.name], f"{rtype.name} changed in the round trip"
+    # What each export left out, too (PR #574 review M3).
+    with cb.Bundle.open(tmp_path / "one") as a, cb.Bundle.open(tmp_path / "two") as b:
+        assert a.manifest.notes == b.manifest.notes
     # And the attachment bytes are the same bytes.
     for name in ("one", "two"):
         blobs = sorted(p.name for p in (tmp_path / name / "blobs").iterdir())
         assert blobs == [cb.Attachment.model_validate(one["attachment"][0]).sha256]
     if journal == "wal":
         await execute_raw("PRAGMA journal_mode = delete")
+
+
+@pytest.mark.asyncio
+async def test_the_fixture_sets_every_carried_column(db):
+    """A carried column that is NULL or its default in every fixture row
+    could be lost by export or import unnoticed (PR #574 review I2)."""
+    await build_rich_team(default_root())
+    dull = []
+    for table, columns in TABLES.items():
+        info = {r["name"]: r for r in await execute_raw(f'PRAGMA table_info("{table}")')}
+        for col, how in columns.items():
+            if how not in (CARRIED, EXPORTED):
+                continue
+            default = info[col]["dflt_value"]
+            cond = f'"{col}" IS NOT NULL' + (f' AND NOT ("{col}" IS {default})' if default is not None else "")
+            n = (await execute_raw(f'SELECT COUNT(*) AS n FROM "{table}" WHERE {cond}'))[0]["n"]
+            if not n:
+                dull.append(f"{table}.{col}")
+    assert not dull, f"tests/bundle_fixture.py never sets: {', '.join(dull)}"
