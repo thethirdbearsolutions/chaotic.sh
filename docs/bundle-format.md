@@ -646,7 +646,9 @@ all out of it, and they are never blocked. While it runs, the WAL can't be
 checkpointed past its start, so the WAL file grows until the export ends.
 
 Rows are read a page at a time by keyset and streamed into the bundle, so a
-large project never has to fit in memory and every page costs the same. The
+large project never has to fit in memory. Issue activities have no index on
+their issue yet, so their pages each scan that table. That makes a very
+large export slow, not wrong; CHT-2165 adds the index. The
 server validates the bundle before sending it.
 
 Each response is a finished archive, at most two exports run at once per
@@ -685,7 +687,9 @@ per reason:
   moved in keeps those)
 - a document artifact reference to a document outside the bundle
 
-An agent scoped to a project outside the bundle is exported inactive.
+An agent scoped to a project outside the bundle is exported inactive and
+without a project. If someone reactivates it on the target, it becomes
+team-wide there.
 
 ## Writing a converter
 

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from importlib import metadata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -103,6 +104,9 @@ def _generator_version() -> str | None:
         return None
 
 
+_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://\S+$")
+
+
 def _split_order(order: str) -> list[str]:
     """Split an ORDER BY list on its top-level commas (not those inside a
     COALESCE(...))."""
@@ -163,12 +167,21 @@ class BundleExporter:
         """Yield the rows of ``sql``, ``PAGE`` at a time, in ``order``, by
         keyset: each page starts after the last row's sort key, compared
         as a row value, so every page costs the same however deep (OFFSET
-        made it quadratic, PR #572 review I4).
+        made each page cost more than the last, PR #572 review I4). A page
+        still costs what its query plan does: per-issue rows of a table
+        without an issue_id index (issue_activities) scan it each page,
+        which CHT-2165 fixes.
 
         ``sql`` is ``SELECT ... WHERE ...`` with its WHERE last; ``order``
         is a comma-separated list of ascending, non-NULL expressions (wrap
         a nullable one in COALESCE: a NULL compares as unknown and would
         drop rows) ending in a unique column."""
+        # The shape this relies on (re-review N6): a WHERE, and nothing
+        # after it that an appended AND would land in.
+        upper = sql.upper()
+        assert " WHERE " in upper and not any(
+            w in upper[upper.rindex(" WHERE "):] for w in (" ORDER BY ", " GROUP BY ", " LIMIT ", " HAVING ")
+        ), "_pages needs SELECT ... WHERE ... with the WHERE last"
         exprs = _split_order(order)
         keys = ", ".join(f"{e} AS _k{i}" for i, e in enumerate(exprs))
         base = sql.replace("SELECT ", f"SELECT {keys}, ", 1)
@@ -186,15 +199,33 @@ class BundleExporter:
                 return
             last = [rows[-1][f"_k{i}"] for i in range(len(exprs))]
 
-    def _artifact_ref(self, ritual_id: str, ref: str | None) -> str | None:
-        """A document ritual's artifact_ref is a document's row id: in a
-        bundle, that document's bundle ID (review I2). A URL stays."""
-        if ref is None or self.ritual_artifact.get(ritual_id) != enums.RitualArtifact.DOCUMENT.name:
-            return ref
+    def _artifact_ref(self, ref: str | None) -> str | None:
+        """An artifact_ref by its value, not the ritual's artifact setting,
+        which can change after the attestation (re-review N2): a document
+        of the bundle becomes its bundle ID, a URL stays, and anything
+        else (a document outside the bundle, by its row id) is cleared."""
+        if ref is None:
+            return None
         bid = self.ids.get("document", ref)
-        if bid is None:
-            self._leave_out("artifact reference(s) to documents outside this bundle, cleared")
-        return bid
+        if bid is not None:
+            return bid
+        if _URL.match(ref):
+            return ref
+        self._leave_out("artifact reference(s) to documents outside this bundle, cleared")
+        return None
+
+    def _conditions(self, text: Any) -> dict | None:
+        """A ritual's conditions: a JSON object, as the backend writes them.
+        Anything else is malformed data, cleared with a note rather than
+        failing the export (re-review N5)."""
+        try:
+            value = _json(text)
+        except ValueError:
+            value = []
+        if value is None or isinstance(value, dict):
+            return value
+        self._leave_out("ritual condition(s) that were not a JSON object, cleared")
+        return None
 
     async def _labels_named_by_conditions(self, pids: list[str], ph: str) -> list[str]:
         """Label names the projects' ritual conditions test for (review M9)."""
@@ -203,8 +234,10 @@ class BundleExporter:
             f"SELECT conditions FROM rituals WHERE project_id IN ({ph}) AND conditions IS NOT NULL", pids)
         for r in rows:
             try:
-                conditions = _json(r["conditions"]) or {}
+                conditions = _json(r["conditions"])
             except ValueError:
+                continue
+            if not isinstance(conditions, dict):  # re-review N5
                 continue
             for key, value in conditions.items():
                 if key.split("__")[0] != "labels":
@@ -338,7 +371,6 @@ class BundleExporter:
         rituals = [r async for r in self._pages(ritual_sql, pids, "p.key, r.name, r.created_at, r.id")]
         for r in rituals:
             self.ids.assign("ritual", r["id"])
-        self.ritual_artifact = {r["id"]: r["artifact"] for r in rituals}
         # And documents: an attestation's artifact_ref names one.
         async for r in self._pages(f"SELECT d.id FROM documents d WHERE d.id IN ({doc_sql})", doc_params,
                                    "d.created_at, d.title, d.id"):
@@ -384,7 +416,7 @@ class BundleExporter:
                 approval_mode=_enum(enums.ApprovalMode, r["approval_mode"]),
                 note_required=bool(r["note_required"]),
                 artifact=_enum(enums.RitualArtifact, r["artifact"]),
-                conditions=_json(r["conditions"]), group=self.ids.get("ritual_group", r["group_id"]),
+                conditions=self._conditions(r["conditions"]), group=self.ids.get("ritual_group", r["group_id"]),
                 weight=r["weight"], percentage=r["percentage"], is_active=bool(r["is_active"]),
                 created_at=r["created_at"], updated_at=r["updated_at"],
             ))
@@ -482,7 +514,7 @@ class BundleExporter:
                 id=self.ids.assign("attestation", r["id"]), ritual=ritual,
                 issue=self.ids.get("issue", r["issue_id"]), sprint=self.ids.get("sprint", r["sprint_id"]),
                 attested_by=self.ids.get("person", r["attested_by"]), attested_at=r["attested_at"], note=r["note"],
-                artifact_ref=self._artifact_ref(r["ritual_id"], r["artifact_ref"]),
+                artifact_ref=self._artifact_ref(r["artifact_ref"]),
                 approved_by=self.ids.get("person", r["approved_by"]), approved_at=r["approved_at"],
             ))
         rej = ("JOIN rituals rt ON rt.id = x.ritual_id JOIN issues i ON i.id = x.issue_id "
@@ -497,7 +529,7 @@ class BundleExporter:
                 id=self.ids.assign("rejection", r["id"]), ritual=ritual, issue=self.ids.get("issue", r["issue_id"]),
                 attested_by=self.ids.get("person", r["attested_by_id"]), attested_at=r["attested_at"],
                 attestation_note=r["attestation_note"],
-                artifact_ref=self._artifact_ref(r["ritual_id"], r["artifact_ref"]),
+                artifact_ref=self._artifact_ref(r["artifact_ref"]),
                 rejected_by=self.ids.get("person", r["rejected_by_id"]),
                 rejected_at=r["rejected_at"], note=r["note"], superseded_at=r["superseded_at"],
             ))
@@ -593,7 +625,10 @@ class BundleExporter:
         in_sprints = f"(SELECT id FROM sprints WHERE project_id IN ({ph}))"
         # Attestations and rejections of the bundle's issues and sprints,
         # whoever's rituals (see _write_all).
-        att_of = (f"(issue_id IN {in_issues} OR sprint_id IN {in_sprints})")
+        # Only those of the bundle's rituals: the others are left out
+        # (re-review N7).
+        att_of = (f"(issue_id IN {in_issues} OR sprint_id IN {in_sprints}) "
+                  f"AND ritual_id IN (SELECT id FROM rituals WHERE project_id IN ({ph}))")
         # The documents, as the same subquery _write_all uses: a list of
         # ids could exceed SQLite's bound-variable limit (review I3).
         dph, doc_list = doc_sql, doc_params
@@ -611,10 +646,12 @@ class BundleExporter:
              f"AND field_name IS NULL AND issue_id IN {in_issues}", pids),
             (f"SELECT author_id FROM issue_description_revisions WHERE issue_id IN {in_issues}", pids),
             (f"SELECT uploader_id FROM attachments WHERE issue_id IN {in_issues}", pids),
-            (f"SELECT attested_by FROM ritual_attestations WHERE {att_of}", [*pids, *pids]),
-            (f"SELECT approved_by FROM ritual_attestations WHERE {att_of}", [*pids, *pids]),
-            (f"SELECT attested_by_id FROM ritual_rejections WHERE issue_id IN {in_issues}", pids),
-            (f"SELECT rejected_by_id FROM ritual_rejections WHERE issue_id IN {in_issues}", pids),
+            (f"SELECT attested_by FROM ritual_attestations WHERE {att_of}", [*pids, *pids, *pids]),
+            (f"SELECT approved_by FROM ritual_attestations WHERE {att_of}", [*pids, *pids, *pids]),
+            (f"SELECT attested_by_id FROM ritual_rejections WHERE issue_id IN {in_issues} "
+             f"AND ritual_id IN (SELECT id FROM rituals WHERE project_id IN ({ph}))", [*pids, *pids]),
+            (f"SELECT rejected_by_id FROM ritual_rejections WHERE issue_id IN {in_issues} "
+             f"AND ritual_id IN (SELECT id FROM rituals WHERE project_id IN ({ph}))", [*pids, *pids]),
             (f"SELECT user_id FROM budget_transactions WHERE sprint_id IN {in_sprints}", pids),
             (f"SELECT author_id FROM documents WHERE id IN ({dph})", doc_list),
             (f"SELECT author_id FROM document_revisions WHERE document_id IN ({dph})", doc_list),

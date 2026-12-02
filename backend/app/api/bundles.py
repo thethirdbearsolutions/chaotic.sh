@@ -71,9 +71,22 @@ async def _archive(*, team_id: str, project_id: str | None, name: str) -> FileRe
     if _running >= MAX_CONCURRENT_EXPORTS:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=dict(EXPORT_BUSY),
                             headers={"Retry-After": "60"})
+    # The slot is held from here until the response has been sent (or
+    # this fails), whatever fails: it is released in exactly one place,
+    # _release (re-review N1).
     _running += 1
-    workdir = Path(tempfile.mkdtemp(prefix="chaotic-export-"))
+    released = False
+
+    def _release() -> None:
+        global _running
+        nonlocal released
+        if not released:
+            released = True
+            _running -= 1
+
+    workdir: Path | None = None
     try:
+        workdir = Path(tempfile.mkdtemp(prefix="chaotic-export-"))
         await BundleExporter(team_id=team_id, project_id=project_id).export(workdir / "bundle")
         problems = await anyio.to_thread.run_sync(_check, workdir / "bundle")
         if problems:
@@ -88,18 +101,25 @@ async def _archive(*, team_id: str, project_id: str | None, name: str) -> FileRe
         await anyio.to_thread.run_sync(cb.pack, workdir / "bundle", archive)
         await anyio.to_thread.run_sync(shutil.rmtree, workdir / "bundle")
     except BaseException:
-        shutil.rmtree(workdir, ignore_errors=True)
+        if workdir is not None:
+            shutil.rmtree(workdir, ignore_errors=True)
+        _release()
         raise
-    finally:
-        _running -= 1
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return FileResponse(
         archive,
         media_type=ARCHIVE_MEDIA_TYPE,
         filename=f"{name}-{stamp}.chaotic.tar.gz",
         headers={"Cache-Control": "no-store"},
-        background=BackgroundTask(shutil.rmtree, workdir, ignore_errors=True),
+        background=BackgroundTask(_cleanup, workdir, _release),
     )
+
+
+def _cleanup(workdir: Path, release) -> None:
+    try:
+        shutil.rmtree(workdir, ignore_errors=True)
+    finally:
+        release()
 
 
 @router.get("/teams/{team_id}/export", response_class=FileResponse)

@@ -355,12 +355,20 @@ async def test_document_artifact_refs_become_bundle_ids(db, tmp_path):
     await execute_raw("UPDATE ritual_attestations SET artifact_ref = ? WHERE issue_id = ?",
                       [spec.id, rich.issue_ids["APP-3"]])
     await execute_raw("UPDATE ritual_rejections SET artifact_ref = ?", ["not-a-document-here"])
+    # Re-review N2: decided by the value, not the ritual's current
+    # setting, which is switched off here after the fact.
+    await execute_raw("UPDATE rituals SET artifact = NULL WHERE name = 'run-tests'")
+    await execute_raw("UPDATE ritual_attestations SET artifact_ref = ? WHERE sprint_id IS NOT NULL",
+                      ["https://ci.example/run/7"])
+    await execute_raw("UPDATE rituals SET artifact = ? WHERE name = 'retro'", [RitualArtifact.DOCUMENT.name])
     _, b = await _export(tmp_path, rich)
     with b:
         assert cb.validate(b) == []
         docs = _by(b, "document", "title")
         att = next(a for a in b.records("attestation") if a.issue)
         assert att.artifact_ref == docs["Spec v2"].id
+        # A URL stays a URL even though its ritual now wants documents.
+        assert next(a for a in b.records("attestation") if a.sprint).artifact_ref == "https://ci.example/run/7"
         assert next(b.records("rejection")).artifact_ref is None
         assert spec.id not in (b.root / "attestations.jsonl").read_text()
         assert any("artifact reference" in n for n in b.manifest.notes)
@@ -474,3 +482,47 @@ async def test_an_invalid_export_is_never_sent(db, client, monkeypatch):
     assert resp.status_code == 500 and resp.json()["detail"]["error_code"] == "export_invalid"
     assert "boom" not in resp.text
     assert bundles._running == 0
+
+
+
+@pytest.mark.asyncio
+async def test_a_failed_export_frees_its_slot(db, client, monkeypatch):
+    """Re-review N1: a failure anywhere, mkdtemp included, gives the slot
+    back; so does a sent response."""
+    from app.api import bundles
+    rich = await build_rich_team(default_root())
+    real = bundles.tempfile.mkdtemp
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(bundles.tempfile, "mkdtemp", full)
+    for _ in range(3):
+        with pytest.raises(OSError):
+            await client.get(f"/api/teams/{rich.team_id}/export", headers=_headers(rich.user_ids["alice"]))
+    assert bundles._running == 0
+    monkeypatch.setattr(bundles.tempfile, "mkdtemp", real)
+    resp = await client.get(f"/api/teams/{rich.team_id}/export", headers=_headers(rich.user_ids["alice"]))
+    assert resp.status_code == 200 and bundles._running == 0
+
+
+@pytest.mark.asyncio
+async def test_conditions_that_are_not_an_object_do_not_fail_the_export(db, tmp_path):
+    """Re-review N5."""
+    from oxyde import execute_raw
+    rich = await build_rich_team(default_root())
+    await execute_raw("UPDATE rituals SET conditions = '[1, 2]' WHERE name = 'retro'")
+    _, b = await _export(tmp_path, rich, "APP")
+    with b:
+        assert cb.validate(b) == []
+
+
+def test_pages_refuses_a_query_it_would_corrupt():
+    """Re-review N6."""
+    import asyncio
+    from app.services.bundle_export_service import BundleExporter
+    e = BundleExporter(team_id="t")
+    with pytest.raises(AssertionError):
+        asyncio.run(e._pages("SELECT * FROM labels", [], "id").__anext__())
+    with pytest.raises(AssertionError):
+        asyncio.run(e._pages("SELECT * FROM labels WHERE a = 1 GROUP BY b", [], "id").__anext__())
