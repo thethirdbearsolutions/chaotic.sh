@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import logging
 import os
 import shutil
@@ -214,7 +215,10 @@ class BundleImporter:
     async def _key_taken(self, key: str, team_id: str | None, chosen: set[str]) -> bool:
         if key in chosen:
             return True
-        if team_id is not None and await OxydeProject.objects.filter(team_id=team_id, key=key).exists():
+        # Any project with the key, in any team: numbering is per key across
+        # the instance, so an empty project elsewhere would have its first
+        # numbers taken by this import's (#573 re-review N4).
+        if await OxydeProject.objects.filter(key=key).exists():
             return True
         rows = await execute_raw(
             "SELECT 1 FROM issues WHERE identifier LIKE ? UNION ALL "
@@ -433,6 +437,11 @@ class BundleImporter:
         attachment sweep's grace period, not deleted here: a concurrent
         upload of the same bytes may have started using one (#573 M6)."""
         async with atomic():
+            # The writer lock first, so nothing commits between the plan
+            # and the writes: a deferred transaction that read first would
+            # fail its first write with "database is locked" when another
+            # connection committed meanwhile (#573 re-review N1).
+            await execute_raw("UPDATE imports SET id = id WHERE 0", [])
             p = await self._plan()
             if plan_hash != p.plan_hash:
                 raise ImportRefused(409, "plan_changed",
@@ -600,7 +609,7 @@ class BundleImporter:
             await OxydeIssueAlias.objects.create(
                 issue_id=ids["issue"][issue_bid], identifier=identifier,
                 project_id=ids["project"][issue_project[issue_bid]],
-                number=int(number) if number.isdigit() else 0,
+                number=int(number) if re.fullmatch(r"[0-9]{1,10}", number) else 0,
                 created_at=created_at or datetime.now(timezone.utc),
             )
             ids["issue_alias"][identifier] = identifier

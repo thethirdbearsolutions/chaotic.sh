@@ -956,3 +956,10 @@ def test_issue_numbers_are_bounded():
         cb.Issue(id="i", project="p", number=10 ** 9 + 1, identifier="A-1", title="t")
     with pytest.raises(ValidationError):
         cb.Project(id="p", key="APP", name="n", issue_count=9223372036854775806)
+
+
+def test_an_alias_with_a_unicode_digit_is_not_a_crash(tmp_path):
+    """#573 N5: "²".isdigit() is True but int("²") raises."""
+    d = small_bundle(tmp_path / "b", extra=[cb.IssueAlias(id="issue_alias-9", issue="issue-1", identifier="APP-\u00b2")])
+    with Bundle.open(d) as b:
+        cb.validate(b)
