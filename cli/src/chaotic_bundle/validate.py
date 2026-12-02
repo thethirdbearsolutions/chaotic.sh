@@ -47,7 +47,7 @@ from pydantic import ValidationError
 import typing
 
 from .container import Bundle, BundleError
-from .schema import ACTIVITY_ENUM_FIELDS, ACTIVITY_ID_FIELDS, RECORD_TYPES
+from .schema import RECORD_TYPES, activity_value_rules
 
 
 @dataclass(frozen=True)
@@ -169,9 +169,6 @@ def validate(bundle: Bundle) -> list[Problem]:
     return report.result()
 
 
-_ENUM_VALUES = {field: set(typing.get_args(lit)) for field, lit in ACTIVITY_ENUM_FIELDS.items()}
-
-
 def _check_activity(rec, seen: "Seen", report: "_Report", line: int) -> None:
     """The spec's rules for activity values, checked as each is read (the
     types an id field names come earlier in file order)."""
@@ -180,15 +177,14 @@ def _check_activity(rec, seen: "Seen", report: "_Report", line: int) -> None:
         report.add("excluded_activity", f"activity {rec.id!r}: email_delivery_failed activities are never "
                    "in a bundle", file, line)
         return
-    target = ACTIVITY_ID_FIELDS.get(rec.field_name or "")
-    allowed = _ENUM_VALUES.get(rec.field_name or "")
-    for value in (rec.old_value, rec.new_value):
-        if value is None:
+    for rule, value in zip(activity_value_rules(rec.activity_type, rec.field_name), (rec.old_value, rec.new_value)):
+        if rule is None or value is None:
             continue
-        if target is not None and value not in seen.get(target, {}):
-            report.add("dangling_ref", f"activity {rec.id!r}: {rec.field_name} value names {target} {value!r}, "
-                       "which is not in the bundle", file, line)
-        if allowed is not None and value not in allowed:
+        if isinstance(rule, str):
+            if value not in seen.get(rule, {}):
+                report.add("dangling_ref", f"activity {rec.id!r}: a value names {rule} {value!r}, "
+                           "which is not in the bundle", file, line)
+        elif value not in typing.get_args(rule):
             report.add("activity_enum", f"activity {rec.id!r}: {rec.field_name} value {value!r} is not the wire "
                        f"form of one", file, line)
 

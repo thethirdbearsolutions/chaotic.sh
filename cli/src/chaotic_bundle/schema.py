@@ -385,6 +385,29 @@ ACTIVITY_ENUM_FIELDS: dict[str, Any] = {
 }
 
 
+# The activity types whose field_name names a changed issue field. Only
+# these follow the two rules above: a ritual activity's field_name is the
+# ritual's name and its new_value the note, and a move's project_id values
+# are identifiers ("OLD-7"), not ids.
+ACTIVITY_FIELD_CHANGE_TYPES = frozenset({
+    "updated", "status_changed", "priority_changed", "assigned", "unassigned",
+    "moved_to_sprint", "removed_from_sprint", "lease_expired",
+})
+
+
+def activity_value_rules(activity_type: str, field_name: str | None) -> tuple[Any, Any]:
+    """What each of an activity's (old_value, new_value) must be: a
+    referenced type's name (a bundle ID of it), the Literal of an enum
+    (its wire form), or None (free text)."""
+    if activity_type in ACTIVITY_FIELD_CHANGE_TYPES and field_name:
+        rule = ACTIVITY_ID_FIELDS.get(field_name) or ACTIVITY_ENUM_FIELDS.get(field_name)
+        return rule, rule
+    if activity_type == "intent_canceled" and not field_name:
+        # The displaced initiator of the canceled intent.
+        return "person", None
+    return None, None
+
+
 class IssueActivity(Record):
     issue: IssueRef
     actor: PersonRef | None = None

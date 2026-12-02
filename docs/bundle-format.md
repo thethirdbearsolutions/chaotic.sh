@@ -468,7 +468,13 @@ The versions of an issue's description, oldest first (CHT-1340).
 ### `issue_activities.jsonl`
 
 An issue's history feed. `old_value` and `new_value` are free text, stored
-as written at the source, with two exceptions:
+as written at the source. There are three exceptions, and the first two apply
+only to the activity types that record a field change: `updated`,
+`status_changed`, `priority_changed`, `assigned`, `unassigned`,
+`moved_to_sprint`, `removed_from_sprint` and `lease_expired`. A ritual
+activity's `field_name` is the ritual's name, and a `moved` activity's values
+are identifiers (`OLD-7`), so neither follows them
+(`activity_value_rules` in `schema.py`).
 
 - When `field_name` is `assignee_id`, `sprint_id`, `parent_id` or
   `project_id`, the values are row IDs at the source, so the bundle holds
@@ -477,6 +483,8 @@ as written at the source, with two exceptions:
 - When `field_name` is `status`, `priority` or `issue_type`, the values are
   that enum's wire form (`in_progress`), whatever spelling the source stored
   (`ACTIVITY_ENUM_FIELDS`).
+- An `intent_canceled` activity with no `field_name` holds the canceled
+  intent's initiator in `old_value`, as a person's bundle ID.
 
 | Field | Type | Notes |
 |---|---|---|

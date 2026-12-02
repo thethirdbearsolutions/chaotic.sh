@@ -32,6 +32,8 @@ from .container import (
 )
 from .migrations import MIGRATIONS, BundleVersionError, Migration
 from .schema import (
+    ACTIVITY_ENUM_FIELDS,
+    ACTIVITY_FIELD_CHANGE_TYPES,
     ACTIVITY_ID_FIELDS,
     FORMAT_NAME,
     RECORD_TYPES,
@@ -62,12 +64,13 @@ from .schema import (
     Team,
     Template,
     format_datetime,
+    activity_value_rules,
     record_type,
 )
 from .validate import Problem, validate
 
 __all__ = [
-    "ACTIVITY_ID_FIELDS", "BLOBS", "FORMAT_NAME", "MANIFEST", "MIGRATIONS",
+    "ACTIVITY_ENUM_FIELDS", "ACTIVITY_FIELD_CHANGE_TYPES", "ACTIVITY_ID_FIELDS", "BLOBS", "FORMAT_NAME", "MANIFEST", "MIGRATIONS",
     "RECORD_TYPES", "RECORD_TYPES_BY_NAME", "SCHEMA_VERSION",
     "Attachment", "Attestation", "BlobsEntry", "BudgetTransaction", "Bundle",
     "BundleError", "BundleVersionError", "BundleWriter", "Document",
@@ -76,6 +79,6 @@ __all__ = [
     "IssueRelation", "IssueRevision", "Label", "Manifest", "Migration",
     "Person", "Problem", "Project", "Record", "RecordType", "Rejection",
     "Ritual", "RitualGroup", "Source", "Sprint", "Team", "Template",
-    "encode_record", "format_datetime", "pack", "read_bytes", "record_type",
+    "activity_value_rules", "encode_record", "format_datetime", "pack", "read_bytes", "record_type",
     "validate",
 ]

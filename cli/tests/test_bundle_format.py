@@ -888,3 +888,24 @@ def test_old_bundles_must_list_their_files_and_types_can_come_and_go(tmp_path, m
     (d / "issue_comments.jsonl").unlink()
     with pytest.raises(BundleError, match="does not list issue_comments.jsonl"):
         Bundle.open(d, migrations=fake)
+
+
+def test_ritual_and_move_activities_are_free_text(tmp_path):
+    """F1: a ritual named like a field, and a move's identifiers, are not
+    held to the field rules; intent_canceled's old_value is a person."""
+    d = small_bundle(tmp_path / "b", extra=[
+        cb.IssueActivity(id="issue_activity-2", issue="issue-1", activity_type="ritual_attested",
+                         field_name="status", new_value="All green"),
+        cb.IssueActivity(id="issue_activity-3", issue="issue-1", activity_type="ritual_attested",
+                         field_name="assignee_id", new_value="note"),
+        cb.IssueActivity(id="issue_activity-4", issue="issue-1", activity_type="moved",
+                         field_name="project_id", old_value="OLD-7", new_value="APP-1"),
+        cb.IssueActivity(id="issue_activity-5", issue="issue-1", activity_type="intent_canceled",
+                         old_value="person-1", new_value="close"),
+    ])
+    assert problems(d) == set()
+    d2 = small_bundle(tmp_path / "c", extra=[
+        cb.IssueActivity(id="issue_activity-5", issue="issue-1", activity_type="intent_canceled",
+                         old_value="raw-source-user-id", new_value="close"),
+    ])
+    assert "dangling_ref" in problems(d2)
