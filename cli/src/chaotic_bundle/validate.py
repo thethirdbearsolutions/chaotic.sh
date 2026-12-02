@@ -44,6 +44,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+import re
 import typing
 from urllib.parse import urlsplit
 
@@ -230,6 +231,9 @@ def _project_of(seen: Seen, type_name: str, rid: str | None) -> str | None:
     return rec.project
 
 
+_ASCII_DIGITS = re.compile(r"[0-9]+")  # str.isdigit() also takes "²" (#573 N5)
+
+
 def is_url(ref: str) -> bool:
     """An absolute URL, by the backend's rule: a scheme and a host
     (``urlsplit``), whatever else it holds (PR #572 review F2)."""
@@ -294,7 +298,7 @@ def _check_rules(bundle: Bundle, seen: Seen, report: _Report) -> None:
     by_identifier = {i.identifier: iid for iid, i in issues.items()}
     for alias in seen["issue_alias"].values():
         key, _, number = alias.identifier.rpartition("-")
-        if key in key_to_project and number.isdigit() and int(number) > key_to_project[key][1].issue_count:
+        if key in key_to_project and _ASCII_DIGITS.fullmatch(number) and int(number) > key_to_project[key][1].issue_count:
             report.add("alias_above_count", f"alias {alias.identifier!r} is above project {key}'s issue_count, "
                        "so a new issue there would collide with it", "issue_aliases.jsonl", alias.line)
 
