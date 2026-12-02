@@ -9,9 +9,11 @@ Conventions every record follows:
 * ``id`` is a **bundle ID**: an opaque, non-empty string, unique among the
   records of its type. It means nothing outside the bundle. An exporter
   writes ``<type>-<n>``; a converter may write anything (``gh-issue-42``).
-* A field that names another record holds that record's bundle ID, and
-  the field's name says which type (``RECORD_REFS`` lists them all). A
-  reference that can be absent is ``None``, never ``""``.
+* A field that names another record is typed ``Ref("<type>")`` (or a list
+  of them) and holds that record's bundle ID. The annotation is the only
+  declaration: ``RecordType.refs`` is read off it, so a reference cannot
+  exist without the validator checking it and the importer remapping it.
+  A reference that can be absent is ``None``, never ``""``.
 * Enums are their wire form (``"in_progress"``, not ``"IN_PROGRESS"``).
 * Datetimes are ISO 8601 in UTC.
 * Unknown fields are refused (``extra="forbid"``): adding a field is a
@@ -21,6 +23,8 @@ Conventions every record follows:
 """
 from __future__ import annotations
 
+import re
+import typing
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
@@ -55,9 +59,35 @@ AgentKind = Literal["assistant", "service", "session"]
 Scope = Literal["team", "project"]
 
 
+# --------------------------------------------------------------------------
+# Datetimes
+
+# RFC 3339 / ISO 8601 extended format, with any number of fractional
+# digits (beads writes nanoseconds) and an optional offset. Parsed here,
+# not by datetime.fromisoformat, which on Python 3.10 takes only 3 or 6
+# fractional digits.
+_ISO = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2})[T ](?P<h>\d{2}):(?P<m>\d{2})(?::(?P<s>\d{2})(?:[.,](?P<f>\d+))?)?"
+    r"(?P<tz>Z|z|[+-]\d{2}:?\d{2})?$"
+)
+
+
+def parse_datetime(text: str) -> datetime:
+    m = _ISO.match(text.strip())
+    if not m:
+        raise ValueError(f"{text!r} is not an ISO 8601 datetime")
+    frac = (m["f"] or "0")[:6].ljust(6, "0")
+    tz = m["tz"] or ""
+    if tz in ("Z", "z"):
+        tz = "+00:00"
+    elif tz and ":" not in tz:
+        tz = f"{tz[:3]}:{tz[3:]}"
+    return datetime.fromisoformat(f"{m['date']}T{m['h']}:{m['m']}:{m['s'] or '00'}.{frac}{tz}")
+
+
 def _utc(value: Any) -> Any:
     if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        value = parse_datetime(value)
     if isinstance(value, datetime):
         if value.tzinfo is None:
             return value.replace(tzinfo=timezone.utc)
@@ -66,8 +96,9 @@ def _utc(value: Any) -> Any:
 
 
 def format_datetime(value: datetime) -> str:
-    """The one spelling of a datetime in a bundle: UTC, microseconds, ``Z``."""
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    """The one spelling of a datetime in a bundle: UTC, a four-digit year,
+    microseconds, ``Z``."""
+    return value.astimezone(timezone.utc).replace(tzinfo=None).isoformat(timespec="microseconds") + "Z"
 
 
 Timestamp = Annotated[
@@ -75,14 +106,53 @@ Timestamp = Annotated[
     BeforeValidator(_utc),
     PlainSerializer(format_datetime, return_type=str, when_used="json"),
 ]
+
+
+# --------------------------------------------------------------------------
+# Bundle IDs and references
+
+
+class RefTo:
+    """Annotation marker: the field holds the bundle ID of a ``target``."""
+
+    __slots__ = ("target",)
+
+    def __init__(self, target: str):
+        self.target = target
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"RefTo({self.target!r})"
+
+
 BundleId = Annotated[str, Field(min_length=1, max_length=200)]
-Ref = BundleId | None
+
+
+def Ref(target: str) -> Any:  # noqa: N802 -- reads as a type in annotations
+    return Annotated[str, Field(min_length=1, max_length=200), RefTo(target)]
+
+
+PersonRef = Ref("person")
+ProjectRef = Ref("project")
+IssueRef = Ref("issue")
+SprintRef = Ref("sprint")
+LabelRef = Ref("label")
+RitualRef = Ref("ritual")
+RitualGroupRef = Ref("ritual_group")
+CommentRef = Ref("issue_comment")
+DocumentRef = Ref("document")
+
+Text = Annotated[str, Field(min_length=1)]
+Color = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{3,8}$")]
+Key = Annotated[str, Field(min_length=2, max_length=10, pattern=r"^[A-Z0-9]+$")]
+NonNegative = Annotated[int, Field(ge=0)]
+Finite = Annotated[float, Field(allow_inf_nan=False)]
+Email = Annotated[str, Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")]
 
 
 class Record(BaseModel):
     """Base of every record: strict, and with a bundle ``id``."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     id: BundleId
 
@@ -93,24 +163,28 @@ class Record(BaseModel):
 
 class Person(Record):
     """A user or an agent, as an identity. Never a credential: no password
-    hash, API key, OAuth grant or session is ever in a bundle.
+    hash, API key, OAuth grant or session is ever in a bundle, nor a
+    capability (``can_register``) or a harness's session key
+    (``external_ref``): both are about the source instance's sessions.
 
     ``email`` is how an import matches a human to an account on the target
     (CHT-2114); a converter that has none (a GitHub login) leaves it None
     and the import maps the person by hand or to a placeholder.
     ``team_role`` is the person's role in the bundle's team, or None when
     they only appear as an author (a former member, or someone from
-    another team who commented). An agent's ``owner`` is the human it acts
-    for; ``project`` narrows a project-scoped agent.
+    another team who commented); ``joined_at`` is when they joined it. An
+    agent's ``owner`` is the human it acts for; ``project`` narrows a
+    project-scoped agent.
     """
 
-    name: str
-    email: str | None = None
+    name: Text
+    email: Email | None = None
     is_agent: bool = False
     agent_kind: AgentKind | None = None
-    owner: Ref = None
-    project: Ref = None
+    owner: PersonRef | None = None
+    project: ProjectRef | None = None
     team_role: TeamRole | None = None
+    joined_at: Timestamp | None = None
     is_active: bool = True
     bio: str | None = None
     pronouns: str | None = None
@@ -121,16 +195,17 @@ class Person(Record):
 class Team(Record):
     """The bundle's team: exactly one record, whatever the scope."""
 
-    key: str
-    name: str
+    key: Key
+    name: Text
     description: str | None = None
     logo_url: str | None = None
     created_at: Timestamp | None = None
+    updated_at: Timestamp | None = None
 
 
 class Label(Record):
-    name: str
-    color: str = "#6366f1"
+    name: Text
+    color: Color = "#6366f1"
     description: str | None = None
     created_at: Timestamp | None = None
 
@@ -140,7 +215,7 @@ class Template(Record):
     ``{"version": 1, "sections": {...}}`` that ``chaotic template export``
     writes as YAML (CHT-1260), here as a JSON object."""
 
-    name: str
+    name: Text
     description: str | None = None
     body: dict[str, Any]
     created_at: Timestamp | None = None
@@ -152,60 +227,60 @@ class Template(Record):
 
 
 class Project(Record):
-    key: str
-    name: str
+    key: Key
+    name: Text
     description: str | None = None
-    color: str = "#6366f1"
+    color: Color = "#6366f1"
     icon: str | None = None
-    lead: Ref = None
-    issue_count: int = Field(default=0, ge=0)
+    lead: PersonRef | None = None
+    issue_count: NonNegative = 0
     estimate_scale: EstimateScale = "fibonacci"
     unestimated_handling: UnestimatedHandling = "default_one_point"
-    default_sprint_budget: int | None = None
+    default_sprint_budget: NonNegative | None = None
     human_rituals_required: bool = False
     require_estimate_on_claim: bool = False
     require_assignee_on_claim: bool = False
     require_epic_on_close: bool = False
-    default_epic: Ref = None
+    default_epic: IssueRef | None = None
     created_at: Timestamp | None = None
     updated_at: Timestamp | None = None
 
 
 class Sprint(Record):
-    project: BundleId
-    name: str
+    project: ProjectRef
+    name: Text
     description: str | None = None
     status: SprintStatus = "planned"
     activated_at: Timestamp | None = None
     closed_at: Timestamp | None = None
-    budget: int | None = None
+    budget: NonNegative | None = None
     budget_explicit: bool = False
-    points_spent: int = 0
+    points_spent: NonNegative = 0
     limbo: bool = False
     created_at: Timestamp | None = None
     updated_at: Timestamp | None = None
 
 
 class RitualGroup(Record):
-    project: BundleId
-    name: str
+    project: ProjectRef
+    name: Text
     selection_mode: SelectionMode = "random_one"
-    last_selected_ritual: Ref = None
+    last_selected_ritual: RitualRef | None = None
     created_at: Timestamp | None = None
 
 
 class Ritual(Record):
-    project: BundleId
-    name: str
+    project: ProjectRef
+    name: Text
     prompt: str
     trigger: RitualTrigger = "every_sprint"
     approval_mode: ApprovalMode = "auto"
     note_required: bool = True
     artifact: RitualArtifact | None = None
     conditions: dict[str, Any] | None = None
-    group: Ref = None
-    weight: float = 1.0
-    percentage: float | None = None
+    group: RitualGroupRef | None = None
+    weight: Finite = 1.0
+    percentage: Finite | None = None
     is_active: bool = True
     created_at: Timestamp | None = None
     updated_at: Timestamp | None = None
@@ -221,20 +296,20 @@ class Issue(Record):
     alias the old name when a key collision forces a new one. A live claim
     lease is not exported: it means nothing on another instance."""
 
-    project: BundleId
+    project: ProjectRef
     number: int = Field(ge=1)
-    identifier: str
-    title: str
+    identifier: Text
+    title: Text
     description: str | None = None
     status: IssueStatus = "backlog"
     priority: IssuePriority = "no_priority"
     issue_type: IssueType = "task"
-    estimate: int | None = None
-    assignee: Ref = None
-    creator: Ref = None
-    sprint: Ref = None
-    parent: Ref = None
-    labels: list[BundleId] = Field(default_factory=list)
+    estimate: NonNegative | None = None
+    assignee: PersonRef | None = None
+    creator: PersonRef | None = None
+    sprint: SprintRef | None = None
+    parent: IssueRef | None = None
+    labels: list[LabelRef] = Field(default_factory=list)
     due_date: Timestamp | None = None
     completed_at: Timestamp | None = None
     claimed_at: Timestamp | None = None
@@ -245,10 +320,12 @@ class Issue(Record):
 
 class IssueAlias(Record):
     """A name an issue answered to before, at the source: what a move
-    left behind (``OLD-7`` after the issue became ``NEW-3``)."""
+    left behind (``OLD-7`` after the issue became ``NEW-3``). The import
+    derives the alias's project and number from the identifier and the
+    target's projects."""
 
-    issue: BundleId
-    identifier: str
+    issue: IssueRef
+    identifier: Text
     created_at: Timestamp | None = None
 
 
@@ -259,9 +336,9 @@ class IssueRelation(Record):
     whose issue blocks one in a sibling project); an import links that one
     when the target has an issue by that identifier. Exactly one is set."""
 
-    issue: BundleId
-    related_issue: Ref = None
-    related_identifier: str | None = None
+    issue: IssueRef
+    related_issue: IssueRef | None = None
+    related_identifier: Text | None = None
     relation_type: IssueRelationType = "relates_to"
     created_at: Timestamp | None = None
 
@@ -269,16 +346,16 @@ class IssueRelation(Record):
 class IssueRevision(Record):
     """One version of an issue's description (CHT-1340)."""
 
-    issue: BundleId
+    issue: IssueRef
     version: int = Field(ge=1)
     description: str | None = None
-    author: Ref = None
+    author: PersonRef | None = None
     created_at: Timestamp | None = None
 
 
 class IssueComment(Record):
-    issue: BundleId
-    author: Ref = None
+    issue: IssueRef
+    author: PersonRef | None = None
     content: str
     created_at: Timestamp | None = None
     updated_at: Timestamp | None = None
@@ -287,18 +364,25 @@ class IssueComment(Record):
 # An activity's old/new values are free text, stored as written, except
 # for these fields, whose values are row ids at the source and so are
 # bundle IDs of the named type in a bundle (None when the row was not
-# exported, e.g. a sprint of a project outside a project bundle).
+# exported, e.g. a sprint of a project outside a project bundle)...
 ACTIVITY_ID_FIELDS: dict[str, str] = {
     "assignee_id": "person",
     "sprint_id": "sprint",
     "parent_id": "issue",
     "project_id": "project",
 }
+# ...and these, whose values are an enum's: their wire form in a bundle
+# (``"in_progress"``), whatever spelling the source stored.
+ACTIVITY_ENUM_FIELDS: dict[str, Any] = {
+    "status": IssueStatus,
+    "priority": IssuePriority,
+    "issue_type": IssueType,
+}
 
 
 class IssueActivity(Record):
-    issue: BundleId
-    actor: Ref = None
+    issue: IssueRef
+    actor: PersonRef | None = None
     activity_type: ActivityType
     field_name: str | None = None
     old_value: str | None = None
@@ -310,25 +394,25 @@ class Attestation(Record):
     """A ritual attestation, of an issue (ticket rituals) or a sprint
     (sprint rituals): exactly one of ``issue`` and ``sprint`` is set."""
 
-    ritual: BundleId
-    issue: Ref = None
-    sprint: Ref = None
-    attested_by: Ref = None
+    ritual: RitualRef
+    issue: IssueRef | None = None
+    sprint: SprintRef | None = None
+    attested_by: PersonRef | None = None
     attested_at: Timestamp | None = None
     note: str | None = None
     artifact_ref: str | None = None
-    approved_by: Ref = None
+    approved_by: PersonRef | None = None
     approved_at: Timestamp | None = None
 
 
 class Rejection(Record):
-    ritual: BundleId
-    issue: BundleId
-    attested_by: Ref = None
+    ritual: RitualRef
+    issue: IssueRef
+    attested_by: PersonRef | None = None
     attested_at: Timestamp | None = None
     attestation_note: str | None = None
     artifact_ref: str | None = None
-    rejected_by: Ref = None
+    rejected_by: PersonRef | None = None
     rejected_at: Timestamp | None = None
     note: str
     superseded_at: Timestamp | None = None
@@ -337,13 +421,14 @@ class Rejection(Record):
 class BudgetTransaction(Record):
     """A charge to a sprint's budget. ``issue_identifier``, ``issue_title``
     and ``sprint_name`` are the snapshot the ledger keeps, as at the
-    source; ``issue`` is None when the issue was deleted since."""
+    source; ``issue`` is None when the issue was deleted since. Points can
+    be negative (a refund)."""
 
-    sprint: BundleId
-    issue: Ref = None
-    actor: Ref = None
+    sprint: SprintRef
+    issue: IssueRef | None = None
+    actor: PersonRef | None = None
     points: int
-    tokens: int | None = None
+    tokens: NonNegative | None = None
     issue_identifier: str
     issue_title: str
     sprint_name: str
@@ -353,13 +438,13 @@ class BudgetTransaction(Record):
 class Attachment(Record):
     """A file on an issue. Its bytes are ``blobs/<sha256>`` in the bundle."""
 
-    issue: BundleId
-    comment: Ref = None
-    uploader: Ref = None
+    issue: IssueRef
+    comment: CommentRef | None = None
+    uploader: PersonRef | None = None
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    size: int = Field(ge=0)
-    content_type: str
-    filename: str
+    size: NonNegative
+    content_type: Text
+    filename: Text
     created_at: Timestamp | None = None
 
 
@@ -371,30 +456,30 @@ class Document(Record):
     """A document: team-wide, or of a project (``project``), or of a
     sprint (``sprint``). ``issues`` are the issues it is linked to."""
 
-    project: Ref = None
-    sprint: Ref = None
-    author: Ref = None
-    title: str
+    project: ProjectRef | None = None
+    sprint: SprintRef | None = None
+    author: PersonRef | None = None
+    title: Text
     content: str | None = None
     icon: str | None = None
-    labels: list[BundleId] = Field(default_factory=list)
-    issues: list[BundleId] = Field(default_factory=list)
+    labels: list[LabelRef] = Field(default_factory=list)
+    issues: list[IssueRef] = Field(default_factory=list)
     created_at: Timestamp | None = None
     updated_at: Timestamp | None = None
 
 
 class DocumentRevision(Record):
-    document: BundleId
+    document: DocumentRef
     version: int = Field(ge=1)
     title: str
     content: str | None = None
-    author: Ref = None
+    author: PersonRef | None = None
     created_at: Timestamp | None = None
 
 
 class DocumentComment(Record):
-    document: BundleId
-    author: Ref = None
+    document: DocumentRef
+    author: PersonRef | None = None
     content: str
     created_at: Timestamp | None = None
     updated_at: Timestamp | None = None
@@ -404,8 +489,8 @@ class DocumentActivity(Record):
     """A document feed entry. ``document`` is None for one whose document
     was deleted (``doc_deleted`` keeps the title and icon it had)."""
 
-    document: Ref = None
-    actor: Ref = None
+    document: DocumentRef | None = None
+    actor: PersonRef | None = None
     activity_type: DocumentActivityType
     document_title: str | None = None
     document_icon: str | None = None
@@ -416,16 +501,47 @@ class DocumentActivity(Record):
 # The registry
 
 
+def _ref_target(annotation: Any, metadata: list[Any]) -> tuple[str, bool] | None:
+    """(referenced type, is a list) for a field typed with ``Ref(...)``,
+    else None."""
+    for m in metadata:
+        if isinstance(m, RefTo):
+            return m.target, False
+
+    def walk(tp: Any, in_list: bool) -> tuple[str, bool] | None:
+        if typing.get_origin(tp) is Annotated:
+            for m in tp.__metadata__:
+                if isinstance(m, RefTo):
+                    return m.target, in_list
+            return walk(typing.get_args(tp)[0], in_list)
+        origin = typing.get_origin(tp)
+        for arg in typing.get_args(tp):
+            found = walk(arg, in_list or origin is list)
+            if found:
+                return found
+        return None
+
+    return walk(annotation, False)
+
+
 class RecordType:
     """One record type: its name, its file, its model, and the fields of
-    it that are references (field -> referenced type; a list field holds
-    several)."""
+    it that are references (field -> referenced type), read off the
+    model's ``Ref(...)`` annotations. ``list_refs`` are the ones that
+    hold several."""
 
-    def __init__(self, name: str, model: type[Record], refs: dict[str, str], plural: str | None = None):
+    def __init__(self, name: str, model: type[Record], plural: str | None = None):
         self.name = name
         self.file = f"{plural or name + 's'}.jsonl"
         self.model = model
-        self.refs = refs
+        self.refs: dict[str, str] = {}
+        self.list_refs: set[str] = set()
+        for field_name, info in model.model_fields.items():
+            found = _ref_target(info.annotation, list(info.metadata))
+            if found:
+                self.refs[field_name] = found[0]
+                if found[1]:
+                    self.list_refs.add(field_name)
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"RecordType({self.name!r})"
@@ -437,45 +553,28 @@ class RecordType:
 # importer creates rows in this order and fills the forward references
 # in a second pass.
 RECORD_TYPES: tuple[RecordType, ...] = (
-    RecordType("team", Team, {}),
-    RecordType("person", Person, {"owner": "person", "project": "project"}, plural="people"),
-    RecordType("label", Label, {}),
-    RecordType("template", Template, {}),
-    RecordType("project", Project, {"lead": "person", "default_epic": "issue"}),
-    RecordType("sprint", Sprint, {"project": "project"}),
-    RecordType("ritual_group", RitualGroup, {"project": "project", "last_selected_ritual": "ritual"}),
-    RecordType("ritual", Ritual, {"project": "project", "group": "ritual_group"}),
-    RecordType("issue", Issue, {
-        "project": "project", "assignee": "person", "creator": "person",
-        "sprint": "sprint", "parent": "issue", "labels": "label",
-    }),
-    RecordType("issue_alias", IssueAlias, {"issue": "issue"}, plural="issue_aliases"),
-    RecordType("issue_relation", IssueRelation, {"issue": "issue", "related_issue": "issue"}),
-    RecordType("issue_revision", IssueRevision, {"issue": "issue", "author": "person"}),
-    RecordType("issue_comment", IssueComment, {"issue": "issue", "author": "person"}),
-    RecordType("issue_activity", IssueActivity, {"issue": "issue", "actor": "person"}, plural="issue_activities"),
-    RecordType("attestation", Attestation, {
-        "ritual": "ritual", "issue": "issue", "sprint": "sprint",
-        "attested_by": "person", "approved_by": "person",
-    }),
-    RecordType("rejection", Rejection, {
-        "ritual": "ritual", "issue": "issue",
-        "attested_by": "person", "rejected_by": "person",
-    }),
-    RecordType("budget_transaction", BudgetTransaction, {
-        "sprint": "sprint", "issue": "issue", "actor": "person",
-    }),
-    RecordType("attachment", Attachment, {
-        "issue": "issue", "comment": "issue_comment", "uploader": "person",
-    }),
-    RecordType("document", Document, {
-        "project": "project", "sprint": "sprint", "author": "person",
-        "labels": "label", "issues": "issue",
-    }),
-    RecordType("document_revision", DocumentRevision, {"document": "document", "author": "person"}),
-    RecordType("document_comment", DocumentComment, {"document": "document", "author": "person"}),
-    RecordType("document_activity", DocumentActivity, {"document": "document", "actor": "person"},
-               plural="document_activities"),
+    RecordType("team", Team),
+    RecordType("person", Person, plural="people"),
+    RecordType("label", Label),
+    RecordType("template", Template),
+    RecordType("project", Project),
+    RecordType("sprint", Sprint),
+    RecordType("ritual_group", RitualGroup),
+    RecordType("ritual", Ritual),
+    RecordType("issue", Issue),
+    RecordType("issue_alias", IssueAlias, plural="issue_aliases"),
+    RecordType("issue_relation", IssueRelation),
+    RecordType("issue_revision", IssueRevision),
+    RecordType("issue_comment", IssueComment),
+    RecordType("issue_activity", IssueActivity, plural="issue_activities"),
+    RecordType("attestation", Attestation),
+    RecordType("rejection", Rejection),
+    RecordType("budget_transaction", BudgetTransaction),
+    RecordType("attachment", Attachment),
+    RecordType("document", Document),
+    RecordType("document_revision", DocumentRevision),
+    RecordType("document_comment", DocumentComment),
+    RecordType("document_activity", DocumentActivity, plural="document_activities"),
 )
 
 RECORD_TYPES_BY_NAME: dict[str, RecordType] = {t.name: t for t in RECORD_TYPES}

@@ -8,13 +8,19 @@ A bundle is a directory::
 
 or the same tree in a tar archive, gzip-compressed or not, either at the
 archive's root or under one top-level directory. ``pack`` writes the
-archive deterministically (sorted members, zeroed times and owners), so
-the same directory always packs to the same bytes.
+archive deterministically (sorted members, zeroed times and owners): the
+same bundle always packs to the same tar bytes, and to the same gzip
+bytes with the same zlib.
 
 ``BundleWriter`` streams: records go straight to their file as they are
 added, hashed on the way, and nothing is held in memory but the counts.
 ``Bundle`` reads lazily, one record at a time, upgrading an older schema
 version as it goes (``migrations.py``).
+
+A bundle is untrusted input: it may come from another instance, a
+converter, or anyone with an upload. Reading one never follows a link,
+never writes outside a fresh temporary directory, and is bounded in
+memory and disk (``_unpack``, ``raw_records``).
 """
 from __future__ import annotations
 
@@ -23,34 +29,42 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
+import stat
 import tarfile
 import tempfile
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, Any, BinaryIO, Iterable, Iterator
+from typing import IO, Any, BinaryIO, Callable, Iterable, Iterator
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import migrations as _migrations
-from .schema import (
-    FORMAT_NAME,
-    RECORD_TYPES,
-    SCHEMA_VERSION,
-    Record,
-    RecordType,
-    Scope,
-    Timestamp,
-    record_type,
-)
+from . import schema as _schema
+from .schema import FORMAT_NAME, RECORD_TYPES, Record, RecordType, Scope, Timestamp, record_type
 
 MANIFEST = "manifest.json"
 BLOBS = "blobs"
 _CHUNK = 64 * 1024
 # What an archive may unpack to, at most, unless the caller allows more.
 DEFAULT_MAX_UNPACKED_BYTES = 8 * 1024 ** 3
-DEFAULT_MAX_MEMBERS = 1_000_000
+# Members of an archive: tarfile keeps every header it has read, so this
+# bounds that memory too (a bundle has ~25 files plus one per blob).
+DEFAULT_MAX_MEMBERS = 100_000
+# The most one read from inside an archive may ask for. Data is read in
+# _CHUNK pieces; only a header (a PAX or GNU long-name record) is ever
+# read whole, and tarfile does that before any of our checks can see the
+# member, so this is what stops a small archive from declaring a header
+# of gigabytes.
+MAX_HEADER_BYTES = 1024 * 1024
+# The longest line a record file may have: far above any real record,
+# far below what would hurt to hold.
+MAX_LINE_BYTES = 64 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+_BLOB_NAME = re.compile(r"^[0-9a-f]{64}$")
+_GZIP_MAGIC = b"\x1f\x8b"
 
 
 class BundleError(ValueError):
@@ -82,7 +96,7 @@ class Generator(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str
+    name: str = Field(min_length=1)
     version: str | None = None
 
 
@@ -110,7 +124,7 @@ class Manifest(BaseModel):
     files: dict[str, FileEntry]
     blobs: BlobsEntry = Field(default_factory=BlobsEntry)
     # What a converter could not carry over, in words (``"12 GitHub
-    # reactions dropped"``). An export from Chaotic leaves it empty.
+    # reactions dropped"``), and what an export left out and why.
     notes: list[str] = Field(default_factory=list)
 
     def count(self, type_name: str) -> int:
@@ -118,10 +132,24 @@ class Manifest(BaseModel):
         return entry.records if entry else 0
 
 
+def _dumps(data: Any, *, ascii_only: bool = False) -> str:
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=ascii_only, allow_nan=False)
+
+
 def encode_record(record: Record) -> bytes:
-    """A record's one line: canonical JSON (sorted keys, no spaces, UTF-8)."""
+    """A record's one line: canonical JSON (sorted keys, no spaces,
+    UTF-8). A string holding a lone surrogate, which UTF-8 cannot carry,
+    makes that one line ASCII-escaped instead: still the same record to
+    any JSON reader."""
     data = record.model_dump(mode="json")
-    return (json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        text = _dumps(data)
+    except ValueError as e:  # NaN or Infinity somewhere in a free-form object
+        raise BundleError(f"{type(record).__name__} {record.id!r}: {e}") from None
+    try:
+        return (text + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        return (_dumps(data, ascii_only=True) + "\n").encode("ascii")
 
 
 def _sha256_file(path: Path) -> tuple[str, int]:
@@ -132,6 +160,14 @@ def _sha256_file(path: Path) -> tuple[str, int]:
             h.update(chunk)
             n += len(chunk)
     return h.hexdigest(), n
+
+
+def _is_regular(path: Path) -> bool:
+    """A regular file, not a link to one (nor a FIFO or a device)."""
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------------------
@@ -157,9 +193,10 @@ class BundleWriter:
 
     ``add`` appends a record to its type's file; ``add_blob`` stores
     attachment bytes; ``close`` writes the manifest, which lists every
-    record type's file (an empty one too), and returns it. Use it as a
-    context manager to close on success; on an exception the files are
-    closed and no manifest is written, so the directory is not a bundle.
+    record type's file (an empty one too), and returns it (also kept as
+    ``.manifest``). Use it as a context manager to close on success; on an
+    exception the files are closed and no manifest is written, so the
+    directory is not a bundle.
 
     Duplicate bundle IDs within a type are refused here, as they are
     written, so a bug in an exporter fails at the record that caused it.
@@ -177,6 +214,7 @@ class BundleWriter:
         self.source = source if isinstance(source, Source) else Source(**(source or {}))
         self.created_at = created_at or datetime.now(timezone.utc)
         self.notes: list[str] = []
+        self.manifest: Manifest | None = None
         self._files: dict[str, _OpenFile] = {}
         self._ids: dict[str, set[str]] = {}
         self._blobs = BlobsEntry()
@@ -201,8 +239,9 @@ class BundleWriter:
         ids = self._ids.setdefault(rtype.name, set())
         if record.id in ids:
             raise BundleError(f"duplicate {rtype.name} id {record.id!r}")
+        line = encode_record(record)
         ids.add(record.id)
-        self._file(rtype).write(encode_record(record))
+        self._file(rtype).write(line)
 
     def add_all(self, records: Iterable[Record]) -> None:
         for r in records:
@@ -270,7 +309,7 @@ class BundleWriter:
             self._file(rtype)  # every type has a file, an empty one too
         self._close_files()
         manifest = Manifest(
-            schema_version=SCHEMA_VERSION,
+            schema_version=_schema.SCHEMA_VERSION,
             scope=self.scope,
             created_at=self.created_at,
             generator=self.generator,
@@ -287,29 +326,38 @@ class BundleWriter:
             encoding="utf-8",
         )
         self._closed = True
+        self.manifest = manifest
         return manifest
 
 
 def pack(directory: str | os.PathLike, out: str | os.PathLike | IO[bytes], *,
          compress: bool = True) -> None:
     """Write the bundle in ``directory`` as a tar archive (gzip-compressed
-    unless ``compress=False``) to the path or binary file ``out``. Members
-    are sorted, at the archive root, with zero times and owners: the same
-    bundle always packs to the same bytes."""
+    unless ``compress=False``) to the path or binary file ``out``.
+
+    Only the bundle goes in: the manifest, the files it lists, and the
+    blobs, each a regular file (never a link, a hidden file or anything
+    else lying in the directory). Members are sorted, at the archive
+    root, with zero times and owners."""
     directory = Path(directory)
-    if not (directory / MANIFEST).is_file():
+    manifest_path = directory / MANIFEST
+    if not _is_regular(manifest_path):
         raise BundleError(f"{directory} has no {MANIFEST}; it is not a finished bundle")
+    listed = json.loads(manifest_path.read_text(encoding="utf-8")).get("files", {})
+    names = [MANIFEST] + sorted(listed)
+    blobs = directory / BLOBS
+    if blobs.is_dir() and not blobs.is_symlink():
+        names += sorted(f"{BLOBS}/{p.name}" for p in blobs.iterdir()
+                        if _BLOB_NAME.match(p.name) and _is_regular(p))
+    for name in names:
+        if not _is_regular(directory / name):
+            raise BundleError(f"{name} is missing or not a regular file")
     owns = not hasattr(out, "write")
     raw: IO[bytes] = open(out, "wb") if owns else out  # type: ignore[arg-type]
     try:
         stream: IO[bytes] = gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) if compress else raw
         try:
             with tarfile.open(fileobj=stream, mode="w", format=tarfile.PAX_FORMAT) as tar:
-                names = [MANIFEST] + sorted(
-                    str(p.relative_to(directory)).replace(os.sep, "/")
-                    for p in directory.rglob("*")
-                    if p.is_file() and p.name != MANIFEST and not p.name.startswith(".")
-                )
                 for name in names:
                     path = directory / name
                     info = tarfile.TarInfo(name)
@@ -328,33 +376,106 @@ def pack(directory: str | os.PathLike, out: str | os.PathLike | IO[bytes], *,
             raw.close()
 
 
+class _BoundedReader:
+    """A read-only view of a (decompressed) stream for tarfile, with two
+    budgets: no position past ``limit``, and at most ``MAX_HEADER_BYTES``
+    read while tarfile is reading one member's headers.
+
+    tarfile reads a member's headers (a PAX or GNU long-name record
+    included) whole, in ``next()``, before the member reaches any check
+    of ours, so a small archive could otherwise make it assemble a header
+    of gigabytes. ``_unpack`` switches the reader to data mode while it
+    copies a member out, and back to header mode before asking tarfile
+    for the next one. Handed to tarfile as is, never buffered: a
+    buffer would read ahead across the mode switch."""
+
+    def __init__(self, inner: IO[bytes], limit: int):
+        self._inner = inner
+        self._limit = limit
+        self._header_bytes = 0
+        self.in_header = True
+
+    def headers(self) -> None:
+        self.in_header = True
+        self._header_bytes = 0
+
+    def data(self) -> None:
+        self.in_header = False
+
+    def _check(self) -> None:
+        if self._inner.tell() > self._limit:
+            raise BundleError(f"the archive unpacks to more than {self._limit} bytes")
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            raise BundleError("unbounded read from a bundle archive")
+        if self.in_header:
+            self._header_bytes += size
+            if self._header_bytes > MAX_HEADER_BYTES:
+                raise BundleError("the archive has a member header too large to be a bundle's")
+        data = self._inner.read(size)
+        self._check()
+        return data
+
+    def tell(self) -> int:
+        return self._inner.tell()
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        pos = self._inner.seek(offset, whence)
+        self._check()
+        return pos
+
+
+_DRIVE = re.compile(r"^[A-Za-z]:")
+
+
 def _unpack(archive: str | os.PathLike | IO[bytes], dest: Path, *,
             max_bytes: int, max_members: int) -> Path:
-    """Extract a bundle archive into ``dest`` safely: regular files and
-    directories only, no absolute names, no ``..``, no links or devices,
-    and caps on total size and member count. Returns the bundle's root:
-    ``dest``, or the one top-level directory holding the manifest."""
+    """Extract a bundle archive into ``dest`` safely: gzip or plain tar
+    only; regular files and directories only (no links, hard links,
+    devices or FIFOs); no absolute names, drive letters, backslashes or
+    ``..``; no name twice; caps on header size, total size and member
+    count. Returns the bundle's root: ``dest``, or the one top-level
+    directory holding the manifest."""
+    owns = not hasattr(archive, "read")
     try:
-        tar = tarfile.open(archive, mode="r:*") if not hasattr(archive, "read") else \
-            tarfile.open(fileobj=archive, mode="r:*")  # type: ignore[arg-type]
-    except (tarfile.TarError, OSError, EOFError) as e:
-        raise BundleError(f"not a bundle archive: {e}") from None
+        raw: IO[bytes] = open(archive, "rb") if owns else archive  # type: ignore[arg-type]
+    except OSError as e:
+        raise BundleError(f"cannot open {archive}: {e}") from None
     total = 0
     members = 0
-    with tar:
+    seen: set[str] = set()
+    try:
+        magic = raw.read(2)
+        raw.seek(0)
+        stream: IO[bytes] = gzip.GzipFile(fileobj=raw, mode="rb") if magic == _GZIP_MAGIC else raw
+        # Header slack on top of the data cap: 2 KiB a member is far more
+        # than a bundle's headers take.
+        bounded = _BoundedReader(stream, max_bytes + 2048 * max_members)
         try:
+            tar = tarfile.open(fileobj=bounded, mode="r:")  # type: ignore[arg-type]
+        except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+            raise BundleError(f"not a bundle archive (a tar or tar.gz): {e}") from None
+        with tar:
             for member in tar:
+                bounded.data()
                 members += 1
                 if members > max_members:
                     raise BundleError(f"the archive has more than {max_members} members")
                 name = member.name
                 parts = Path(name).parts
-                if name.startswith(("/", "\\")) or ".." in parts or (parts and ":" in parts[0]):
+                if (name.startswith("/") or "\\" in name or ".." in parts or (parts and _DRIVE.match(parts[0]))
+                        or not parts):
                     raise BundleError(f"unsafe path in archive: {name!r}")
                 if member.isdir():
+                    bounded.headers()
                     continue
-                if not member.isfile():
+                if not member.isfile() or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
                     raise BundleError(f"archive member {name!r} is not a regular file")
+                key = "/".join(parts)
+                if key in seen:
+                    raise BundleError(f"archive member {name!r} appears twice")
+                seen.add(key)
                 total += member.size
                 if total > max_bytes:
                     raise BundleError(f"the archive unpacks to more than {max_bytes} bytes")
@@ -363,15 +484,21 @@ def _unpack(archive: str | os.PathLike | IO[bytes], dest: Path, *,
                     raise BundleError(f"unsafe path in archive: {name!r}")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 src = tar.extractfile(member)
-                if src is None:  # pragma: no cover - isfile() members always have data
+                if src is None:  # pragma: no cover - regular members always have data
                     raise BundleError(f"cannot read archive member {name!r}")
-                with src, open(target, "wb") as f:
+                with src, open(target, "xb") as f:
                     shutil.copyfileobj(src, f, _CHUNK)
-        except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
-            raise BundleError(f"damaged bundle archive: {e}") from None
+                bounded.headers()
+    except BundleError:
+        raise
+    except (tarfile.TarError, EOFError, OSError, zlib.error, gzip.BadGzipFile) as e:
+        raise BundleError(f"damaged bundle archive: {e}") from None
+    finally:
+        if owns:
+            raw.close()
     if (dest / MANIFEST).is_file():
         return dest
-    entries = [p for p in dest.iterdir()]
+    entries = list(dest.iterdir())
     if len(entries) == 1 and entries[0].is_dir() and (entries[0] / MANIFEST).is_file():
         return entries[0]
     raise BundleError(f"the archive has no {MANIFEST}")
@@ -381,21 +508,36 @@ def _unpack(archive: str | os.PathLike | IO[bytes], dest: Path, *,
 # Reading
 
 
+def _no_constants(name: str) -> Any:
+    raise ValueError(f"{name} is not allowed in a bundle")
+
+
+def parse_line(line: bytes) -> Any:
+    """One line's JSON. Refuses NaN and Infinity; a nesting deep enough
+    to exhaust the parser is an error, not a crash."""
+    try:
+        return json.loads(line, parse_constant=_no_constants)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+
+
 class Bundle:
     """A bundle opened for reading, from a directory or an archive.
 
     ``Bundle.open(path)`` checks the manifest and the schema version and,
-    unless ``verify=False``, every file's size and checksum against it.
+    unless ``verify=False``, the files against it: every listed file is
+    there with its size and checksum, no file is there that it does not
+    list, and every blob is a regular file named by its own checksum.
     ``records(type_name)`` yields that type's records, parsed and upgraded
     to ``SCHEMA_VERSION``. An archive is unpacked into a temporary
     directory that ``close`` (or leaving the ``with`` block) removes.
     """
 
     def __init__(self, root: Path, manifest: Manifest, steps: list[_migrations.Migration],
-                 tempdir: tempfile.TemporaryDirectory | None = None):
+                 tempdir: tempfile.TemporaryDirectory | None = None, source_version: int | None = None):
         self.root = root
         self.manifest = manifest
-        self.source_version = manifest.schema_version
+        self.source_version = source_version if source_version is not None else manifest.schema_version
         self._steps = steps
         self._tempdir = tempdir
 
@@ -418,9 +560,18 @@ class Bundle:
                 tempdir.cleanup()
                 raise
         try:
-            manifest = cls._read_manifest(root)
-            steps = _migrations.chain(manifest.schema_version, migrations=migrations)
-            bundle = cls(root, manifest, steps, tempdir)
+            raw = cls._read_raw_manifest(root)
+            # The version first, so a newer bundle is refused for being
+            # newer, not for a manifest field this reader has never seen.
+            steps = _migrations.chain(raw.get("schema_version"), migrations=migrations)
+            source_version = raw["schema_version"]
+            listed = set(raw.get("files") or {}) if isinstance(raw.get("files"), dict) else set()
+            try:
+                manifest = Manifest.model_validate(_migrations.upgrade_manifest(raw, steps))
+            except ValidationError as e:
+                raise BundleError(f"{MANIFEST} is invalid: {e}") from None
+            bundle = cls(root, manifest, steps, tempdir, source_version)
+            bundle._listed_at_source = listed
             if verify:
                 bundle.verify_files()
             return bundle
@@ -430,23 +581,19 @@ class Bundle:
             raise
 
     @staticmethod
-    def _read_manifest(root: Path) -> Manifest:
+    def _read_raw_manifest(root: Path) -> dict[str, Any]:
         path = root / MANIFEST
-        if not path.is_file():
+        if not _is_regular(path):
             raise BundleError(f"{root} has no {MANIFEST}; it is not a bundle")
+        if path.stat().st_size > MAX_MANIFEST_BYTES:
+            raise BundleError(f"{MANIFEST} is too large")
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = parse_line(path.read_bytes())
         except (ValueError, UnicodeDecodeError) as e:
             raise BundleError(f"{MANIFEST} is not JSON: {e}") from None
         if not isinstance(raw, dict) or raw.get("format") != FORMAT_NAME:
             raise BundleError(f"{MANIFEST} does not describe a {FORMAT_NAME}")
-        # The version first, so a newer bundle is refused for being newer,
-        # not for a manifest field this reader has never heard of.
-        _migrations.chain(raw.get("schema_version"))
-        try:
-            return Manifest.model_validate(raw)
-        except ValidationError as e:
-            raise BundleError(f"{MANIFEST} is invalid: {e}") from None
+        return raw
 
     def __enter__(self) -> "Bundle":
         return self
@@ -459,25 +606,42 @@ class Bundle:
             self._tempdir.cleanup()
             self._tempdir = None
 
+    def _expected_files(self) -> dict[str, RecordType]:
+        """Record file names at the bundle's own version -> today's type."""
+        return {_migrations.file_name_at(t.file, self._steps): t for t in RECORD_TYPES}
+
     def verify_files(self) -> None:
-        """Every file the manifest lists exists with its size and sha256,
-        and every blob's name is its own sha256."""
-        for name, entry in self.manifest.files.items():
-            if "/" in name or "\\" in name or name.startswith("."):
-                raise BundleError(f"manifest lists an unsafe file name {name!r}")
+        listed = getattr(self, "_listed_at_source", set(self.manifest.files))
+        expected = self._expected_files()
+        unknown = sorted(set(listed) - set(expected))
+        if unknown:
+            raise BundleError(f"{MANIFEST} lists files that are not part of a bundle: {', '.join(unknown)}")
+        if not self._steps:
+            missing = sorted(set(expected) - set(listed))
+            if missing:
+                raise BundleError(f"{MANIFEST} does not list {', '.join(missing)}")
+        for entry_path in self.root.iterdir():
+            name = entry_path.name
+            if name in (MANIFEST, BLOBS) or name in listed:
+                continue
+            raise BundleError(f"{name} is in the bundle but not in {MANIFEST}")
+        for name in sorted(listed):
+            entry = self.manifest.files.get(name) or self._source_entry(name)
             path = self.root / name
-            if not path.is_file():
-                raise BundleError(f"manifest lists {name}, which is missing")
+            if not _is_regular(path):
+                raise BundleError(f"manifest lists {name}, which is missing or not a regular file")
             digest, size = _sha256_file(path)
             if size != entry.bytes or digest != entry.sha256:
                 raise BundleError(f"{name} does not match its checksum in {MANIFEST}")
         count = 0
         size_total = 0
         blobs = self.root / BLOBS
+        if blobs.is_symlink() or (blobs.exists() and not blobs.is_dir()):
+            raise BundleError(f"{BLOBS} is not a directory")
         if blobs.is_dir():
             for path in blobs.iterdir():
-                if path.name.startswith("."):
-                    continue
+                if not _BLOB_NAME.match(path.name) or not _is_regular(path):
+                    raise BundleError(f"{BLOBS}/{path.name} is not a blob (a regular file named by its sha256)")
                 digest, size = _sha256_file(path)
                 if digest != path.name:
                     raise BundleError(f"blob {path.name} does not match its own checksum")
@@ -489,54 +653,95 @@ class Bundle:
                 f"{self.manifest.blobs.bytes} bytes; the bundle has {count} of {size_total}"
             )
 
+    def _source_entry(self, name: str) -> FileEntry:
+        # A migration may rename files: the upgraded manifest keys them by
+        # today's name, the disk by the source's.
+        for today, source in ((t.file, _migrations.file_name_at(t.file, self._steps)) for t in RECORD_TYPES):
+            if source == name and today in self.manifest.files:
+                return self.manifest.files[today]
+        raise BundleError(f"{MANIFEST} has no entry for {name}")
+
     def _path_of(self, rtype: RecordType) -> Path | None:
         name = _migrations.file_name_at(rtype.file, self._steps)
-        if name not in self.manifest.files:
+        listed = getattr(self, "_listed_at_source", set(self.manifest.files))
+        if name not in listed:
             return None
         return self.root / name
 
-    def raw_records(self, type_name: str) -> Iterator[tuple[int, dict[str, Any]]]:
+    def raw_records(self, type_name: str, *,
+                    on_error: Callable[[str, int, str], None] | None = None
+                    ) -> Iterator[tuple[int, dict[str, Any]]]:
         """(line number, record as a dict, upgraded) for each record of the
-        type. Raises ``BundleError`` for a line that is not a JSON object."""
+        type. A line that is not one JSON object raises ``BundleError``, or
+        with ``on_error`` is reported as ``on_error(file, line, message)``
+        and skipped, so one bad line does not hide the rest."""
         rtype = record_type(type_name)
         path = self._path_of(rtype)
         if path is None:
             return
+
+        def bad(lineno: int, message: str) -> None:
+            if on_error is None:
+                raise BundleError(f"{path.name} line {lineno}: {message}")
+            on_error(path.name, lineno, message)
+
         with open(path, "rb") as f:
-            for lineno, line in enumerate(f, start=1):
+            lineno = 0
+            while True:
+                line = f.readline(MAX_LINE_BYTES + 1)
+                if not line:
+                    break
+                lineno += 1
+                if len(line) > MAX_LINE_BYTES:
+                    bad(lineno, f"line longer than {MAX_LINE_BYTES} bytes")
+                    while line and not line.endswith(b"\n"):  # skip the rest of it
+                        line = f.readline(MAX_LINE_BYTES)
+                    continue
                 if not line.strip():
                     continue
                 try:
-                    data = json.loads(line)
-                except ValueError as e:
-                    raise BundleError(f"{path.name} line {lineno}: not JSON ({e})") from None
+                    data = parse_line(line)
+                except (ValueError, UnicodeDecodeError) as e:
+                    bad(lineno, f"not JSON ({e})")
+                    continue
                 if not isinstance(data, dict):
-                    raise BundleError(f"{path.name} line {lineno}: not a JSON object")
-                upgraded = _migrations.upgrade_record(rtype.name, data, self._steps)
+                    bad(lineno, "not a JSON object")
+                    continue
+                try:
+                    upgraded = _migrations.upgrade_record(rtype.name, data, self._steps)
+                except RecursionError:
+                    bad(lineno, "nested too deeply")
+                    continue
                 if upgraded is not None:
                     yield lineno, upgraded
 
     def records(self, type_name: str) -> Iterator[Record]:
         rtype = record_type(type_name)
         for lineno, data in self.raw_records(type_name):
-            try:
-                yield rtype.model.model_validate(data)
-            except ValidationError as e:
-                raise BundleError(f"{rtype.file} line {lineno}: {e}") from None
+            yield parse_record(rtype, data, lineno)
 
     def count(self, type_name: str) -> int:
         return self.manifest.count(type_name)
 
     def blob_path(self, sha256: str) -> Path:
-        if not all(c in "0123456789abcdef" for c in sha256) or len(sha256) != 64:
+        if not _BLOB_NAME.match(sha256 or ""):
             raise BundleError(f"{sha256!r} is not a blob name")
         path = self.root / BLOBS / sha256
-        if not path.is_file():
+        if not _is_regular(path):
             raise BundleError(f"blob {sha256} is missing")
         return path
 
     def open_blob(self, sha256: str) -> BinaryIO:
         return open(self.blob_path(sha256), "rb")
+
+
+def parse_record(rtype: RecordType, data: dict[str, Any], lineno: int) -> Record:
+    try:
+        return rtype.model.model_validate(data)
+    except ValidationError as e:
+        raise BundleError(f"{rtype.file} line {lineno}: {e}") from None
+    except RecursionError:
+        raise BundleError(f"{rtype.file} line {lineno}: nested too deeply") from None
 
 
 def read_bytes(data: bytes, **kwargs) -> Bundle:
@@ -546,5 +751,6 @@ def read_bytes(data: bytes, **kwargs) -> Bundle:
 
 __all__ = [
     "BLOBS", "MANIFEST", "BlobsEntry", "Bundle", "BundleError", "BundleWriter",
-    "FileEntry", "Generator", "Manifest", "Source", "encode_record", "pack", "read_bytes",
+    "FileEntry", "Generator", "Manifest", "Source", "encode_record", "pack", "parse_line",
+    "parse_record", "read_bytes",
 ]

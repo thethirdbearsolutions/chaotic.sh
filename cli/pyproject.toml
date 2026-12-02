@@ -41,6 +41,9 @@ dependencies = [
     # with anyio.to_thread (CHT-1374); already an mcp dependency, pinned
     # here because we import it directly.
     "anyio>=4",
+    # chaotic_bundle (CHT-2112) and chaotic_mcp_tools build on it directly;
+    # declared, not left to arrive through mcp.
+    "pydantic>=2.5",
 ]
 
 [project.urls]

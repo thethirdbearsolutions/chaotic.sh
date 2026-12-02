@@ -122,10 +122,13 @@ def test_unknown_fields_and_enum_names_are_refused():
         cb.Issue(id="", project="p", number=1, identifier="A-1", title="t")
 
 
-def test_person_has_no_credential_fields():
-    fields = set(cb.Person.model_fields)
-    for secret in ("hashed_password", "password", "api_key", "token", "is_superuser"):
-        assert secret not in fields
+def test_person_fields_are_exactly_an_identity():
+    """An allowlist, not a denylist: any field added to Person must be
+    added here too, by someone deciding it is not a credential."""
+    assert set(cb.Person.model_fields) == {
+        "id", "name", "email", "is_agent", "agent_kind", "owner", "project", "team_role",
+        "joined_at", "is_active", "bio", "pronouns", "tagline", "created_at",
+    }
 
 
 def test_duplicate_ids_are_refused_as_written(tmp_path):
@@ -160,11 +163,22 @@ def test_blobs_are_stored_once_and_checked(tmp_path):
 
 
 def test_pack_is_deterministic_and_reads_back(tmp_path):
+    """Two bundles written independently from the same records pack to the
+    same bytes, compressed or not, whatever else lies in the directory."""
     d = small_bundle(tmp_path / "b")
+    d2 = small_bundle(tmp_path / "c")
+    (d2 / ".DS_Store").write_text("junk")  # not packed
     one, two = io.BytesIO(), io.BytesIO()
     pack(d, one)
-    pack(d, two)
+    pack(d2, two)
     assert one.getvalue() == two.getvalue()
+    plain1, plain2 = io.BytesIO(), io.BytesIO()
+    pack(d, plain1, compress=False)
+    pack(d2, plain2, compress=False)
+    assert plain1.getvalue() == plain2.getvalue()
+    with tarfile.open(fileobj=io.BytesIO(one.getvalue())) as tar:
+        names = tar.getnames()
+    assert names[0] == "manifest.json" and ".DS_Store" not in names
     with cb.read_bytes(one.getvalue()) as b:
         assert b.count("issue") == 2
         assert cb.validate(b) == []
@@ -274,25 +288,40 @@ def test_a_nonsense_version_is_refused(tmp_path, version):
 
 
 def test_an_older_bundle_is_upgraded_as_it_is_read(tmp_path, monkeypatch):
-    """The migration mechanism, exercised with a made-up version 2: today's
-    bundle stands in for 'version 1', and a migration renames labels.jsonl
-    and upper-cases every label name on the way to 'version 2'."""
+    """The migration mechanism, end to end through Bundle.open, with a
+    made-up version 2: today's bundle stands in for 'version 1', and the
+    migration renames the label type and file, upper-cases label names,
+    drops aliases, and adds a manifest note."""
     d = small_bundle(tmp_path / "b")
+    seen_names = []
 
     def upgrade(type_name, record):
-        if type_name == "label":
+        seen_names.append(type_name)
+        if type_name == "label":  # the name at version 1
             return {**record, "name": record["name"].upper()}
         if type_name == "issue_alias":
             return None  # version 2 cannot say this
         return record
 
-    fake = {1: mig.Migration(1, "test", upgrade=upgrade, rename_files={"labels.jsonl": "tags.jsonl"})}
-    monkeypatch.setattr(mig, "SCHEMA_VERSION", 2)
+    def manifest(raw):
+        return {**raw, "notes": raw["notes"] + ["upgraded"]}
+
+    fake = {1: mig.Migration(1, "test", upgrade=upgrade, upgrade_manifest=manifest,
+                             rename_files={"labels.jsonl": "tags.jsonl"}, rename_types={"label": "tag"})}
+    monkeypatch.setattr(cb.schema, "SCHEMA_VERSION", 2)
     monkeypatch.setattr(cb.RECORD_TYPES_BY_NAME["label"], "file", "tags.jsonl")
-    steps = mig.chain(1, 2, fake)
-    with Bundle(d, Bundle._read_manifest(d), steps) as b:
-        assert [r.name for r in b.records("label")] == ["BUG"]
+    monkeypatch.setattr(cb.RECORD_TYPES_BY_NAME["label"], "name", "tag")
+    monkeypatch.setitem(cb.RECORD_TYPES_BY_NAME, "tag", cb.RECORD_TYPES_BY_NAME["label"])
+    with Bundle.open(d, migrations=fake) as b:
+        assert b.source_version == 1 and b.manifest.schema_version == 2
+        assert b.manifest.notes == ["upgraded"]
+        assert b.manifest.count("tag") == 1
+        assert [r.name for r in b.records("tag")] == ["BUG"]
+        assert "label" in seen_names
         assert list(b.records("issue_alias")) == []
+    # Without the migration, version 1 is a gap to a reader of version 2.
+    with pytest.raises(cb.BundleVersionError, match="no migration from bundle schema version 1 to 2"):
+        Bundle.open(d)
 
 
 def test_chain_reports_a_gap():
@@ -428,18 +457,19 @@ def test_spec_documents_every_record_type_and_field():
     assert f"schema version {cb.SCHEMA_VERSION}" in text.lower()
 
 
-def test_every_reference_field_is_declared():
-    """A field holding a bundle ID is listed in its type's refs, so the
-    validator checks it and the importer remaps it."""
-    ref_like = re.compile(r"^(owner|project|lead|default_epic|sprint|group|last_selected_ritual|issue|"
-                          r"related_issue|parent|assignee|creator|author|actor|ritual|attested_by|"
-                          r"approved_by|rejected_by|uploader|comment|document|labels|issues)$")
+def test_references_are_read_off_the_annotations():
+    """RecordType.refs comes from the Ref(...) annotations, so no
+    reference can go unchecked by the validator or unmapped by an import."""
+    issue = cb.RECORD_TYPES_BY_NAME["issue"]
+    assert issue.refs == {"project": "project", "assignee": "person", "creator": "person",
+                          "sprint": "sprint", "parent": "issue", "labels": "label"}
+    assert issue.list_refs == {"labels"}
+    assert cb.RECORD_TYPES_BY_NAME["document"].list_refs == {"labels", "issues"}
+    assert cb.RECORD_TYPES_BY_NAME["attachment"].refs["comment"] == "issue_comment"
     for rtype in cb.RECORD_TYPES:
-        for field in rtype.model.model_fields:
-            if ref_like.match(field):
-                assert field in rtype.refs, f"{rtype.name}.{field} looks like a reference but is not declared"
-        for field in rtype.refs:
-            assert field in rtype.model.model_fields
+        for target in rtype.refs.values():
+            assert target in cb.RECORD_TYPES_BY_NAME
+        assert "id" not in rtype.refs
 
 
 def test_package_imports_nothing_from_either_host():
@@ -450,3 +480,297 @@ def test_package_imports_nothing_from_either_host():
             if re.match(r"\s*(from|import)\s+(cli|app|fastapi|click|httpx|mcp|chaotic_mcp_tools)\b", line):
                 bad.append(f"{path.relative_to(root)}: {line.strip()}")
     assert bad == [], bad
+
+
+# --------------------------------------------------------------------------
+# Hostile and damaged input (PR #571 review)
+
+
+def _tar(*members: tuple[tarfile.TarInfo, bytes | None], fmt=tarfile.PAX_FORMAT, gz=False) -> bytes:
+    buf = io.BytesIO()
+    mode = "w:gz" if gz else "w"
+    with tarfile.open(fileobj=buf, mode=mode, format=fmt) as tar:
+        for info, data in members:
+            tar.addfile(info, io.BytesIO(data) if data is not None else None)
+    return buf.getvalue()
+
+
+def _member(name, data=b"x", type_=tarfile.REGTYPE):
+    info = tarfile.TarInfo(name)
+    info.type = type_
+    info.size = len(data) if type_ == tarfile.REGTYPE else 0
+    return info, (data if type_ == tarfile.REGTYPE else None)
+
+
+def test_a_huge_pax_header_is_refused_without_reading_it():
+    """C1: a small .tar.gz whose PAX header is far larger than any bundle
+    needs. tarfile reads a header whole before any member check can see
+    it; the bounded reader refuses that read itself, so the size of the
+    header (here 32 MB, from a few KB of gzip) never reaches memory."""
+    info = tarfile.TarInfo("manifest.json")
+    info.pax_headers = {"comment": "x" * (32 * 1024 * 1024)}
+    data = _tar((info, b""), gz=True)
+    assert len(data) < 256 * 1024
+    with pytest.raises(BundleError, match="header too large"):
+        cb.read_bytes(data)
+
+
+@pytest.mark.parametrize("type_", [tarfile.LNKTYPE, tarfile.CHRTYPE, tarfile.FIFOTYPE, tarfile.BLKTYPE])
+def test_hard_links_devices_and_fifos_are_refused(type_):
+    info, data = _member("manifest.json", type_=type_)
+    info.linkname = "elsewhere"
+    with pytest.raises(BundleError, match="not a regular file"):
+        cb.read_bytes(_tar((info, data)))
+
+
+@pytest.mark.parametrize("name", ["C:/evil", "c:evil", "a\\..\\evil", "blobs\\x"])
+def test_windows_style_names_are_refused(name):
+    with pytest.raises(BundleError, match="unsafe path"):
+        cb.read_bytes(_tar(_member(name)))
+
+
+def test_a_colon_in_the_top_level_directory_is_fine(tmp_path):
+    d = small_bundle(tmp_path / "b")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        tar.add(d, arcname="ENG-2026-12-02T12:00:00Z")
+    with cb.read_bytes(buf.getvalue()) as b:
+        assert b.count("issue") == 2
+
+
+def test_a_member_twice_is_refused():
+    with pytest.raises(BundleError, match="appears twice"):
+        cb.read_bytes(_tar(_member("manifest.json"), _member("./manifest.json")))
+
+
+def test_member_cap():
+    with pytest.raises(BundleError, match="more than 3 members"):
+        cb.read_bytes(_tar(*(_member(f"f{i}") for i in range(5))), max_members=3)
+
+
+@pytest.mark.parametrize("mode", ["w:bz2", "w:xz"])
+def test_only_gzip_or_plain_tar(tmp_path, mode):
+    d = small_bundle(tmp_path / "b")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as tar:
+        tar.add(d, arcname=".")
+    with pytest.raises(BundleError, match="not a bundle archive"):
+        cb.read_bytes(buf.getvalue())
+
+
+def test_unlisted_and_unknown_files_are_refused(tmp_path):
+    d = small_bundle(tmp_path / "b")
+    (d / "extra.jsonl").write_text("")
+    with pytest.raises(BundleError, match="extra.jsonl is in the bundle but not in manifest.json"):
+        Bundle.open(d)
+    (d / "extra.jsonl").unlink()
+    m = json.loads((d / "manifest.json").read_text())
+    m["files"]["nonsense.jsonl"] = m["files"]["labels.jsonl"]
+    (d / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(BundleError, match="not part of a bundle: nonsense.jsonl"):
+        Bundle.open(d)
+
+
+def test_a_record_file_left_out_of_the_manifest_is_refused(tmp_path):
+    """I2: dropping issue_comments.jsonl from the manifest (and the disk)
+    must not read as 'no comments'."""
+    d = small_bundle(tmp_path / "b")
+    m = json.loads((d / "manifest.json").read_text())
+    del m["files"]["issue_comments.jsonl"]
+    (d / "manifest.json").write_text(json.dumps(m))
+    (d / "issue_comments.jsonl").unlink()
+    with pytest.raises(BundleError, match="does not list issue_comments.jsonl"):
+        Bundle.open(d)
+
+
+def test_odd_things_in_blobs_are_refused(tmp_path):
+    d = small_bundle(tmp_path / "b")
+    (d / "blobs" / "sub").mkdir()
+    with pytest.raises(BundleError, match="is not a blob"):
+        Bundle.open(d)
+    (d / "blobs" / "sub").rmdir()
+    blob = next((d / "blobs").iterdir())
+    target = tmp_path / "outside"
+    target.write_bytes(blob.read_bytes())
+    blob.unlink()
+    blob.symlink_to(target)
+    with pytest.raises(BundleError, match="is not a blob"):
+        Bundle.open(d)
+
+
+def test_a_symlinked_record_file_is_refused(tmp_path):
+    d = small_bundle(tmp_path / "b")
+    real = tmp_path / "labels-elsewhere.jsonl"
+    real.write_bytes((d / "labels.jsonl").read_bytes())
+    (d / "labels.jsonl").unlink()
+    (d / "labels.jsonl").symlink_to(real)
+    with pytest.raises(BundleError, match="not a regular file"):
+        Bundle.open(d)
+
+
+def _deep(n):
+    return "[" * n + "]" * n
+
+
+def test_deeply_nested_json_is_a_problem_not_a_crash(tmp_path):
+    """I1: legal JSON nested past the parser's recursion limit."""
+    d = small_bundle(tmp_path / "b")
+    p = d / "templates.jsonl"
+    line = json.loads(p.read_text())
+    text = json.dumps(line).replace('"sections": {}', f'"sections": {_deep(100000)}')
+    p.write_text(text + "\n")
+    with Bundle.open(d, verify=False) as b:
+        found = cb.validate(b)
+        assert any(pr.code == "unreadable_line" and "nested too deeply" in pr.message for pr in found)
+        with pytest.raises(BundleError, match="nested too deeply"):
+            list(b.records("template"))
+
+
+def test_nan_is_refused_both_ways(tmp_path):
+    """M2: NaN is not JSON."""
+    with pytest.raises(ValidationError):
+        cb.Ritual(id="r", project="p", name="n", prompt="p", weight=float("nan"))
+    line = cb.encode_record(cb.Template(id="t", name="n", body={"x": float("inf")}))
+    assert b"Infinity" not in line and b"NaN" not in line
+    d = small_bundle(tmp_path / "b")
+    (d / "templates.jsonl").write_text('{"id":"t","name":"n","body":{"x":NaN}}\n')
+    with Bundle.open(d, verify=False) as b:
+        assert any("NaN is not allowed" in pr.message for pr in cb.validate(b))
+
+
+def test_a_lone_surrogate_is_written_escaped_and_reads_back():
+    """M1: UTF-8 cannot hold it; ASCII-escaped JSON can."""
+    c = cb.IssueComment(id="c", issue="i", content="bad \ud800 here")
+    line = cb.encode_record(c)
+    assert b"\\ud800" in line
+    assert json.loads(line)["content"] == "bad \ud800 here"
+
+
+def test_one_bad_line_does_not_hide_the_rest(tmp_path):
+    """M10: a broken line is reported; the lines after it are still checked."""
+    d = small_bundle(tmp_path / "b")
+    p = d / "issues.jsonl"
+    lines = p.read_text().splitlines()
+    p.write_text(lines[0] + "\n{not json\n" + lines[1] + "\n")
+    with Bundle.open(d, verify=False) as b:
+        codes = [pr.code for pr in cb.validate(b)]
+    assert "unreadable_line" in codes
+    assert "dangling_ref" not in codes  # issue-2 was still read
+
+
+def test_overlong_line(tmp_path, monkeypatch):
+    from chaotic_bundle import container
+    monkeypatch.setattr(container, "MAX_LINE_BYTES", 100)
+    d = small_bundle(tmp_path / "b")
+    with Bundle.open(d, verify=False) as b:
+        assert any("longer than 100 bytes" in pr.message for pr in cb.validate(b))
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("2026-01-02T03:04:05.123456789Z", datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc)),
+    ("2026-01-02T03:04:05.1Z", datetime(2026, 1, 2, 3, 4, 5, 100000, tzinfo=timezone.utc)),
+    ("2026-01-02T03:04:05.12+0100", datetime(2026, 1, 2, 2, 4, 5, 120000, tzinfo=timezone.utc)),
+    ("2026-01-02 03:04", datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)),
+])
+def test_datetimes_with_any_fraction(text, expected):
+    """I7: nanoseconds (beads), one or two digits, compact offsets, on
+    every Python the CLI supports."""
+    assert cb.Issue(id="i", project="p", number=1, identifier="A-1", title="t", created_at=text).created_at == expected
+
+
+def test_early_years_round_trip():
+    """M8: a year below 1000 keeps four digits."""
+    i = cb.Issue(id="i", project="p", number=1, identifier="A-1", title="t", created_at="0099-01-01T00:00:00Z")
+    line = cb.encode_record(i)
+    assert b'"0099-01-01T00:00:00.000000Z"' in line
+    assert cb.Issue.model_validate_json(line).created_at == i.created_at
+
+
+def test_value_constraints():
+    """M7: what the backend would refuse at import is refused here."""
+    with pytest.raises(ValidationError):
+        cb.Issue(id="i", project="p", number=1, identifier="A-1", title="t", estimate=-1)
+    with pytest.raises(ValidationError):
+        cb.Issue(id="i", project="p", number=1, identifier="A-1", title="")
+    with pytest.raises(ValidationError):
+        cb.Project(id="p", key="lower", name="n")
+    with pytest.raises(ValidationError):
+        cb.Label(id="l", name="n", color="red")
+    with pytest.raises(ValidationError):
+        cb.Person(id="p", name="n", email="not-an-email")
+    with pytest.raises(ValidationError):
+        cb.Sprint(id="s", project="p", name="n", budget=-5)
+
+
+def test_more_validation_rules(tmp_path):
+    """I3 and I4: database constraints and same-project rules."""
+    d = small_bundle(tmp_path / "b", extra=[
+        cb.Sprint(id="sprint-2", project="project-1", name="Also active", status="active"),
+        cb.Attestation(id="attestation-2", ritual="ritual-1", issue="issue-2"),
+        cb.Rejection(id="rejection-2", ritual="ritual-1", issue="issue-2", note="again"),
+        cb.IssueRelation(id="issue_relation-3", issue="issue-2", related_issue="issue-1"),
+        cb.IssueRelation(id="issue_relation-4", issue="issue-2", related_identifier="APP-2"),
+        cb.IssueAlias(id="issue_alias-2", issue="issue-1", identifier="APP-2"),
+        cb.IssueAlias(id="issue_alias-3", issue="issue-1", identifier="APP-40"),
+        cb.Person(id="person-9", name="Dup", email="ALICE@example.com"),
+        cb.IssueComment(id="issue_comment-2", issue="issue-1", content="on another issue"),
+    ])
+    found = problems(d)
+    assert {"active_sprints", "duplicate_attestation", "duplicate_rejection", "duplicate_relation",
+            "self_relation", "duplicate_identifier", "alias_above_count", "duplicate_email"} <= found
+
+
+def test_cross_project_references(tmp_path):
+    d = small_bundle(tmp_path / "b", scope="team", extra=[
+        cb.Project(id="project-2", key="OPS", name="Ops", issue_count=1),
+        cb.Sprint(id="sprint-9", project="project-2", name="Ops sprint"),
+        cb.Issue(id="issue-9", project="project-2", number=1, identifier="OPS-1", title="x",
+                 parent="issue-1", sprint="sprint-1"),
+        cb.Ritual(id="ritual-9", project="project-2", name="r", prompt="p", group="ritual_group-1"),
+        cb.Document(id="document-9", project="project-2", sprint="sprint-1", title="d"),
+    ])
+    assert "cross_project_ref" in problems(d)
+    with Bundle.open(d) as b:
+        messages = [p.message for p in cb.validate(b) if p.code == "cross_project_ref"]
+    assert len(messages) == 4  # issue sprint, issue parent, ritual group, document sprint
+
+
+def test_attachment_comment_on_another_issue(tmp_path):
+    d = small_bundle(tmp_path / "b")
+    _rewrite(d, "attachments.jsonl", lambda rows: [{**rows[0], "issue": "issue-1"}])
+    assert "cross_issue_ref" in problems(d)
+
+
+def test_duplicate_list_entries(tmp_path):
+    d = small_bundle(tmp_path / "b")
+    _rewrite(d, "issues.jsonl", lambda rows: [rows[0], {**rows[1], "labels": ["label-1", "label-1"]}])
+    assert "duplicate_ref" in problems(d)
+
+
+def test_blob_size_and_template_names(tmp_path):
+    d = small_bundle(tmp_path / "b", scope="team", extra=[
+        cb.Template(id="template-2", name="starter", body={}),
+    ])
+    _rewrite(d, "attachments.jsonl", lambda rows: [{**rows[0], "size": 999}])
+    assert {"blob_size", "duplicate_name"} <= problems(d)
+
+
+def test_validator_keeps_no_text(tmp_path, monkeypatch):
+    """I5: what validate() holds per record is ids and a few small
+    fields, never descriptions or comment bodies."""
+    import sys
+    v = sys.modules["chaotic_bundle.validate"]
+    kept = []
+    real = v._Slim.__init__
+
+    def spy(self, line, values):
+        kept.append(values)
+        real(self, line, values)
+
+    monkeypatch.setattr(v._Slim, "__init__", spy)
+    d = small_bundle(tmp_path / "b")
+    with Bundle.open(d) as b:
+        cb.validate(b)
+    assert kept
+    for values in kept:
+        assert not {"description", "content", "body", "prompt", "note", "title"} & set(values)

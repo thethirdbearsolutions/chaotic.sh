@@ -43,14 +43,29 @@ blobs/<sha256>
 ```
 
 It can also be a tar archive of that directory, gzip-compressed (the
-default, `.tar.gz`) or not. The files sit at the archive's root or inside
-one top-level directory. `pack()` writes archives deterministically: members
-are sorted, and times and owners are zeroed, so the same bundle always packs
-to the same bytes.
+default, `.tar.gz`) or not. No other compression is accepted. The files sit
+at the archive's root or inside one top-level directory.
 
-A reader unpacks an archive only into a fresh temporary directory. It
-refuses absolute paths, `..`, links and devices. It also stops at a total
-size (8 GiB by default) and a member count.
+`pack()` writes archives deterministically. It packs only the bundle (the
+manifest, the files it lists, and the blobs), each a regular file. Members
+are sorted, and times and owners are zeroed. The same bundle always packs to
+the same tar bytes, and to the same `.tar.gz` bytes given the same zlib.
+
+A bundle is untrusted input. A reader:
+
+- unpacks an archive only into a fresh temporary directory
+- accepts regular files and directories, and refuses links, hard links,
+  devices and FIFOs
+- refuses absolute paths, drive letters, backslashes, `..`, and any name
+  that appears twice
+- caps the total unpacked size (8 GiB by default) and the member count
+  (100,000)
+- caps each member's headers at 1 MiB. `tarfile` reads a PAX or long-name
+  header whole before anything else can check it, so without this cap a
+  small archive could declare a header of gigabytes.
+
+In a directory, a reader never follows a link: a record file, blob or
+manifest that isn't a regular file is refused.
 
 ## Conventions
 
@@ -64,15 +79,21 @@ size (8 GiB by default) and a member count.
   order, so the same data exports to the same IDs. A converter may write
   anything, such as `gh-issue-42`.
 - **References.** A field that names another record holds that record's
-  bundle ID. Which type it names is fixed per field; `RECORD_TYPES` in
-  `schema.py` lists them, and the tables below say so too. A missing
-  reference is `null`, never `""`. A list field (`labels`, `issues`) holds
-  several.
+  bundle ID. Which type it names is fixed per field: in `schema.py` the
+  field is typed `Ref("<type>")`, and the tables below write it as
+  `→ type`. A missing reference is `null`, never `""`. A list field
+  (`labels`, `issues`) holds several, each at most once.
 - **Enums** use their wire form, which is what the API returns:
   `"in_progress"`, never `"IN_PROGRESS"`.
-- **Datetimes** are ISO 8601 in UTC with microseconds and a `Z`, for
-  example `2026-01-02T03:04:05.678901Z`. A reader accepts any ISO 8601
-  string and treats a datetime with no offset as UTC.
+- **Datetimes** are written in UTC with a four-digit year, microseconds and
+  a `Z`, for example `2026-01-02T03:04:05.678901Z`. A reader accepts the
+  RFC 3339 / ISO 8601 extended form: `T` or a space, any number of
+  fractional digits (beyond six are cut, so nanoseconds are fine), and `Z`,
+  `±HH:MM` or `±HHMM`. A datetime with no offset is taken as UTC.
+- **JSON limits.** NaN and Infinity are not JSON and are refused. A string
+  holding a lone surrogate, which UTF-8 can't carry, makes that one line
+  ASCII-escaped. A line may be at most 64 MiB, and JSON nested too deeply
+  to parse is reported as a problem, never a crash.
 - **Strict records.** A field the schema does not list is an error, not
   something to ignore. Adding a field changes the schema (see *Versions*).
   The strictness is what lets the round-trip test (CHT-2116) catch a
@@ -85,15 +106,23 @@ size (8 GiB by default) and a member count.
 
 ## What is never in a bundle
 
-- **Credentials of any kind:** password hashes, API keys, OAuth clients,
-  grants and tokens, sessions, email verification codes, and invitation
-  tokens. A person in a bundle is an identity only. The import issues
-  new keys for agents on the target and never imports old ones.
+- **Credentials and capabilities of any kind:** password hashes, API keys,
+  OAuth clients, grants and tokens, sessions, email verification codes,
+  pending team invitations and their tokens, and an agent's
+  `can_register`. A person in a bundle is an identity only. The import
+  issues new keys for agents on the target and never imports old ones. It
+  invites people anew where needed.
 - **Per-user and per-instance state:** inbox entries, push subscriptions,
   avatars, superuser flags, the team audit log, idempotency records, and
-  open claim/close intents (ticket limbo). That state belongs to the source
-  instance and its sessions. A live claim lease (`lease_expires_at`)
-  isn't exported either; `claimed_at` is.
+  open claim/close intents (ticket limbo). Also a session identity's
+  `external_ref` and `registered_by`: on the target a harness registers its
+  sessions afresh, and an imported `external_ref` would collide with that.
+  All of this belongs to the source instance and its sessions. A live claim
+  lease (`lease_expires_at`) isn't exported either; `claimed_at` is.
+- **Operational history:** `email_delivery_failed` activities, which record
+  the source's mail delivery, not the issue.
+- **When a document was linked to an issue.** The link is carried, but not
+  its time.
 - **Derived counters that the target recomputes**, except `issue_count`
   and `points_spent`, which are history.
 
@@ -123,13 +152,19 @@ size (8 GiB by default) and a member count.
 | `created_at` | When the bundle was written. |
 | `generator` | What wrote it: `chaotic` and its version, or a converter's name. |
 | `source` | Where the data came from. `instance` is the source's base URL when known, and the redirects of CHT-2115 point back at it. `team_key` and `project_keys` are the keys there. |
-| `files` | Every record file, an empty one included: its record count, byte size and sha256. |
+| `files` | Every record file, an empty one included: its record count, byte size and sha256. A bundle at the current schema version lists exactly the record files of that version. |
 | `blobs` | The number of blobs and their total size. |
 | `notes` | What a converter could not carry over, in words. An export from Chaotic leaves it empty. |
 
-On open, a reader checks the format, then the version, then each listed
-file's size and sha256. It also checks that every blob's name is its own
-sha256 and that the blob totals match.
+On open, a reader checks the format, then the version, then the file list
+and each file's size and sha256. It refuses:
+
+- a listed name that isn't one of the version's record files
+- at the current version, a record file that isn't listed
+- any file in the bundle's root that the manifest doesn't list
+
+It also checks that every entry under `blobs/` is a regular file named by
+its own sha256, and that the blob totals match.
 
 ## Versions
 
@@ -137,12 +172,21 @@ sha256 and that the blob totals match.
   bumps it: a field added, removed, renamed or retyped, or a type or file
   added. There are no minor versions. A reader either knows a version
   exactly or upgrades it.
+- Any change to the manifest also bumps the version.
 - Each bump adds one `Migration` to `MIGRATIONS` in
-  `chaotic_bundle/migrations.py`, from the version before. A migration can
-  rename files and turn each raw record of version N into a record of
-  version N+1, supplying defaults for what N lacked. It must handle every
-  valid record of version N. It may drop a record only when N+1 has no way
-  to express it, and its description must say so.
+  `chaotic_bundle/migrations.py`, from the version before. A migration can:
+  - rename files and record types
+  - upgrade the manifest
+  - turn each raw record of version N into a record of version N+1,
+    supplying defaults for what N lacked. Each record upgrade is called
+    with the type's name at version N.
+
+  A type added in N+1 needs nothing: its file is simply absent from an
+  older bundle, which reads as empty. A migration must handle every valid
+  record of version N. It may drop a record only when N+1 has no way to
+  express it, and its description must say so. Merging types or moving
+  records between them can't be expressed yet. The first migration that
+  needs it extends `Migration`, with its own tests.
 - A reader upgrades an older bundle as it reads, record by record, by
   running the chain in order. The files on disk are not rewritten, so their
   checksums still hold.
@@ -155,21 +199,43 @@ sha256 and that the blob totals match.
 ## Validation
 
 `validate(bundle)` returns a list of problems, each naming its file and
-line. It checks that:
+line. A broken line is reported and skipped, and the rest of its file is
+still checked. The validator holds only IDs and a few small fields per
+record, never text bodies. It checks that:
 
 - every record parses as its type
 - IDs are unique within a type, and the record counts match the manifest
-- every reference resolves to a record of the right type
+- every reference resolves to a record of the right type, and no list
+  names one twice
+- references agree on project: an issue's sprint and parent, a ritual's
+  group, a ritual group's last selected ritual, a project's default epic,
+  a document's sprint (when it has a project), and what an attestation or
+  rejection is about
+- an attachment's comment is on the attachment's issue
 - the bundle has exactly one team, and a project bundle has exactly one
   project
-- project keys, label names and template names are unique
-- issue numbers are unique per project and at most its `issue_count`, and
-  revision versions are unique per issue or document
+- project keys, label names, template names and emails (case-insensitively)
+  are unique, and issue identifiers and aliases are all distinct
+- issue numbers are unique per project and at most its `issue_count`; so is
+  an alias's number in a project of the bundle, or a new issue there would
+  collide with it
+- revision versions are unique per issue or document
+- each project has at most one active sprint
+- there is at most one attestation per ritual and issue or sprint, one
+  outstanding rejection per ritual and issue, and one relation per pair of
+  issues
 - no issue is its own ancestor
 - every agent has a human owner, and only agents carry agent fields
-- each relation names exactly one other side, and never itself
-- each attestation names exactly one of issue and sprint
+- each relation names exactly one other side, never itself
 - every attachment's blob is present, with the stated size
+
+Field constraints are part of the schema itself:
+
+- keys are 2 to 10 characters of `A-Z0-9`
+- colors are `#` and 3 to 8 hex digits
+- emails have an `@`
+- names and titles are non-empty
+- counts, budgets and estimates are non-negative
 
 It does not check whether a particular target can take the bundle (key
 collisions, people unknown there). That is the job of the import's dry run.
@@ -189,6 +255,7 @@ templates belong to it.
 | `description` | string or null | |
 | `logo_url` | string or null | |
 | `created_at` | datetime or null | |
+| `updated_at` | datetime or null | |
 
 ### `people.jsonl`
 
@@ -205,6 +272,7 @@ and everyone the rest of the bundle names: authors, assignees, attesters.
 | `owner` | → person or null | The human an agent acts for. Required for an agent; null for a human. |
 | `project` | → project or null | A project-scoped agent's project. |
 | `team_role` | `owner` / `admin` / `member` or null | The role in the bundle's team. Null for someone who only appears as an author (a former member). |
+| `joined_at` | datetime or null | When they joined the team. |
 | `is_active` | bool | |
 | `bio` | string or null | |
 | `pronouns` | string or null | |
@@ -333,7 +401,8 @@ and everyone the rest of the bundle names: authors, assignees, attesters.
 ### `issue_aliases.jsonl`
 
 The other names an issue had at the source, such as what a move left
-behind.
+behind. The import derives the alias's project and number from the
+identifier and the target's projects.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -386,11 +455,15 @@ The versions of an issue's description, oldest first (CHT-1340).
 ### `issue_activities.jsonl`
 
 An issue's history feed. `old_value` and `new_value` are free text, stored
-as written at the source. The exception is when `field_name` is
-`assignee_id`, `sprint_id`, `parent_id` or `project_id`: then the values are
-row IDs at the source, so the bundle holds them as bundle IDs of a person,
-sprint, issue or project. A value is null when that row wasn't exported
-(`ACTIVITY_ID_FIELDS` in `schema.py`).
+as written at the source, with two exceptions:
+
+- When `field_name` is `assignee_id`, `sprint_id`, `parent_id` or
+  `project_id`, the values are row IDs at the source, so the bundle holds
+  them as bundle IDs of a person, sprint, issue or project. A value is null
+  when that row wasn't exported (`ACTIVITY_ID_FIELDS` in `schema.py`).
+- When `field_name` is `status`, `priority` or `issue_type`, the values are
+  that enum's wire form (`in_progress`), whatever spelling the source stored
+  (`ACTIVITY_ENUM_FIELDS`).
 
 | Field | Type | Notes |
 |---|---|---|
@@ -448,7 +521,7 @@ The sprint budget ledger. `issue_identifier`, `issue_title` and
 | `sprint` | → sprint | |
 | `issue` | → issue or null | Null when the issue was deleted since. |
 | `actor` | → person or null | |
-| `points` | int | |
+| `points` | int | Negative for a refund. |
 | `tokens` | int or null | |
 | `issue_identifier` | string | |
 | `issue_title` | string | |
