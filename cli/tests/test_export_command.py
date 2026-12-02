@@ -29,8 +29,8 @@ def _archive(tmp_path, *, broken=False) -> bytes:
 @pytest.fixture
 def client(tmp_path):
     from cli.main import client
-    client.export_project_path = MagicMock(side_effect=lambda pid: f"/projects/{pid}/export")
-    client.export_team_path = MagicMock(side_effect=lambda tid: f"/teams/{tid}/export")
+    client.export_project = MagicMock(side_effect=lambda pid, out: client._download_to(f"/projects/{pid}/export", out))
+    client.export_team = MagicMock(side_effect=lambda tid, out: client._download_to(f"/teams/{tid}/export", out))
     client.get_teams = MagicMock(return_value=[{"id": "team-1", "key": "ENG", "name": "Engineering"}])
     data = _archive(tmp_path)
 
@@ -38,7 +38,7 @@ def client(tmp_path):
         out.write(data)
         return {"bytes": len(data), "content_type": "application/gzip", "filename": "APP-20260101.chaotic.tar.gz"}
 
-    client.download_to = MagicMock(side_effect=download)
+    client._download_to = MagicMock(side_effect=download)
     return client
 
 
@@ -53,8 +53,8 @@ def test_project_export_writes_the_servers_file_name(cli_runner, client, project
     monkeypatch.chdir(tmp_path)
     result = cli_runner.invoke(cli, ["export", "--project", "APP"])
     assert result.exit_code == 0, result.output
-    client.download_to.assert_called_once()
-    assert client.download_to.call_args.args[0] == "/projects/proj-1/export"
+    client._download_to.assert_called_once()
+    assert client._download_to.call_args.args[0] == "/projects/proj-1/export"
     out = tmp_path / "APP-20260101.chaotic.tar.gz"
     assert out.exists()
     assert "1 issue(s)" in result.output and "left out" in result.output
@@ -66,7 +66,7 @@ def test_team_export_to_a_named_file_as_json(cli_runner, client, tmp_path):
     out = tmp_path / "eng.tar.gz"
     result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(out), "--json"])
     assert result.exit_code == 0, result.output
-    assert client.download_to.call_args.args[0] == "/teams/team-1/export"
+    assert client._download_to.call_args.args[0] == "/teams/team-1/export"
     body = json.loads(result.stdout)
     assert body["path"] == str(out) and body["counts"]["issue"] == 1 and body["scope"] == "project"
     assert body["notes"]
@@ -78,7 +78,7 @@ def test_exactly_one_of_project_and_team(cli_runner, client, args):
     result = cli_runner.invoke(cli, ["export", *args])
     assert result.exit_code == 2
     assert "exactly one of --project and --team" in result.output
-    client.download_to.assert_not_called()
+    client._download_to.assert_not_called()
 
 
 def test_refuses_to_overwrite_without_force(cli_runner, client, tmp_path):
@@ -96,14 +96,14 @@ def test_refuses_to_overwrite_without_force(cli_runner, client, tmp_path):
 def test_a_bad_archive_leaves_nothing_behind(cli_runner, client, tmp_path):
     from cli.main import cli
     broken = _archive(tmp_path / "b", broken=True)
-    client.download_to = MagicMock(side_effect=lambda path, out, **kw: (
+    client._download_to = MagicMock(side_effect=lambda path, out, **kw: (
         out.write(broken), {"bytes": len(broken), "content_type": None, "filename": "x.tar.gz"})[1])
     out = tmp_path / "out.tar.gz"
     result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(out)])
     assert result.exit_code != 0
     assert "does not validate" in result.output and "dangling_ref" in result.output
     assert not out.exists() and not list(tmp_path.glob(".chaotic-export-*"))
-    client.download_to = MagicMock(side_effect=lambda path, out, **kw: (
+    client._download_to = MagicMock(side_effect=lambda path, out, **kw: (
         out.write(b"<html>nope</html>"), {"bytes": 17, "content_type": None, "filename": "x.tar.gz"})[1])
     result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(out)])
     assert result.exit_code != 0 and "not a readable bundle" in result.output
@@ -112,7 +112,7 @@ def test_a_bad_archive_leaves_nothing_behind(cli_runner, client, tmp_path):
 
 def test_a_server_refusal_leaves_nothing_behind(cli_runner, client, tmp_path):
     from cli.main import cli, APIError
-    client.download_to = MagicMock(side_effect=APIError("Only an owner or admin of the team can export it."))
+    client._download_to = MagicMock(side_effect=APIError("Only an owner or admin of the team can export it."))
     out = tmp_path / "out.tar.gz"
     result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(out)])
     assert result.exit_code != 0 and "owner or admin" in result.output
@@ -130,14 +130,14 @@ def test_the_servers_file_name_never_leaves_the_directory(cli_runner, client, tm
     from cli.main import cli
     from cli.commands.bundle_cmd import safe_name
     data_box = {}
-    real = client.download_to.side_effect
+    real = client._download_to.side_effect
 
     def download(path, out, **kw):
         info = real(path, out, **kw)
         data_box["info"] = info
         return {**info, "filename": hostile}
 
-    client.download_to = MagicMock(side_effect=download)
+    client._download_to = MagicMock(side_effect=download)
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
@@ -154,13 +154,13 @@ def test_a_file_that_appears_during_the_download_is_not_overwritten(cli_runner, 
     with a hard link, which fails if anything is there."""
     from cli.main import cli
     out = tmp_path / "out.tar.gz"
-    real = client.download_to.side_effect
+    real = client._download_to.side_effect
 
     def download(path, f, **kw):
         out.write_text("someone else's")
         return real(path, f, **kw)
 
-    client.download_to = MagicMock(side_effect=download)
+    client._download_to = MagicMock(side_effect=download)
     result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(out)])
     assert result.exit_code != 0 and "--force" in result.output
     assert out.read_text() == "someone else's"
@@ -171,7 +171,7 @@ def test_output_into_a_missing_directory(cli_runner, client, tmp_path):
     from cli.main import cli
     result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(tmp_path / "nope" / "x.tar.gz")])
     assert result.exit_code != 0 and "is not a directory" in result.output
-    client.download_to.assert_not_called()
+    client._download_to.assert_not_called()
 
 
 def test_the_archive_gets_ordinary_permissions(cli_runner, client, tmp_path):

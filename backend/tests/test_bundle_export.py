@@ -530,12 +530,17 @@ def test_pages_refuses_a_query_it_would_corrupt():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("range_header", ["bytes=999999999-", "bytes=abc", "bytes=0-10"])
-async def test_a_range_header_neither_leaks_the_slot_nor_the_archive(db, client, range_header):
+async def test_a_range_header_neither_leaks_the_slot_nor_the_archive(db, client, range_header, tmp_path,
+                                                                  monkeypatch):
     """Final re-review F1: FileResponse answers a bad Range without its
-    background task; the export ignores Range and cleans up in finally."""
+    background task; the export ignores Range and cleans up in finally.
+    Its own temp root, so parallel workers' exports cannot interfere (V1)."""
     import tempfile
     from pathlib import Path
     from app.api import bundles
+    root = tmp_path / "tmp"
+    root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
     rich = await build_rich_team(default_root())
     before = set(Path(tempfile.gettempdir()).glob("chaotic-export-*"))
     resp = await client.get(f"/api/teams/{rich.team_id}/export",
@@ -566,4 +571,30 @@ async def test_a_failed_send_still_cleans_up(db, monkeypatch):
     with pytest.raises(OSError):
         await resp({"type": "http", "method": "GET", "headers": []}, receive, send)
     import os
+    assert bundles._running == 0 and not os.path.exists(workdir)
+
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_send_still_cleans_up(db, tmp_path, monkeypatch):
+    """Re-review V2: cancelled by an enclosing cancel scope mid-send, the
+    cleanup is shielded and still runs."""
+    import anyio
+    import os
+    import tempfile
+    from app.api import bundles
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    rich = await build_rich_team(default_root())
+    resp = await bundles._archive(team_id=rich.team_id, project_id=None, name="ENG")
+    workdir = str(resp.path).rsplit("/", 1)[0]
+
+    async def receive():
+        await anyio.sleep(10)
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        await anyio.sleep(10)
+
+    with anyio.move_on_after(0.05):
+        await resp({"type": "http", "method": "GET", "headers": []}, receive, send)
     assert bundles._running == 0 and not os.path.exists(workdir)

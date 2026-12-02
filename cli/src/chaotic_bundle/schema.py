@@ -150,6 +150,10 @@ Text = Annotated[str, Field(min_length=1)]
 Color = str
 Key = Annotated[str, Field(min_length=2, max_length=10, pattern=r"^[A-Z0-9]+$")]
 NonNegative = Annotated[int, Field(ge=0)]
+# Issue numbers and counters: far above any real project, far below what
+# would overflow the target's numbering (PR #573 review C1).
+MAX_NUMBER = 10 ** 9
+IssueNumber = Annotated[int, Field(ge=1, le=MAX_NUMBER)]
 Finite = Annotated[float, Field(allow_inf_nan=False)]
 Email = Annotated[str, Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")]
 
@@ -238,7 +242,7 @@ class Project(Record):
     color: Color = "#6366f1"
     icon: str | None = None
     lead: PersonRef | None = None
-    issue_count: NonNegative = 0
+    issue_count: int = Field(default=0, ge=0, le=MAX_NUMBER)
     estimate_scale: EstimateScale = "fibonacci"
     unestimated_handling: UnestimatedHandling = "default_one_point"
     default_sprint_budget: NonNegative | None = None
@@ -302,7 +306,7 @@ class Issue(Record):
     lease is not exported: it means nothing on another instance."""
 
     project: ProjectRef
-    number: int = Field(ge=1)
+    number: IssueNumber
     identifier: Text
     title: Text
     description: str | None = None
