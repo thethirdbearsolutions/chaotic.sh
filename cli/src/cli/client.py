@@ -1021,6 +1021,49 @@ class Client:
         result = self._request("GET", f"/attachments/{attachment_id}/content", raw=True)
         return {**result, "filename": disposition_filename(result.get("content_disposition"))}
 
+    def download_to(self, path: str, out, *, timeout: float = 600.0) -> dict:
+        """Stream a GET's body into the binary file ``out`` without holding
+        it in memory (a bundle export, CHT-2113), and return
+        {"bytes", "content_type", "filename"}. A failure raises APIError
+        as ``_request`` would, with nothing written to ``out``. Exports can
+        take a while to build, so the read timeout is long."""
+        ref = credential = None
+        try:
+            ref = session_identity.active_ref()
+            if ref:
+                credential, api_url = session_identity.registrar_settings()
+        except session_identity.SessionIdentityError as exc:
+            raise self._session_error(exc) from exc
+        if not ref:
+            api_url = get_api_url()
+        key = self._session_key(ref, credential, api_url) if ref else None
+        key_header = bool(ref) and session_identity.registrar_key_via() == "header"
+        headers = self._headers(key, key_header=key_header)
+        with httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
+            with client.stream("GET", f"{api_url}{path}", headers=headers) as response:
+                if not response.is_success:
+                    response.read()
+                    try:
+                        detail = response.json().get("detail", "Unknown error")
+                    except Exception:
+                        detail = f"Server returned {response.status_code}"
+                    raise APIError(self._format_error(detail), status_code=response.status_code, detail=detail)
+                written = 0
+                for chunk in response.iter_bytes():
+                    out.write(chunk)
+                    written += len(chunk)
+                return {
+                    "bytes": written,
+                    "content_type": response.headers.get("content-type"),
+                    "filename": disposition_filename(response.headers.get("content-disposition")),
+                }
+
+    def export_team_path(self, team_id: str) -> str:
+        return f"/teams/{team_id}/export"
+
+    def export_project_path(self, project_id: str) -> str:
+        return f"/projects/{project_id}/export"
+
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")
 

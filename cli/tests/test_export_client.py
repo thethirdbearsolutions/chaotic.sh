@@ -1,0 +1,59 @@
+"""The client's streaming export download on the wire (CHT-2113)."""
+import io
+
+import httpx
+import pytest
+
+import cli.client as client_mod
+from cli.client import APIError, Client
+
+
+@pytest.fixture
+def server(monkeypatch):
+    class Server:
+        seen = []
+        answer = staticmethod(lambda request: httpx.Response(200, content=b""))
+
+    real = httpx.Client
+    monkeypatch.setattr(client_mod.httpx, "Client",
+                        lambda **kw: real(transport=httpx.MockTransport(lambda r: (Server.seen.append(r), Server.answer(r))[1]), **kw))
+    monkeypatch.setattr(client_mod, "get_api_url", lambda: "http://chaotic.test/api")
+    monkeypatch.setattr(client_mod, "get_token", lambda: "tok")
+    monkeypatch.setattr(client_mod, "get_api_key", lambda: None)
+    Server.seen = []
+    return Server
+
+
+def test_streams_the_body_into_the_file(server):
+    body = b"x" * 300_000
+    server.answer = staticmethod(lambda r: httpx.Response(200, content=body, headers={
+        "content-type": "application/gzip",
+        "content-disposition": 'attachment; filename="ENG-1.chaotic.tar.gz"'}))
+    out = io.BytesIO()
+    info = Client().download_to(Client().export_team_path("t-1"), out)
+    assert out.getvalue() == body
+    assert info == {"bytes": len(body), "content_type": "application/gzip", "filename": "ENG-1.chaotic.tar.gz"}
+    (request,) = server.seen
+    assert request.method == "GET" and request.url.path == "/api/teams/t-1/export"
+    assert request.headers["authorization"] == "Bearer tok"
+
+
+def test_project_path():
+    assert Client().export_project_path("p-1") == "/projects/p-1/export"
+
+
+def test_an_error_raises_and_writes_nothing(server):
+    server.answer = staticmethod(lambda r: httpx.Response(403, json={"detail": {
+        "error_code": "export_admin_only", "message": "Only an owner or admin of the team can export it."}}))
+    out = io.BytesIO()
+    with pytest.raises(APIError) as e:
+        Client().download_to("/teams/t/export", out)
+    assert e.value.status_code == 403 and "owner or admin" in str(e.value)
+    assert out.getvalue() == b""
+
+
+def test_a_non_json_error(server):
+    server.answer = staticmethod(lambda r: httpx.Response(502, content=b"<html>bad gateway</html>"))
+    with pytest.raises(APIError) as e:
+        Client().download_to("/teams/t/export", io.BytesIO())
+    assert e.value.status_code == 502
