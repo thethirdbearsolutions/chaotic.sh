@@ -250,7 +250,8 @@ Field constraints are part of the schema itself:
 - colors are free text, as in the backend
 - emails have an `@`
 - names and titles are non-empty
-- counts, budgets and estimates are non-negative
+- counts, budgets and estimates are non-negative, and issue numbers and
+  `issue_count` are at most 10⁹
 
 It does not check whether a particular target can take the bundle (key
 collisions, people unknown there). That is the job of the import's dry run.
