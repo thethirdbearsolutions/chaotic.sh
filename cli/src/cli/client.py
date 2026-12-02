@@ -1038,25 +1038,36 @@ class Client:
             api_url = get_api_url()
         key = self._session_key(ref, credential, api_url) if ref else None
         key_header = bool(ref) and session_identity.registrar_key_via() == "header"
-        headers = self._headers(key, key_header=key_header)
         with httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
-            with client.stream("GET", f"{api_url}{path}", headers=headers) as response:
-                if not response.is_success:
-                    response.read()
-                    try:
-                        detail = response.json().get("detail", "Unknown error")
-                    except Exception:
-                        detail = f"Server returned {response.status_code}"
-                    raise APIError(self._format_error(detail), status_code=response.status_code, detail=detail)
-                written = 0
-                for chunk in response.iter_bytes():
-                    out.write(chunk)
-                    written += len(chunk)
-                return {
-                    "bytes": written,
-                    "content_type": response.headers.get("content-type"),
-                    "filename": disposition_filename(response.headers.get("content-disposition")),
-                }
+            for attempt in (1, 2):
+                headers = self._headers(key, key_header=key_header)
+                with client.stream("GET", f"{api_url}{path}", headers=headers) as response:
+                    if ref and attempt == 1 and response.status_code == 401:
+                        # Expired or revoked session key: register again,
+                        # once, as _request does.
+                        response.read()
+                        key = self._session_key(ref, credential, api_url, failed_key=key)
+                        continue
+                    return self._stream_into(response, out)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _stream_into(self, response, out) -> dict:
+        if not response.is_success:
+            response.read()
+            try:
+                detail = response.json().get("detail", "Unknown error")
+            except Exception:
+                detail = f"Server returned {response.status_code}"
+            raise APIError(self._format_error(detail), status_code=response.status_code, detail=detail)
+        written = 0
+        for chunk in response.iter_bytes():
+            out.write(chunk)
+            written += len(chunk)
+        return {
+            "bytes": written,
+            "content_type": response.headers.get("content-type"),
+            "filename": disposition_filename(response.headers.get("content-disposition")),
+        }
 
     def export_team_path(self, team_id: str) -> str:
         return f"/teams/{team_id}/export"

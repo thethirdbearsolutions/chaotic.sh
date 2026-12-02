@@ -3,14 +3,21 @@
 ``GET /api/teams/{team_id}/export`` and ``GET /api/projects/{project_id}/export``
 answer a gzip-compressed tar archive of a bundle (docs/bundle-format.md).
 
-Who may export: an owner or admin of the team. A project-scoped agent
-may not, even an admin, since a bundle holds data beyond its project
-(the team's people). The row is loaded with its ``visible_*`` loader
-first, so a team or project the caller cannot see answers exactly like
-a missing one; a member who is not an admin gets 403.
+Who may export: a human owner or admin of the team, never an agent
+(not even an admin one) and never a built-in app's session: a bundle is
+the whole team's data, its people's emails included, so it is not
+something a delegated credential gets by holding a read scope (PR #572
+review, M4). The row is loaded with its ``visible_*`` loader first, so a
+team or project the caller cannot see answers exactly like a missing
+one; anyone else who can see it gets 403.
 
-The archive is written to a temporary directory and streamed from
-there, then removed once the response has been sent.
+The bundle is built in a temporary directory (the file work off the
+event loop), validated with the same checks the import makes, packed,
+and streamed from there, then removed once the response has been sent.
+At most ``MAX_CONCURRENT_EXPORTS`` run at once per process; past that,
+429 ``export_busy``. Building the whole archive before the first byte
+is sent means a very large export can outlast a proxy's timeout; a
+background export job is CHT-2164's.
 """
 from __future__ import annotations
 
@@ -20,12 +27,13 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 import chaotic_bundle as cb
-from app.api.deps import CurrentUser, is_project_scoped_agent
+from app.api.deps import CurrentUser, NotAppSession
 from app.api.visibility import visible_project, visible_team
 from app.auth.access import reads
 from app.services.bundle_export_service import BundleExporter
@@ -38,25 +46,52 @@ router = APIRouter()
 ARCHIVE_MEDIA_TYPE = "application/gzip"
 EXPORT_ADMIN_ONLY = {
     "error_code": "export_admin_only",
-    "message": "Only an owner or admin of the team can export it.",
+    "message": "Only a human owner or admin of the team can export it.",
 }
+EXPORT_BUSY = {
+    "error_code": "export_busy",
+    "message": "Other exports are running on this server; try again in a minute.",
+}
+MAX_CONCURRENT_EXPORTS = 2
+_running = 0
 
 
 async def _require_export(user, team_id: str) -> None:
-    if is_project_scoped_agent(user) or not await TeamService().is_team_admin(team_id, user.id):
+    if user.is_agent or not await TeamService().is_team_admin(team_id, user.id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(EXPORT_ADMIN_ONLY))
 
 
+def _check(directory: Path) -> list[str]:
+    with cb.Bundle.open(directory) as bundle:
+        return [str(p) for p in cb.validate(bundle)]
+
+
 async def _archive(*, team_id: str, project_id: str | None, name: str) -> FileResponse:
+    global _running
+    if _running >= MAX_CONCURRENT_EXPORTS:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=dict(EXPORT_BUSY),
+                            headers={"Retry-After": "60"})
+    _running += 1
     workdir = Path(tempfile.mkdtemp(prefix="chaotic-export-"))
     try:
         await BundleExporter(team_id=team_id, project_id=project_id).export(workdir / "bundle")
+        problems = await anyio.to_thread.run_sync(_check, workdir / "bundle")
+        if problems:
+            # A bug of ours, never the caller's: say so and keep the details
+            # in the log, not the response.
+            logger.error("export of team %s project %s does not validate: %s", team_id, project_id, problems[:20])
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail={
+                "error_code": "export_invalid",
+                "message": "The export did not pass its own checks; nothing was sent. This is a bug.",
+            })
         archive = workdir / "bundle.tar.gz"
-        cb.pack(workdir / "bundle", archive)
-        shutil.rmtree(workdir / "bundle")
+        await anyio.to_thread.run_sync(cb.pack, workdir / "bundle", archive)
+        await anyio.to_thread.run_sync(shutil.rmtree, workdir / "bundle")
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
+    finally:
+        _running -= 1
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return FileResponse(
         archive,
@@ -69,7 +104,7 @@ async def _archive(*, team_id: str, project_id: str | None, name: str) -> FileRe
 
 @router.get("/teams/{team_id}/export", response_class=FileResponse)
 @reads
-async def export_team(team_id: str, current_user: CurrentUser) -> FileResponse:
+async def export_team(team_id: str, current_user: CurrentUser, _app: NotAppSession) -> FileResponse:
     """The whole team as a bundle archive: every project, its people,
     labels, templates and documents. Owners and admins only."""
     team = await visible_team(current_user, team_id)
@@ -79,7 +114,7 @@ async def export_team(team_id: str, current_user: CurrentUser) -> FileResponse:
 
 @router.get("/projects/{project_id}/export", response_class=FileResponse)
 @reads
-async def export_project(project_id: str, current_user: CurrentUser) -> FileResponse:
+async def export_project(project_id: str, current_user: CurrentUser, _app: NotAppSession) -> FileResponse:
     """One project as a bundle archive, with the people, labels and
     documents it needs. Owners and admins of its team only."""
     project = await visible_project(current_user, project_id)

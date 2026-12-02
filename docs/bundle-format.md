@@ -626,7 +626,8 @@ The team's document feed.
 
 ## Exporting
 
-An owner or admin of a team exports from the CLI:
+A human owner or admin of a team exports from the CLI. Agents can't
+export, even admin ones, and neither can a built-in app's session.
 
 ```bash
 chaotic export --project APP
@@ -641,18 +642,50 @@ The same is available over HTTP as `GET /api/projects/{id}/export` and
 
 The server reads everything in one transaction. On SQLite in WAL mode that
 is one snapshot: writes made while the export runs are either all in it or
-all out of it, and they are never blocked. Rows are read a page at a time
-and streamed into the bundle, so a large project never has to fit in
-memory. The CLI writes to a temporary file, then opens and validates the
-bundle before giving it its name.
+all out of it, and they are never blocked. While it runs, the WAL can't be
+checkpointed past its start, so the WAL file grows until the export ends.
+
+Rows are read a page at a time by keyset and streamed into the bundle, so a
+large project never has to fit in memory and every page costs the same. The
+server validates the bundle before sending it.
+
+Each response is a finished archive, at most two exports run at once per
+server (429 `export_busy` past that), and a background job for very large
+teams is CHT-2164.
+
+The CLI writes to a temporary file, then opens and validates the bundle
+before giving it its name. That name comes from the server but is reduced
+to a bare file name, and an existing file is never overwritten without
+`--force`.
+
+Bundle IDs are numbered in an order of the data itself, so equal data
+exports to equal files. The order is by key, number and time, and only
+when two rows tie on all of those does it fall back to the source row id.
 
 A **team** bundle has every project, every member and agent, every label,
-template and document, and the whole document feed. A **project** bundle
-has that project, the labels its issues and documents use, its documents
-and its sprints' documents, and the people it names. A project bundle
-carries a relation to an issue in another project as `related_identifier`,
-and drops a relation from another project to it. An attachment whose file
-is missing on the server is left out, and the manifest's `notes` say so.
+template and document, and the whole document feed.
+
+A **project** bundle has:
+
+- that project
+- the labels its issues and documents use, or that its ritual conditions
+  name
+- its documents and its sprints' documents
+- the team's members, its team-wide agents and its own agents
+- everyone its rows name
+
+A project bundle carries a relation to an issue in another project as
+`related_identifier`, and drops a relation from another project to it.
+
+Some things are left out, and the manifest's `notes` say so with a count
+per reason:
+
+- an attachment whose file is missing or damaged on the server
+- an attestation or rejection of a ritual outside the bundle (an issue that
+  moved in keeps those)
+- a document artifact reference to a document outside the bundle
+
+An agent scoped to a project outside the bundle is exported inactive.
 
 ## Writing a converter
 

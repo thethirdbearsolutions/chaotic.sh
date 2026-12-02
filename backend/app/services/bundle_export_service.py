@@ -33,6 +33,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, AsyncIterator
 
+import anyio
 import chaotic_bundle as cb
 from oxyde import execute_raw
 
@@ -102,6 +103,22 @@ def _generator_version() -> str | None:
         return None
 
 
+def _split_order(order: str) -> list[str]:
+    """Split an ORDER BY list on its top-level commas (not those inside a
+    COALESCE(...))."""
+    parts, depth, cur = [], 0, ""
+    for ch in order:
+        if ch == "," and depth == 0:
+            parts.append(cur.strip())
+            cur = ""
+            continue
+        depth += ch == "("
+        depth -= ch == ")"
+        cur += ch
+    parts.append(cur.strip())
+    return parts
+
+
 def _placeholders(n: int) -> str:
     return ",".join("?" * n)
 
@@ -137,23 +154,65 @@ class BundleExporter:
         self.instance_url = instance_url
         self.store = blob_store or BlobStore()
         self.ids = _Ids()
-        self.skipped: list[str] = []
+        # What was left out, by reason -> how many; turned into notes.
+        self._left_out: dict[str, int] = {}
 
     # -- reading ----------------------------------------------------------
 
     async def _pages(self, sql: str, params: list[Any], order: str) -> AsyncIterator[dict[str, Any]]:
-        """Yield the rows of ``sql``, ``PAGE`` at a time, in ``order``.
-        Paging by OFFSET is safe here: every ORDER BY ends in a unique
-        column and the whole export reads one snapshot, so no row can
-        shift between pages."""
-        offset = 0
+        """Yield the rows of ``sql``, ``PAGE`` at a time, in ``order``, by
+        keyset: each page starts after the last row's sort key, compared
+        as a row value, so every page costs the same however deep (OFFSET
+        made it quadratic, PR #572 review I4).
+
+        ``sql`` is ``SELECT ... WHERE ...`` with its WHERE last; ``order``
+        is a comma-separated list of ascending, non-NULL expressions (wrap
+        a nullable one in COALESCE: a NULL compares as unknown and would
+        drop rows) ending in a unique column."""
+        exprs = _split_order(order)
+        keys = ", ".join(f"{e} AS _k{i}" for i, e in enumerate(exprs))
+        base = sql.replace("SELECT ", f"SELECT {keys}, ", 1)
+        order_by = ", ".join(exprs)
+        after = f"({order_by}) > ({_placeholders(len(exprs))})"
+        last: list[Any] | None = None
         while True:
-            rows = await execute_raw(f"{sql} ORDER BY {order} LIMIT ? OFFSET ?", [*params, PAGE, offset])
+            if last is None:
+                rows = await execute_raw(f"{base} ORDER BY {order_by} LIMIT ?", [*params, PAGE])
+            else:
+                rows = await execute_raw(f"{base} AND {after} ORDER BY {order_by} LIMIT ?", [*params, *last, PAGE])
             for row in rows:
                 yield row
             if len(rows) < PAGE:
                 return
-            offset += PAGE
+            last = [rows[-1][f"_k{i}"] for i in range(len(exprs))]
+
+    def _artifact_ref(self, ritual_id: str, ref: str | None) -> str | None:
+        """A document ritual's artifact_ref is a document's row id: in a
+        bundle, that document's bundle ID (review I2). A URL stays."""
+        if ref is None or self.ritual_artifact.get(ritual_id) != enums.RitualArtifact.DOCUMENT.name:
+            return ref
+        bid = self.ids.get("document", ref)
+        if bid is None:
+            self._leave_out("artifact reference(s) to documents outside this bundle, cleared")
+        return bid
+
+    async def _labels_named_by_conditions(self, pids: list[str], ph: str) -> list[str]:
+        """Label names the projects' ritual conditions test for (review M9)."""
+        names: set[str] = set()
+        rows = await execute_raw(
+            f"SELECT conditions FROM rituals WHERE project_id IN ({ph}) AND conditions IS NOT NULL", pids)
+        for r in rows:
+            try:
+                conditions = _json(r["conditions"]) or {}
+            except ValueError:
+                continue
+            for key, value in conditions.items():
+                if key.split("__")[0] != "labels":
+                    continue
+                for v in value if isinstance(value, list) else [value]:
+                    if isinstance(v, str):
+                        names.add(v)
+        return sorted(names)
 
     async def _ids_in(self, sql: str, params: list[Any]) -> list[str]:
         return [r["id"] for r in await execute_raw(sql, params)]
@@ -191,9 +250,13 @@ class BundleExporter:
                 created_at=datetime.now(timezone.utc),
             ) as writer:
                 await self._write_all(writer, team, projects)
+                self.skipped = [f"{n} {what}" for what, n in sorted(self._left_out.items())]
                 for note in self.skipped:
                     writer.note(note)
         return ExportResult(manifest=writer.manifest, skipped=list(self.skipped))
+
+    def _leave_out(self, what: str) -> None:
+        self._left_out[what] = self._left_out.get(what, 0) + 1
 
     async def _write_all(self, w: cb.BundleWriter, team: dict, projects: list[dict]) -> None:
         pids = self.project_ids
@@ -207,7 +270,6 @@ class BundleExporter:
             doc_params = [self.team_id, *pids, *pids]
         else:
             doc_sql, doc_params = "SELECT id FROM documents WHERE team_id = ?", [self.team_id]
-        doc_ids = set(await self._ids_in(doc_sql, doc_params))
 
         # Projects are numbered first: people (a project-scoped agent) and
         # everything after name them.
@@ -223,7 +285,7 @@ class BundleExporter:
         # -- people: members, the team's agents (of these projects, for a
         # project bundle), everyone the exported rows name, and the owners
         # of every agent among them.
-        await self._write_people(w, pids, ph, doc_ids)
+        await self._write_people(w, pids, ph, doc_sql, doc_params)
 
         # -- labels: all of the team's, or for a project bundle the ones its
         # issues and documents use.
@@ -235,6 +297,12 @@ class BundleExporter:
                 f"UNION SELECT label_id FROM document_labels WHERE document_id IN ({doc_sql}))"
             )
             label_params = [self.team_id, *pids, *doc_params]
+            named = await self._labels_named_by_conditions(pids, ph)
+            if named:
+                # One parenthesised condition: _pages appends its own AND.
+                label_sql = label_sql.replace("AND id IN (", "AND (id IN (", 1)
+                label_sql += f" OR name IN ({_placeholders(len(named))}))"
+                label_params += named
         else:
             label_sql, label_params = "SELECT * FROM labels WHERE team_id = ?", [self.team_id]
         async for r in self._pages(label_sql, label_params, "name, id"):
@@ -270,6 +338,11 @@ class BundleExporter:
         rituals = [r async for r in self._pages(ritual_sql, pids, "p.key, r.name, r.created_at, r.id")]
         for r in rituals:
             self.ids.assign("ritual", r["id"])
+        self.ritual_artifact = {r["id"]: r["artifact"] for r in rituals}
+        # And documents: an attestation's artifact_ref names one.
+        async for r in self._pages(f"SELECT d.id FROM documents d WHERE d.id IN ({doc_sql})", doc_params,
+                                   "d.created_at, d.title, d.id"):
+            self.ids.assign("document", r["id"])
 
         # -- projects
         for p in projects:
@@ -342,10 +415,10 @@ class BundleExporter:
                                 identifier=r["identifier"], created_at=r["created_at"]))
         rel_sql = (f"SELECT x.*, o.identifier AS _other FROM issue_relations x LEFT JOIN issues o "
                    f"ON o.id = x.related_issue_id {by_issue}")
-        async for r in self._pages(rel_sql, pids, "p.key, i.number, x.relation_type, _other, x.id"):
+        async for r in self._pages(rel_sql, pids, "p.key, i.number, x.relation_type, COALESCE(o.identifier, ''), x.id"):
             related = self.ids.get("issue", r["related_issue_id"])
             if related is None and r["_other"] is None:
-                self.skipped.append(f"relation from {r['related_issue_id']!r}: the related issue no longer exists")
+                self._leave_out("relation(s) to issues that no longer exist")
                 continue
             w.add(cb.IssueRelation(
                 id=self.ids.assign("issue_relation", r["id"]), issue=self.ids.get("issue", r["issue_id"]),
@@ -389,31 +462,43 @@ class BundleExporter:
                 field_name=field_name, old_value=old, new_value=new, created_at=r["created_at"],
             ))
 
-        # -- attestations and rejections, by ritual
-        by_ritual = f"JOIN rituals rt ON rt.id = x.ritual_id JOIN projects p ON p.id = rt.project_id WHERE rt.project_id IN ({ph})"
-        att_sql = (f"SELECT x.*, i.number AS _n, s.created_at AS _s FROM ritual_attestations x "
-                   f"LEFT JOIN issues i ON i.id = x.issue_id LEFT JOIN sprints s ON s.id = x.sprint_id {by_ritual}")
-        async for r in self._pages(att_sql, pids, "p.key, rt.name, _n, _s, x.attested_at, x.id"):
-            issue, sprint = self.ids.get("issue", r["issue_id"]), self.ids.get("sprint", r["sprint_id"])
-            if issue is None and sprint is None:
-                self.skipped.append("an attestation whose issue or sprint is not in this bundle")
+        # -- attestations and rejections: of the bundle's issues and sprints.
+        # An issue keeps them when it moves to another project, still
+        # naming the old project's rituals: those come along when that
+        # ritual is in the bundle, and are left out (and said so) when not.
+        subj = (f"JOIN rituals rt ON rt.id = x.ritual_id LEFT JOIN issues i ON i.id = x.issue_id "
+                f"LEFT JOIN projects ip ON ip.id = i.project_id LEFT JOIN sprints s ON s.id = x.sprint_id "
+                f"LEFT JOIN projects sp ON sp.id = s.project_id "
+                f"WHERE (i.project_id IN ({ph}) OR s.project_id IN ({ph}))")
+        subj_order = ("COALESCE(ip.key, sp.key), COALESCE(i.number, -1), COALESCE(s.created_at, ''), "
+                      "COALESCE(s.id, ''), rt.name")
+        async for r in self._pages(f"SELECT x.* FROM ritual_attestations x {subj}", [*pids, *pids],
+                                   f"{subj_order}, x.attested_at, x.id"):
+            ritual = self.ids.get("ritual", r["ritual_id"])
+            if ritual is None:
+                self._leave_out("attestation(s) of rituals of projects outside this bundle")
                 continue
             w.add(cb.Attestation(
-                id=self.ids.assign("attestation", r["id"]), ritual=self.ids.get("ritual", r["ritual_id"]),
-                issue=issue, sprint=sprint, attested_by=self.ids.get("person", r["attested_by"]),
-                attested_at=r["attested_at"], note=r["note"], artifact_ref=r["artifact_ref"],
+                id=self.ids.assign("attestation", r["id"]), ritual=ritual,
+                issue=self.ids.get("issue", r["issue_id"]), sprint=self.ids.get("sprint", r["sprint_id"]),
+                attested_by=self.ids.get("person", r["attested_by"]), attested_at=r["attested_at"], note=r["note"],
+                artifact_ref=self._artifact_ref(r["ritual_id"], r["artifact_ref"]),
                 approved_by=self.ids.get("person", r["approved_by"]), approved_at=r["approved_at"],
             ))
-        rej_sql = f"SELECT x.*, i.number AS _n FROM ritual_rejections x JOIN issues i ON i.id = x.issue_id {by_ritual}"
-        async for r in self._pages(rej_sql, pids, "p.key, rt.name, _n, x.rejected_at, x.id"):
-            issue = self.ids.get("issue", r["issue_id"])
-            if issue is None:
+        rej = ("JOIN rituals rt ON rt.id = x.ritual_id JOIN issues i ON i.id = x.issue_id "
+               f"JOIN projects ip ON ip.id = i.project_id WHERE i.project_id IN ({ph})")
+        async for r in self._pages(f"SELECT x.* FROM ritual_rejections x {rej}", pids,
+                                   "ip.key, i.number, rt.name, x.rejected_at, x.id"):
+            ritual = self.ids.get("ritual", r["ritual_id"])
+            if ritual is None:
+                self._leave_out("rejection(s) of rituals of projects outside this bundle")
                 continue
             w.add(cb.Rejection(
-                id=self.ids.assign("rejection", r["id"]), ritual=self.ids.get("ritual", r["ritual_id"]),
-                issue=issue, attested_by=self.ids.get("person", r["attested_by_id"]),
-                attested_at=r["attested_at"], attestation_note=r["attestation_note"],
-                artifact_ref=r["artifact_ref"], rejected_by=self.ids.get("person", r["rejected_by_id"]),
+                id=self.ids.assign("rejection", r["id"]), ritual=ritual, issue=self.ids.get("issue", r["issue_id"]),
+                attested_by=self.ids.get("person", r["attested_by_id"]), attested_at=r["attested_at"],
+                attestation_note=r["attestation_note"],
+                artifact_ref=self._artifact_ref(r["ritual_id"], r["artifact_ref"]),
+                rejected_by=self.ids.get("person", r["rejected_by_id"]),
                 rejected_at=r["rejected_at"], note=r["note"], superseded_at=r["superseded_at"],
             ))
 
@@ -429,23 +514,27 @@ class BundleExporter:
             ))
 
         # -- attachments and their bytes
-        missing = 0
         async for r in self._pages(f"SELECT x.* FROM attachments x {by_issue}", pids,
                                    "p.key, i.number, x.created_at, x.id"):
             path = self.store.path_for(r["sha256"])
-            if not path.is_file():
-                missing += 1
-                continue
             if not w.has_blob(r["sha256"]):
-                w.add_blob_file(path, sha256=r["sha256"])
+                # A file gone, unreadable or no longer matching its hash
+                # costs that attachment, never the export (review I6).
+                try:
+                    await anyio.to_thread.run_sync(w.add_blob_file, path, r["sha256"])
+                except FileNotFoundError:
+                    self._leave_out("attachment(s) whose files are missing on the server")
+                    continue
+                except (OSError, cb.BundleError):
+                    logger.warning("export: attachment %s: blob %s is unreadable or damaged", r["id"], r["sha256"])
+                    self._leave_out("attachment(s) whose files are damaged on the server")
+                    continue
             w.add(cb.Attachment(
                 id=self.ids.assign("attachment", r["id"]), issue=self.ids.get("issue", r["issue_id"]),
                 comment=self.ids.get("issue_comment", r["comment_id"]),
                 uploader=self.ids.get("person", r["uploader_id"]), sha256=r["sha256"], size=r["size"],
                 content_type=r["content_type"], filename=r["filename"], created_at=r["created_at"],
             ))
-        if missing:
-            self.skipped.append(f"{missing} attachment(s) left out: their files are missing on the server")
 
         # -- documents
         d_sql = (f"SELECT d.*, (SELECT group_concat(label_id, char(31)) FROM document_labels dl "
@@ -456,7 +545,7 @@ class BundleExporter:
             labels = [self.ids.get("label", x) for x in (r["_labels"] or "").split("\x1f") if x]
             issues = [self.ids.get("issue", x) for x in (r["_issues"] or "").split("\x1f") if x]
             w.add(cb.Document(
-                id=self.ids.assign("document", r["id"]), project=self.ids.get("project", r["project_id"]),
+                id=self.ids.get("document", r["id"]), project=self.ids.get("project", r["project_id"]),
                 sprint=self.ids.get("sprint", r["sprint_id"]), author=self.ids.get("person", r["author_id"]),
                 title=r["title"], content=r["content"], icon=r["icon"],
                 labels=sorted((x for x in labels if x), key=_bid_order),
@@ -496,15 +585,18 @@ class BundleExporter:
             ))
 
     async def _write_people(self, w: cb.BundleWriter, pids: list[str], ph: str,
-                            doc_ids: set[str]) -> None:
+                            doc_sql: str, doc_params: list[Any]) -> None:
         """Every person the bundle names, written first so the rest can
         refer to them. Collected by one query over every column that
         names a user, within the snapshot."""
         in_issues = f"(SELECT id FROM issues WHERE project_id IN ({ph}))"
         in_sprints = f"(SELECT id FROM sprints WHERE project_id IN ({ph}))"
-        in_rituals = f"(SELECT id FROM rituals WHERE project_id IN ({ph}))"
-        doc_list = sorted(doc_ids)
-        dph = _placeholders(len(doc_list)) if doc_list else "NULL"
+        # Attestations and rejections of the bundle's issues and sprints,
+        # whoever's rituals (see _write_all).
+        att_of = (f"(issue_id IN {in_issues} OR sprint_id IN {in_sprints})")
+        # The documents, as the same subquery _write_all uses: a list of
+        # ids could exceed SQLite's bound-variable limit (review I3).
+        dph, doc_list = doc_sql, doc_params
         parts: list[tuple[str, list[Any]]] = [
             ("SELECT user_id AS u FROM team_members WHERE team_id = ?", [self.team_id]),
             (f"SELECT lead_id FROM projects WHERE id IN ({ph})", pids),
@@ -519,10 +611,10 @@ class BundleExporter:
              f"AND field_name IS NULL AND issue_id IN {in_issues}", pids),
             (f"SELECT author_id FROM issue_description_revisions WHERE issue_id IN {in_issues}", pids),
             (f"SELECT uploader_id FROM attachments WHERE issue_id IN {in_issues}", pids),
-            (f"SELECT attested_by FROM ritual_attestations WHERE ritual_id IN {in_rituals}", pids),
-            (f"SELECT approved_by FROM ritual_attestations WHERE ritual_id IN {in_rituals}", pids),
-            (f"SELECT attested_by_id FROM ritual_rejections WHERE ritual_id IN {in_rituals}", pids),
-            (f"SELECT rejected_by_id FROM ritual_rejections WHERE ritual_id IN {in_rituals}", pids),
+            (f"SELECT attested_by FROM ritual_attestations WHERE {att_of}", [*pids, *pids]),
+            (f"SELECT approved_by FROM ritual_attestations WHERE {att_of}", [*pids, *pids]),
+            (f"SELECT attested_by_id FROM ritual_rejections WHERE issue_id IN {in_issues}", pids),
+            (f"SELECT rejected_by_id FROM ritual_rejections WHERE issue_id IN {in_issues}", pids),
             (f"SELECT user_id FROM budget_transactions WHERE sprint_id IN {in_sprints}", pids),
             (f"SELECT author_id FROM documents WHERE id IN ({dph})", doc_list),
             (f"SELECT author_id FROM document_revisions WHERE document_id IN ({dph})", doc_list),
@@ -539,40 +631,46 @@ class BundleExporter:
         params = [x for _, ps in parts for x in ps]
         wanted = {r["u"] for r in await execute_raw(sql, params) if r["u"]}
         # Agents' owners (one level: an agent's owner is a human).
-        for _ in range(2):
-            if not wanted:
-                break
-            wl = sorted(wanted)
-            owners = await execute_raw(
-                f"SELECT parent_user_id AS u FROM users WHERE id IN ({_placeholders(len(wl))}) "
-                f"AND parent_user_id IS NOT NULL", wl)
-            new = {r["u"] for r in owners} - wanted
-            if not new:
-                break
-            wanted |= new
-        if not wanted:
-            return
-        wl = sorted(wanted)
-        rows = await execute_raw(
-            f"SELECT u.*, m.role AS _role, m.joined_at AS _joined FROM users u LEFT JOIN team_members m ON m.user_id = u.id "
-            f"AND m.team_id = ? WHERE u.id IN ({_placeholders(len(wl))}) "
-            f"ORDER BY u.is_agent, u.email_folded, u.email, u.id",
-            [self.team_id, *wl],
-        )
+        owners = set()
+        for chunk in _chunks(sorted(wanted)):
+            owners |= {r["u"] for r in await execute_raw(
+                f"SELECT parent_user_id AS u FROM users WHERE id IN ({_placeholders(len(chunk))}) "
+                f"AND parent_user_id IS NOT NULL", chunk)}
+        wanted |= owners
+        rows = []
+        for chunk in _chunks(sorted(wanted)):
+            rows += await execute_raw(
+                f"SELECT u.*, m.role AS _role, m.joined_at AS _joined FROM users u LEFT JOIN team_members m "
+                f"ON m.user_id = u.id AND m.team_id = ? WHERE u.id IN ({_placeholders(len(chunk))})",
+                [self.team_id, *chunk],
+            )
+        rows.sort(key=lambda r: (bool(r["is_agent"]), r["email_folded"] or "", r["email"] or "", r["id"]))
         # Bundle IDs first: an agent's owner may sort after it.
         for r in rows:
             self.ids.assign("person", r["id"])
         for r in rows:
             is_agent = bool(r["is_agent"])
+            is_active = bool(r["is_active"])
+            if is_agent and r["agent_project_id"] and self.ids.get("project", r["agent_project_id"]) is None:
+                # Scoped to a project outside the bundle (named here by an
+                # issue that moved in): written without its project would
+                # read as team-wide, so it goes in inactive (review I7).
+                is_active = False
+                self._leave_out("agent(s) scoped to a project outside this bundle, exported as inactive")
             w.add(cb.Person(
                 id=self.ids.get("person", r["id"]), name=r["name"], email=r["email"], is_agent=is_agent,
                 agent_kind=_enum(enums.AgentKind, r["kind"]) if is_agent else None,
                 owner=self.ids.get("person", r["parent_user_id"]) if is_agent else None,
                 project=self.ids.get("project", r["agent_project_id"]) if is_agent else None,
                 team_role=_enum(enums.TeamRole, r["_role"]), joined_at=r["_joined"],
-                is_active=bool(r["is_active"]), bio=r["bio"], pronouns=r["pronouns"], tagline=r["tagline"],
+                is_active=is_active, bio=r["bio"], pronouns=r["pronouns"], tagline=r["tagline"],
                 created_at=r["created_at"],
             ))
+
+
+def _chunks(items: list[Any], size: int = 500):
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
 
 
 def _bid_order(bid: str) -> tuple[str, int]:

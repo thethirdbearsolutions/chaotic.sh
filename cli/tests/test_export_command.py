@@ -118,3 +118,71 @@ def test_a_server_refusal_leaves_nothing_behind(cli_runner, client, tmp_path):
     assert result.exit_code != 0 and "owner or admin" in result.output
     assert not out.exists() and not list(tmp_path.glob(".chaotic-export-*"))
 
+
+
+# PR #572 review
+
+
+@pytest.mark.parametrize("hostile", ["../escaped.tar.gz", "/tmp/abs.tar.gz", "..\\\\win.tar.gz", ".hidden",
+                                     "a\x1b[31mb.tar.gz", "C:evil.tar.gz", "", None])
+def test_the_servers_file_name_never_leaves_the_directory(cli_runner, client, tmp_path, monkeypatch, hostile):
+    """I1: Content-Disposition is the server's; only a bare name is used."""
+    from cli.main import cli
+    from cli.commands.bundle_cmd import safe_name
+    data_box = {}
+    real = client.download_to.side_effect
+
+    def download(path, out, **kw):
+        info = real(path, out, **kw)
+        data_box["info"] = info
+        return {**info, "filename": hostile}
+
+    client.download_to = MagicMock(side_effect=download)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    result = cli_runner.invoke(cli, ["export", "--team", "ENG", "--force"])
+    assert result.exit_code == 0, result.output
+    written = [p for p in tmp_path.rglob("*.tar.gz")] + [p for p in work.iterdir()]
+    assert all(p.parent == work for p in written if p.is_file()), written
+    assert (work / safe_name(hostile)).is_file()
+    assert "/" not in safe_name(hostile) and "\\" not in safe_name(hostile)
+
+
+def test_a_file_that_appears_during_the_download_is_not_overwritten(cli_runner, client, tmp_path):
+    """M6: exists-then-replace race; without --force the name is taken
+    with a hard link, which fails if anything is there."""
+    from cli.main import cli
+    out = tmp_path / "out.tar.gz"
+    real = client.download_to.side_effect
+
+    def download(path, f, **kw):
+        out.write_text("someone else's")
+        return real(path, f, **kw)
+
+    client.download_to = MagicMock(side_effect=download)
+    result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(out)])
+    assert result.exit_code != 0 and "--force" in result.output
+    assert out.read_text() == "someone else's"
+    assert not list(tmp_path.glob(".chaotic-export-*"))
+
+
+def test_output_into_a_missing_directory(cli_runner, client, tmp_path):
+    from cli.main import cli
+    result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(tmp_path / "nope" / "x.tar.gz")])
+    assert result.exit_code != 0 and "is not a directory" in result.output
+    client.download_to.assert_not_called()
+
+
+def test_the_archive_gets_ordinary_permissions(cli_runner, client, tmp_path):
+    import os
+    import stat
+    from cli.main import cli
+    out = tmp_path / "x.tar.gz"
+    old = os.umask(0o022)
+    try:
+        result = cli_runner.invoke(cli, ["export", "--team", "ENG", "-o", str(out)])
+    finally:
+        os.umask(old)
+    assert result.exit_code == 0, result.output
+    assert stat.S_IMODE(out.stat().st_mode) == 0o644

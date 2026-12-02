@@ -57,3 +57,23 @@ def test_a_non_json_error(server):
     with pytest.raises(APIError) as e:
         Client().download_to("/teams/t/export", io.BytesIO())
     assert e.value.status_code == 502
+
+
+def test_an_expired_session_key_is_renewed_once(server, monkeypatch):
+    """M5: with a session identity, a 401 re-registers and retries, as
+    _request does."""
+    keys = iter(["key-1", "key-2"])
+    monkeypatch.setattr(client_mod.session_identity, "active_ref", lambda: "claude-code:session:x")
+    monkeypatch.setattr(client_mod.session_identity, "registrar_settings", lambda: ("reg", "http://chaotic.test/api"))
+    monkeypatch.setattr(client_mod.session_identity, "registrar_key_via", lambda: "authorization")
+    monkeypatch.setattr(Client, "_session_key", lambda self, *a, **k: next(keys))
+    seen = []
+
+    def answer(r):
+        seen.append(r.headers.get("authorization"))
+        return httpx.Response(401, json={"detail": "expired"}) if len(seen) == 1 else httpx.Response(200, content=b"ok")
+
+    server.answer = staticmethod(answer)
+    out = io.BytesIO()
+    assert Client().download_to("/teams/t/export", out)["bytes"] == 2
+    assert seen == ["Bearer key-1", "Bearer key-2"] and out.getvalue() == b"ok"

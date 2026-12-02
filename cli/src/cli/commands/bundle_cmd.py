@@ -25,6 +25,43 @@ def _main():
     return sys.modules['cli.main']
 
 
+DEFAULT_NAME = "export.chaotic.tar.gz"
+
+
+def safe_name(filename: str | None) -> str:
+    """The server's file name as a bare name in the target directory,
+    never a path out of it (PR #572 review, I1): the last path component,
+    without control characters, not hidden, else DEFAULT_NAME."""
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable()).strip()
+    if name in ("", ".", "..") or name.startswith(".") or ":" in name:
+        return DEFAULT_NAME
+    return name
+
+
+def _publish(tmp: str, final: Path, force: bool) -> None:
+    """Give the finished temp file its name. Without --force a file that
+    appeared there meanwhile is never replaced: a hard link fails if the
+    name exists (where links are not supported, an exclusive create of
+    the name stands in)."""
+    if force:
+        os.replace(tmp, final)
+        return
+    try:
+        os.link(tmp, final)
+    except FileExistsError:
+        raise click.ClickException(f"{final} exists; pass --force to overwrite it, or -o another name.")
+    except OSError:
+        try:
+            fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        except FileExistsError:
+            raise click.ClickException(f"{final} exists; pass --force to overwrite it, or -o another name.")
+        os.close(fd)
+        os.replace(tmp, final)
+        return
+    os.unlink(tmp)
+
+
 def register(cli):
     """Register the export command on the CLI group."""
 
@@ -35,6 +72,7 @@ def register(cli):
                   help="Where to write the archive (default: the server's file name, here)")
     @click.option("--force", is_flag=True, help="Overwrite the output file if it exists")
     @_main().json_option
+    @_main().require_auth
     @_main().handle_error
     def export(project_ref, team_ref, output_path, force):
         """Export a project or a whole team as a bundle archive.
@@ -42,10 +80,10 @@ def register(cli):
         A bundle carries the issues and their history, comments,
         attachments, sprints, rituals and attestations, documents, labels,
         templates and the people involved (as names and emails, never
-        credentials). `chaotic import` on another instance reads it.
+        credentials). See docs/bundle-format.md.
 
-        Only an owner or admin of the team can export. Give exactly one
-        of --project and --team.
+        Only a human owner or admin of the team can export. Give exactly
+        one of --project and --team.
 
         \b
           chaotic export --project APP
@@ -67,17 +105,21 @@ def register(cli):
             path = client.export_project_path(project["id"])
 
         target_dir = Path(output_path).parent if output_path else Path.cwd()
+        if not target_dir.is_dir():
+            raise click.ClickException(f"{target_dir} is not a directory.")
         if output_path and Path(output_path).exists() and not force:
             raise click.ClickException(f"{output_path} exists; pass --force to overwrite it.")
         fd, tmp = tempfile.mkstemp(dir=target_dir, prefix=".chaotic-export-", suffix=".part")
+        # mkstemp makes it 0600; an export is an ordinary file of the user's.
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)
         try:
             with os.fdopen(fd, "wb") as out:
                 if not m.is_json_output():
                     console.print(f"[dim]Exporting {esc(what)}...[/dim]")
                 info = client.download_to(path, out)
-            final = Path(output_path) if output_path else target_dir / (info["filename"] or "export.chaotic.tar.gz")
-            if final.exists() and not force:
-                raise click.ClickException(f"{final} exists; pass --force to overwrite it, or -o another name.")
+            final = Path(output_path) if output_path else target_dir / safe_name(info["filename"])
             try:
                 with cb.Bundle.open(tmp) as bundle:
                     problems = cb.validate(bundle)
@@ -87,7 +129,7 @@ def register(cli):
             if problems:
                 listed = "\n".join(f"  {p}" for p in problems[:10])
                 raise click.ClickException(f"The exported bundle does not validate:\n{listed}")
-            os.replace(tmp, final)
+            _publish(tmp, final, force)
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)

@@ -296,3 +296,181 @@ async def test_a_project_scoped_agent_is_refused_even_as_admin(db, client):
     resp = await client.get(f"/api/projects/{rich.project_ids['APP']}/export", headers=_headers(agent.id))
     assert resp.status_code == 403
 
+
+
+# --------------------------------------------------------------------------
+# PR #572 review
+
+
+async def _move_attested_issue(rich):
+    """APP-3 (attested and rejected under APP's run-tests ritual) moves to
+    OPS, keeping them, as IssueMoveService does."""
+    from oxyde import execute_raw
+    # As a move does: out of its sprint, detached from its parent.
+    await execute_raw("UPDATE issues SET project_id = ?, identifier = 'OPS-10', number = 10, "
+                      "sprint_id = NULL, parent_id = NULL WHERE id = ?",
+                      [rich.project_ids["OPS"], rich.issue_ids["APP-3"]])
+    await execute_raw("UPDATE projects SET issue_count = 10 WHERE id = ?", [rich.project_ids["OPS"]])
+
+
+@pytest.mark.asyncio
+async def test_a_moved_issues_attestations_export(db, tmp_path):
+    """C1: a team that moved an attested issue still exports, validly."""
+    rich = await build_rich_team(default_root())
+    await _move_attested_issue(rich)
+    result, b = await _export(tmp_path, rich)
+    with b:
+        assert cb.validate(b) == []
+        issues = _by(b, "issue", "identifier")
+        assert any(a.issue == issues["OPS-10"].id for a in b.records("attestation"))
+        assert any(r.issue == issues["OPS-10"].id for r in b.records("rejection"))
+
+
+@pytest.mark.asyncio
+async def test_project_bundles_say_what_they_leave_out(db, tmp_path):
+    rich = await build_rich_team(default_root())
+    await _move_attested_issue(rich)
+    result, b = await _export(tmp_path, rich, "OPS", name="ops")
+    with b:
+        assert cb.validate(b) == []
+        assert b.count("attestation") == 0 and b.count("rejection") == 0
+        assert any("attestation(s) of rituals of projects outside" in n for n in b.manifest.notes)
+        assert any("rejection(s) of rituals of projects outside" in n for n in b.manifest.notes)
+        # One note per reason, with a count; never a raw row id.
+        assert len(b.manifest.notes) == len(set(b.manifest.notes))
+        for note in b.manifest.notes:
+            assert not any(v in note for v in rich.issue_ids.values())
+
+
+@pytest.mark.asyncio
+async def test_document_artifact_refs_become_bundle_ids(db, tmp_path):
+    """I2: a document ritual's artifact_ref is a document row id at the
+    source; in the bundle it names the document by bundle ID."""
+    from oxyde import execute_raw
+    from app.enums import RitualArtifact
+    from app.oxyde_models.document import OxydeDocument
+    rich = await build_rich_team(default_root())
+    spec = await OxydeDocument.objects.filter(title="Spec v2").first()
+    await execute_raw("UPDATE rituals SET artifact = ? WHERE name = 'run-tests'", [RitualArtifact.DOCUMENT.name])
+    await execute_raw("UPDATE ritual_attestations SET artifact_ref = ? WHERE issue_id = ?",
+                      [spec.id, rich.issue_ids["APP-3"]])
+    await execute_raw("UPDATE ritual_rejections SET artifact_ref = ?", ["not-a-document-here"])
+    _, b = await _export(tmp_path, rich)
+    with b:
+        assert cb.validate(b) == []
+        docs = _by(b, "document", "title")
+        att = next(a for a in b.records("attestation") if a.issue)
+        assert att.artifact_ref == docs["Spec v2"].id
+        assert next(b.records("rejection")).artifact_ref is None
+        assert spec.id not in (b.root / "attestations.jsonl").read_text()
+        assert any("artifact reference" in n for n in b.manifest.notes)
+
+
+@pytest.mark.asyncio
+async def test_an_agent_scoped_to_a_foreign_project_is_exported_inactive(db, tmp_path):
+    """I7: written with project=None it would read as team-wide."""
+    from oxyde import execute_raw
+    rich = await build_rich_team(default_root())
+    await execute_raw("UPDATE users SET agent_project_id = ? WHERE id = ?",
+                      [rich.project_ids["OPS"], rich.user_ids["bot"]])
+    _, b = await _export(tmp_path, rich, "APP")
+    with b:
+        bot = _by(b, "person", "name")["Ziggy"]
+        assert bot.is_agent and bot.project is None and not bot.is_active
+        assert any("scoped to a project outside" in n for n in b.manifest.notes)
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_blob_costs_its_attachment_not_the_export(db, tmp_path):
+    """I6."""
+    rich = await build_rich_team(default_root())
+    for p in default_root().rglob("*"):
+        if p.is_file():
+            p.write_bytes(b"not what it was")
+    result, b = await _export(tmp_path, rich)
+    with b:
+        assert b.count("attachment") == 0 and cb.validate(b) == []
+        assert any("damaged" in n for n in b.manifest.notes)
+
+
+@pytest.mark.asyncio
+async def test_labels_named_by_ritual_conditions_go_with_a_project(db, tmp_path):
+    """M9."""
+    from oxyde import execute_raw
+    rich = await build_rich_team(default_root())
+    await execute_raw("UPDATE rituals SET conditions = ? WHERE name = 'retro'",
+                      ['{"labels__contains": "unused"}'])
+    _, b = await _export(tmp_path, rich, "APP")
+    with b:
+        assert {lbl.name for lbl in b.records("label")} == {"bug", "unused"}
+
+
+@pytest.mark.asyncio
+async def test_many_documents_stay_under_the_sql_variable_limit(db, tmp_path):
+    """I3: 11,000 documents in a project; their ids are never inlined."""
+    from oxyde import execute_raw
+    rich = await build_rich_team(default_root())
+    await execute_raw(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 11000) "
+        "INSERT INTO documents (id, team_id, project_id, title, created_at, updated_at) "
+        "SELECT 'bulk-' || i, ?, ?, 'Doc ' || i, '2026-01-01 00:00:00', '2026-01-01 00:00:00' FROM n",
+        [rich.team_id, rich.project_ids["APP"]])
+    _, b = await _export(tmp_path, rich, "APP")
+    with b:
+        assert b.count("document") == 11002
+
+
+@pytest.mark.asyncio
+async def test_keyset_paging_reads_every_row_once_with_nullable_keys(db, tmp_path, monkeypatch):
+    """I4: keyset pages (PAGE=1) through orders with COALESCEd keys."""
+    from app.services import bundle_export_service as svc
+    monkeypatch.setattr(svc, "PAGE", 1)
+    rich = await build_rich_team(default_root())
+    _, b = await _export(tmp_path, rich)
+    with b:
+        assert cb.validate(b) == []
+        assert b.count("attestation") == 2 and b.count("issue_relation") == 2 and b.count("label") == 2
+
+
+@pytest.mark.asyncio
+async def test_agents_cannot_export_even_as_admin(db, client):
+    """M4."""
+    from app.enums import TeamRole
+    from app.oxyde_models.team import OxydeTeamMember
+    rich = await build_rich_team(default_root())
+    await OxydeTeamMember.objects.filter(team_id=rich.team_id, user_id=rich.user_ids["bot"]).update(
+        role=TeamRole.ADMIN)
+    resp = await client.get(f"/api/teams/{rich.team_id}/export", headers=_headers(rich.user_ids["bot"]))
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["error_code"] == "export_admin_only"
+
+
+def test_export_routes_refuse_app_sessions():
+    """M4: a built-in app's session never exports (NotAppSession)."""
+    import inspect
+    from app.api import bundles
+    from app.api.deps import NotAppSession
+    for fn in (bundles.export_team, bundles.export_project):
+        assert any(p.annotation is NotAppSession or p.annotation == "NotAppSession"
+                   for p in inspect.signature(fn).parameters.values())
+
+
+@pytest.mark.asyncio
+async def test_too_many_exports_at_once(db, client, monkeypatch):
+    from app.api import bundles
+    rich = await build_rich_team(default_root())
+    monkeypatch.setattr(bundles, "_running", bundles.MAX_CONCURRENT_EXPORTS)
+    resp = await client.get(f"/api/teams/{rich.team_id}/export", headers=_headers(rich.user_ids["alice"]))
+    assert resp.status_code == 429 and resp.json()["detail"]["error_code"] == "export_busy"
+    assert resp.headers["retry-after"] == "60"
+
+
+@pytest.mark.asyncio
+async def test_an_invalid_export_is_never_sent(db, client, monkeypatch):
+    from app.api import bundles
+    rich = await build_rich_team(default_root())
+    monkeypatch.setattr(bundles, "_check", lambda d: ["issues.jsonl:1: boom [dangling_ref]"])
+    resp = await client.get(f"/api/teams/{rich.team_id}/export", headers=_headers(rich.user_ids["alice"]))
+    assert resp.status_code == 500 and resp.json()["detail"]["error_code"] == "export_invalid"
+    assert "boom" not in resp.text
+    assert bundles._running == 0
