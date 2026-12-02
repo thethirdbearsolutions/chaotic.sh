@@ -939,6 +939,8 @@ def test_document_artifact_refs_name_bundle_documents(tmp_path):
                   artifact="url"),  # switched after a document attestation
         cb.Attestation(id="attestation-7", ritual="ritual-7", issue="issue-1", artifact_ref="document-1"),
         cb.Attestation(id="attestation-8", ritual="ritual-1", issue="issue-1", artifact_ref="https://x.example/pr/1"),
+        cb.Attestation(id="attestation-9", ritual="ritual-7", issue="issue-2",
+                       artifact_ref="https://ci.example/run 1"),  # the backend allows spaces (F2)
     ])
     assert problems(d) == set()
     d2 = small_bundle(tmp_path / "c", extra=[
