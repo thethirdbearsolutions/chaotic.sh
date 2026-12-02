@@ -84,7 +84,7 @@ def test_json_needs_yes_and_returns_the_result(cli_runner, client, tmp_path):
     from cli.main import cli
     result = cli_runner.invoke(cli, ["import", str(_bundle(tmp_path)), "--json"])
     assert result.exit_code != 0 and "--yes" in result.output
-    client.calls.clear()
+    assert client.calls == []  # refused before any upload
     result = cli_runner.invoke(cli, ["import", str(_bundle(tmp_path / "x")), "--json", "--yes"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["team"]["key"] == "ENG"
@@ -99,3 +99,11 @@ def test_an_invalid_bundle_never_reaches_the_server(cli_runner, client, tmp_path
     junk.write_bytes(b"nope")
     result = cli_runner.invoke(cli, ["import", str(junk)])
     assert result.exit_code != 0 and "not a readable bundle" in result.output
+
+
+def test_a_bundle_directory_is_packed_and_uploaded(cli_runner, client, tmp_path):
+    from cli.main import cli
+    d = _bundle(tmp_path)
+    result = cli_runner.invoke(cli, ["import", str(d), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert client.calls[0]["path"].endswith(".tar.gz")

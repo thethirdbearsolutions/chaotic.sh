@@ -32,6 +32,11 @@ class ImportPlanResponse(BaseModel):
     counts: dict[str, int]
     warnings: list[str]
     notes: list[str]
+    # Old identifiers that will not redirect here (their key is not one
+    # the import keeps, or they already name something).
+    skipped_aliases: list[str]
+    # Relations naming an issue outside the bundle: {"linked", "dropped"}.
+    relations_by_identifier: dict[str, int]
     plan_hash: str
 
 

@@ -137,6 +137,9 @@ def register(cli):
           chaotic import app.chaotic.tar.gz --into-team ENG
         """
         m = _main()
+        if m.is_json_output() and not (yes or dry_run):
+            # Before anything is uploaded (#573 M11).
+            raise click.ClickException("Pass --yes to import with --json (or --dry-run to see the plan).")
         client = _client()
         team_id = resolve_team_id(team_ref) if team_ref else None
         with tempfile.TemporaryDirectory(prefix="chaotic-import-") as workdir:
@@ -160,8 +163,6 @@ def register(cli):
             if not m.is_json_output():
                 _print_plan(plan)
             if not yes:
-                if m.is_json_output():
-                    raise click.ClickException("Pass --yes to import with --json (or --dry-run to see the plan).")
                 if not click.confirm("Import this?", default=False):
                     console.print("[dim]Cancelled; nothing was imported.[/dim]")
                     return

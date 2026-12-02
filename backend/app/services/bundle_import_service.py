@@ -140,14 +140,20 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def placeholder_email(team_key: str, person: cb.Person) -> str:
-    source = fold_email(person.email) if person.email else f"noemail:{person.id}"
-    return f"imported.{_digest(f'{team_key}:{source}')}@{PLACEHOLDER_DOMAIN}"
+def _person_source(person: cb.Person, origin: str) -> str:
+    """What identifies a person across bundles: their email, or, without
+    one, their bundle ID within its source (instance and team), so two
+    email-less people of different bundles never merge (#573 M2)."""
+    return fold_email(person.email) if person.email else f"noemail:{origin}:{person.id}"
 
 
-def agent_email(team_key: str, person: cb.Person) -> str:
-    source = fold_email(person.email) if person.email else f"noemail:{person.id}"
-    return f"agent-imported.{_digest(f'agent:{team_key}:{source}')}@{AGENT_DOMAIN}"
+def placeholder_email(team_key: str, person: cb.Person, origin: str = "") -> str:
+    return f"imported.{_digest(f'{team_key}:{_person_source(person, origin)}')}@{PLACEHOLDER_DOMAIN}"
+
+
+def agent_email(team_key: str, person: cb.Person, origin: str = "", n: int = 0) -> str:
+    base = f"agent:{team_key}:{_person_source(person, origin)}" + (f":{n}" if n else "")
+    return f"agent-imported.{_digest(base)}@{AGENT_DOMAIN}"
 
 
 def _key_candidates(key: str):
@@ -196,6 +202,8 @@ class BundleImporter:
         self.team_id = team_id
         self.store = blob_store or BlobStore()
         self.bundle_sha256 = hashlib.sha256((bundle.root / cb.MANIFEST).read_bytes()).hexdigest()
+        src = bundle.manifest.source
+        self._origin = f"{src.instance or ''}:{src.team_key or ''}"
 
     # ------------------------------------------------------------------
     # The plan
@@ -244,6 +252,18 @@ class BundleImporter:
                 raise ImportRefused(409, "already_imported", "This bundle has already been imported into this team.")
             p = _Plan("existing", team.id, team.key, team.name)
         else:
+            # The same bundle into a new team twice would make two teams
+            # (a run retried after its answer was lost, #573 I3).
+            rows = await execute_raw(
+                "SELECT t.key FROM imports i JOIN teams t ON t.id = i.team_id WHERE i.bundle_sha256 = ? "
+                "AND i.imported_by_id = ? LIMIT 1", [self.bundle_sha256, self.importer.id])
+            if rows:
+                raise ImportRefused(409, "already_imported",
+                                    f"You already imported this bundle, as team {rows[0]['key']}.",
+                                    team_key=rows[0]["key"])
+            if len(team_rec.name) > 255:
+                raise ImportRefused(422, "invalid_bundle", "The team's name is longer than 255 characters.",
+                                    problems=["teams.jsonl:1: name is longer than 255 characters"])
             key = team_rec.key
             for candidate in _key_candidates(team_rec.key):
                 if not await OxydeTeam.objects.filter(key=candidate).exists():
@@ -264,19 +284,27 @@ class BundleImporter:
             p.projects[proj.id] = candidate
             public_projects.append({"source_key": proj.key, "key": candidate, "name": proj.name,
                                     "renamed": candidate != proj.key})
-        renamed = {pid for pid, key in p.projects.items()
-                   if key != next(x for x in self._all("project") if x.id == pid).key}
+        # Old identifiers become aliases only under a key this import owns:
+        # a project's key that it keeps. An alias's number feeds the
+        # numbering of every project with its key, so an alias under any
+        # other key would reach into someone else's numbering (#573 C1,
+        # I1). A renamed project's old identifiers, and aliases under
+        # other keys, are therefore left out, and the plan says so.
+        source_keys = {x.id: x.key for x in self._all("project")}
+        owned_keys = {key for pid, key in p.projects.items() if key == source_keys[pid]}
+        renamed = {pid for pid, key in p.projects.items() if key != source_keys[pid]}
         new_identifiers: set[str] = set()
         for issue in self.bundle.records("issue"):
             new_identifiers.add(f"{p.projects[issue.project]}-{issue.number}")
         wanted_aliases: list[str] = [a.identifier for a in self.bundle.records("issue_alias")]
         wanted_aliases += [i.identifier for i in self.bundle.records("issue") if i.project in renamed]
         for ident in wanted_aliases:
-            if ident in new_identifiers or await self._identifier_taken(ident):
+            if (ident.rpartition("-")[0] not in owned_keys or ident in new_identifiers
+                    or await self._identifier_taken(ident)):
                 p.skipped_aliases.append(ident)
         if p.skipped_aliases:
-            p.warnings.append(f"{len(p.skipped_aliases)} old identifier(s) already name something here and "
-                              f"will not redirect: {', '.join(sorted(p.skipped_aliases)[:10])}")
+            p.warnings.append(f"{len(p.skipped_aliases)} old identifier(s) will not redirect here (their key "
+                              "is not one this import keeps, or they already name something)")
 
         # People.
         members: set[str] = {self.importer.id}
@@ -319,6 +347,11 @@ class BundleImporter:
             p.templates[t.id] = (final, None)
             public_templates.append({"name": t.name, "final_name": final, "action": "create"})
 
+        roles = sum(1 for x in people if x.team_role is not None)
+        if roles:
+            p.warnings.append(f"{roles} team membership(s) in the bundle are not imported: only you are "
+                              "added; invite the others")
+
         # Attachment quota, per project.
         quota = get_settings().attachment_project_quota_bytes
         issue_project = {i.id: i.project for i in self.bundle.records("issue")}
@@ -342,32 +375,49 @@ class BundleImporter:
             "counts": {t.name: manifest.count(t.name) for t in cb.RECORD_TYPES},
             "warnings": p.warnings,
             "notes": manifest.notes,
+            "skipped_aliases": sorted(p.skipped_aliases),
+            "relations_by_identifier": await self._relations_by_identifier(p),
         }
         p.plan_hash = hashlib.sha256(
             (self.bundle_sha256 + json.dumps(p.public, sort_keys=True)).encode()
         ).hexdigest()
         return p
 
+    async def _relations_by_identifier(self, p: _Plan) -> dict[str, int]:
+        """How the relations naming an issue outside the bundle will go:
+        linked to the issue an earlier import from the same source brought
+        into this team, or dropped."""
+        linked = dropped = 0
+        for rel in self.bundle.records("issue_relation"):
+            if rel.related_identifier is None:
+                continue
+            if await self._visible_issue_id(rel.related_identifier, p.team_id):
+                linked += 1
+            else:
+                dropped += 1
+        return {"linked": linked, "dropped": dropped}
+
     async def _map_person(self, person: cb.Person, p: _Plan, members: set[str]) -> _PersonMap:
         if person.is_agent:
             owner = p.people.get(person.owner) if person.owner else None
-            email = agent_email(p.team_key, person)
             active = person.is_active and owner is not None and owner.action == "matched"
-            existing = await OxydeUser.objects.filter(email_folded=fold_email(email)).first()
-            if existing is not None and p.team_id is not None and existing.agent_team_id == p.team_id:
-                return _PersonMap(person, "agent", user_id=existing.id, active=existing.is_active)
-            if existing is not None:
-                # Same derived address in another team: cannot happen while
-                # team keys are unique; refuse rather than guess.
-                raise ImportRefused(409, "people_collide", f"agent {person.name!r} collides with an account here")
-            return _PersonMap(person, "new_agent", email=email, active=active)
+            # The derived address is taken by an agent of another team when
+            # a deleted team's key was reused: try the next (#573 M3).
+            for n in range(100):
+                email = agent_email(p.team_key, person, self._origin, n)
+                existing = await OxydeUser.objects.filter(email_folded=fold_email(email)).first()
+                if existing is None:
+                    return _PersonMap(person, "new_agent", email=email, active=active)
+                if p.team_id is not None and existing.agent_team_id == p.team_id:
+                    return _PersonMap(person, "agent", user_id=existing.id, active=existing.is_active)
+            raise ImportRefused(409, "people_collide", f"agent {person.name!r} collides with accounts here")
         if person.email:
             folded = fold_email(person.email)
             match = await OxydeUser.objects.filter(email_folded=folded, is_agent=False).first()
             can_see_all = bool(getattr(self.importer, "is_superuser", False))
             if match is not None and (can_see_all or match.id in members):
                 return _PersonMap(person, "matched", user_id=match.id)
-        email = placeholder_email(p.team_key, person)
+        email = placeholder_email(p.team_key, person, self._origin)
         existing = await OxydeUser.objects.filter(email_folded=email).first()
         if existing is not None:
             return _PersonMap(person, "placeholder", user_id=existing.id, active=False)
@@ -377,26 +427,20 @@ class BundleImporter:
     # The run
 
     async def run(self, plan_hash: str) -> dict:
-        p = await self._plan()
-        if plan_hash != p.plan_hash:
-            raise ImportRefused(409, "plan_changed",
-                                "The target changed since the dry run (or the bundle is not the one planned); "
-                                "dry-run again and confirm the new plan.")
-        copied: list[str] = []
-        try:
-            async with atomic():
-                result = await self._write(p, copied)
-        except BaseException:
-            # Blobs copied for this import and named by no row now.
-            for path in copied:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-            raise
-        return result
+        """The plan is worked out again inside the transaction that writes
+        it, so a change in between is plan_changed, never a failed write
+        (#573 M1). Blobs copied for a run that rolls back are left for the
+        attachment sweep's grace period, not deleted here: a concurrent
+        upload of the same bytes may have started using one (#573 M6)."""
+        async with atomic():
+            p = await self._plan()
+            if plan_hash != p.plan_hash:
+                raise ImportRefused(409, "plan_changed",
+                                    "The target changed since the dry run (or the bundle is not the one planned); "
+                                    "dry-run again and confirm the new plan.")
+            return await self._write(p)
 
-    async def _write(self, p: _Plan, copied: list[str]) -> dict:
+    async def _write(self, p: _Plan) -> dict:
         b = self.bundle
         ids: dict[str, dict[str, str]] = {t.name: {} for t in cb.RECORD_TYPES}
 
@@ -413,6 +457,8 @@ class BundleImporter:
                 self.importer,
             )
             team_id = team.id
+            if team_rec.logo_url:
+                await OxydeTeam.objects.filter(id=team_id).update(logo_url=team_rec.logo_url)
         else:
             team_id = p.team_id
         (team_rec,) = self._all("team")
@@ -639,12 +685,7 @@ class BundleImporter:
         for a in b.records("attachment"):
             target = self.store.path_for(a.sha256)
             if not target.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".import-")
-                with os.fdopen(fd, "wb") as out, b.open_blob(a.sha256) as src:
-                    shutil.copyfileobj(src, out, 64 * 1024)
-                os.replace(tmp, target)
-                copied.append(str(target))
+                await anyio.to_thread.run_sync(self._copy_blob, a.sha256, target)
             await OxydeAttachment.objects.create(
                 issue_id=ref("issue", a.issue), comment_id=ref("issue_comment", a.comment),
                 uploader_id=ref("person", a.uploader), sha256=a.sha256, size=a.size,
@@ -709,15 +750,31 @@ class BundleImporter:
             "warnings": warnings,
         }
 
-    async def _visible_issue_id(self, identifier: str | None, team_id: str) -> str | None:
-        """An existing issue of the target team, by identifier or alias."""
-        if not identifier:
+    def _copy_blob(self, sha256: str, target) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".import-")
+        try:
+            with os.fdopen(fd, "wb") as out, self.bundle.open_blob(sha256) as src:
+                shutil.copyfileobj(src, out, 64 * 1024)
+            os.replace(tmp, target)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+
+    async def _visible_issue_id(self, identifier: str | None, team_id: str | None) -> str | None:
+        """An issue of the target team that an earlier import from the
+        same source instance brought in, by identifier or alias: the one
+        this relation meant. An unrelated issue that merely has the same
+        identifier here is never linked (#573 I5)."""
+        instance = self.bundle.manifest.source.instance
+        if not identifier or not instance or team_id is None:
             return None
         rows = await execute_raw(
             "SELECT i.id FROM issues i JOIN projects p ON p.id = i.project_id "
-            "WHERE p.team_id = ? AND i.identifier = ? UNION ALL "
-            "SELECT i.id FROM issue_aliases a JOIN issues i ON i.id = a.issue_id "
-            "JOIN projects p ON p.id = i.project_id WHERE p.team_id = ? AND a.identifier = ? LIMIT 1",
-            [team_id, identifier, team_id, identifier],
+            "JOIN imports m ON m.id = i.import_id "
+            "WHERE p.team_id = ? AND m.source_instance = ? AND (i.identifier = ? OR i.id IN "
+            "(SELECT a.issue_id FROM issue_aliases a WHERE a.identifier = ?)) LIMIT 1",
+            [team_id, instance, identifier, identifier],
         )
         return rows[0]["id"] if rows else None
