@@ -295,6 +295,8 @@ ROUTES = [
     ("GET", "/api/projects/{project}", None, "project"),
     ("PATCH", "/api/projects/{project}", {"name": "x"}, "project"),
     ("DELETE", "/api/projects/{project}", None, "project"),
+    # Bundle export (CHT-2113).
+    ("GET", "/api/projects/{project}/export", None, "project"),
     ("POST", "/api/projects/{project}/issues", {"title": "x"}, "project"),
     ("GET", "/api/issues?project_id={project}", None, "project"),
     ("GET", "/api/projects/{project}/issues/ready", None, "project"),
@@ -393,6 +395,7 @@ ROUTES = [
     # Teams, templates, agents, keys, users.
     ("GET", "/api/teams/{team}", None, "team"),
     ("PATCH", "/api/teams/{team}", {"name": "x"}, "team"),
+    ("GET", "/api/teams/{team}/export", None, "team"),
     ("DELETE", "/api/teams/{team}", None, "team"),
     ("GET", "/api/teams/{team}/agents", None, "team"),
     ("GET", "/api/teams/{team}/roster", None, "team"),

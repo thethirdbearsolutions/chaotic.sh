@@ -1,6 +1,6 @@
 """API routes."""
 from fastapi import APIRouter
-from app.api import attachments, auth, avatars, users, teams, projects, issues, sprints, documents, labels, api_keys, rituals, agents, nested, inbox, templates, oauth, push
+from app.api import attachments, bundles, auth, avatars, users, teams, projects, issues, sprints, documents, labels, api_keys, rituals, agents, nested, inbox, templates, oauth, push
 
 api_router = APIRouter()
 
@@ -28,6 +28,8 @@ api_router.include_router(inbox.router, prefix="/inbox", tags=["inbox"])
 api_router.include_router(oauth.router, prefix="/oauth", tags=["oauth"])
 # Push device registration and preferences for the native app (CHT-1604).
 api_router.include_router(push.router, prefix="/push", tags=["push"])
+# Bundle export (CHT-2113): /teams/{id}/export, /projects/{id}/export.
+api_router.include_router(bundles.router, tags=["bundles"])
 # Path-nested aliases (CHT-1223) for the query-param routes above --
 # same handlers, different URL shape. See nested.py's module docstring.
 api_router.include_router(nested.router, tags=["nested-aliases"])

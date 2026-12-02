@@ -619,6 +619,36 @@ The team's document feed.
 | `document_icon` | string or null | |
 | `created_at` | datetime or null | |
 
+## Exporting
+
+An owner or admin of a team exports from the CLI:
+
+```bash
+chaotic export --project APP
+```
+
+```bash
+chaotic export --team ENG -o eng.chaotic.tar.gz
+```
+
+The same is available over HTTP as `GET /api/projects/{id}/export` and
+`GET /api/teams/{id}/export`, which answer a `.tar.gz`.
+
+The server reads everything in one transaction. On SQLite in WAL mode that
+is one snapshot: writes made while the export runs are either all in it or
+all out of it, and they are never blocked. Rows are read a page at a time
+and streamed into the bundle, so a large project never has to fit in
+memory. The CLI writes to a temporary file, then opens and validates the
+bundle before giving it its name.
+
+A **team** bundle has every project, every member and agent, every label,
+template and document, and the whole document feed. A **project** bundle
+has that project, the labels its issues and documents use, its documents
+and its sprints' documents, and the people it names. A project bundle
+carries a relation to an issue in another project as `related_identifier`,
+and drops a relation from another project to it. An attachment whose file
+is missing on the server is left out, and the manifest's `notes` say so.
+
 ## Writing a converter
 
 Build the records with the models in `chaotic_bundle`, write them with
