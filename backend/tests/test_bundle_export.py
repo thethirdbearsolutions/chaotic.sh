@@ -59,7 +59,7 @@ async def test_people_are_identities_with_roles(db, tmp_path):
         assert alice.team_role == "owner" and alice.pronouns == "she/her" and alice.joined_at is not None
         assert people["ada@example.com"].team_role is None  # an author, not a member
         assert people["zed@example.com"].team_role is None  # named by history only
-        assert bot.is_agent and bot.agent_kind == "assistant" and bot.owner == alice.id
+        assert bot.is_agent and bot.agent_kind == "service" and bot.owner == alice.id
         raw = (b.root / "people.jsonl").read_text()
         assert "hashed_password" not in raw and '"!"' not in raw
 
