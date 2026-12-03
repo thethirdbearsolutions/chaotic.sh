@@ -13,7 +13,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- A project now always has exactly one active sprint. Opening a new project from several places at once (two agents, or the web app and the CLI) could start two or more active sprints and split its budget. The upgrade closes any extra one, keeping the oldest: unfinished tickets move to it, spent points stay recorded (CHT-1242).
+- A project now always has exactly one active sprint. Opening a new project from two places at once (two agents, or the web app and the CLI) could start several, splitting its budget. The upgrade closes any extra one, keeping the oldest: unfinished tickets move to it, spent points stay recorded, and pending sprint rituals still apply (CHT-1242).
 - A teammate's profile picture can no longer be a plain `http://` link or other address your browser would load insecurely. Set on the People page or with `chaotic auth profile --avatar`, an avatar is an emoji, an `https://` image, an inline image or an uploaded photo; old `http://` ones stop showing. An https image's host still sees viewers (CHT-2003).
 - In the web app, the Edit Issue dialog no longer deletes an older description draft it tells you to review on the issue page. Typing in its description used to overwrite that draft; now the description is read-only there until you review the draft inline, and other fields stay editable (CHT-2162).
 - In the web app, HTML someone writes into a comment, description, document or ritual note can no longer hijack the app's dialogs or press its buttons. One side effect: a hand-written link to an anchor inside such HTML (`<a href="#notes">`) no longer jumps. Ordinary Markdown is unaffected (CHT-2075).

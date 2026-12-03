@@ -165,6 +165,14 @@ class SprintService:
 
         return current, next_sprint, created_current
 
+    async def _another_active_sprint(self, sprint: OxydeSprint) -> OxydeSprint | None:
+        """The project's active sprint other than `sprint`, if any: the
+        friendly pre-check before an activation; the unique index is what
+        holds under a race (CHT-1242)."""
+        return await OxydeSprint.objects.filter(
+            project_id=sprint.project_id, status=SprintStatus.ACTIVE,
+        ).exclude(id=sprint.id).first()
+
     async def get_current_sprint(self, project_id: str) -> OxydeSprint | None:
         """Get the current (active) sprint for a project."""
         return await OxydeSprint.objects.filter(
@@ -429,9 +437,11 @@ class SprintService:
         # blocks moves to in_progress/done/canceled, and force-clear-limbo
         # hits the same failure, since it calls this method. The old
         # behaviour failed open instead: work went on with no budget and
-        # no arrears. No deterministic failure is known here (sprints
-        # carry no unique constraint; a missing project only yields a
-        # None default), so a stuck limbo means a transient error
+        # no arrears. No deterministic failure is known here (the one
+        # unique constraint, one ACTIVE sprint per project (CHT-1242), is
+        # met because the closing sprint is completed first in this
+        # transaction; a missing project only yields a None default),
+        # so a stuck limbo means a transient error
         # (CHT-1411's BUSY) that the next check retries. check_limbo
         # rate-limits the logging of those retries.
         async with atomic():
@@ -520,12 +530,8 @@ class SprintService:
             # that compares it would miss every change (CHT-1701).
             update_data["updated_at"] = datetime.now(timezone.utc)
         activating = update_data.get("status") == SprintStatus.ACTIVE and sprint.status != SprintStatus.ACTIVE
-        if activating:
-            other = await OxydeSprint.objects.filter(
-                project_id=sprint.project_id, status=SprintStatus.ACTIVE,
-            ).exclude(id=sprint.id).first()
-            if other is not None:
-                raise SprintAlreadyActiveError(_ALREADY_ACTIVE)
+        if activating and await self._another_active_sprint(sprint) is not None:
+            raise SprintAlreadyActiveError(_ALREADY_ACTIVE)
         for field, value in update_data.items():
             setattr(sprint, field, value)
         try:

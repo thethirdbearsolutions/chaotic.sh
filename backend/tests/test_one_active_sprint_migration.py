@@ -82,6 +82,9 @@ def test_duplicates_closed_keeping_the_oldest(at_before):
     # Points stay where they were charged; other sprints are untouched.
     assert sprints["eng-b"][2] == 3 and sprints["eng-a"][2] == 5
     assert sprints["eng-planned"][0] == "PLANNED"
+    # eng-b was in limbo: the project stays blocked, on the kept sprint.
+    assert sprints["eng-a"][1] == 1
+    assert sprints["ops-x"][1] == 0 and sprints["app-a"][1] == 0
     assert sprints["eng-done"][0] == "COMPLETED" and sprints["eng-done"][3] is None
 
 

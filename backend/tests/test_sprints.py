@@ -1720,3 +1720,22 @@ async def test_a_second_active_sprint_is_refused_with_409(client, auth_headers, 
     assert planned.status == SprintStatus.PLANNED
     assert planned.activated_at is None
     assert active.status == SprintStatus.ACTIVE
+
+
+async def test_an_activation_that_loses_the_race_is_a_409(client, auth_headers, test_project, monkeypatch):
+    """The pre-check passed but another sprint was activated before the
+    write: the unique index refuses it, and the caller gets the same 409
+    (CHT-1242, PR #581 review I2)."""
+    from app.services.sprint_service import SprintService
+
+    async def saw_none(self, sprint):
+        return None
+
+    await OxydeSprint.objects.create(project_id=test_project.id, name="Now", status=SprintStatus.ACTIVE)
+    planned = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="Later", status=SprintStatus.PLANNED,
+    )
+    monkeypatch.setattr(SprintService, "_another_active_sprint", saw_none)
+    r = await client.patch(f"/api/sprints/{planned.id}", headers=auth_headers, json={"status": "active"})
+    assert r.status_code == 409, r.text
+    assert "already has an active sprint" in r.json()["detail"]

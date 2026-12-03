@@ -15,7 +15,9 @@ ctx.execute:
 Before the index, a project that already has more than one active
 sprint keeps the oldest (created_at, then id) and the others are
 closed: status COMPLETED, limbo cleared, closed_at and updated_at set to
-now. Their open issues (backlog, todo, in progress, in review) move to
+now. If any of them was in limbo, the kept sprint goes into limbo
+instead, so a project blocked on its sprint rituals stays blocked until
+they are done (PR #581 review). Their open issues (backlog, todo, in progress, in review) move to
 the sprint that stays active, as a rotation would move them. Points
 already spent stay on the sprint they were charged to, and its budget
 transactions are untouched. Nothing is deleted.
@@ -52,6 +54,13 @@ def upgrade(ctx):
         "AND (older.created_at < keep.created_at OR (older.created_at = keep.created_at AND older.id < keep.id)))) "
         f"WHERE sprint_id IN ({_EXTRA}) "
         "AND status IN ('BACKLOG', 'TODO', 'IN_PROGRESS', 'IN_REVIEW')"
+    )
+    # A limbo on a duplicate moves to the kept sprint, before the
+    # duplicates are closed and their limbo cleared.
+    ctx.execute(
+        "UPDATE sprints SET limbo = 1 WHERE status = 'ACTIVE' AND limbo = 0 "
+        f"AND id NOT IN ({_EXTRA}) AND EXISTS (SELECT 1 FROM sprints dup "
+        f"WHERE dup.project_id = sprints.project_id AND dup.limbo = 1 AND dup.id IN ({_EXTRA}))"
     )
     ctx.execute(
         f"UPDATE sprints SET status = 'COMPLETED', limbo = 0, closed_at = COALESCE(closed_at, {_NOW}), "

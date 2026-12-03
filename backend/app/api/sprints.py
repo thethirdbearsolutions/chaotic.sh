@@ -84,8 +84,9 @@ async def get_current_sprint(
     current, _, created = await sprint_service.ensure_sprints_exist_reporting(project_id)
     response = SprintResponse.model_validate(current)
     # This read creates the first sprint as often as POST does, and when it
-    # wins a race the POSTs see nothing to announce (CHT-1242 loop): the
-    # call that created it announces it, whichever route it came by.
+    # wins a race the POSTs see nothing to announce (CHT-1242 loop): on both
+    # REST routes the call that created it announces it. (The MCP tools'
+    # own ensure_sprints_exist call does not broadcast, as before.)
     if created:
         await broadcast_sprint_event(project.team_id, "created", response.model_dump(mode="json"), project_id=project.id)
     return response
