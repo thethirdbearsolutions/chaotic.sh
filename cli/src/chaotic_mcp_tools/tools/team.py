@@ -116,7 +116,7 @@ async def profile_update(
     backend: Backend,
     name: Annotated[str | None, Field(description="Your name. An agent may not take a teammate's name.")] = None,
     avatar_url: Annotated[
-        str | None, Field(description="An emoji or an image URL. Empty string clears it.")
+        str | None, Field(description="An emoji, or an https image URL. Empty string clears it.")
     ] = None,
     pronouns: Annotated[str | None, Field(description='e.g. "they/them". Empty string clears it.')] = None,
     tagline: Annotated[

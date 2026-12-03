@@ -1,7 +1,9 @@
 """User schemas."""
+import re
 import unicodedata
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic_core import PydanticCustomError
 from app.enums import AgentKind
 from app.utils import DateTimeUTC
 
@@ -52,6 +54,50 @@ def clean_name(v):
     return v
 
 
+# An avatar picture every viewer's browser loads, so only an https URL, an
+# inline PNG/JPEG/WebP/GIF, or an uploaded picture (/api/avatars/<sha256>,
+# set by the upload routes) is kept as a picture (CHT-2003). That rules
+# out plain http (mixed content, readable on the wire) and odd schemes; it
+# does not hide a viewer from the host of an https picture, which still
+# sees each fetch. Anything else is an emoji or short text, shown as
+# escaped text. Values a browser or client would resolve against a host
+# are refused (scheme://, scheme:\, scheme:/\, data:, a path starting
+# with / or \); other scheme-like text such as "note: hi" is kept.
+_DATA_IMAGE_RE = re.compile(r"data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*", re.ASCII)
+_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+_UPLOADED_RE = re.compile(r"/api/avatars/[0-9a-f]{64}", re.ASCII)
+
+
+def check_avatar_source(v: str | None) -> str | None:
+    """Refuse an avatar that a client could load from anywhere but an
+    https URL, an inline image or an upload."""
+    if v is None:
+        return v
+    if v[:1] in ("/", "\\"):
+        if _UPLOADED_RE.fullmatch(v):
+            return v
+        raise PydanticCustomError("avatar_url", "An avatar must be an emoji, an https:// image URL, an inline PNG, JPEG, WebP or GIF, or an uploaded photo.")
+    if not _SCHEME_RE.match(v):
+        return v
+    scheme = v.split(":", 1)[0].lower()
+    if scheme == "https":
+        if not v.lower().startswith("https://") or len(v) <= len("https://"):
+            raise PydanticCustomError("avatar_url", "An avatar URL must look like https://host/path.")
+        return "https" + v[len("https"):]
+    if scheme == "data":
+        if not _DATA_IMAGE_RE.fullmatch(v):
+            raise PydanticCustomError("avatar_url", "An inline avatar must be a base64 PNG, JPEG, WebP or GIF (data:image/png;base64,...).")
+        return v
+    if scheme == "http":
+        raise PydanticCustomError("avatar_url", "An avatar URL must use https, not http.")
+    # Not a URL anyone loads ("note: hi" reads as text): only a value
+    # shaped like scheme://... is refused.
+    rest = v[len(scheme) + 1:]
+    if rest.startswith(("//", "/\\", "\\")):
+        raise PydanticCustomError("avatar_url", "An avatar URL must use https.")
+    return v
+
+
 class ProfileFields(BaseModel):
     """``bio`` (markdown), ``pronouns``, ``tagline`` and ``avatar_url`` (one line each),
     as written by the member (CHT-1979). Each is trimmed and cleaned of
@@ -61,7 +107,7 @@ class ProfileFields(BaseModel):
     bio: str | None = Field(default=None, max_length=PROFILE_LIMITS["bio"])
     pronouns: str | None = Field(default=None, max_length=PROFILE_LIMITS["pronouns"])
     tagline: str | None = Field(default=None, max_length=PROFILE_LIMITS["tagline"])
-    # An emoji or an image URL. Cleaned like a tagline, so no control
+    # An emoji or an https image URL (check_avatar_source). Cleaned like a tagline, so no control
     # character reaches a teammate's terminal, and blank clears it
     # (PR #516 review).
     avatar_url: str | None = Field(default=None, max_length=AVATAR_URL_MAX)
@@ -82,6 +128,11 @@ class ProfileFields(BaseModel):
             v = " ".join(_clean_text(v).split())
             return v or None
         return v
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _avatar_source(cls, v):
+        return check_avatar_source(v)
 
 
 class UserUpdate(ProfileFields):

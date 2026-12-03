@@ -22,6 +22,12 @@ function withAttachmentRefs(html) {
     return template.innerHTML;
 }
 
+// Attributes whose value names another element's id (CHT-2075).
+const ID_REFERENCE_ATTRS = [
+    'for', 'form', 'formaction', 'list', 'headers', 'usemap', 'popovertarget', 'popovertargetaction',
+    'commandfor', 'command', 'anchor', 'itemref',
+];
+
 /**
  * Render markdown content safely using marked + DOMPurify.
  */
@@ -40,7 +46,23 @@ export function renderMarkdown(content) {
         // comment could otherwise plant a working control (delete an
         // attachment, approve a ritual). Every data-* the app needs is
         // added after sanitising (attachment refs, issue links, mentions).
-        const clean = DOMPurify.sanitize(safeHtml, { FORCE_BODY: true, ALLOW_DATA_ATTR: false });
+        // SANITIZE_NAMED_PROPS prefixes every id and name from content with
+        // "user-content-" (CHT-2075): an element in a comment with
+        // id="modal-content" would otherwise win getElementById over the
+        // app's own, and name="..." could shadow document properties (DOM
+        // clobbering). Markdown headings carry no ids (marked >= 5), so no
+        // generated anchor depends on the original value.
+        // Attributes that point at another element by id are dropped too
+        // (PR #576 review): with content ids prefixed, they could only
+        // reach the app's own elements, e.g. <label for="btn-create-issue">
+        // clicks that button, and <button form="..."> submits an app form.
+        const clean = DOMPurify.sanitize(safeHtml, {
+            FORCE_BODY: true, ALLOW_DATA_ATTR: false, SANITIZE_NAMED_PROPS: true,
+            FORBID_ATTR: ID_REFERENCE_ATTRS,
+            // aria-* never pass FORBID_ATTR, and several (labelledby,
+            // controls, owns...) name ids; content has no use for them.
+            ALLOW_ARIA_ATTR: false,
+        });
         return clean.includes('/api/attachments/') ? withAttachmentRefs(clean) : clean;
     } catch (e) {
         console.error('Markdown parsing error:', e);
