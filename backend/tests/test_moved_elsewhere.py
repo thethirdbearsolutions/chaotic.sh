@@ -198,6 +198,9 @@ async def test_a_project_mark_under_a_team_mark_is_refused(db, client):
     await _mark_team(client, rich)
     r = await _mark_app(client, rich)
     assert r.status_code == 400 and "team" in r.json()["detail"]["message"]
+    # The project alone can't be unmarked either; the answer says why.
+    r = await client.delete(f"/api/projects/{rich.project_ids['APP']}/moved", headers=_h(rich.user_ids["alice"]))
+    assert r.status_code == 409 and r.json()["detail"]["error_code"] == "team_moved"
 
 
 @pytest.mark.asyncio

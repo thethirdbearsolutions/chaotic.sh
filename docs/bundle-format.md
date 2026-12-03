@@ -795,6 +795,11 @@ issue still gets its 404, so the mark is never an oracle. The target must
 be an `https` address of another instance, with no credentials, query or
 fragment.
 
+To lose no change made between the export and the mark, mark first (the
+target's address is known before the import), then export and import. If
+the import renamed a key, undo and mark again with `--key`; until a mark's
+key map can be changed in place (CHT-2169), that leaves a moment unfrozen.
+
 Nothing is deleted. `--undo` lifts the mark. Deleting the project or
 team makes the move final: the mark stops freezing so the deletion can
 run, and stays as a redirect, so the old identifiers keep pointing to the

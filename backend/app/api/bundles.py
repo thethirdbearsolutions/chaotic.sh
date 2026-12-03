@@ -351,6 +351,10 @@ async def unmark_project_moved(project_id: str, current_user: CurrentUser,
     project = await visible_project(current_user, project_id)
     await _require_mover(current_user, project.team_id)
     if not await redirects.undo(team_id=project.team_id, project_id=project.id, by_id=current_user.id):
+        if await redirects.active_mark(project.team_id, None) is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+                "error_code": "team_moved",
+                "message": "Its team is marked as moved, not the project alone; lift the team's mark instead."})
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={
             "error_code": "not_moved", "message": "This project is not marked as moved."})
     return MovedMarkResponse(team_id=project.team_id, project_id=project.id, target_url="", key_map={},
