@@ -692,6 +692,79 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
       expect.objectContaining({ content: 'My edit' }));
   });
 
+  it('warns again when the document changes a second time after the warning (CHT-1268)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'Their edit', icon: '' });
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).not.toHaveBeenCalled();
+
+    // A third writer saves between the warning and the second save.
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'A third edit', icon: '' });
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).not.toHaveBeenCalled();
+    expect(document.getElementById('edit-doc-content-draft-warning').classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('edit-doc-content-draft-warning').textContent).toContain('changed AGAIN');
+
+    // Saving again with nothing new overwrites.
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).toHaveBeenCalledWith('doc-1', expect.objectContaining({ content: 'My edit' }));
+  });
+
+  it('a double submit while the first save is checking cannot overwrite (PR #580 review C1)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'Their edit', icon: '' });
+    api.updateDocument.mockResolvedValue({});
+
+    await Promise.all([
+      handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1'),
+      handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1'),
+    ]);
+    expect(api.updateDocument).not.toHaveBeenCalled();
+  });
+
+  it('no warning when the server already holds exactly what is being saved (PR #580 review I2)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'My edit', icon: '' });
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('a title-only remote change warns and names the title', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Renamed', content: 'Original body', icon: '' });
+    api.updateDocument.mockResolvedValue({});
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).not.toHaveBeenCalled();
+    expect(document.getElementById('edit-doc-content-draft-warning').textContent).toContain('title');
+  });
+
+  it('a save still checking when another document is opened is dropped, not compared with it (PR #580 re-review N2)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    let release;
+    api.getDocument.mockImplementation(() => new Promise(r => { release = r; }));
+    api.updateDocument.mockResolvedValue({});
+    const pending = handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+
+    api.getDocument.mockResolvedValue({ id: 'doc-2', title: 'Other', content: 'Other body', icon: '' });
+    await showEditDocumentModal('doc-2');
+    release({ id: 'doc-1', title: 'Original', content: 'Their edit', icon: '' });
+    await pending;
+    expect(api.updateDocument).not.toHaveBeenCalled();
+    expect(document.getElementById('edit-doc-content-draft-warning').classList.contains('hidden')).toBe(true);
+  });
+
   it('saves straight through when the server document is unchanged', async () => {
     await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
     document.getElementById('edit-doc-content').value = 'My edit';
