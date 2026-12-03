@@ -731,7 +731,7 @@ def _common_options(f):
         help="Give up after DURATION (30, 30s, 5m, 1h30m). "
              "Exits 124 on expiry: run it again to keep waiting. "
              "Keep it under your harness's limit for background "
-             "commands (2h in Claude Code).",
+             "commands.",
     )(f)
     f = click.option(
         "--include-self", "include_self", is_flag=True,

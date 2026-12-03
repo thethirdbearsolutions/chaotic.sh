@@ -528,14 +528,15 @@ want to wake on intents regardless of ritual name.
 
 **Re-arming.** A harness that keeps `await` running in the background
 re-runs it after every exit: after 0 (handle the event first) and after
-124, which only means nothing arrived in time. Stop on 1 or 2, which need
-attention. `await` reports one event and only events after it started,
-so a harness that must see every message re-reads its source (for a
-ticket, `chaotic issue view ID --json`) after each exit before
-re-arming. Keep `--timeout` under the harness's own limit for background
-commands (Claude Code stops one after 2 hours), so a long wait ends in a
-clean 124 instead of being killed. See "Multi-session teams" in
-`docs/agents.md` for a channel-ticket setup built on this.
+124, which means nothing arrived in time (or the server stayed
+unreachable for the whole wait). Stop on 1, 2, 130 or 143. `await`
+reports one event and only events after it started, so a harness that
+must see every message re-reads its source (for a ticket, `chaotic
+issue view ID --json`) after each exit before re-arming. Keep
+`--timeout` under the harness's own limit for background commands, so a
+long wait ends in a clean 124 instead of being killed. See
+"Multi-session teams" in `docs/agents.md` for a channel-ticket setup
+built on this.
 
 ### Error handling and retries
 

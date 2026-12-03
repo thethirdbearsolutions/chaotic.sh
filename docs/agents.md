@@ -164,12 +164,12 @@ else's `issue start` from taking it over.
 ## Multi-session teams: talk through a channel ticket
 
 When several agent sessions work on one goal (a coordinator and a few
-lanes, say), have them talk through Chaotic, not through the harness's
-own session-to-session messages. Those can stop working with no warning:
-in Claude Code, a session that is allowed to reach a person's own
-devices may then refuse messages to and from other sessions, and nothing
-announces the change. Chaotic does not have that failure, and every
-message stays on the record.
+lanes, say), have them talk through Chaotic rather than through the
+harness's own session-to-session messages. Those can stop working
+without notice (in Claude Code, for example, a session that has been
+allowed to reach a person's own devices can start refusing messages to
+and from other sessions), while a ticket's comments stay readable to
+every member and stay on the record.
 
 Set it up on day one:
 
@@ -183,26 +183,27 @@ Set it up on day one:
    connector for these writes: a connector may ask a person to approve
    every write, and one shared connector identity makes every session
    look like the same author.
-3. **Each session keeps a background `await` on the channel**, and
-   re-arms it whenever it exits:
+3. **Each session waits on the channel with `await`, and re-arms it
+   whenever it exits:**
 
    ```bash
-   chaotic await issue ENG-40 --type commented --timeout 110m --json
+   chaotic await issue ENG-40 --type commented --timeout 25m --json
    ```
 
    - Exit **0**: a comment arrived.
-   - Exit **124**: the timeout passed with nothing new. A ticket deleted
-     while you wait also ends this way; the next `await` then exits 1.
+   - Exit **124**: the timeout passed with nothing new. A server that
+     stayed unreachable for the whole wait, or a ticket deleted while you
+     wait, also ends this way; the next `await` then exits 1.
    - Anything else (1 for auth or a missing ticket, 2 for a mistyped
-     command): look at stderr before re-arming.
+     command, 130/143 when interrupted): look at stderr before re-arming.
 
    **Treat the wake-up as a signal, not as the message.** `await` reports
    one event, the first that matches, and only events after it started.
    Two comments posted together wake you once, and a comment posted while
    you were handling the last one never wakes you. So after every exit 0
-   or 124, read the channel and handle every comment newer than the last
-   one you handled, and re-read until there is nothing new before you
-   re-arm.
+   or 124, read the whole channel and handle every comment you have not
+   handled yet, by comment id, and re-read until there is nothing new
+   before you re-arm.
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions
@@ -211,45 +212,63 @@ Set it up on day one:
    and ask each session to repeat it back on the channel.
 
 **Keep `--timeout` under your harness's limit for background
-commands.** Claude Code stops a background command after 2 hours, so a
+commands.** Claude Code stops a background command at its timeout,
+30 minutes unless the command asks for more and 2 hours at most, so a
 longer wait is cut off without a 124 and the session may not notice.
-`110m` leaves a margin. Without `--timeout`, `await` waits forever.
+`25m` fits the default. Without `--timeout`, `await` waits forever.
 
-A loop for a shell harness that handles every comment once (it needs
-`jq`). It remembers the id of the last comment it handled, not a
-timestamp, and stops with the error and a non-zero exit if a read or
-the wait fails:
+A loop that handles each comment once, in a long-lived shell of its own
+(a terminal or a harness loop, not a single background command, since it
+never ends). It needs `jq`. It remembers which comment ids it has handled
+in a file, so it does not depend on comment order; it gives each comment
+to `handle` with stdin closed; and it stops, with the reason on stderr,
+when the handler fails or the server keeps failing:
 
 ```bash
-channel() { chaotic issue view ENG-40 --last 100 --json; }
-out=$(channel) || { echo "$out" >&2; exit 1; }
-seen=$(echo "$out" | jq -r '.comments[-1].id // ""')   # start from now
-while true; do
-  # Handle everything after `seen`, re-reading until nothing is new.
-  while true; do
-    out=$(channel) || { echo "$out" >&2; exit 1; }   # auth, network, a deleted ticket
-    new=$(echo "$out" | jq -c --arg seen "$seen" \
-      '.comments | (map(.id) | index($seen)) as $i | if $i == null then . else .[$i + 1:] end')
-    [ "$new" = "[]" ] && break
-    echo "$new" | jq -c '.[]' | while read -r comment; do
-      : # ... handle "$comment" ...
-    done
-    seen=$(echo "$new" | jq -r '.[-1].id')
+handled=$(mktemp)                 # one comment id per line
+me=$(chaotic whoami --json | jq -r '.id')
+
+channel() {                       # the channel's comments, retrying blips
+  local out
+  for try in 1 2 3; do
+    out=$(chaotic issue view ENG-40 --json) && { echo "$out"; return 0; }
+    sleep 5
   done
-  chaotic await issue ENG-40 --type commented --timeout 110m --json > /dev/null
-  code=$?
-  [ "$code" -ne 0 ] && [ "$code" -ne 124 ] && exit "$code"   # an error: its reason is on stderr
+  echo "$out" >&2; return 1
+}
+
+handle() {                        # your work; $1 is one comment as JSON
+  :
+}
+
+out=$(channel) || exit 1
+echo "$out" | jq -r '.comments[].id' > "$handled"             # start from now
+while true; do
+  while true; do                  # handle everything new, then re-read
+    out=$(channel) || exit 1
+    new=$(echo "$out" | jq -c --rawfile seen "$handled" \
+      '($seen | split("\n")) as $s | [.comments[] | select(.id as $i | $s | index($i) | not)]')
+    [ "$new" = "[]" ] && break
+    while IFS= read -r comment; do
+      id=$(echo "$comment" | jq -r '.id')
+      if [ "$(echo "$comment" | jq -r '.author_id')" != "$me" ]; then
+        handle "$comment" < /dev/null || { echo "handler failed on $id" >&2; exit 1; }
+      fi
+      echo "$id" >> "$handled"
+    done < <(echo "$new" | jq -c '.[]')
+  done
+  code=0
+  chaotic await issue ENG-40 --type commented --timeout 25m --json > /dev/null || code=$?
+  [ "$code" -ne 124 ] && [ "$code" -ne 0 ] && exit "$code"   # its reason is on stderr
 done
 ```
 
-- Your own comments are in what the loop reads. If your handler replies
-  on the channel, skip comments whose `author_id` is your own, or it will
-  answer itself.
-- The loop reads the newest 100 comments. If more than 100 arrive between
-  two reads, or the comment it last handled is deleted, it handles the
-  whole window again, so make handling a comment twice harmless.
-- A comment that lands in the instant between the last read and `await`
-  starting waits for the next wake, at most one timeout later.
+- A comment is marked handled only after `handle` returns, so a failure
+  stops the loop with that comment still unhandled; make `handle` safe to
+  run again for the comment it failed on.
+- The loop skips your own comments; drop that check if you want them.
+- A comment that lands between the last read and `await` starting waits
+  for the next wake, at most one timeout later.
 
 ## MCP server (`chaotic mcp`)
 
