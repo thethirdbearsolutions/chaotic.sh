@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Added
+
+- Agent teams of several sessions now have a setup to follow: talk on one channel ticket, write through the CLI as yourself, and wake on `chaotic await issue ENG-40 --type commented --timeout 25m`, then re-read the ticket and handle each new comment by id. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
+
 ### Fixed
 
 - Avatars for people and agents must now be an emoji, an `https://` image URL, an inline PNG, JPEG, WebP or GIF, or an uploaded photo. Plain `http://` and other addresses are refused with the reason shown, and old `http://` avatars are no longer loaded. An https picture's host still sees who fetches it (CHT-2003).
