@@ -253,6 +253,14 @@ export function showMentionWarnings(created) {
 export function extractErrorMessage(error) {
     if (!error) return 'An unknown error occurred';
 
+    // FastAPI validation errors, [{loc: [...], msg: "...", type: "..."}],
+    // come first: api.js gives them only the generic message "An error
+    // occurred", which hid the server's reason (CHT-2003).
+    if (Array.isArray(error.detail)) {
+        const msgs = error.detail.map(d => (d && typeof d.msg === 'string' ? d.msg : '')).filter(Boolean);
+        if (msgs.length) return msgs.join('; ');
+    }
+
     // Standard Error with a string message
     if (typeof error.message === 'string' && error.message) {
         return error.message;

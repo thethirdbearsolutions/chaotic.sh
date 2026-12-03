@@ -3,6 +3,7 @@ import re
 import unicodedata
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic_core import PydanticCustomError
 from app.enums import AgentKind
 from app.utils import DateTimeUTC
 
@@ -69,18 +70,18 @@ def check_avatar_source(v: str | None) -> str | None:
     scheme = v.split(":", 1)[0].lower()
     if scheme == "https":
         if not v.lower().startswith("https://") or len(v) <= len("https://"):
-            raise ValueError("An avatar URL must look like https://host/path.")
+            raise PydanticCustomError("avatar_url", "An avatar URL must look like https://host/path.")
         return "https" + v[len("https"):]
     if scheme == "data":
         if not _DATA_IMAGE_RE.fullmatch(v):
-            raise ValueError("An inline avatar must be a base64 PNG, JPEG, WebP or GIF (data:image/png;base64,...).")
+            raise PydanticCustomError("avatar_url", "An inline avatar must be a base64 PNG, JPEG, WebP or GIF (data:image/png;base64,...).")
         return v
     if scheme == "http":
-        raise ValueError("An avatar URL must use https, not http.")
+        raise PydanticCustomError("avatar_url", "An avatar URL must use https, not http.")
     # Not a URL we load (an emoji reads as text, and so does "note: ..."):
     # only a value shaped like scheme://... is refused.
     if v[len(scheme) + 1:].startswith("//"):
-        raise ValueError("An avatar URL must use https.")
+        raise PydanticCustomError("avatar_url", "An avatar URL must use https.")
     return v
 
 

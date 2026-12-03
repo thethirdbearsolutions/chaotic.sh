@@ -189,7 +189,7 @@ def register(cli):
 
     @auth.command("profile")
     @click.option("--name", default=None, help="Your name.")
-    @click.option("--avatar", default=None, help="An emoji or an image URL.")
+    @click.option("--avatar", default=None, help="An emoji, or an https image URL.")
     @click.option("--pronouns", default=None, help='e.g. "they/them". Pass "" to clear.')
     @click.option("--tagline", default=None, help='One line under your name on the roster. Pass "" to clear.')
     @click.option(

@@ -815,3 +815,18 @@ describe('toast container markup (CHT-1743)', () => {
     expect(html).toContain('<div id="toast-container" role="status" aria-live="polite"></div>');
   });
 });
+
+describe('extractErrorMessage with field validation errors (CHT-2003)', async () => {
+  const { extractErrorMessage } = await import('./ui.js');
+  it('shows the server reason, not the generic message api.js sets', () => {
+    const error = new Error('An error occurred');
+    error.status = 422;
+    error.detail = [{ loc: ['body', 'avatar_url'], msg: 'An avatar URL must use https, not http.' }];
+    expect(extractErrorMessage(error)).toBe('An avatar URL must use https, not http.');
+  });
+  it('falls back to the message when the list has no msg', () => {
+    const error = new Error('An error occurred');
+    error.detail = [{}];
+    expect(extractErrorMessage(error)).toBe('An error occurred');
+  });
+});
