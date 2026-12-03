@@ -275,3 +275,65 @@ async def test_a_project_scoped_agent_writes_its_own_profile(client, auth_header
     assert updated.status_code == 200, updated.text
     assert updated.json()["name"] == "Local Hero"
     assert updated.json()["bio"] == PROFILE["bio"]
+
+
+# Avatar sources every viewer's browser loads (CHT-2003).
+@pytest.mark.parametrize("value", [
+    "http://tracker.example/pixel.gif",
+    "HTTP://tracker.example/pixel.gif",
+    "data:image/svg+xml;base64,PHN2Zz4=",
+    "data:text/html;base64,PHNjcmlwdD4=",
+    "data:image/png,notbase64",
+    "ftp://example.com/a.png",
+    "javascript://x",
+    "https://",
+    "https:x.example/a.png",
+    "//tracker.example/p.gif",
+    "\\\\tracker.example\\p.gif",
+    "/api/users/me",
+    "/api/avatars/" + "a" * 63,
+    "DATA:text/html;base64,PHA+",
+    "data:image/png;charset=utf-8;base64,iVBORw0KGgo=",
+    "data:image/png;base64,iVBO=Rw0KGgo=",
+    "ws://tracker.example/",
+    "x:/\\tracker.example/p.gif",
+])
+async def test_an_avatar_that_could_track_viewers_is_refused(client, auth_headers, test_team, made_agent, value):
+    refused = await client.patch("/api/users/me", json={"avatar_url": value}, headers=auth_headers)
+    assert refused.status_code == 422, refused.text
+    created = await client.post(
+        f"/api/teams/{test_team.id}/agents", json={"name": "Pixel", "avatar_url": value}, headers=auth_headers,
+    )
+    assert created.status_code == 422, created.text
+    updated = await client.patch(f"/api/agents/{made_agent['id']}", json={"avatar_url": value}, headers=auth_headers)
+    assert updated.status_code == 422, updated.text
+
+
+@pytest.mark.parametrize("value, stored", [
+    ("https://example.com/a.png", "https://example.com/a.png"),
+    ("HTTPS://example.com/a.png", "https://example.com/a.png"),
+    ("data:image/png;base64,iVBORw0KGgo=", "data:image/png;base64,iVBORw0KGgo="),
+    ("data:image/jpeg;base64,/9j/4AAQ", "data:image/jpeg;base64,/9j/4AAQ"),
+    ("\U0001F989", "\U0001F989"),
+    ("note: hi", "note: hi"),
+])
+async def test_https_inline_images_and_emoji_are_kept(client, auth_headers, test_team, made_agent, value, stored):
+    saved = await client.patch("/api/users/me", json={"avatar_url": value}, headers=auth_headers)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["avatar_url"] == stored
+    updated = await client.patch(f"/api/agents/{made_agent['id']}", json={"avatar_url": value}, headers=auth_headers)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["avatar_url"] == stored
+
+
+async def test_an_uploaded_avatar_path_is_kept(client, auth_headers):
+    path = "/api/avatars/" + "0" * 64
+    saved = await client.patch("/api/users/me", json={"avatar_url": path}, headers=auth_headers)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["avatar_url"] == path
+
+
+async def test_a_refusal_carries_a_plain_reason(client, auth_headers):
+    refused = await client.patch("/api/users/me", json={"avatar_url": "http://x.example/a.png"}, headers=auth_headers)
+    assert refused.status_code == 422
+    assert refused.json()["detail"][0]["msg"] == "An avatar URL must use https, not http."

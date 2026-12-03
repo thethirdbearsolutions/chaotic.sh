@@ -251,8 +251,24 @@ export function formatIssueType(issueType) {
 // Where the server serves uploaded profile pictures (CHT-1992), by hash.
 export const UPLOADED_AVATAR_RE = /^\/api\/avatars\/[0-9a-f]{64}$/;
 
+// Only sources that cannot track viewers or warn about mixed content are
+// loaded (CHT-2003): https, an inline PNG/JPEG/WebP/GIF, or an upload.
+const INLINE_IMAGE_AVATAR_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,/;
 export function isImageAvatar(avatar) {
-    return typeof avatar === 'string' && (avatar.startsWith('http://') || avatar.startsWith('https://') || avatar.startsWith('data:') || UPLOADED_AVATAR_RE.test(avatar));
+    return typeof avatar === 'string' && (avatar.startsWith('https://') || INLINE_IMAGE_AVATAR_RE.test(avatar) || UPLOADED_AVATAR_RE.test(avatar));
+}
+
+/**
+ * The avatar to show, or null when there is none to show: a URL that
+ * isImageAvatar refuses (an http: link saved before CHT-2003, a data: URL
+ * that is not an image) is neither loaded nor printed as text.
+ */
+export function shownAvatar(avatar) {
+    if (typeof avatar !== 'string' || !avatar) return null;
+    if (isImageAvatar(avatar)) return avatar;
+    // The server's rule (check_avatar_source): scheme://..., data: and paths
+    // are never text. "note: hi" is.
+    return /^[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(avatar) || /^data:/i.test(avatar) || /^[\\/]/.test(avatar) ? null : avatar;
 }
 
 /**
@@ -263,7 +279,7 @@ export function isImageAvatar(avatar) {
  */
 export function renderAvatar(assignee, sizeClass = 'avatar-small') {
     const name = assignee?.name || assignee?.email || 'User';
-    const avatar = assignee?.avatar_url;
+    const avatar = shownAvatar(assignee?.avatar_url);
     if (avatar) {
         if (isImageAvatar(avatar)) {
             return `<img class="${sizeClass} avatar-img" src="${escapeAttr(avatar)}" alt="${escapeAttr(name)}">`;

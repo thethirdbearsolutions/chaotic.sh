@@ -4,7 +4,7 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, formatDate, isImageAvatar } from './utils.js';
+import { escapeHtml, escapeAttr, formatDate, isImageAvatar, shownAvatar } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getCurrentTeam, getCurrentUser } from './state.js';
 import { registerActions } from './event-delegation.js';
@@ -38,7 +38,7 @@ export function setAgents(list) {
  * @returns {string} HTML string
  */
 export function renderAgentAvatar(agent) {
-  const avatar = agent?.avatar_url;
+  const avatar = shownAvatar(agent?.avatar_url);
   const safeName = escapeAttr(agent?.name || 'Agent');
   if (avatar) {
     if (isImageAvatar(avatar)) {

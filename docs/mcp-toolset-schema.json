@@ -1489,7 +1489,7 @@
               }
             ],
             "default": null,
-            "description": "An emoji or an image URL. Empty string clears it.",
+            "description": "An emoji, or an https image URL. Empty string clears it.",
             "title": "Avatar Url"
           },
           "bio": {
