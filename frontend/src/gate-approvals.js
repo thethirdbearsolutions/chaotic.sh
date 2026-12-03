@@ -40,7 +40,15 @@ export function renderMarkdown(content) {
         // comment could otherwise plant a working control (delete an
         // attachment, approve a ritual). Every data-* the app needs is
         // added after sanitising (attachment refs, issue links, mentions).
-        const clean = DOMPurify.sanitize(safeHtml, { FORCE_BODY: true, ALLOW_DATA_ATTR: false });
+        // SANITIZE_NAMED_PROPS prefixes every id and name from content with
+        // "user-content-" (CHT-2075): an element in a comment with
+        // id="modal-content" would otherwise win getElementById over the
+        // app's own, and name="..." could shadow document properties (DOM
+        // clobbering). Markdown headings carry no ids (marked >= 5), so no
+        // generated anchor depends on the original value.
+        const clean = DOMPurify.sanitize(safeHtml, {
+            FORCE_BODY: true, ALLOW_DATA_ATTR: false, SANITIZE_NAMED_PROPS: true,
+        });
         return clean.includes('/api/attachments/') ? withAttachmentRefs(clean) : clean;
     } catch (e) {
         console.error('Markdown parsing error:', e);
