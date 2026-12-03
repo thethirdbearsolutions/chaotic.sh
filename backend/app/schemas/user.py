@@ -59,9 +59,10 @@ def clean_name(v):
 # set by the upload routes) is kept as a picture (CHT-2003). That rules
 # out plain http (mixed content, readable on the wire) and odd schemes; it
 # does not hide a viewer from the host of an https picture, which still
-# sees each fetch. Anything else is an emoji or short text, shown as text,
-# so nothing a client could resolve as a URL is kept as text: no
-# scheme://..., no data:, no path starting with / or \.
+# sees each fetch. Anything else is an emoji or short text, shown as
+# escaped text. Values a browser or client would resolve against a host
+# are refused (scheme://, scheme:\, scheme:/\, data:, a path starting
+# with / or \); other scheme-like text such as "note: hi" is kept.
 _DATA_IMAGE_RE = re.compile(r"data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*", re.ASCII)
 _SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 _UPLOADED_RE = re.compile(r"/api/avatars/[0-9a-f]{64}", re.ASCII)
@@ -75,7 +76,7 @@ def check_avatar_source(v: str | None) -> str | None:
     if v[:1] in ("/", "\\"):
         if _UPLOADED_RE.fullmatch(v):
             return v
-        raise PydanticCustomError("avatar_url", "An avatar must be an emoji, an https:// image URL or an uploaded photo.")
+        raise PydanticCustomError("avatar_url", "An avatar must be an emoji, an https:// image URL, an inline PNG, JPEG, WebP or GIF, or an uploaded photo.")
     if not _SCHEME_RE.match(v):
         return v
     scheme = v.split(":", 1)[0].lower()
@@ -91,7 +92,8 @@ def check_avatar_source(v: str | None) -> str | None:
         raise PydanticCustomError("avatar_url", "An avatar URL must use https, not http.")
     # Not a URL anyone loads ("note: hi" reads as text): only a value
     # shaped like scheme://... is refused.
-    if v[len(scheme) + 1:].startswith(("//", "\\")):
+    rest = v[len(scheme) + 1:]
+    if rest.startswith(("//", "/\\", "\\")):
         raise PydanticCustomError("avatar_url", "An avatar URL must use https.")
     return v
 

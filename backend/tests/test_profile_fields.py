@@ -296,6 +296,7 @@ async def test_a_project_scoped_agent_writes_its_own_profile(client, auth_header
     "data:image/png;charset=utf-8;base64,iVBORw0KGgo=",
     "data:image/png;base64,iVBO=Rw0KGgo=",
     "ws://tracker.example/",
+    "x:/\\tracker.example/p.gif",
 ])
 async def test_an_avatar_that_could_track_viewers_is_refused(client, auth_headers, test_team, made_agent, value):
     refused = await client.patch("/api/users/me", json={"avatar_url": value}, headers=auth_headers)
