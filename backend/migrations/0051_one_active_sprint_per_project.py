@@ -17,7 +17,8 @@ sprint keeps the oldest (created_at, then id) and the others are
 closed: status COMPLETED, limbo cleared, closed_at and updated_at set to
 now. If any of them was in limbo, the kept sprint goes into limbo
 instead, so a project blocked on its sprint rituals stays blocked until
-they are done (PR #581 review). Their open issues (backlog, todo, in progress, in review) move to
+they are done (PR #581 review); rituals attested against a closed
+duplicate are attested again on the kept sprint. Their open issues (backlog, todo, in progress, in review) move to
 the sprint that stays active, as a rotation would move them. Points
 already spent stay on the sprint they were charged to, and its budget
 transactions are untouched. Nothing is deleted.

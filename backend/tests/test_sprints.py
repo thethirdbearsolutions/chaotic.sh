@@ -1739,3 +1739,6 @@ async def test_an_activation_that_loses_the_race_is_a_409(client, auth_headers, 
     r = await client.patch(f"/api/sprints/{planned.id}", headers=auth_headers, json={"status": "active"})
     assert r.status_code == 409, r.text
     assert "already has an active sprint" in r.json()["detail"]
+    await planned.refresh()
+    assert planned.status == SprintStatus.PLANNED
+    assert await OxydeSprint.objects.filter(project_id=test_project.id, status=SprintStatus.ACTIVE).count() == 1
