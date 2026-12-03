@@ -2266,6 +2266,39 @@ describe('issue-detail-view', () => {
             expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
         });
 
+        it('a second remote change after the warning warns again (CHT-1268)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            document.getElementById('edit-description').value = 'my version';
+            const saveBtn = document.getElementById('save-description-edit');
+            saveBtn.click(); // blocked, warns
+            await new Promise(r => setTimeout(r, 0));
+
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'a third version' });
+            saveBtn.click(); // the remote moved again: blocked again
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).not.toHaveBeenCalled();
+            expect(document.getElementById('description-draft-warning').textContent).toContain('changed AGAIN');
+
+            saveBtn.click(); // nothing new since the second warning: overwrite
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledTimes(1);
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
+        it('no warning when the remote already holds exactly my text (PR #580 review I2)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'my version' });
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
         it('a remote update that did NOT touch the description does not block Save', async () => {
             await viewIssue('issue-1');
             await editDescription('issue-1');

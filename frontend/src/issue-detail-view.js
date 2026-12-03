@@ -1346,17 +1346,27 @@ export async function editDescription(issueId) {
     // Saving again proceeds as an explicit overwrite — safe because every
     // description edit is snapshotted into the revision history (CHT-1243),
     // so the overwritten version stays recoverable via Description history.
-    let remoteConflictAcknowledged = false;
+    // The remote description the conflict warning was shown for: Save
+    // again overwrites only while the remote still matches it, so a third
+    // writer after the warning warns again (CHT-1268).
+    let remoteConflictWarnedFor = null;
     document.getElementById('save-description-edit').addEventListener('click', async () => {
         if (descriptionSubmitting) return;
         const description = document.getElementById('edit-description')?.value;
         if (description === undefined) return;
         const remoteDescription = remoteIssueDuringEdit ? (remoteIssueDuringEdit.description || '') : null;
-        if (remoteDescription !== null && remoteDescription !== (issue.description || '') && !remoteConflictAcknowledged) {
-            remoteConflictAcknowledged = true;
+        // The remote already holding exactly this text is no conflict
+        // (PR #580 review I2).
+        if (remoteDescription !== null && remoteDescription !== (issue.description || '')
+            && remoteDescription !== description && remoteDescription !== remoteConflictWarnedFor) {
+            const again = remoteConflictWarnedFor !== null;
+            remoteConflictWarnedFor = remoteDescription;
             const warnEl = document.getElementById('description-draft-warning');
             if (warnEl) {
-                warnEl.textContent = 'This description was changed by someone else while you were editing — review your text, then Save again to overwrite their version. It will stay recoverable via Description history.';
+                warnEl.textContent = again
+                    ? 'This description was changed AGAIN by someone else since the last warning, so nothing was saved. Review your text, then Save again to overwrite their newer version. It will stay recoverable via Description history.'
+                    : 'This description was changed by someone else while you were editing, so nothing was saved. Review your text, then Save again to overwrite their version. It will stay recoverable via Description history.';
+                warnEl.scrollIntoView?.({ block: 'nearest' });
                 warnEl.classList.remove('hidden');
             }
             return;
