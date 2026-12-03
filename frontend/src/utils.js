@@ -266,7 +266,9 @@ export function isImageAvatar(avatar) {
 export function shownAvatar(avatar) {
     if (typeof avatar !== 'string' || !avatar) return null;
     if (isImageAvatar(avatar)) return avatar;
-    return /^[a-z][a-z0-9+.-]*:/i.test(avatar) || avatar.startsWith('/') ? null : avatar;
+    // The server's rule (check_avatar_source): scheme://..., data: and paths
+    // are never text. "note: hi" is.
+    return /^[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(avatar) || /^data:/i.test(avatar) || /^[\\/]/.test(avatar) ? null : avatar;
 }
 
 /**

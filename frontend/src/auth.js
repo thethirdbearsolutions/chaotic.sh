@@ -158,7 +158,8 @@ export function updateUserInfo() {
     // utils.shownAvatar's rule: a URL we do not load is not shown as text
     // either (CHT-2003).
     const raw = user.avatar_url;
-    const avatar = raw && !isImageAvatar(raw) && (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('/')) ? null : raw;
+    const avatar = raw && !isImageAvatar(raw)
+      && (/^[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(raw) || /^data:/i.test(raw) || /^[\\/]/.test(raw)) ? null : raw;
     if (avatar) {
       if (isImageAvatar(avatar)) {
         avatarEl.className = 'avatar-small';

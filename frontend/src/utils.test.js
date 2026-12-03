@@ -744,11 +744,17 @@ describe('avatar sources (CHT-2003)', async () => {
   });
   it('shows nothing for a refused URL, and keeps an emoji', () => {
     expect(shownAvatar('http://tracker.example/pixel.gif')).toBeNull();
-    expect(shownAvatar('javascript:alert(1)')).toBeNull();
+    expect(shownAvatar('javascript:alert(1)')).toBe('javascript:alert(1)'); // text, escaped where shown
     expect(shownAvatar('/api/users/me')).toBeNull();
     expect(shownAvatar('🦉')).toBe('🦉');
     expect(shownAvatar('https://example.com/a.png')).toBe('https://example.com/a.png');
     expect(shownAvatar(null)).toBeNull();
+    // The server keeps "note: hi" as text and refuses the rest (CHT-2003).
+    expect(shownAvatar('note: hi')).toBe('note: hi');
+    expect(shownAvatar('//tracker.example/p.gif')).toBeNull();
+    expect(shownAvatar('\\\\tracker.example\\p.gif')).toBeNull();
+    expect(shownAvatar('data:text/plain,hi')).toBeNull();
+    expect(shownAvatar('javascript://x')).toBeNull();
   });
   it('renders an old http avatar as the initial, never as an image or as text', () => {
     const html = renderAvatar({ name: 'ada', avatar_url: 'http://tracker.example/pixel.gif' });

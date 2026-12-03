@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- A teammate can no longer set a profile picture that tells them who viewed it. Avatars for people and agents must now be an `https://` URL, an inline PNG, JPEG, WebP or GIF, an uploaded photo, or an emoji; anything else is refused with the reason shown, and old `http://` avatars are no longer loaded (CHT-2003).
+- Avatars for people and agents must now be an emoji, an `https://` image URL, an inline PNG, JPEG, WebP or GIF, or an uploaded photo. Plain `http://` and other addresses are refused with the reason shown, and old `http://` avatars are no longer loaded. An https picture's host still sees who fetches it (CHT-2003).
 - In the web app, HTML written into a comment, description, document or ritual note can no longer reach the page's own elements. `<div id="modal-content">` used to hijack the app's dialogs and `<label for="...">` could click its buttons; ids and names are now prefixed `user-content-`, so a hand-written `#anchor` link no longer jumps (CHT-2075).
 - On an issue page in the web app, the description's Edit button now turns to "Draft" as soon as you change the description in the Edit Issue dialog, and back to "Edit" when you undo that or discard the draft with Cancel in the page's description editor. It used to wait for a redraw (CHT-1235).
 - `chaotic status` now names the global config directory it reads, and `status --json` reports it as `global_config_dir`. With `CHAOTIC_HOME=/srv/chaotic` set, the header reads `(global /srv/chaotic)` instead of always claiming `~/.chaotic` (CHT-1196).

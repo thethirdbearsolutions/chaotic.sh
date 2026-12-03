@@ -824,6 +824,11 @@ describe('extractErrorMessage with field validation errors (CHT-2003)', async ()
     error.detail = [{ loc: ['body', 'avatar_url'], msg: 'An avatar URL must use https, not http.' }];
     expect(extractErrorMessage(error)).toBe('An avatar URL must use https, not http.');
   });
+  it('drops pydantic\'s "Value error, " prefix', () => {
+    const error = new Error('An error occurred');
+    error.detail = [{ msg: 'Value error, A name must not be blank.' }];
+    expect(extractErrorMessage(error)).toBe('A name must not be blank.');
+  });
   it('falls back to the message when the list has no msg', () => {
     const error = new Error('An error occurred');
     error.detail = [{}];

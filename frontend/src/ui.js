@@ -257,7 +257,10 @@ export function extractErrorMessage(error) {
     // come first: api.js gives them only the generic message "An error
     // occurred", which hid the server's reason (CHT-2003).
     if (Array.isArray(error.detail)) {
-        const msgs = error.detail.map(d => (d && typeof d.msg === 'string' ? d.msg : '')).filter(Boolean);
+        // Pydantic prefixes a plain ValueError's text with "Value error, ".
+        const msgs = error.detail
+            .map(d => (d && typeof d.msg === 'string' ? d.msg.replace(/^Value error, /, '') : ''))
+            .filter(Boolean);
         if (msgs.length) return msgs.join('; ');
     }
 
@@ -271,10 +274,6 @@ export function extractErrorMessage(error) {
     if (detail) {
         if (typeof detail === 'string') return detail;
         if (typeof detail === 'object' && detail.message) return detail.message;
-        // FastAPI validation errors: [{loc: [...], msg: "...", type: "..."}]
-        if (Array.isArray(detail)) {
-            return detail.map(d => d.msg || JSON.stringify(d)).join('; ');
-        }
     }
 
     return 'An unknown error occurred';
