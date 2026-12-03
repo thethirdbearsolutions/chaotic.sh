@@ -190,10 +190,19 @@ Set it up on day one:
    chaotic await issue ENG-40 --type commented --timeout 110m --json
    ```
 
-   - Exit **0**: a comment arrived; it is on stdout. Read it, act, re-arm.
-   - Exit **124**: the timeout passed with nothing new. Just re-arm.
-   - Anything else (1, 2): something is wrong (auth, a deleted ticket);
-     look at stderr before re-arming.
+   - Exit **0**: a comment arrived.
+   - Exit **124**: the timeout passed with nothing new. A ticket deleted
+     while you wait also ends this way; the next `await` then exits 1.
+   - Anything else (1 for auth or a missing ticket, 2 for a mistyped
+     command): look at stderr before re-arming.
+
+   **Treat the wake-up as a signal, not as the message.** `await` reports
+   one event, the first that matches, and only events after it started.
+   Two comments posted together wake you once, and a comment posted while
+   you were handling the last one never wakes you. So after every exit 0
+   or 124, read the channel and handle every comment newer than the last
+   one you handled, and re-read until there is nothing new before you
+   re-arm.
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions
@@ -206,17 +215,40 @@ commands.** Claude Code stops a background command after 2 hours, so a
 longer wait is cut off without a 124 and the session may not notice.
 `110m` leaves a margin. Without `--timeout`, `await` waits forever.
 
-A re-arm loop for a shell harness:
+A loop for a shell harness that handles every comment once (it needs
+`jq`). It remembers the id of the last comment it handled, not a
+timestamp, and stops if a read fails:
 
 ```bash
+channel() { chaotic issue view ENG-40 --last 100 --json; }
+out=$(channel) || exit 1
+seen=$(echo "$out" | jq -r '.comments[-1].id // ""')   # start from now
 while true; do
-  chaotic await issue ENG-40 --type commented --timeout 110m --json > /tmp/next.json
+  # Handle everything after `seen`, re-reading until nothing is new.
+  while true; do
+    out=$(channel) || break 2        # auth, network, a deleted ticket: stop and look
+    new=$(echo "$out" | jq -c --arg seen "$seen" \
+      '.comments | (map(.id) | index($seen)) as $i | if $i == null then . else .[$i + 1:] end')
+    [ "$new" = "[]" ] && break
+    echo "$new" | jq -c '.[]' | while read -r comment; do
+      : # ... handle "$comment" ...
+    done
+    seen=$(echo "$new" | jq -r '.[-1].id')
+  done
+  chaotic await issue ENG-40 --type commented --timeout 110m --json > /dev/null
   code=$?
-  [ "$code" -eq 124 ] && continue      # nothing new: wait again
-  [ "$code" -ne 0 ] && break           # an error: stop and look
-  # ... handle /tmp/next.json ...
+  [ "$code" -ne 0 ] && [ "$code" -ne 124 ] && break   # an error: stop and look
 done
 ```
+
+- Your own comments are in what the loop reads. If your handler replies
+  on the channel, skip comments whose `author_id` is your own, or it will
+  answer itself.
+- The loop reads the newest 100 comments. If more than 100 arrive between
+  two reads, or the comment it last handled is deleted, it handles the
+  whole window again, so make handling a comment twice harmless.
+- A comment that lands in the instant between the last read and `await`
+  starting waits for the next wake, at most one timeout later.
 
 ## MCP server (`chaotic mcp`)
 

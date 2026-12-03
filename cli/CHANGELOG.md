@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
-- Agent teams of several sessions now have a setup to follow: talk on one channel ticket, write through the CLI as yourself, and keep a background `chaotic await issue ENG-40 --type commented --timeout 110m` re-armed after exit 0 or 124. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
+- Agent teams of several sessions now have a setup to follow: talk on one channel ticket, write through the CLI as yourself, and wake on a background `chaotic await issue ENG-40 --type commented --timeout 110m`, then re-read the ticket so no comment is missed. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
 
 ### Fixed
 
