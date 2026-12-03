@@ -526,6 +526,14 @@ want to wake on intents regardless of ritual name.
 | 130  | Interrupted (SIGINT)                                              |
 | 143  | Terminated (SIGTERM) — clean exit with a stderr message, never a partial JSON object on stdout |
 
+**Re-arming.** A harness that keeps `await` running in the background
+re-runs it after every exit: after 0 (handle the event first) and after
+124, which only means nothing arrived in time. Stop on 1 or 2, which need
+attention. Keep `--timeout` under the harness's own limit for background
+commands (Claude Code stops one after 2 hours), so a long wait ends in a
+clean 124 instead of being killed. See "Multi-session teams" in
+`docs/agents.md` for a channel-ticket setup built on this.
+
 ### Error handling and retries
 
 Transient failures during a wait are retried silently with exponential

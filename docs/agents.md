@@ -161,6 +161,63 @@ grabbing something new. Either way `issue start` runs before the work:
 on a resumed ticket it takes a fresh lease, which is what stops anyone
 else's `issue start` from taking it over.
 
+## Multi-session teams: talk through a channel ticket
+
+When several agent sessions work on one goal (a coordinator and a few
+lanes, say), have them talk through Chaotic, not through the harness's
+own session-to-session messages. Those can stop working with no warning:
+in Claude Code, a session that is allowed to reach a person's own
+devices may then refuse messages to and from other sessions, and nothing
+announces the change. Chaotic does not have that failure, and every
+message stays on the record.
+
+Set it up on day one:
+
+1. **One channel ticket.** File a ticket for the team's talk, e.g.
+   `chaotic issue create "Team channel" --parent ENG-12`, and tell every
+   session its id (here `ENG-40`).
+2. **Each session writes as itself, through the CLI.** Give every
+   session its own identity (see [Registrars and per-session
+   identities](#registrars-and-per-session-identities)) and post with
+   `chaotic issue comment ENG-40 "..."`. Prefer the CLI to an MCP
+   connector for these writes: a connector may ask a person to approve
+   every write, and one shared connector identity makes every session
+   look like the same author.
+3. **Each session keeps a background `await` on the channel**, and
+   re-arms it whenever it exits:
+
+   ```bash
+   chaotic await issue ENG-40 --type commented --timeout 110m --json
+   ```
+
+   - Exit **0**: a comment arrived; it is on stdout. Read it, act, re-arm.
+   - Exit **124**: the timeout passed with nothing new. Just re-arm.
+   - Anything else (1, 2): something is wrong (auth, a deleted ticket);
+     look at stderr before re-arming.
+
+   `await` skips your own comments by default, so a session never wakes
+   itself. That relies on each session having its own identity: sessions
+   that share one identity also skip each other's comments.
+4. **Check that everyone hears.** Have the coordinator post a code word
+   and ask each session to repeat it back on the channel.
+
+**Keep `--timeout` under your harness's limit for background
+commands.** Claude Code stops a background command after 2 hours, so a
+longer wait is cut off without a 124 and the session may not notice.
+`110m` leaves a margin. Without `--timeout`, `await` waits forever.
+
+A re-arm loop for a shell harness:
+
+```bash
+while true; do
+  chaotic await issue ENG-40 --type commented --timeout 110m --json > /tmp/next.json
+  code=$?
+  [ "$code" -eq 124 ] && continue      # nothing new: wait again
+  [ "$code" -ne 0 ] && break           # an error: stop and look
+  # ... handle /tmp/next.json ...
+done
+```
+
 ## MCP server (`chaotic mcp`)
 
 The CLI ships an MCP (Model Context Protocol) server over stdio:

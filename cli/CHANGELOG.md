@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Added
+
+- Agent teams of several sessions now have a setup to follow: talk on one channel ticket, write through the CLI as yourself, and keep a background `chaotic await issue ENG-40 --type commented --timeout 110m` re-armed after exit 0 or 124. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
+
 ### Fixed
 
 - On an issue page in the web app, the description's Edit button now turns to "Draft" as soon as you change the description in the Edit Issue dialog, and back to "Edit" when you undo that or discard the draft with Cancel in the page's description editor. It used to wait for a redraw (CHT-1235).
