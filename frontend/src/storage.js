@@ -133,6 +133,10 @@ export function setCommentDraft(issueId, content) {
 //   server description and a warning points at the inline editor — because
 //   the modal's failure mode is worse: a user editing an unrelated field
 //   (title, status) would silently commit a stale forgotten draft on save.
+//   While such a draft is left unloaded the modal's description is
+//   read-only and the modal never writes this slot, so the draft survives
+//   until it is reviewed inline (CHT-2162). A draft equal to the live
+//   description has nothing to review and is ignored.
 // - Both surfaces clear the draft on successful save; the inline editor's
 //   confirmed Cancel deletes it too.
 
