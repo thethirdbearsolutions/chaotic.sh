@@ -2,7 +2,7 @@
  * The shared helpers left in gate-approvals.js once the Approvals tab
  * folded into the Inbox (CHT-2032).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderMarkdown, formatRelativeTime } from './gate-approvals.js';
 
 describe('renderMarkdown', () => {
@@ -11,6 +11,54 @@ describe('renderMarkdown', () => {
         expect(html).toContain('<strong>bold</strong>');
         expect(html).not.toContain('<script');
         expect(html).not.toContain('data-action');
+    });
+
+    it('prefixes ids and names from content so they cannot clobber the page (CHT-2075)', () => {
+        const html = renderMarkdown(
+            '<div id="modal-content">x</div> <img name="avatar" src="x.png">'
+            + ' <svg><a id="app"><text>t</text></a></svg> <math><mi id="sidebar">x</mi></math>'
+        );
+        expect(html).toContain('id="user-content-modal-content"');
+        expect(html).toContain('name="user-content-avatar"');
+        expect(html).not.toMatch(/id="(modal-content|app|sidebar)"/);
+        expect(html).not.toMatch(/name="avatar"/);
+    });
+
+    it('drops attributes that point at another element by id (PR #576 review)', () => {
+        const html = renderMarkdown(
+            '<label for="btn-create-issue">click</label> <button form="login-form">go</button>'
+            + ' <input list="x"> <td headers="h"></td> <img usemap="#m" src="x.png">'
+            + ' <span aria-labelledby="a" aria-controls="b" aria-describedby="c">s</span>'
+            + ' <button popovertarget="p">p</button>'
+        );
+        for (const attr of ['for=', 'form=', 'list=', 'headers=', 'usemap=', 'aria-labelledby=',
+            'aria-controls=', 'aria-describedby=', 'popovertarget=']) {
+            expect(html).not.toContain(attr);
+        }
+        expect(html).toContain('click');
+    });
+
+    it('a rendered comment cannot hijack getElementById or click an app button', () => {
+        document.body.innerHTML = '<div id="modal-content">app</div><button id="btn-create-issue"></button><div id="comment"></div>';
+        try {
+            const clicked = vi.fn();
+            document.getElementById('btn-create-issue').addEventListener('click', clicked);
+            document.getElementById('comment').innerHTML = renderMarkdown(
+                '<p id="modal-content">evil</p><label for="btn-create-issue">here</label>'
+            );
+            expect(document.getElementById('modal-content').textContent).toBe('app');
+            expect(document.querySelectorAll('[id="modal-content"]')).toHaveLength(1);
+            document.querySelector('#comment label').click();
+            expect(clicked).not.toHaveBeenCalled();
+        } finally {
+            document.body.innerHTML = '';
+        }
+    });
+
+    it('markdown headings and links render without ids and keep their href', () => {
+        const html = renderMarkdown('## Plan\n\nSee [docs](https://example.com/a#b).');
+        expect(html).toContain('<h2>Plan</h2>');
+        expect(html).toContain('href="https://example.com/a#b"');
     });
 
     it('renders nothing for no content', () => {
