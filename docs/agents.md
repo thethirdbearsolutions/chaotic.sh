@@ -217,16 +217,17 @@ longer wait is cut off without a 124 and the session may not notice.
 
 A loop for a shell harness that handles every comment once (it needs
 `jq`). It remembers the id of the last comment it handled, not a
-timestamp, and stops if a read fails:
+timestamp, and stops with the error and a non-zero exit if a read or
+the wait fails:
 
 ```bash
 channel() { chaotic issue view ENG-40 --last 100 --json; }
-out=$(channel) || exit 1
+out=$(channel) || { echo "$out" >&2; exit 1; }
 seen=$(echo "$out" | jq -r '.comments[-1].id // ""')   # start from now
 while true; do
   # Handle everything after `seen`, re-reading until nothing is new.
   while true; do
-    out=$(channel) || break 2        # auth, network, a deleted ticket: stop and look
+    out=$(channel) || { echo "$out" >&2; exit 1; }   # auth, network, a deleted ticket
     new=$(echo "$out" | jq -c --arg seen "$seen" \
       '.comments | (map(.id) | index($seen)) as $i | if $i == null then . else .[$i + 1:] end')
     [ "$new" = "[]" ] && break
@@ -237,7 +238,7 @@ while true; do
   done
   chaotic await issue ENG-40 --type commented --timeout 110m --json > /dev/null
   code=$?
-  [ "$code" -ne 0 ] && [ "$code" -ne 124 ] && break   # an error: stop and look
+  [ "$code" -ne 0 ] && [ "$code" -ne 124 ] && exit "$code"   # an error: its reason is on stderr
 done
 ```
 
