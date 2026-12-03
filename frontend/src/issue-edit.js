@@ -104,6 +104,11 @@ export async function showEditIssueModal(issueId) {
         const descEl = document.getElementById('edit-issue-description');
         if (descEl) {
             const draft = getDescriptionDraft(issueId);
+            // A stale draft left unloaded keeps the draft slot to itself
+            // until the user reviews it on the issue page (CHT-2162): typing
+            // here would otherwise overwrite it with the first keystroke,
+            // and typing back to the saved text would delete it.
+            let keepStaleDraft = false;
             if (draft) {
                 const base = getDescriptionDraftBase(issueId);
                 const warnEl = document.getElementById('edit-issue-description-draft-warning');
@@ -113,12 +118,16 @@ export async function showEditIssueModal(issueId) {
                         warnEl.textContent = 'Restored your unsaved description draft.';
                         warnEl.classList.remove('hidden');
                     }
-                } else if (warnEl) {
-                    warnEl.textContent = 'You have an unsaved description draft from an older version of this description — it was not loaded here. Open the description editor on the issue page to review it.';
-                    warnEl.classList.remove('hidden');
+                } else {
+                    keepStaleDraft = true;
+                    if (warnEl) {
+                        warnEl.textContent = 'You have an unsaved description draft from an older version of this description. It was not loaded here, and edits here are not saved as a draft, so it stays as it is. Open the description editor on the issue page to review it.';
+                        warnEl.classList.remove('hidden');
+                    }
                 }
             }
             descEl.addEventListener('input', () => {
+                if (keepStaleDraft) return;
                 const val = descEl.value;
                 if (val !== (issue.description || '')) {
                     setDescriptionDraft(issueId, val, issue.description || '');

@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, the Edit Issue dialog no longer deletes an older description draft it tells you to review on the issue page. Typing in the dialog's description used to overwrite that draft, and typing back to the saved text erased it (CHT-2162).
 - On an issue page in the web app, the description's Edit button now turns to "Draft" as soon as you change the description in the Edit Issue dialog, and back to "Edit" when you undo that or discard the draft with Cancel in the page's description editor. It used to wait for a redraw (CHT-1235).
 - `chaotic status` now names the global config directory it reads, and `status --json` reports it as `global_config_dir`. With `CHAOTIC_HOME=/srv/chaotic` set, the header reads `(global /srv/chaotic)` instead of always claiming `~/.chaotic` (CHT-1196).
 - Scripts can now use `--json` with `whoami`, `budget`, `ritual pending`, `ritual status`, `ritual history`, `ritual group list`, `template export` and `profile list`/`current`/`show`, which used to ignore it. Not being logged in or having no team or project set is now a JSON error too. `ritual status` with a blank ticket id now exits 2, not 0 (CHT-1181).
