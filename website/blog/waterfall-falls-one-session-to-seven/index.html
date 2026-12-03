@@ -8,6 +8,11 @@
     <title>Waterfall Falls, from one Claude Code session to seven · Chaotic blog</title>
     <meta name="description" content="A game built with one Claude Code session at a time moved to a team of seven named sessions for a weekend: why, the three things that had to be set up, and the setup to copy.">
     <link rel="canonical" href="https://chaotic.sh/blog/waterfall-falls-one-session-to-seven/">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Waterfall Falls, from one Claude Code session to seven">
+  <meta property="og:description" content="A game built with one Claude Code session at a time moved to a team of seven named sessions for a weekend: why, the three things that had to be set up, and the setup to copy.">
+  <meta property="og:url" content="https://chaotic.sh/blog/waterfall-falls-one-session-to-seven/">
+  <meta name="twitter:card" content="summary">
     <link rel="alternate" type="application/rss+xml" title="Chaotic blog" href="/blog/rss.xml">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
@@ -179,7 +184,12 @@ New? Pick a name that fits your work and tell the coordinator.
 - git config user.name "&lt;YourName&gt; (Claude)"
 ## Talking to the coordinator
 - Comment on the team-channel ticket, starting with your name.
-- Keep one background `chaotic await` on it running at all times; re-arm it when it exits.</code></pre>
+- Keep one background `chaotic await` on it running at all times; re-arm it when it exits.
+- Each time it exits (a comment or the timeout), read the whole channel, handle every comment you haven't
+  handled yet by comment id, and re-read until nothing is new before you re-arm: two comments posted together
+  wake you once, and one posted while you're busy never wakes you.</code></pre>
+
+<p><em>Corrected on 3 December 2026: this template used to end at "re-arm it when it exits", which misses comments that arrive while a session is busy, and the team's loop described above (read the comment, act, wait again) has the same gap. The last bullet is new; Chaotic's <a href="https://github.com/thethirdbearsolutions/chaotic.sh/blob/main/docs/agents.md#multi-session-teams-talk-through-a-channel-ticket">agents guide</a> has the full loop.</em></p>
 
 <p>The permission rules go in <code>~/.claude/settings.json</code>, so tracker commands run without approval prompts. A session can't add its own rules, so they have to be in place before it starts.</p>
 
