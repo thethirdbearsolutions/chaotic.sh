@@ -732,3 +732,28 @@ describe('isImageAvatar and uploaded pictures (CHT-1992)', async () => {
     expect(isImageAvatar('🦉')).toBe(false);
   });
 });
+
+describe('avatar sources (CHT-2003)', async () => {
+  const { isImageAvatar, shownAvatar, renderAvatar } = await import('./utils.js');
+  it('loads only https, inline PNG/JPEG/WebP/GIF and uploads', () => {
+    expect(isImageAvatar('https://example.com/a.png')).toBe(true);
+    expect(isImageAvatar('data:image/webp;base64,AAAA')).toBe(true);
+    expect(isImageAvatar('http://tracker.example/pixel.gif')).toBe(false);
+    expect(isImageAvatar('data:image/svg+xml;base64,PHN2Zz4=')).toBe(false);
+    expect(isImageAvatar('data:text/plain,hi')).toBe(false);
+  });
+  it('shows nothing for a refused URL, and keeps an emoji', () => {
+    expect(shownAvatar('http://tracker.example/pixel.gif')).toBeNull();
+    expect(shownAvatar('javascript:alert(1)')).toBeNull();
+    expect(shownAvatar('/api/users/me')).toBeNull();
+    expect(shownAvatar('🦉')).toBe('🦉');
+    expect(shownAvatar('https://example.com/a.png')).toBe('https://example.com/a.png');
+    expect(shownAvatar(null)).toBeNull();
+  });
+  it('renders an old http avatar as the initial, never as an image or as text', () => {
+    const html = renderAvatar({ name: 'ada', avatar_url: 'http://tracker.example/pixel.gif' });
+    expect(html).not.toContain('<img');
+    expect(html).not.toContain('tracker');
+    expect(html).toContain('>A<');
+  });
+});

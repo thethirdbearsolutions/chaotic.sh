@@ -1,4 +1,5 @@
 """User schemas."""
+import re
 import unicodedata
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -52,6 +53,37 @@ def clean_name(v):
     return v
 
 
+# An avatar picture every viewer's browser loads, so only sources that
+# cannot track them or warn about mixed content (CHT-2003): an https URL,
+# an inline PNG/JPEG/WebP/GIF, or an uploaded picture (/api/avatars/...,
+# set by the upload routes). Anything else without a scheme is an emoji
+# or short text and is shown as text.
+_DATA_IMAGE_RE = re.compile(r"data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*", re.ASCII)
+_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+
+
+def check_avatar_source(v: str | None) -> str | None:
+    """Refuse an avatar that is a URL other than https or an inline image."""
+    if v is None or not _SCHEME_RE.match(v):
+        return v
+    scheme = v.split(":", 1)[0].lower()
+    if scheme == "https":
+        if not v.lower().startswith("https://") or len(v) <= len("https://"):
+            raise ValueError("An avatar URL must look like https://host/path.")
+        return "https" + v[len("https"):]
+    if scheme == "data":
+        if not _DATA_IMAGE_RE.fullmatch(v):
+            raise ValueError("An inline avatar must be a base64 PNG, JPEG, WebP or GIF (data:image/png;base64,...).")
+        return v
+    if scheme == "http":
+        raise ValueError("An avatar URL must use https, not http.")
+    # Not a URL we load (an emoji reads as text, and so does "note: ..."):
+    # only a value shaped like scheme://... is refused.
+    if v[len(scheme) + 1:].startswith("//"):
+        raise ValueError("An avatar URL must use https.")
+    return v
+
+
 class ProfileFields(BaseModel):
     """``bio`` (markdown), ``pronouns``, ``tagline`` and ``avatar_url`` (one line each),
     as written by the member (CHT-1979). Each is trimmed and cleaned of
@@ -82,6 +114,11 @@ class ProfileFields(BaseModel):
             v = " ".join(_clean_text(v).split())
             return v or None
         return v
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _avatar_source(cls, v):
+        return check_avatar_source(v)
 
 
 class UserUpdate(ProfileFields):
