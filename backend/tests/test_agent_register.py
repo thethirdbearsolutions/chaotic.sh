@@ -605,7 +605,7 @@ class TestRegisterOnly:
         from app.auth.access import READS_WITH_BOOKKEEPING, Access, access_of
 
         triggers = re.compile(
-            r"\.(release_expired_leases|release_lease_if_expired|list_ready_issues|ensure_sprints_exist"
+            r"\.(release_expired_leases|release_lease_if_expired|list_ready_issues|ensure_sprints_exist(?:_reporting)?"
             r"|check_limbo|maybe_clear_limbo_for_project|get_issues_with_pending_gates"
             r"|get_issues_with_pending_approvals)\("
         )
