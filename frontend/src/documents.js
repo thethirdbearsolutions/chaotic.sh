@@ -1620,24 +1620,31 @@ export async function handleUpdateDocument(event, documentId) {
     sprint_id: sprintId,
   };
 
-  // Only run the staleness pre-check when the modal's warning element is
-  // present — an intercept with nowhere to explain itself would just be a
-  // save that silently does nothing.
   // One save at a time (PR #580 review C1): a second submit racing the
   // first's GET would find the version the first just warned about and
-  // overwrite it.
+  // overwrite it. The button says so while a save is in flight (review N1).
   if (editDocSaving) return false;
   editDocSaving = true;
+  const submitBtn = event?.target?.querySelector?.('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
   try {
     return await saveDocumentEdit(documentId, data);
   } finally {
     editDocSaving = false;
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
 async function saveDocumentEdit(documentId, data) {
+  // Only run the staleness pre-check when the modal's warning element is
+  // present — an intercept with nowhere to explain itself would just be a
+  // save that silently does nothing.
   const conflictWarnEl = document.getElementById('edit-doc-content-draft-warning');
-  if (conflictWarnEl && editDocBaselineId === documentId && editDocBaseline) {
+  // This save's own baseline, read before any await: another document's
+  // dialog opened meanwhile must not be compared against (review N2).
+  const baseline = editDocBaselineId === documentId ? editDocBaseline : null;
+  const warnedFor = editDocConflictWarnedFor;
+  if (conflictWarnEl && baseline) {
     let server = null;
     try {
       server = await api.getDocument(documentId);
@@ -1652,9 +1659,14 @@ async function saveDocumentEdit(documentId, data) {
     // save whose first try committed, or the same text saved from another
     // tab) is no conflict (PR #580 review I2).
     const mine = { title: data.title || '', content: data.content || '' };
-    if (now && changed(now, editDocBaseline) && changed(now, mine)
-        && (!editDocConflictWarnedFor || changed(now, editDocConflictWarnedFor))) {
-      const again = editDocConflictWarnedFor !== null;
+    if (editDocBaselineId !== documentId) {
+      // The dialog moved on to another document while this one was being
+      // checked: this save is abandoned rather than written blind.
+      return false;
+    }
+    if (now && changed(now, baseline) && changed(now, mine)
+        && (!warnedFor || changed(now, warnedFor))) {
+      const again = warnedFor !== null;
       editDocConflictWarnedFor = now;
       conflictWarnEl.textContent = again
         ? 'This document was changed AGAIN by someone else since the last warning, so nothing was saved. Review your title and text, then save again to overwrite their newer version. It will stay recoverable via "View history".'

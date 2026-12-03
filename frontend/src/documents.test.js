@@ -749,6 +749,22 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
     expect(document.getElementById('edit-doc-content-draft-warning').textContent).toContain('title');
   });
 
+  it('a save still checking when another document is opened is dropped, not compared with it (PR #580 re-review N2)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    let release;
+    api.getDocument.mockImplementation(() => new Promise(r => { release = r; }));
+    api.updateDocument.mockResolvedValue({});
+    const pending = handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+
+    api.getDocument.mockResolvedValue({ id: 'doc-2', title: 'Other', content: 'Other body', icon: '' });
+    await showEditDocumentModal('doc-2');
+    release({ id: 'doc-1', title: 'Original', content: 'Their edit', icon: '' });
+    await pending;
+    expect(api.updateDocument).not.toHaveBeenCalled();
+    expect(document.getElementById('edit-doc-content-draft-warning').classList.contains('hidden')).toBe(true);
+  });
+
   it('saves straight through when the server document is unchanged', async () => {
     await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
     document.getElementById('edit-doc-content').value = 'My edit';
