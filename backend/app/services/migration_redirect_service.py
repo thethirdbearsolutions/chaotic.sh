@@ -21,6 +21,7 @@ members of the team afterwards.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from datetime import datetime, timezone
@@ -35,6 +36,9 @@ from app.oxyde_models.migrated_scope import OxydeMigratedScope
 from app.oxyde_models.project import OxydeProject
 
 _KEY = re.compile(r"^[A-Z0-9]{2,10}$")
+_IDENTIFIER = re.compile(r"^([A-Z0-9]{2,10})-([0-9]{1,10})$")
+_HOST = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+_PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._~-]+$")
 MAX_KEY_MAP = 500
 MOVED_MESSAGE = ("This project or team moved to another Chaotic instance; it is read-only here. "
                  "Make changes there.")
@@ -42,14 +46,18 @@ MOVED_MESSAGE = ("This project or team moved to another Chaotic instance; it is 
 
 def is_moved_error(exc: BaseException | None) -> bool:
     """A write the freeze triggers refused (``RAISE(ABORT, 'moved_elsewhere')``,
-    SQLite's trigger constraint, code 1811), however the ORM wrapped it."""
-    seen = 0
-    while exc is not None and seen < 10:
-        text = str(exc)
-        if MOVED in text and "1811" in text:
-            return True
-        exc = exc.__cause__ or exc.__context__
-        seen += 1
+    SQLite's trigger constraint, code 1811): the exception itself, or the
+    one the ORM's own error (ManagerError, or the driver's RuntimeError)
+    directly wraps. Not any error raised later while handling one."""
+    from oxyde.exceptions import ManagerError
+
+    def refused(e: BaseException | None) -> bool:
+        return e is not None and MOVED in str(e) and "1811" in str(e)
+
+    if refused(exc):
+        return True
+    if isinstance(exc, ManagerError) or type(exc) is RuntimeError:
+        return refused(exc.__cause__) or (not exc.__suppress_context__ and refused(exc.__context__))
     return False
 
 
@@ -72,11 +80,29 @@ def clean_target_url(url: str) -> str:
     (backslashes, spaces, control characters), and not this instance.
     The web app sends every member's browser there."""
     raw = (url or "").strip()
-    if any(c in raw for c in "\\ \"'<>`") or any(ord(c) < 32 or ord(c) == 127 for c in raw):
-        raise MarkRefused("The target address has characters an address cannot have.")
-    parts = urlsplit(raw)
+    if any(c in raw for c in "\\ \"'<>`%") or any(ord(c) < 32 or ord(c) >= 127 for c in raw):
+        raise MarkRefused("The target address has characters an address cannot have "
+                          "(write an international domain name in its xn-- form).")
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        raise MarkRefused("The target is not a valid address.") from None
     if parts.scheme != "https" or not parts.hostname:
         raise MarkRefused("The target must be the other instance's https address, e.g. https://chaotic.example.com")
+    host = parts.hostname
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        is_ip = True
+    except ValueError:
+        is_ip = False
+    if is_ip:
+        raise MarkRefused("The target must be named by its domain name, not an IP address.")
+    if not _HOST.match(host) or "." not in host or (port is not None and not 0 < port < 65536):
+        raise MarkRefused("The target's host is not a domain name.")
+    segments = [seg for seg in parts.path.split("/") if seg]
+    if any(seg in (".", "..") or not _PATH_SEGMENT.match(seg) for seg in segments):
+        raise MarkRefused("The target's path may hold only plain segments.")
     if parts.username or parts.password or "@" in parts.netloc:
         raise MarkRefused("The target address may not carry credentials.")
     if parts.query or parts.fragment:
@@ -109,20 +135,27 @@ async def active_mark(team_id: str, project_id: str | None) -> OxydeMigratedScop
         undone_at__isnull=True, finalized_at__isnull=True, project_id__isnull=True, team_id=team_id).first()
 
 
-async def mark_for_identifier(user_id: str, team_ids: list[str], identifier: str) -> OxydeMigratedScope | None:
-    """A finalized mark whose projects had the key of ``identifier``, of
-    one of ``team_ids`` (the user's teams) or of a deleted team the user
-    was in: what an old identifier points to once its project is deleted."""
-    key = identifier.rpartition("-")[0]
-    if not _KEY.match(key):
+async def mark_for_identifier(user_id: str, team_ids: list[str],
+                              identifier: str) -> tuple[OxydeMigratedScope, str] | None:
+    """``(mark, canonical identifier)`` when ``identifier`` names an issue
+    of a project that moved and was deleted here: a finalized mark whose
+    project had that key and at least that number, of one of ``team_ids``
+    (the user's teams) or one the user was a member of when it was made
+    or finalized. None otherwise, including for anything that is not a
+    plain KEY-NUMBER identifier."""
+    m = _IDENTIFIER.match((identifier or "").upper())
+    if not m:
         return None
-    finalized = OxydeMigratedScope.objects.filter(undone_at__isnull=True, finalized_at__isnull=False)
-    rows = await finalized.filter(team_id__in=team_ids).all() if team_ids else []
-    rows += [r for r in await finalized.filter(member_ids__isnull=False).all()
-             if user_id in json.loads(r.member_ids)]
+    key, number = m.group(1), int(m.group(2))
+    if number < 1:
+        return None
+    rows = await OxydeMigratedScope.objects.filter(
+        undone_at__isnull=True, finalized_at__isnull=False, last_numbers__isnull=False).all()
     for mark_row in rows:
-        if key in json.loads(mark_row.key_map or "{}"):
-            return mark_row
+        if mark_row.team_id not in team_ids and user_id not in json.loads(mark_row.member_ids or "[]"):
+            continue
+        if number <= json.loads(mark_row.last_numbers).get(key, 0):
+            return mark_row, f"{key}-{number}"
     return None
 
 
@@ -181,6 +214,11 @@ async def mark(*, team_id: str, project_id: str | None, target_url: str, key_map
         await execute_raw("UPDATE migrated_scopes SET id = id WHERE 0", [])
         if await active_mark(team_id, project_id) is not None:
             raise MarkRefused("It is already marked as moved (or its team is); undo that mark first.")
+        if project_id is None and await OxydeMigratedScope.objects.filter(
+                team_id=team_id, project_id__isnull=False, undone_at__isnull=True,
+                finalized_at__isnull=True).count():
+            raise MarkRefused("A project of this team is marked as moved; undo that mark first, "
+                              "then mark the team with its key map.")
         projects = (await OxydeProject.objects.filter(id=project_id).all() if project_id
                     else await OxydeProject.objects.filter(team_id=team_id).all())
         keys = {p.key: key_map.get(p.key, p.key) for p in projects}
@@ -190,7 +228,14 @@ async def mark(*, team_id: str, project_id: str | None, target_url: str, key_map
         return await OxydeMigratedScope.objects.create(
             team_id=team_id, project_id=project_id, target_url=target,
             key_map=json.dumps(keys, sort_keys=True), created_by_id=by_id,
+            member_ids=json.dumps(await _member_ids(team_id)),
         )
+
+
+async def _member_ids(team_id: str) -> list[str]:
+    from app.oxyde_models.team import OxydeTeamMember
+
+    return sorted({m.user_id for m in await OxydeTeamMember.objects.filter(team_id=team_id).all()})
 
 
 async def undo(*, team_id: str, project_id: str | None, by_id: str) -> bool:
@@ -203,21 +248,25 @@ async def undo(*, team_id: str, project_id: str | None, by_id: str) -> bool:
 
 async def finalize(*, team_id: str, project_id: str | None) -> None:
     """Before deleting a marked project (or team): its marks (and, for a
-    team, its projects' marks) stop freezing, and stay as redirects."""
+    team, its projects' marks) stop freezing, and stay as redirects for
+    the numbers each project had reached, for the members of the team
+    then and when it was marked.
+
+    A team mark also freezes each of its projects: it stays in force for
+    the team's other projects, so a project's own deletion is refused
+    while its team is marked (delete the team instead)."""
     now = datetime.now(timezone.utc)
+    rows = OxydeMigratedScope.objects.filter(team_id=team_id, undone_at__isnull=True, finalized_at__isnull=True)
     if project_id is not None:
-        await OxydeMigratedScope.objects.filter(
-            project_id=project_id, undone_at__isnull=True, finalized_at__isnull=True).update(finalized_at=now)
-        # A team mark also freezes this project: it stays in force for the
-        # team's other projects, so this project's deletion is refused
-        # while the team is marked (delete the team instead).
-    else:
-        # The team's memberships go with it: keep who may still follow.
-        from app.oxyde_models.team import OxydeTeamMember
-        members = sorted(m.user_id for m in await OxydeTeamMember.objects.filter(team_id=team_id).all())
-        await OxydeMigratedScope.objects.filter(
-            team_id=team_id, undone_at__isnull=True, finalized_at__isnull=True).update(
-                finalized_at=now, member_ids=json.dumps(members))
+        rows = rows.filter(project_id=project_id)
+    members = await _member_ids(team_id)
+    for row in await rows.all():
+        projects = (await OxydeProject.objects.filter(id=row.project_id).all() if row.project_id
+                    else await OxydeProject.objects.filter(team_id=team_id).all())
+        row.finalized_at = now
+        row.member_ids = json.dumps(sorted(set(json.loads(row.member_ids or "[]")) | set(members)))
+        row.last_numbers = json.dumps({p.key: p.issue_count for p in projects}, sort_keys=True)
+        await row.save(update_fields={"finalized_at", "member_ids", "last_numbers"})
 
 
 async def is_frozen(project_id: str, team_id: str) -> bool:

@@ -22,10 +22,10 @@ async def _mark_app(client, rich, **body):
                              headers=_h(rich.user_ids["alice"]))
 
 
-async def _mark_team(client, rich):
+async def _mark_team(client, rich, expect=201):
     r = await client.post(f"/api/teams/{rich.team_id}/moved", json={"target_url": "https://new.example"},
                           headers=_h(rich.user_ids["alice"]))
-    assert r.status_code == 201, r.text
+    assert r.status_code == expect, r.text
     return r
 
 
@@ -107,9 +107,8 @@ async def test_writes_to_a_moved_project_are_refused_on_every_path(db, client):
                       "VALUES (?, ?, 'gated', ?, '2026-01-01', '2026-01-01')", [tpl, rich.team_id, _json.dumps(body)])
     _moved(await client.post(f"/api/templates/{tpl}/apply", json={"project_id": rich.project_ids["APP"]},
                              headers=alice))
-    # I3: deleting a team label the moved project's issues carry.
-    bug = (await execute_raw("SELECT id FROM labels WHERE name = 'bug'"))[0]["id"]
-    _moved(await client.delete(f"/api/labels/{bug}", headers=alice))
+    # Labels are the team's: a project mark leaves them to it (round 2, I1;
+    # test_a_project_mark_leaves_the_rest_of_the_team_working).
     after = (await execute_raw("SELECT title, priority FROM issues WHERE id = ?", [app_issue]))[0]
     assert after == before
     assert (await execute_raw("SELECT COUNT(*) AS n FROM issue_labels WHERE issue_id = ?", [app_issue]))[0]["n"] == 1
@@ -129,6 +128,8 @@ async def test_team_writes_are_refused_under_a_team_mark(db, client):
     _moved(await client.post(f"/api/teams/{t}/labels", json={"name": "fresh"}, headers=alice))
     unused = (await execute_raw("SELECT id FROM labels WHERE name = 'unused'"))[0]["id"]
     _moved(await client.patch(f"/api/labels/{unused}", json={"name": "renamed"}, headers=alice))
+    bug = (await execute_raw("SELECT id FROM labels WHERE name = 'bug'"))[0]["id"]
+    _moved(await client.delete(f"/api/labels/{bug}", headers=alice))
     _moved(await client.post(f"/api/teams/{t}/documents", json={"title": "D"}, headers=alice))
     tpl = (await execute_raw("SELECT id FROM templates LIMIT 1"))[0]["id"]
     _moved(await client.delete(f"/api/templates/{tpl}", headers=alice))
@@ -255,6 +256,8 @@ async def test_who_may_mark(db, client):
     "http://x.example", "ftp://x.example", "not a url", "https://x.example/?a=1", "javascript:alert(1)",
     "https://user:pass@evil.example", "https://evil.example\\@good.example", "https://x.example/a b",
     "https://x.example/'\"", "//x.example", "https://", "data:text/html,hi",
+    "https://x.example:99999", "https://x.example:abc", "https://x.example/%0d%0a", "https://x.example/issue/../..",
+    "https://127.0.0.1", "https://[::1]", "https://[::1", "https://\u0430pple.com", "https://localhost",
 ])
 async def test_the_target_must_be_another_instances_https_address(db, client, target):
     """I5, I6: the web app sends members' browsers there."""
@@ -317,23 +320,214 @@ async def test_mcp_tools_return_the_redirect_and_the_refusal(db, client):
 # The triggers keep up with the schema
 
 
-def test_the_freeze_lists_every_column_of_its_tables():
-    """Migration 0053 names each frozen table's columns (the UPDATE rule
-    compares them). A column added since needs a migration re-creating the
-    triggers; this fails until then."""
+def _migration():
+    """Migration 0053, which names each frozen table, its columns (the
+    UPDATE rule compares them) and its ON DELETE SET NULL columns."""
     path = pathlib.Path(__file__).resolve().parents[1] / "migrations" / "0053_freeze_moved_scopes.py"
     spec = importlib.util.spec_from_file_location("m0053", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod  # checked against a live schema below
+    return mod
+
+
+# Tables that hold no project's or team's data, so a mark does not
+# freeze them. A new table must go in TABLES (a migration re-creating the
+# triggers) or here, with its reason.
+NOT_PROJECT_DATA = {
+    "users": "accounts (a new agent scoped to a moved project or team is refused by its own trigger)",
+    "api_keys": "credentials", "auth_tokens": "credentials", "holder_sessions": "credentials",
+    "oauth_clients": "credentials", "oauth_authorization_requests": "credentials",
+    "email_verification_codes": "accounts", "user_avatars": "accounts",
+    "push_devices": "a person's devices", "push_preferences": "a person's settings",
+    "inbox_entries": "a person's inbox", "idempotency_records": "request bookkeeping",
+    "revocation_events": "audit log", "team_activities": "audit log of membership",
+    "ticket_limbo": "claim/close intents; the issues they would change are frozen",
+    "ticket_limbo_blockers": "claim/close intents",
+    "imports": "the record of imports into this instance",
+    "migrated_scopes": "the marks themselves",
+    "oxyde_migrations": "the migration record",
+}
+
+
+@pytest.mark.asyncio
+async def test_every_table_is_frozen_or_listed_as_not_project_data(db):
+    """I3: a table added later must be classified, so project data
+    cannot go unfrozen silently."""
+    mod = _migration()
+    tables = {r["name"] for r in await execute_raw(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")}
+    assert not set(mod.TABLES) & set(NOT_PROJECT_DATA)
+    assert tables == set(mod.TABLES) | set(NOT_PROJECT_DATA), tables ^ (set(mod.TABLES) | set(NOT_PROJECT_DATA))
 
 
 @pytest.mark.asyncio
 async def test_frozen_tables_columns_match_the_schema(db):
-    mod = test_the_freeze_lists_every_column_of_its_tables()
-    for table, (_cond, columns, user_refs, _ops) in mod.TABLES.items():
+    """A column added since needs a migration re-creating the triggers;
+    and every ON DELETE SET NULL column (C2) may be cleared, or deleting
+    what it points to (an account, an issue elsewhere) fails."""
+    mod = _migration()
+    for table, (_cond, columns, set_null, _ops) in mod.TABLES.items():
         actual = [r["name"] for r in await execute_raw(f'PRAGMA table_info("{table}")')]
         assert sorted(actual) == sorted(columns), table
-        assert set(user_refs) <= set(columns)
+        fks = await execute_raw(f'PRAGMA foreign_key_list("{table}")')
+        assert sorted(set_null) == sorted(r["from"] for r in fks if r["on_delete"] == "SET NULL"), table
     triggers = {r["name"] for r in await execute_raw("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
     assert {name for name, _ in mod.trigger_sql()} <= triggers
+
+
+# --------------------------------------------------------------------------
+# Round 2 of the review
+
+
+async def _issue_count(project_id):
+    return (await execute_raw("SELECT issue_count FROM projects WHERE id = ?", [project_id]))[0]["issue_count"]
+
+
+@pytest.mark.asyncio
+async def test_old_identifiers_answer_alike_whatever_another_team_has(db, client):
+    """C1, M1, M6: after the moved project is deleted, a member gets the
+    redirect for every number it had reached, whether or not another team
+    now has an issue so named; anything else answers as it would anyway."""
+    from app.oxyde_models.issue import OxydeIssue
+    from app.oxyde_models.project import OxydeProject
+    from app.oxyde_models.team import OxydeTeamMember
+
+    rich = await build_rich_team(default_root())
+    await _mark_app(client, rich)
+    alice, bob, stranger = (_h(rich.user_ids[u]) for u in ("alice", "bob", "stranger"))
+    assert await _issue_count(rich.project_ids["APP"]) == 5
+    assert (await client.delete(f"/api/projects/{rich.project_ids['APP']}", headers=alice)).status_code == 204
+
+    other_team = (await OxydeTeamMember.objects.filter(user_id=rich.user_ids["stranger"]).first()).team_id
+    theirs = await OxydeProject.objects.create(team_id=other_team, name="Theirs", key="APP", issue_count=1)
+    await OxydeIssue.objects.create(project_id=theirs.id, identifier="APP-1", number=1, title="Theirs",
+                                    creator_id=rich.user_ids["stranger"])
+    for ident in ("APP-1", "APP-2", "APP-5", "app-01"):
+        d = _moved(await client.get(f"/api/issues/identifier/{ident}", headers=bob))
+        assert d["moved_to"]["identifier"] == f"APP2-{int(ident.split('-')[1])}"
+        assert d["moved_to"]["url"] == f"https://new.example/issue/APP2-{int(ident.split('-')[1])}"
+    for ident in ("APP-6", "APP-1%3FNEXT=X", "APP-0"):
+        assert (await client.get(f"/api/issues/identifier/{ident}", headers=bob)).status_code == 404, ident
+    assert (await client.get("/api/issues/identifier/APP-1", headers=stranger)).status_code == 200
+    assert (await client.get("/api/issues/identifier/APP-2", headers=stranger)).status_code == 404
+
+    # The same team makes a new APP: its issues are its own, the rest
+    # redirect. (Identifiers are unique across the instance.)
+    await execute_raw("DELETE FROM issues WHERE project_id = ?", [theirs.id])
+    mine = await OxydeProject.objects.create(team_id=rich.team_id, name="App again", key="APP", issue_count=1)
+    await OxydeIssue.objects.create(project_id=mine.id, identifier="APP-1", number=1, title="New",
+                                    creator_id=rich.user_ids["alice"])
+    r = await client.get("/api/issues/identifier/APP-1", headers=bob)
+    assert r.status_code == 200 and r.json()["title"] == "New"
+    _moved(await client.get("/api/issues/identifier/APP-3", headers=bob))
+
+
+@pytest.mark.asyncio
+async def test_references_may_be_cleared_under_a_mark(db, client):
+    """C2: an assignee's or lead's account goes; nothing else changes."""
+    rich = await build_rich_team(default_root())
+    await _mark_app(client, rich)
+    await execute_raw("UPDATE issues SET assignee_id = NULL WHERE id = ?", [rich.issue_ids["APP-5"]])
+    await execute_raw("UPDATE projects SET lead_id = NULL WHERE id = ?", [rich.project_ids["APP"]])
+    await execute_raw("UPDATE ritual_attestations SET attested_by = NULL, approved_by = NULL")
+    await execute_raw("UPDATE budget_transactions SET user_id = NULL")
+    with pytest.raises(Exception, match="moved_elsewhere"):
+        await execute_raw("UPDATE issues SET assignee_id = ? WHERE id = ?",
+                          [rich.user_ids["alice"], rich.issue_ids["APP-5"]])
+
+
+@pytest.mark.asyncio
+async def test_a_project_mark_leaves_the_rest_of_the_team_working(db, client):
+    """I1: the team's labels, and other projects' issues linked to the
+    moved one, can still change; the moved issues' own links cannot."""
+    from app.oxyde_models.label import OxydeLabel
+
+    import uuid
+
+    rich = await build_rich_team(default_root())
+    for doc_id, project_id in ((str(uuid.uuid4()), rich.project_ids["OPS"]), (str(uuid.uuid4()), None)):
+        await execute_raw("INSERT INTO documents (id, team_id, project_id, title, content, created_at, updated_at) "
+                          "VALUES (?, ?, ?, 'Linked', '', '2026-01-01', '2026-01-01')",
+                          [doc_id, rich.team_id, project_id])
+        await execute_raw("INSERT INTO document_issues (document_id, issue_id, created_at) "
+                          "VALUES (?, ?, '2026-01-01')", [doc_id, rich.issue_ids["APP-3"]])
+    team_doc = doc_id
+    await _mark_app(client, rich)
+    alice = _h(rich.user_ids["alice"])
+    bug = await OxydeLabel.objects.get(team_id=rich.team_id, name="bug")
+    # Removing the label from the moved issue itself is a change to it.
+    r = await client.post("/api/issues/batch-update", headers=alice,
+                          json={"issue_ids": [rich.issue_ids["APP-3"]], "label_ids": []})
+    assert r.status_code == 410, r.text
+    with pytest.raises(Exception, match="moved_elsewhere"):
+        await execute_raw("DELETE FROM issue_relations WHERE issue_id = ?", [rich.issue_ids["APP-5"]])
+
+    r = await client.patch(f"/api/labels/{bug.id}", headers=alice, json={"name": "defect"})
+    assert r.status_code == 200, r.text
+    r = await client.delete(f"/api/labels/{bug.id}", headers=alice)
+    assert r.status_code == 204, r.text
+    r = await client.delete(f"/api/issues/{rich.issue_ids['OPS-1']}", headers=alice)
+    assert r.status_code == 204, r.text
+    # A team document linked to a moved issue (an OPS one goes with OPS).
+    r = await client.delete(f"/api/documents/{team_doc}", headers=alice)
+    assert r.status_code == 204, r.text
+    r = await client.delete(f"/api/projects/{rich.project_ids['OPS']}", headers=alice)
+    assert r.status_code == 204, r.text
+    # The moved issue's own rows are as they were, bar the links whose
+    # other end is gone.
+    assert (await execute_raw("SELECT count(*) AS n FROM issue_relations WHERE issue_id = ?",
+                              [rich.issue_ids["APP-3"]]))[0]["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_no_new_agent_in_a_moved_scope(db, client):
+    """I2."""
+    rich = await build_rich_team(default_root())
+    await _mark_app(client, rich)
+    alice = _h(rich.user_ids["alice"])
+    r = await client.post(f"/api/projects/{rich.project_ids['APP']}/agents", headers=alice, json={"name": "Nova"})
+    assert r.status_code == 410, r.text
+    r = await client.post(f"/api/projects/{rich.project_ids['OPS']}/agents", headers=alice, json={"name": "Nova"})
+    assert r.status_code == 201, r.text
+    await client.delete(f"/api/projects/{rich.project_ids['APP']}/moved", headers=alice)
+    await _mark_team(client, rich)
+    r = await client.post(f"/api/teams/{rich.team_id}/agents", headers=alice, json={"name": "Vega"})
+    assert r.status_code == 410, r.text
+
+
+@pytest.mark.asyncio
+async def test_a_member_removed_while_marked_keeps_the_redirects(db, client):
+    """I2: who may follow is taken when the mark is made, too."""
+    rich = await build_rich_team(default_root())
+    await _mark_team(client, rich)
+    alice, bob = _h(rich.user_ids["alice"]), _h(rich.user_ids["bob"])
+    r = await client.delete(f"/api/teams/{rich.team_id}/members/{rich.user_ids['bob']}", headers=alice)
+    assert r.status_code == 204, r.text
+    assert (await client.delete(f"/api/teams/{rich.team_id}", headers=alice)).status_code == 204
+    _moved(await client.get("/api/issues/identifier/OPS-1", headers=bob))
+
+
+@pytest.mark.asyncio
+async def test_a_team_mark_over_a_project_mark_is_refused(db, client):
+    """M3: one mark at a time, either order."""
+    rich = await build_rich_team(default_root())
+    await _mark_app(client, rich)
+    r = await _mark_team(client, rich, expect=400)
+    assert "project of this team" in r.json()["detail"]["message"]
+
+
+def test_only_a_refusal_or_what_the_orm_wraps_is_a_move():
+    """M4: an error raised later while handling a refusal is not one."""
+    from oxyde.exceptions import ManagerError
+
+    from app.services.migration_redirect_service import is_moved_error
+
+    refusal = RuntimeError("SQLite error 1811: moved_elsewhere")
+    assert is_moved_error(refusal)
+    wrapped = ManagerError("insert failed")
+    wrapped.__cause__ = refusal
+    assert is_moved_error(wrapped)
+    later = KeyError("a bug")
+    later.__context__ = refusal
+    assert not is_moved_error(later)
+    assert not is_moved_error(RuntimeError("something else"))

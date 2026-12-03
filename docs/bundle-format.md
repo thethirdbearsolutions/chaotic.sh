@@ -782,8 +782,12 @@ APP` shows it).
 From then on the project or team is **read-only in the database**:
 triggers on every table that holds its data refuse any insert, update or
 delete, whatever the code path, and the API answers such a write with
-**410 `moved_elsewhere`**. The one change still allowed is clearing a
-person's authorship when their account is deleted.
+**410 `moved_elsewhere`**, as it does creating an agent scoped to it.
+What stays allowed is what the rest of the instance needs: a reference
+is cleared when what it names is deleted (an account, say), and a link
+to the moved project (a relation, a document link, a label) goes when
+its other end is deleted. A project mark leaves the team's labels to the
+team; a team mark freezes them too.
 
 Reads keep working, so the source can still be browsed and exported,
 except for a single issue: opening one answers 410 `moved_elsewhere`
@@ -793,7 +797,8 @@ only when the issue's own page is opened, and only to an `https` address
 on another host; the CLI and MCP show it. A caller who can't see the
 issue still gets its 404, so the mark is never an oracle. The target must
 be an `https` address of another instance, with no credentials, query or
-fragment.
+fragment, named by its (ASCII) domain name, with a path of plain
+segments.
 
 To lose no change made between the export and the mark, mark first (the
 target's address is known before the import), then export and import. If
@@ -802,9 +807,11 @@ key map can be changed in place (CHT-2169), that leaves a moment unfrozen.
 
 Nothing is deleted. `--undo` lifts the mark. Deleting the project or
 team makes the move final: the mark stops freezing so the deletion can
-run, and stays as a redirect, so the old identifiers keep pointing to the
-new instance for members of the team (for a deleted team, for those who
-were members when it was deleted). Anyone else gets a 404. A project
+run, and stays as a redirect: an old identifier, up to the highest
+number the project had reached, keeps pointing to the new instance for
+members of the team, then or when it was marked. Anyone else gets a 404,
+and whether another team now has an issue of that name changes neither
+answer. A project created later with the same key keeps its own issues. A project
 under a team's mark can't be deleted on its own; delete the team.
 
 ## Writing a converter

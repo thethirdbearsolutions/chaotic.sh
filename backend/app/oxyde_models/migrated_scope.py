@@ -32,10 +32,13 @@ class OxydeMigratedScope(Model):
     # freeze lifts so the deletion can run, and the row stays so old
     # identifiers keep redirecting (CHT-2115).
     finalized_at: DateTimeUTC | None = Field(default=None)
-    # JSON list of the team's member ids, taken when a team mark is
-    # finalized: deleting the team deletes its memberships, and these are
-    # who may still follow its old identifiers.
+    # JSON list of the team's member ids, taken when the mark is made and
+    # added to when it is finalized: deleting the team deletes its
+    # memberships, and these are who may still follow its old identifiers.
     member_ids: str | None = Field(default=None)
+    # JSON object, source project key -> its highest issue number, taken
+    # when the mark is finalized: only those numbers redirect afterwards.
+    last_numbers: str | None = Field(default=None)
     undone_by_id: str | None = Field(default=None)
 
     class Meta:

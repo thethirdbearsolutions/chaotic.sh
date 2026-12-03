@@ -197,17 +197,20 @@ async def _moved(project, issue) -> None:
 
 
 async def _moved_after_deletion(user, identifier: str) -> None:
-    """An identifier no issue has any more: if its project moved and was
-    deleted here, a member of that project's team (or of the deleted
-    team, as it was then) still gets where it went; anyone else, the 404
-    a missing issue gets."""
+    """An identifier the caller has no issue for: if it was an issue of a
+    project that moved and was deleted here (a number up to the project's
+    last one then), a member of its team, or of the team when it was
+    marked or deleted, still gets where it went; anyone else, the 404 a
+    missing issue gets. Whether some other team has an issue so named
+    changes nothing."""
     from app.oxyde_models.team import OxydeTeamMember
     from app.services.migration_redirect_service import mark_for_identifier, moved
 
     team_ids = [m.team_id for m in await OxydeTeamMember.objects.filter(user_id=user.id).all()]
-    mark = await mark_for_identifier(user.id, team_ids, identifier.upper())
-    if mark is not None:
-        raise moved(mark, identifier=identifier.upper())
+    found = await mark_for_identifier(user.id, team_ids, identifier)
+    if found is not None:
+        mark, canonical = found
+        raise moved(mark, identifier=canonical)
 
 
 async def _project_of(row):
@@ -235,9 +238,10 @@ async def visible_issue_by_identifier(user, identifier: str):
 
     issue = await IssueService().get_by_identifier(identifier)
     project = await _project_of(issue)
-    if issue is None:
-        await _moved_after_deletion(user, identifier)
     if issue is None or not await can_see_project(user, project):
+        # Missing and hidden answer alike: the redirect (or the 404) does
+        # not depend on whether another team has an issue so named.
+        await _moved_after_deletion(user, identifier)
         raise not_found("Issue not found")
     await _moved(project, issue)
     return issue, project

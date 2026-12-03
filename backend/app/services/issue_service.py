@@ -2103,8 +2103,6 @@ class IssueService:
             await OxydeIssueComment.objects.filter(issue_id=issue.id).delete()
             await OxydeIssueActivity.objects.filter(issue_id=issue.id).delete()
             await OxydeIssueLabel.objects.filter(issue_id=issue.id).delete()
-            await OxydeIssueRelation.objects.filter(issue_id=issue.id).delete()
-            await OxydeIssueRelation.objects.filter(related_issue_id=issue.id).delete()
             await OxydeIssueDescriptionRevision.objects.filter(issue_id=issue.id).delete()
             # Attachment rows (CHT-1996); their blobs stay for the sweep,
             # dated now so its grace starts here.
@@ -2126,6 +2124,12 @@ class IssueService:
                 ).delete()
             await OxydeTicketLimbo.objects.filter(issue_id=issue.id).delete()
             await issue.delete()
+            # Relations after the issue: they may link to another
+            # project's issue, and a moved project's freeze lets a link go
+            # only by the cascade from its other end (CHT-2115), which
+            # deleting the issue just ran; these catch any it left.
+            await OxydeIssueRelation.objects.filter(issue_id=issue.id).delete()
+            await OxydeIssueRelation.objects.filter(related_issue_id=issue.id).delete()
 
         # The issue's inbox entries point at nothing now: settle them so a
         # syncing client drops them (CHT-1607). Best-effort, after commit.
@@ -2941,9 +2945,13 @@ class IssueService:
         return label
 
     async def delete_label(self, label) -> None:
-        """Delete a label."""
-        await OxydeIssueLabel.objects.filter(label_id=label.id).delete()
+        """Delete a label. Its issue and document links go by the foreign
+        keys' cascade, which a moved project's freeze lets through (only a
+        direct delete of a moved issue's link is refused, CHT-2115); the
+        sweep after it only catches rows a database without enforced
+        foreign keys left behind."""
         await label.delete()
+        await OxydeIssueLabel.objects.filter(label_id=label.id).delete()
 
     async def list_labels(
         self, team_id: str, skip: int = 0, limit: int = 100
