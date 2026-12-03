@@ -1527,6 +1527,7 @@ let editDocBaseline = null;
 // proceeds as an overwrite only while the server still matches it, so a
 // third writer after the warning warns again (CHT-1268).
 let editDocConflictWarnedFor = null;
+let editDocSaving = false;
 
 /**
  * Show the edit document modal
@@ -1622,6 +1623,19 @@ export async function handleUpdateDocument(event, documentId) {
   // Only run the staleness pre-check when the modal's warning element is
   // present — an intercept with nowhere to explain itself would just be a
   // save that silently does nothing.
+  // One save at a time (PR #580 review C1): a second submit racing the
+  // first's GET would find the version the first just warned about and
+  // overwrite it.
+  if (editDocSaving) return false;
+  editDocSaving = true;
+  try {
+    return await saveDocumentEdit(documentId, data);
+  } finally {
+    editDocSaving = false;
+  }
+}
+
+async function saveDocumentEdit(documentId, data) {
   const conflictWarnEl = document.getElementById('edit-doc-content-draft-warning');
   if (conflictWarnEl && editDocBaselineId === documentId && editDocBaseline) {
     let server = null;
@@ -1634,13 +1648,17 @@ export async function handleUpdateDocument(event, documentId) {
     }
     const now = server && { title: server.title || '', content: server.content || '' };
     const changed = (a, b) => a.title !== b.title || a.content !== b.content;
-    if (now && changed(now, editDocBaseline)
+    // The server already holding exactly what is being saved (a retried
+    // save whose first try committed, or the same text saved from another
+    // tab) is no conflict (PR #580 review I2).
+    const mine = { title: data.title || '', content: data.content || '' };
+    if (now && changed(now, editDocBaseline) && changed(now, mine)
         && (!editDocConflictWarnedFor || changed(now, editDocConflictWarnedFor))) {
       const again = editDocConflictWarnedFor !== null;
       editDocConflictWarnedFor = now;
       conflictWarnEl.textContent = again
-        ? 'This document was changed AGAIN by someone else since the last warning — nothing was saved. Review your text, then save again to overwrite their newer version. It will stay recoverable via "View history".'
-        : 'This document was changed by someone else while you were editing — review your text, then save again to overwrite their version. It will stay recoverable via "View history".';
+        ? 'This document was changed AGAIN by someone else since the last warning, so nothing was saved. Review your title and text, then save again to overwrite their newer version. It will stay recoverable via "View history".'
+        : 'This document was changed by someone else while you were editing, so nothing was saved. Review your title and text, then save again to overwrite their version. It will stay recoverable via "View history".';
       conflictWarnEl.scrollIntoView?.({ block: 'nearest' });
       conflictWarnEl.classList.remove('hidden');
       return false;

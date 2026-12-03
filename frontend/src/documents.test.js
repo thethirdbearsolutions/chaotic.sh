@@ -714,6 +714,41 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
     expect(api.updateDocument).toHaveBeenCalledWith('doc-1', expect.objectContaining({ content: 'My edit' }));
   });
 
+  it('a double submit while the first save is checking cannot overwrite (PR #580 review C1)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'Their edit', icon: '' });
+    api.updateDocument.mockResolvedValue({});
+
+    await Promise.all([
+      handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1'),
+      handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1'),
+    ]);
+    expect(api.updateDocument).not.toHaveBeenCalled();
+  });
+
+  it('no warning when the server already holds exactly what is being saved (PR #580 review I2)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'My edit', icon: '' });
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('a title-only remote change warns and names the title', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Renamed', content: 'Original body', icon: '' });
+    api.updateDocument.mockResolvedValue({});
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).not.toHaveBeenCalled();
+    expect(document.getElementById('edit-doc-content-draft-warning').textContent).toContain('title');
+  });
+
   it('saves straight through when the server document is unchanged', async () => {
     await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
     document.getElementById('edit-doc-content').value = 'My edit';

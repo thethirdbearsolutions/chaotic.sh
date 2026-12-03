@@ -1355,14 +1355,18 @@ export async function editDescription(issueId) {
         const description = document.getElementById('edit-description')?.value;
         if (description === undefined) return;
         const remoteDescription = remoteIssueDuringEdit ? (remoteIssueDuringEdit.description || '') : null;
-        if (remoteDescription !== null && remoteDescription !== (issue.description || '') && remoteDescription !== remoteConflictWarnedFor) {
+        // The remote already holding exactly this text is no conflict
+        // (PR #580 review I2).
+        if (remoteDescription !== null && remoteDescription !== (issue.description || '')
+            && remoteDescription !== description && remoteDescription !== remoteConflictWarnedFor) {
             const again = remoteConflictWarnedFor !== null;
             remoteConflictWarnedFor = remoteDescription;
             const warnEl = document.getElementById('description-draft-warning');
             if (warnEl) {
                 warnEl.textContent = again
-                    ? 'This description was changed AGAIN by someone else since the last warning — nothing was saved. Review your text, then Save again to overwrite their newer version. It will stay recoverable via Description history.'
-                    : 'This description was changed by someone else while you were editing — review your text, then Save again to overwrite their version. It will stay recoverable via Description history.';
+                    ? 'This description was changed AGAIN by someone else since the last warning, so nothing was saved. Review your text, then Save again to overwrite their newer version. It will stay recoverable via Description history.'
+                    : 'This description was changed by someone else while you were editing, so nothing was saved. Review your text, then Save again to overwrite their version. It will stay recoverable via Description history.';
+                warnEl.scrollIntoView?.({ block: 'nearest' });
                 warnEl.classList.remove('hidden');
             }
             return;

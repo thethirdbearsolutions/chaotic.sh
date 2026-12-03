@@ -2288,6 +2288,17 @@ describe('issue-detail-view', () => {
             expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
         });
 
+        it('no warning when the remote already holds exactly my text (PR #580 review I2)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'my version' });
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
         it('a remote update that did NOT touch the description does not block Save', async () => {
             await viewIssue('issue-1');
             await editDescription('issue-1');
