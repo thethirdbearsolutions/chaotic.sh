@@ -466,8 +466,13 @@ describe('isImageAvatar', () => {
     expect(isImageAvatar('/api/users/me')).toBe(false);
   });
 
-  it('returns true for http URLs', () => {
-    expect(isImageAvatar('http://example.com/image.png')).toBe(true);
+  it('returns false for plain http URLs, which would track viewers and warn about mixed content (CHT-2003)', () => {
+    expect(isImageAvatar('http://example.com/image.png')).toBe(false);
+  });
+
+  it('returns false for data URLs that are not a PNG, JPEG, WebP or GIF (CHT-2003)', () => {
+    expect(isImageAvatar('data:text/html;base64,PHNjcmlwdD4=')).toBe(false);
+    expect(isImageAvatar('data:image/svg+xml;base64,PHN2Zz4=')).toBe(false);
   });
 
   it('returns true for https URLs', () => {
@@ -518,6 +523,14 @@ describe('updateUserInfo', () => {
     setCurrentUser({ name: 'Test User', avatar_url: null });
     updateUserInfo();
     expect(document.getElementById('user-name').textContent).toBe('Test User');
+  });
+
+  it('shows the initial, not the link, for an old http avatar (CHT-2003)', () => {
+    setCurrentUser({ name: 'ada', avatar_url: 'http://tracker.example/p.gif' });
+    updateUserInfo();
+    const el = document.getElementById('user-avatar');
+    expect(el.querySelector('img')).toBeNull();
+    expect(el.textContent).toBe('A');
   });
 
   it('shows first letter of name as default avatar', () => {

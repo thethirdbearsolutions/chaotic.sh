@@ -125,11 +125,11 @@ export function logout() {
  */
 export function isImageAvatar(avatar) {
   // utils.isImageAvatar's rule, uploaded pictures (CHT-1992) included.
+  // Same sources as utils.isImageAvatar (CHT-2003).
   return (
     typeof avatar === 'string' &&
-    (avatar.startsWith('http://') ||
-      avatar.startsWith('https://') ||
-      avatar.startsWith('data:') ||
+    (avatar.startsWith('https://') ||
+      /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(avatar) ||
       /^\/api\/avatars\/[0-9a-f]{64}$/.test(avatar))
   );
 }
@@ -155,7 +155,11 @@ export function updateUserInfo() {
 
   const avatarEl = document.getElementById('user-avatar');
   if (avatarEl) {
-    const avatar = user.avatar_url;
+    // utils.shownAvatar's rule: a URL we do not load is not shown as text
+    // either (CHT-2003).
+    const raw = user.avatar_url;
+    const avatar = raw && !isImageAvatar(raw)
+      && (/^[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(raw) || /^data:/i.test(raw) || /^[\\/]/.test(raw)) ? null : raw;
     if (avatar) {
       if (isImageAvatar(avatar)) {
         avatarEl.className = 'avatar-small';

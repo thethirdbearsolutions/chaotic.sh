@@ -3799,6 +3799,13 @@ input[type="checkbox"] {
 }
 
 /* Stale-draft-vs-server conflict warning (CHT-1214) */
+/* A field the app has locked for now (CHT-2162): read-only must look it. */
+textarea.field-locked {
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+    cursor: not-allowed;
+}
+
 .description-draft-warning {
     margin-bottom: 8px;
     padding: 8px 12px;
