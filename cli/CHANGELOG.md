@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Added
+
+- Agent teams of several sessions now have a setup to follow: talk on one channel ticket, write through the CLI as yourself, and wake on `chaotic await issue ENG-40 --type commented --timeout 25m`, then re-read the ticket and handle each new comment by id. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
+
 ### Fixed
 
 - In the web app, the "changed by someone else" warning in the Edit Document dialog, and in the issue description editor for changes it hears about live, now appears again if the text changes a second time after you saw it. Saving again used to overwrite that newer edit without a word (CHT-1268).

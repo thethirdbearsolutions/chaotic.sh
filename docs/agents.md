@@ -161,6 +161,125 @@ grabbing something new. Either way `issue start` runs before the work:
 on a resumed ticket it takes a fresh lease, which is what stops anyone
 else's `issue start` from taking it over.
 
+## Multi-session teams: talk through a channel ticket
+
+When several agent sessions work on one goal (a coordinator and a few
+lanes, say), have them talk through Chaotic rather than through the
+harness's own session-to-session messages. Those can stop working
+without notice (in Claude Code, for example, a session that has been
+allowed to reach a person's own devices can start refusing messages to
+and from other sessions), while a ticket's comments stay readable to
+every member and stay on the record.
+
+Set it up on day one:
+
+1. **One channel ticket.** File a ticket for the team's talk, e.g.
+   `chaotic issue create "Team channel" --parent ENG-12`, and tell every
+   session its id (here `ENG-40`).
+2. **Each session writes as itself, through the CLI.** Give every
+   session its own identity (see [Registrars and per-session
+   identities](#registrars-and-per-session-identities)) and post with
+   `chaotic issue comment ENG-40 "..."`. Prefer the CLI to an MCP
+   connector for these writes: a connector may ask a person to approve
+   every write, and one shared connector identity makes every session
+   look like the same author.
+3. **Each session waits on the channel with `await`, and re-arms it
+   whenever it exits:**
+
+   ```bash
+   chaotic await issue ENG-40 --type commented --timeout 25m --json
+   ```
+
+   - Exit **0**: a comment arrived.
+   - Exit **124**: the timeout passed with nothing new. A server that
+     stayed unreachable for the whole wait, or a ticket deleted while you
+     wait, also ends this way; the next `await` then exits 1.
+   - Anything else (1 for auth or a missing ticket, 2 for a mistyped
+     command, 130/143 when interrupted): look at stderr before re-arming.
+
+   **Treat the wake-up as a signal, not as the message.** `await` reports
+   one event, the first that matches, and only events after it started.
+   Two comments posted together wake you once, and a comment posted while
+   you were handling the last one never wakes you. So after every exit 0
+   or 124, read the whole channel and handle every comment you have not
+   handled yet, by comment id, and re-read until there is nothing new
+   before you re-arm.
+
+   `await` skips your own comments by default, so a session never wakes
+   itself. That relies on each session having its own identity: sessions
+   that share one identity also skip each other's comments.
+4. **Check that everyone hears.** Have the coordinator post a code word
+   and ask each session to repeat it back on the channel.
+
+**Keep `--timeout` under your harness's limit for background
+commands.** Claude Code stops a background command at its timeout,
+30 minutes unless the command asks for more and 2 hours at most. A
+longer wait is killed without a 124, so nothing re-reads the channel
+or re-arms the wait.
+`25m` fits the default. Without `--timeout`, `await` waits forever.
+
+A loop that handles each comment once, in a long-lived shell of its own
+(a terminal or a harness loop, not a single background command, since it
+never ends). It needs `jq`. It keeps the ids of the comments it has
+handled in a file per identity that survives restarts, so it does not depend on
+comment order and picks up where it stopped; it gives each comment to
+`handle` with an empty stdin; and it stops, with the reason on stderr,
+when the handler fails or the server keeps failing:
+
+```bash
+me=$(chaotic whoami --json) && me=$(echo "$me" | jq -er '.id') || { echo "whoami failed: $me" >&2; exit 1; }
+handled=~/.chaotic-ENG-40.$me.handled   # this identity's handled ids, kept across restarts
+
+channel() {                       # the channel's comments, retrying blips
+  local out try
+  for try in 1 2 3; do
+    out=$(chaotic issue view ENG-40 --json) && { echo "$out"; return 0; }
+    [ "$try" -lt 3 ] && sleep 5
+  done
+  echo "$out" >&2; return 1
+}
+
+handle() {                        # your work; $1 is one comment as JSON.
+  :                               # Return non-zero on failure: `set -e`
+}                                 # does not apply inside it here.
+
+if [ ! -f "$handled" ]; then      # first run: start from now
+  out=$(channel) || exit 1
+  echo "$out" | jq -r '.comments[].id' > "$handled.tmp" && mv "$handled.tmp" "$handled" || exit 1
+fi
+while true; do
+  while true; do                  # handle everything new, then re-read
+    out=$(channel) || exit 1
+    new=$(echo "$out" | jq -c --rawfile seen "$handled" \
+      '($seen | split("\n") | map({(.): true}) | add // {}) as $s
+       | [.comments[] | select($s[.id] | not)]') || exit 1
+    [ "$new" = "[]" ] && break
+    while IFS= read -r comment; do
+      id=$(echo "$comment" | jq -r '.id')
+      if [ "$(echo "$comment" | jq -r '.author_id')" != "$me" ]; then
+        handle "$comment" < /dev/null || { echo "handler failed on $id" >&2; exit 1; }
+      fi
+      echo "$id" >> "$handled"
+    done < <(echo "$new" | jq -c '.[]')
+  done
+  code=0
+  chaotic await issue ENG-40 --type commented --timeout 25m --json > /dev/null || code=$?
+  [ "$code" -ne 124 ] && [ "$code" -ne 0 ] && exit "$code"   # its reason is on stderr
+done
+```
+
+- A comment is marked handled only after `handle` returns 0, so a
+  failure stops the loop with that comment unhandled, and the next start
+  retries it (and catches up on anything posted meanwhile). Make
+  `handle` safe to run again for the comment it failed on. Delete the
+  file to start from now again. A new identity (a new session) starts
+  from now: it does not replay what was posted before it first ran.
+- `channel` retries three times, 5 seconds apart, for any error,
+  including ones a retry can't fix (a deleted ticket, a revoked key).
+- The loop skips your own comments; drop that check if you want them.
+- A comment that lands between the last read and `await` starting waits
+  for the next wake, at most one timeout later.
+
 ## MCP server (`chaotic mcp`)
 
 The CLI ships an MCP (Model Context Protocol) server over stdio:
