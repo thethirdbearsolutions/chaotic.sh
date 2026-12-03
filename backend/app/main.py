@@ -262,6 +262,19 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(status_code=422, content={"detail": sanitized})
 
 
+async def moved_or_unhandled_handler(request: Request, exc: Exception):
+    """A write the freeze triggers refused (migration 0053, CHT-2115) is
+    410 ``moved_elsewhere``. Anything else is re-raised, so it reaches
+    ServerErrorMiddleware (and unhandled_exception_handler) exactly as it
+    would with no handler registered for its class."""
+    from app.services.migration_redirect_service import is_moved_error, moved_refusal
+
+    if is_moved_error(exc):
+        refusal = moved_refusal()
+        return JSONResponse(status_code=refusal.status_code, content={"detail": refusal.detail})
+    raise exc
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Return a JSON body for unhandled exceptions (CHT-1223).
@@ -279,6 +292,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         request.method, log_redaction.redact_request_target(request.url.path),
     )
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+# The freeze's refusal (CHT-2115) arrives as the ORM's error classes.
+from oxyde.exceptions import ManagerError  # noqa: E402
+
+app.add_exception_handler(RuntimeError, moved_or_unhandled_handler)
+app.add_exception_handler(ManagerError, moved_or_unhandled_handler)
 
 # API routes
 app.include_router(api_router, prefix="/api")

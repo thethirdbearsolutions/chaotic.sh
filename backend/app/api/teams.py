@@ -118,7 +118,7 @@ async def delete_team(team_id: str, current_user: CurrentUser):
     # Visible (else 404, as if missing), then owner (403) (CHT-1785).
     # A team marked as moved can still be deleted: that is what makes a
     # migration final (CHT-2115).
-    team = await visible_team(current_user, team_id, allow_moved=True)
+    team = await visible_team(current_user, team_id)
 
     member = await team_service.get_member(team_id, current_user.id)
     if not member or member.role != TeamRole.OWNER:
@@ -127,7 +127,13 @@ async def delete_team(team_id: str, current_user: CurrentUser):
             detail="Only owner can delete team",
         )
 
-    await team_service.delete(team, actor_id=current_user.id)
+    # A moved team's mark is finalized in the same transaction: the freeze
+    # lifts for this deletion, and the record stays (CHT-2115).
+    from app.db.transactions import atomic
+    from app.services.migration_redirect_service import finalize
+    async with atomic():
+        await finalize(team_id=team.id, project_id=None)
+        await team_service.delete(team, actor_id=current_user.id)
 
 
 # Members

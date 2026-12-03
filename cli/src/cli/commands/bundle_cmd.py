@@ -121,22 +121,28 @@ def register(cli):
     def moved(project_ref, team_ref, target_url, key_pairs, undo):
         """Mark a project or team as moved to another Chaotic instance.
 
-        Do this after importing it there. From then on its issues,
-        documents and the rest answer with where they went (410
-        moved_elsewhere): the web app follows, the CLI and MCP show the new
-        address, and nothing here can be changed. Nothing is deleted;
-        --undo lifts the mark. Owners and admins only.
+        Do this after importing it there. From then on nothing in it can be
+        changed here, though everything can still be read; opening one of
+        its issues answers with where it went (410 moved_elsewhere), which
+        the web app follows and the CLI and MCP show. Nothing is deleted;
+        --undo lifts the mark, and deleting it here keeps the issue
+        redirects for the team's members. Owners and admins only. With
+        neither --to nor --undo it shows the mark, if any.
 
         \b
           chaotic moved --project APP --to https://chaotic.example.com
           chaotic moved --project APP --to https://chaotic.example.com --key APP=APP2
+          chaotic moved --project APP
           chaotic moved --project APP --undo
         """
         m = _main()
         if bool(project_ref) == bool(team_ref):
             raise click.UsageError("Give exactly one of --project and --team.")
-        if undo == bool(target_url):
-            raise click.UsageError("Give --to (to mark it) or --undo (to lift the mark).")
+        if undo and target_url:
+            raise click.UsageError("Give --to (to mark it) or --undo (to lift the mark), not both.")
+        show = not undo and not target_url
+        if show and key_pairs:
+            raise click.UsageError("--key goes with --to.")
         key_map = {}
         for pair in key_pairs:
             old, sep, new = pair.partition("=")
@@ -151,6 +157,18 @@ def register(cli):
                 raise click.ClickException("No team selected. Run 'chaotic team use <key>' first.")
             project = m.resolve_project(project_ref)
             kind, row_id, what = "project", project["id"], f"project {project['key']}"
+        if show:
+            mark = client.get_team_moved(row_id) if kind == "team" else client.get_project_moved(row_id)
+            if m.is_json_output():
+                m.output_json(mark or {"moved": False})
+            elif not mark:
+                console.print(f"{esc(what)} is not marked as moved.")
+            else:
+                console.print(f"{esc(what)} has moved to {esc(mark['target_url'])}.")
+                for old, new in sorted((mark.get("key_map") or {}).items()):
+                    if old != new:
+                        console.print(f"  [dim]{esc(old)} is now {esc(new)} there[/dim]")
+            return
         if kind == "team":
             result = client.unmark_team_moved(row_id) if undo else client.mark_team_moved(row_id, target_url, key_map)
         else:

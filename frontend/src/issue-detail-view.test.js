@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock dependencies
 vi.mock('./api.js', () => ({
+    followMove: vi.fn(() => false),
     api: {
         getIssue: vi.fn(),
         getIssueByIdentifier: vi.fn(),
@@ -109,7 +110,7 @@ vi.mock('./state.js', async (importOriginal) => {
 });
 
 import { setCurrentUser, setCurrentTeam, setCurrentDetailIssue, getCurrentDetailIssue, getCurrentView, getDetailNavContext, setDetailNavContext } from './state.js';
-import { api } from './api.js';
+import { api, followMove } from './api.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate } from './projects.js';
@@ -1497,6 +1498,18 @@ describe('issue-detail-view', () => {
             await viewIssueByPath('TEST-999');
 
             expect(navigateTo).toHaveBeenCalledWith('my-issues', false);
+        });
+
+        it('follows a moved issue to its new instance instead (CHT-2115)', async () => {
+            const err = Object.assign(new Error('moved'), { status: 410, detail: { error_code: 'moved_elsewhere' } });
+            api.getIssueByIdentifier.mockRejectedValue(err);
+            followMove.mockReturnValueOnce(true);
+            navigateTo.mockClear();
+
+            expect(await viewIssueByPath('APP-3')).toBe(false);
+
+            expect(followMove).toHaveBeenCalledWith(err.detail);
+            expect(navigateTo).not.toHaveBeenCalled();
         });
     });
 

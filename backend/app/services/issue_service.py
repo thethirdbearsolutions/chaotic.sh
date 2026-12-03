@@ -2389,18 +2389,22 @@ class IssueService:
         if not project_id and not team_id:
             raise ValueError("Must provide either project_id or team_id")
 
+        # A moved project is frozen (CHT-2115): its leases stay as they were.
+        from app.services.migration_redirect_service import frozen_project_sql
         now = datetime.now(timezone.utc)
         if project_id:
             rows = await execute_raw(
                 "SELECT id FROM issues WHERE project_id = ? AND status = 'IN_PROGRESS' "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? LIMIT ?",
+                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                f"AND NOT {frozen_project_sql('issues.project_id')} LIMIT ?",
                 [project_id, now, scan_limit],
             )
         else:
             rows = await execute_raw(
                 "SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
                 "WHERE p.team_id = ? AND i.status = 'IN_PROGRESS' "
-                "AND i.lease_expires_at IS NOT NULL AND i.lease_expires_at < ? LIMIT ?",
+                "AND i.lease_expires_at IS NOT NULL AND i.lease_expires_at < ? "
+                f"AND NOT {frozen_project_sql('i.project_id')} LIMIT ?",
                 [team_id, now, scan_limit],
             )
         if not rows:

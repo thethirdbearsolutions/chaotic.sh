@@ -776,18 +776,31 @@ chaotic moved --project APP --to https://chaotic.example.com --key APP=APP2
 
 Give `--key` for each project key the import renamed. The API equivalent
 is `POST /api/projects/{id}/moved` or `/api/teams/{id}/moved`, with
-`DELETE` to undo.
+`DELETE` to undo and `GET` to read the mark (`chaotic moved --project
+APP` shows it).
 
-From then on every route that loads one of its rows answers **410
-`moved_elsewhere`**, reads and writes alike, with `moved_to`: the
-instance, the project's key there and, for an issue, its identifier and
-web URL there. The web app follows the URL; the CLI and MCP show it. A
-caller who can't see the row still gets its 404, so the mark is never an
-oracle.
+From then on the project or team is **read-only in the database**:
+triggers on every table that holds its data refuse any insert, update or
+delete, whatever the code path, and the API answers such a write with
+**410 `moved_elsewhere`**. The one change still allowed is clearing a
+person's authorship when their account is deleted.
 
-Nothing is deleted. `--undo` lifts the mark, and deleting the project or
-team (still allowed while it's marked) makes the move final. A marked
-project or team can still be exported.
+Reads keep working, so the source can still be browsed and exported,
+except for a single issue: opening one answers 410 `moved_elsewhere`
+with `moved_to`, which holds the instance, the project's key there, and
+the issue's identifier and web URL there. The web app follows that URL
+only when the issue's own page is opened, and only to an `https` address
+on another host; the CLI and MCP show it. A caller who can't see the
+issue still gets its 404, so the mark is never an oracle. The target must
+be an `https` address of another instance, with no credentials, query or
+fragment.
+
+Nothing is deleted. `--undo` lifts the mark. Deleting the project or
+team makes the move final: the mark stops freezing so the deletion can
+run, and stays as a redirect, so the old identifiers keep pointing to the
+new instance for members of the team (for a deleted team, for those who
+were members when it was deleted). Anyone else gets a 404. A project
+under a team's mark can't be deleted on its own; delete the team.
 
 ## Writing a converter
 

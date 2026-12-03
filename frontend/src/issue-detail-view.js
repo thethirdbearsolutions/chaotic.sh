@@ -6,7 +6,7 @@
 import { getCommentDraft, setCommentDraft, getDescriptionDraft, setDescriptionDraft, getDescriptionDraftBase } from './storage.js';
 import { getCurrentUser, getCurrentTeam, getCurrentDetailIssue, setCurrentDetailIssue, setCurrentDetailSprints, getCurrentView, getDetailNavContext, getIssues, subscribe } from './state.js';
 import { getStoredIssue } from './issue-store.js';
-import { api } from './api.js';
+import { api, followMove } from './api.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate, isOutOfScale } from './projects.js';
@@ -491,7 +491,9 @@ export async function viewIssueByPath(identifier) {
         }
         navigateTo('my-issues', false);
         return false;
-    } catch {
+    } catch (e) {
+        // Opening a moved issue's page goes to where it lives now (CHT-2115).
+        if (followMove(e?.detail)) return false;
         navigateTo('my-issues', false);
         return false;
     }

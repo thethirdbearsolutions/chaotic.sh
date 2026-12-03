@@ -197,3 +197,23 @@ class TestInboxKindFilter:
     def test_no_kind_sends_none(self, sent):
         Client().get_inbox(None, unread=True)
         assert _call(sent)[:2] == ("GET", "/inbox?skip=0&limit=50&unread=true")
+
+
+class TestMovedMark:
+    """CHT-2115: reading a moved mark; not_moved is None, anything else raises."""
+
+    @pytest.mark.parametrize("method, path", [("get_project_moved", "/projects/p1/moved"),
+                                              ("get_team_moved", "/teams/t1/moved")])
+    def test_reads_the_mark(self, sent, method, path):
+        sent.return_value = {"moved": True}
+        assert getattr(Client(), method)(path.split("/")[2]) == {"moved": True}
+        assert _call(sent)[:2] == ("GET", path)
+
+    def test_not_moved_is_none_and_other_errors_raise(self):
+        from cli.client import APIError
+        not_moved = APIError("x", 404, {"error_code": "not_moved"})
+        with patch.object(Client, "_request", side_effect=not_moved):
+            assert Client().get_project_moved("p1") is None
+        with patch.object(Client, "_request", side_effect=APIError("Project not found", 404, "Project not found")):
+            with pytest.raises(APIError):
+                Client().get_team_moved("t1")

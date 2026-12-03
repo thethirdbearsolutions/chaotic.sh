@@ -105,6 +105,13 @@ class SprintService:
         """Ensure Current and Next sprints exist for a project. Returns (current, next)."""
         current = await self.get_current_sprint(project_id)
         next_sprint = await self.get_next_sprint(project_id)
+        if current is None or next_sprint is None:
+            # A moved project is frozen (CHT-2115): its sprints are what
+            # they were, and this bookkeeping must not fail a read of it.
+            from app.services.migration_redirect_service import frozen_project_sql
+            rows = await execute_raw(f"SELECT {frozen_project_sql('?')} AS f", [project_id, project_id])
+            if rows and rows[0]["f"]:
+                return current, next_sprint
 
         # Get project's default budget for new sprints
         default_budget = await self._get_project_default_budget(project_id)

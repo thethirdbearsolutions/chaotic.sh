@@ -111,6 +111,12 @@ def _translated(api_fn):
                 raise translate_http_exception(e) from e
             except PydanticValidationError as e:
                 raise translate_validation_error(e) from e
+            except Exception as e:
+                # A write the freeze triggers refused (CHT-2115).
+                from app.services.migration_redirect_service import is_moved_error, moved_refusal
+                if is_moved_error(e):
+                    raise translate_http_exception(moved_refusal()) from e
+                raise
         wrapper.api_access = access
         wrapper.api_fn = None if isinstance(api_fn, Access) else api_fn
         return wrapper

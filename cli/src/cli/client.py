@@ -1113,6 +1113,22 @@ class Client:
     def unmark_team_moved(self, team_id: str) -> dict:
         return self._request("DELETE", f"/teams/{team_id}/moved")
 
+    def get_project_moved(self, project_id: str) -> dict | None:
+        """The moved mark over a project (its own or its team's), or None."""
+        return self._moved_or_none(f"/projects/{project_id}/moved")
+
+    def get_team_moved(self, team_id: str) -> dict | None:
+        """A team's own moved mark, or None."""
+        return self._moved_or_none(f"/teams/{team_id}/moved")
+
+    def _moved_or_none(self, path: str) -> dict | None:
+        try:
+            return self._request("GET", path)
+        except APIError as e:
+            if isinstance(e.detail, dict) and e.detail.get("error_code") == "not_moved":
+                return None
+            raise
+
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")
 

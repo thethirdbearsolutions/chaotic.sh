@@ -9,15 +9,23 @@ import { ATTACHMENT_ID_RE } from './attachment-refs.js';
 const API_BASE = '/api';
 
 /**
- * Send the browser to where a moved project or team now lives: a 410
- * ``moved_elsewhere`` whose ``moved_to.url`` is an http(s) address.
- * Anything else is left alone. Returns whether it navigated.
+ * Send the browser to where a moved issue now lives (CHT-2115): a 410
+ * ``moved_elsewhere`` whose ``moved_to.url`` is an https address on
+ * another host. Called only by the issue page's own load (never by a
+ * tooltip, a list or a background fetch), so nothing but opening that
+ * issue leaves the app. Returns whether it navigated.
  */
 export function followMove(detail, location = globalThis.location) {
-    if (!detail || detail.error_code !== 'moved_elsewhere' || !detail.moved_to) return false;
-    const url = detail.moved_to.url;
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !location) return false;
-    location.assign(url);
+    if (!detail || detail.error_code !== 'moved_elsewhere' || !detail.moved_to || !location) return false;
+    let target;
+    try {
+        target = new URL(detail.moved_to.url);
+    } catch {
+        return false;
+    }
+    if (target.protocol !== 'https:' || target.username || target.password) return false;
+    if (location.host && target.host === location.host) return false;
+    location.assign(target.href);
     return true;
 }
 
@@ -108,10 +116,6 @@ export class ApiClient {
             const error = new Error(detail);
             error.status = response.status;
             error.detail = result.detail;
-            // A project or team that moved to another Chaotic instance
-            // (CHT-2115): a page load follows it there; a write shows the
-            // message, which names the new address.
-            if (method === 'GET') followMove(result.detail);
             throw error;
         }
 
