@@ -576,7 +576,7 @@ export async function showEditProfileModal(userId) {
             </div>
             <div class="form-group">
                 <label for="profile-avatar">Avatar</label>
-                <input type="text" id="profile-avatar" value="${value(entry.avatar_url)}" placeholder="An emoji, or an image URL">
+                <input type="text" id="profile-avatar" value="${value(entry.avatar_url)}" placeholder="An emoji, or an https image URL">
             </div>
             <div class="form-group">
                 <label for="profile-photo">Photo</label>
