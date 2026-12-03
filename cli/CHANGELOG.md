@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Added
+
+- Agent teams of several sessions now have a setup to follow: talk on one channel ticket, write through the CLI as yourself, and wake on `chaotic await issue ENG-40 --type commented --timeout 25m`, then re-read the ticket and handle each new comment by id. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
+
 ### Fixed
 
 - A project can no longer end up with two active sprints. Two simultaneous first requests for a project's sprint could each create one; and setting a second sprint active by hand (`PATCH /api/sprints/{id}`) now gets a 409. The upgrade closes any extra active sprint, keeping the oldest (CHT-1242).
