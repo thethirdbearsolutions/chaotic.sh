@@ -277,7 +277,7 @@ async def test_activation_does_not_overwrite_budget_set_after_read(test_project)
     hand after the caller read the planned sprint survives (review M3)."""
     test_project.default_sprint_budget = 24
     await test_project.save(update_fields={"default_sprint_budget"})
-    _, planned = await SprintService().ensure_sprints_exist(test_project.id)
+    current, planned = await SprintService().ensure_sprints_exist(test_project.id)
     stale = await OxydeSprint.objects.get(id=planned.id)
     assert stale.budget_explicit is False
 
@@ -285,6 +285,10 @@ async def test_activation_does_not_overwrite_budget_set_after_read(test_project)
     from app.schemas.sprint import SprintUpdate
     await SprintService().update(planned, SprintUpdate(budget=50))
 
+    # As in a rotation, the current sprint is completed before the next is
+    # activated: a project has one active sprint (CHT-1242).
+    current.status = SprintStatus.COMPLETED
+    await current.save(update_fields={"status"})
     await SprintService()._activate_next_sprint(stale)
 
     fresh = await OxydeSprint.objects.get(id=planned.id)

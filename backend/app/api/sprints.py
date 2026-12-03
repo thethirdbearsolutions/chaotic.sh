@@ -5,7 +5,7 @@ from app.api.deps import CurrentUser
 from app.api.visibility import visible_project, visible_sprint
 from app.schemas.sprint import SprintCreate, SprintUpdate, SprintResponse
 from app.schemas.budget_transaction import BudgetTransactionResponse
-from app.services.sprint_service import SprintNotPlannedError, SprintService
+from app.services.sprint_service import SprintAlreadyActiveError, SprintNotPlannedError, SprintService
 from app.enums import SprintStatus
 from app.oxyde_models.issue import OxydeBudgetTransaction
 from app.websocket import broadcast_sprint_event
@@ -60,10 +60,11 @@ async def create_sprint(
     # every idempotent re-call (e.g. an agent's routine `chaotic sprint
     # create`) would spam a false "created" event for a sprint nobody
     # actually just created.
-    had_current = await sprint_service.get_current_sprint(project_id) is not None
-    current, _ = await sprint_service.ensure_sprints_exist(project_id)
+    # Only the call that created the sprint announces it: two first calls
+    # racing both saw no current sprint, but one insert loses (CHT-1242).
+    current, _, created = await sprint_service.ensure_sprints_exist_reporting(project_id)
     response = SprintResponse.model_validate(current)
-    if not had_current:
+    if created:
         await broadcast_sprint_event(project.team_id, "created", response.model_dump(mode="json"), project_id=project.id)
     return response
 
@@ -78,10 +79,17 @@ async def get_current_sprint(
     """Get the current (active) sprint for a project, creating if needed."""
     sprint_service = SprintService()
 
-    await visible_project(current_user, project_id)
+    project = await visible_project(current_user, project_id)
 
-    current, _ = await sprint_service.ensure_sprints_exist(project_id)
-    return SprintResponse.model_validate(current)
+    current, _, created = await sprint_service.ensure_sprints_exist_reporting(project_id)
+    response = SprintResponse.model_validate(current)
+    # This read creates the first sprint as often as POST does, and when it
+    # wins a race the POSTs see nothing to announce (CHT-1242 loop): on both
+    # REST routes the call that created it announces it. (The MCP tools'
+    # own ensure_sprints_exist call does not broadcast, as before.)
+    if created:
+        await broadcast_sprint_event(project.team_id, "created", response.model_dump(mode="json"), project_id=project.id)
+    return response
 
 
 @router.get("/{sprint_id}", response_model=SprintResponse)
@@ -122,6 +130,8 @@ async def update_sprint(
     except SprintNotPlannedError as e:
         # Activated between the check above and the write.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except SprintAlreadyActiveError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     response = SprintResponse.model_validate(sprint, from_attributes=True)
     await broadcast_sprint_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
     return response

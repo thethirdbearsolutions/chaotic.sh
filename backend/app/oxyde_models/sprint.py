@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 from app.utils.datetimes import DateTimeUTC
-from oxyde import Model, Field
+from oxyde import Model, Field, Index
 from app.enums import SprintStatus
 from app.oxyde_models.enums import DbEnum
 
@@ -51,3 +51,15 @@ class OxydeSprint(Model):
     class Meta:
         is_table = True
         table_name = "sprints"
+        indexes = [
+            # Exactly one active sprint per project (CHT-1242): two first
+            # calls to SprintService.ensure_sprints_exist racing past its
+            # "is there a current sprint?" read would otherwise both
+            # create one. The loser's insert fails and it reads the winner's.
+            Index(
+                ("project_id",),
+                name="sprints_one_active_per_project_uq",
+                unique=True,
+                where="status = 'ACTIVE'",
+            ),
+        ]
