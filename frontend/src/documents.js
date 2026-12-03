@@ -1636,8 +1636,12 @@ export async function handleUpdateDocument(event, documentId) {
     const changed = (a, b) => a.title !== b.title || a.content !== b.content;
     if (now && changed(now, editDocBaseline)
         && (!editDocConflictWarnedFor || changed(now, editDocConflictWarnedFor))) {
+      const again = editDocConflictWarnedFor !== null;
       editDocConflictWarnedFor = now;
-      conflictWarnEl.textContent = 'This document was changed by someone else while you were editing — review your text, then save again to overwrite their version. It will stay recoverable via "View history".';
+      conflictWarnEl.textContent = again
+        ? 'This document was changed AGAIN by someone else since the last warning — nothing was saved. Review your text, then save again to overwrite their newer version. It will stay recoverable via "View history".'
+        : 'This document was changed by someone else while you were editing — review your text, then save again to overwrite their version. It will stay recoverable via "View history".';
+      conflictWarnEl.scrollIntoView?.({ block: 'nearest' });
       conflictWarnEl.classList.remove('hidden');
       return false;
     }

@@ -707,6 +707,7 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
     await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
     expect(api.updateDocument).not.toHaveBeenCalled();
     expect(document.getElementById('edit-doc-content-draft-warning').classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('edit-doc-content-draft-warning').textContent).toContain('changed AGAIN');
 
     // Saving again with nothing new overwrites.
     await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');

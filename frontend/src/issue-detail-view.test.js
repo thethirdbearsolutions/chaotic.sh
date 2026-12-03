@@ -2280,6 +2280,7 @@ describe('issue-detail-view', () => {
             saveBtn.click(); // the remote moved again: blocked again
             await new Promise(r => setTimeout(r, 0));
             expect(api.updateIssue).not.toHaveBeenCalled();
+            expect(document.getElementById('description-draft-warning').textContent).toContain('changed AGAIN');
 
             saveBtn.click(); // nothing new since the second warning: overwrite
             await new Promise(r => setTimeout(r, 0));
