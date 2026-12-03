@@ -472,7 +472,8 @@ async def test_a_label_a_moved_issue_carries_is_not_deleted(db, client):
     bug = (await execute_raw("SELECT id FROM labels WHERE name = 'bug'"))[0]["id"]
     unused = (await execute_raw("SELECT id FROM labels WHERE name = 'unused'"))[0]["id"]
     assert (await client.patch(f"/api/labels/{bug}", headers=alice, json={"name": "defect"})).status_code == 200
-    _moved(await client.delete(f"/api/labels/{bug}", headers=alice))
+    r = await client.delete(f"/api/labels/{bug}", headers=alice)
+    assert r.status_code == 409 and r.json()["detail"]["error_code"] == "label_on_moved_project", r.text
     assert (await client.delete(f"/api/labels/{unused}", headers=alice)).status_code == 204
 
 
