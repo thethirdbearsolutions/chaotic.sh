@@ -765,6 +765,64 @@ admin of that team may. Agents can't import.
   Chunked import is CHT-2166.
 - A team logo comes along; memberships don't (the plan warns how many).
 
+## After a migration: leaving redirects
+
+Once a project or team has been imported elsewhere, an owner or admin
+marks it on the source:
+
+```bash
+chaotic moved --project APP --to https://chaotic.example.com --key APP=APP2
+```
+
+Give `--key` for each project key the import renamed. The API equivalent
+is `POST /api/projects/{id}/moved` or `/api/teams/{id}/moved`, with
+`DELETE` to undo and `GET` to read the mark (`chaotic moved --project
+APP` shows it).
+
+From then on the project or team is **read-only in the database**:
+triggers on every table that holds its data refuse any insert, update or
+delete, whatever the code path, and the API answers such a write with
+**410 `moved_elsewhere`**, as it does creating an agent scoped to it.
+What stays allowed is what the rest of the instance needs: a reference
+is cleared when what it names is deleted (an account, say), and a
+relation or document link to a moved issue goes when the other project's
+issue or document is deleted. A project mark leaves the team's labels to
+the team, except that one a moved issue or document carries can't be
+deleted; a team mark freezes them all. So that nothing changes between
+marking and exporting, export soon after marking and hold off deleting
+other projects' issues or documents linked to the moved one meanwhile.
+
+Reads keep working, so the source can still be browsed and exported,
+except for a single issue: opening one answers 410 `moved_elsewhere`
+with `moved_to`, which holds the instance, the project's key there, and
+the issue's identifier and web URL there. The web app follows that URL
+only when the issue's own page is opened, and only to an `https` address
+on another host; the CLI and MCP show it. A caller who can't see the
+issue still gets its 404, so the mark is never an oracle. The target must
+be an `https` address of another instance, with no credentials, query or
+fragment, named by its (ASCII) domain name, with a path of plain
+segments. An internationalised domain is written in its `xn--` form, and
+browsers show it in that form, so check one before marking.
+
+To lose no change made between the export and the mark, mark first (the
+target's address is known before the import), then export and import. If
+the import renamed a key, undo and mark again with `--key`; until a mark's
+key map can be changed in place (CHT-2169), that leaves a moment unfrozen.
+
+Nothing is deleted. `--undo` lifts the mark. Deleting the project or
+team makes the move final: the mark stops freezing so the deletion can
+run, and stays as a redirect: an old identifier, up to the highest
+number the project had reached, keeps pointing to the new instance for
+members of the team, then or when it was marked. Anyone else gets a 404,
+and whether another team now has an issue of that name changes neither
+answer. Old aliases of its issues (an issue that came from another
+project) redirect too. A number the project skipped redirects to a page
+the target doesn't have. A project created later with the same key keeps
+its own issues. The members kept are everyone in the team when it was
+marked or deleted, including anyone removed since; they see only the
+target address and the new identifiers. A project
+under a team's mark can't be deleted on its own; delete the team.
+
 ## Writing a converter
 
 Build the records with the models in `chaotic_bundle`, write them with

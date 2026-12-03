@@ -180,9 +180,12 @@ class ProjectService:
             if doc_ids:
                 await OxydeDocumentComment.objects.filter(document_id__in=doc_ids).delete()
                 await OxydeDocumentActivity.objects.filter(document_id__in=doc_ids).delete()
-                await OxydeDocumentIssue.objects.filter(document_id__in=doc_ids).delete()
                 await OxydeDocumentLabel.objects.filter(document_id__in=doc_ids).delete()
             await OxydeDocument.objects.filter(project_id=project.id).delete()
+            if doc_ids:
+                # After the documents: a link may name a moved project's
+                # issue, which only the cascade may unlink (CHT-2115).
+                await OxydeDocumentIssue.objects.filter(document_id__in=doc_ids).delete()
             # Its issues' attachment rows go by cascade; their blobs stay
             # for the sweep, dated now so its grace starts here (CHT-1996).
             from app.services.attachment_service import AttachmentService

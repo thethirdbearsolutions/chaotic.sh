@@ -189,6 +189,7 @@ async def delete_project(project_id: str, current_user: CurrentUser):
     team_service = TeamService()
 
     # Visible first (else 404, as if missing), then the admin rule (403).
+    # A project marked as moved can still be deleted (CHT-2115).
     project = await visible_project(current_user, project_id)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
@@ -199,5 +200,13 @@ async def delete_project(project_id: str, current_user: CurrentUser):
 
     team_id = project.team_id
     project_data = {"id": project.id, "name": project.name, "key": project.key}
-    await project_service.delete(project, actor_id=current_user.id)
+    # A moved project's mark is finalized in the same transaction: the
+    # freeze lifts for this deletion, and the record stays so old
+    # identifiers still redirect (CHT-2115). Under a team mark the project
+    # stays frozen: delete the team instead.
+    from app.db.transactions import atomic
+    from app.services.migration_redirect_service import finalize
+    async with atomic():
+        await finalize(team_id=team_id, project_id=project.id)
+        await project_service.delete(project, actor_id=current_user.id)
     await broadcast_project_event(team_id, "deleted", project_data, project_id=project.id)

@@ -8,6 +8,27 @@ import { ATTACHMENT_ID_RE } from './attachment-refs.js';
 
 const API_BASE = '/api';
 
+/**
+ * Send the browser to where a moved issue now lives (CHT-2115): a 410
+ * ``moved_elsewhere`` whose ``moved_to.url`` is an https address on
+ * another host. Called only by the issue page's own load (never by a
+ * tooltip, a list or a background fetch), so nothing but opening that
+ * issue leaves the app. Returns whether it navigated.
+ */
+export function followMove(detail, location = globalThis.location) {
+    if (!detail || detail.error_code !== 'moved_elsewhere' || !detail.moved_to || !location) return false;
+    let target;
+    try {
+        target = new URL(detail.moved_to.url);
+    } catch {
+        return false;
+    }
+    if (target.protocol !== 'https:' || target.username || target.password) return false;
+    if (location.host && target.host === location.host) return false;
+    location.assign(target.href);
+    return true;
+}
+
 export class ApiClient {
     constructor() {
         this.token = getToken();

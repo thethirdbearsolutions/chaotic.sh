@@ -21,17 +21,18 @@ background export job is CHT-2164's.
 """
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-
-import anyio
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 import chaotic_bundle as cb
 from app.api.deps import CurrentUser, NotAppSession
@@ -39,6 +40,7 @@ from app.api.visibility import visible_project, visible_team
 from app.auth.access import reads, writes
 from app.schemas.bundle import ImportPlanResponse, ImportResultResponse
 from app.services.bundle_export_service import BundleExporter
+from app.services import migration_redirect_service as redirects
 from app.services.bundle_import_service import BundleImporter, ImportRefused
 from app.services.team_service import TeamService
 
@@ -153,6 +155,7 @@ class _ExportFile(FileResponse):
 async def export_team(team_id: str, current_user: CurrentUser, _app: NotAppSession) -> FileResponse:
     """The whole team as a bundle archive: every project, its people,
     labels, templates and documents. Owners and admins only."""
+    # A team marked as moved can still be exported (CHT-2115).
     team = await visible_team(current_user, team_id)
     await _require_export(current_user, team.id)
     return await _archive(team_id=team.id, project_id=None, name=team.key)
@@ -285,3 +288,130 @@ async def import_bundle(
             await anyio.to_thread.run_sync(bundle.close)
         if workdir is not None:
             await anyio.to_thread.run_sync(lambda: shutil.rmtree(workdir, ignore_errors=True))
+
+
+# --------------------------------------------------------------------------
+# Marking a project or team as moved to another instance (CHT-2115)
+
+
+class MovedMarkCreate(BaseModel):
+    target_url: str = Field(max_length=2048)
+    # Source project key -> its key at the target, for keys the import
+    # renamed (CHT-2114 prints them); a key not listed kept its name.
+    key_map: dict[str, str] = Field(default_factory=dict, max_length=1000)
+
+
+class MovedMarkResponse(BaseModel):
+    team_id: str
+    project_id: str | None
+    target_url: str
+    key_map: dict[str, str]
+    moved: bool
+
+
+MOVE_ADMIN_ONLY = {
+    "error_code": "move_admin_only",
+    "message": "Only a human owner or admin of the team can mark it as moved.",
+}
+
+
+async def _require_mover(user, team_id: str) -> None:
+    if user.is_agent or not await TeamService().is_team_admin(team_id, user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(MOVE_ADMIN_ONLY))
+
+
+async def _mark(user, team_id: str, project_id: str | None, body: MovedMarkCreate) -> MovedMarkResponse:
+    try:
+        row = await redirects.mark(team_id=team_id, project_id=project_id, target_url=body.target_url,
+                                   key_map=body.key_map, by_id=user.id)
+    except redirects.MarkRefused as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail={"error_code": "move_refused", "message": str(e)})
+    return _mark_response(row)
+
+
+@router.post("/projects/{project_id}/moved", status_code=status.HTTP_201_CREATED)
+@writes
+async def mark_project_moved(project_id: str, body: MovedMarkCreate, current_user: CurrentUser,
+                             _app: NotAppSession) -> MovedMarkResponse:
+    """Mark a project as moved to another instance, after importing it
+    there: its rows answer 410 ``moved_elsewhere`` with where they went,
+    reads and writes alike, until the mark is lifted (DELETE). Human owners
+    and admins of its team."""
+    project = await visible_project(current_user, project_id)
+    await _require_mover(current_user, project.team_id)
+    return await _mark(current_user, project.team_id, project.id, body)
+
+
+@router.delete("/projects/{project_id}/moved")
+@writes
+async def unmark_project_moved(project_id: str, current_user: CurrentUser,
+                               _app: NotAppSession) -> MovedMarkResponse:
+    """Lift a project's moved mark: it answers as before."""
+    project = await visible_project(current_user, project_id)
+    await _require_mover(current_user, project.team_id)
+    if not await redirects.undo(team_id=project.team_id, project_id=project.id, by_id=current_user.id):
+        if await redirects.active_mark(project.team_id, None) is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+                "error_code": "team_moved",
+                "message": "Its team is marked as moved, not the project alone; lift the team's mark instead."})
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={
+            "error_code": "not_moved", "message": "This project is not marked as moved."})
+    return MovedMarkResponse(team_id=project.team_id, project_id=project.id, target_url="", key_map={},
+                             moved=False)
+
+
+@router.post("/teams/{team_id}/moved", status_code=status.HTTP_201_CREATED)
+@writes
+async def mark_team_moved(team_id: str, body: MovedMarkCreate, current_user: CurrentUser,
+                          _app: NotAppSession) -> MovedMarkResponse:
+    """Mark a whole team as moved to another instance (every project of
+    it, its documents and the team itself)."""
+    team = await visible_team(current_user, team_id)
+    await _require_mover(current_user, team.id)
+    return await _mark(current_user, team.id, None, body)
+
+
+@router.delete("/teams/{team_id}/moved")
+@writes
+async def unmark_team_moved(team_id: str, current_user: CurrentUser, _app: NotAppSession) -> MovedMarkResponse:
+    """Lift a team's moved mark."""
+    team = await visible_team(current_user, team_id)
+    await _require_mover(current_user, team.id)
+    if not await redirects.undo(team_id=team.id, project_id=None, by_id=current_user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={
+            "error_code": "not_moved", "message": "This team is not marked as moved."})
+    return MovedMarkResponse(team_id=team.id, project_id=None, target_url="", key_map={}, moved=False)
+
+
+def _mark_response(row) -> MovedMarkResponse:
+    return MovedMarkResponse(team_id=row.team_id, project_id=row.project_id, target_url=row.target_url,
+                             key_map=json.loads(row.key_map or "{}"), moved=True)
+
+
+def _not_moved(what: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={
+        "error_code": "not_moved", "message": f"This {what} is not marked as moved."})
+
+
+@router.get("/projects/{project_id}/moved")
+@reads
+async def get_project_moved(project_id: str, current_user: CurrentUser) -> MovedMarkResponse:
+    """The moved mark in force over a project (its own or its team's), or
+    404 ``not_moved``."""
+    project = await visible_project(current_user, project_id)
+    row = await redirects.active_mark(project.team_id, project.id)
+    if row is None:
+        raise _not_moved("project")
+    return _mark_response(row)
+
+
+@router.get("/teams/{team_id}/moved")
+@reads
+async def get_team_moved(team_id: str, current_user: CurrentUser) -> MovedMarkResponse:
+    """A team's own moved mark, or 404 ``not_moved``."""
+    team = await visible_team(current_user, team_id)
+    row = await redirects.active_mark(team.id, None)
+    if row is None:
+        raise _not_moved("team")
+    return _mark_response(row)

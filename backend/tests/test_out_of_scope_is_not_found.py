@@ -297,6 +297,9 @@ ROUTES = [
     ("DELETE", "/api/projects/{project}", None, "project"),
     # Bundle export (CHT-2113).
     ("GET", "/api/projects/{project}/export", None, "project"),
+    ("POST", "/api/projects/{project}/moved", {"target_url": "https://x.example"}, "project"),
+    ("GET", "/api/projects/{project}/moved", None, "project"),
+    ("DELETE", "/api/projects/{project}/moved", None, "project"),
     ("POST", "/api/projects/{project}/issues", {"title": "x"}, "project"),
     ("GET", "/api/issues?project_id={project}", None, "project"),
     ("GET", "/api/projects/{project}/issues/ready", None, "project"),
@@ -396,6 +399,10 @@ ROUTES = [
     ("GET", "/api/teams/{team}", None, "team"),
     ("PATCH", "/api/teams/{team}", {"name": "x"}, "team"),
     ("GET", "/api/teams/{team}/export", None, "team"),
+    # Moved marks (CHT-2115).
+    ("POST", "/api/teams/{team}/moved", {"target_url": "https://x.example"}, "team"),
+    ("GET", "/api/teams/{team}/moved", None, "team"),
+    ("DELETE", "/api/teams/{team}/moved", None, "team"),
     # Bundle import into a team (CHT-2114): the team is checked before the
     # body is read, so an empty body reaches the answer.
     ("POST", "/api/imports?team_id={team}", None, "team"),

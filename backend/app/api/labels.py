@@ -110,4 +110,18 @@ async def delete_label(label_id: str, current_user: CurrentUser) -> None:
             detail="Only admins can delete labels",
         )
 
-    await issue_service.delete_label(label)
+    from app.services.migration_redirect_service import active_mark, is_moved_error
+    try:
+        await issue_service.delete_label(label)
+    except Exception as exc:
+        # The label is still here, carried by a moved project's issues or
+        # documents (CHT-2115): say that, rather than the 410 of a team
+        # that itself moved.
+        if is_moved_error(exc) and await active_mark(label.team_id, None) is None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+                "error_code": "label_on_moved_project",
+                "message": "This label is on issues or documents of a project that moved to another "
+                           "instance; it can't be deleted until that project is deleted here or its mark "
+                           "is lifted.",
+            }) from None
+        raise

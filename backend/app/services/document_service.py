@@ -224,11 +224,14 @@ class DocumentService:
             )
             # Manual cascade: delete child records
             await OxydeDocumentComment.objects.filter(document_id=document.id).delete()
-            await OxydeDocumentIssue.objects.filter(document_id=document.id).delete()
             await OxydeDocumentLabel.objects.filter(document_id=document.id).delete()
             await OxydeDocumentActivity.objects.filter(document_id=document.id).delete()
             await OxydeDocumentRevision.objects.filter(document_id=document.id).delete()
             await document.delete()
+            # Issue links after the document: one may name a moved
+            # project's issue, whose freeze lets the link go only by the
+            # cascade from deleting the document (CHT-2115).
+            await OxydeDocumentIssue.objects.filter(document_id=document.id).delete()
 
         # Its inbox entries point at nothing now (CHT-1607). Best-effort.
         try:

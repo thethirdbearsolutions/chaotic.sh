@@ -2203,3 +2203,44 @@ describe('ApiClient', () => {
     });
   });
 });
+
+describe('followMove (CHT-2115)', () => {
+    const moved = (url) => ({ error_code: 'moved_elsewhere', moved_to: { url } });
+    const loc = () => ({ assign: vi.fn(), host: 'here.example' });
+
+    it('sends the browser to the new instance', async () => {
+        const { followMove } = await import('./api.js');
+        const location = loc();
+        expect(followMove(moved('https://new.example/issue/APP2-3'), location)).toBe(true);
+        expect(location.assign).toHaveBeenCalledWith('https://new.example/issue/APP2-3');
+    });
+
+    it('ignores anything but an https address on another host', async () => {
+        const { followMove } = await import('./api.js');
+        const location = loc();
+        for (const url of ['javascript:alert(1)', 'http://new.example/', 'https://u:p@evil.example/',
+                           'https://here.example/issue/X-1', 'not a url', 'data:text/html,hi']) {
+            expect(followMove(moved(url), location)).toBe(false);
+        }
+        expect(followMove({ error_code: 'other', moved_to: { url: 'https://x.example' } }, location)).toBe(false);
+        expect(followMove(null, location)).toBe(false);
+        expect(location.assign).not.toHaveBeenCalled();
+    });
+});
+
+describe('a 410 moved_elsewhere from a request (CHT-2115)', () => {
+    it('is thrown, never followed, by the API client itself', async () => {
+        const assign = vi.fn();
+        vi.stubGlobal('location', { assign, host: 'here.example' });
+        global.fetch = vi.fn(() => Promise.resolve({
+            ok: false, status: 410,
+            json: () => Promise.resolve({ detail: { error_code: 'moved_elsewhere', message: 'moved',
+                                                    moved_to: { url: 'https://new.example/issue/A-1' } } }),
+            headers: new Map(),
+        }));
+        const { ApiClient } = await import('./api.js');
+        await expect(new ApiClient().request('GET', '/issues/identifier/A-1')).rejects.toMatchObject({ status: 410 });
+        expect(assign).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
+    });
+});
