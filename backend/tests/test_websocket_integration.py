@@ -359,3 +359,17 @@ async def test_racing_first_creates_make_one_active_sprint_and_one_broadcast(
     mock_broadcast.assert_not_awaited()
     active = await OxydeSprint.objects.filter(project_id=test_project.id, status=SprintStatus.ACTIVE).all()
     assert [s.id for s in active] == [winner.id]
+
+
+@pytest.mark.asyncio
+async def test_current_sprint_read_that_creates_the_first_sprint_announces_it(client, auth_headers, test_project):
+    """GET /sprints/current creates a project's first sprint too; when it
+    does, it broadcasts 'created', and a later read does not (CHT-1242)."""
+    with patch("app.api.sprints.broadcast_sprint_event", new_callable=AsyncMock) as mock_broadcast:
+        r = await client.get(f"/api/sprints/current?project_id={test_project.id}", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        mock_broadcast.assert_awaited_once()
+        assert mock_broadcast.call_args[0][1] == "created"
+        r = await client.get(f"/api/sprints/current?project_id={test_project.id}", headers=auth_headers)
+        assert r.status_code == 200
+        mock_broadcast.assert_awaited_once()
