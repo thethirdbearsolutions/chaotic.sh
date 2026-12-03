@@ -112,7 +112,12 @@ export async function showEditIssueModal(issueId) {
             // can be lost on close either (PR #577 review I1).
             let keepStaleDraft = false;
             const serverDescription = issue.description || '';
-            if (draft && draft !== serverDescription) {
+            if (draft && draft === serverDescription) {
+                // Nothing left to review: the draft is the live text
+                // (PR #577 re-review N2).
+                setDescriptionDraft(issueId, null);
+                syncDescriptionDraftBadge(issueId);
+            } else if (draft) {
                 const base = getDescriptionDraftBase(issueId);
                 const warnEl = document.getElementById('edit-issue-description-draft-warning');
                 if (base !== null && base === serverDescription) {
@@ -124,7 +129,9 @@ export async function showEditIssueModal(issueId) {
                 } else {
                     keepStaleDraft = true;
                     descEl.readOnly = true;
+                    descEl.classList.add('field-locked');
                     if (warnEl) {
+                        descEl.setAttribute('aria-describedby', warnEl.id);
                         warnEl.textContent = 'You have an unsaved description draft that was not written against the current description. Review it in the description editor on the issue page; until then the description can\'t be edited here. Other fields can.';
                         warnEl.classList.remove('hidden');
                     }

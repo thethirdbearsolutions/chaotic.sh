@@ -224,7 +224,10 @@ describe('issue-edit', () => {
             it('the description is read-only beside a stale draft, and saving other fields keeps the draft (CHT-2162)', async () => {
                 setDescriptionDraft('issue-1', 'week-old forgotten draft', 'Some older description');
                 await showEditIssueModal('issue-1');
-                expect(document.getElementById('edit-issue-description').readOnly).toBe(true);
+                const locked = document.getElementById('edit-issue-description');
+                expect(locked.readOnly).toBe(true);
+                expect(locked.classList.contains('field-locked')).toBe(true);
+                expect(locked.getAttribute('aria-describedby')).toBe('edit-issue-description-draft-warning');
                 document.getElementById('edit-issue-title').value = 'New title';
                 await handleUpdateIssue({}, 'issue-1');
 
@@ -251,7 +254,7 @@ describe('issue-edit', () => {
                 await showEditIssueModal('issue-1');
                 expect(document.getElementById('edit-issue-description').readOnly).toBe(false);
                 expect(document.getElementById('edit-issue-description-draft-warning').classList.contains('hidden')).toBe(true);
-                setDescriptionDraft('issue-1', null);
+                expect(getDescriptionDraft('issue-1')).toBeNull();
             });
 
             it('with a fresh or no draft the description stays editable', async () => {
