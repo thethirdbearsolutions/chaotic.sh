@@ -165,7 +165,7 @@ describe('issue-edit', () => {
                 expect(document.getElementById('edit-issue-description').value).toBe('Original description');
                 const warnEl = document.getElementById('edit-issue-description-draft-warning');
                 expect(warnEl.classList.contains('hidden')).toBe(false);
-                expect(warnEl.textContent).toContain('older version');
+                expect(warnEl.textContent).toContain('not written against the current description');
                 // The stored draft is preserved, not consumed
                 expect(getDescriptionDraft('issue-1')).toBe('week-old forgotten draft');
                 setDescriptionDraft('issue-1', null);
@@ -217,23 +217,46 @@ describe('issue-edit', () => {
                 expect(getDescriptionDraftBase('issue-1')).toBe('Some older description');
                 expect(syncDescriptionDraftBadge).not.toHaveBeenCalled();
                 expect(document.getElementById('edit-issue-description-draft-warning').textContent)
-                    .toContain('not saved as a draft');
+                    .toContain("can't be edited here");
                 setDescriptionDraft('issue-1', null);
             });
 
-            it('saving a description edit made beside a stale draft keeps that draft (CHT-2162)', async () => {
+            it('the description is read-only beside a stale draft, and saving other fields keeps the draft (CHT-2162)', async () => {
                 setDescriptionDraft('issue-1', 'week-old forgotten draft', 'Some older description');
                 await showEditIssueModal('issue-1');
-                const descEl = document.getElementById('edit-issue-description');
-                descEl.value = 'New description';
-                descEl.dispatchEvent(new Event('input'));
+                expect(document.getElementById('edit-issue-description').readOnly).toBe(true);
+                document.getElementById('edit-issue-title').value = 'New title';
                 await handleUpdateIssue({}, 'issue-1');
 
                 expect(api.updateIssue).toHaveBeenCalledWith('issue-1', expect.objectContaining({
-                    description: 'New description',
+                    title: 'New title', description: 'Original description',
                 }));
                 expect(getDescriptionDraft('issue-1')).toBe('week-old forgotten draft');
                 setDescriptionDraft('issue-1', null);
+            });
+
+            it('a legacy draft with no recorded base is kept and the description is read-only (CHT-2162)', async () => {
+                localStorage.setItem('chaotic_description_draft_issue-1', 'legacy plain draft');
+                await showEditIssueModal('issue-1');
+                const descEl = document.getElementById('edit-issue-description');
+                expect(descEl.readOnly).toBe(true);
+                descEl.value = 'Original description';
+                descEl.dispatchEvent(new Event('input'));
+                expect(getDescriptionDraft('issue-1')).toBe('legacy plain draft');
+                localStorage.removeItem('chaotic_description_draft_issue-1');
+            });
+
+            it('a draft equal to the current description needs no review: no warning, editable (CHT-2162)', async () => {
+                setDescriptionDraft('issue-1', 'Original description', 'Some older description');
+                await showEditIssueModal('issue-1');
+                expect(document.getElementById('edit-issue-description').readOnly).toBe(false);
+                expect(document.getElementById('edit-issue-description-draft-warning').classList.contains('hidden')).toBe(true);
+                setDescriptionDraft('issue-1', null);
+            });
+
+            it('with a fresh or no draft the description stays editable', async () => {
+                await showEditIssueModal('issue-1');
+                expect(document.getElementById('edit-issue-description').readOnly).toBe(false);
             });
 
             it('persists a draft as the user types, reusing the inline editor\'s storage key', async () => {

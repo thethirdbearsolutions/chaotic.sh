@@ -104,15 +104,18 @@ export async function showEditIssueModal(issueId) {
         const descEl = document.getElementById('edit-issue-description');
         if (descEl) {
             const draft = getDescriptionDraft(issueId);
-            // A stale draft left unloaded keeps the draft slot to itself
-            // until the user reviews it on the issue page (CHT-2162): typing
-            // here would otherwise overwrite it with the first keystroke,
-            // and typing back to the saved text would delete it.
+            // A stale or legacy draft left unloaded keeps the draft slot to
+            // itself until the user reviews it on the issue page (CHT-2162):
+            // typing here would otherwise overwrite it with the first
+            // keystroke, and typing back to the saved text would delete it.
+            // The description is read-only meanwhile, so nothing typed here
+            // can be lost on close either (PR #577 review I1).
             let keepStaleDraft = false;
-            if (draft) {
+            const serverDescription = issue.description || '';
+            if (draft && draft !== serverDescription) {
                 const base = getDescriptionDraftBase(issueId);
                 const warnEl = document.getElementById('edit-issue-description-draft-warning');
-                if (base !== null && base === (issue.description || '')) {
+                if (base !== null && base === serverDescription) {
                     descEl.value = draft;
                     if (warnEl) {
                         warnEl.textContent = 'Restored your unsaved description draft.';
@@ -120,8 +123,9 @@ export async function showEditIssueModal(issueId) {
                     }
                 } else {
                     keepStaleDraft = true;
+                    descEl.readOnly = true;
                     if (warnEl) {
-                        warnEl.textContent = 'You have an unsaved description draft from an older version of this description. It was not loaded here, and edits here are not saved as a draft, so it stays as it is. Open the description editor on the issue page to review it.';
+                        warnEl.textContent = 'You have an unsaved description draft that was not written against the current description. Review it in the description editor on the issue page; until then the description can\'t be edited here. Other fields can.';
                         warnEl.classList.remove('hidden');
                     }
                 }
