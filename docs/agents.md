@@ -213,41 +213,46 @@ Set it up on day one:
 
 **Keep `--timeout` under your harness's limit for background
 commands.** Claude Code stops a background command at its timeout,
-30 minutes unless the command asks for more and 2 hours at most, so a
-longer wait is cut off without a 124 and the session may not notice.
+30 minutes unless the command asks for more and 2 hours at most. A
+longer wait is killed without a 124, so nothing re-reads the channel
+or re-arms the wait.
 `25m` fits the default. Without `--timeout`, `await` waits forever.
 
 A loop that handles each comment once, in a long-lived shell of its own
 (a terminal or a harness loop, not a single background command, since it
-never ends). It needs `jq`. It remembers which comment ids it has handled
-in a file, so it does not depend on comment order; it gives each comment
-to `handle` with stdin closed; and it stops, with the reason on stderr,
+never ends). It needs `jq`. It keeps the ids of the comments it has
+handled in a file that survives restarts, so it does not depend on
+comment order and picks up where it stopped; it gives each comment to
+`handle` with an empty stdin; and it stops, with the reason on stderr,
 when the handler fails or the server keeps failing:
 
 ```bash
-handled=$(mktemp)                 # one comment id per line
-me=$(chaotic whoami --json | jq -r '.id')
+handled=~/.chaotic-ENG-40.handled  # one comment id per line; keep it across restarts
+me=$(chaotic whoami --json | jq -er '.id') || exit 1
 
 channel() {                       # the channel's comments, retrying blips
-  local out
+  local out try
   for try in 1 2 3; do
     out=$(chaotic issue view ENG-40 --json) && { echo "$out"; return 0; }
-    sleep 5
+    [ "$try" -lt 3 ] && sleep 5
   done
   echo "$out" >&2; return 1
 }
 
-handle() {                        # your work; $1 is one comment as JSON
-  :
-}
+handle() {                        # your work; $1 is one comment as JSON.
+  :                               # Return non-zero on failure: `set -e`
+}                                 # does not apply inside it here.
 
-out=$(channel) || exit 1
-echo "$out" | jq -r '.comments[].id' > "$handled"             # start from now
+if [ ! -f "$handled" ]; then      # first run: start from now
+  out=$(channel) || exit 1
+  echo "$out" | jq -r '.comments[].id' > "$handled" || exit 1
+fi
 while true; do
   while true; do                  # handle everything new, then re-read
     out=$(channel) || exit 1
     new=$(echo "$out" | jq -c --rawfile seen "$handled" \
-      '($seen | split("\n")) as $s | [.comments[] | select(.id as $i | $s | index($i) | not)]')
+      '($seen | split("\n") | map({(.): true}) | add // {}) as $s
+       | [.comments[] | select($s[.id] | not)]') || exit 1
     [ "$new" = "[]" ] && break
     while IFS= read -r comment; do
       id=$(echo "$comment" | jq -r '.id')
@@ -263,9 +268,13 @@ while true; do
 done
 ```
 
-- A comment is marked handled only after `handle` returns, so a failure
-  stops the loop with that comment still unhandled; make `handle` safe to
-  run again for the comment it failed on.
+- A comment is marked handled only after `handle` returns 0, so a
+  failure stops the loop with that comment unhandled, and the next start
+  retries it (and catches up on anything posted meanwhile). Make
+  `handle` safe to run again for the comment it failed on. Delete the
+  file to start from now again.
+- `channel` retries three times, 5 seconds apart, for any error,
+  including ones a retry can't fix (a deleted ticket, a revoked key).
 - The loop skips your own comments; drop that check if you want them.
 - A comment that lands between the last read and `await` starting waits
   for the next wake, at most one timeout later.
