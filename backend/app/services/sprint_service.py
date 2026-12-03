@@ -4,7 +4,7 @@ Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 """
 from datetime import datetime, timezone
 
-from oxyde import execute_raw
+from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.project import OxydeProject
@@ -18,6 +18,14 @@ Sprint = OxydeSprint
 
 class SprintNotPlannedError(ValueError):
     """budget_follows_default was asked of a sprint that is not PLANNED."""
+
+
+_ALREADY_ACTIVE = "This project already has an active sprint; close it to start the next one"
+
+
+class SprintAlreadyActiveError(ValueError):
+    """A sprint was set ACTIVE by hand while its project already has an
+    active one: a project has exactly one (CHT-1242)."""
 
 
 class SprintService:
@@ -103,8 +111,22 @@ class SprintService:
 
     async def ensure_sprints_exist(self, project_id: str) -> tuple[OxydeSprint, OxydeSprint]:
         """Ensure Current and Next sprints exist for a project. Returns (current, next)."""
+        current, next_sprint, _ = await self.ensure_sprints_exist_reporting(project_id)
+        return current, next_sprint
+
+    async def ensure_sprints_exist_reporting(
+        self, project_id: str,
+    ) -> tuple[OxydeSprint, OxydeSprint, bool]:
+        """ensure_sprints_exist, also saying whether this call created the
+        active sprint, so only the caller that did announces it (CHT-1242).
+
+        Two first calls can both find no active sprint. The partial unique
+        index sprints_one_active_per_project_uq lets one insert win; the
+        other's insert fails, and it returns the winner's sprint instead.
+        """
         current = await self.get_current_sprint(project_id)
         next_sprint = await self.get_next_sprint(project_id)
+        created_current = False
 
         # Get project's default budget for new sprints
         default_budget = await self._get_project_default_budget(project_id)
@@ -112,14 +134,23 @@ class SprintService:
         if not current:
             # Create the first "Current" sprint
             sprint_num = await self._get_next_sprint_number(project_id)
-            current = await OxydeSprint.objects.create(
-                project_id=project_id,
-                name=f"Sprint {sprint_num}",
-                status=SprintStatus.ACTIVE,
-                budget=default_budget,
-                activated_at=datetime.now(timezone.utc),
-            )
-            await current.refresh()
+            try:
+                current = await OxydeSprint.objects.create(
+                    project_id=project_id,
+                    name=f"Sprint {sprint_num}",
+                    status=SprintStatus.ACTIVE,
+                    budget=default_budget,
+                    activated_at=datetime.now(timezone.utc),
+                )
+            except IntegrityError:
+                current = await self.get_current_sprint(project_id)
+                if current is None:  # pragma: no cover -- a different constraint failed
+                    raise
+                # The winner may have made the planned sprint too.
+                next_sprint = next_sprint or await self.get_next_sprint(project_id)
+            else:
+                created_current = True
+                await current.refresh()
 
         if not next_sprint:
             # Create the "Next" sprint
@@ -132,7 +163,7 @@ class SprintService:
             )
             await next_sprint.refresh()
 
-        return current, next_sprint
+        return current, next_sprint, created_current
 
     async def get_current_sprint(self, project_id: str) -> OxydeSprint | None:
         """Get the current (active) sprint for a project."""
@@ -488,9 +519,23 @@ class SprintService:
             # A sprint's updated_at was never bumped on any path; a client
             # that compares it would miss every change (CHT-1701).
             update_data["updated_at"] = datetime.now(timezone.utc)
+        activating = update_data.get("status") == SprintStatus.ACTIVE and sprint.status != SprintStatus.ACTIVE
+        if activating:
+            other = await OxydeSprint.objects.filter(
+                project_id=sprint.project_id, status=SprintStatus.ACTIVE,
+            ).exclude(id=sprint.id).first()
+            if other is not None:
+                raise SprintAlreadyActiveError(_ALREADY_ACTIVE)
         for field, value in update_data.items():
             setattr(sprint, field, value)
-        await sprint.save(update_fields=set(update_data.keys()))
+        try:
+            await sprint.save(update_fields=set(update_data.keys()))
+        except (IntegrityError, RuntimeError) as exc:
+            # Another sprint was activated between the check and this write:
+            # the unique index refuses it (save reports it as a RuntimeError).
+            if activating and "UNIQUE constraint failed: sprints.project_id" in str(exc):
+                raise SprintAlreadyActiveError(_ALREADY_ACTIVE) from None
+            raise
         await sprint.refresh()
         return sprint
 

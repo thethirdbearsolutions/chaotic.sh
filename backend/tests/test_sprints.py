@@ -1700,3 +1700,23 @@ async def test_an_agent_can_change_a_sprint_status_by_hand(client, agent_headers
     r = await client.patch(f"/api/sprints/{sprint.id}", headers=agent_headers, json={"status": "active"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "active"
+
+
+async def test_a_second_active_sprint_is_refused_with_409(client, auth_headers, test_project):
+    """A project has exactly one active sprint (CHT-1242): setting a
+    planned sprint active by hand while another is active is a 409, and
+    the planned one stays planned."""
+    active = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="Now", status=SprintStatus.ACTIVE,
+    )
+    planned = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="Later", status=SprintStatus.PLANNED,
+    )
+    r = await client.patch(f"/api/sprints/{planned.id}", headers=auth_headers, json={"status": "active"})
+    assert r.status_code == 409, r.text
+    assert "already has an active sprint" in r.json()["detail"]
+    await planned.refresh()
+    await active.refresh()
+    assert planned.status == SprintStatus.PLANNED
+    assert planned.activated_at is None
+    assert active.status == SprintStatus.ACTIVE
