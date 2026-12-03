@@ -25,8 +25,8 @@ class OxydeMigratedScope(Model):
     key_map: str
     created_by_id: str | None
     created_at: datetime
-    undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None
-    finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None
+    undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None
+    finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None
     member_ids: str | None
     last_numbers: str | None
     undone_by_id: str | None
@@ -63,8 +63,8 @@ class OxydeMigratedScopeQuery(Query[OxydeMigratedScope]):
         created_by_id__iexact: str | None = None,
         created_by_id__in: list[str] | None = None,
         created_by_id__isnull: bool | None = None,
-        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         finalized_at__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
@@ -136,8 +136,8 @@ class OxydeMigratedScopeQuery(Query[OxydeMigratedScope]):
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         undone_at__isnull: bool | None = None,
         undone_by_id: str | None = None,
         undone_by_id__contains: str | None = None,
@@ -178,8 +178,8 @@ class OxydeMigratedScopeQuery(Query[OxydeMigratedScope]):
         created_by_id__iexact: str | None = None,
         created_by_id__in: list[str] | None = None,
         created_by_id__isnull: bool | None = None,
-        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         finalized_at__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
@@ -251,8 +251,8 @@ class OxydeMigratedScopeQuery(Query[OxydeMigratedScope]):
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         undone_at__isnull: bool | None = None,
         undone_by_id: str | None = None,
         undone_by_id__contains: str | None = None,
@@ -466,8 +466,8 @@ class OxydeMigratedScopeManager(QueryManager[OxydeMigratedScope]):
         created_by_id__iexact: str | None = None,
         created_by_id__in: list[str] | None = None,
         created_by_id__isnull: bool | None = None,
-        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         finalized_at__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
@@ -539,8 +539,8 @@ class OxydeMigratedScopeManager(QueryManager[OxydeMigratedScope]):
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         undone_at__isnull: bool | None = None,
         undone_by_id: str | None = None,
         undone_by_id__contains: str | None = None,
@@ -581,8 +581,8 @@ class OxydeMigratedScopeManager(QueryManager[OxydeMigratedScope]):
         created_by_id__iexact: str | None = None,
         created_by_id__in: list[str] | None = None,
         created_by_id__isnull: bool | None = None,
-        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        finalized_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         finalized_at__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
@@ -654,8 +654,8 @@ class OxydeMigratedScopeManager(QueryManager[OxydeMigratedScope]):
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
-        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        undone_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)]] | None = None,
         undone_at__isnull: bool | None = None,
         undone_by_id: str | None = None,
         undone_by_id__contains: str | None = None,
@@ -828,7 +828,7 @@ class OxydeMigratedScopeManager(QueryManager[OxydeMigratedScope]):
         using: str | None = None,
         created_at: datetime | None = None,
         created_by_id: str | None = None,
-        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        finalized_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
         id: str | None = None,
         key_map: str | None = None,
         last_numbers: str | None = None,
@@ -836,7 +836,7 @@ class OxydeMigratedScopeManager(QueryManager[OxydeMigratedScope]):
         project_id: str | None = None,
         target_url: str | None = None,
         team_id: str | None = None,
-        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fc051b0e160>, json_schema_input_type=PydanticUndefined)] | None = None,
+        undone_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f747d32e160>, json_schema_input_type=PydanticUndefined)] | None = None,
         undone_by_id: str | None = None,
     ) -> OxydeMigratedScope:
         """Create new object."""

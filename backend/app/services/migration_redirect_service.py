@@ -139,7 +139,8 @@ async def mark_for_identifier(user_id: str, team_ids: list[str],
                               identifier: str) -> tuple[OxydeMigratedScope, str] | None:
     """``(mark, canonical identifier)`` when ``identifier`` names an issue
     of a project that moved and was deleted here: a finalized mark whose
-    project had that key and at least that number, of one of ``team_ids``
+    project had that key and at least that number (or an issue of it had
+    that identifier as an alias), of one of ``team_ids``
     (the user's teams) or one the user was a member of when it was made
     or finalized. None otherwise, including for anything that is not a
     plain KEY-NUMBER identifier."""
@@ -154,8 +155,12 @@ async def mark_for_identifier(user_id: str, team_ids: list[str],
     for mark_row in rows:
         if mark_row.team_id not in team_ids and user_id not in json.loads(mark_row.member_ids or "[]"):
             continue
-        if number <= json.loads(mark_row.last_numbers).get(key, 0):
-            return mark_row, f"{key}-{number}"
+        recorded = json.loads(mark_row.last_numbers)
+        canonical = f"{key}-{number}"
+        if canonical in recorded.get("aliases", {}):
+            return mark_row, recorded["aliases"][canonical]
+        if number <= recorded.get("numbers", {}).get(key, 0):
+            return mark_row, canonical
     return None
 
 
@@ -232,6 +237,23 @@ async def mark(*, team_id: str, project_id: str | None, target_url: str, key_map
         )
 
 
+async def _aliases(projects) -> dict[str, str]:
+    """Old identifiers of the projects' issues (an issue moved in from
+    another project, CHT-2114 imports) -> the issue's identifier here:
+    they go with the issues, and should still point onward."""
+    from app.oxyde_models.issue import OxydeIssue
+    from app.oxyde_models.issue_alias import OxydeIssueAlias
+
+    if not projects:
+        return {}
+    issues = {i.id: i.identifier for i in await OxydeIssue.objects.filter(
+        project_id__in=[p.id for p in projects]).all()}
+    if not issues:
+        return {}
+    return {a.identifier: issues[a.issue_id] for a in await OxydeIssueAlias.objects.filter(
+        issue_id__in=list(issues)).all()}
+
+
 async def _member_ids(team_id: str) -> list[str]:
     from app.oxyde_models.team import OxydeTeamMember
 
@@ -265,7 +287,8 @@ async def finalize(*, team_id: str, project_id: str | None) -> None:
                     else await OxydeProject.objects.filter(team_id=team_id).all())
         row.finalized_at = now
         row.member_ids = json.dumps(sorted(set(json.loads(row.member_ids or "[]")) | set(members)))
-        row.last_numbers = json.dumps({p.key: p.issue_count for p in projects}, sort_keys=True)
+        row.last_numbers = json.dumps({"numbers": {p.key: p.issue_count for p in projects},
+                                       "aliases": await _aliases(projects)}, sort_keys=True)
         await row.save(update_fields={"finalized_at", "member_ids", "last_numbers"})
 
 

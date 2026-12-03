@@ -36,8 +36,10 @@ class OxydeMigratedScope(Model):
     # added to when it is finalized: deleting the team deletes its
     # memberships, and these are who may still follow its old identifiers.
     member_ids: str | None = Field(default=None)
-    # JSON object, source project key -> its highest issue number, taken
-    # when the mark is finalized: only those numbers redirect afterwards.
+    # JSON object taken when the mark is finalized: "numbers", source
+    # project key -> its highest issue number (only those numbers redirect
+    # afterwards), and "aliases", an issue's old identifier -> its
+    # identifier here, so they redirect too.
     last_numbers: str | None = Field(default=None)
     undone_by_id: str | None = Field(default=None)
 

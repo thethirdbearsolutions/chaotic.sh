@@ -28,11 +28,13 @@ These changes stay allowed under a mark:
   document_issues) as a cascade from deleting its other end, a team label
   or another project's issue or document; a direct delete of the link
   is refused (LINK_DELETE_ALSO_REQUIRES);
-* a team's labels are frozen only by a team mark;
+* a team's labels are frozen only by a team mark, bar deleting one a
+  moved issue or document carries (DELETE_ALSO_FROZEN);
 * rows of tables that are not the project's data: claim/close intents
   (ticket_limbo; the issues they would change are frozen), inbox entries,
-  team activity, audit logs, accounts and credentials. A new agent
-  scoped to a frozen project or team is refused, though.
+  team activity, audit logs, accounts and credentials. An agent
+  scoped (new, or re-scoped) to a frozen project or team is refused,
+  though.
 
 The trigger SQL is generated below from TABLES, which names each frozen
 table, how a row reaches its project or team, and its columns. The
@@ -176,20 +178,43 @@ LINK_DELETE_ALSO_REQUIRES = {
                         "EXISTS (SELECT 1 FROM issues i WHERE i.id = R.issue_id)"),
 }
 
-# No new agent is scoped to a moved project or team.
+# A team label stays the team's under a project mark (renamed, recoloured),
+# but is not deleted while a moved issue or document carries it: the
+# cascade would take it off them.
+DELETE_ALSO_FROZEN = {
+    "labels": ("EXISTS (SELECT 1 FROM issue_labels il JOIN issues i ON i.id = il.issue_id "
+               "WHERE il.label_id = R.id AND " + _frozen_project("i.project_id") + ") OR "
+               "EXISTS (SELECT 1 FROM document_labels dl WHERE dl.label_id = R.id AND "
+               + _document("dl.document_id").replace("R.dl.document_id", "dl.document_id") + ")"),
+}
+
+# No agent is scoped to a moved project or team, new or re-scoped.
+_AGENT_INTO_FROZEN = ("(NEW.agent_project_id IS NOT NULL AND " + _frozen_project("NEW.agent_project_id") + ") OR "
+                      "(NEW.agent_team_id IS NOT NULL AND " + _frozen_team("NEW.agent_team_id") + ")")
 AGENT_INSERT = ("CREATE TRIGGER moved_freeze_users_insert BEFORE INSERT ON users FOR EACH ROW WHEN "
-                "(NEW.agent_project_id IS NOT NULL AND " + _frozen_project("NEW.agent_project_id") + ") OR "
-                "(NEW.agent_team_id IS NOT NULL AND " + _frozen_team("NEW.agent_team_id") + ") "
+                + _AGENT_INTO_FROZEN + " BEGIN SELECT RAISE(ABORT, 'moved_elsewhere'); END")
+AGENT_UPDATE = ("CREATE TRIGGER moved_freeze_users_update BEFORE UPDATE OF agent_project_id, agent_team_id ON users "
+                "FOR EACH ROW WHEN (NEW.agent_project_id IS NOT OLD.agent_project_id OR "
+                "NEW.agent_team_id IS NOT OLD.agent_team_id) AND (" + _AGENT_INTO_FROZEN + ") "
                 "BEGIN SELECT RAISE(ABORT, 'moved_elsewhere'); END")
+
+
+# The table each ON DELETE SET NULL column points to (users unless named).
+SET_NULL_PARENT = {"sprint_id": "sprints", "parent_id": "issues", "issue_id": "issues",
+                   "project_id": "projects", "group_id": "ritual_groups", "comment_id": "issue_comments"}
 
 
 def _only_user_refs_cleared(columns: list[str], user_refs: list[str]) -> str:
     """An UPDATE whose only effect is to clear references (each table's
-    ON DELETE SET NULL columns: the row they named was deleted)."""
+    ON DELETE SET NULL columns) whose row is gone: the foreign key's own
+    SET NULL action, which runs after the referenced row is deleted. A
+    hand-written clear of a reference to a row that still exists is a
+    change like any other."""
     if not user_refs:
         return "0"
     same = [f"NEW.{c} IS OLD.{c}" for c in columns if c not in user_refs]
-    cleared = [f"(NEW.{c} IS OLD.{c} OR NEW.{c} IS NULL)" for c in user_refs]
+    cleared = [f"(NEW.{c} IS OLD.{c} OR (NEW.{c} IS NULL AND NOT EXISTS "
+               f"(SELECT 1 FROM {SET_NULL_PARENT.get(c, 'users')} x WHERE x.id = OLD.{c})))" for c in user_refs]
     return "(" + " AND ".join(same + cleared) + ")"
 
 
@@ -201,6 +226,8 @@ def trigger_sql() -> list[tuple[str, str]]:
         for op in ops:
             row = "OLD" if op == "DELETE" else "NEW"
             when = cond.replace("R.", f"{row}.")
+            if op == "DELETE" and table in DELETE_ALSO_FROZEN:
+                when = f"({when} OR {DELETE_ALSO_FROZEN[table].replace('R.', 'OLD.')})"
             if op == "DELETE" and table in LINK_DELETE_ALSO_REQUIRES:
                 when = f"({when}) AND {LINK_DELETE_ALSO_REQUIRES[table].replace('R.', 'OLD.')}"
             if op == "UPDATE":
@@ -211,6 +238,7 @@ def trigger_sql() -> list[tuple[str, str]]:
             out.append((name, f"CREATE TRIGGER {name} BEFORE {op} ON {table} FOR EACH ROW WHEN {when} "
                               "BEGIN SELECT RAISE(ABORT, 'moved_elsewhere'); END"))
     out.append(("moved_freeze_users_insert", AGENT_INSERT))
+    out.append(("moved_freeze_users_update", AGENT_UPDATE))
     return out
 
 

@@ -139,16 +139,17 @@ async def test_team_writes_are_refused_under_a_team_mark(db, client):
 
 @pytest.mark.asyncio
 async def test_clearing_a_user_reference_is_the_one_update_allowed(db, client):
-    """Deleting an account nulls its authorship (ON DELETE SET NULL); that
-    alone may change a frozen row, and nothing else may ride along."""
+    """Deleting an account nulls its references (ON DELETE SET NULL); that
+    alone may change a frozen row: not a hand-written clear of a reference
+    to a row that still exists (round 3, M4), and nothing may ride along."""
     rich = await build_rich_team(default_root())
     await _mark_app(client, rich)
     cid = (await execute_raw("SELECT id FROM issue_comments WHERE content = 'Thanks'"))[0]["id"]
-    await execute_raw("UPDATE issue_comments SET author_id = NULL WHERE id = ?", [cid])
-    with pytest.raises(Exception, match="moved_elsewhere"):
-        await execute_raw("UPDATE issue_comments SET author_id = NULL, content = 'x' WHERE id = ?", [cid])
-    with pytest.raises(Exception, match="moved_elsewhere"):
-        await execute_raw("UPDATE issue_comments SET content = 'x' WHERE id = ?", [cid])
+    for sql in ("UPDATE issue_comments SET author_id = NULL WHERE id = ?",
+                "UPDATE issue_comments SET author_id = NULL, content = 'x' WHERE id = ?",
+                "UPDATE issue_comments SET content = 'x' WHERE id = ?"):
+        with pytest.raises(Exception, match="moved_elsewhere"):
+            await execute_raw(sql, [cid])
 
 
 @pytest.mark.asyncio
@@ -370,7 +371,10 @@ async def test_frozen_tables_columns_match_the_schema(db):
         actual = [r["name"] for r in await execute_raw(f'PRAGMA table_info("{table}")')]
         assert sorted(actual) == sorted(columns), table
         fks = await execute_raw(f'PRAGMA foreign_key_list("{table}")')
-        assert sorted(set_null) == sorted(r["from"] for r in fks if r["on_delete"] == "SET NULL"), table
+        set_null_fks = {r["from"]: r["table"] for r in fks if r["on_delete"] == "SET NULL"}
+        assert sorted(set_null) == sorted(set_null_fks), table
+        for col, parent in set_null_fks.items():
+            assert mod.SET_NULL_PARENT.get(col, "users") == parent, (table, col)
     triggers = {r["name"] for r in await execute_raw("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
     assert {name for name, _ in mod.trigger_sql()} <= triggers
 
@@ -423,17 +427,65 @@ async def test_old_identifiers_answer_alike_whatever_another_team_has(db, client
 
 
 @pytest.mark.asyncio
-async def test_references_may_be_cleared_under_a_mark(db, client):
-    """C2: an assignee's or lead's account goes; nothing else changes."""
+async def test_an_assignee_or_lead_can_delete_their_account(db, client):
+    """C2: an account that is only the assignee and lead of moved rows
+    goes; its references are cleared, nothing else changes."""
+    from app.oxyde_models.team import OxydeTeamMember
+    from app.oxyde_models.user import OxydeUser
+    from app.enums import TeamRole
+
     rich = await build_rich_team(default_root())
+    carol = await OxydeUser.objects.create(email="carol@example.com", name="Carol", hashed_password="!")
+    await OxydeTeamMember.objects.create(team_id=rich.team_id, user_id=carol.id, role=TeamRole.MEMBER)
+    await execute_raw("UPDATE issues SET assignee_id = ? WHERE id = ?", [carol.id, rich.issue_ids["APP-5"]])
+    await execute_raw("UPDATE projects SET lead_id = ? WHERE id = ?", [carol.id, rich.project_ids["APP"]])
     await _mark_app(client, rich)
-    await execute_raw("UPDATE issues SET assignee_id = NULL WHERE id = ?", [rich.issue_ids["APP-5"]])
-    await execute_raw("UPDATE projects SET lead_id = NULL WHERE id = ?", [rich.project_ids["APP"]])
-    await execute_raw("UPDATE ritual_attestations SET attested_by = NULL, approved_by = NULL")
-    await execute_raw("UPDATE budget_transactions SET user_id = NULL")
+    r = await client.delete("/api/users/me", headers=_h(carol.id))
+    assert r.status_code in (200, 204), r.text
+    row = (await execute_raw("SELECT assignee_id, title FROM issues WHERE id = ?", [rich.issue_ids["APP-5"]]))[0]
+    assert row["assignee_id"] is None and row["title"] == "Gap in numbering"
+    assert (await execute_raw("SELECT lead_id FROM projects WHERE id = ?",
+                              [rich.project_ids["APP"]]))[0]["lead_id"] is None
     with pytest.raises(Exception, match="moved_elsewhere"):
         await execute_raw("UPDATE issues SET assignee_id = ? WHERE id = ?",
                           [rich.user_ids["alice"], rich.issue_ids["APP-5"]])
+
+
+@pytest.mark.asyncio
+async def test_an_agent_cannot_be_rescoped_into_a_moved_project(db, client):
+    """Round 3, M3."""
+    rich = await build_rich_team(default_root())
+    await _mark_app(client, rich)
+    with pytest.raises(Exception, match="moved_elsewhere"):
+        await execute_raw("UPDATE users SET agent_project_id = ? WHERE id = ?",
+                          [rich.project_ids["APP"], rich.user_ids["bot"]])
+    await execute_raw("UPDATE users SET name = 'Ziggy II' WHERE id = ?", [rich.user_ids["bot"]])
+
+
+@pytest.mark.asyncio
+async def test_a_label_a_moved_issue_carries_is_not_deleted(db, client):
+    """Round 3, I1: renamed, yes; deleted (which would take it off the
+    moved issues), no. A label no moved row carries goes as usual."""
+    rich = await build_rich_team(default_root())
+    await _mark_app(client, rich)
+    alice = _h(rich.user_ids["alice"])
+    bug = (await execute_raw("SELECT id FROM labels WHERE name = 'bug'"))[0]["id"]
+    unused = (await execute_raw("SELECT id FROM labels WHERE name = 'unused'"))[0]["id"]
+    assert (await client.patch(f"/api/labels/{bug}", headers=alice, json={"name": "defect"})).status_code == 200
+    _moved(await client.delete(f"/api/labels/{bug}", headers=alice))
+    assert (await client.delete(f"/api/labels/{unused}", headers=alice)).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_an_alias_redirects_after_the_project_is_deleted(db, client):
+    """Round 3, M1: OPS-9 became APP-5; it still points onward."""
+    rich = await build_rich_team(default_root())
+    await _mark_app(client, rich)
+    alice, bob = _h(rich.user_ids["alice"]), _h(rich.user_ids["bob"])
+    assert (await client.delete(f"/api/projects/{rich.project_ids['APP']}", headers=alice)).status_code == 204
+    d = _moved(await client.get("/api/issues/identifier/OPS-9", headers=bob))
+    assert d["moved_to"]["identifier"] == "APP2-5"
+    assert (await client.get("/api/issues/identifier/OPS-8", headers=bob)).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -464,8 +516,6 @@ async def test_a_project_mark_leaves_the_rest_of_the_team_working(db, client):
 
     r = await client.patch(f"/api/labels/{bug.id}", headers=alice, json={"name": "defect"})
     assert r.status_code == 200, r.text
-    r = await client.delete(f"/api/labels/{bug.id}", headers=alice)
-    assert r.status_code == 204, r.text
     r = await client.delete(f"/api/issues/{rich.issue_ids['OPS-1']}", headers=alice)
     assert r.status_code == 204, r.text
     # A team document linked to a moved issue (an OPS one goes with OPS).
