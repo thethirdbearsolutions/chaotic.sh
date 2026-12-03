@@ -1523,7 +1523,10 @@ export async function handleCreateDocument(event) {
 // edit modal exists at a time, so module-level state suffices.
 let editDocBaselineId = null;
 let editDocBaseline = null;
-let editDocConflictAcknowledged = false;
+// The server {title, content} the conflict warning was shown for; a save
+// proceeds as an overwrite only while the server still matches it, so a
+// third writer after the warning warns again (CHT-1268).
+let editDocConflictWarnedFor = null;
 
 /**
  * Show the edit document modal
@@ -1534,7 +1537,7 @@ export async function showEditDocumentModal(documentId) {
     const doc = await api.getDocument(documentId);
     editDocBaselineId = documentId;
     editDocBaseline = { title: doc.title || '', content: doc.content || '' };
-    editDocConflictAcknowledged = false;
+    editDocConflictWarnedFor = null;
 
     // Get projects for dropdown
     const projects = getProjects();
@@ -1620,8 +1623,7 @@ export async function handleUpdateDocument(event, documentId) {
   // present — an intercept with nowhere to explain itself would just be a
   // save that silently does nothing.
   const conflictWarnEl = document.getElementById('edit-doc-content-draft-warning');
-  if (conflictWarnEl && editDocBaselineId === documentId && editDocBaseline
-      && !editDocConflictAcknowledged) {
+  if (conflictWarnEl && editDocBaselineId === documentId && editDocBaseline) {
     let server = null;
     try {
       server = await api.getDocument(documentId);
@@ -1630,10 +1632,11 @@ export async function handleUpdateDocument(event, documentId) {
       // below will almost certainly fail too and surface its own error —
       // don't block the save on a failed advisory read.
     }
-    if (server
-        && ((server.title || '') !== editDocBaseline.title
-          || (server.content || '') !== editDocBaseline.content)) {
-      editDocConflictAcknowledged = true;
+    const now = server && { title: server.title || '', content: server.content || '' };
+    const changed = (a, b) => a.title !== b.title || a.content !== b.content;
+    if (now && changed(now, editDocBaseline)
+        && (!editDocConflictWarnedFor || changed(now, editDocConflictWarnedFor))) {
+      editDocConflictWarnedFor = now;
       conflictWarnEl.textContent = 'This document was changed by someone else while you were editing — review your text, then save again to overwrite their version. It will stay recoverable via "View history".';
       conflictWarnEl.classList.remove('hidden');
       return false;

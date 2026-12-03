@@ -692,6 +692,27 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
       expect.objectContaining({ content: 'My edit' }));
   });
 
+  it('warns again when the document changes a second time after the warning (CHT-1268)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'Their edit', icon: '' });
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).not.toHaveBeenCalled();
+
+    // A third writer saves between the warning and the second save.
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'A third edit', icon: '' });
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).not.toHaveBeenCalled();
+    expect(document.getElementById('edit-doc-content-draft-warning').classList.contains('hidden')).toBe(false);
+
+    // Saving again with nothing new overwrites.
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).toHaveBeenCalledWith('doc-1', expect.objectContaining({ content: 'My edit' }));
+  });
+
   it('saves straight through when the server document is unchanged', async () => {
     await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
     document.getElementById('edit-doc-content').value = 'My edit';
