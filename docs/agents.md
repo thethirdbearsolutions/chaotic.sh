@@ -221,14 +221,14 @@ or re-arms the wait.
 A loop that handles each comment once, in a long-lived shell of its own
 (a terminal or a harness loop, not a single background command, since it
 never ends). It needs `jq`. It keeps the ids of the comments it has
-handled in a file that survives restarts, so it does not depend on
+handled in a file per identity that survives restarts, so it does not depend on
 comment order and picks up where it stopped; it gives each comment to
 `handle` with an empty stdin; and it stops, with the reason on stderr,
 when the handler fails or the server keeps failing:
 
 ```bash
-handled=~/.chaotic-ENG-40.handled  # one comment id per line; keep it across restarts
-me=$(chaotic whoami --json | jq -er '.id') || exit 1
+me=$(chaotic whoami --json) && me=$(echo "$me" | jq -er '.id') || { echo "whoami failed: $me" >&2; exit 1; }
+handled=~/.chaotic-ENG-40.$me.handled   # this identity's handled ids, kept across restarts
 
 channel() {                       # the channel's comments, retrying blips
   local out try
@@ -245,7 +245,7 @@ handle() {                        # your work; $1 is one comment as JSON.
 
 if [ ! -f "$handled" ]; then      # first run: start from now
   out=$(channel) || exit 1
-  echo "$out" | jq -r '.comments[].id' > "$handled" || exit 1
+  echo "$out" | jq -r '.comments[].id' > "$handled.tmp" && mv "$handled.tmp" "$handled" || exit 1
 fi
 while true; do
   while true; do                  # handle everything new, then re-read
@@ -272,7 +272,8 @@ done
   failure stops the loop with that comment unhandled, and the next start
   retries it (and catches up on anything posted meanwhile). Make
   `handle` safe to run again for the comment it failed on. Delete the
-  file to start from now again.
+  file to start from now again. A new identity (a new session) starts
+  from now: it does not replay what was posted before it first ran.
 - `channel` retries three times, 5 seconds apart, for any error,
   including ones a retry can't fix (a deleted ticket, a revoked key).
 - The loop skips your own comments; drop that check if you want them.
