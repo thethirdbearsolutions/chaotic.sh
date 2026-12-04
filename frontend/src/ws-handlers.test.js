@@ -243,9 +243,42 @@ describe('ws-handlers.js', () => {
             expect(refreshEpic).toHaveBeenCalledTimes(2);
         });
 
-        it('leaves the page when the epic itself is deleted', () => {
+        it('leaves the page, with a warning, when the epic itself is deleted', () => {
             rawDispatch({ type: 'deleted', entity: 'issue', data: { id: 'epic-1', identifier: 'CHT-1', title: 'E' } });
             expect(navigateTo).toHaveBeenCalledWith('epics');
+            expect(navigateTo).not.toHaveBeenCalledWith('my-issues');
+            expect(showToast).toHaveBeenCalledWith(expect.any(String), 'warning');
+        });
+
+        it('redraws on an inbox entry about the tree', async () => {
+            rawDispatch({ type: 'created', entity: 'inbox', data: { recipient_user_id: 'user-1', issue_id: 'child-1' } });
+            await vi.advanceTimersByTimeAsync(DETAIL_REFRESH_DELAY_MS);
+            expect(refreshEpic).toHaveBeenCalledWith('epic-1');
+        });
+
+        it('runs the new epic\'s refresh when you switch epics mid-refresh (PR #588 review)', async () => {
+            let finish;
+            refreshEpic.mockImplementationOnce(() => new Promise(r => { finish = r; }));
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'epic-1' } });
+            await vi.advanceTimersByTimeAsync(DETAIL_REFRESH_DELAY_MS);
+            expect(refreshEpic).toHaveBeenCalledTimes(1);
+            openEpicTree.mockReturnValue({ epicId: 'epic-2', ids: new Set(['epic-2']), documentIds: new Set() });
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'epic-2' } });
+            finish('dropped');
+            await vi.advanceTimersByTimeAsync(DETAIL_REFRESH_DELAY_MS);
+            expect(refreshEpic).toHaveBeenLastCalledWith('epic-2');
+        });
+
+        it('runs one more refresh for an event that lands while one is in flight', async () => {
+            let finish;
+            refreshEpic.mockImplementationOnce(() => new Promise(r => { finish = r; }));
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'epic-1' } });
+            await vi.advanceTimersByTimeAsync(DETAIL_REFRESH_DELAY_MS);
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'child-1' } });
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'child-1' } });
+            finish('rendered');
+            await vi.advanceTimersByTimeAsync(DETAIL_REFRESH_DELAY_MS);
+            expect(refreshEpic).toHaveBeenCalledTimes(2);
         });
 
         it('redraws on reconnect', async () => {

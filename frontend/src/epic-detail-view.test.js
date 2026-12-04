@@ -213,6 +213,24 @@ describe('epic-detail-view (CHT-2097)', () => {
             chip('open').click(); // the filter is module state: leave it as found
         });
 
+        it('waits while an approval row is open or older activity is loading (PR #588 review)', async () => {
+            await viewEpic('epic-1');
+            content().insertAdjacentHTML('beforeend', '<div class="inbox-row inbox-row-expanded"></div>');
+            expect(await refreshEpic('epic-1')).toBe('retry');
+            content().querySelector('.inbox-row-expanded').remove();
+            content().insertAdjacentHTML('beforeend', '<button data-epic-more-activity disabled></button>');
+            expect(await refreshEpic('epic-1')).toBe('retry');
+        });
+
+        it('keys folds on page sections only, not an Inbox row\'s own details (PR #588 review)', async () => {
+            await viewEpic('epic-1');
+            // An id-less, closed <details> ahead of the Description, as an
+            // expanded approval row has.
+            content().insertAdjacentHTML('afterbegin', '<details class="inbox-decision-asks"></details>');
+            expect(await refreshEpic('epic-1')).toBe('rendered');
+            expect(content().querySelector('.epic-page-goal details').open).toBe(true);
+        });
+
         it('opens another epic with its sections as drawn', async () => {
             await viewEpic('epic-1');
             content().querySelector('.epic-page-goal details').open = false;

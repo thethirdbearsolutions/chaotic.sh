@@ -132,6 +132,9 @@ export function openEpicTree() {
  */
 function epicRefreshBlocker(view) {
     if (isInlineDropdownOpen()) return true;
+    // An approval row you opened would close (PR #588 review 2), and an
+    // older-activity page in flight would land in a detached list (3).
+    if (view.querySelector('.inbox-row-expanded, [data-epic-more-activity]:disabled')) return true;
     const active = document.activeElement;
     return !!active && view.contains(active) && active.matches('input, textarea, select, [contenteditable="true"]');
 }
@@ -161,13 +164,11 @@ export async function refreshEpic(epicId) {
     // Left, switched epics, or a navigation drew it again meanwhile.
     if (openEpicTree()?.epicId !== epicId || view._epicState !== shownState) return 'dropped';
     if (epicRefreshBlocker(view)) return 'retry';
-    const scrollTop = view.scrollTop;
     const pageY = window.scrollY;
     const state = { epic, ...page, inbox: page.inbox || [] };
     view._epicState = state;
     drawEpicPage(view);
     holdSubIssues(view, state);
-    view.scrollTop = scrollTop;
     if (window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
     return 'rendered';
 }
@@ -176,17 +177,19 @@ function drawEpicPage(detailView) {
     const state = detailView._epicState;
     const content = detailView.querySelector('#epic-detail-content');
     // A redraw of the same epic (live refresh, filter chip, inline edit)
-    // keeps the sections you folded folded, by id where they have one,
-    // else by position (CHT-1490).
+    // keeps the sections you folded folded: the page's sections by id and
+    // the Description, never the Inbox rows' own <details> (CHT-1490).
     const same = content.dataset.epicId === state.epic.id;
-    const folded = same ? new Map([...content.querySelectorAll('details')].map((d, i) => [d.id || i, d.open])) : null;
+    const foldKey = (d) => d.id || (d.closest('.epic-page-goal') ? 'goal' : null);
+    const folds = () => [...content.querySelectorAll('details.epic-page-section, .epic-page-goal details')];
+    const folded = same ? new Map(folds().map(d => [foldKey(d), d.open])) : null;
     content.innerHTML = renderEpicPage(state);
     content.dataset.epicId = state.epic.id;
     if (folded) {
-        content.querySelectorAll('details').forEach((d, i) => {
-            const key = d.id || i;
+        for (const d of folds()) {
+            const key = foldKey(d);
             if (folded.has(key)) d.open = folded.get(key);
-        });
+        }
     }
     mountNeedsYou(state);
 }

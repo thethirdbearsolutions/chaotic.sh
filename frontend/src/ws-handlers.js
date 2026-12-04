@@ -389,17 +389,17 @@ function handleIssueDeleted(data) {
         loadEpics();
     }
     // One toast, not two: a warning when it was the issue on screen.
-    const wasOpen = isViewingIssueDetail(data.id);
+    const wasEpicOpen = openEpicTree()?.epicId === data.id;
+    const wasOpen = isViewingIssueDetail(data.id) || wasEpicOpen;
     showIssueToast(null, describeDeletedIssue(data, deletedTitle), wasOpen ? 'warning' : 'info');
 
     // Navigate away if viewing the deleted issue
-    if (wasOpen) {
-        navigateTo('my-issues');
-    }
-    // An open epic page: leave it if the epic itself went, else redraw it
-    // when the issue was in its tree (CHT-1490).
-    if (openEpicTree()?.epicId === data.id) {
+    // An open epic page: leave it for Epics if the epic itself went, else
+    // redraw it when the issue was in its tree (CHT-1490).
+    if (wasEpicOpen) {
         navigateTo('epics');
+    } else if (wasOpen) {
+        navigateTo('my-issues');
     } else {
         refreshOpenEpicFor(data.id, data.parent_id);
     }
@@ -540,6 +540,8 @@ function handleAttestation(data) {
  */
 function handleInbox(data, context) {
     if (data.recipient_user_id !== getCurrentUser()?.id) return;
+    // The epic page lists what waits on you in its tree (PR #588 review 8).
+    refreshOpenEpicFor(data.issue_id);
     refreshInboxUnreadCount();
     // Confirms our own archive/read, so a fetch that was already in flight
     // cannot bring the entry back (CHT-1514).
@@ -599,7 +601,15 @@ async function runEpicRefresh(epicId) {
     } finally {
         epicRefresh.inFlight = false;
     }
-    if (epicRefresh.epicId !== epicId) return;
+    if (epicRefresh.epicId !== epicId) {
+        // Another epic opened while this one refreshed: run its pending
+        // refresh now (PR #588 review 1).
+        if (epicRefresh.again) {
+            epicRefresh.again = false;
+            scheduleEpicRefresh(epicRefresh.epicId);
+        }
+        return;
+    }
     if (epicRefresh.again) {
         epicRefresh.again = false;
         scheduleEpicRefresh(epicId);
