@@ -2121,6 +2121,16 @@ class TestRitualConditions:
         pending_low = await service.get_pending_ticket_rituals(test_project.id, low_issue.id)
         assert len(pending_low) == 0
 
+    async def test_the_api_answers_422_for_a_bad_value(self, client, auth_headers, test_project):
+        """CHT-1459, PR #587 review: through the route, not only the schema."""
+        response = await client.post(
+            f"/api/projects/{test_project.id}/rituals",
+            json={"name": "r", "prompt": "p", "trigger": "ticket_close", "conditions": {"estimate__gte": "big"}},
+            headers=auth_headers,
+        )
+        assert response.status_code == 422
+        assert "needs a number" in response.text
+
     async def test_a_stored_value_of_the_wrong_type_fails_closed(self, db, test_project, test_user):
         """A ritual stored before values were checked (CHT-1459) skips the
         ticket instead of answering 500."""
@@ -2134,6 +2144,20 @@ class TestRitualConditions:
             trigger=RitualTrigger.TICKET_CLOSE, conditions=json.dumps({"estimate__gte": "big"}),
         )
         assert await RitualService().get_pending_ticket_rituals(test_project.id, issue.id) == []
+
+    async def test_a_skipped_bad_ritual_is_logged(self, db, test_project, test_user, caplog):
+        import json
+        issue = await OxydeIssue.objects.create(
+            project_id=test_project.id, identifier="TEST-61", number=61, title="Estimated",
+            status="backlog", estimate=2, creator_id=test_user.id,
+        )
+        await OxydeRitual.objects.create(
+            project_id=test_project.id, name="bad-type-logged", prompt="p",
+            trigger=RitualTrigger.TICKET_CLOSE, conditions=json.dumps({"estimate__gte": "big"}),
+        )
+        with caplog.at_level("WARNING"):
+            await RitualService().get_pending_ticket_rituals(test_project.id, issue.id)
+        assert "bad-type-logged" in caplog.text and "cannot compare" in caplog.text
 
     def test_labels_contains_a_list_means_all_of_them(self):
         holds = RitualService._condition_holds
@@ -2326,15 +2350,19 @@ class TestRitualConditions:
         ({"estimate__gte": True}, "needs a number"),
         ({"priority__in": "high"}, "non-empty list"),
         ({"priority__in": []}, "non-empty list"),
-        ({"priority__eq": "hgh"}, "not a priority"),
-        ({"status__in": ["todo", "doing"]}, "not a status"),
-        ({"issue_type__eq": 3}, "string value"),
+        ({"priority__eq": "hgh"}, "not a valid priority"),
+        ({"status__in": ["todo", "doing"]}, "not a valid status"),
+        ({"issue_type__eq": 3}, "non-blank text value"),
         ({"estimate__isnull": "yes"}, "true or false"),
         ({"labels__contains": 3}, "label name"),
         ({"labels__contains": []}, "label name"),
         ({"priority__contains": "x"}, "contains works on labels"),
         ({"priority__gte": "high"}, "works on estimate only"),
         ({"labels__eq": "bug"}, "labels__contains"),
+        ({"labels__contains": ["bug", "  "]}, "label name"),
+        ({"status__eq": "   "}, "non-blank"),
+        ({"estimate__gte": float("nan")}, "needs a number"),
+        ({"priority__eq": "High"}, "lower-case"),
     ])
     def test_values_the_evaluator_cannot_compare_are_refused(self, conditions, says):
         """CHT-1459: estimate__gte "big" used to be stored, then 500 every

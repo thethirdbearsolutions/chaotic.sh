@@ -1020,7 +1020,13 @@ class RitualService:
                     return False
             except TypeError:
                 # A value stored before validation checked types (CHT-1459):
-                # fail closed, like an unknown field, instead of a 500.
+                # fail closed, like an unknown field, instead of a 500, and
+                # say so, since the ritual is now skipped (PR #587 review).
+                logger.warning(
+                    "Ritual %s (%s) has a condition the server cannot compare, %s=%r; "
+                    "it applies to no ticket until fixed with `chaotic ritual update --conditions`",
+                    ritual.name, ritual.id, key, expected_value,
+                )
                 return False
 
         return True

@@ -482,6 +482,14 @@ def register(cli):
         m = _main()
         project_id = m.get_current_project()
         parsed_conditions = _parse_conditions(conditions) if conditions is not None else None
+        if parsed_conditions and trigger == "every_sprint":
+            # Conditions are matched against a ticket; a sprint ritual has
+            # none, so they would be stored and never used (PR #587 review).
+            console.print(
+                "[red]Error: --conditions applies to ticket rituals. Add --trigger ticket_close "
+                "or --trigger ticket_claim.[/red]"
+            )
+            raise SystemExit(1)
 
         # Check if project is in limbo and warn
         status = _client().get_limbo_status(project_id)

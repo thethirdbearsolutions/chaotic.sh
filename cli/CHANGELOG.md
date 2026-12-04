@@ -14,7 +14,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- A ritual condition with a value of the wrong kind, such as `{"estimate__gte": "big"}`, is now refused with a message saying what it needs. It used to be saved and then make every estimated ticket in the project fail to close. In the web app's ritual editor, "labels contains" and "estimate equals" conditions now match as they should; before, they never did (CHT-1459).
+- A ritual condition with a value of the wrong kind, such as `{"estimate__gte": "big"}`, is now refused with a message saying what it needs. It used to be saved and then make every estimated ticket in the project fail to close (CHT-1459).
+- Ritual conditions made in the web app's ritual editor with "labels contains", "labels is empty" or "estimate equals" never matched any ticket; now they do. After upgrading, check those rituals: they start gating tickets (CHT-1459).
 - A project now always has exactly one active sprint. Opening a new project from two places at once (two agents, or the web app and the CLI) could start several, splitting its budget. The upgrade closes any extra one, keeping the oldest: unfinished tickets move to it, spent points stay recorded, and pending sprint rituals still apply (CHT-1242).
 - A teammate's profile picture can no longer be a plain `http://` link or other address your browser would load insecurely. Set on the People page or with `chaotic auth profile --avatar`, an avatar is an emoji, an `https://` image, an inline image or an uploaded photo; old `http://` ones stop showing. An https image's host still sees viewers (CHT-2003).
 - In the web app, the "changed by someone else" warning in the Edit Document dialog, and in the issue description editor for changes it hears about live, now appears again if the text changes a second time after you saw it. Saving again used to overwrite that newer edit without a word (CHT-1268).

@@ -429,6 +429,16 @@ class TestRitualCreate:
         assert result.exit_code == 0, result.output
         assert client.create_ritual.call_args[1]["conditions"] == {"estimate__gte": 3, "issue_type__in": ["bug"]}
 
+    def test_conditions_need_a_ticket_trigger(self, cli_runner):
+        """A sprint ritual has no ticket to match (PR #587 review)."""
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": False})
+        client.create_ritual = MagicMock()
+        result = cli_runner.invoke(cli, ["ritual", "create", "r", "p", "--conditions", '{"estimate__gte": 3}'])
+        assert result.exit_code == 1
+        assert "--trigger ticket_close" in result.output
+        client.create_ritual.assert_not_called()
+
     @pytest.mark.parametrize("bad, says", [
         ("not-json", "is not valid JSON"), ("{estimate__gte: 3}", "is not valid JSON"),
         ("[1, 2]", "must be a JSON object"), ('"x"', "must be a JSON object"),

@@ -1191,6 +1191,12 @@ export async function showEditProjectRitualModal(ritualId) {
  * @param {Event} event - Form submit event
  * @param {string} ritualId - Ritual ID to update
  */
+/** Two condition objects say the same thing, key order aside. */
+export function sameConditions(a, b) {
+  const norm = (c) => (c && Object.keys(c).length ? JSON.stringify(Object.keys(c).sort().map(k => [k, c[k]])) : '');
+  return norm(a) === norm(b);
+}
+
 export async function handleUpdateProjectRitual(event, ritualId) {
   event.preventDefault();
 
@@ -1218,6 +1224,11 @@ export async function handleUpdateProjectRitual(event, ritualId) {
     conditions: conditions,
     group_id: groupId || '',  // empty string removes from group
   };
+  // Unchanged conditions are not sent (PR #587 review): one stored before
+  // the server checked values would otherwise block every edit of the
+  // ritual's other fields.
+  const stored = projectRituals.find(r => r.id === ritualId)?.conditions ?? null;
+  if (sameConditions(stored, conditions)) delete data.conditions;
 
   if (groupId) {
     const weightEl = document.getElementById('ritual-weight');
