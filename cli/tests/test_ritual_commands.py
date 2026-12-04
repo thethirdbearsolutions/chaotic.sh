@@ -429,14 +429,17 @@ class TestRitualCreate:
         assert result.exit_code == 0, result.output
         assert client.create_ritual.call_args[1]["conditions"] == {"estimate__gte": 3, "issue_type__in": ["bug"]}
 
-    @pytest.mark.parametrize("bad", ["not-json", "[1, 2]", '"x"'])
-    def test_create_refuses_conditions_that_are_not_an_object(self, cli_runner, bad):
+    @pytest.mark.parametrize("bad, says", [
+        ("not-json", "is not valid JSON"), ("{estimate__gte: 3}", "is not valid JSON"),
+        ("[1, 2]", "must be a JSON object"), ('"x"', "must be a JSON object"),
+    ])
+    def test_create_refuses_conditions_that_are_not_an_object(self, cli_runner, bad, says):
         from cli.main import cli, client
         client.get_limbo_status = MagicMock(return_value={"in_limbo": False})
         client.create_ritual = MagicMock()
         result = cli_runner.invoke(cli, ["ritual", "create", "r", "p", "--conditions", bad])
         assert result.exit_code == 1
-        assert "Invalid JSON object for conditions" in result.output
+        assert "Error: --conditions" in result.output and says in result.output
         client.create_ritual.assert_not_called()
 
     def test_help_explains_conditions(self, cli_runner):
@@ -448,6 +451,7 @@ class TestRitualCreate:
         for text in (create, update):
             flat = " ".join(text.split())
             assert "--conditions" in flat and "estimate__isnull" in flat and "no OR" in flat
+            assert "in (a list)" in flat and "include the value" in flat
         assert "mindfulness" not in group and "ticket_close" in group
 
 

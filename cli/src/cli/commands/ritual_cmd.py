@@ -24,7 +24,9 @@ CONDITIONS_HELP = (
     "JSON conditions a ticket must meet for this ticket_close/ticket_claim ritual to apply, "
     "e.g. '{\"estimate__gte\": 3, \"issue_type__in\": [\"bug\", \"feature\"]}'. "
     "Keys are field__operator: fields estimate, priority, issue_type, status, labels; "
-    "operators eq, in, gte, lte, contains, isnull. All conditions must hold (AND; there is no OR). "
+    "operators eq, in (a list), gte and lte (estimate only, and include the value), "
+    "contains (labels: a name, or a list the ticket must have all of), isnull (true/false). "
+    "All conditions must hold (AND; there is no OR). "
     "A ticket with no estimate fails estimate__gte/lte; match it with '{\"estimate__isnull\": true}' "
     "in a second ritual."
 )
@@ -34,10 +36,11 @@ def _parse_conditions(conditions: str) -> dict:
     """The --conditions JSON, or a red error and exit 1."""
     try:
         parsed = json_module.loads(conditions)
-    except json_module.JSONDecodeError:
-        parsed = None
+    except json_module.JSONDecodeError as e:
+        console.print(f"[red]Error: --conditions is not valid JSON ({esc(e.msg)}): {esc(conditions)}[/red]")
+        raise SystemExit(1)
     if not isinstance(parsed, dict):
-        console.print(f"[red]Invalid JSON object for conditions: {esc(conditions)}[/red]")
+        console.print(f"[red]Error: --conditions must be a JSON object, e.g. '{{\"estimate__gte\": 3}}': {esc(conditions)}[/red]")
         raise SystemExit(1)
     return parsed
 
@@ -470,6 +473,7 @@ def register(cli):
           For RANDOM_ONE groups, use --weight for weighted selection.
           For PERCENTAGE groups, use --percentage to set chance (0-100).
 
+        \b
         Conditions:
           --conditions limits a ticket ritual to matching tickets, e.g.
           '{"estimate__gte": 3}' for tickets of 3 points or more. Change
@@ -532,10 +536,11 @@ def register(cli):
     @_main().require_project
     @_main().handle_error
     def ritual_update(ritual_name, new_prompt, new_name, mode, note_required, artifact, group, weight, percentage, conditions):
-        """Update a ritual's prompt, name, mode, or group.
+        """Update a ritual's prompt, name, mode, group or conditions.
 
         RITUAL_NAME is the current name of the ritual to update.
 
+        \b
         Conditions use Django-style lookups:
           estimate__gte: 3    (estimate >= 3)
           estimate__lte: 5    (estimate <= 5)

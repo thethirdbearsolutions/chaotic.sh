@@ -204,7 +204,7 @@ function collectConditions() {
         } else if (operator === 'in' || operator === 'contains') {
             // Parse comma-separated values into array
             conditions[key] = value ? value.split(',').map(v => v.trim()).filter(v => v) : [];
-        } else if (operator === 'gte' || operator === 'lte') {
+        } else if (operator === 'gte' || operator === 'lte' || field === 'estimate') {
             // Validate and parse numeric values
             if (!value) {
                 showConditionError(`Please enter a numeric value for ${field} ${OPERATOR_LABELS[operator]}.`);

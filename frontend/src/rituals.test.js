@@ -119,6 +119,17 @@ describe('rituals.js', () => {
             expect(typeof result['estimate__gte']).toBe('number');
         });
 
+        it('sends estimate equals as a number, as the server compares it (CHT-1459)', () => {
+            document.getElementById('condition-rows').innerHTML = `
+                <div class="condition-row">
+                    <select class="condition-field"><option value="estimate" selected>estimate</option></select>
+                    <select class="condition-operator"><option value="eq" selected>equals</option></select>
+                    <input class="condition-value" value="3">
+                </div>
+            `;
+            expect(collectConditions()).toEqual({ 'estimate__eq': 3 });
+        });
+
         it('should parse comma-separated values for in operator', () => {
             document.getElementById('condition-rows').innerHTML = `
                 <div class="condition-row">

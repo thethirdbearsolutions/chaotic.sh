@@ -123,7 +123,7 @@ class TestRitualUpdate:
         ])
 
         assert result.exit_code != 0
-        assert 'Invalid JSON' in result.output
+        assert 'is not valid JSON' in result.output
 
 
 class TestRitualDelete:
