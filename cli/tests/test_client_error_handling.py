@@ -5,6 +5,7 @@ Tests cover:
 - Backward compatibility with old format (string list)
 - Edge cases: empty pending_rituals, missing keys
 """
+from pathlib import Path
 import json
 import pytest
 from unittest.mock import patch, MagicMock
@@ -303,6 +304,68 @@ class TestRefusalNamesProject:
     def test_old_server_limbo_keeps_old_advice(self):
         msg = self._fmt({"pending_rituals": [], "sprint_id": "s"})
         assert msg == "Sprint is in limbo. Run `chaotic ritual pending` to see what to do next."
+
+
+class TestTeamHiddenHint:
+    """A stale or missing current team gets a way out, not a bare 403 (CHT-1283)."""
+
+    def _fmt(self, detail, team):
+        with patch("cli.config.get_current_team", return_value=team):
+            return Client()._format_error(detail)
+
+    def test_names_current_team_and_team_use(self):
+        msg = self._fmt("Not authorized to access this team", "t1")
+        assert msg.startswith("Not authorized to access this team.")
+        assert "may not exist on this server, or you are not a member" in msg
+        assert "Your current team is `t1`." in msg
+        assert "`chaotic team list`" in msg and "`chaotic team use <key>`" in msg
+
+    def test_without_current_team(self):
+        msg = self._fmt("Not authorized to access this team", None)
+        assert "current team" not in msg
+        assert "`chaotic team use <key>`" in msg
+
+    def test_matches_backend_text(self):
+        from cli.client import TEAM_HIDDEN_DETAIL
+        backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
+        assert f'TEAM_HIDDEN_DETAIL = "{TEAM_HIDDEN_DETAIL}"' in backend.read_text()
+
+    def test_team_not_found_gets_the_hint_too(self):
+        """`team show` / `team roster` load the team row: 404 "Team not found"."""
+        msg = self._fmt("Team not found", "t1")
+        assert msg.startswith("Team not found.")
+        assert "Your current team is `t1`." in msg and "`chaotic team use <key>`" in msg
+
+    def test_backend_not_found_text(self):
+        from cli.client import TEAM_NOT_FOUND_DETAIL
+        backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
+        assert f'detail: str = "{TEAM_NOT_FOUND_DETAIL}"' in backend.read_text()
+
+    def test_other_text_untouched(self):
+        assert self._fmt("Not authorized", "t1") == "Not authorized"
+
+    def test_team_from_the_environment_says_to_change_the_variable(self, monkeypatch):
+        """`team use` can't override CHAOTIC_TEAM (PR #585 review)."""
+        monkeypatch.setenv("CHAOTIC_TEAM", "OLD")
+        msg = self._fmt("Not authorized to access this team", "t1")
+        assert "set CHAOTIC_TEAM to one of them or unset it" in msg
+        assert "team use" not in msg
+
+    def test_a_failing_team_lookup_keeps_the_original_error(self):
+        with patch("cli.config.get_current_team", side_effect=RuntimeError("lookup failed")):
+            msg = Client()._format_error("Not authorized to access this team")
+        assert msg.startswith("Not authorized to access this team.") and "current team" not in msg
+
+    def test_end_to_end_through_the_command_error_handler(self, cli_runner, monkeypatch, patched_client, patched_auth, patched_project):
+        """What a person sees from a real command (PR #585 review)."""
+        monkeypatch.delenv("CHAOTIC_TEAM", raising=False)
+        from cli.main import cli, client, APIError
+        err = APIError(Client()._format_error("Not authorized to access this team"))
+        with patch.object(client, "get_labels", side_effect=err, create=True), \
+             patch.object(client, "list_labels", side_effect=err, create=True):
+            result = cli_runner.invoke(cli, ["label", "list"])
+        assert result.exit_code != 0
+        assert "chaotic team use <key>" in " ".join(result.output.split())
 
 
 class TestFormatError:
