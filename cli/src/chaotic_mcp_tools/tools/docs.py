@@ -88,7 +88,13 @@ async def doc_create(
     backend: Backend,
     title: Annotated[str, Field(description="Document title.")],
     content: Annotated[str | None, Field(description="Document body (markdown).")] = None,
-    icon: Annotated[str | None, Field(description="Emoji or short icon label for the document.")] = None,
+    icon: Annotated[
+        str | None,
+        Field(description=(
+            "An emoji for the document (a short text label is also accepted). Required "
+            "when the caller is an agent: the server refuses an agent's document without one."
+        )),
+    ] = None,
     project: Annotated[
         str | None,
         Field(description="Project id, key, or name to attach to. Omit for the current project.")
@@ -100,6 +106,8 @@ async def doc_create(
     ] = False,
 ) -> dict:
     """Create a new document.
+
+    An agent must pass `icon`; without it the document is refused.
 
     Reference it from markdown elsewhere as `[Title](/document/<id>)`, with
     the id this returns (CHT-2120).

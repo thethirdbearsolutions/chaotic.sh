@@ -263,3 +263,17 @@ def test_tool_table_generator_refuses_an_ungrouped_prefix_and_a_broken_readme():
     with pytest.raises(ValueError, match="exactly one"):
         gen.splice(f"{gen.END}\n{gen.START}", block)
     assert gen.splice(f"before\n{gen.START}\nold\n{gen.END}\nafter", block) == f"before\n{block}\nafter"
+
+
+def test_doc_create_says_agents_must_pass_icon():
+    """An agent learns the icon rule from the schema, not by failing once (CHT-1538)."""
+    tool = _live_toolset()["doc_create"]
+    text = json.dumps(tool).lower()
+    assert "required when the caller is an agent" in text
+
+
+def test_doc_create_cli_help_says_agents_must_pass_icon(cli_runner):
+    """The CLI says it too (CHT-1538, PR #584 review)."""
+    from cli.main import cli
+    out = " ".join(cli_runner.invoke(cli, ["doc", "create", "--help"]).output.split())
+    assert "Required when you are an agent" in out
