@@ -57,6 +57,8 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # The server's one answer for a team the caller cannot read, missing or not
 # (backend app/api/visibility.py TEAM_HIDDEN_DETAIL, CHT-1842).
 TEAM_HIDDEN_DETAIL = "Not authorized to access this team"
+# ...and of a route that loads the team row (visible_team), e.g. `team show`.
+TEAM_NOT_FOUND_DETAIL = "Team not found"
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 # Attempts at one write (the first one included), and the waits between
 # them when the server named none (Retry-After).
@@ -457,7 +459,7 @@ class Client:
             return self._format_validation_errors(detail)
 
         if not isinstance(detail, dict):
-            if detail == TEAM_HIDDEN_DETAIL:
+            if detail in (TEAM_HIDDEN_DETAIL, TEAM_NOT_FOUND_DETAIL):
                 return self._format_team_hidden(detail)
             return str(detail)
 

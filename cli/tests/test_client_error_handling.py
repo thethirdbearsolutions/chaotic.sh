@@ -330,6 +330,17 @@ class TestTeamHiddenHint:
         backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
         assert f'TEAM_HIDDEN_DETAIL = "{TEAM_HIDDEN_DETAIL}"' in backend.read_text()
 
+    def test_team_not_found_gets_the_hint_too(self):
+        """`team show` / `team roster` load the team row: 404 "Team not found"."""
+        msg = self._fmt("Team not found", "t1")
+        assert msg.startswith("Team not found.")
+        assert "Your current team is `t1`." in msg and "`chaotic team use <key>`" in msg
+
+    def test_backend_not_found_text(self):
+        from cli.client import TEAM_NOT_FOUND_DETAIL
+        backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
+        assert f'detail: str = "{TEAM_NOT_FOUND_DETAIL}"' in backend.read_text()
+
     def test_other_text_untouched(self):
         assert self._fmt("Not authorized", "t1") == "Not authorized"
 
