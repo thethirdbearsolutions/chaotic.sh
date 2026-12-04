@@ -417,10 +417,10 @@ def register(cli):
             console.print(f"Expires: {escape(result['expires_at'][:19])}Z")
         console.print()
         console.print("[bold yellow]API Key (save this - it won't be shown again!):[/bold yellow]")
-        console.print(f"[cyan]{escape(result['key'])}[/cyan]")
+        console.print(f"[cyan]{escape(result['key'])}[/cyan]", soft_wrap=True)
         console.print()
         console.print("To configure the CLI with this key:")
-        console.print(f"  chaotic auth set-key {escape(result['key'])}")
+        console.print(f"  chaotic auth set-key {escape(result['key'])}", soft_wrap=True)
 
     @auth_keys.command("revoke")
     @click.argument("key_id")

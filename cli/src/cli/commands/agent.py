@@ -121,10 +121,10 @@ def register(cli):
         console.print(f"[green]Agent '{escape(result['name'])}' created ({esc(scope_msg)}{esc(kind_msg)}).[/green]")
         console.print()
         console.print("[bold yellow]API Key (save this - it won't be shown again!):[/bold yellow]")
-        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]")
+        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]", soft_wrap=True)
         console.print()
         console.print("To configure the CLI with this agent's key:")
-        console.print(f"  chaotic auth set-key {esc(result['api_key'])}")
+        console.print(f"  chaotic auth set-key {esc(result['api_key'])}", soft_wrap=True)
         if result.get("can_register"):
             console.print("Then give each Claude Code session its own identity with:")
             console.print("  chaotic config set-session-identity auto   [dim](or CHAOTIC_SESSION_IDENTITY=auto)[/dim]")
@@ -232,7 +232,7 @@ def register(cli):
             console.print(f"Mention it as: @{escape(identity['mention_handle'])}")
         console.print()
         console.print("[bold yellow]API Key (save this - it won't be shown again!):[/bold yellow]")
-        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]")
+        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]", soft_wrap=True)
 
     @agent.command("list")
     @click.option("--all", "show_all", is_flag=True,
@@ -424,10 +424,10 @@ def register(cli):
         console.print(f"[green]New API key minted for agent '{esc(agent_obj['name'])}'.[/green]")
         console.print()
         console.print("[bold yellow]API Key (save this - it won't be shown again!):[/bold yellow]")
-        console.print(f"[cyan]{esc(result['key'])}[/cyan]")
+        console.print(f"[cyan]{esc(result['key'])}[/cyan]", soft_wrap=True)
         console.print()
         console.print("To configure the CLI with this agent's key:")
-        console.print(f"  chaotic auth set-key {esc(result['key'])}")
+        console.print(f"  chaotic auth set-key {esc(result['key'])}", soft_wrap=True)
 
     @agent_keys.command("list")
     @click.argument("agent_ref", metavar="AGENT")

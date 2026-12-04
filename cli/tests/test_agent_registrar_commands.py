@@ -310,3 +310,37 @@ class TestConfigSessionIdentity:
         from cli.main import cli
         result = cli_runner.invoke(cli, ["config", "set-session-identity", "on"])
         assert result.exit_code == 2
+
+
+class TestKeyHintNeverWraps:
+    """A printed key and its `auth set-key` line stay on one line however
+    narrow the terminal, so copying the line copies the whole command
+    (CHT-2182)."""
+
+    KEY = "ck_" + "a1b2c3d4" * 6
+
+    def _narrow(self):
+        from cli.commands.shared import console
+        return patch.object(console._stdout_console, "_width", 40)
+
+    def _assert_whole(self, output):
+        lines = output.splitlines()
+        assert f"  chaotic auth set-key {self.KEY}" in lines
+        assert self.KEY in lines
+
+    def test_agent_create(self, cli_runner):
+        from cli.main import cli, client
+        client.create_team_agent = MagicMock(return_value={"id": "a", "name": "bot", "api_key": self.KEY})
+        with self._narrow():
+            result = cli_runner.invoke(cli, ["agent", "create", "bot"])
+        assert result.exit_code == 0, result.output
+        self._assert_whole(result.output)
+
+    def test_agent_key_create(self, cli_runner):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=[{"id": "a", "name": "bot"}])
+        client.create_agent_key = MagicMock(return_value={"key": self.KEY})
+        with self._narrow():
+            result = cli_runner.invoke(cli, ["agent", "keys", "create", "bot"])
+        assert result.exit_code == 0, result.output
+        self._assert_whole(result.output)
