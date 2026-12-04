@@ -1163,14 +1163,32 @@ class TestLabelBody:
 
     async def test_surrounding_whitespace_is_ignored(self, fake):
         result = await _tools(fake)["issue_label"]("CHT-1", add=[" Triage "])
-        assert result["labels_added"] == [" Triage "]
+        assert result["labels_added"] == ["Triage"]
         assert fake.calls_to("add_label") == [(("i1", "lab-2"), {})]
+
+    async def test_a_blank_name_is_refused_not_matched_as_a_prefix(self, fake):
+        """'' is a prefix of every id (PR #586 review)."""
+        result = await _tools(fake)["issue_label"]("CHT-1", add=["   "])
+        assert result["error"]["error_code"] == "tool_input" and "blank" in result["error"]["message"]
+        assert fake.calls_to("add_label") == []
+
+    async def test_the_team_labels_are_fetched_once_per_call(self, fake):
+        await _tools(fake)["issue_label"]("CHT-1", add=["triage", "bug"], remove=["bug"])
+        assert len(fake.calls_to("list_labels")) == 1
 
     async def test_unknown_label_lists_the_known_ones(self, fake):
         result = await _tools(fake)["issue_label"]("CHT-1", add=["nope"])
         assert result["error"]["error_code"] == "tool_input"
         assert "bug" in result["error"]["message"] and "triage" in result["error"]["message"]
         assert fake.calls_to("add_label") == []
+
+    async def test_refused_label_list_still_takes_a_full_id(self):
+        """The advice in the refusal works (PR #586 review)."""
+        fake = FakeBackend(fail_on={"list_labels": BackendError("Not authorized", 403, "Not authorized")})
+        label_id = "0f2a9c4e-1b2d-4e5f-8a9b-0c1d2e3f4a5b"
+        result = await _tools(fake)["issue_label"]("CHT-1", add=[label_id])
+        assert "error" not in result, result
+        assert fake.calls_to("add_label") == [(("i1", label_id), {})]
 
     async def test_refused_label_list_gets_the_explanation(self):
         fake = FakeBackend(fail_on={"list_labels": BackendError("Not authorized", 403, "Not authorized")})

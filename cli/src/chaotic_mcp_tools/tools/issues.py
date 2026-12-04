@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated
 
 import anyio
@@ -87,27 +88,40 @@ async def _apply_ticket_attestations(backend: Backend, iss: dict, identifier: st
             await backend.attest_ritual_for_issue(rit["id"], iss["id"], note)
 
 
-async def _resolve_label_id(backend: Backend, team_id: str, value: str) -> str:
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+async def _resolve_label_id(backend: Backend, team_id: str, value: str, cache: dict | None = None) -> str:
     """Resolve a label name or id to a label id: exact id, then
-    case-insensitive name, then id prefix."""
+    case-insensitive name, then id prefix. `cache` holds the team's
+    label list across the values of one call (PR #586 review)."""
+    if not value:
+        raise ToolInputError("A label name or id is blank.")
     # limit=1000: the API default is 100, and a team past that would make
     # a real label silently unresolvable -- reported as "no label matching
     # 'x'", a false negative dressed as user error (CHT-1351). project_list
     # widened for the same reason.
     try:
-        labels = await backend.list_labels(team_id, 1000)
+        if cache is not None and "labels" in cache:
+            labels = cache["labels"]
+        else:
+            labels = await backend.list_labels(team_id, 1000)
+            if cache is not None:
+                cache["labels"] = labels
     except BackendError as e:
         # Labels are a team-level list. Every caller who can label an
         # issue can read its team's labels: a project-scoped agent through
         # the team directory (CHT-1780, CHT-1352). A refusal here therefore
-        # means this server predates that; say what still works rather
-        # than "Not authorized to access this team", which names a team
-        # the caller never mentioned.
+        # means this server predates that. A full label id still works:
+        # the write checks it. Say so rather than "Not authorized to access
+        # this team", which names a team the caller never mentioned.
         if e.http_status in (401, 403):
+            if _UUID.match(value):
+                return value
             raise ToolInputError(
                 "This server would not list this team's labels for your key, so "
-                "label names can't be looked up. Pass an explicit label id "
-                "instead of a name."
+                "label names can't be looked up. Pass a full label id instead of "
+                "a name."
             ) from e
         raise
     if not labels:
@@ -1113,8 +1127,9 @@ async def issue_label(
     # Resolve every value before writing any (CHT-1352 loop): a call that
     # names one unknown label is refused whole, rather than applying the
     # labels before it and reporting only the error.
-    to_add = [(value, await _resolve_label_id(backend, team_id, value.strip())) for value in add or []]
-    to_remove = [(value, await _resolve_label_id(backend, team_id, value.strip())) for value in remove or []]
+    cache: dict = {}
+    to_add = [(value.strip(), await _resolve_label_id(backend, team_id, value.strip(), cache)) for value in add or []]
+    to_remove = [(value.strip(), await _resolve_label_id(backend, team_id, value.strip(), cache)) for value in remove or []]
 
     added, removed = [], []
     for value, label_id in to_add:
