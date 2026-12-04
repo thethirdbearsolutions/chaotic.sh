@@ -1160,11 +1160,12 @@ class TestLabelBody:
         assert "bug" in result["error"]["message"] and "triage" in result["error"]["message"]
         assert fake.calls_to("add_label") == []
 
-    async def test_project_scoped_key_gets_the_explanation(self):
+    async def test_refused_label_list_gets_the_explanation(self):
         fake = FakeBackend(fail_on={"list_labels": BackendError("Not authorized", 403, "Not authorized")})
         result = await _tools(fake)["issue_label"]("CHT-1", add=["bug"])
         assert result["error"]["error_code"] == "tool_input"
-        assert "scoped to a project" in result["error"]["message"]
+        assert "would not list this team's labels" in result["error"]["message"]
+        assert "label id" in result["error"]["message"]
 
     async def test_requires_add_or_remove(self, fake):
         result = await _tools(fake)["issue_label"]("CHT-1")

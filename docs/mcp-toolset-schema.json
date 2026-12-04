@@ -802,7 +802,7 @@
       }
     },
     "issue_label": {
-      "description": "Add and/or remove labels on an issue.\n\nAdditive and subtractive rather than replacing the whole set, so\nlabelling an issue never silently drops someone else's label. Labels\nmust already exist -- this does not create them, and no MCP tool\ndoes: create one with the CLI, `chaotic label create NAME`. Use\nlabel_list to see them, or pass a label id directly if your key is\nproject-scoped (label_list is team-scoped and needs a team-scoped key).\n\nAdding a label the issue already has, or removing one it doesn't\nhave, is a no-op rather than an error, so the same call is safe to\nrepeat.",
+      "description": "Add and/or remove labels on an issue.\n\nAdditive and subtractive rather than replacing the whole set, so\nlabelling an issue never silently drops someone else's label. Labels\nmust already exist -- this does not create them, and no MCP tool\ndoes: create one with the CLI, `chaotic label create NAME`. Use\nlabel_list to see them. A project-scoped key may use label names too:\nthey resolve among the labels of its project's team (CHT-1352).\n\nAdding a label the issue already has, or removing one it doesn't\nhave, is a no-op rather than an error, so the same call is safe to\nrepeat.",
       "inputSchema": {
         "properties": {
           "add": {

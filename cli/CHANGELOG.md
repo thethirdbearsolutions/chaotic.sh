@@ -13,6 +13,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- An agent whose key is limited to one project can now label its issues by label name with the MCP `issue_label` tool, and the tool's description says so. It used to tell such agents to look up label ids instead (CHT-1352).
 - A project now always has exactly one active sprint. Opening a new project from two places at once (two agents, or the web app and the CLI) could start several, splitting its budget. The upgrade closes any extra one, keeping the oldest: unfinished tickets move to it, spent points stay recorded, and pending sprint rituals still apply (CHT-1242).
 - A teammate's profile picture can no longer be a plain `http://` link or other address your browser would load insecurely. Set on the People page or with `chaotic auth profile --avatar`, an avatar is an emoji, an `https://` image, an inline image or an uploaded photo; old `http://` ones stop showing. An https image's host still sees viewers (CHT-2003).
 - In the web app, the "changed by someone else" warning in the Edit Document dialog, and in the issue description editor for changes it hears about live, now appears again if the text changes a second time after you saw it. Saving again used to overwrite that newer edit without a word (CHT-1268).

@@ -97,20 +97,17 @@ async def _resolve_label_id(backend: Backend, team_id: str, value: str) -> str:
     try:
         labels = await backend.list_labels(team_id, 1000)
     except BackendError as e:
-        # Labels are a TEAM-level list, but this key may be scoped to a
-        # single project. The write itself (add_label) needs only project
-        # access and would succeed -- it's the name->id lookup that can't
-        # be performed. Say that, rather than surfacing the API's "Not
-        # authorized to access this team", which names a team the caller
-        # never mentioned and reads as though the write was refused.
-        # Whether such keys should resolve team labels at all is an
-        # authorization question, tracked separately (CHT-1352).
+        # Labels are a team-level list. Every caller who can label an
+        # issue can read its team's labels: a project-scoped agent through
+        # the team directory (CHT-1780, CHT-1352). A refusal here therefore
+        # means this server predates that; say what still works rather
+        # than "Not authorized to access this team", which names a team
+        # the caller never mentioned.
         if e.http_status in (401, 403):
             raise ToolInputError(
-                "This API key is scoped to a project, and labels are defined "
-                "per team -- so label names can't be looked up with it. Pass "
-                "an explicit label id instead of a name, or use a team-scoped "
-                "key."
+                "This server would not list this team's labels for your key, so "
+                "label names can't be looked up. Pass an explicit label id "
+                "instead of a name."
             ) from e
         raise
     if not labels:
@@ -1098,8 +1095,8 @@ async def issue_label(
     labelling an issue never silently drops someone else's label. Labels
     must already exist -- this does not create them, and no MCP tool
     does: create one with the CLI, `chaotic label create NAME`. Use
-    label_list to see them, or pass a label id directly if your key is
-    project-scoped (label_list is team-scoped and needs a team-scoped key).
+    label_list to see them. A project-scoped key may use label names too:
+    they resolve among the labels of its project's team (CHT-1352).
 
     Adding a label the issue already has, or removing one it doesn't
     have, is a no-op rather than an error, so the same call is safe to
