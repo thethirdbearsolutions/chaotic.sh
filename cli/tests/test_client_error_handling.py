@@ -5,6 +5,7 @@ Tests cover:
 - Backward compatibility with old format (string list)
 - Edge cases: empty pending_rituals, missing keys
 """
+from pathlib import Path
 import json
 import pytest
 from unittest.mock import patch, MagicMock
@@ -303,6 +304,34 @@ class TestRefusalNamesProject:
     def test_old_server_limbo_keeps_old_advice(self):
         msg = self._fmt({"pending_rituals": [], "sprint_id": "s"})
         assert msg == "Sprint is in limbo. Run `chaotic ritual pending` to see what to do next."
+
+
+class TestTeamHiddenHint:
+    """A stale or missing current team gets a way out, not a bare 403 (CHT-1283)."""
+
+    def _fmt(self, detail, team):
+        with patch("cli.config.get_current_team", return_value=team):
+            return Client()._format_error(detail)
+
+    def test_names_current_team_and_team_use(self):
+        msg = self._fmt("Not authorized to access this team", "t1")
+        assert msg.startswith("Not authorized to access this team.")
+        assert "may not exist on this server, or you are not a member" in msg
+        assert "Your current team is `t1`." in msg
+        assert "`chaotic team list`" in msg and "`chaotic team use <key>`" in msg
+
+    def test_without_current_team(self):
+        msg = self._fmt("Not authorized to access this team", None)
+        assert "current team" not in msg
+        assert "`chaotic team use <key>`" in msg
+
+    def test_matches_backend_text(self):
+        from cli.client import TEAM_HIDDEN_DETAIL
+        backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
+        assert f'TEAM_HIDDEN_DETAIL = "{TEAM_HIDDEN_DETAIL}"' in backend.read_text()
+
+    def test_other_text_untouched(self):
+        assert self._fmt("Not authorized", "t1") == "Not authorized"
 
 
 class TestFormatError:
