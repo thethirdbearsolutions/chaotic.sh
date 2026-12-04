@@ -1015,27 +1015,41 @@ class RitualService:
             else:
                 return False
 
-            if operator == "eq":
-                if actual_value != expected_value:
+            try:
+                if not self._condition_holds(operator, actual_value, expected_value):
                     return False
-            elif operator == "gte":
-                if actual_value is None or actual_value < expected_value:
-                    return False
-            elif operator == "lte":
-                if actual_value is None or actual_value > expected_value:
-                    return False
-            elif operator == "in":
-                if actual_value not in expected_value:
-                    return False
-            elif operator == "contains":
-                if expected_value not in actual_value:
-                    return False
-            elif operator == "isnull":
-                is_null = actual_value is None
-                if is_null != expected_value:
-                    return False
+            except TypeError:
+                # A value stored before validation checked types (CHT-1459):
+                # fail closed, like an unknown field, instead of a 500, and
+                # say so, since the ritual is now skipped (PR #587 review).
+                logger.warning(
+                    "Ritual %s (%s) has a condition the server cannot compare, %s=%r; "
+                    "it applies to no ticket until fixed with `chaotic ritual update --conditions`",
+                    ritual.name, ritual.id, key, expected_value,
+                )
+                return False
 
         return True
+
+    @staticmethod
+    def _condition_holds(operator: str, actual_value, expected_value) -> bool:
+        """One condition against an issue's value; gte/lte against a null
+        value are false (fail-closed)."""
+        if operator == "eq":
+            return actual_value == expected_value
+        if operator == "gte":
+            return actual_value is not None and actual_value >= expected_value
+        if operator == "lte":
+            return actual_value is not None and actual_value <= expected_value
+        if operator == "in":
+            return actual_value in expected_value
+        if operator == "contains":
+            wanted = expected_value if isinstance(expected_value, list) else [expected_value]
+            return all(v in actual_value for v in wanted)
+        if operator == "isnull":
+            # No labels counts as empty, like no estimate.
+            return (actual_value is None or actual_value == []) == expected_value
+        return False
 
     async def _ticket_rituals(
         self, project_id: str, issue_id: str, trigger: RitualTrigger,

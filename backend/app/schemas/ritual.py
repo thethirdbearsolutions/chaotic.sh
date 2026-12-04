@@ -57,7 +57,64 @@ def validate_conditions(conditions: dict | None) -> dict | None:
                 f"Supported operators: {', '.join(sorted(CONDITION_OPERATORS))}"
             )
 
+        _validate_condition_value(key, field, operator, value)
+
     return conditions
+
+
+def _condition_choices(field: str) -> set[str] | None:
+    """The values a field can take, for the enum-valued fields."""
+    from app.enums import IssuePriority, IssueStatus, IssueType
+    enum_cls = {"priority": IssuePriority, "status": IssueStatus, "issue_type": IssueType}.get(field)
+    return {m.value for m in enum_cls} if enum_cls else None
+
+
+def _validate_condition_value(key: str, field: str, operator: str, value) -> None:
+    """Refuse a value the evaluator cannot compare (CHT-1459). A string
+    for estimate__gte used to be stored and then fail every estimated
+    ticket's ritual check with a 500."""
+    def is_number(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def check_one(v):
+        if field == "estimate":
+            if not is_number(v) or v != v or v in (float("inf"), float("-inf")):
+                raise ValueError(f"Condition '{key}' needs a number, e.g. 3; got {json.dumps(v)}")
+            return
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(f"Condition '{key}' needs a non-blank text value; got {json.dumps(v)}")
+        choices = _condition_choices(field)
+        if choices is not None and operator in ("eq", "in") and v not in choices:
+            raise ValueError(
+                f"Condition '{key}': '{v}' is not a valid {field.replace('_', ' ')} (values are lower-case). "
+                f"Use one of: {', '.join(sorted(choices))}"
+            )
+
+    if operator == "isnull":
+        if not isinstance(value, bool):
+            raise ValueError(f"Condition '{key}' needs true or false; got {json.dumps(value)}")
+    elif operator == "in":
+        if field == "labels":
+            raise ValueError(f"Condition '{key}': use labels__contains with a label name or a list of them")
+        if not isinstance(value, list) or not value:
+            raise ValueError(f"Condition '{key}' needs a non-empty list, e.g. [\"a\", \"b\"]; got {json.dumps(value)}")
+        for v in value:
+            check_one(v)
+    elif operator == "contains":
+        # One label name, or a list the ticket must have all of (the web
+        # app's condition builder sends a list).
+        names = value if isinstance(value, list) else [value]
+        if field != "labels" or not names or not all(isinstance(v, str) and v.strip() for v in names):
+            raise ValueError(
+                f"Condition '{key}': contains works on labels, with a label name or a list of them, "
+                f"e.g. {{\"labels__contains\": \"bug\"}}"
+            )
+    else:  # eq, gte, lte
+        if field == "labels":
+            raise ValueError(f"Condition '{key}': use labels__contains with a label name or a list of them")
+        if operator in ("gte", "lte") and field != "estimate":
+            raise ValueError(f"Condition '{key}': {operator} works on estimate only")
+        check_one(value)
 
 
 # ============================================================================

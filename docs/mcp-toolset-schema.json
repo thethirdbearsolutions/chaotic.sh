@@ -1761,7 +1761,7 @@
       }
     },
     "ritual_list": {
-      "description": "List a project's configured rituals: name, trigger, prompt, and approval mode.\n\n`trigger` tells you which scope a ritual belongs to -- ticket_close\nand ticket_claim gate individual tickets, everything else gates the\nsprint. ritual_attest works that out for you.",
+      "description": "List a project's configured rituals: name, trigger, prompt, approval mode and conditions.\n\n`trigger` tells you which scope a ritual belongs to -- ticket_close\nand ticket_claim gate individual tickets, everything else gates the\nsprint. ritual_attest works that out for you.\n\n`conditions` limit a ticket ritual to the tickets that match, e.g.\n{\"estimate__gte\": 3}. Keys are field__operator (fields estimate,\npriority, issue_type, status, labels; operators eq, in (a list),\ngte/lte (estimate only, inclusive), contains (labels), isnull) and\nall must hold: there is no OR. A ticket with no estimate fails\nestimate__gte/lte, so \"big or unestimated\" takes a second ritual on\n{\"estimate__isnull\": true}. No MCP tool creates or edits a ritual:\nuse the CLI, `chaotic ritual create` / `ritual update --conditions`.",
       "inputSchema": {
         "properties": {
           "include_inactive": {

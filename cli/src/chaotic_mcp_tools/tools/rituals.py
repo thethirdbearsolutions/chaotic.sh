@@ -157,11 +157,20 @@ async def ritual_list(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """List a project's configured rituals: name, trigger, prompt, and approval mode.
+    """List a project's configured rituals: name, trigger, prompt, approval mode and conditions.
 
     `trigger` tells you which scope a ritual belongs to -- ticket_close
     and ticket_claim gate individual tickets, everything else gates the
     sprint. ritual_attest works that out for you.
+
+    `conditions` limit a ticket ritual to the tickets that match, e.g.
+    {"estimate__gte": 3}. Keys are field__operator (fields estimate,
+    priority, issue_type, status, labels; operators eq, in (a list),
+    gte/lte (estimate only, inclusive), contains (labels), isnull) and
+    all must hold: there is no OR. A ticket with no estimate fails
+    estimate__gte/lte, so "big or unestimated" takes a second ritual on
+    {"estimate__isnull": true}. No MCP tool creates or edits a ritual:
+    use the CLI, `chaotic ritual create` / `ritual update --conditions`.
     """
     project_id, _ = await backend.resolve_project(project, team)
     rituals = await backend.list_rituals(project_id, include_inactive=include_inactive)

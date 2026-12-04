@@ -2121,6 +2121,56 @@ class TestRitualConditions:
         pending_low = await service.get_pending_ticket_rituals(test_project.id, low_issue.id)
         assert len(pending_low) == 0
 
+    async def test_the_api_answers_422_for_a_bad_value(self, client, auth_headers, test_project):
+        """CHT-1459, PR #587 review: through the route, not only the schema."""
+        response = await client.post(
+            f"/api/projects/{test_project.id}/rituals",
+            json={"name": "r", "prompt": "p", "trigger": "ticket_close", "conditions": {"estimate__gte": "big"}},
+            headers=auth_headers,
+        )
+        assert response.status_code == 422
+        assert "needs a number" in response.text
+
+    async def test_a_stored_value_of_the_wrong_type_fails_closed(self, db, test_project, test_user):
+        """A ritual stored before values were checked (CHT-1459) skips the
+        ticket instead of answering 500."""
+        import json
+        issue = await OxydeIssue.objects.create(
+            project_id=test_project.id, identifier="TEST-60", number=60, title="Estimated",
+            status="backlog", estimate=2, creator_id=test_user.id,
+        )
+        await OxydeRitual.objects.create(
+            project_id=test_project.id, name="bad-type", prompt="p",
+            trigger=RitualTrigger.TICKET_CLOSE, conditions=json.dumps({"estimate__gte": "big"}),
+        )
+        assert await RitualService().get_pending_ticket_rituals(test_project.id, issue.id) == []
+
+    async def test_a_skipped_bad_ritual_is_logged(self, db, test_project, test_user, caplog):
+        import json
+        issue = await OxydeIssue.objects.create(
+            project_id=test_project.id, identifier="TEST-61", number=61, title="Estimated",
+            status="backlog", estimate=2, creator_id=test_user.id,
+        )
+        await OxydeRitual.objects.create(
+            project_id=test_project.id, name="bad-type-logged", prompt="p",
+            trigger=RitualTrigger.TICKET_CLOSE, conditions=json.dumps({"estimate__gte": "big"}),
+        )
+        with caplog.at_level("WARNING"):
+            await RitualService().get_pending_ticket_rituals(test_project.id, issue.id)
+        assert "bad-type-logged" in caplog.text and "cannot compare" in caplog.text
+
+    def test_labels_contains_a_list_means_all_of_them(self):
+        holds = RitualService._condition_holds
+        assert holds("contains", ["bug", "ui", "x"], ["bug", "ui"]) is True
+        assert holds("contains", ["bug"], ["bug", "ui"]) is False
+        assert holds("contains", ["bug"], "bug") is True
+
+    def test_no_labels_is_empty(self):
+        holds = RitualService._condition_holds
+        assert holds("isnull", [], True) is True
+        assert holds("isnull", ["bug"], True) is False
+        assert holds("isnull", [], False) is False
+
     async def test_multiple_conditions_and_logic(self, db, test_project, test_user):
         """Test that multiple conditions use AND logic."""
         import json
@@ -2293,6 +2343,44 @@ class TestRitualConditions:
 
         # Should NOT match due to malformed JSON (fail-closed)
         assert len(pending) == 0
+
+    @pytest.mark.parametrize("conditions, says", [
+        ({"estimate__gte": "big"}, "needs a number"),
+        ({"estimate__eq": "3"}, "needs a number"),
+        ({"estimate__gte": True}, "needs a number"),
+        ({"priority__in": "high"}, "non-empty list"),
+        ({"priority__in": []}, "non-empty list"),
+        ({"priority__eq": "hgh"}, "not a valid priority"),
+        ({"status__in": ["todo", "doing"]}, "not a valid status"),
+        ({"issue_type__eq": 3}, "non-blank text value"),
+        ({"estimate__isnull": "yes"}, "true or false"),
+        ({"labels__contains": 3}, "label name"),
+        ({"labels__contains": []}, "label name"),
+        ({"priority__contains": "x"}, "contains works on labels"),
+        ({"priority__gte": "high"}, "works on estimate only"),
+        ({"labels__eq": "bug"}, "labels__contains"),
+        ({"labels__contains": ["bug", "  "]}, "label name"),
+        ({"status__eq": "   "}, "non-blank"),
+        ({"estimate__gte": float("nan")}, "needs a number"),
+        ({"priority__eq": "High"}, "lower-case"),
+    ])
+    def test_values_the_evaluator_cannot_compare_are_refused(self, conditions, says):
+        """CHT-1459: estimate__gte "big" used to be stored, then 500 every
+        estimated ticket's ritual check."""
+        from pydantic import ValidationError
+        from app.schemas.ritual import RitualCreate, RitualUpdate
+        for schema in (RitualCreate, RitualUpdate):
+            with pytest.raises(ValidationError, match=says):
+                schema(name="r", prompt="p", conditions=conditions) if schema is RitualCreate else schema(conditions=conditions)
+
+    @pytest.mark.parametrize("conditions", [
+        {"estimate__gte": 3, "estimate__lte": 8.5, "estimate__eq": 2, "estimate__isnull": False},
+        {"priority__in": ["urgent", "high"], "status__eq": "todo", "issue_type__in": ["bug"]},
+        {"labels__contains": "bug"}, {"labels__contains": ["bug", "ui"]}, {"labels__isnull": True},
+    ])
+    def test_well_typed_values_are_accepted(self, conditions):
+        from app.schemas.ritual import RitualCreate
+        assert RitualCreate(name="r", prompt="p", conditions=conditions).conditions == conditions
 
     def test_create_ritual_with_invalid_field_rejected(self):
         """Test that creating a ritual with unknown field is rejected at schema level."""

@@ -1440,3 +1440,15 @@ describe('adoptProjectFromHistory (CHT-1233)', () => {
     document.body.innerHTML = '';
   });
 });
+
+
+describe('sameConditions (CHT-1459, PR #587 review)', () => {
+    it('treats key order, null and {} as the same', async () => {
+        const { sameConditions } = await import('./projects.js');
+        expect(sameConditions({ a__eq: 'x', b__in: ['y'] }, { b__in: ['y'], a__eq: 'x' })).toBe(true);
+        expect(sameConditions(null, {})).toBe(true);
+        expect(sameConditions(null, null)).toBe(true);
+        expect(sameConditions({ a__eq: 'x' }, { a__eq: 'y' })).toBe(false);
+        expect(sameConditions({ a__eq: 'x' }, null)).toBe(false);
+    });
+});
