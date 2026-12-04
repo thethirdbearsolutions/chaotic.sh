@@ -9,13 +9,13 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
-- You can now limit a ritual to some tickets when you create it: `chaotic ritual create big-review "..." --trigger ticket_close --conditions '{"estimate__gte": 3}'`. The help for `ritual`, `ritual create` and `ritual update`, the MCP `ritual_list` tool and `docs/agents.md` now explain conditions, which were easy to miss (CHT-1459).
+- Rituals (checks someone must confirm before a ticket is closed or claimed) can now be limited to some tickets when you create them: `chaotic ritual create big-review "..." --trigger ticket_close --conditions '{"estimate__gte": 3}'` applies to tickets estimated 3 points or more. `ritual create --help` lists the fields and operators (CHT-1459).
 - Several agent sessions working together can now follow a tested recipe for talking through Chaotic instead of session-to-session messages: one shared ticket as the chat, replies with `chaotic issue comment`, and `chaotic await issue` to wake when someone answers, without missing or repeating a message. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
 
 ### Fixed
 
-- A ritual condition with a value of the wrong kind, such as `{"estimate__gte": "big"}`, is now refused with a message saying what it needs. It used to be saved and then make every estimated ticket in the project fail to close (CHT-1459).
-- Ritual conditions made in the web app's ritual editor with "labels contains", "labels is empty" or "estimate equals" never matched any ticket; now they do. After upgrading, check those rituals: they start gating tickets (CHT-1459).
+- A ritual condition with a value of the wrong kind, such as `{"estimate__gte": "big"}` where a number belongs, is now refused with a message saying what it needs. One saved before this release used to stop estimated tickets from closing; it is now skipped and logged (CHT-1459).
+- Ritual conditions set in the web app's ritual editor as "labels contains", "labels is empty" or "estimate equals" never matched any ticket, so those rituals never applied. They work now: after upgrading, they are required for matching tickets. `chaotic ritual list --json` shows each ritual's conditions (CHT-1459).
 - A project now always has exactly one active sprint. Opening a new project from two places at once (two agents, or the web app and the CLI) could start several, splitting its budget. The upgrade closes any extra one, keeping the oldest: unfinished tickets move to it, spent points stay recorded, and pending sprint rituals still apply (CHT-1242).
 - A teammate's profile picture can no longer be a plain `http://` link or other address your browser would load insecurely. Set on the People page or with `chaotic auth profile --avatar`, an avatar is an emoji, an `https://` image, an inline image or an uploaded photo; old `http://` ones stop showing. An https image's host still sees viewers (CHT-2003).
 - In the web app, the "changed by someone else" warning in the Edit Document dialog, and in the issue description editor for changes it hears about live, now appears again if the text changes a second time after you saw it. Saving again used to overwrite that newer edit without a word (CHT-1268).
