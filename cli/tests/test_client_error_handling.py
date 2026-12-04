@@ -344,6 +344,29 @@ class TestTeamHiddenHint:
     def test_other_text_untouched(self):
         assert self._fmt("Not authorized", "t1") == "Not authorized"
 
+    def test_team_from_the_environment_says_to_change_the_variable(self, monkeypatch):
+        """`team use` can't override CHAOTIC_TEAM (PR #585 review)."""
+        monkeypatch.setenv("CHAOTIC_TEAM", "OLD")
+        msg = self._fmt("Not authorized to access this team", "t1")
+        assert "set CHAOTIC_TEAM to one of them or unset it" in msg
+        assert "team use" not in msg
+
+    def test_a_failing_team_lookup_keeps_the_original_error(self):
+        with patch("cli.config.get_current_team", side_effect=RuntimeError("lookup failed")):
+            msg = Client()._format_error("Not authorized to access this team")
+        assert msg.startswith("Not authorized to access this team.") and "current team" not in msg
+
+    def test_end_to_end_through_the_command_error_handler(self, cli_runner, monkeypatch, patched_client, patched_auth, patched_project):
+        """What a person sees from a real command (PR #585 review)."""
+        monkeypatch.delenv("CHAOTIC_TEAM", raising=False)
+        from cli.main import cli, client, APIError
+        err = APIError(Client()._format_error("Not authorized to access this team"))
+        with patch.object(client, "get_labels", side_effect=err, create=True), \
+             patch.object(client, "list_labels", side_effect=err, create=True):
+            result = cli_runner.invoke(cli, ["label", "list"])
+        assert result.exit_code != 0
+        assert "chaotic team use <key>" in " ".join(result.output.split())
+
 
 class TestFormatError:
     """Tests for the _format_error helper method (CHT-788)."""

@@ -479,14 +479,21 @@ class Client:
         (an old `.chaotic`, a team since deleted or left) is the common
         cause, so name the current team and how to change it (CHT-1283).
         """
-        from cli.config import get_current_team
+        import os
+        from cli.config import TEAM_ENV, get_current_team
 
-        team = get_current_team()
+        # Building an error must never raise its own (PR #585 review).
+        try:
+            team = get_current_team()
+        except Exception:
+            team = None
         current = f" Your current team is `{team}`." if team else ""
-        return (
-            f"{detail}. It may not exist on this server, or you are not a member.{current} "
-            "Run `chaotic team list` to see your teams and `chaotic team use <key>` to switch."
-        )
+        if os.environ.get(TEAM_ENV):
+            # `team use` writes a config file, which the variable overrides.
+            fix = f"Run `chaotic team list` to see your teams, then set {TEAM_ENV} to one of them or unset it."
+        else:
+            fix = "Run `chaotic team list` to see your teams and `chaotic team use <key>` to switch."
+        return f"{detail}. It may not exist on this server, or you are not a member.{current} {fix}"
 
     @staticmethod
     def _switch_hint(detail: dict) -> str:
