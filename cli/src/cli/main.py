@@ -1550,7 +1550,7 @@ def whoami():
         console.print(f"[bold]Profile:[/bold] {esc(profile)}")
 
     config_file = get_global_config_file()
-    console.print(f"[bold]Config:[/bold] {esc(config_file)}")
+    console.print(f"[bold]Config:[/bold] {esc(config_file)}", soft_wrap=True)
 
 
 # Register command modules and system commands

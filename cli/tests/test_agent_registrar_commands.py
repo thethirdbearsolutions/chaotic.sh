@@ -344,3 +344,10 @@ class TestKeyHintNeverWraps:
             result = cli_runner.invoke(cli, ["agent", "keys", "create", "bot"])
         assert result.exit_code == 0, result.output
         self._assert_whole(result.output)
+
+
+def test_agent_create_help_keeps_its_examples_on_their_own_lines(cli_runner):
+    """Click reflowed the Examples block into one paragraph (CHT-2182 loop)."""
+    from cli.main import cli
+    out = cli_runner.invoke(cli, ["agent", "create", "--help"]).output
+    assert "    chaotic agent create ci-bot --project\n" in out

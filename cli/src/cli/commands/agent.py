@@ -91,6 +91,7 @@ def register(cli):
 
         The API key is displayed only once - save it immediately!
 
+        \b
         Examples:
             chaotic agent create claude-bot
             chaotic agent create ci-bot --project
@@ -151,6 +152,7 @@ def register(cli):
 
         AGENT can be the agent's full ID, an ID prefix, or its exact name.
 
+        \b
         Examples:
             chaotic agent update "Claude Code" --registrar
             chaotic agent update claude-bot --name "Claude Bot"
@@ -201,6 +203,7 @@ def register(cli):
 
         The key is displayed only once.
 
+        \b
         Example:
             chaotic agent register --ref claude-code:session:abc123 --json
         """
@@ -345,6 +348,7 @@ def register(cli):
 
         AGENT can be the agent's full ID, an ID prefix, or its exact name.
 
+        \b
         Example:
             chaotic agent deactivate claude-bot
         """
@@ -381,6 +385,7 @@ def register(cli):
 
         AGENT can be the agent's full ID, an ID prefix, or its exact name.
 
+        \b
         Example:
             chaotic agent reactivate claude-bot
         """
@@ -412,6 +417,7 @@ def register(cli):
 
         The new key is displayed only once - save it immediately!
 
+        \b
         Example:
             chaotic agent keys create claude-bot
         """
@@ -442,6 +448,7 @@ def register(cli):
 
         Allowed to team admins and to the agent's creator while in the team.
 
+        \b
         Example:
             chaotic agent keys list claude-bot
         """
@@ -490,6 +497,7 @@ def register(cli):
         Only active keys are considered. To revoke all of them and stop the agent, use
         `chaotic agent deactivate`.
 
+        \b
         Example:
             chaotic agent keys revoke claude-bot 1a2b3c4d
             chaotic agent keys revoke claude-bot ck_9f8e7d6c
