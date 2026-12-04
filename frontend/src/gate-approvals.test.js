@@ -76,6 +76,7 @@ describe('renderMarkdown', () => {
         expect(html).not.toMatch(/<(select|option|fieldset|button)/);
         expect(html).not.toContain('type="text"');
         expect(html).toMatch(/<input[^>]*type="CHECKBOX"/);
+        expect(html).toMatch(/<input[^>]*disabled/);
         expect(html).toContain('Go');
     });
 

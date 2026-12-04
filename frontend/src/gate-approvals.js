@@ -33,8 +33,12 @@ const ID_REFERENCE_ATTRS = [
  * control rendered markdown needs (GFM task lists).
  */
 function dropNonCheckboxInput(node, data) {
-    if (data.tagName === 'input' && (node.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
+    if (data.tagName !== 'input') return;
+    if ((node.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
         node.remove();
+    } else {
+        // Read-only, like the task-list boxes marked renders.
+        node.setAttribute('disabled', '');
     }
 }
 
