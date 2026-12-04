@@ -417,6 +417,39 @@ class TestRitualCreate:
         )
 
 
+    def test_create_with_conditions(self, cli_runner):
+        """ritual create --conditions sends them on create (CHT-1459)."""
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": False})
+        client.create_ritual = MagicMock(return_value={"name": "big-review", "id": "r1"})
+        result = cli_runner.invoke(cli, [
+            "ritual", "create", "big-review", "Review it", "--trigger", "ticket_close",
+            "--conditions", '{"estimate__gte": 3, "issue_type__in": ["bug"]}',
+        ])
+        assert result.exit_code == 0, result.output
+        assert client.create_ritual.call_args[1]["conditions"] == {"estimate__gte": 3, "issue_type__in": ["bug"]}
+
+    @pytest.mark.parametrize("bad", ["not-json", "[1, 2]", '"x"'])
+    def test_create_refuses_conditions_that_are_not_an_object(self, cli_runner, bad):
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": False})
+        client.create_ritual = MagicMock()
+        result = cli_runner.invoke(cli, ["ritual", "create", "r", "p", "--conditions", bad])
+        assert result.exit_code == 1
+        assert "Invalid JSON object for conditions" in result.output
+        client.create_ritual.assert_not_called()
+
+    def test_help_explains_conditions(self, cli_runner):
+        """Conditions are discoverable where people look (CHT-1459)."""
+        from cli.main import cli
+        create = cli_runner.invoke(cli, ["ritual", "create", "--help"]).output
+        update = cli_runner.invoke(cli, ["ritual", "update", "--help"]).output
+        group = cli_runner.invoke(cli, ["ritual", "--help"]).output
+        for text in (create, update):
+            flat = " ".join(text.split())
+            assert "--conditions" in flat and "estimate__isnull" in flat and "no OR" in flat
+        assert "mindfulness" not in group and "ticket_close" in group
+
 
 class TestRitualArtifact:
     """CHT-1359: the CLI declares an artifact and resolves --document."""

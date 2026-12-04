@@ -18,6 +18,30 @@ def print_rejection(rejection: dict) -> None:
     console.print(f"\n[red]\u2717 Rejected by {who_markup}:[/red] {escape(rejection.get('note') or '')}")
 
 
+# How ritual conditions read, for every surface that sets them (CHT-1459).
+# Semantics: RitualService._evaluate_conditions.
+CONDITIONS_HELP = (
+    "JSON conditions a ticket must meet for this ticket_close/ticket_claim ritual to apply, "
+    "e.g. '{\"estimate__gte\": 3, \"issue_type__in\": [\"bug\", \"feature\"]}'. "
+    "Keys are field__operator: fields estimate, priority, issue_type, status, labels; "
+    "operators eq, in, gte, lte, contains, isnull. All conditions must hold (AND; there is no OR). "
+    "A ticket with no estimate fails estimate__gte/lte; match it with '{\"estimate__isnull\": true}' "
+    "in a second ritual."
+)
+
+
+def _parse_conditions(conditions: str) -> dict:
+    """The --conditions JSON, or a red error and exit 1."""
+    try:
+        parsed = json_module.loads(conditions)
+    except json_module.JSONDecodeError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        console.print(f"[red]Invalid JSON object for conditions: {esc(conditions)}[/red]")
+        raise SystemExit(1)
+    return parsed
+
+
 def _main():
     """Late-bind to cli.main for test mock compatibility."""
     return sys.modules['cli.main']
@@ -52,9 +76,12 @@ def register(cli):
     def ritual():
         """Ritual management commands.
 
-        Rituals are mindfulness checkpoints at sprint boundaries.
-        When a sprint closes, pending rituals must be attested before
-        the next sprint can begin.
+        Rituals are checkpoints someone must attest before work moves on.
+        Each has a trigger: every_sprint rituals gate the sprint close
+        (the sprint waits in limbo until they are attested); ticket_close
+        and ticket_claim rituals gate closing or claiming a ticket. A
+        ticket ritual can carry conditions so it applies only to some
+        tickets, e.g. estimate 3 or more: see `ritual create --help`.
         """
         pass
 
@@ -421,9 +448,10 @@ def register(cli):
     @click.option("--group", help="Name of ritual group to add this ritual to (for random/rotation selection; members must share a trigger)")
     @click.option("--weight", type=float, default=1.0, help="Weight for random selection in group (default: 1.0)")
     @click.option("--percentage", type=float, help="Percentage chance (0-100) for PERCENTAGE mode groups")
+    @click.option("--conditions", help=CONDITIONS_HELP)
     @_main().require_project
     @_main().handle_error
-    def ritual_create(name, ritual_prompt, mode, trigger, note_required, artifact, group, weight, percentage):
+    def ritual_create(name, ritual_prompt, mode, trigger, note_required, artifact, group, weight, percentage, conditions):
         """Create a new ritual for the project.
 
         Triggers:
@@ -441,9 +469,15 @@ def register(cli):
           Add ritual to a group for alternative selection. Use --group to specify.
           For RANDOM_ONE groups, use --weight for weighted selection.
           For PERCENTAGE groups, use --percentage to set chance (0-100).
+
+        Conditions:
+          --conditions limits a ticket ritual to matching tickets, e.g.
+          '{"estimate__gte": 3}' for tickets of 3 points or more. Change
+          them later with `ritual update --conditions`.
         """
         m = _main()
         project_id = m.get_current_project()
+        parsed_conditions = _parse_conditions(conditions) if conditions is not None else None
 
         # Check if project is in limbo and warn
         status = _client().get_limbo_status(project_id)
@@ -474,6 +508,7 @@ def register(cli):
             group_id=group_id,
             weight=weight,
             percentage=percentage,
+            **({"conditions": parsed_conditions} if parsed_conditions else {}),
         )
         trigger_desc = {"every_sprint": "sprint-close", "ticket_close": "ticket-close", "ticket_claim": "ticket-claim"}.get(trigger, trigger)
         group_info = f" (group: {group})" if group else ""
@@ -493,7 +528,7 @@ def register(cli):
     @click.option("--group", help="Name of ritual group (members must share a trigger; use empty string '' to remove from group)")
     @click.option("--weight", type=float, help="Weight for random selection in group")
     @click.option("--percentage", type=float, help="Percentage chance (0-100) for PERCENTAGE mode groups")
-    @click.option("--conditions", help="JSON conditions for when ritual applies (e.g., '{\"estimate__gte\": 3}'). Use '{}' to clear.")
+    @click.option("--conditions", help=CONDITIONS_HELP + " Use '{}' to clear.")
     @_main().require_project
     @_main().handle_error
     def ritual_update(ritual_name, new_prompt, new_name, mode, note_required, artifact, group, weight, percentage, conditions):
@@ -536,12 +571,7 @@ def register(cli):
         if percentage is not None:
             kwargs["percentage"] = percentage
         if conditions is not None:
-            import json as json_module
-            try:
-                kwargs["conditions"] = json_module.loads(conditions)
-            except json_module.JSONDecodeError:
-                console.print(f"[red]Invalid JSON for conditions: {esc(conditions)}[/red]")
-                raise SystemExit(1)
+            kwargs["conditions"] = _parse_conditions(conditions)
 
         # Handle group: empty string means remove, otherwise resolve name to ID
         if group is not None:

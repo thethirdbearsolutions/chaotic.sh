@@ -1366,6 +1366,16 @@ configured with `{"estimate__gte": 3}` only fires on tickets estimated
 ≥3 points; smaller tickets close without it). If a ritual's conditions
 don't match the issue, it's skipped ("conditions do not match").
 
+Conditions are `field__operator` keys: fields `estimate`, `priority`,
+`issue_type`, `status` and `labels`; operators `eq`, `in`, `gte`,
+`lte`, `contains` and `isnull`. Every key must hold (there is no OR),
+and a ticket with no estimate fails `estimate__gte` and `estimate__lte`,
+so a ritual meant for "big or unestimated" tickets needs a second ritual
+on `{"estimate__isnull": true}`. Set them with
+`chaotic ritual create ... --conditions '{"estimate__gte": 3}'` or
+`chaotic ritual update NAME --conditions ...`; `ritual_list` over MCP
+shows them.
+
 **Write notes people can skim.** An attestation note renders as Markdown
 in the inbox and on the ticket. When a ritual's prompt asks several
 things (problem, approach, edge cases...), answer each on its own line
