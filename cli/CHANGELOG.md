@@ -13,7 +13,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, a comment, description, document or ritual note can no longer show a working form, such as a fake sign-in box that sends what you type to another site. A `<form>` written there now shows only its fields and buttons, which submit nowhere (CHT-2174).
+- In the web app, a comment, description, document or ritual note can no longer show a working form, such as a fake sign-in box that sends what you type to another site. Form fields, buttons and menus written there are dropped, keeping their text; task-list checkboxes still show (CHT-2174).
 - A project now always has exactly one active sprint. Opening a new project from two places at once (two agents, or the web app and the CLI) could start several, splitting its budget. The upgrade closes any extra one, keeping the oldest: unfinished tickets move to it, spent points stay recorded, and pending sprint rituals still apply (CHT-1242).
 - A teammate's profile picture can no longer be a plain `http://` link or other address your browser would load insecurely. Set on the People page or with `chaotic auth profile --avatar`, an avatar is an emoji, an `https://` image, an inline image or an uploaded photo; old `http://` ones stop showing. An https image's host still sees viewers (CHT-2003).
 - In the web app, the "changed by someone else" warning in the Edit Document dialog, and in the issue description editor for changes it hears about live, now appears again if the text changes a second time after you saw it. Saving again used to overwrite that newer edit without a word (CHT-1268).

@@ -63,14 +63,26 @@ describe('renderMarkdown', () => {
         expect(html).not.toContain('<form');
         expect(html).not.toContain('evil.example');
         expect(html).not.toMatch(/method=/);
-        // The contents stay visible as inert controls, outside any form.
-        document.body.innerHTML = `<div id="c">${html}</div>`;
-        try {
-            expect(document.querySelector('#c button').form).toBeNull();
-            expect(document.querySelector('#c input').form).toBeNull();
-        } finally {
-            document.body.innerHTML = '';
-        }
+        // Nor do its fields survive to look like a sign-in box.
+        expect(html).not.toMatch(/<(input|button)/);
+        expect(html).toContain('Sign in');
+    });
+
+    it('drops other form controls but keeps their text (CHT-2174)', () => {
+        const html = renderMarkdown(
+            '<input type="text" value="x"><input type="CHECKBOX" checked>'
+            + '<select><option>a</option></select><fieldset><legend>L</legend></fieldset><button>Go</button>'
+        );
+        expect(html).not.toMatch(/<(select|option|fieldset|button)/);
+        expect(html).not.toContain('type="text"');
+        expect(html).toMatch(/<input[^>]*type="CHECKBOX"/);
+        expect(html).toContain('Go');
+    });
+
+    it('the hook does not outlive a render (CHT-2174)', async () => {
+        renderMarkdown('x');
+        const { default: DOMPurify } = await import('dompurify');
+        expect(DOMPurify.sanitize('<input type="text">')).toContain('<input');
     });
 
     it('keeps task-list checkboxes (inputs outside a form)', () => {
