@@ -361,6 +361,14 @@ def _render_index(request: Request):
     # framing any of it invites clickjacking (CHT-1519, threat S4). Its
     # path carries the consent request id, so no path in Referers either.
     response.headers.update(FRAME_HEADERS)
+    # No form in the shell may submit off this origin (CHT-2174): a second
+    # layer behind renderMarkdown dropping <form>, so markup in a comment
+    # cannot post what someone types to another site. The app's own forms
+    # are handled in JS and the consent page leaves by location.assign,
+    # which form-action does not govern.
+    response.headers["Content-Security-Policy"] = (
+        f"{FRAME_HEADERS['Content-Security-Policy']}; form-action 'self'"
+    )
     response.headers["Referrer-Policy"] = "same-origin"
     # The shell names the current asset hashes, so it must be revalidated
     # on every load or a cached copy would keep pointing at old assets.

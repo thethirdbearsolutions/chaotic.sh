@@ -54,6 +54,11 @@ class WriteOutcomeUnknown(APIError):
 READ_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 WRITE_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# The server's one answer for a team the caller cannot read, missing or not
+# (backend app/api/visibility.py TEAM_HIDDEN_DETAIL, CHT-1842).
+TEAM_HIDDEN_DETAIL = "Not authorized to access this team"
+# ...and of a route that loads the team row (visible_team), e.g. `team show`.
+TEAM_NOT_FOUND_DETAIL = "Team not found"
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 # Attempts at one write (the first one included), and the waits between
 # them when the server named none (Retry-After).
@@ -454,6 +459,8 @@ class Client:
             return self._format_validation_errors(detail)
 
         if not isinstance(detail, dict):
+            if detail in (TEAM_HIDDEN_DETAIL, TEAM_NOT_FOUND_DETAIL):
+                return self._format_team_hidden(detail)
             return str(detail)
 
         if "pending_rituals" in detail and "issue_id" in detail:
@@ -463,6 +470,30 @@ class Client:
         if "arrears_by" in detail:
             return self._format_arrears_error(detail)
         return detail.get("message", str(detail))
+
+    @staticmethod
+    def _format_team_hidden(detail: str) -> str:
+        """The server answers a team that does not exist exactly like one
+        the caller may not read (it must not reveal which), so the CLI
+        cannot tell them apart either. A stale team id in a local config
+        (an old `.chaotic`, a team since deleted or left) is the common
+        cause, so name the current team and how to change it (CHT-1283).
+        """
+        import os
+        from cli.config import TEAM_ENV, get_current_team
+
+        # Building an error must never raise its own (PR #585 review).
+        try:
+            team = get_current_team()
+        except Exception:
+            team = None
+        current = f" Your current team is `{team}`." if team else ""
+        if os.environ.get(TEAM_ENV):
+            # `team use` writes a config file, which the variable overrides.
+            fix = f"Run `chaotic team list` to see your teams, then set {TEAM_ENV} to one of them or unset it."
+        else:
+            fix = "Run `chaotic team list` to see your teams and `chaotic team use <key>` to switch."
+        return f"{detail}. It may not exist on this server, or you are not a member.{current} {fix}"
 
     @staticmethod
     def _switch_hint(detail: dict) -> str:

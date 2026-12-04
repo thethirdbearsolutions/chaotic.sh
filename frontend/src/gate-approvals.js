@@ -29,6 +29,20 @@ const ID_REFERENCE_ATTRS = [
 ];
 
 /**
+ * DOMPurify hook: remove every <input> but a checkbox (CHT-2174), the one
+ * control rendered markdown needs (GFM task lists).
+ */
+function dropNonCheckboxInput(node, data) {
+    if (data.tagName !== 'input') return;
+    if ((node.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
+        node.remove();
+    } else {
+        // Read-only, like the task-list boxes marked renders.
+        node.setAttribute('disabled', '');
+    }
+}
+
+/**
  * Render markdown content safely using marked + DOMPurify.
  */
 export function renderMarkdown(content) {
@@ -56,13 +70,24 @@ export function renderMarkdown(content) {
         // (PR #576 review): with content ids prefixed, they could only
         // reach the app's own elements, e.g. <label for="btn-create-issue">
         // clicks that button, and <button form="..."> submits an app form.
-        const clean = DOMPurify.sanitize(safeHtml, {
-            FORCE_BODY: true, ALLOW_DATA_ATTR: false, SANITIZE_NAMED_PROPS: true,
-            FORBID_ATTR: ID_REFERENCE_ATTRS,
-            // aria-* never pass FORBID_ATTR, and several (labelledby,
-            // controls, owns...) name ids; content has no use for them.
-            ALLOW_ARIA_ATTR: false,
-        });
+        // No form controls from content (CHT-2174): a <form> could post
+        // what is typed into it (a fake sign-in box) to another site, and
+        // even inert fields and buttons still look like one. The only
+        // control kept is the task-list checkbox that marked renders.
+        DOMPurify.addHook('uponSanitizeElement', dropNonCheckboxInput);
+        let clean;
+        try {
+            clean = DOMPurify.sanitize(safeHtml, {
+                FORCE_BODY: true, ALLOW_DATA_ATTR: false, SANITIZE_NAMED_PROPS: true,
+                FORBID_TAGS: ['form', 'button', 'select', 'option', 'optgroup', 'datalist', 'fieldset', 'output'],
+                FORBID_ATTR: ID_REFERENCE_ATTRS,
+                // aria-* never pass FORBID_ATTR, and several (labelledby,
+                // controls, owns...) name ids; content has no use for them.
+                ALLOW_ARIA_ATTR: false,
+            });
+        } finally {
+            DOMPurify.removeHook('uponSanitizeElement', dropNonCheckboxInput);
+        }
         return clean.includes('/api/attachments/') ? withAttachmentRefs(clean) : clean;
     } catch (e) {
         console.error('Markdown parsing error:', e);
