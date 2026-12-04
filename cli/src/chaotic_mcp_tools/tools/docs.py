@@ -91,8 +91,8 @@ async def doc_create(
     icon: Annotated[
         str | None,
         Field(description=(
-            "Emoji or short icon label for the document. Required when the caller "
-            "is an agent: the server refuses an agent's document without one."
+            "An emoji for the document (a short text label is also accepted). Required "
+            "when the caller is an agent: the server refuses an agent's document without one."
         )),
     ] = None,
     project: Annotated[
@@ -107,8 +107,7 @@ async def doc_create(
 ) -> dict:
     """Create a new document.
 
-    An agent must pass `icon` (an emoji); without it the server answers 400
-    (CHT-631, CHT-1538).
+    An agent must pass `icon`; without it the document is refused.
 
     Reference it from markdown elsewhere as `[Title](/document/<id>)`, with
     the id this returns (CHT-2120).
