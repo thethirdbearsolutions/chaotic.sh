@@ -325,6 +325,8 @@ class TestKeyHintNeverWraps:
 
     def _assert_whole(self, output):
         lines = output.splitlines()
+        # The narrow console really was in effect: other text wrapped.
+        assert "API Key (save this - it won't be shown again!):" not in lines
         assert f"  chaotic auth set-key {self.KEY}" in lines
         assert self.KEY in lines
 
@@ -351,3 +353,14 @@ def test_agent_create_help_keeps_its_examples_on_their_own_lines(cli_runner):
     from cli.main import cli
     out = cli_runner.invoke(cli, ["agent", "create", "--help"]).output
     assert "    chaotic agent create ci-bot --project\n" in out
+
+
+def test_auth_keys_create_key_never_wraps(cli_runner):
+    """CHT-2182, PR #589 review: the third command that prints a key."""
+    from cli.main import cli, client
+    t = TestKeyHintNeverWraps()
+    client.create_api_key = MagicMock(return_value={"name": "laptop", "key": t.KEY})
+    with t._narrow():
+        result = cli_runner.invoke(cli, ["auth", "keys", "create", "laptop"])
+    assert result.exit_code == 0, result.output
+    t._assert_whole(result.output)
