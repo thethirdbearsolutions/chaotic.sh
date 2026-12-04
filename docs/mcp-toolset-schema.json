@@ -839,7 +839,7 @@
               }
             ],
             "default": null,
-            "description": "Label names (or ids) to remove.",
+            "description": "Label names (or ids) to remove. Names are matched case-insensitively.",
             "title": "Remove"
           }
         },

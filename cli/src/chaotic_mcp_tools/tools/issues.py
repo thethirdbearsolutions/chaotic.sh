@@ -1086,7 +1086,7 @@ async def issue_label(
     ] = None,
     remove: Annotated[
         list[str] | None,
-        Field(description="Label names (or ids) to remove.")
+        Field(description="Label names (or ids) to remove. Names are matched case-insensitively.")
     ] = None,
 ) -> dict:
     """Add and/or remove labels on an issue.
@@ -1110,15 +1110,19 @@ async def issue_label(
 
     existing = {l["id"] for l in (iss.get("labels") or []) if isinstance(l, dict)}
 
+    # Resolve every value before writing any (CHT-1352 loop): a call that
+    # names one unknown label is refused whole, rather than applying the
+    # labels before it and reporting only the error.
+    to_add = [(value, await _resolve_label_id(backend, team_id, value.strip())) for value in add or []]
+    to_remove = [(value, await _resolve_label_id(backend, team_id, value.strip())) for value in remove or []]
+
     added, removed = [], []
-    for value in add or []:
-        label_id = await _resolve_label_id(backend, team_id, value)
+    for value, label_id in to_add:
         if label_id not in existing:
             await backend.add_label(iss["id"], label_id)
             existing.add(label_id)
             added.append(value)
-    for value in remove or []:
-        label_id = await _resolve_label_id(backend, team_id, value)
+    for value, label_id in to_remove:
         if label_id in existing:
             await backend.remove_label(iss["id"], label_id)
             existing.discard(label_id)

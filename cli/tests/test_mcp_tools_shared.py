@@ -1154,6 +1154,18 @@ class TestLabelBody:
         assert fake.calls_to("add_label") == [(("i1", "lab-2"), {})]  # bug already present
         assert result["labels_added"] == ["triage"] and result["labels_removed"] == []
 
+    async def test_one_unknown_label_refuses_the_whole_call(self, fake):
+        """Nothing is written when any value fails to resolve (CHT-1352 loop)."""
+        for kwargs in ({"add": ["triage", "nope"]}, {"add": ["triage"], "remove": ["nope"]}):
+            result = await _tools(fake)["issue_label"]("CHT-1", **kwargs)
+            assert result["error"]["error_code"] == "tool_input"
+            assert fake.calls_to("add_label") == [] and fake.calls_to("remove_label") == []
+
+    async def test_surrounding_whitespace_is_ignored(self, fake):
+        result = await _tools(fake)["issue_label"]("CHT-1", add=[" Triage "])
+        assert result["labels_added"] == [" Triage "]
+        assert fake.calls_to("add_label") == [(("i1", "lab-2"), {})]
+
     async def test_unknown_label_lists_the_known_ones(self, fake):
         result = await _tools(fake)["issue_label"]("CHT-1", add=["nope"])
         assert result["error"]["error_code"] == "tool_input"
