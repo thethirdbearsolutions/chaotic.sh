@@ -55,6 +55,73 @@ describe('renderMarkdown', () => {
         }
     });
 
+    it('drops a form so a comment cannot post what is typed to another site (CHT-2174)', () => {
+        const html = renderMarkdown(
+            '<form action="https://evil.example/" method="post"><input type="password" name="pw">'
+            + '<button>Sign in</button></form>'
+        );
+        expect(html).not.toContain('<form');
+        expect(html).not.toContain('evil.example');
+        expect(html).not.toMatch(/method=/);
+        // Nor do its fields survive to look like a sign-in box.
+        expect(html).not.toMatch(/<(input|button)/);
+        expect(html).toContain('Sign in');
+    });
+
+    it('drops other form controls but keeps their text (CHT-2174)', () => {
+        const html = renderMarkdown(
+            '<input type="text" value="x"><input type="CHECKBOX" checked>'
+            + '<select><option>a</option></select><fieldset><legend>L</legend></fieldset><button>Go</button>'
+        );
+        expect(html).not.toMatch(/<(select|option|fieldset|button)/);
+        expect(html).not.toContain('type="text"');
+        expect(html).toMatch(/<input[^>]*type="CHECKBOX"/);
+        expect(html).toMatch(/<input[^>]*disabled/);
+        expect(html).toContain('Go');
+    });
+
+    it.each([
+        ['svg wrapper', '<svg><foreignObject><form action="https://e.x/"><input type="password"></form></foreignObject></svg>'],
+        ['math wrapper', '<math><mtext><form action="https://e.x/"><input type="password"></form></mtext></math>'],
+        ['image input', '<input type="image" src="x.png" formaction="https://e.x/">'],
+        ['submit input', '<input type="submit" value="Go">'],
+        ['checkbox type with a space', '<input type="checkbox " name="x">'],
+        ['table foster-parenting', '<table><form action="https://e.x/"><tr><td><input name="p"></td></tr></form></table>'],
+        ['isindex and keygen', '<isindex action="https://e.x/"><keygen name="k">'],
+        ['upper case', '<FORM ACTION="https://e.x/"><INPUT TYPE="PASSWORD"><BUTTON>Go</BUTTON></FORM>'],
+    ])('leaves no working control from a %s (PR #583 review)', (_, input) => {
+        const html = renderMarkdown(input);
+        expect(html).not.toMatch(/<(form|button|select|isindex|keygen)\b/i);
+        expect(html).not.toContain('e.x');
+        for (const m of html.matchAll(/<input[^>]*>/gi)) {
+            expect(m[0]).toMatch(/type="checkbox"/i);
+            expect(m[0]).toMatch(/disabled/);
+        }
+    });
+
+    it('removes the hook even when sanitizing throws (CHT-2174)', async () => {
+        const { default: DOMPurify } = await import('dompurify');
+        const spy = vi.spyOn(DOMPurify, 'sanitize').mockImplementationOnce(() => { throw new Error('boom'); });
+        const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            expect(renderMarkdown('<b>x</b>')).toContain('&lt;b&gt;');
+        } finally {
+            spy.mockRestore();
+            err.mockRestore();
+        }
+        expect(DOMPurify.sanitize('<input type="text">')).toContain('<input');
+    });
+
+    it('the hook does not outlive a render (CHT-2174)', async () => {
+        renderMarkdown('x');
+        const { default: DOMPurify } = await import('dompurify');
+        expect(DOMPurify.sanitize('<input type="text">')).toContain('<input');
+    });
+
+    it('keeps task-list checkboxes (inputs outside a form)', () => {
+        expect(renderMarkdown('- [x] done')).toMatch(/<input[^>]*type="checkbox"/);
+    });
+
     it('markdown headings and links render without ids and keep their href', () => {
         const html = renderMarkdown('## Plan\n\nSee [docs](https://example.com/a#b).');
         expect(html).toContain('<h2>Plan</h2>');
