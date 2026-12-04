@@ -73,6 +73,7 @@ vi.mock('./issue-list.js', () => ({
 
 vi.mock('./inline-dropdown.js', () => ({
     setInlineEditHolder: vi.fn(),
+    isInlineDropdownOpen: vi.fn(() => false),
 }));
 
 vi.mock('./event-delegation.js', () => ({
@@ -102,7 +103,10 @@ import { setInlineEditHolder } from './inline-dropdown.js';
 import {
     viewEpic,
     viewEpicByPath,
+    openEpicTree,
+    refreshEpic,
 } from './epic-detail-view.js';
+import { isInlineDropdownOpen } from './inline-dropdown.js';
 
 // Actions registered at module import time — capture before vi.clearAllMocks wipes them
 const epicDetailActions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
@@ -143,6 +147,106 @@ describe('epic-detail-view (CHT-2097)', () => {
                 <div id="epic-detail-content"></div>
             </div>
         `;
+    });
+
+    describe('live refresh (CHT-1490)', () => {
+        it('names the open epic and every issue and document in its tree, or null when hidden', async () => {
+            api.getEpicOverview.mockResolvedValue(overview({
+                tickets: [t('1', 'todo')], issues: [t('1', 'todo'), t('2', 'done')], documents: [{ id: 'doc-1', title: 'D', linked: [] }],
+            }));
+            expect(openEpicTree()).toBeNull();
+            await viewEpic('epic-1');
+            const tree = openEpicTree();
+            expect(tree.epicId).toBe('epic-1');
+            expect([...tree.ids].sort()).toEqual(['1', '2', 'epic-1']);
+            expect(tree.documentIds.has('doc-1')).toBe(true);
+            document.getElementById('epic-detail-view').classList.add('hidden');
+            expect(openEpicTree()).toBeNull();
+        });
+
+        it('redraws from the server in place, without history or a toast', async () => {
+            await viewEpic('epic-1', false);
+            api.getEpicOverview.mockResolvedValue(overview({ tickets: [t('9', 'todo')] }));
+            api.getIssue.mockResolvedValue(makeEpic({ title: 'Renamed remotely' }));
+            const push = vi.spyOn(history, 'pushState');
+            expect(await refreshEpic('epic-1')).toBe('rendered');
+            expect(content().textContent).toContain('Renamed remotely');
+            expect(rowIds()).toEqual(['CHT-9']);
+            expect(push).not.toHaveBeenCalled();
+            expect(saveScrollPosition).not.toHaveBeenCalled();
+            push.mockRestore();
+        });
+
+        it('drops a refresh for an epic no longer on screen, even one that resolves after you left', async () => {
+            await viewEpic('epic-1');
+            expect(await refreshEpic('epic-2')).toBe('dropped');
+            let resolve;
+            api.getIssue.mockReturnValue(new Promise(r => { resolve = r; }));
+            const pending = refreshEpic('epic-1');
+            document.getElementById('epic-detail-view').classList.add('hidden');
+            resolve(makeEpic({ title: 'Late' }));
+            expect(await pending).toBe('dropped');
+            expect(content().textContent).not.toContain('Late');
+        });
+
+        it('waits while a dropdown is open or a field has focus', async () => {
+            await viewEpic('epic-1');
+            isInlineDropdownOpen.mockReturnValueOnce(true);
+            expect(await refreshEpic('epic-1')).toBe('retry');
+            const input = document.createElement('input');
+            content().appendChild(input);
+            input.focus();
+            expect(await refreshEpic('epic-1')).toBe('retry');
+            input.blur();
+            expect(await refreshEpic('epic-1')).toBe('rendered');
+        });
+
+        it('keeps a section you folded folded, on a refresh and on a filter chip', async () => {
+            api.getEpicOverview.mockResolvedValue(overview({ tickets: [t('1', 'todo')] }));
+            await viewEpic('epic-1');
+            const goal = () => content().querySelector('.epic-page-goal details');
+            goal().open = false;
+            expect(await refreshEpic('epic-1')).toBe('rendered');
+            expect(goal().open).toBe(false);
+            chip('done').click();
+            expect(goal().open).toBe(false);
+            chip('open').click(); // the filter is module state: leave it as found
+        });
+
+        it('waits while an approval row is open or older activity is loading (PR #588 review)', async () => {
+            await viewEpic('epic-1');
+            content().insertAdjacentHTML('beforeend', '<div class="inbox-row inbox-row-expanded"></div>');
+            expect(await refreshEpic('epic-1')).toBe('retry');
+            content().querySelector('.inbox-row-expanded').remove();
+            content().insertAdjacentHTML('beforeend', '<button data-epic-more-activity disabled></button>');
+            expect(await refreshEpic('epic-1')).toBe('retry');
+        });
+
+        it('keys folds on page sections only, not an Inbox row\'s own details (PR #588 review)', async () => {
+            await viewEpic('epic-1');
+            // An id-less, closed <details> ahead of the Description, as an
+            // expanded approval row has.
+            content().insertAdjacentHTML('afterbegin', '<details class="inbox-decision-asks"></details>');
+            expect(await refreshEpic('epic-1')).toBe('rendered');
+            expect(content().querySelector('.epic-page-goal details').open).toBe(true);
+        });
+
+        it('opens another epic with its sections as drawn', async () => {
+            await viewEpic('epic-1');
+            content().querySelector('.epic-page-goal details').open = false;
+            api.getIssue.mockResolvedValue(makeEpic({ id: 'epic-2', identifier: 'CHT-200' }));
+            await viewEpic('epic-2');
+            expect(content().querySelector('.epic-page-goal details').open).toBe(true);
+        });
+
+        it('logs a failed refresh instead of toasting it', async () => {
+            await viewEpic('epic-1');
+            const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+            api.getEpicOverview.mockRejectedValue(new Error('down'));
+            expect(await refreshEpic('epic-1')).toBe('failed');
+            expect(showApiError).not.toHaveBeenCalled();
+            err.mockRestore();
+        });
     });
 
     it('shows the title, the goal and the facts, and swaps views', async () => {

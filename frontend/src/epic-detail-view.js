@@ -17,7 +17,7 @@ import { getProjects, formatEstimate } from './projects.js';
 import { getAssigneeById, formatAssigneeName } from './assignees.js';
 import { formatStatus, formatPriority, formatTimeAgo, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { getStatusIcon, getPriorityIcon, renderIssueRow } from './issue-list.js';
-import { setInlineEditHolder } from './inline-dropdown.js';
+import { setInlineEditHolder, isInlineDropdownOpen } from './inline-dropdown.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { registerActions } from './event-delegation.js';
 import { getCurrentEpics, renderSprintStrip } from './epics.js';
@@ -74,14 +74,7 @@ export async function viewEpic(epicId, pushHistory = true, { focus = null } = {}
             viewIssue(epicId, pushHistory);
             return;
         }
-        const teamId = getCurrentTeam()?.id;
-        const [overview, progress, inbox] = await Promise.all([
-            api.getEpicOverview(epicId),
-            api.getProjectEpicProgress(epic.project_id).catch(() => null),
-            teamId
-                ? api.getInbox(teamId, { kinds: TICKET_DECISION_KINDS, includeArchived: true, limit: 200 }).catch(() => [])
-                : Promise.resolve([]),
-        ]);
+        const { overview, progress, inbox } = await loadEpicPage(epic);
 
         // Update URL
         if (pushHistory) {
@@ -103,9 +96,101 @@ export async function viewEpic(epicId, pushHistory = true, { focus = null } = {}
     }
 }
 
+/** What the epic page shows besides the epic row itself. */
+async function loadEpicPage(epic) {
+    const teamId = getCurrentTeam()?.id;
+    const [overview, progress, inbox] = await Promise.all([
+        api.getEpicOverview(epic.id),
+        api.getProjectEpicProgress(epic.project_id).catch(() => null),
+        teamId
+            ? api.getInbox(teamId, { kinds: TICKET_DECISION_KINDS, includeArchived: true, limit: 200 }).catch(() => [])
+            : Promise.resolve([]),
+    ]);
+    return { overview, progress, inbox };
+}
+
+/**
+ * The epic page on screen, or null (CHT-1490): its epic id, and the ids of
+ * every issue and document it shows, so a websocket event about any of
+ * them can refresh it. Checks what is visible, like openDetailIssueId()
+ * in ws-handlers.js: the view is hidden, not torn down, when you leave.
+ */
+export function openEpicTree() {
+    const view = document.getElementById('epic-detail-view');
+    const state = view?._epicState;
+    if (!view || view.classList.contains('hidden') || !state) return null;
+    const ids = new Set([state.epic.id]);
+    for (const t of state.overview.tickets || []) ids.add(t.id);
+    for (const i of state.overview.issues || []) ids.add(i.id);
+    const documentIds = new Set((state.overview.documents || []).map(d => d.id));
+    return { epicId: state.epic.id, ids, documentIds };
+}
+
+/**
+ * Something on the page a redraw would throw away: an open inline
+ * dropdown (status, assignee...), or focus in a field.
+ */
+function epicRefreshBlocker(view) {
+    if (isInlineDropdownOpen()) return true;
+    // An approval row you opened would close (PR #588 review 2), and an
+    // older-activity page in flight would land in a detached list (3).
+    if (view.querySelector('.inbox-row-expanded, [data-epic-more-activity]:disabled')) return true;
+    const active = document.activeElement;
+    return !!active && view.contains(active) && active.matches('input, textarea, select, [contenteditable="true"]');
+}
+
+/**
+ * Redraw the open epic page from the server after a remote change
+ * (CHT-1490), keeping its scroll. Never navigates: a refresh for an epic
+ * the user has since left, or that resolves after they left, draws
+ * nothing. Errors are logged, not toasted: nobody asked for this load.
+ * @returns {Promise<'rendered'|'dropped'|'retry'|'failed'>} 'retry' when
+ *   a dropdown, open section or focused field held it off.
+ */
+export async function refreshEpic(epicId) {
+    const view = document.getElementById('epic-detail-view');
+    if (openEpicTree()?.epicId !== epicId) return 'dropped';
+    if (epicRefreshBlocker(view)) return 'retry';
+    const shownState = view._epicState;
+    let epic, page;
+    try {
+        epic = await api.getIssue(epicId);
+        if (epic.issue_type !== 'epic') return 'dropped';
+        page = await loadEpicPage(epic);
+    } catch (e) {
+        console.error('Failed to refresh epic:', e);
+        return 'failed';
+    }
+    // Left, switched epics, or a navigation drew it again meanwhile.
+    if (openEpicTree()?.epicId !== epicId || view._epicState !== shownState) return 'dropped';
+    if (epicRefreshBlocker(view)) return 'retry';
+    const pageY = window.scrollY;
+    const state = { epic, ...page, inbox: page.inbox || [] };
+    view._epicState = state;
+    drawEpicPage(view);
+    holdSubIssues(view, state);
+    if (window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
+    return 'rendered';
+}
+
 function drawEpicPage(detailView) {
     const state = detailView._epicState;
-    detailView.querySelector('#epic-detail-content').innerHTML = renderEpicPage(state);
+    const content = detailView.querySelector('#epic-detail-content');
+    // A redraw of the same epic (live refresh, filter chip, inline edit)
+    // keeps the sections you folded folded: the page's sections by id and
+    // the Description, never the Inbox rows' own <details> (CHT-1490).
+    const same = content.dataset.epicId === state.epic.id;
+    const foldKey = (d) => d.id || (d.closest('.epic-page-goal') ? 'goal' : null);
+    const folds = () => [...content.querySelectorAll('details.epic-page-section, .epic-page-goal details')];
+    const folded = same ? new Map(folds().map(d => [foldKey(d), d.open])) : null;
+    content.innerHTML = renderEpicPage(state);
+    content.dataset.epicId = state.epic.id;
+    if (folded) {
+        for (const d of folds()) {
+            const key = foldKey(d);
+            if (folded.has(key)) d.open = folded.get(key);
+        }
+    }
     mountNeedsYou(state);
 }
 
