@@ -201,12 +201,24 @@ describe('epic-detail-view (CHT-2097)', () => {
             expect(await refreshEpic('epic-1')).toBe('rendered');
         });
 
-        it('keeps a section you folded folded', async () => {
+        it('keeps a section you folded folded, on a refresh and on a filter chip', async () => {
+            api.getEpicOverview.mockResolvedValue(overview({ tickets: [t('1', 'todo')] }));
             await viewEpic('epic-1');
-            const goal = content().querySelector('.epic-page-goal details');
-            goal.open = false;
+            const goal = () => content().querySelector('.epic-page-goal details');
+            goal().open = false;
             expect(await refreshEpic('epic-1')).toBe('rendered');
-            expect(content().querySelector('.epic-page-goal details').open).toBe(false);
+            expect(goal().open).toBe(false);
+            chip('done').click();
+            expect(goal().open).toBe(false);
+            chip('open').click(); // the filter is module state: leave it as found
+        });
+
+        it('opens another epic with its sections as drawn', async () => {
+            await viewEpic('epic-1');
+            content().querySelector('.epic-page-goal details').open = false;
+            api.getIssue.mockResolvedValue(makeEpic({ id: 'epic-2', identifier: 'CHT-200' }));
+            await viewEpic('epic-2');
+            expect(content().querySelector('.epic-page-goal details').open).toBe(true);
         });
 
         it('logs a failed refresh instead of toasting it', async () => {

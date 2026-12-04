@@ -163,17 +163,10 @@ export async function refreshEpic(epicId) {
     if (epicRefreshBlocker(view)) return 'retry';
     const scrollTop = view.scrollTop;
     const pageY = window.scrollY;
-    // Sections you folded stay folded (and opened ones open), by id where
-    // they have one, else by position.
-    const folded = new Map([...view.querySelectorAll('details')].map((d, i) => [d.id || i, d.open]));
     const state = { epic, ...page, inbox: page.inbox || [] };
     view._epicState = state;
     drawEpicPage(view);
     holdSubIssues(view, state);
-    view.querySelectorAll('details').forEach((d, i) => {
-        const key = d.id || i;
-        if (folded.has(key)) d.open = folded.get(key);
-    });
     view.scrollTop = scrollTop;
     if (window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
     return 'rendered';
@@ -181,7 +174,20 @@ export async function refreshEpic(epicId) {
 
 function drawEpicPage(detailView) {
     const state = detailView._epicState;
-    detailView.querySelector('#epic-detail-content').innerHTML = renderEpicPage(state);
+    const content = detailView.querySelector('#epic-detail-content');
+    // A redraw of the same epic (live refresh, filter chip, inline edit)
+    // keeps the sections you folded folded, by id where they have one,
+    // else by position (CHT-1490).
+    const same = content.dataset.epicId === state.epic.id;
+    const folded = same ? new Map([...content.querySelectorAll('details')].map((d, i) => [d.id || i, d.open])) : null;
+    content.innerHTML = renderEpicPage(state);
+    content.dataset.epicId = state.epic.id;
+    if (folded) {
+        content.querySelectorAll('details').forEach((d, i) => {
+            const key = d.id || i;
+            if (folded.has(key)) d.open = folded.get(key);
+        });
+    }
     mountNeedsYou(state);
 }
 
