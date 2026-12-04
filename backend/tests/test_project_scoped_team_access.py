@@ -310,6 +310,20 @@ class TestMcp:
         projects = await tools.project_list()
         assert [p["id"] for p in projects["projects"]] == [test_project.id]
 
+    async def test_issue_label_by_name(self, as_agent, test_project, test_label):
+        """A project-scoped key labels its own project's issues by label name,
+        resolved among its team's labels, add and remove (CHT-1352)."""
+        issue = await OxydeIssue.objects.create(
+            project_id=test_project.id, identifier=f"{test_project.key}-77", number=77,
+            title="Labelled", creator_id=as_agent.id,
+        )
+        added = await tools.issue_label(issue.identifier, add=[test_label.name.upper()])
+        assert "error" not in added, added
+        assert test_label.id in {lb["id"] for lb in (await tools.issue_view(issue.identifier))["labels"]}
+        removed = await tools.issue_label(issue.identifier, remove=[test_label.name])
+        assert "error" not in removed, removed
+        assert (await tools.issue_view(issue.identifier))["labels"] == []
+
     async def test_member_team_refuses_another_team(self, as_agent):
         await OxydeTeam.objects.create(name="Other", key="OTH")
         result = await tools.label_list(team="OTH")

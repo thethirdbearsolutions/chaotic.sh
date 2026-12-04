@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated
 
 import anyio
@@ -87,30 +88,40 @@ async def _apply_ticket_attestations(backend: Backend, iss: dict, identifier: st
             await backend.attest_ritual_for_issue(rit["id"], iss["id"], note)
 
 
-async def _resolve_label_id(backend: Backend, team_id: str, value: str) -> str:
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+async def _resolve_label_id(backend: Backend, team_id: str, value: str, cache: dict | None = None) -> str:
     """Resolve a label name or id to a label id: exact id, then
-    case-insensitive name, then id prefix."""
+    case-insensitive name, then id prefix. `cache` holds the team's
+    label list across the values of one call (PR #586 review)."""
+    if not value:
+        raise ToolInputError("A label name or id is blank.")
     # limit=1000: the API default is 100, and a team past that would make
     # a real label silently unresolvable -- reported as "no label matching
     # 'x'", a false negative dressed as user error (CHT-1351). project_list
     # widened for the same reason.
     try:
-        labels = await backend.list_labels(team_id, 1000)
+        if cache is not None and "labels" in cache:
+            labels = cache["labels"]
+        else:
+            labels = await backend.list_labels(team_id, 1000)
+            if cache is not None:
+                cache["labels"] = labels
     except BackendError as e:
-        # Labels are a TEAM-level list, but this key may be scoped to a
-        # single project. The write itself (add_label) needs only project
-        # access and would succeed -- it's the name->id lookup that can't
-        # be performed. Say that, rather than surfacing the API's "Not
-        # authorized to access this team", which names a team the caller
-        # never mentioned and reads as though the write was refused.
-        # Whether such keys should resolve team labels at all is an
-        # authorization question, tracked separately (CHT-1352).
+        # Labels are a team-level list. Every caller who can label an
+        # issue can read its team's labels: a project-scoped agent through
+        # the team directory (CHT-1780, CHT-1352). A refusal here therefore
+        # means this server predates that. A full label id still works:
+        # the write checks it. Say so rather than "Not authorized to access
+        # this team", which names a team the caller never mentioned.
         if e.http_status in (401, 403):
+            if _UUID.match(value):
+                return value
             raise ToolInputError(
-                "This API key is scoped to a project, and labels are defined "
-                "per team -- so label names can't be looked up with it. Pass "
-                "an explicit label id instead of a name, or use a team-scoped "
-                "key."
+                "This server would not list this team's labels for your key, so "
+                "label names can't be looked up. Pass a full label id instead of "
+                "a name."
             ) from e
         raise
     if not labels:
@@ -1089,7 +1100,7 @@ async def issue_label(
     ] = None,
     remove: Annotated[
         list[str] | None,
-        Field(description="Label names (or ids) to remove.")
+        Field(description="Label names (or ids) to remove. Names are matched case-insensitively.")
     ] = None,
 ) -> dict:
     """Add and/or remove labels on an issue.
@@ -1098,8 +1109,8 @@ async def issue_label(
     labelling an issue never silently drops someone else's label. Labels
     must already exist -- this does not create them, and no MCP tool
     does: create one with the CLI, `chaotic label create NAME`. Use
-    label_list to see them, or pass a label id directly if your key is
-    project-scoped (label_list is team-scoped and needs a team-scoped key).
+    label_list to see them. A project-scoped key may use label names too:
+    they resolve among the labels of its project's team (CHT-1352).
 
     Adding a label the issue already has, or removing one it doesn't
     have, is a no-op rather than an error, so the same call is safe to
@@ -1113,15 +1124,20 @@ async def issue_label(
 
     existing = {l["id"] for l in (iss.get("labels") or []) if isinstance(l, dict)}
 
+    # Resolve every value before writing any (CHT-1352 loop): a call that
+    # names one unknown label is refused whole, rather than applying the
+    # labels before it and reporting only the error.
+    cache: dict = {}
+    to_add = [(value.strip(), await _resolve_label_id(backend, team_id, value.strip(), cache)) for value in add or []]
+    to_remove = [(value.strip(), await _resolve_label_id(backend, team_id, value.strip(), cache)) for value in remove or []]
+
     added, removed = [], []
-    for value in add or []:
-        label_id = await _resolve_label_id(backend, team_id, value)
+    for value, label_id in to_add:
         if label_id not in existing:
             await backend.add_label(iss["id"], label_id)
             existing.add(label_id)
             added.append(value)
-    for value in remove or []:
-        label_id = await _resolve_label_id(backend, team_id, value)
+    for value, label_id in to_remove:
         if label_id in existing:
             await backend.remove_label(iss["id"], label_id)
             existing.discard(label_id)
