@@ -56,8 +56,13 @@ export function renderMarkdown(content) {
         // (PR #576 review): with content ids prefixed, they could only
         // reach the app's own elements, e.g. <label for="btn-create-issue">
         // clicks that button, and <button form="..."> submits an app form.
+        // <form> is dropped, keeping its contents (CHT-2174): a form in a
+        // comment could otherwise post what is typed into it (a fake
+        // sign-in box) to another site. Task-list checkboxes are inputs
+        // outside any form, so they are unaffected.
         const clean = DOMPurify.sanitize(safeHtml, {
             FORCE_BODY: true, ALLOW_DATA_ATTR: false, SANITIZE_NAMED_PROPS: true,
+            FORBID_TAGS: ['form'],
             FORBID_ATTR: ID_REFERENCE_ATTRS,
             // aria-* never pass FORBID_ATTR, and several (labelledby,
             // controls, owns...) name ids; content has no use for them.

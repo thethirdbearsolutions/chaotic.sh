@@ -709,7 +709,8 @@ class TestFraming:
             response = await client.get(path)
             assert response.status_code == 200
             assert response.headers["x-frame-options"] == "DENY"
-            assert response.headers["content-security-policy"] == "frame-ancestors 'none'"
+            # form-action: no form in the shell submits off-origin (CHT-2174).
+            assert response.headers["content-security-policy"] == "frame-ancestors 'none'; form-action 'self'"
             # The consent request id is in the path (review N5).
             assert response.headers["referrer-policy"] == "same-origin"
 
