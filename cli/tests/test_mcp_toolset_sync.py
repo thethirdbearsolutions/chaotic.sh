@@ -270,3 +270,10 @@ def test_doc_create_says_agents_must_pass_icon():
     tool = _live_toolset()["doc_create"]
     text = json.dumps(tool).lower()
     assert "required when the caller is an agent" in text
+
+
+def test_doc_create_cli_help_says_agents_must_pass_icon(cli_runner):
+    """The CLI says it too (CHT-1538, PR #584 review)."""
+    from cli.main import cli
+    out = " ".join(cli_runner.invoke(cli, ["doc", "create", "--help"]).output.split())
+    assert "Required when you are an agent" in out
