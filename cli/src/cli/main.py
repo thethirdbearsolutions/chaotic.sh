@@ -913,7 +913,7 @@ def init(url):
 
     console.print(f"\n[bold]Opening browser to authorize Chaotic CLI...[/bold]\n")
     console.print(f"[dim]If browser doesn't open, visit:[/dim]")
-    console.print(f"[link={esc(auth_url)}]{esc(auth_url)}[/link]\n")
+    console.print(f"[link={esc(auth_url)}]{esc(auth_url)}[/link]\n", soft_wrap=True)
 
     webbrowser.open(auth_url)
 
@@ -1550,7 +1550,7 @@ def whoami():
         console.print(f"[bold]Profile:[/bold] {esc(profile)}")
 
     config_file = get_global_config_file()
-    console.print(f"[bold]Config:[/bold] {esc(config_file)}")
+    console.print(f"[bold]Config:[/bold] {esc(config_file)}", soft_wrap=True)
 
 
 # Register command modules and system commands

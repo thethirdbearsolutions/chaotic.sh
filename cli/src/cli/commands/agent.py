@@ -91,6 +91,7 @@ def register(cli):
 
         The API key is displayed only once - save it immediately!
 
+        \b
         Examples:
             chaotic agent create claude-bot
             chaotic agent create ci-bot --project
@@ -121,10 +122,10 @@ def register(cli):
         console.print(f"[green]Agent '{escape(result['name'])}' created ({esc(scope_msg)}{esc(kind_msg)}).[/green]")
         console.print()
         console.print("[bold yellow]API Key (save this - it won't be shown again!):[/bold yellow]")
-        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]")
+        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]", soft_wrap=True)
         console.print()
         console.print("To configure the CLI with this agent's key:")
-        console.print(f"  chaotic auth set-key {esc(result['api_key'])}")
+        console.print(f"  chaotic auth set-key {esc(result['api_key'])}", soft_wrap=True)
         if result.get("can_register"):
             console.print("Then give each Claude Code session its own identity with:")
             console.print("  chaotic config set-session-identity auto   [dim](or CHAOTIC_SESSION_IDENTITY=auto)[/dim]")
@@ -151,6 +152,7 @@ def register(cli):
 
         AGENT can be the agent's full ID, an ID prefix, or its exact name.
 
+        \b
         Examples:
             chaotic agent update "Claude Code" --registrar
             chaotic agent update claude-bot --name "Claude Bot"
@@ -201,6 +203,7 @@ def register(cli):
 
         The key is displayed only once.
 
+        \b
         Example:
             chaotic agent register --ref claude-code:session:abc123 --json
         """
@@ -232,7 +235,7 @@ def register(cli):
             console.print(f"Mention it as: @{escape(identity['mention_handle'])}")
         console.print()
         console.print("[bold yellow]API Key (save this - it won't be shown again!):[/bold yellow]")
-        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]")
+        console.print(f"[cyan]{esc(result['api_key'])}[/cyan]", soft_wrap=True)
 
     @agent.command("list")
     @click.option("--all", "show_all", is_flag=True,
@@ -345,6 +348,7 @@ def register(cli):
 
         AGENT can be the agent's full ID, an ID prefix, or its exact name.
 
+        \b
         Example:
             chaotic agent deactivate claude-bot
         """
@@ -381,6 +385,7 @@ def register(cli):
 
         AGENT can be the agent's full ID, an ID prefix, or its exact name.
 
+        \b
         Example:
             chaotic agent reactivate claude-bot
         """
@@ -412,6 +417,7 @@ def register(cli):
 
         The new key is displayed only once - save it immediately!
 
+        \b
         Example:
             chaotic agent keys create claude-bot
         """
@@ -424,10 +430,10 @@ def register(cli):
         console.print(f"[green]New API key minted for agent '{esc(agent_obj['name'])}'.[/green]")
         console.print()
         console.print("[bold yellow]API Key (save this - it won't be shown again!):[/bold yellow]")
-        console.print(f"[cyan]{esc(result['key'])}[/cyan]")
+        console.print(f"[cyan]{esc(result['key'])}[/cyan]", soft_wrap=True)
         console.print()
         console.print("To configure the CLI with this agent's key:")
-        console.print(f"  chaotic auth set-key {esc(result['key'])}")
+        console.print(f"  chaotic auth set-key {esc(result['key'])}", soft_wrap=True)
 
     @agent_keys.command("list")
     @click.argument("agent_ref", metavar="AGENT")
@@ -442,6 +448,7 @@ def register(cli):
 
         Allowed to team admins and to the agent's creator while in the team.
 
+        \b
         Example:
             chaotic agent keys list claude-bot
         """
@@ -490,6 +497,7 @@ def register(cli):
         Only active keys are considered. To revoke all of them and stop the agent, use
         `chaotic agent deactivate`.
 
+        \b
         Example:
             chaotic agent keys revoke claude-bot 1a2b3c4d
             chaotic agent keys revoke claude-bot ck_9f8e7d6c

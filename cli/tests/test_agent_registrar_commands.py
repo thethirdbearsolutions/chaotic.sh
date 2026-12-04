@@ -310,3 +310,57 @@ class TestConfigSessionIdentity:
         from cli.main import cli
         result = cli_runner.invoke(cli, ["config", "set-session-identity", "on"])
         assert result.exit_code == 2
+
+
+class TestKeyHintNeverWraps:
+    """A printed key and its `auth set-key` line stay on one line however
+    narrow the terminal, so copying the line copies the whole command
+    (CHT-2182)."""
+
+    KEY = "ck_" + "a1b2c3d4" * 6
+
+    def _narrow(self):
+        from cli.commands.shared import console
+        return patch.object(console._stdout_console, "_width", 40)
+
+    def _assert_whole(self, output):
+        lines = output.splitlines()
+        # The narrow console really was in effect: other text wrapped.
+        assert "API Key (save this - it won't be shown again!):" not in lines
+        assert f"  chaotic auth set-key {self.KEY}" in lines
+        assert self.KEY in lines
+
+    def test_agent_create(self, cli_runner):
+        from cli.main import cli, client
+        client.create_team_agent = MagicMock(return_value={"id": "a", "name": "bot", "api_key": self.KEY})
+        with self._narrow():
+            result = cli_runner.invoke(cli, ["agent", "create", "bot"])
+        assert result.exit_code == 0, result.output
+        self._assert_whole(result.output)
+
+    def test_agent_key_create(self, cli_runner):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=[{"id": "a", "name": "bot"}])
+        client.create_agent_key = MagicMock(return_value={"key": self.KEY})
+        with self._narrow():
+            result = cli_runner.invoke(cli, ["agent", "keys", "create", "bot"])
+        assert result.exit_code == 0, result.output
+        self._assert_whole(result.output)
+
+
+def test_agent_create_help_keeps_its_examples_on_their_own_lines(cli_runner):
+    """Click reflowed the Examples block into one paragraph (CHT-2182 loop)."""
+    from cli.main import cli
+    out = cli_runner.invoke(cli, ["agent", "create", "--help"]).output
+    assert "    chaotic agent create ci-bot --project\n" in out
+
+
+def test_auth_keys_create_key_never_wraps(cli_runner):
+    """CHT-2182, PR #589 review: the third command that prints a key."""
+    from cli.main import cli, client
+    t = TestKeyHintNeverWraps()
+    client.create_api_key = MagicMock(return_value={"name": "laptop", "key": t.KEY})
+    with t._narrow():
+        result = cli_runner.invoke(cli, ["auth", "keys", "create", "laptop"])
+    assert result.exit_code == 0, result.output
+    t._assert_whole(result.output)
