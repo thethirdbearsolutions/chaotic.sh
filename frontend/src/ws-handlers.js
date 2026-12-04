@@ -16,6 +16,7 @@ import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSpri
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh } from './issue-detail-view.js';
+import { openEpicTree, refreshEpic } from './epic-detail-view.js';
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, openDetailDocumentId } from './documents.js';
 import { navigateTo } from './router.js';
 import { showToast } from './ui.js';
@@ -294,6 +295,7 @@ function handleIssueCreated(data) {
     if (isViewingIssueDetail(data.parent_id)) {
         refreshOpenDetail(data.parent_id);
     }
+    refreshOpenEpicFor(data.id, data.parent_id);
 }
 
 function handleIssueUpdated(data) {
@@ -346,6 +348,7 @@ function handleIssueUpdated(data) {
             refreshOpenDetail(data.id);
         }
     }
+    refreshOpenEpicFor(data.id, data.parent_id);
 }
 
 function handleIssueDeleted(data) {
@@ -392,6 +395,13 @@ function handleIssueDeleted(data) {
     // Navigate away if viewing the deleted issue
     if (wasOpen) {
         navigateTo('my-issues');
+    }
+    // An open epic page: leave it if the epic itself went, else redraw it
+    // when the issue was in its tree (CHT-1490).
+    if (openEpicTree()?.epicId === data.id) {
+        navigateTo('epics');
+    } else {
+        refreshOpenEpicFor(data.id, data.parent_id);
     }
 }
 
@@ -466,6 +476,8 @@ export function resetDetailRefreshes() {
         if (entry.timer) clearTimeout(entry.timer);
     }
     detailRefreshes.clear();
+    if (epicRefresh.timer) clearTimeout(epicRefresh.timer);
+    Object.assign(epicRefresh, { epicId: null, timer: null, inFlight: false, again: false });
 }
 
 function handleComment(data) {
@@ -481,6 +493,7 @@ function handleComment(data) {
     if (data.document_id) {
         refreshDocumentDetailIfViewing(data.document_id);
     }
+    refreshOpenEpicFor(data.issue_id);
 }
 
 /**
@@ -502,6 +515,7 @@ function handleDocument(data, { type } = {}) {
     } else {
         refreshDocumentDetailIfViewing(data.id);
     }
+    if (data.id && openEpicTree()?.documentIds.has(data.id)) scheduleEpicRefresh(openEpicTree().epicId);
 }
 
 function handleRelation(data) {
@@ -509,12 +523,14 @@ function handleRelation(data) {
     if (currentIssueId && (data.source_issue_id === currentIssueId || data.target_issue_id === currentIssueId)) {
         refreshOpenDetail(currentIssueId);
     }
+    refreshOpenEpicFor(data.source_issue_id, data.target_issue_id);
 }
 
 function handleAttestation(data) {
     if (isViewingIssueDetail(data.issue_id)) {
         refreshOpenDetail(data.issue_id);
     }
+    refreshOpenEpicFor(data.issue_id);
 }
 
 /**
@@ -543,6 +559,52 @@ function handleActivity(data) {
     }
     if (isViewingIssueDetail(data.issue_id)) {
         refreshOpenDetail(data.issue_id);
+    }
+    refreshOpenEpicFor(data.issue_id);
+}
+
+// The open epic page (CHT-1490): the epic-wide picture of a tree, so an
+// event about the epic, any issue under it at any depth, or a new child
+// redraws it. Coalesced like the issue detail: events within
+// DETAIL_REFRESH_DELAY_MS share one trailing refresh, one runs at a time,
+// and one held off by an open dropdown or a focused field retries.
+const epicRefresh = { epicId: null, timer: null, inFlight: false, again: false };
+
+function refreshOpenEpicFor(...issueIds) {
+    const tree = openEpicTree();
+    if (tree && issueIds.some(id => id && tree.ids.has(id))) {
+        scheduleEpicRefresh(tree.epicId);
+    }
+}
+
+function scheduleEpicRefresh(epicId, delay = DETAIL_REFRESH_DELAY_MS) {
+    if (epicRefresh.epicId !== epicId) {
+        if (epicRefresh.timer) clearTimeout(epicRefresh.timer);
+        Object.assign(epicRefresh, { epicId, timer: null, again: false });
+    }
+    if (epicRefresh.inFlight) {
+        epicRefresh.again = true;
+        return;
+    }
+    if (epicRefresh.timer) return;
+    epicRefresh.timer = setTimeout(() => runEpicRefresh(epicId), delay);
+}
+
+async function runEpicRefresh(epicId) {
+    epicRefresh.timer = null;
+    epicRefresh.inFlight = true;
+    let outcome;
+    try {
+        outcome = await refreshEpic(epicId);
+    } finally {
+        epicRefresh.inFlight = false;
+    }
+    if (epicRefresh.epicId !== epicId) return;
+    if (epicRefresh.again) {
+        epicRefresh.again = false;
+        scheduleEpicRefresh(epicId);
+    } else if (outcome === 'retry') {
+        scheduleEpicRefresh(epicId, DETAIL_REFRESH_RETRY_MS);
     }
 }
 
@@ -650,6 +712,8 @@ function handleReconnected() {
     // (CHT-1237), so refresh it as well, not instead.
     const detailIssueId = openDetailIssueId();
     if (detailIssueId) refreshOpenDetail(detailIssueId);
+    const epicTree = openEpicTree();
+    if (epicTree) scheduleEpicRefresh(epicTree.epicId);
     // An open document too (CHT-1240): a missed edit or comment would
     // otherwise stay unseen until the next one arrives.
     const detailDocumentId = openDetailDocumentId();
