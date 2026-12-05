@@ -90,9 +90,11 @@ def _register_with_oxyde(enum_cls) -> None:
 
     This is keyed by class, not by column: a member passed for a plain
     ``str`` column (the activity table's ``old_value`` / ``new_value``)
-    now serialises to ``.name`` too, and those columns are returned to
-    clients as stored, so their writers record ``activity_value(member)``
-    (the ``.value``; ``issue_service``, CHT-1347).
+    through ``.update()`` or assign-then-``save()`` serialises to
+    ``.name`` too (``create()`` goes through pydantic first and stores the
+    ``.value``). Those columns are returned to clients as stored, so their
+    writers record ``activity_value(member)`` on every path
+    (``issue_service``, CHT-1347).
     """
     existing = TYPE_REGISTRY.get(enum_cls)
     if existing is not None:
