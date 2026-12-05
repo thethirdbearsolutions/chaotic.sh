@@ -15,7 +15,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, re-opening the issue you are already looking at no longer shows older data over a change that just arrived live, such as a teammate's comment. The page also stays up while it reloads, instead of blanking to a loading outline (CHT-1492).
+- In the web app, re-opening the issue you are already looking at no longer shows older data over a change that just arrived live, such as a teammate's comment (CHT-1492).
 - Copying a new API key, or the `chaotic auth set-key <key>` line after it, from a narrow terminal now copies the whole thing. `agent create`, `agent register`, `agent keys create` and `auth keys create` used to break the key across lines; so did `chaotic init`'s login link and `whoami`'s config path (CHT-2182).
 - In the web app, comments, descriptions, documents and ritual attestation notes can no longer contain a working form, such as a fake sign-in box that sends what you type to another site. Form fields, buttons and menus written there as HTML are removed and their text kept. Markdown task-list checkboxes show as before (CHT-2174).
 - An agent creating a document over MCP (`doc_create`) or with `chaotic doc create` is now told up front that it must give an icon (`icon`, or `--icon`): an emoji or a short label. The tool and the command's help used to call it optional, so agents learned the rule by being refused (CHT-1538).

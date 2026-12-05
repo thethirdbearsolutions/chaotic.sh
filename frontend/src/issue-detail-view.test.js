@@ -742,6 +742,20 @@ describe('issue-detail-view', () => {
 
             // PR #318 review 1: two refreshes overlapping (one comment fires
             // both 'comment' and 'activity') must not land oldest-last.
+            it('drops an older refresh that resolves after a newer one', async () => {
+                await viewIssue('issue-1');
+                const slow = deferred();
+                api.getIssue.mockImplementationOnce(() => slow.promise);
+                const older = viewIssue('issue-1', false, { refresh: true });
+
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Newer' });
+                expect(await viewIssue('issue-1', false, { refresh: true })).toBe('rendered');
+                slow.resolve({ ...mockIssue, title: 'Older' });
+
+                expect(await older).toBe('dropped');
+                expect(getCurrentDetailIssue().title).toBe('Newer');
+            });
+
             // CHT-1492: re-opening the open issue, then a live refresh
             // that resolves first, must not be overwritten by the reopen.
             it('drops a reopen of the open issue that resolves after a newer refresh', async () => {
@@ -767,6 +781,22 @@ describe('issue-detail-view', () => {
                 expect(getCurrentDetailIssue().title).toBe('Reopened');
             });
 
+            it('a dropped reopen still takes its history entry, with the identifier on screen', async () => {
+                await viewIssue('issue-1');
+                window.history.pushState = vi.fn();
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-1', true);
+
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, identifier: 'OPS-9', title: 'Moved' });
+                await viewIssue('issue-1', false, { refresh: true });
+                slowNav.resolve({ ...mockIssue, title: 'Older' });
+
+                expect(await nav).toBe('dropped');
+                const urls = window.history.pushState.mock.calls.map(c => c[2]);
+                expect(urls[urls.length - 1]).toBe('/issue/OPS-9');
+            });
+
             it('a refresh of another issue does not drop a navigation to this one', async () => {
                 await viewIssue('issue-1');
                 const slowNav = deferred();
@@ -779,19 +809,6 @@ describe('issue-detail-view', () => {
                 expect(getCurrentDetailIssue().id).toBe('issue-2');
             });
 
-            it('drops an older refresh that resolves after a newer one', async () => {
-                await viewIssue('issue-1');
-                const slow = deferred();
-                api.getIssue.mockImplementationOnce(() => slow.promise);
-                const older = viewIssue('issue-1', false, { refresh: true });
-
-                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Newer' });
-                expect(await viewIssue('issue-1', false, { refresh: true })).toBe('rendered');
-                slow.resolve({ ...mockIssue, title: 'Older' });
-
-                expect(await older).toBe('dropped');
-                expect(getCurrentDetailIssue().title).toBe('Newer');
-            });
 
             // PR #318 review 4/5: transient UI that a re-render would
             // orphan or wipe. Held off before fetching, and reported as

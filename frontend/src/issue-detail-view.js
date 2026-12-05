@@ -744,10 +744,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // Paint what a list already loaded at once (CHT-1899), and take the
         // history entry now, so Back works while the rest loads.
         let historyPushed = false;
-        // Re-opening the issue already on screen keeps the full page up
-        // while it reloads, rather than swapping in the list row's
-        // skeleton, which may be older than what is showing (CHT-1492).
-        if (!refresh && !isShowingIssueDetail(issueId)) {
+        if (!refresh) {
             const row = findLoadedIssue(issueId);
             if (row) {
                 paintDetailFromRow(row);
@@ -798,7 +795,10 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // history entry this navigation owes, so Back still works.
         if (!refresh && lastRefreshRender.issueId === issueId && lastRefreshRender.seq > refreshSeq) {
             if (pushHistory && !historyPushed) {
-                history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${issue.identifier}`);
+                // The identifier on screen is the newer one (the issue may
+                // have moved project since this fetch).
+                const shown = getCurrentDetailIssue()?.identifier || issue.identifier;
+                history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${shown}`);
             }
             return 'dropped';
         }
@@ -811,8 +811,6 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
             if (!isShowingIssueDetail(issueId)) return 'dropped';
             const blocker = detailRefreshBlocker();
             if (blocker) return deferRefresh(blocker);
-            // Rendering is synchronous from here, so this refresh renders.
-            lastRefreshRender = { seq: refreshSeq, issueId };
             restoreScrollY = window.scrollY;
             const active = document.activeElement;
             restoreComposer = captureComposerFocus('new-comment');
@@ -1158,6 +1156,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         if (restoreScrollY !== null) {
             window.scrollTo(0, restoreScrollY);
         }
+        // Recorded only once a refresh has rendered (CHT-1492).
+        if (refresh) lastRefreshRender = { seq: refreshSeq, issueId };
         return 'rendered';
     } catch (e) {
         if (refresh) {
