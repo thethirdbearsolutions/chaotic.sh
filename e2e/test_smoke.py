@@ -31,3 +31,17 @@ class TestHarnessSmoke:
         """Unauthenticated requests raise APIError."""
         with pytest.raises(APIError):
             unauthenticated_client.get_teams()
+
+
+def test_the_cli_reads_no_profile_from_the_shell():
+    """CHT-1469: the CLI's config home is the suite's empty one, fixed
+    before any `cli` import, so no stored key, team or project from the
+    shell's profile reaches a test."""
+    import os
+
+    import cli.config
+    import conftest
+
+    assert str(cli.config.GLOBAL_CONFIG_DIR) == conftest._CLI_HOME
+    assert os.environ["CHAOTIC_HOME"] == conftest._CLI_HOME
+    assert cli.config.get_api_key() is None

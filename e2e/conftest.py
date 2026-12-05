@@ -33,6 +33,11 @@ os.environ["OXYDE_MAX_CONNECTIONS"] = "1"
 # production cost that was ~45% of the suite's wall time. Verification is
 # cost-agnostic, so the login path is exercised for real.
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
+# The CLI's config home: empty, so no profile's stored key, team or
+# project applies (CHT-1469). Set before any `cli` import, which fixes
+# cli.config.GLOBAL_CONFIG_DIR at import time (PR #591 re-review).
+_CLI_HOME = tempfile.mkdtemp(prefix="chaotic-e2e-home-")
+os.environ["CHAOTIC_HOME"] = _CLI_HOME
 
 import pytest
 from unittest.mock import patch
@@ -88,6 +93,8 @@ def _bind_test_socket():
     raw = os.environ.get("E2E_PORT", "").strip()
     try:
         port = int(raw) if raw else 0
+        if not 0 <= port <= 65535:
+            raise ValueError
     except ValueError:
         raise RuntimeError(f"E2E_PORT must be a port number, not {raw!r}") from None
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -101,9 +108,6 @@ def _bind_test_socket():
 
 
 _TEST_SOCKET = _bind_test_socket()
-# The CLI's config home for every test: empty, so no profile's stored
-# key, team or project applies (PR #591 review).
-_CLI_HOME = tempfile.mkdtemp(prefix="chaotic-e2e-home-")
 TEST_PORT = _TEST_SOCKET.getsockname()[1]
 TEST_BASE_URL = f"http://127.0.0.1:{TEST_PORT}/api"
 
@@ -131,9 +135,12 @@ class _Server:
             if not self.thread.is_alive():
                 break
             if self.server.started:
-                resp = httpx.get(f"http://127.0.0.1:{TEST_PORT}/health", timeout=1.0)
-                if resp.status_code == 200:
-                    return
+                try:
+                    resp = httpx.get(f"http://127.0.0.1:{TEST_PORT}/health", timeout=1.0)
+                    if resp.status_code == 200:
+                        return
+                except (httpx.ConnectError, httpx.ReadError):
+                    pass
             time.sleep(0.1)
         raise RuntimeError(f"e2e test server failed to start on 127.0.0.1:{TEST_PORT}")
 
