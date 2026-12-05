@@ -655,6 +655,7 @@ describe('confirmDeleteProject', () => {
 
 describe('viewProjectSettings', () => {
   beforeEach(() => {
+    mockSaveScrollPosition.mockReset();
     document.body.innerHTML = `
       <div class="view" id="projects-view"></div>
       <div class="view hidden" id="project-settings-view">
@@ -734,7 +735,6 @@ describe('viewProjectSettings', () => {
 
   // CHT-1425: Back from settings returns to where the list was scrolled.
   it('saves the scroll position of the page it leaves before pushing', async () => {
-    mockSaveScrollPosition.mockClear();
     let pushedBeforeSave = null;
     mockSaveScrollPosition.mockImplementation(() => {
       pushedBeforeSave = window.history.pushState.mock.calls.length;
@@ -743,12 +743,10 @@ describe('viewProjectSettings', () => {
     expect(mockSaveScrollPosition).toHaveBeenCalledTimes(1);
     expect(pushedBeforeSave).toBe(0);
     expect(window.history.pushState).toHaveBeenCalledTimes(1);
-    mockSaveScrollPosition.mockReset();
   });
 
   it('saves no scroll position when it replaces the entry', async () => {
     window.history.replaceState = vi.fn();
-    mockSaveScrollPosition.mockClear();
     await viewProjectSettings('proj-1', { replace: true });
     expect(mockSaveScrollPosition).not.toHaveBeenCalled();
   });
