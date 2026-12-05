@@ -84,10 +84,10 @@ async def test_login_wrong_password(client, test_user):
 
 @pytest.mark.asyncio
 async def test_an_agents_address_never_signs_in(client, test_user, test_team):
-    """CHT-1535: an agent has no password hash, and bcrypt raised on it.
-    The login route refuses the address before that (422: its
-    ``agent.local`` domain is not a deliverable one), and the service
-    itself refuses an agent rather than reaching bcrypt."""
+    """CHT-1535: an agent has no password hash, and bcrypt raises on an
+    empty one. The login route never gets that far (an ``agent.local``
+    address is not a deliverable one, so 422), so this is defence in
+    depth: the service itself refuses an agent before bcrypt."""
     from app.schemas.agent import AgentCreate
     from app.services.agent_service import AgentService
     from app.services.user_service import UserService
@@ -95,7 +95,7 @@ async def test_an_agents_address_never_signs_in(client, test_user, test_team):
     agent, _key, _ = await AgentService().create(AgentCreate(name="Robo"), test_user, test_team.id)
     for password in ("anything", ""):
         response = await client.post("/api/auth/login", json={"email": agent.email, "password": password})
-        assert response.status_code in (401, 422), response.text
+        assert response.status_code == 422, response.text
         assert await UserService().authenticate(agent.email, password) is None
 
 
@@ -104,7 +104,7 @@ def test_verify_password_refuses_an_unusable_hash():
 
     assert verify_password("x", "") is False
     assert verify_password("x", None) is False
-    assert verify_password("x", "not-a-bcrypt-hash") is False
+    assert verify_password("x", "not-a-bcrypt-hash") is False  # logged as a damaged hash
     assert verify_password("pw", get_password_hash("pw")) is True
 
 
