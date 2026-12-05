@@ -33,6 +33,7 @@ ROWS = [
     # A ritual named "status" whose note is a bare enum name.
     ("ritual", "RITUAL_ATTESTED", "status", None, "DONE"),
     ("lease", "LEASE_EXPIRED", "status", "IN_PROGRESS", "TODO"),
+    ("batch", "UPDATED", "status", "TODO", "DONE"),
     ("intent", "INTENT_CANCELED", None, "user-1", "close"),
 ]
 
@@ -62,6 +63,7 @@ def test_enum_fields_carry_values(at_before):
     assert v["type"] == ("task", "tech_debt")
     assert v["none"] == (None, "urgent")
     assert v["lease"] == ("in_progress", "todo")
+    assert v["batch"] == ("todo", "done")
 
 
 def test_other_values_untouched(at_before):

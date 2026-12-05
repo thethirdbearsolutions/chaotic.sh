@@ -405,12 +405,15 @@ def activity_value(value) -> str | None:
     An enum member is recorded as its ``.value`` (``"high"``), the wire
     form every client parses, never its ``.name`` or ``str(member)``:
     ``old_value`` / ``new_value`` are plain ``str`` columns, returned to
-    clients as stored (CHT-1347). Anything else is ``str()``-ed, and a
-    falsy value is recorded as None.
+    clients as stored (CHT-1347). Anything else is ``str()``-ed; None
+    and "" are recorded as None, and 0 as "0" (an estimate set to 0 is
+    not a cleared one).
     """
     if isinstance(value, Enum):
         return value.value
-    return str(value) if value else None
+    if value is None or value == "":
+        return None
+    return str(value)
 
 
 class IssueService:

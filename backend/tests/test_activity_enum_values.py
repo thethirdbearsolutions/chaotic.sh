@@ -16,6 +16,24 @@ def test_activity_value_records_enum_values_and_strings():
     assert activity_value("ENG-1") == "ENG-1"
     assert activity_value(None) is None
     assert activity_value("") is None
+    assert activity_value(0) == "0"
+
+
+@pytest.mark.asyncio
+async def test_a_member_passed_straight_to_the_model_is_stored_as_its_value(db, test_issue):
+    """A writer that hands the model a member instead of calling
+    activity_value still records the value: pydantic coerces the str
+    enum on create. Guards that, since a name here is the CHT-1347 bug
+    (PR #590 review)."""
+    from app.enums import ActivityType, IssuePriority
+    from app.oxyde_models.issue import OxydeIssueActivity
+
+    row = await OxydeIssueActivity.objects.create(
+        issue_id=test_issue.id, activity_type=ActivityType.PRIORITY_CHANGED, field_name="priority",
+        old_value=IssuePriority.NO_PRIORITY, new_value=IssuePriority.HIGH,
+    )
+    stored = await OxydeIssueActivity.objects.get(id=row.id)
+    assert (stored.old_value, stored.new_value) == ("no_priority", "high")
 
 
 @pytest.mark.asyncio

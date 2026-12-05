@@ -16,8 +16,9 @@ maps below. Anything else is left alone: ids, identifiers, titles, and
 the notes of ritual rows, whose `field_name` is a ritual's name and so
 could be "status". Data only, so the replay ignores it.
 
-The downgrade leaves the values in place: the code before this
-migration lowercases whatever it reads, so it shows them unchanged.
+The downgrade leaves the values in place. The web app before this
+migration lowercased whatever it read, so it shows them unchanged; the
+CLI, MCP tools and Android app display them as stored, lowercase.
 
 Created: 2026-12-05
 """
@@ -60,4 +61,5 @@ def upgrade(ctx):
 
 def downgrade(ctx):
     """Revert migration."""
-    # Nothing to restore: the earlier code reads values as well as names.
+    # Nothing to restore: the values are the wire form, and the earlier
+    # web app lowercased names anyway.
