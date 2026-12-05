@@ -7,7 +7,7 @@ the way it would be in production, no fixture workarounds needed.
 import httpx
 import pytest
 
-TEST_PORT = 19876
+from conftest import TEST_PORT
 MCP_URL = f"http://127.0.0.1:{TEST_PORT}/mcp"
 _HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
