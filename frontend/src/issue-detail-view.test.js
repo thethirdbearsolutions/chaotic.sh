@@ -229,6 +229,12 @@ describe('issue-detail-view', () => {
             expect(getActivityIcon('assigned')).toBe('👤');
         });
 
+        it('has an icon for every limbo, lease, email and move activity (CHT-1484)', () => {
+            for (const type of ['intent_opened', 'intent_cleared', 'intent_canceled', 'lease_expired', 'email_delivery_failed', 'moved']) {
+                expect(getActivityIcon(type)).not.toBe('•');
+            }
+        });
+
         it('returns bullet for unknown activity types', () => {
             expect(getActivityIcon('unknown')).toBe('•');
         });
@@ -276,6 +282,11 @@ describe('issue-detail-view', () => {
         it('formats commented activity', () => {
             const activity = { activity_type: 'commented' };
             expect(formatActivityText(activity)).toBe('Added a comment');
+        });
+
+        it('names an unknown activity type instead of claiming an update (CHT-1484)', () => {
+            expect(formatActivityText({ activity_type: 'something_new', field_name: 'title' })).toBe('Something new');
+            expect(formatActivityText({ activity_type: '' })).toBe('Activity');
         });
 
         it('formats status_changed activity with values', () => {
@@ -366,10 +377,10 @@ describe('issue-detail-view', () => {
             // escapeHtml should not have been called with 'status' since it's in fieldLabels
         });
 
-        it('escapes unknown field_name in default/unknown activity type (XSS)', () => {
+        it('escapes an unknown activity type it names (XSS)', () => {
             const xss = '"><script>alert(1)</script>';
-            escapeHtml.mockImplementation((text) => text === xss ? '&quot;&gt;&lt;script&gt;' : (text || ''));
-            const activity = { activity_type: 'some_future_type', field_name: xss };
+            escapeHtml.mockImplementation((text) => text.includes('<script>') ? '&quot;&gt;&lt;script&gt;' : (text || ''));
+            const activity = { activity_type: xss, field_name: xss };
             const result = formatActivityText(activity);
             expect(result).toContain('&quot;&gt;&lt;script&gt;');
             expect(result).not.toContain(xss);
