@@ -1573,7 +1573,9 @@ export async function markAllInboxRead() {
         // arrived meanwhile, unread; this reload supersedes it. The
         // read-all broadcast did that alone, but it is best-effort and a
         // failed one is dropped (CHT-1527).
-        loadInbox({ background: true });
+        // Only while the Inbox is showing, as the live handler does: a page
+        // that left it reloads on return (PR #597 review).
+        if (getCurrentView() === 'inbox') loadInbox({ background: true });
     } catch (e) {
         showApiError('mark all inbox entries read', e);
     }

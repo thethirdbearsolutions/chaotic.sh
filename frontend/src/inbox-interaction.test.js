@@ -78,6 +78,7 @@ import { showApiError } from './ui.js';
 import {
     setInboxEntries, getInboxEntries, getSelectedInboxIndex, setSelectedInboxIndex,
     getInboxUnreadCount, setInboxUnreadCount,
+    getCurrentView,
 } from './state.js';
 import { dispatch, resetWsState } from './ws.js';
 import { registerWsHandlers } from './ws-handlers.js';
@@ -889,6 +890,21 @@ describe('CHT-1514 review: the other read paths keep the overlay too', () => {
         await flush();
         expect(getInboxEntries().find(e => e.id === 'new-3')?.read_at).toBe(now);
         expect(dot('new-3')).toBeNull();
+    });
+
+    it('mark all read away from the Inbox does not reload it (PR #597 review)', async () => {
+        getCurrentView.mockReturnValue('issues');
+        try {
+            const btn = document.createElement('button');
+            btn.dataset.action = 'mark-all-inbox-read';
+            document.body.appendChild(btn);
+            click(btn);
+            await flush();
+            expect(api.markAllInboxRead).toHaveBeenCalledWith('team-1');
+            expect(api.getInbox).not.toHaveBeenCalled();
+        } finally {
+            getCurrentView.mockReturnValue('inbox');
+        }
     });
 
     it('unread-only: a row read here and collapsed leaves on the next refresh, even a stale one', async () => {
