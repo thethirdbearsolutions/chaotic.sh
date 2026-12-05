@@ -5,7 +5,7 @@
 
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, sanitizeColor, formatTimeAgo, renderPrincipalBadge } from './utils.js';
-import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings, setModalDraftKeeps } from './ui.js';
 import {
     getDocViewMode, setDocViewMode as persistDocViewMode,
     getCommentDraft, setCommentDraft,
@@ -1318,6 +1318,7 @@ function setDocEditorMode(textareaId, mode) {
  *   loaded into the edit modal, or null for the create modal
  */
 function wireDocumentModalDraft(key, ids = { title: 'doc-title', content: 'doc-content', icon: 'doc-icon' }, serverContent = null) {
+  setModalDraftKeeps('the title, content and icon');
   const titleInput = document.getElementById(ids.title);
   const contentInput = document.getElementById(ids.content);
   const iconInput = document.getElementById(ids.icon);

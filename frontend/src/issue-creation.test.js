@@ -43,6 +43,8 @@ vi.mock('./state.js', () => ({
 }));
 
 vi.mock('./ui.js', () => ({
+    setModalDraftKeeps: vi.fn(),
+    modalCloseQuestion: vi.fn(() => 'Close this dialog?'),
     showModal: vi.fn(),
     closeModal: vi.fn(),
     showToast: vi.fn(),
