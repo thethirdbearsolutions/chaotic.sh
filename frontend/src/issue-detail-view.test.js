@@ -278,6 +278,15 @@ describe('issue-detail-view', () => {
             expect(formatActivityText(activity)).toBe('Added a comment');
         });
 
+        it('formats a type change with its old and new type (CHT-1347)', () => {
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'issue_type', old_value: 'task', new_value: 'tech_debt' }))
+                .toBe('Changed type from <strong>task</strong> to <strong>tech_debt</strong>');  // formatIssueType is mocked
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'issue_type', old_value: null, new_value: 'bug' }))
+                .toBe('Changed type to <strong>bug</strong>');
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'issue_type', old_value: 'task', new_value: '<b>x' }))
+                .not.toContain('<b>x');
+        });
+
         it('formats status_changed activity with values', () => {
             const activity = { activity_type: 'status_changed', old_value: 'todo', new_value: 'done' };
             const result = formatActivityText(activity);

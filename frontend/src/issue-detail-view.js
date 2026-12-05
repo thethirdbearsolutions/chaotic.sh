@@ -248,6 +248,12 @@ export function formatActivityText(activity) {
         case 'email_delivery_failed':
             return escapeHtml(activity.new_value || 'An email could not be delivered');
         case 'updated':
+            // A type change carries the old and new type (CHT-1347).
+            if (activity.field_name === 'issue_type' && activity.new_value) {
+                return activity.old_value
+                    ? `Changed type from <strong>${escapeHtml(formatIssueType(activity.old_value))}</strong> to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`
+                    : `Changed type to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`;
+            }
             // Generic update - show field if available
             if (activity.field_name) {
                 const field = fieldLabels[activity.field_name] || escapeHtml(activity.field_name);
