@@ -269,6 +269,41 @@ describe('Keyboard Handler', () => {
             expect(event.preventDefault).toHaveBeenCalled();
         });
 
+        it('closes a dirty modal from a BUTTON when the user agrees to discard (CHT-1488)', () => {
+            actions.isModalOpen.mockReturnValue(true);
+            actions.isModalDirty.mockReturnValue(true);
+            actions.focusModalField = vi.fn();
+            actions.confirmDiscardModal = vi.fn().mockReturnValue(true);
+            handler = createKeyboardHandler(actions);
+            handler(makeEvent('Escape', { target: { tagName: 'BODY' } }));
+            expect(actions.confirmDiscardModal).toHaveBeenCalledTimes(1);
+            expect(actions.closeModal).toHaveBeenCalled();
+            expect(actions.focusModalField).not.toHaveBeenCalled();
+        });
+
+        it('keeps a dirty modal and refocuses its field when the user declines (CHT-1488)', () => {
+            actions.isModalOpen.mockReturnValue(true);
+            actions.isModalDirty.mockReturnValue(true);
+            actions.focusModalField = vi.fn();
+            actions.confirmDiscardModal = vi.fn().mockReturnValue(false);
+            handler = createKeyboardHandler(actions);
+            handler(makeEvent('Escape', { target: { tagName: 'BUTTON' } }));
+            expect(actions.closeModal).not.toHaveBeenCalled();
+            expect(actions.focusModalField).toHaveBeenCalled();
+        });
+
+        it('never asks from a field in a dirty modal: the first Escape only blurs (CHT-1488)', () => {
+            actions.isModalOpen.mockReturnValue(true);
+            actions.isModalDirty.mockReturnValue(true);
+            actions.confirmDiscardModal = vi.fn().mockReturnValue(true);
+            handler = createKeyboardHandler(actions);
+            const blur = vi.fn();
+            handler(makeEvent('Escape', { target: { tagName: 'INPUT', blur } }));
+            expect(blur).toHaveBeenCalled();
+            expect(actions.confirmDiscardModal).not.toHaveBeenCalled();
+            expect(actions.closeModal).not.toHaveBeenCalled();
+        });
+
         it('closes a clean modal from a BUTTON', () => {
             actions.isModalOpen.mockReturnValue(true);
             handler(makeEvent('Escape', { target: { tagName: 'BUTTON' } }));

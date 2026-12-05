@@ -914,6 +914,8 @@ document.addEventListener('keydown', createKeyboardHandler({
     closeInlineDropdowns: closeInlineDropdownsFromEscape,
     isModalDirty,
     focusModalField: focusModalFirstField,
+    // CHT-1488: the same native confirm the description editor uses (CHT-1214).
+    confirmDiscardModal: () => window.confirm('Discard your changes?'),
     closeDropdowns: () => {
         document.getElementById('team-dropdown').classList.add('hidden');
         document.getElementById('user-dropdown').classList.add('hidden');
