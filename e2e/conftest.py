@@ -76,18 +76,35 @@ async def _create_schema():
 
 # --- Server ---
 
-def _free_port() -> int:
-    """A port nothing listens on now, so two e2e runs on one machine
-    (parallel worktrees, two agents) do not collide (CHT-1469). The OS
-    picks it; E2E_PORT overrides it."""
+def _bind_test_socket():
+    """The e2e server's listening socket, bound here before anything else
+    runs, so two e2e runs on one machine (parallel worktrees, two agents)
+    never share a port (CHT-1469). The OS picks a free port; E2E_PORT
+    picks one, and a port that is taken fails here, loudly, rather than
+    letting the suite run against whatever server holds it (PR #591
+    review). uvicorn serves on this very socket."""
     import socket
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    raw = os.environ.get("E2E_PORT", "").strip()
+    try:
+        port = int(raw) if raw else 0
+    except ValueError:
+        raise RuntimeError(f"E2E_PORT must be a port number, not {raw!r}") from None
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError as e:
+        sock.close()
+        raise RuntimeError(f"e2e server cannot bind 127.0.0.1:{port} (E2E_PORT={raw}): {e}") from None
+    sock.listen(128)
+    return sock
 
 
-TEST_PORT = int(os.environ.get("E2E_PORT") or _free_port())
+_TEST_SOCKET = _bind_test_socket()
+# The CLI's config home for every test: empty, so no profile's stored
+# key, team or project applies (PR #591 review).
+_CLI_HOME = tempfile.mkdtemp(prefix="chaotic-e2e-home-")
+TEST_PORT = _TEST_SOCKET.getsockname()[1]
 TEST_BASE_URL = f"http://127.0.0.1:{TEST_PORT}/api"
 
 
@@ -104,16 +121,21 @@ class _Server:
         self.thread = None
 
     def start(self):
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread = threading.Thread(
+            target=self.server.run, kwargs={"sockets": [_TEST_SOCKET]}, daemon=True,
+        )
         self.thread.start()
+        # Ready means this suite's own server started; /health then
+        # answers from it, on the socket it was handed.
         for _ in range(100):
-            try:
+            if not self.thread.is_alive():
+                break
+            if self.server.started:
                 resp = httpx.get(f"http://127.0.0.1:{TEST_PORT}/health", timeout=1.0)
                 if resp.status_code == 200:
                     return
-            except (httpx.ConnectError, httpx.ReadError):
-                time.sleep(0.1)
-        raise RuntimeError("Test server failed to start")
+            time.sleep(0.1)
+        raise RuntimeError(f"e2e test server failed to start on 127.0.0.1:{TEST_PORT}")
 
     def stop(self):
         self.server.should_exit = True
@@ -134,6 +156,7 @@ def test_server():
     yield server
     server.stop()
     shutil.rmtree(_db_dir, ignore_errors=True)
+    shutil.rmtree(_CLI_HOME, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -142,15 +165,16 @@ def _no_session_identity(monkeypatch):
     the CLAUDE_CODE_SESSION_ID of a Claude Code session running the
     suite cannot change which key a Client sends.
 
-    The shell's Chaotic server and credentials go too (CHT-1469): a
-    CHAOTIC_API_URL left pointing at a real instance would otherwise be
-    where a CLI call that falls back on the environment sends its
-    writes. Anything that does now reaches this suite's server."""
-    monkeypatch.delenv("CHAOTIC_SESSION_IDENTITY", raising=False)
+    The shell's Chaotic settings go too (CHT-1469): every CHAOTIC_*
+    variable (server, key, token, team, project, profile, home) is
+    dropped, the CLI's URL is this suite's server, and its home is an
+    empty directory, so neither a shell pointed at a real instance nor a
+    profile's stored key reaches a test."""
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    for name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
+        monkeypatch.delenv(name)
     monkeypatch.setenv("CHAOTIC_API_URL", TEST_BASE_URL)
-    for name in ("CHAOTIC_API_KEY", "CHAOTIC_TOKEN"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CHAOTIC_HOME", _CLI_HOME)
 
 
 @pytest.fixture(autouse=True)
