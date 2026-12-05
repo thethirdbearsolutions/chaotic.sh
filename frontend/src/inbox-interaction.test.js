@@ -869,6 +869,28 @@ describe('CHT-1514 review: the other read paths keep the overlay too', () => {
         expect(dot('assign-2')).toBeNull();
     });
 
+    // CHT-1527: the stale fetch brings an entry that arrived meanwhile;
+    // with no read-all broadcast, mark-all's own reload must win.
+    it('mark all read: an entry a stale fetch brings in shows read, with no broadcast', async () => {
+        const NEW = { ...UNREAD2, id: 'new-3' };
+        startStaleRefresh();
+        const now = '2026-01-01T00:00:00Z';
+        api.getInbox.mockResolvedValueOnce([
+            { ...UNREAD, read_at: now }, { ...UNREAD2, read_at: now }, { ...NEW, read_at: now },
+        ]);
+        const btn = document.createElement('button');
+        btn.dataset.action = 'mark-all-inbox-read';
+        document.body.appendChild(btn);
+        click(btn);
+        await flush();
+        await flush();
+        expect(api.getInbox).toHaveBeenCalledTimes(2);
+        release([{ ...UNREAD }, { ...UNREAD2 }, { ...NEW }]);
+        await flush();
+        expect(getInboxEntries().find(e => e.id === 'new-3')?.read_at).toBe(now);
+        expect(dot('new-3')).toBeNull();
+    });
+
     it('unread-only: a row read here and collapsed leaves on the next refresh, even a stale one', async () => {
         api.getInbox.mockResolvedValueOnce([{ ...UNREAD }, { ...UNREAD2 }]);
         toggleInboxUnreadFilter();

@@ -1568,6 +1568,12 @@ export async function markAllInboxRead() {
         setInboxUnreadCount(0);
         renderInboxBadge();
         renderInbox();
+        // The overlay above covers only rows already listed. A fetch that
+        // started before the mark-all can still bring in an entry that
+        // arrived meanwhile, unread; this reload supersedes it. The
+        // read-all broadcast did that alone, but it is best-effort and a
+        // failed one is dropped (CHT-1527).
+        loadInbox({ background: true });
     } catch (e) {
         showApiError('mark all inbox entries read', e);
     }
