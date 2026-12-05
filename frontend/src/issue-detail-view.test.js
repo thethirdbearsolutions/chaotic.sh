@@ -229,6 +229,17 @@ describe('issue-detail-view', () => {
             expect(getActivityIcon('assigned')).toBe('👤');
         });
 
+        it('has an icon for every limbo, lease, email and move activity (CHT-1484)', () => {
+            const icons = {
+                intent_opened: '🚦', intent_cleared: '🔓', intent_canceled: '✖️',
+                lease_expired: '⌛', email_delivery_failed: '⚠️', moved: '📦',
+            };
+            for (const [type, icon] of Object.entries(icons)) expect(getActivityIcon(type)).toBe(icon);
+            // Distinct, and none is the Dashboard's loading hourglass (PR #594 review).
+            expect(new Set(Object.values(icons)).size).toBe(6);
+            expect(Object.values(icons)).not.toContain('⏳');
+        });
+
         it('returns bullet for unknown activity types', () => {
             expect(getActivityIcon('unknown')).toBe('•');
         });
@@ -283,6 +294,12 @@ describe('issue-detail-view', () => {
                 .toBe('Changed type from <strong>task</strong> to <strong>tech_debt</strong>');  // formatIssueType is mocked
             expect(formatActivityText({ activity_type: 'updated', field_name: 'issue_type', old_value: null, new_value: 'bug' }))
                 .toBe('Changed type to <strong>bug</strong>');
+        });
+
+        it('names an unknown activity type instead of claiming an update (CHT-1484)', () => {
+            expect(formatActivityText({ activity_type: 'something_new', field_name: 'title' })).toBe('Something new');
+            expect(formatActivityText({ activity_type: '' })).toBe('Activity');
+            expect(formatActivityText({ activity_type: 'SOMETHING_NEW' })).toBe('Something new');
         });
 
         it('formats status_changed activity with values', () => {
@@ -373,10 +390,10 @@ describe('issue-detail-view', () => {
             // escapeHtml should not have been called with 'status' since it's in fieldLabels
         });
 
-        it('escapes unknown field_name in default/unknown activity type (XSS)', () => {
+        it('escapes an unknown activity type it names (XSS)', () => {
             const xss = '"><script>alert(1)</script>';
-            escapeHtml.mockImplementation((text) => text === xss ? '&quot;&gt;&lt;script&gt;' : (text || ''));
-            const activity = { activity_type: 'some_future_type', field_name: xss };
+            escapeHtml.mockImplementation((text) => text.includes('<script>') ? '&quot;&gt;&lt;script&gt;' : (text || ''));
+            const activity = { activity_type: xss, field_name: xss };
             const result = formatActivityText(activity);
             expect(result).toContain('&quot;&gt;&lt;script&gt;');
             expect(result).not.toContain(xss);
