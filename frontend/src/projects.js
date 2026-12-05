@@ -10,7 +10,7 @@ import { getSavedProject, setSavedProject } from './storage.js';
 import { getCurrentTeam, getCurrentProject, setCurrentProject, setCurrentProjectQuietly, getCurrentView, setCurrentView, subscribe } from './state.js';
 import { updateUrlWithProject } from './url-helpers.js';
 import { registerActions } from './event-delegation.js';
-import { navigateTo } from './router.js';
+import { navigateTo, saveScrollPosition } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { renderConditionBuilder, collectConditions } from './rituals.js';
@@ -574,6 +574,11 @@ export async function populateDefaultEpicSelect(project) {
  *   late redirect cannot replace the page the user went to instead.
  */
 export async function viewProjectSettings(projectId, { tab = 'general', replace = false, onlyIfView } = {}) {
+  // Remember where the page being left was scrolled, so Back returns
+  // there, as every other page that opens over a list does (CHT-1425).
+  // Now, before anything awaits or the view swaps under it. A replace
+  // (reload, Back, a redirect) leaves no page behind to return to.
+  if (!replace) saveScrollPosition();
   // Ensure projects are loaded
   if (projects.length === 0) {
     await loadProjects();

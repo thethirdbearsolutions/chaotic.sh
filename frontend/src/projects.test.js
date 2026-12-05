@@ -63,8 +63,10 @@ vi.mock('./event-delegation.js', () => ({
 }));
 
 const mockNavigateTo = vi.fn();
+const mockSaveScrollPosition = vi.fn();
 vi.mock('./router.js', () => ({
   navigateTo: (...args) => mockNavigateTo(...args),
+  saveScrollPosition: (...args) => mockSaveScrollPosition(...args),
 }));
 
 vi.mock('./gate-approvals.js', () => ({
@@ -728,6 +730,27 @@ describe('viewProjectSettings', () => {
     expect(document.querySelector('[data-tab="general"]').classList.contains('active')).toBe(true);
     expect(window.history.pushState).toHaveBeenCalledWith(
       { view: 'project-settings', settingsProjectId: 'proj-1', tab: 'general' }, '', '/projects/proj-1/settings');
+  });
+
+  // CHT-1425: Back from settings returns to where the list was scrolled.
+  it('saves the scroll position of the page it leaves before pushing', async () => {
+    mockSaveScrollPosition.mockClear();
+    let pushedBeforeSave = null;
+    mockSaveScrollPosition.mockImplementation(() => {
+      pushedBeforeSave = window.history.pushState.mock.calls.length;
+    });
+    await viewProjectSettings('proj-1');
+    expect(mockSaveScrollPosition).toHaveBeenCalledTimes(1);
+    expect(pushedBeforeSave).toBe(0);
+    expect(window.history.pushState).toHaveBeenCalledTimes(1);
+    mockSaveScrollPosition.mockReset();
+  });
+
+  it('saves no scroll position when it replaces the entry', async () => {
+    window.history.replaceState = vi.fn();
+    mockSaveScrollPosition.mockClear();
+    await viewProjectSettings('proj-1', { replace: true });
+    expect(mockSaveScrollPosition).not.toHaveBeenCalled();
   });
 
   // CHT-2076: the rituals route redirects here.
