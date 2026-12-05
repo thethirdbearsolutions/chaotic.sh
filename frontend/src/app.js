@@ -914,8 +914,10 @@ document.addEventListener('keydown', createKeyboardHandler({
     closeInlineDropdowns: closeInlineDropdownsFromEscape,
     isModalDirty,
     focusModalField: focusModalFirstField,
-    // CHT-1488: the same native confirm the description editor uses (CHT-1214).
-    confirmDiscardModal: () => window.confirm('Discard your changes?'),
+    // CHT-1488: a native confirm, as the description editor uses (CHT-1214).
+    // It asks to close, not to discard: New Issue and New Document keep a
+    // draft when closed (CHT-1041), as they do from the close button.
+    confirmDiscardModal: () => window.confirm('Close this dialog?'),
     closeDropdowns: () => {
         document.getElementById('team-dropdown').classList.add('hidden');
         document.getElementById('user-dropdown').classList.add('hidden');

@@ -28,7 +28,7 @@ import { ISSUE_NAV_ROWS, isTextEntry } from './constants.js';
  *   closes a dirty one: from a field it blurs, elsewhere it refocuses the
  *   first field (CHT-1231).
  * @param {Function} [actions.focusModalField] - Focus the open modal's first field
- * @param {Function} [actions.confirmDiscardModal] - Ask whether to discard a dirty modal; true to discard
+ * @param {Function} [actions.confirmDiscardModal] - Ask whether to close a dirty modal; true to close
  * @param {Function} [actions.isDetailViewActive] - Returns true if the issue
  *   detail view is currently showing. Detail view's own hotkey listener is
  *   registered dynamically per-view (always AFTER this global one), so bare
@@ -93,7 +93,7 @@ export function createKeyboardHandler(actions) {
                 // CHT-1231: one stray Escape never discards a dirty modal:
                 // from a field it only blurs (above). From a button or the
                 // body, ask first (CHT-1488), so a keyboard user can still
-                // leave; keeping the draft sends focus back to the first field.
+                // leave; staying sends focus back to the first field.
                 if (actions.isModalDirty?.()) {
                     if (actions.confirmDiscardModal?.()) {
                         actions.closeModal();
