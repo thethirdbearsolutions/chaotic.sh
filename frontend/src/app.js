@@ -7,7 +7,7 @@ import { api } from './api.js';
 import { initEventDelegation, registerActions } from './event-delegation.js';
 import { initAttachmentImages } from './attachments.js';
 import { focusViewFilter } from './view-filter.js';
-import { closeModal, isModalOpen, showToast, closeInlineDropdownsFromEscape, isModalDirty, focusModalFirstField } from './ui.js';
+import { closeModal, isModalOpen, showToast, closeInlineDropdownsFromEscape, isModalDirty, focusModalFirstField, modalCloseQuestion } from './ui.js';
 import { showAuthScreen, logout, initAuth, updateUserInfo } from './auth.js';
 import { initApp, showSignedOut } from './init.js';
 import { readSnapshot, userIdFromToken, clearSnapshot } from './boot-cache.js';
@@ -914,10 +914,9 @@ document.addEventListener('keydown', createKeyboardHandler({
     closeInlineDropdowns: closeInlineDropdownsFromEscape,
     isModalDirty,
     focusModalField: focusModalFirstField,
-    // CHT-1488: a native confirm, as the description editor uses (CHT-1214).
-    // It asks to close, not to discard: New Issue and New Document keep a
-    // draft when closed (CHT-1041), as they do from the close button.
-    confirmDiscardModal: () => window.confirm('Close this dialog?'),
+    // CHT-1488: a native confirm, as the description editor uses (CHT-1214),
+    // saying what closing loses and what the dialog keeps as a draft.
+    confirmDiscardModal: () => window.confirm(modalCloseQuestion()),
     closeDropdowns: () => {
         document.getElementById('team-dropdown').classList.add('hidden');
         document.getElementById('user-dropdown').classList.add('hidden');

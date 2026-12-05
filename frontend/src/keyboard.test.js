@@ -269,7 +269,7 @@ describe('Keyboard Handler', () => {
             expect(event.preventDefault).toHaveBeenCalled();
         });
 
-        it('closes a dirty modal from a BUTTON when the user agrees to discard (CHT-1488)', () => {
+        it('closes a dirty modal from the BODY when the user agrees to close (CHT-1488)', () => {
             actions.isModalOpen.mockReturnValue(true);
             actions.isModalDirty.mockReturnValue(true);
             actions.focusModalField = vi.fn();
@@ -286,6 +286,29 @@ describe('Keyboard Handler', () => {
             actions.isModalDirty.mockReturnValue(true);
             actions.focusModalField = vi.fn();
             actions.confirmDiscardModal = vi.fn().mockReturnValue(false);
+            handler = createKeyboardHandler(actions);
+            handler(makeEvent('Escape', { target: { tagName: 'BUTTON' } }));
+            expect(actions.closeModal).not.toHaveBeenCalled();
+            expect(actions.focusModalField).toHaveBeenCalled();
+        });
+
+        it('asks once per press: a held Escape does not re-prompt (PR #595 review)', () => {
+            actions.isModalOpen.mockReturnValue(true);
+            actions.isModalDirty.mockReturnValue(true);
+            actions.focusModalField = vi.fn();
+            actions.confirmDiscardModal = vi.fn().mockReturnValue(false);
+            handler = createKeyboardHandler(actions);
+            handler(makeEvent('Escape', { target: { tagName: 'BODY' } }));
+            handler(makeEvent('Escape', { target: { tagName: 'BODY' }, repeat: true }));
+            expect(actions.confirmDiscardModal).toHaveBeenCalledTimes(1);
+            expect(actions.closeModal).not.toHaveBeenCalled();
+        });
+
+        it('without a confirm action, a dirty modal only refocuses its field', () => {
+            actions.isModalOpen.mockReturnValue(true);
+            actions.isModalDirty.mockReturnValue(true);
+            actions.focusModalField = vi.fn();
+            delete actions.confirmDiscardModal;
             handler = createKeyboardHandler(actions);
             handler(makeEvent('Escape', { target: { tagName: 'BUTTON' } }));
             expect(actions.closeModal).not.toHaveBeenCalled();

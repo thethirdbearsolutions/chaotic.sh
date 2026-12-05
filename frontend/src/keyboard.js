@@ -24,9 +24,10 @@ import { ISSUE_NAV_ROWS, isTextEntry } from './constants.js';
  *   is open. Such a popup is the topmost layer, so Escape closes it alone.
  * @param {Function} [actions.closeInlineDropdowns] - Close those popups
  * @param {Function} [actions.isModalDirty] - Returns true if the open modal
- *   holds anything the user entered. Escape closes a clean modal; it never
- *   closes a dirty one: from a field it blurs, elsewhere it refocuses the
- *   first field (CHT-1231).
+ *   holds anything the user entered. Escape closes a clean modal. A dirty
+ *   one never closes on one Escape: from a field it blurs (CHT-1231);
+ *   elsewhere it asks first (CHT-1488), refocusing the first field if the
+ *   user stays.
  * @param {Function} [actions.focusModalField] - Focus the open modal's first field
  * @param {Function} [actions.confirmDiscardModal] - Ask whether to close a dirty modal; true to close
  * @param {Function} [actions.isDetailViewActive] - Returns true if the issue
@@ -95,6 +96,8 @@ export function createKeyboardHandler(actions) {
                 // body, ask first (CHT-1488), so a keyboard user can still
                 // leave; staying sends focus back to the first field.
                 if (actions.isModalDirty?.()) {
+                    // A held key repeats: ask once per press (PR #595 review).
+                    if (e.repeat) return;
                     if (actions.confirmDiscardModal?.()) {
                         actions.closeModal();
                     } else {

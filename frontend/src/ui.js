@@ -23,6 +23,27 @@ let modalTriggerElement = null;
 // create-issue toolbar writes hidden inputs, whose defaultValue tracks value,
 // and keeps labels in module state), so isModalDirty() can see it (CHT-1231).
 let modalMarkedDirty = false;
+// What the open modal keeps if it is closed unsaved, as a phrase for the
+// close question, or null when it keeps nothing (CHT-1488, PR #595 review).
+let modalDraftKeeps = null;
+
+/**
+ * Record what the open modal saves as a draft (e.g. "the title and
+ * description"), so closing it unsaved can say so.
+ */
+export function setModalDraftKeeps(what) {
+  modalDraftKeeps = what || null;
+}
+
+/**
+ * The question to ask before closing a modal the user typed into: what is
+ * lost, and what (if anything) is kept as a draft.
+ */
+export function modalCloseQuestion() {
+  return modalDraftKeeps
+    ? `Close this dialog? ${modalDraftKeeps[0].toUpperCase()}${modalDraftKeeps.slice(1)} will be kept as a draft; anything else you changed will be lost.`
+    : 'Close this dialog? Your changes will be lost.';
+}
 
 /**
  * Record that the open modal holds user-entered state its visible form
@@ -79,6 +100,7 @@ export function isModalDirty() {
 }
 
 export function showModal() {
+  modalDraftKeeps = null;
   modalTriggerElement = document.activeElement;
   modalMarkedDirty = false;
   document.getElementById('modal-overlay').classList.remove('hidden');
@@ -95,6 +117,7 @@ export function showModal() {
  * Hide the modal overlay
  */
 export function closeModal() {
+  modalDraftKeeps = null;
   closeAllDropdowns();
   // A picker opened from the modal must not outlive it: Cmd+Enter and
   // Cmd+K pass through an open picker and close the modal (CHT-2119).

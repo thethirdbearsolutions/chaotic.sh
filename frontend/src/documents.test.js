@@ -47,6 +47,8 @@ vi.mock('./api.js', () => ({
 
 // Mock ui module
 vi.mock('./ui.js', () => ({
+    setModalDraftKeeps: vi.fn(),
+    modalCloseQuestion: vi.fn(() => 'Close this dialog?'),
     showApiError: vi.fn(),
   showModal: vi.fn(),
   closeModal: vi.fn(),
