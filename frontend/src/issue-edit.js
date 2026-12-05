@@ -6,7 +6,7 @@
 
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, setModalDraftKeeps } from './ui.js';
 import { escapeHtml, escapeAttr } from './utils.js';
 import { getEstimateOptions, loadProjects } from './projects.js';
 import { viewIssue, syncDescriptionDraftBadge } from './issue-detail-view.js';
@@ -137,6 +137,9 @@ export async function showEditIssueModal(issueId) {
                     }
                 }
             }
+            // Typing in the description saves a draft, unless a stale one
+            // holds the field read-only (CHT-1488, PR #595 re-review).
+            if (!keepStaleDraft) setModalDraftKeeps('the description');
             descEl.addEventListener('input', () => {
                 if (keepStaleDraft) return;
                 const val = descEl.value;
