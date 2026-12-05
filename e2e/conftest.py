@@ -139,7 +139,7 @@ class _Server:
                     resp = httpx.get(f"http://127.0.0.1:{TEST_PORT}/health", timeout=1.0)
                     if resp.status_code == 200:
                         return
-                except (httpx.ConnectError, httpx.ReadError):
+                except httpx.TransportError:
                     pass
             time.sleep(0.1)
         raise RuntimeError(f"e2e test server failed to start on 127.0.0.1:{TEST_PORT}")
@@ -167,21 +167,25 @@ def test_server():
 
 
 @pytest.fixture(autouse=True)
-def _no_session_identity(monkeypatch):
+def _no_session_identity(monkeypatch, tmp_path):
     """Session identity (CHT-1499) is off unless a test turns it on, so
     the CLAUDE_CODE_SESSION_ID of a Claude Code session running the
     suite cannot change which key a Client sends.
 
     The shell's Chaotic settings go too (CHT-1469): every CHAOTIC_*
     variable (server, key, token, team, project, profile, home) is
-    dropped, the CLI's URL is this suite's server, and its home is an
-    empty directory, so neither a shell pointed at a real instance nor a
-    profile's stored key reaches a test."""
+    dropped, the CLI's URL is this suite's server, its home is an empty
+    directory, and each test runs from an empty directory outside the
+    checkout, so neither a shell pointed at a real instance, a profile's
+    stored key, nor a checkout's `.chaotic` file reaches a test."""
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     for name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv("CHAOTIC_API_URL", TEST_BASE_URL)
     monkeypatch.setenv("CHAOTIC_HOME", _CLI_HOME)
+    # A `.chaotic` in the checkout (the CLI reads one at the git root)
+    # must not pick the team or project either (PR #591 re-review D).
+    monkeypatch.chdir(tmp_path)
 
 
 @pytest.fixture(autouse=True)

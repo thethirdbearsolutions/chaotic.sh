@@ -45,3 +45,4 @@ def test_the_cli_reads_no_profile_from_the_shell():
     assert str(cli.config.GLOBAL_CONFIG_DIR) == conftest._CLI_HOME
     assert os.environ["CHAOTIC_HOME"] == conftest._CLI_HOME
     assert cli.config.get_api_key() is None
+    assert cli.config.find_local_config() is None
