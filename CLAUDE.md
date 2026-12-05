@@ -176,8 +176,7 @@ form back to a member on read. So:
   correct-looking enums, so it no longer looks wrong while still being
   unfiltered — `TestNoLeakedInternalFields` is what catches that.
 - **Never** `str(member)` or f-string a member: that yields a third form,
-  `"IssueStatus.BACKLOG"`, which nothing expects (the frontend's `cleanValue`
-  still strips that prefix as legacy defense).
+  `"IssueStatus.BACKLOG"`, which nothing expects.
 - **Filtering or `QuerySet.update()`?** Pass the member:
   `.filter(status=SprintStatus.ACTIVE)`, `.update(status=SprintStatus.ACTIVE)`.
   Neither path goes through pydantic; Oxyde serialises those values through
@@ -189,8 +188,10 @@ form back to a member on read. So:
   not add a `.name` for a filter that "isn't matching": it is matching, and
   the missing row is something else. The registration is per enum class,
   not per column: a member passed for a plain `str` column (the activity
-  table's `old_value`/`new_value`) also becomes its `.name`, and those
-  columns store whatever was written (CHT-1347). Still hand-written
+  table's `old_value`/`new_value`) through `.update()` or assign-then-`save()`
+  also becomes its `.name` (`create()` goes through pydantic and stores the
+  `.value`). Those columns are returned as stored, so their writers pass
+  `activity_value(member)` (the `.value`) on every path (CHT-1347). Still hand-written
   `.name`: `execute_raw` params, and a member inside an `F()` expression.
 
 This is guarded, not just documented: `backend/tests/test_dbenum_contract.py`

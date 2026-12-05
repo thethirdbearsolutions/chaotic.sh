@@ -146,7 +146,8 @@ async def test_derived_change_is_logged(client, interactive_headers, test_projec
     await _create(client, h, test_project.id, parent_id=epic["id"], status="in_progress")
     acts = (await client.get(f"/api/issues/{epic['id']}/activities", headers=h)).json()
     rows = [a for a in acts if a.get("field_name") == "status"]
-    assert rows and rows[0]["new_value"] in ("IN_PROGRESS", "in_progress")
+    # Enum values, as on the rest of the wire (CHT-1347).
+    assert rows and (rows[0]["old_value"], rows[0]["new_value"]) == ("backlog", "in_progress")
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from 
 import { api } from './api.js';
 import { getProjects, getEstimateOptions } from './projects.js';
 import { getCurrentView, getLabels, setLabels, getCurrentTeam, getCurrentProject } from './state.js';
-import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside, markModalDirty, clearModalDirty } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside, markModalDirty, clearModalDirty, setModalDraftKeeps } from './ui.js';
 import { viewIssue } from './issue-detail-view.js';
 import { loadIssues } from './issues-view.js';
 import { loadMyIssues } from './dashboard.js';
@@ -173,6 +173,7 @@ export function showCreateIssueModal(preselectedProjectId = null) {
     updateCreateIssueLabelsLabel();
 
     // Restore draft title/description if available (CHT-1041)
+    setModalDraftKeeps('the title and description');
     const titleInput = document.getElementById('create-issue-title');
     const descInput = document.getElementById('create-issue-description');
     const draft = getCreateIssueDraft();

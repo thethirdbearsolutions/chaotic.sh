@@ -39,6 +39,8 @@ vi.mock('./event-delegation.js', () => ({
     registerActions: vi.fn((actions) => { Object.assign(registeredActions, actions); }),
 }));
 vi.mock('./ui.js', () => ({
+    setModalDraftKeeps: vi.fn(),
+    modalCloseQuestion: vi.fn(() => 'Close this dialog?'),
     showApiError: vi.fn(),
     showModal: vi.fn(),
     closeModal: vi.fn(),

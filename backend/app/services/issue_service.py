@@ -7,6 +7,7 @@ import logging
 import re
 import random
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from oxyde import execute_raw, IntegrityError
 from app.db.transactions import atomic
 from oxyde.db.transaction import get_active_transaction
@@ -98,21 +99,28 @@ class SprintInArrearsError(Exception):
 
 
 class SprintInLimboError(Exception):
-    """Raised when sprint is in limbo (pending rituals) and operations are blocked."""
+    """Raised when sprint is in limbo (pending rituals) and operations are blocked.
+
+    Carries the pending ``OxydeRitual`` rows, so the API layer can report
+    each one as the full row GET /rituals/limbo returns (approval_mode,
+    artifact, attestation; CHT-1422). ``pending_rituals`` is the
+    name/prompt list derived from them, for the log line.
+    """
 
     def __init__(
-        self, sprint_id: str, pending_rituals: list[dict], *,
+        self, sprint_id: str, *,
         project_id: str | None = None, project_key: str | None = None,
-        team_id: str | None = None,
+        team_id: str | None = None, rituals=None,
     ):
         self.sprint_id = sprint_id
-        self.pending_rituals = pending_rituals
+        self.rituals = list(rituals or [])
+        self.pending_rituals = [{"name": r.name, "prompt": r.prompt} for r in self.rituals]
         # Like arrears, limbo is the refused ticket's project's, not the
         # caller's current one; say which (CHT-1270).
         self.project_id = project_id
         self.project_key = project_key
         self.team_id = team_id
-        ritual_names = [r.get("name", "unknown") for r in pending_rituals]
+        ritual_names = [r["name"] for r in self.pending_rituals]
         where = f" in project {project_key}" if project_key else ""
         super().__init__(
             f"Sprint is in limbo{where}. Complete pending rituals to continue: {', '.join(ritual_names)}"
@@ -398,6 +406,23 @@ async def _warn_if_no_active_sprint(project_id: str, consequence: str) -> None:
         )
 
 
+def activity_value(value) -> str | None:
+    """The string an activity row records for a field's old or new value.
+
+    An enum member is recorded as its ``.value`` (``"high"``), the wire
+    form every client parses, never its ``.name`` or ``str(member)``:
+    ``old_value`` / ``new_value`` are plain ``str`` columns, returned to
+    clients as stored (CHT-1347). Anything else is ``str()``-ed; None
+    and "" are recorded as None, and 0 as "0" (an estimate set to 0 is
+    not a cleared one).
+    """
+    if isinstance(value, Enum):
+        return value.value
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
 class IssueService:
     """Service for issue operations."""
 
@@ -415,10 +440,9 @@ class IssueService:
 
         ritual_service = RitualService()
         pending_rituals = await ritual_service.get_pending_rituals(project_id, limbo_sprint.id)
-        pending_data = [{"name": r.name, "prompt": r.prompt} for r in pending_rituals]
         project = await OxydeProject.objects.get_or_none(id=project_id)
         raise SprintInLimboError(
-            limbo_sprint.id, pending_data,
+            limbo_sprint.id, rituals=pending_rituals,
             project_id=project_id, project_key=project.key if project else None,
             team_id=project.team_id if project else None,
         )
@@ -1261,8 +1285,8 @@ class IssueService:
                 user_id=actor_id,
                 activity_type=ActivityType.STATUS_CHANGED,
                 field_name="status",
-                old_value=epic.status.name,
-                new_value=rows[0]["status"],
+                old_value=activity_value(epic.status),
+                new_value=activity_value(IssueStatus[rows[0]["status"]]),
             )
         return await self.get_by_id(epic.id)
 
@@ -1610,8 +1634,8 @@ class IssueService:
                         "user_id": user_id,
                         "activity_type": activity_type,
                         "field_name": field,
-                        "old_value": old_value.name if hasattr(old_value, 'name') and hasattr(old_value, 'value') else str(old_value) if old_value else None,
-                        "new_value": new_value.name if hasattr(new_value, 'name') and hasattr(new_value, 'value') else str(new_value) if new_value else None,
+                        "old_value": activity_value(old_value),
+                        "new_value": activity_value(new_value),
                     })
 
         # Check if status change requires limbo/arrears/ticket ritual checks
@@ -2506,8 +2530,8 @@ class IssueService:
                 user_id=old_assignee_id,
                 activity_type=ActivityType.LEASE_EXPIRED,
                 field_name="status",
-                old_value=IssueStatus.IN_PROGRESS.name,
-                new_value=IssueStatus.TODO.name,
+                old_value=activity_value(IssueStatus.IN_PROGRESS),
+                new_value=activity_value(IssueStatus.TODO),
             )
 
         # Its epic may have had this as its only active child (CHT-1901).
@@ -3332,8 +3356,8 @@ class IssueService:
                                 user_id=user_id,
                                 activity_type=activity_type,
                                 field_name=field,
-                                old_value=old_value.name if hasattr(old_value, 'name') and hasattr(old_value, 'value') else str(old_value) if old_value else None,
-                                new_value=new_value.name if hasattr(new_value, 'name') and hasattr(new_value, 'value') else str(new_value) if new_value else None,
+                                old_value=activity_value(old_value),
+                                new_value=activity_value(new_value),
                             )
 
                 # Apply field updates

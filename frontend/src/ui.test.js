@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  setModalDraftKeeps, modalCloseQuestion,
   showModal,
   closeModal,
   isModalOpen,
@@ -68,6 +69,32 @@ describe('closeModal', () => {
 
 // CHT-1231: Escape from a field closes the modal only when this says nothing
 // the user entered would be lost.
+describe('modalCloseQuestion (CHT-1488)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="modal-overlay" class="hidden"><div class="modal"><div id="modal-content"></div></div></div>';
+  });
+
+  it('says changes are lost when the dialog keeps no draft', () => {
+    showModal();
+    expect(modalCloseQuestion()).toBe('Close this dialog? Your changes will be lost.');
+  });
+
+  it('names what a drafting dialog keeps, and that the rest is lost', () => {
+    showModal();
+    setModalDraftKeeps('the title and description');
+    expect(modalCloseQuestion()).toBe(
+      'Close this dialog? The title and description will be kept as a draft; anything else you changed will be lost.');
+  });
+
+  it('forgets the draft note when the next dialog opens', () => {
+    showModal();
+    setModalDraftKeeps('the title and description');
+    closeModal();
+    showModal();
+    expect(modalCloseQuestion()).toBe('Close this dialog? Your changes will be lost.');
+  });
+});
+
 describe('isModalDirty', () => {
   beforeEach(() => {
     document.body.innerHTML = `
@@ -121,6 +148,12 @@ describe('isModalDirty', () => {
     document.getElementById('modal-overlay').classList.remove('hidden');
     focusModalFirstField();
     expect(document.activeElement.id).toBe('title');
+  });
+
+  it('focusModalFirstField falls back to a select when there is no text field', () => {
+    document.getElementById('modal-content').innerHTML = '<select id="only"><option>a</option><option>b</option></select>';
+    focusModalFirstField();
+    expect(document.activeElement.id).toBe('only');
   });
 
   it('closeModal clears the mark', () => {

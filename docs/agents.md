@@ -388,7 +388,10 @@ the rest of this surface: arrears stops ticket transitions project-wide
 and limbo stops a sprint rotating, and an agent that cannot see or clear
 either is stuck (CHT-1332/CHT-1333). `sprint_current` is the call to
 make when a write is refused with `sprint_in_arrears` or
-`sprint_in_limbo`. `sprint_close` is the remedy for arrears; when it
+`sprint_in_limbo`. A `sprint_in_limbo` refusal itself lists each pending
+ritual in full (`pending_rituals`: approval mode, any required
+artifact, any attestation), the same rows `ritual_pending` returns
+(CHT-1422). `sprint_close` is the remedy for arrears; when it
 enters limbo instead of rotating, its result carries `limbo_pending`
 (the same rows `ritual_pending` returns: name, prompt, approval mode,
 any attestation) and the not-yet-attested names in `unattested`, so the

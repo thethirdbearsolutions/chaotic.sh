@@ -48,7 +48,7 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.services.document_service import DocumentService
-from app.api.rituals import pending_ritual_responses
+from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_service import (
     IssueService,
     RelationConflictError,
@@ -387,15 +387,21 @@ def _arrears_detail(e: SprintInArrearsError) -> dict:
     }
 
 
-def _limbo_detail(e: SprintInLimboError) -> dict:
+async def _limbo_detail(e: SprintInLimboError) -> dict:
     """The 409 body for a refusal caused by a sprint in limbo; names the
-    project for the same reason as _arrears_detail (CHT-1270)."""
+    project for the same reason as _arrears_detail (CHT-1270).
+
+    ``pending_rituals`` are the rows GET /rituals/limbo returns, so the
+    caller learns from the refusal itself which rituals need a document
+    or a URL and which are attested and waiting on a human (CHT-1422)."""
     where = f" in project {e.project_key}" if e.project_key else ""
+    rows = await pending_sprint_ritual_responses(e.sprint_id, e.rituals)
+    pending = [r.model_dump(mode="json") for r in rows]
     return {
         "error_code": "sprint_in_limbo",
         "message": f"Sprint is in limbo{where}. Complete pending rituals to continue.",
         "sprint_id": e.sprint_id,
-        "pending_rituals": e.pending_rituals,
+        "pending_rituals": pending,
         "project_id": e.project_id,
         "project_key": e.project_key,
         "team_id": e.team_id,
@@ -551,7 +557,7 @@ async def create_issue(
     except SprintInLimboError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=_limbo_detail(e),
+            detail=await _limbo_detail(e),
         )
     except SprintInArrearsError as e:
         raise HTTPException(
@@ -1277,7 +1283,7 @@ async def update_issue(
     except SprintInLimboError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=_limbo_detail(e),
+            detail=await _limbo_detail(e),
         )
     except SprintInArrearsError as e:
         raise HTTPException(

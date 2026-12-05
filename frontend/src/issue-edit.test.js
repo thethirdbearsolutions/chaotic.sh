@@ -18,6 +18,7 @@ vi.mock('./api.js', () => ({
 }));
 
 vi.mock('./ui.js', () => ({
+    setModalDraftKeeps: vi.fn(),
     showModal: vi.fn(),
     closeModal: vi.fn(),
     showToast: vi.fn(),

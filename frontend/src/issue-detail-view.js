@@ -135,6 +135,13 @@ export function getActivityIcon(type) {
         'ritual_attested': '✅',
         'ritual_rejected': '⛔',
         'ritual_approved': '✅',
+        // A claim or close waiting on rituals, and its end (CHT-1484)
+        'intent_opened': '🚦',
+        'intent_cleared': '🔓',
+        'intent_canceled': '✖️',
+        'lease_expired': '⌛',
+        'email_delivery_failed': '⚠️',
+        'moved': '📦',
     };
     return icons[type] || '•';
 }
@@ -157,12 +164,6 @@ const intentVerb = (v) => (String(v || '').toLowerCase() === 'claim' ? 'start' :
  * @returns {string} Formatted HTML text
  */
 export function formatActivityText(activity) {
-    // Strip enum prefixes like "IssueStatus." or "IssuePriority."
-    const cleanValue = (val) => {
-        if (!val) return '';
-        return val.replace(/^(IssueStatus\.|IssuePriority\.)/, '').toLowerCase();
-    };
-
     const fieldLabels = {
         'status': 'status',
         'priority': 'priority',
@@ -188,9 +189,9 @@ export function formatActivityText(activity) {
                 : 'Added a comment';
         }
         case 'status_changed':
-            return `Changed status from <strong>${escapeHtml(formatStatus(cleanValue(activity.old_value)))}</strong> to <strong>${escapeHtml(formatStatus(cleanValue(activity.new_value)))}</strong>`;
+            return `Changed status from <strong>${escapeHtml(formatStatus(activity.old_value))}</strong> to <strong>${escapeHtml(formatStatus(activity.new_value))}</strong>`;
         case 'priority_changed':
-            return `Changed priority from <strong>${escapeHtml(formatPriority(cleanValue(activity.old_value)))}</strong> to <strong>${escapeHtml(formatPriority(cleanValue(activity.new_value)))}</strong>`;
+            return `Changed priority from <strong>${escapeHtml(formatPriority(activity.old_value))}</strong> to <strong>${escapeHtml(formatPriority(activity.new_value))}</strong>`;
         case 'assigned':
             return `Assigned to someone`;
         case 'unassigned':
@@ -254,19 +255,25 @@ export function formatActivityText(activity) {
         case 'email_delivery_failed':
             return escapeHtml(activity.new_value || 'An email could not be delivered');
         case 'updated':
+            // A type change carries the old and new type (CHT-1347).
+            if (activity.field_name === 'issue_type' && activity.new_value) {
+                return activity.old_value
+                    ? `Changed type from <strong>${escapeHtml(formatIssueType(activity.old_value))}</strong> to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`
+                    : `Changed type to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`;
+            }
             // Generic update - show field if available
             if (activity.field_name) {
                 const field = fieldLabels[activity.field_name] || escapeHtml(activity.field_name);
                 return `Updated ${field}`;
             }
             return 'Updated issue';
-        default:
-            // Fallback for unknown activity types
-            if (activity.field_name) {
-                const field = fieldLabels[activity.field_name] || escapeHtml(activity.field_name);
-                return `Updated ${field}`;
-            }
-            return 'Updated issue';
+        default: {
+            // A type this page has no words for yet: say what it is, not
+            // that the issue was updated, which it may not have been (CHT-1484).
+            const kind = String(activity.activity_type || '').replace(/_/g, ' ').trim().toLowerCase();
+            if (!kind) return 'Activity';
+            return escapeHtml(kind.charAt(0).toUpperCase() + kind.slice(1));
+        }
     }
 }
 
@@ -594,6 +601,10 @@ export function abandonIssueLoad() {
 // only if no later call of either kind started while it was fetching, so two
 // overlapping refreshes can never land oldest-last (PR #318 review 1).
 let viewIssueRefreshSeq = 0;
+// The newest refresh that rendered: its sequence number and issue. A
+// navigation to that issue which started before it holds older data, so it
+// renders nothing over it (CHT-1492).
+let lastRefreshRender = { seq: 0, issueId: null };
 // True between compositionstart and compositionend on #new-comment: replacing
 // the textarea mid-composition aborts the IME input (PR #318 review 5).
 let commentComposing = false;
@@ -786,6 +797,18 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // Last await above: from here to the end of the try, rendering is
         // synchronous, so these checks cannot go stale before it finishes.
         if (navigationId !== viewIssueNavigationId) return 'dropped';
+        // A live refresh of this issue that started after this navigation
+        // has already rendered newer data: keep it (CHT-1492). Take the
+        // history entry this navigation owes, so Back still works.
+        if (!refresh && lastRefreshRender.issueId === issueId && lastRefreshRender.seq > refreshSeq) {
+            if (pushHistory && !historyPushed) {
+                // The identifier on screen is the newer one (the issue may
+                // have moved project since this fetch).
+                const shown = getCurrentDetailIssue()?.identifier || issue.identifier;
+                history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${shown}`);
+            }
+            return 'dropped';
+        }
         let restoreFocus = null;
         // The rich editor has no id; where its caret was (CHT-2028).
         let restoreComposer = null;
@@ -1140,6 +1163,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         if (restoreScrollY !== null) {
             window.scrollTo(0, restoreScrollY);
         }
+        // Recorded only once a refresh has rendered (CHT-1492).
+        if (refresh) lastRefreshRender = { seq: refreshSeq, issueId };
         return 'rendered';
     } catch (e) {
         if (refresh) {

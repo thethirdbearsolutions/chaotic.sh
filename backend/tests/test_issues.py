@@ -2273,6 +2273,14 @@ async def test_update_issue_sprint_limbo_error(client, auth_headers, test_projec
     assert detail["project_key"] == test_project.key
     assert detail["team_id"] == test_project.team_id
     assert test_project.key in detail["message"]
+    # CHT-1422: each pending ritual is the full row GET /rituals/limbo
+    # returns, so a caller sees approval mode, artifact and attestation.
+    [row] = detail["pending_rituals"]
+    assert row["id"] == ritual.id
+    assert row["name"] == "test-ritual"
+    assert row["approval_mode"] == "auto"
+    assert row["trigger"] == "every_sprint"
+    assert row["artifact"] is None and row["attestation"] is None
 
 
 @pytest.mark.asyncio
@@ -4434,3 +4442,59 @@ class TestBlockingCycleCheckIsAtomic:
                 await IssueService().create_relation(
                     x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
                 )
+
+
+@pytest.mark.asyncio
+async def test_limbo_refusal_names_artifact_and_waiting_attestation(client, auth_headers, test_project, test_issue, test_user, db):
+    """CHT-1422: a ritual that needs a document says so in the refusal, and
+    one already attested shows its attestation (waiting on a human)."""
+    from app.oxyde_models.sprint import OxydeSprint
+    from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation
+    from app.enums import ApprovalMode, RitualArtifact, RitualTrigger, SprintStatus
+
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="Limbo Sprint", status=SprintStatus.ACTIVE, limbo=True,
+    )
+    doc_ritual = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="retro", prompt="Write the retro",
+        trigger=RitualTrigger.EVERY_SPRINT, artifact=RitualArtifact.DOCUMENT,
+    )
+    review_ritual = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="signoff", prompt="Sign off",
+        trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.REVIEW,
+    )
+    await OxydeRitualAttestation.objects.create(
+        ritual_id=review_ritual.id, sprint_id=sprint.id, attested_by=test_user.id, note="done",
+    )
+
+    response = await client.patch(
+        f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"},
+    )
+    assert response.status_code == 409
+    rows = {r["name"]: r for r in response.json()["detail"]["pending_rituals"]}
+    assert set(rows) == {"retro", "signoff"}
+    assert rows["retro"]["id"] == doc_ritual.id
+    assert rows["retro"]["artifact"] == "document"
+    assert rows["retro"]["attestation"] is None
+    assert rows["signoff"]["approval_mode"] == "review"
+    assert rows["signoff"]["attestation"]["note"] == "done"
+    assert rows["signoff"]["attestation"]["attested_by"] == test_user.id
+    # Principals are filled, as on GET /rituals/limbo (PR #592 review).
+    assert rows["signoff"]["attestation"]["attester"]["id"] == test_user.id
+
+    # The refusal's rows are exactly what GET /rituals/limbo returns.
+    limbo = await client.get(f"/api/rituals/limbo?project_id={test_project.id}", headers=auth_headers)
+    assert limbo.status_code == 200
+    assert sorted(response.json()["detail"]["pending_rituals"], key=lambda r: r["name"]) == sorted(
+        limbo.json()["pending_rituals"], key=lambda r: r["name"])
+
+    # Creating an issue straight into in_progress is refused the same way.
+    created = await client.post(
+        f"/api/projects/{test_project.id}/issues", headers=auth_headers,
+        json={"title": "Straight in", "status": "in_progress"},
+    )
+    assert created.status_code == 409, created.text
+    assert created.json()["detail"]["error_code"] == "sprint_in_limbo"
+    assert {r["name"]: r["artifact"] for r in created.json()["detail"]["pending_rituals"]} == {
+        "retro": "document", "signoff": None,
+    }

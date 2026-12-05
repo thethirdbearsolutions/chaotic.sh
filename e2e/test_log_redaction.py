@@ -12,7 +12,7 @@ import httpx
 import pytest
 from websockets.sync.client import connect
 
-TEST_PORT = 19876
+from conftest import TEST_PORT
 BASE = f"127.0.0.1:{TEST_PORT}"
 
 

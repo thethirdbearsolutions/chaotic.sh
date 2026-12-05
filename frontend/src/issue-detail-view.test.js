@@ -229,6 +229,17 @@ describe('issue-detail-view', () => {
             expect(getActivityIcon('assigned')).toBe('👤');
         });
 
+        it('has an icon for every limbo, lease, email and move activity (CHT-1484)', () => {
+            const icons = {
+                intent_opened: '🚦', intent_cleared: '🔓', intent_canceled: '✖️',
+                lease_expired: '⌛', email_delivery_failed: '⚠️', moved: '📦',
+            };
+            for (const [type, icon] of Object.entries(icons)) expect(getActivityIcon(type)).toBe(icon);
+            // Distinct, and none is the Dashboard's loading hourglass (PR #594 review).
+            expect(new Set(Object.values(icons)).size).toBe(6);
+            expect(Object.values(icons)).not.toContain('⏳');
+        });
+
         it('returns bullet for unknown activity types', () => {
             expect(getActivityIcon('unknown')).toBe('•');
         });
@@ -276,6 +287,19 @@ describe('issue-detail-view', () => {
         it('formats commented activity', () => {
             const activity = { activity_type: 'commented' };
             expect(formatActivityText(activity)).toBe('Added a comment');
+        });
+
+        it('formats a type change with its old and new type (CHT-1347)', () => {
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'issue_type', old_value: 'task', new_value: 'tech_debt' }))
+                .toBe('Changed type from <strong>task</strong> to <strong>tech_debt</strong>');  // formatIssueType is mocked
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'issue_type', old_value: null, new_value: 'bug' }))
+                .toBe('Changed type to <strong>bug</strong>');
+        });
+
+        it('names an unknown activity type instead of claiming an update (CHT-1484)', () => {
+            expect(formatActivityText({ activity_type: 'something_new', field_name: 'title' })).toBe('Something new');
+            expect(formatActivityText({ activity_type: '' })).toBe('Activity');
+            expect(formatActivityText({ activity_type: 'SOMETHING_NEW' })).toBe('Something new');
         });
 
         it('formats status_changed activity with values', () => {
@@ -366,10 +390,10 @@ describe('issue-detail-view', () => {
             // escapeHtml should not have been called with 'status' since it's in fieldLabels
         });
 
-        it('escapes unknown field_name in default/unknown activity type (XSS)', () => {
+        it('escapes an unknown activity type it names (XSS)', () => {
             const xss = '"><script>alert(1)</script>';
-            escapeHtml.mockImplementation((text) => text === xss ? '&quot;&gt;&lt;script&gt;' : (text || ''));
-            const activity = { activity_type: 'some_future_type', field_name: xss };
+            escapeHtml.mockImplementation((text) => text.includes('<script>') ? '&quot;&gt;&lt;script&gt;' : (text || ''));
+            const activity = { activity_type: xss, field_name: xss };
             const result = formatActivityText(activity);
             expect(result).toContain('&quot;&gt;&lt;script&gt;');
             expect(result).not.toContain(xss);
@@ -755,6 +779,109 @@ describe('issue-detail-view', () => {
                 expect(await older).toBe('dropped');
                 expect(getCurrentDetailIssue().title).toBe('Newer');
             });
+
+            // CHT-1492: re-opening the open issue, then a live refresh
+            // that resolves first, must not be overwritten by the reopen.
+            it('drops a reopen of the open issue that resolves after a newer refresh', async () => {
+                await viewIssue('issue-1');
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-1');
+
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Newer' });
+                expect(await viewIssue('issue-1', false, { refresh: true })).toBe('rendered');
+                slowNav.resolve({ ...mockIssue, title: 'Older' });
+
+                expect(await nav).toBe('dropped');
+                expect(getCurrentDetailIssue().title).toBe('Newer');
+            });
+
+            it('still renders a reopen that started after the refresh rendered', async () => {
+                await viewIssue('issue-1');
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Refreshed' });
+                await viewIssue('issue-1', false, { refresh: true });
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Reopened' });
+                expect(await viewIssue('issue-1')).toBe('rendered');
+                expect(getCurrentDetailIssue().title).toBe('Reopened');
+            });
+
+            it('a dropped reopen still takes its history entry, with the identifier on screen', async () => {
+                await viewIssue('issue-1');
+                window.history.pushState = vi.fn();
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-1', true);
+
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, identifier: 'OPS-9', title: 'Moved' });
+                await viewIssue('issue-1', false, { refresh: true });
+                slowNav.resolve({ ...mockIssue, title: 'Older' });
+
+                expect(await nav).toBe('dropped');
+                const urls = window.history.pushState.mock.calls.map(c => c[2]);
+                expect(urls[urls.length - 1]).toBe('/issue/OPS-9');
+            });
+
+            it('a dropped reopen painted from a list row pushes its entry once (PR #596 re-review)', async () => {
+                await viewIssue('issue-1');
+                getDetailNavContext.mockReturnValue([{ ...mockIssue, title: 'Row' }]);
+                try {
+                    window.history.pushState = vi.fn();
+                    const slowNav = deferred();
+                    api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                    const nav = viewIssue('issue-1', true);
+                    expect(window.history.pushState).toHaveBeenCalledTimes(1);
+
+                    api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Newer' });
+                    expect(await viewIssue('issue-1', false, { refresh: true })).toBe('rendered');
+                    slowNav.resolve({ ...mockIssue, title: 'Older' });
+
+                    expect(await nav).toBe('dropped');
+                    expect(getCurrentDetailIssue().title).toBe('Newer');
+                    expect(window.history.pushState).toHaveBeenCalledTimes(1);
+                } finally {
+                    getDetailNavContext.mockReturnValue([]);
+                }
+            });
+
+            it('a refresh whose render throws does not drop a pending reopen (PR #596 review M1)', async () => {
+                await viewIssue('issue-1');
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-1');
+
+                // The refresh fetches, then fails while rendering.
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Broken' });
+                api.getSprints.mockRejectedValueOnce(new Error('ignored')); // caught inside
+                const realGetElementById = document.getElementById.bind(document);
+                const spy = vi.spyOn(document, 'getElementById').mockImplementation((id) => {
+                    if (id === 'issue-detail-content') throw new Error('render failed');
+                    return realGetElementById(id);
+                });
+                let refreshResult;
+                try {
+                    refreshResult = await viewIssue('issue-1', false, { refresh: true });
+                } finally {
+                    spy.mockRestore();
+                }
+                expect(refreshResult).not.toBe('rendered');
+
+                slowNav.resolve({ ...mockIssue, title: 'Reopened' });
+                expect(await nav).toBe('rendered');
+                expect(getCurrentDetailIssue().title).toBe('Reopened');
+            });
+
+            it('a refresh of another issue does not drop a navigation to this one', async () => {
+                await viewIssue('issue-1');
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-2');
+                // issue-1 is still on screen while issue-2 loads.
+                await viewIssue('issue-1', false, { refresh: true });
+                slowNav.resolve(issue2);
+                expect(await nav).toBe('rendered');
+                expect(getCurrentDetailIssue().id).toBe('issue-2');
+            });
+
 
             // PR #318 review 4/5: transient UI that a re-render would
             // orphan or wipe. Held off before fetching, and reported as
