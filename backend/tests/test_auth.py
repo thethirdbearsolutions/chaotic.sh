@@ -99,8 +99,17 @@ async def test_an_agents_address_never_signs_in(client, test_user, test_team):
         assert await UserService().authenticate(agent.email, password) is None
 
 
-def test_verify_password_refuses_an_unusable_hash():
+def test_verify_password_refuses_an_unusable_hash(caplog):
+    import logging
+
     from app.utils.security import get_password_hash, verify_password
+
+    with caplog.at_level(logging.WARNING, logger="app.utils.security"):
+        assert verify_password("x", "") is False
+    assert not caplog.records  # an agent's empty hash is expected, not logged
+    with caplog.at_level(logging.WARNING, logger="app.utils.security"):
+        assert verify_password("x", "damaged") is False
+    assert any("not a usable bcrypt hash" in r.getMessage() for r in caplog.records)
 
     assert verify_password("x", "") is False
     assert verify_password("x", None) is False

@@ -10,12 +10,14 @@ settings = get_settings()
 
 logger = logging.getLogger(__name__)
 
+
 def verify_password(plain_password: str, hashed_password: str | None) -> bool:
     """Verify a password against its hash.
 
-    A hash that is not a usable bcrypt string matches nothing: an agent
-    has none (``""``), and bcrypt raises ``ValueError: Invalid salt`` on
-    it, which made a login with an agent's address a 500 (CHT-1535).
+    A hash that is not a usable bcrypt string matches nothing instead of
+    raising: an agent has none (``""``), and bcrypt raises ``ValueError:
+    Invalid salt`` on it. No route reaches this with an agent today; it
+    is defence in depth (CHT-1535). A non-empty unusable hash is logged.
     """
     if not hashed_password:
         return False
