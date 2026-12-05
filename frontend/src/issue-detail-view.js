@@ -135,6 +135,13 @@ export function getActivityIcon(type) {
         'ritual_attested': '✅',
         'ritual_rejected': '⛔',
         'ritual_approved': '✅',
+        // A claim or close waiting on rituals, and its end (CHT-1484)
+        'intent_opened': '🚦',
+        'intent_cleared': '🔓',
+        'intent_canceled': '✖️',
+        'lease_expired': '⌛',
+        'email_delivery_failed': '⚠️',
+        'moved': '📦',
     };
     return icons[type] || '•';
 }
@@ -157,12 +164,6 @@ const intentVerb = (v) => (String(v || '').toLowerCase() === 'claim' ? 'start' :
  * @returns {string} Formatted HTML text
  */
 export function formatActivityText(activity) {
-    // Strip enum prefixes like "IssueStatus." or "IssuePriority."
-    const cleanValue = (val) => {
-        if (!val) return '';
-        return val.replace(/^(IssueStatus\.|IssuePriority\.)/, '').toLowerCase();
-    };
-
     const fieldLabels = {
         'status': 'status',
         'priority': 'priority',
@@ -188,9 +189,9 @@ export function formatActivityText(activity) {
                 : 'Added a comment';
         }
         case 'status_changed':
-            return `Changed status from <strong>${escapeHtml(formatStatus(cleanValue(activity.old_value)))}</strong> to <strong>${escapeHtml(formatStatus(cleanValue(activity.new_value)))}</strong>`;
+            return `Changed status from <strong>${escapeHtml(formatStatus(activity.old_value))}</strong> to <strong>${escapeHtml(formatStatus(activity.new_value))}</strong>`;
         case 'priority_changed':
-            return `Changed priority from <strong>${escapeHtml(formatPriority(cleanValue(activity.old_value)))}</strong> to <strong>${escapeHtml(formatPriority(cleanValue(activity.new_value)))}</strong>`;
+            return `Changed priority from <strong>${escapeHtml(formatPriority(activity.old_value))}</strong> to <strong>${escapeHtml(formatPriority(activity.new_value))}</strong>`;
         case 'assigned':
             return `Assigned to someone`;
         case 'unassigned':
@@ -254,19 +255,25 @@ export function formatActivityText(activity) {
         case 'email_delivery_failed':
             return escapeHtml(activity.new_value || 'An email could not be delivered');
         case 'updated':
+            // A type change carries the old and new type (CHT-1347).
+            if (activity.field_name === 'issue_type' && activity.new_value) {
+                return activity.old_value
+                    ? `Changed type from <strong>${escapeHtml(formatIssueType(activity.old_value))}</strong> to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`
+                    : `Changed type to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`;
+            }
             // Generic update - show field if available
             if (activity.field_name) {
                 const field = fieldLabels[activity.field_name] || escapeHtml(activity.field_name);
                 return `Updated ${field}`;
             }
             return 'Updated issue';
-        default:
-            // Fallback for unknown activity types
-            if (activity.field_name) {
-                const field = fieldLabels[activity.field_name] || escapeHtml(activity.field_name);
-                return `Updated ${field}`;
-            }
-            return 'Updated issue';
+        default: {
+            // A type this page has no words for yet: say what it is, not
+            // that the issue was updated, which it may not have been (CHT-1484).
+            const kind = String(activity.activity_type || '').replace(/_/g, ' ').trim().toLowerCase();
+            if (!kind) return 'Activity';
+            return escapeHtml(kind.charAt(0).toUpperCase() + kind.slice(1));
+        }
     }
 }
 

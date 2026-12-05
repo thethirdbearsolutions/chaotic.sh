@@ -1072,6 +1072,27 @@ class TestRitualTools:
 
         assert (await tools.ritual_pending())["in_limbo"] is False
 
+    async def test_limbo_refusal_carries_full_ritual_rows(self, test_project):
+        """CHT-1422: an issue_update refused by limbo tells the agent the
+        ritual needs a document, in the error itself."""
+        from app.enums import RitualArtifact
+        await self._make_ritual(test_project.id, "retro", prompt="Write the retro.", artifact=RitualArtifact.DOCUMENT)
+        await tools.sprint_current()
+        created = await tools.issue_create(title="Blocked by limbo")
+        assert (await tools.sprint_close())["entered_limbo"] is True
+
+        result = await tools.issue_update(identifier=created["identifier"], status="in_progress")
+        error = result["error"]
+        assert error["error_code"] == "sprint_in_limbo"
+        [row] = error["pending_rituals"]
+        assert (row["name"], row["artifact"], row["approval_mode"], row["attestation"]) == (
+            "retro", "document", "auto", None)
+
+        # issue_start is refused with the same rows (PR #592 re-review).
+        started = await tools.issue_start(identifier=created["identifier"])
+        assert started["error"]["error_code"] == "sprint_in_limbo"
+        assert started["error"]["pending_rituals"] == error["pending_rituals"]
+
     async def test_attest_requires_a_note_and_quotes_the_prompt(self, test_project):
         """A note-less attest must say what the note should answer --
         the caller has no other way to see the prompt."""
@@ -1277,17 +1298,12 @@ class TestNoLeakedEnumNames:
         "project_key", "parent_identifier",  # resolved companions (CHT-1371)
         "parent_id", "assignee_id", "creator_id", "author_id", "document_id",
         "issue_id", "related_issue_id", "label_id", "ritual_id",
-        # activity old_value/new_value store the raw written string and
-        # currently hold enum NAMES on every transport, HTTP included --
-        # a pre-existing leak, tracked separately, not this sweep's business.
-        "old_value", "new_value",
     }
     # Keys ignored only at one place in the output, by path suffix: an
     # inbox entry action's HTTP method, typed Literal["POST"] (CHT-1607).
     IGNORE_AT = re.compile(r"\.actions\[\d+\]\.method$")
     # "BACKLOG" (the enum NAME) and "IssueStatus.BACKLOG" (str() of a
-    # member -- a third form that reached production once already; the
-    # frontend's cleanValue() still strips that prefix today).
+    # member -- a third form that reached production once already).
     NAME_LIKE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$|^[A-Za-z]\w*\.[A-Z][A-Z0-9_]*$")
 
     def _leaks(self, obj, path=""):

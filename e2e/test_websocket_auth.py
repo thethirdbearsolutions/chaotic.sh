@@ -21,7 +21,7 @@ from websockets.sync.client import connect
 
 from app.config import get_settings
 
-TEST_PORT = 19876
+from conftest import TEST_PORT
 BASE = f"ws://127.0.0.1:{TEST_PORT}"
 
 

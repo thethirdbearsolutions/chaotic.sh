@@ -319,7 +319,7 @@ function docRows(docs) {
 function activityRows(activities, identifiers) {
     return activities.map(a => `
         <div class="activity-item">
-            <div class="activity-icon">${getActivityIcon(a.activity_type)}</div>
+            <div class="activity-icon" aria-hidden="true">${getActivityIcon(a.activity_type)}</div>
             <div class="activity-content">
                 ${identifiers.get(a.issue_id) ? `<span class="epic-page-tag">${escapeHtml(identifiers.get(a.issue_id))}</span>` : ''}
                 <span class="activity-text">${formatActivityText(a)}</span>
