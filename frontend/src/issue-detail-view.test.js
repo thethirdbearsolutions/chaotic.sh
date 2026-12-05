@@ -230,9 +230,14 @@ describe('issue-detail-view', () => {
         });
 
         it('has an icon for every limbo, lease, email and move activity (CHT-1484)', () => {
-            for (const type of ['intent_opened', 'intent_cleared', 'intent_canceled', 'lease_expired', 'email_delivery_failed', 'moved']) {
-                expect(getActivityIcon(type)).not.toBe('•');
-            }
+            const icons = {
+                intent_opened: '🚦', intent_cleared: '🔓', intent_canceled: '✖️',
+                lease_expired: '⌛', email_delivery_failed: '⚠️', moved: '📦',
+            };
+            for (const [type, icon] of Object.entries(icons)) expect(getActivityIcon(type)).toBe(icon);
+            // Distinct, and none is the Dashboard's loading hourglass (PR #594 review).
+            expect(new Set(Object.values(icons)).size).toBe(6);
+            expect(Object.values(icons)).not.toContain('⏳');
         });
 
         it('returns bullet for unknown activity types', () => {
@@ -287,6 +292,7 @@ describe('issue-detail-view', () => {
         it('names an unknown activity type instead of claiming an update (CHT-1484)', () => {
             expect(formatActivityText({ activity_type: 'something_new', field_name: 'title' })).toBe('Something new');
             expect(formatActivityText({ activity_type: '' })).toBe('Activity');
+            expect(formatActivityText({ activity_type: 'SOMETHING_NEW' })).toBe('Something new');
         });
 
         it('formats status_changed activity with values', () => {

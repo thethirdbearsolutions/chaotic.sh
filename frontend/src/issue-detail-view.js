@@ -136,11 +136,11 @@ export function getActivityIcon(type) {
         'ritual_rejected': '⛔',
         'ritual_approved': '✅',
         // A claim or close waiting on rituals, and its end (CHT-1484)
-        'intent_opened': '⏳',
+        'intent_opened': '🚦',
         'intent_cleared': '🔓',
         'intent_canceled': '✖️',
         'lease_expired': '⌛',
-        'email_delivery_failed': '✉️',
+        'email_delivery_failed': '⚠️',
         'moved': '📦',
     };
     return icons[type] || '•';
@@ -270,7 +270,7 @@ export function formatActivityText(activity) {
         default: {
             // A type this page has no words for yet: say what it is, not
             // that the issue was updated, which it may not have been (CHT-1484).
-            const kind = String(activity.activity_type || '').replace(/_/g, ' ').trim();
+            const kind = String(activity.activity_type || '').replace(/_/g, ' ').trim().toLowerCase();
             if (!kind) return 'Activity';
             return escapeHtml(kind.charAt(0).toUpperCase() + kind.slice(1));
         }
