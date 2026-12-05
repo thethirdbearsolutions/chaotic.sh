@@ -7,11 +7,21 @@ from app.config import get_settings
 settings = get_settings()
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against its hash."""
-    return bcrypt.checkpw(
-        plain_password.encode("utf-8"), hashed_password.encode("utf-8")
-    )
+def verify_password(plain_password: str, hashed_password: str | None) -> bool:
+    """Verify a password against its hash.
+
+    A hash that is not a usable bcrypt string matches nothing: an agent
+    has none (``""``), and bcrypt raises ``ValueError: Invalid salt`` on
+    it, which made a login with an agent's address a 500 (CHT-1535).
+    """
+    if not hashed_password:
+        return False
+    try:
+        return bcrypt.checkpw(
+            plain_password.encode("utf-8"), hashed_password.encode("utf-8")
+        )
+    except ValueError:
+        return False
 
 
 def get_password_hash(password: str) -> str:
