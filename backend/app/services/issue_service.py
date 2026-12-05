@@ -98,21 +98,30 @@ class SprintInArrearsError(Exception):
 
 
 class SprintInLimboError(Exception):
-    """Raised when sprint is in limbo (pending rituals) and operations are blocked."""
+    """Raised when sprint is in limbo (pending rituals) and operations are blocked.
+
+    Carries the pending ``OxydeRitual`` rows, so the API layer can report
+    each one as the full row GET /rituals/limbo returns (approval_mode,
+    artifact, attestation; CHT-1422); ``pending_rituals`` is the derived
+    name/prompt list for the log line and for a raiser without rows.
+    """
 
     def __init__(
-        self, sprint_id: str, pending_rituals: list[dict], *,
+        self, sprint_id: str, pending_rituals: list[dict] | None = None, *,
         project_id: str | None = None, project_key: str | None = None,
-        team_id: str | None = None,
+        team_id: str | None = None, rituals=None,
     ):
         self.sprint_id = sprint_id
-        self.pending_rituals = pending_rituals
+        self.rituals = list(rituals or [])
+        self.pending_rituals = pending_rituals if pending_rituals is not None else [
+            {"name": r.name, "prompt": r.prompt} for r in self.rituals
+        ]
         # Like arrears, limbo is the refused ticket's project's, not the
         # caller's current one; say which (CHT-1270).
         self.project_id = project_id
         self.project_key = project_key
         self.team_id = team_id
-        ritual_names = [r.get("name", "unknown") for r in pending_rituals]
+        ritual_names = [r.get("name", "unknown") for r in self.pending_rituals]
         where = f" in project {project_key}" if project_key else ""
         super().__init__(
             f"Sprint is in limbo{where}. Complete pending rituals to continue: {', '.join(ritual_names)}"
@@ -415,10 +424,9 @@ class IssueService:
 
         ritual_service = RitualService()
         pending_rituals = await ritual_service.get_pending_rituals(project_id, limbo_sprint.id)
-        pending_data = [{"name": r.name, "prompt": r.prompt} for r in pending_rituals]
         project = await OxydeProject.objects.get_or_none(id=project_id)
         raise SprintInLimboError(
-            limbo_sprint.id, pending_data,
+            limbo_sprint.id, rituals=pending_rituals,
             project_id=project_id, project_key=project.key if project else None,
             team_id=project.team_id if project else None,
         )
