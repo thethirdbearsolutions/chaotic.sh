@@ -4,7 +4,7 @@ from cli.client import APIError
 import pytest
 
 
-TEST_PORT = 19876
+from conftest import TEST_PORT
 
 
 class TestHarnessSmoke:

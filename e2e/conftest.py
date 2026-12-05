@@ -76,7 +76,18 @@ async def _create_schema():
 
 # --- Server ---
 
-TEST_PORT = 19876
+def _free_port() -> int:
+    """A port nothing listens on now, so two e2e runs on one machine
+    (parallel worktrees, two agents) do not collide (CHT-1469). The OS
+    picks it; E2E_PORT overrides it."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+TEST_PORT = int(os.environ.get("E2E_PORT") or _free_port())
 TEST_BASE_URL = f"http://127.0.0.1:{TEST_PORT}/api"
 
 
@@ -129,9 +140,17 @@ def test_server():
 def _no_session_identity(monkeypatch):
     """Session identity (CHT-1499) is off unless a test turns it on, so
     the CLAUDE_CODE_SESSION_ID of a Claude Code session running the
-    suite cannot change which key a Client sends."""
+    suite cannot change which key a Client sends.
+
+    The shell's Chaotic server and credentials go too (CHT-1469): a
+    CHAOTIC_API_URL left pointing at a real instance would otherwise be
+    where a CLI call that falls back on the environment sends its
+    writes. Anything that does now reaches this suite's server."""
     monkeypatch.delenv("CHAOTIC_SESSION_IDENTITY", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CHAOTIC_API_URL", TEST_BASE_URL)
+    for name in ("CHAOTIC_API_KEY", "CHAOTIC_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

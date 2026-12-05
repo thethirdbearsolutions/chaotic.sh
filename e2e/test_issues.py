@@ -346,21 +346,26 @@ def _lose_first_answer(monkeypatch):
 
 class TestLostAnswerResend:
     """CHT-1957: a write whose answer is lost is resent with the same
-    Idempotency-Key, and the server does it once."""
+    Idempotency-Key, and the server does it once.
+
+    Each patch lives in a ``monkeypatch.context()``: ``monkeypatch.undo()``
+    would also undo conftest's autouse unsetting of
+    CHAOTIC_SESSION_IDENTITY, so a run from a shell that sets it failed
+    here (CHT-1469)."""
 
     def test_a_comment_resent_after_a_lost_answer_posts_once(self, api_client, test_project, monkeypatch):
         issue = api_client.create_issue(test_project["id"], "Lossy line")
-        keys = _lose_first_answer(monkeypatch)
-        comment = api_client.create_comment(issue["id"], "Only once")
-        monkeypatch.undo()
+        with monkeypatch.context() as m:
+            keys = _lose_first_answer(m)
+            comment = api_client.create_comment(issue["id"], "Only once")
         assert len(keys) == 2 and keys[0] and keys[0] == keys[1]
         comments = [c for c in api_client.get_comments(issue["id"]) if c["content"] == "Only once"]
         assert [c["id"] for c in comments] == [comment["id"]]
 
     def test_an_issue_create_resent_after_a_lost_answer_creates_one(self, api_client, test_project, monkeypatch):
-        keys = _lose_first_answer(monkeypatch)
-        created = api_client.create_issue(test_project["id"], "Created exactly once")
-        monkeypatch.undo()
+        with monkeypatch.context() as m:
+            keys = _lose_first_answer(m)
+            created = api_client.create_issue(test_project["id"], "Created exactly once")
         assert len(keys) == 2 and keys[0] == keys[1]
         same = [i for i in api_client.get_issues(project_id=test_project["id"]) if i["title"] == "Created exactly once"]
         assert [i["id"] for i in same] == [created["id"]]
@@ -374,10 +379,10 @@ class TestLostAnswerResend:
             keys.append(kwargs["headers"].get("Idempotency-Key"))
             return real_post(self, url, **kwargs)
 
-        monkeypatch.setattr(httpx.Client, "post", post)
-        api_client.create_comment(issue["id"], "Same words")
-        api_client.create_comment(issue["id"], "Same words")
-        monkeypatch.undo()
+        with monkeypatch.context() as m:
+            m.setattr(httpx.Client, "post", post)
+            api_client.create_comment(issue["id"], "Same words")
+            api_client.create_comment(issue["id"], "Same words")
         assert len(set(keys)) == 2
         assert len([c for c in api_client.get_comments(issue["id"]) if c["content"] == "Same words"]) == 2
 
