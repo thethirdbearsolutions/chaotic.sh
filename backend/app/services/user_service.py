@@ -381,9 +381,11 @@ class UserService:
         return matches[0] if len(matches) == 1 else None
 
     async def authenticate(self, email: str, password: str) -> OxydeUser | None:
-        """Authenticate a user, by their address in any case."""
+        """Authenticate a user, by their address in any case. An agent
+        signs in with a key, never a password, so its address is refused
+        like an unknown one (CHT-1535)."""
         user = await self.get_by_email_ignoring_case(email)
-        if not user:
+        if not user or user.is_agent:
             return None
         if not verify_password(password, user.hashed_password):
             return None

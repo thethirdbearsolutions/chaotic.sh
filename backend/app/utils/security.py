@@ -1,4 +1,5 @@
 """Security utilities for authentication."""
+import logging
 from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
 import bcrypt
@@ -7,11 +8,28 @@ from app.config import get_settings
 settings = get_settings()
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against its hash."""
-    return bcrypt.checkpw(
-        plain_password.encode("utf-8"), hashed_password.encode("utf-8")
-    )
+logger = logging.getLogger(__name__)
+
+
+def verify_password(plain_password: str, hashed_password: str | None) -> bool:
+    """Verify a password against its hash.
+
+    A hash that is not a usable bcrypt string matches nothing instead of
+    raising: an agent has none (``""``), and bcrypt raises ``ValueError:
+    Invalid salt`` on it. No route reaches this with an agent today; it
+    is defence in depth (CHT-1535). A non-empty unusable hash is logged.
+    """
+    if not hashed_password:
+        return False
+    try:
+        return bcrypt.checkpw(
+            plain_password.encode("utf-8"), hashed_password.encode("utf-8")
+        )
+    except ValueError:
+        # A non-empty hash bcrypt cannot read is a damaged account, not a
+        # wrong password: say so in the log (PR #598 review).
+        logger.warning("verify_password: stored hash is not a usable bcrypt hash")
+        return False
 
 
 def get_password_hash(password: str) -> str:

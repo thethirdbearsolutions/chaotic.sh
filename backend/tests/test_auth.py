@@ -83,6 +83,41 @@ async def test_login_wrong_password(client, test_user):
 
 
 @pytest.mark.asyncio
+async def test_an_agents_address_never_signs_in(client, test_user, test_team):
+    """CHT-1535: an agent has no password hash, and bcrypt raises on an
+    empty one. The login route never gets that far (an ``agent.local``
+    address is not a deliverable one, so 422), so this is defence in
+    depth: the service itself refuses an agent before bcrypt."""
+    from app.schemas.agent import AgentCreate
+    from app.services.agent_service import AgentService
+    from app.services.user_service import UserService
+
+    agent, _key, _ = await AgentService().create(AgentCreate(name="Robo"), test_user, test_team.id)
+    for password in ("anything", ""):
+        response = await client.post("/api/auth/login", json={"email": agent.email, "password": password})
+        assert response.status_code == 422, response.text
+        assert await UserService().authenticate(agent.email, password) is None
+
+
+def test_verify_password_refuses_an_unusable_hash(caplog):
+    import logging
+
+    from app.utils.security import get_password_hash, verify_password
+
+    with caplog.at_level(logging.WARNING, logger="app.utils.security"):
+        assert verify_password("x", "") is False
+    assert not caplog.records  # an agent's empty hash is expected, not logged
+    with caplog.at_level(logging.WARNING, logger="app.utils.security"):
+        assert verify_password("x", "damaged") is False
+    assert any("not a usable bcrypt hash" in r.getMessage() for r in caplog.records)
+
+    assert verify_password("x", "") is False
+    assert verify_password("x", None) is False
+    assert verify_password("x", "not-a-bcrypt-hash") is False  # logged as a damaged hash
+    assert verify_password("pw", get_password_hash("pw")) is True
+
+
+@pytest.mark.asyncio
 async def test_login_nonexistent_user(client):
     """Test login with nonexistent email."""
     response = await client.post(
