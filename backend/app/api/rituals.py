@@ -98,6 +98,33 @@ async def pending_ritual_responses(issue_id: str | None, rituals) -> list[Pendin
     return await fill_principals(rows)
 
 
+async def pending_sprint_ritual_responses(
+    sprint_id: str | None, rituals, *, fill: bool = True,
+) -> list[PendingRitualResponse]:
+    """One PendingRitualResponse per sprint ritual, with its attestation
+    for `sprint_id` (none when it is None). The rows GET /rituals/limbo
+    returns; the sprint-limbo refusal of a claim or close reuses them, so
+    a blocked caller sees each ritual's approval_mode, artifact and
+    attestation in the 409 itself (CHT-1422). ``fill=False`` leaves the
+    principals for a caller that fills several lists at once."""
+    ritual_service = RitualService()
+    rows = []
+    for ritual in rituals:
+        att = await ritual_service.get_attestation(ritual.id, sprint_id) if sprint_id else None
+        rows.append(PendingRitualResponse(
+            id=ritual.id,
+            name=ritual.name,
+            prompt=ritual.prompt,
+            trigger=ritual.trigger,
+            approval_mode=ritual.approval_mode,
+            note_required=ritual.note_required,
+            artifact=ritual.artifact,
+            conditions=ritual.conditions,
+            attestation=_attestation_response(att) if att else None,
+        ))
+    return await fill_principals(rows) if fill else rows
+
+
 @writes
 async def create_ritual(
     project_id: str,
@@ -225,26 +252,9 @@ async def get_limbo_status(
 
     in_limbo, limbo_sprint, pending = await ritual_service.check_limbo(project_id)
 
-    # Build pending ritual responses with attestation status
-    pending_responses = []
-    for ritual in pending:
-        attestation = None
-        if limbo_sprint:
-            att = await ritual_service.get_attestation(ritual.id, limbo_sprint.id)
-            if att:
-                attestation = _attestation_response(att)
-
-        pending_responses.append(PendingRitualResponse(
-            id=ritual.id,
-            name=ritual.name,
-            prompt=ritual.prompt,
-            trigger=ritual.trigger,
-            approval_mode=ritual.approval_mode,
-            note_required=ritual.note_required,
-            artifact=ritual.artifact,
-            conditions=ritual.conditions,
-            attestation=attestation,
-        ))
+    pending_responses = await pending_sprint_ritual_responses(
+        limbo_sprint.id if limbo_sprint else None, pending, fill=False,
+    )
 
     # Get completed rituals with attestation details
     all_rituals = await ritual_service.list_by_project(project_id)
