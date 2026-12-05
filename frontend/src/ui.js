@@ -65,7 +65,9 @@ export function clearModalDirty() {
  * Focus the open modal's first visible field, if any (CHT-1231).
  */
 export function focusModalFirstField() {
-  document.querySelector('#modal-content input:not([type="hidden"]), #modal-content textarea, #modal-content select')?.focus();
+  // A text field first; a dialog with only a select gets the select.
+  (document.querySelector('#modal-content input:not([type="hidden"]), #modal-content textarea')
+    || document.querySelector('#modal-content select'))?.focus();
 }
 
 /**

@@ -150,6 +150,12 @@ describe('isModalDirty', () => {
     expect(document.activeElement.id).toBe('title');
   });
 
+  it('focusModalFirstField falls back to a select when there is no text field', () => {
+    document.getElementById('modal-content').innerHTML = '<select id="only"><option>a</option><option>b</option></select>';
+    focusModalFirstField();
+    expect(document.activeElement.id).toBe('only');
+  });
+
   it('closeModal clears the mark', () => {
     markModalDirty();
     closeModal();
