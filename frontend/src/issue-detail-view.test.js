@@ -797,6 +797,55 @@ describe('issue-detail-view', () => {
                 expect(urls[urls.length - 1]).toBe('/issue/OPS-9');
             });
 
+            it('a dropped reopen painted from a list row pushes its entry once (PR #596 re-review)', async () => {
+                await viewIssue('issue-1');
+                getDetailNavContext.mockReturnValue([{ ...mockIssue, title: 'Row' }]);
+                try {
+                    window.history.pushState = vi.fn();
+                    const slowNav = deferred();
+                    api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                    const nav = viewIssue('issue-1', true);
+                    expect(window.history.pushState).toHaveBeenCalledTimes(1);
+
+                    api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Newer' });
+                    expect(await viewIssue('issue-1', false, { refresh: true })).toBe('rendered');
+                    slowNav.resolve({ ...mockIssue, title: 'Older' });
+
+                    expect(await nav).toBe('dropped');
+                    expect(getCurrentDetailIssue().title).toBe('Newer');
+                    expect(window.history.pushState).toHaveBeenCalledTimes(1);
+                } finally {
+                    getDetailNavContext.mockReturnValue([]);
+                }
+            });
+
+            it('a refresh whose render throws does not drop a pending reopen (PR #596 review M1)', async () => {
+                await viewIssue('issue-1');
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-1');
+
+                // The refresh fetches, then fails while rendering.
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Broken' });
+                api.getSprints.mockRejectedValueOnce(new Error('ignored')); // caught inside
+                const realGetElementById = document.getElementById.bind(document);
+                const spy = vi.spyOn(document, 'getElementById').mockImplementation((id) => {
+                    if (id === 'issue-detail-content') throw new Error('render failed');
+                    return realGetElementById(id);
+                });
+                let refreshResult;
+                try {
+                    refreshResult = await viewIssue('issue-1', false, { refresh: true });
+                } finally {
+                    spy.mockRestore();
+                }
+                expect(refreshResult).not.toBe('rendered');
+
+                slowNav.resolve({ ...mockIssue, title: 'Reopened' });
+                expect(await nav).toBe('rendered');
+                expect(getCurrentDetailIssue().title).toBe('Reopened');
+            });
+
             it('a refresh of another issue does not drop a navigation to this one', async () => {
                 await viewIssue('issue-1');
                 const slowNav = deferred();
