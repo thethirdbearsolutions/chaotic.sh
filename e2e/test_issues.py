@@ -707,8 +707,8 @@ class TestClaimLeases:
         event = json.loads(result.output)
         assert event["activity_type"] == "lease_expired"
         assert event["issue_id"] == issue["id"]
-        assert event["old_value"] == "IN_PROGRESS"
-        assert event["new_value"] == "TODO"
+        assert event["old_value"] == "in_progress"
+        assert event["new_value"] == "todo"
 
         released = api_client.get_issue(issue["id"])
         assert released["status"] == "todo"
