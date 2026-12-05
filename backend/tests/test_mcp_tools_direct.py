@@ -1088,6 +1088,11 @@ class TestRitualTools:
         assert (row["name"], row["artifact"], row["approval_mode"], row["attestation"]) == (
             "retro", "document", "auto", None)
 
+        # issue_start is refused with the same rows (PR #592 re-review).
+        started = await tools.issue_start(identifier=created["identifier"])
+        assert started["error"]["error_code"] == "sprint_in_limbo"
+        assert started["error"]["pending_rituals"] == error["pending_rituals"]
+
     async def test_attest_requires_a_note_and_quotes_the_prompt(self, test_project):
         """A note-less attest must say what the note should answer --
         the caller has no other way to see the prompt."""
