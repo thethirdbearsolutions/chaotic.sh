@@ -2280,8 +2280,7 @@ async def test_update_issue_sprint_limbo_error(client, auth_headers, test_projec
     assert row["name"] == "test-ritual"
     assert row["approval_mode"] == "auto"
     assert row["trigger"] == "every_sprint"
-    assert "artifact" in row and row["attestation"] is None
-
+    assert row["artifact"] is None and row["attestation"] is None
 
 
 @pytest.mark.asyncio
@@ -4480,3 +4479,22 @@ async def test_limbo_refusal_names_artifact_and_waiting_attestation(client, auth
     assert rows["signoff"]["approval_mode"] == "review"
     assert rows["signoff"]["attestation"]["note"] == "done"
     assert rows["signoff"]["attestation"]["attested_by"] == test_user.id
+    # Principals are filled, as on GET /rituals/limbo (PR #592 review).
+    assert rows["signoff"]["attestation"]["attester"]["id"] == test_user.id
+
+    # The refusal's rows are exactly what GET /rituals/limbo returns.
+    limbo = await client.get(f"/api/rituals/limbo?project_id={test_project.id}", headers=auth_headers)
+    assert limbo.status_code == 200
+    assert sorted(response.json()["detail"]["pending_rituals"], key=lambda r: r["name"]) == sorted(
+        limbo.json()["pending_rituals"], key=lambda r: r["name"])
+
+    # Creating an issue straight into in_progress is refused the same way.
+    created = await client.post(
+        f"/api/projects/{test_project.id}/issues", headers=auth_headers,
+        json={"title": "Straight in", "status": "in_progress"},
+    )
+    assert created.status_code == 409, created.text
+    assert created.json()["detail"]["error_code"] == "sprint_in_limbo"
+    assert {r["name"]: r["artifact"] for r in created.json()["detail"]["pending_rituals"]} == {
+        "retro": "document", "signoff": None,
+    }

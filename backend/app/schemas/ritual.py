@@ -383,7 +383,7 @@ class PendingRitualResponse(BaseModel):
     id: str
     name: str
     prompt: str
-    trigger: RitualTrigger | None = None  # ticket_close or ticket_claim
+    trigger: RitualTrigger | None = None  # ticket_close, ticket_claim, or every_sprint (limbo rows)
     approval_mode: ApprovalMode
     note_required: bool
     artifact: RitualArtifact | None = None  # What the attestation must carry (CHT-1359)

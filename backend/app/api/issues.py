@@ -395,11 +395,8 @@ async def _limbo_detail(e: SprintInLimboError) -> dict:
     caller learns from the refusal itself which rituals need a document
     or a URL and which are attested and waiting on a human (CHT-1422)."""
     where = f" in project {e.project_key}" if e.project_key else ""
-    if e.rituals:
-        rows = await pending_sprint_ritual_responses(e.sprint_id, e.rituals)
-        pending = [r.model_dump(mode="json") for r in rows]
-    else:  # a raiser without rows: keep the minimal name/prompt list
-        pending = e.pending_rituals
+    rows = await pending_sprint_ritual_responses(e.sprint_id, e.rituals)
+    pending = [r.model_dump(mode="json") for r in rows]
     return {
         "error_code": "sprint_in_limbo",
         "message": f"Sprint is in limbo{where}. Complete pending rituals to continue.",
