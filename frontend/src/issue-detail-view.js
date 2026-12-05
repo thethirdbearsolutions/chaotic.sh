@@ -157,12 +157,6 @@ const intentVerb = (v) => (String(v || '').toLowerCase() === 'claim' ? 'start' :
  * @returns {string} Formatted HTML text
  */
 export function formatActivityText(activity) {
-    // Strip enum prefixes like "IssueStatus." or "IssuePriority."
-    const cleanValue = (val) => {
-        if (!val) return '';
-        return val.replace(/^(IssueStatus\.|IssuePriority\.)/, '').toLowerCase();
-    };
-
     const fieldLabels = {
         'status': 'status',
         'priority': 'priority',
@@ -188,9 +182,9 @@ export function formatActivityText(activity) {
                 : 'Added a comment';
         }
         case 'status_changed':
-            return `Changed status from <strong>${escapeHtml(formatStatus(cleanValue(activity.old_value)))}</strong> to <strong>${escapeHtml(formatStatus(cleanValue(activity.new_value)))}</strong>`;
+            return `Changed status from <strong>${escapeHtml(formatStatus(activity.old_value))}</strong> to <strong>${escapeHtml(formatStatus(activity.new_value))}</strong>`;
         case 'priority_changed':
-            return `Changed priority from <strong>${escapeHtml(formatPriority(cleanValue(activity.old_value)))}</strong> to <strong>${escapeHtml(formatPriority(cleanValue(activity.new_value)))}</strong>`;
+            return `Changed priority from <strong>${escapeHtml(formatPriority(activity.old_value))}</strong> to <strong>${escapeHtml(formatPriority(activity.new_value))}</strong>`;
         case 'assigned':
             return `Assigned to someone`;
         case 'unassigned':

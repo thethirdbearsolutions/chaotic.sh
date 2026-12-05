@@ -1277,17 +1277,12 @@ class TestNoLeakedEnumNames:
         "project_key", "parent_identifier",  # resolved companions (CHT-1371)
         "parent_id", "assignee_id", "creator_id", "author_id", "document_id",
         "issue_id", "related_issue_id", "label_id", "ritual_id",
-        # activity old_value/new_value store the raw written string and
-        # currently hold enum NAMES on every transport, HTTP included --
-        # a pre-existing leak, tracked separately, not this sweep's business.
-        "old_value", "new_value",
     }
     # Keys ignored only at one place in the output, by path suffix: an
     # inbox entry action's HTTP method, typed Literal["POST"] (CHT-1607).
     IGNORE_AT = re.compile(r"\.actions\[\d+\]\.method$")
     # "BACKLOG" (the enum NAME) and "IssueStatus.BACKLOG" (str() of a
-    # member -- a third form that reached production once already; the
-    # frontend's cleanValue() still strips that prefix today).
+    # member -- a third form that reached production once already).
     NAME_LIKE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$|^[A-Za-z]\w*\.[A-Z][A-Z0-9_]*$")
 
     def _leaks(self, obj, path=""):
