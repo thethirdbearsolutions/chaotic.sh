@@ -594,6 +594,10 @@ export function abandonIssueLoad() {
 // only if no later call of either kind started while it was fetching, so two
 // overlapping refreshes can never land oldest-last (PR #318 review 1).
 let viewIssueRefreshSeq = 0;
+// The newest refresh that rendered: its sequence number and issue. A
+// navigation to that issue which started before it holds older data, so it
+// renders nothing over it (CHT-1492).
+let lastRefreshRender = { seq: 0, issueId: null };
 // True between compositionstart and compositionend on #new-comment: replacing
 // the textarea mid-composition aborts the IME input (PR #318 review 5).
 let commentComposing = false;
@@ -740,7 +744,10 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // Paint what a list already loaded at once (CHT-1899), and take the
         // history entry now, so Back works while the rest loads.
         let historyPushed = false;
-        if (!refresh) {
+        // Re-opening the issue already on screen keeps the full page up
+        // while it reloads, rather than swapping in the list row's
+        // skeleton, which may be older than what is showing (CHT-1492).
+        if (!refresh && !isShowingIssueDetail(issueId)) {
             const row = findLoadedIssue(issueId);
             if (row) {
                 paintDetailFromRow(row);
@@ -786,6 +793,15 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // Last await above: from here to the end of the try, rendering is
         // synchronous, so these checks cannot go stale before it finishes.
         if (navigationId !== viewIssueNavigationId) return 'dropped';
+        // A live refresh of this issue that started after this navigation
+        // has already rendered newer data: keep it (CHT-1492). Take the
+        // history entry this navigation owes, so Back still works.
+        if (!refresh && lastRefreshRender.issueId === issueId && lastRefreshRender.seq > refreshSeq) {
+            if (pushHistory && !historyPushed) {
+                history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${issue.identifier}`);
+            }
+            return 'dropped';
+        }
         let restoreFocus = null;
         // The rich editor has no id; where its caret was (CHT-2028).
         let restoreComposer = null;
@@ -795,6 +811,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
             if (!isShowingIssueDetail(issueId)) return 'dropped';
             const blocker = detailRefreshBlocker();
             if (blocker) return deferRefresh(blocker);
+            // Rendering is synchronous from here, so this refresh renders.
+            lastRefreshRender = { seq: refreshSeq, issueId };
             restoreScrollY = window.scrollY;
             const active = document.activeElement;
             restoreComposer = captureComposerFocus('new-comment');

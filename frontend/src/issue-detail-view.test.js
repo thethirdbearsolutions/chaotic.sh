@@ -742,6 +742,43 @@ describe('issue-detail-view', () => {
 
             // PR #318 review 1: two refreshes overlapping (one comment fires
             // both 'comment' and 'activity') must not land oldest-last.
+            // CHT-1492: re-opening the open issue, then a live refresh
+            // that resolves first, must not be overwritten by the reopen.
+            it('drops a reopen of the open issue that resolves after a newer refresh', async () => {
+                await viewIssue('issue-1');
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-1');
+
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Newer' });
+                expect(await viewIssue('issue-1', false, { refresh: true })).toBe('rendered');
+                slowNav.resolve({ ...mockIssue, title: 'Older' });
+
+                expect(await nav).toBe('dropped');
+                expect(getCurrentDetailIssue().title).toBe('Newer');
+            });
+
+            it('still renders a reopen that started after the refresh rendered', async () => {
+                await viewIssue('issue-1');
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Refreshed' });
+                await viewIssue('issue-1', false, { refresh: true });
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, title: 'Reopened' });
+                expect(await viewIssue('issue-1')).toBe('rendered');
+                expect(getCurrentDetailIssue().title).toBe('Reopened');
+            });
+
+            it('a refresh of another issue does not drop a navigation to this one', async () => {
+                await viewIssue('issue-1');
+                const slowNav = deferred();
+                api.getIssue.mockImplementationOnce(() => slowNav.promise);
+                const nav = viewIssue('issue-2');
+                // issue-1 is still on screen while issue-2 loads.
+                await viewIssue('issue-1', false, { refresh: true });
+                slowNav.resolve(issue2);
+                expect(await nav).toBe('rendered');
+                expect(getCurrentDetailIssue().id).toBe('issue-2');
+            });
+
             it('drops an older refresh that resolves after a newer one', async () => {
                 await viewIssue('issue-1');
                 const slow = deferred();
