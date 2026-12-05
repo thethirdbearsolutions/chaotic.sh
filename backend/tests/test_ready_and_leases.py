@@ -349,8 +349,8 @@ async def test_release_expired_lease_reverts_and_logs_activity(db, test_project,
     activities = await OxydeIssueActivity.objects.filter(issue_id=test_issue.id).all()
     lease_activities = [a for a in activities if a.activity_type == ActivityType.LEASE_EXPIRED]
     assert len(lease_activities) == 1
-    assert lease_activities[0].old_value == "IN_PROGRESS"
-    assert lease_activities[0].new_value == "TODO"
+    assert lease_activities[0].old_value == "in_progress"
+    assert lease_activities[0].new_value == "todo"
     assert lease_activities[0].user_id == test_user.id
 
 

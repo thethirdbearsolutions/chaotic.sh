@@ -7,6 +7,7 @@ import logging
 import re
 import random
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from oxyde import execute_raw, IntegrityError
 from app.db.transactions import atomic
 from oxyde.db.transaction import get_active_transaction
@@ -396,6 +397,23 @@ async def _warn_if_no_active_sprint(project_id: str, consequence: str) -> None:
             "Project %s has sprints but no active one: %s (CHT-1721)",
             project_id, consequence,
         )
+
+
+def activity_value(value) -> str | None:
+    """The string an activity row records for a field's old or new value.
+
+    An enum member is recorded as its ``.value`` (``"high"``), the wire
+    form every client parses, never its ``.name`` or ``str(member)``:
+    ``old_value`` / ``new_value`` are plain ``str`` columns, returned to
+    clients as stored (CHT-1347). Anything else is ``str()``-ed; None
+    and "" are recorded as None, and 0 as "0" (an estimate set to 0 is
+    not a cleared one).
+    """
+    if isinstance(value, Enum):
+        return value.value
+    if value is None or value == "":
+        return None
+    return str(value)
 
 
 class IssueService:
@@ -1261,8 +1279,8 @@ class IssueService:
                 user_id=actor_id,
                 activity_type=ActivityType.STATUS_CHANGED,
                 field_name="status",
-                old_value=epic.status.name,
-                new_value=rows[0]["status"],
+                old_value=activity_value(epic.status),
+                new_value=activity_value(IssueStatus[rows[0]["status"]]),
             )
         return await self.get_by_id(epic.id)
 
@@ -1610,8 +1628,8 @@ class IssueService:
                         "user_id": user_id,
                         "activity_type": activity_type,
                         "field_name": field,
-                        "old_value": old_value.name if hasattr(old_value, 'name') and hasattr(old_value, 'value') else str(old_value) if old_value else None,
-                        "new_value": new_value.name if hasattr(new_value, 'name') and hasattr(new_value, 'value') else str(new_value) if new_value else None,
+                        "old_value": activity_value(old_value),
+                        "new_value": activity_value(new_value),
                     })
 
         # Check if status change requires limbo/arrears/ticket ritual checks
@@ -2506,8 +2524,8 @@ class IssueService:
                 user_id=old_assignee_id,
                 activity_type=ActivityType.LEASE_EXPIRED,
                 field_name="status",
-                old_value=IssueStatus.IN_PROGRESS.name,
-                new_value=IssueStatus.TODO.name,
+                old_value=activity_value(IssueStatus.IN_PROGRESS),
+                new_value=activity_value(IssueStatus.TODO),
             )
 
         # Its epic may have had this as its only active child (CHT-1901).
@@ -3332,8 +3350,8 @@ class IssueService:
                                 user_id=user_id,
                                 activity_type=activity_type,
                                 field_name=field,
-                                old_value=old_value.name if hasattr(old_value, 'name') and hasattr(old_value, 'value') else str(old_value) if old_value else None,
-                                new_value=new_value.name if hasattr(new_value, 'name') and hasattr(new_value, 'value') else str(new_value) if new_value else None,
+                                old_value=activity_value(old_value),
+                                new_value=activity_value(new_value),
                             )
 
                 # Apply field updates
