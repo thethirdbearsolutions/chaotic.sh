@@ -13,8 +13,9 @@ ex-member kept acting in the team as it. Now:
   (including the legacy self-minted keys of the agents they created,
   which migration 0021 recorded as held by the creator, CHT-1537); the
   agents they created pass to
-  the team's longest-standing owner, whoever removed them (CHT-1530), and
-  the team's other admins get an inbox entry.
+  the owner who joined the team first, whoever removed them (CHT-1530;
+  the removing admin only when no owner can act), and the team's other
+  owners and admins get an inbox entry.
 * Key auth refuses an agent key whose holder is no longer in the agent's
   team, with the revoked-key 401, even if nothing revoked it.
 """
@@ -140,7 +141,7 @@ class TestAdminRemovesTheCreator:
         [entry] = await _agent_status_entries(w["owner"].id)
         assert entry.title == "Test User 2 was removed from the team: agent bobbot needs attention"
         assert "2 API keys they held for it were revoked" in entry.body
-        assert "Test User now owns the agent." in entry.body
+        assert "You now own the agent." in entry.body
         assert entry.source_user_id == w["carol"].id
         assert await _agent_status_entries(w["carol"].id) == []
         assert await _agent_status_entries(w["bob"].id) == []
@@ -153,6 +154,30 @@ class TestAdminRemovesTheCreator:
         assert (await client.get("/api/auth/me", headers=_bearer(w["k1"]))).status_code == 401
         refused = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["bob_headers"])
         assert refused.status_code == 403
+
+    async def test_a_newer_owner_removing_them_passes_the_agent_to_the_first_owner(self, client, world):
+        """CHT-1530: the owner who joined first inherits, not a second,
+        newer owner who does the removal; the first owner is told."""
+        w = world
+        await OxydeTeamMember.objects.filter(team_id=w["team"].id, user_id=w["carol"].id).update(role=TeamRole.OWNER)
+        await self._remove(client, w)
+
+        agent = await client.get(f"/api/agents/{w['agent_id']}", headers=w["owner_headers"])
+        assert agent.json()["parent_user_id"] == w["owner"].id
+        [entry] = await _agent_status_entries(w["owner"].id)
+        assert "You now own the agent." in entry.body
+        assert await _agent_status_entries(w["carol"].id) == []
+
+    async def test_with_no_owner_who_can_act_the_removing_admin_takes_the_agent(self, client, world):
+        """PR #600 review 2: the owner's account is deactivated, so no
+        owner can act; the agent goes to the admin removing the member
+        rather than staying with the ex-member."""
+        w = world
+        await OxydeUser.objects.filter(id=w["owner"].id).update(is_active=False)
+        await self._remove(client, w)
+
+        agent = await OxydeUser.objects.get(id=w["agent_id"])
+        assert agent.parent_user_id == w["carol"].id
 
     async def test_an_admin_member_loses_the_keys_they_minted_for_others_agents(
         self, client, world,

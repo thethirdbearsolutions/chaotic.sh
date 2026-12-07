@@ -367,13 +367,18 @@ async def remove_member(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Member not found",
             )
-        # The longest-standing owner who can act as one: a person with an
-        # active account, as the last-owner check counts them, never an
+        # The owner who joined first among those who can act as one: a
+        # person with an active account, as the last-owner check counts them, never an
         # agent's OWNER row or a deactivated account (PR #455 review 3).
         # Not the admin removing them: an inherited creator's right would
         # outlive that admin's later demotion (CHT-1530).
         owners = await team_service.acting_owner_ids(team_id, excluding=user_id)
         new_owner_id = owners[0] if owners else None
+        if new_owner_id is None and user_id != current_user.id:
+            # No owner can act (an agent's OWNER row, a deactivated
+            # account): the admin removing them keeps the agents reachable
+            # rather than leaving them with the ex-member (PR #600 review 2).
+            new_owner_id = current_user.id
         released = await agent_service.release_member_agents(
             team_id, user_id, new_owner_id, actor_id=current_user.id,
         )
