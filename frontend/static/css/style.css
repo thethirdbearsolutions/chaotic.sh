@@ -9120,7 +9120,7 @@ button.stat-card-link:hover .stat-note {
        .radio-label (CHT-1598). */
     display: flex;
     align-items: flex-start;
-    gap: var(--space-xs);
+    gap: var(--space-sm);
     margin: var(--space-xs) 0;
     cursor: pointer;
 }
@@ -9133,7 +9133,9 @@ button.stat-card-link:hover .stat-note {
     width: 16px;
     height: 16px;
     padding: 0;
-    /* Centre the 16px control on the first line of text. */
+    /* Centre the 16px control on the first line of text: the row's line
+       height, not the input's own, is what 1lh must measure. */
+    line-height: inherit;
     margin: calc((1lh - 16px) / 2) 0 0;
     accent-color: var(--accent-color);
     cursor: inherit;
