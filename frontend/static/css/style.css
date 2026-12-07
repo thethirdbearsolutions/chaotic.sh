@@ -9114,22 +9114,30 @@ button.stat-card-link:hover .stat-note {
 .oauth-warning { color: var(--warning-color); }
 .oauth-muted { color: var(--text-muted); font-size: var(--font-sm); }
 .oauth-note { color: var(--text-secondary); }
-.oauth-check { display: block; margin: var(--space-xs) 0; }
-/* The global input rule makes every input full width and padded; the
-   Access radios sat on a line of their own above their labels. Size
-   them and the Projects checkboxes alike, inline before the text, so the
-   two lists line up (CHT-1598). */
+.oauth-check {
+    /* The control, then its text in one span: a wrapped name hangs under
+       the text, and the whole row takes the click and the cursor, like
+       .radio-label (CHT-1598). */
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-xs);
+    margin: var(--space-xs) 0;
+    cursor: pointer;
+}
+.oauth-check.oauth-disabled { cursor: not-allowed; }
+/* The global input rule (full width, padded) put each Access radio on a
+   line of its own above its label. Size radios and checkboxes alike. */
 .oauth-check input[type="radio"],
 .oauth-check input[type="checkbox"] {
+    flex: none;
     width: 16px;
     height: 16px;
     padding: 0;
-    margin: 0 var(--space-xs) 0 0;
-    vertical-align: middle;
+    /* Centre the 16px control on the first line of text. */
+    margin: calc((1lh - 16px) / 2) 0 0;
     accent-color: var(--accent-color);
-    cursor: pointer;
+    cursor: inherit;
 }
-.oauth-check input:disabled { cursor: not-allowed; }
 .oauth-disabled { color: var(--text-muted); }
 .oauth-actions { display: flex; justify-content: flex-end; gap: var(--space-md); }
 
