@@ -4,7 +4,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from oxyde import IntegrityError
+from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic
 
 from app.enums import (
@@ -1923,6 +1923,18 @@ class RitualService:
 
         try:
             async with atomic():
+                # Take SQLite's writer lock before reading (CHT-1617). A
+                # deferred transaction only locks at its first write, so a
+                # gate completion could commit between the approval check
+                # below and the insert, leaving a rejection on an approved
+                # gate. Taken first, a completion either committed before
+                # (and is seen) or waits for this commit. This must be the
+                # transaction's first statement: a caller that has already
+                # read inside its own transaction gets SQLITE_BUSY_SNAPSHOT
+                # here instead of a wait (CHT-1411). Only an outer
+                # transaction that took the lock itself, as @idempotent's
+                # does, may wrap this call.
+                await execute_raw("UPDATE ritual_rejections SET note = note WHERE 0")
                 attestation = await self.get_issue_attestation(ritual.id, issue_id)
                 if attestation is not None and attestation.approved_at is not None:
                     raise RitualAlreadyResolvedError(
@@ -2081,9 +2093,28 @@ class RitualService:
             return
 
         try:
-            await inbox.notify_gate_rejected(
-                ritual=ritual, issue=issue, project=project, rejection=rejection,
-            )
+            # A completion or re-attest can commit between the reject's
+            # commit and here, superseding the rejection while it has no
+            # inbox entry yet to settle (CHT-1617). Already answered: tell
+            # nobody.
+            fresh = await OxydeRitualRejection.objects.get_or_none(id=rejection.id)
+            if fresh is not None and fresh.superseded_at is None:
+                await inbox.notify_gate_rejected(
+                    ritual=ritual, issue=issue, project=project, rejection=rejection,
+                )
+                # Superseded while the entry was being written: settle it.
+                # One landing after this read finds the entry and settles it
+                # itself. Not when a newer rejection is outstanding: its
+                # entry is live.
+                fresh = await OxydeRitualRejection.objects.get_or_none(id=rejection.id)
+                if (
+                    fresh is not None and fresh.superseded_at is not None and fresh.attested_by_id
+                    and await self.outstanding_rejection(ritual.id, issue_id) is None
+                ):
+                    await inbox.resolve_rejected(
+                        ritual_id=ritual.id, issue_id=issue_id,
+                        recipient_user_ids=[fresh.attested_by_id],
+                    )
         except Exception:
             logger.exception(
                 "Failed to notify the attester of a reject ritual=%s issue=%s",

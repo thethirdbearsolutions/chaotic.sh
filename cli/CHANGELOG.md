@@ -16,8 +16,9 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- If two admins act on the same gate request at once, one approving and one rejecting, the approval now always stands. The rejection is refused with "already approved", and the requester no longer gets a "rejected" inbox entry for an approved gate (CHT-1617).
 - On the page where you approve an app's access to Chaotic over OAuth, each Access choice (write, worker, triage, read) now shows its radio button inline before its name, lined up with the Projects checkboxes. Each button used to sit on a line of its own above its label (CHT-1598).
-- In the web app, number keys in an issue list row's estimate menu now set the values that menu shows. On a project with a non-Fibonacci scale they used to set another scale's values when no issue was open, so "4" could set 5 points (CHT-1421).
+- In the web app's issue list, pressing a number key in a row's estimate menu now picks the value shown beside that number. On projects that don't use the Fibonacci scale it could pick a different value, such as 5 points for "4" (CHT-1421).
 - When an admin removes a member, that member's agents now go to the owner who joined the team first, not to the admin, so an admin later demoted to member can't keep control of them. `chaotic agent list` now heads that column "Owner" (CHT-1530).
 - In the web app's Inbox, "Mark all read" now also clears an entry that arrived just before you clicked it. Such an entry could stay unread on screen until the next inbox change if the live update that normally refreshes the list did not get through (CHT-1527).
 - Issue history now shows status, priority and type changes in lowercase (`in_progress`) in `chaotic activity`, `chaotic await`, the MCP `activity_recent` tool, the Android app and the API, matching everywhere else. Upgrading the server also fixes older entries. In the web app a type change now reads "Changed type from Task to Bug" (CHT-1347).

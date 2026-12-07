@@ -486,6 +486,138 @@ class TestReviewFindings:
         assert resp.json()["detail"]["resolved_by"] == test_user.id
         assert await OxydeRitualRejection.objects.count() == 1
 
+    async def test_a_completion_holding_the_writer_lock_is_waited_for_and_wins(
+        self, db, test_issue, agent, owner, gate_close_ritual,
+    ):
+        """CHT-1617, a real two-connection race: a rival connection holds
+        SQLite's writer lock with an approved attestation inserted but not
+        committed. The reject must wait behind it, then see the approval
+        and refuse, writing nothing. Without the lock statement the reject
+        reads a snapshot without the approval and then never completes:
+        the blocked write stalls the event loop, so a regression shows as a
+        hung test, not a red one (there is no pytest-timeout here). The test
+        database is a file, so a second pool is a genuine second
+        connection (as in test_issues.TestBlockingCycleCheckIsAtomic)."""
+        import asyncio
+        import os
+        import uuid
+        from datetime import datetime, timezone
+        from oxyde import AsyncDatabase, PoolSettings, execute_raw
+        from oxyde.db.transaction import AsyncTransaction
+        from app.services.ritual_service import RitualAlreadyResolvedError
+
+        with pytest.raises(TicketRitualsError):
+            await _try_close(test_issue, agent.id)
+        url = os.environ["DATABASE_URL"].replace("sqlite+aiosqlite:///", "sqlite:///")
+        rival = AsyncDatabase(url, name="rival", overwrite=True, settings=PoolSettings(max_connections=1))
+        await rival.connect()
+        try:
+            tx = AsyncTransaction(rival)
+            await tx.__aenter__()
+            await execute_raw("UPDATE ritual_rejections SET note = note WHERE 0", client=tx)
+            now = datetime.now(timezone.utc).isoformat()
+            await execute_raw(
+                "INSERT INTO ritual_attestations (id, ritual_id, issue_id, attested_by, attested_at, "
+                "note, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [str(uuid.uuid4()), gate_close_ritual.id, test_issue.id, owner.id, now, "ok", owner.id, now],
+                client=tx,
+            )
+            ours = asyncio.create_task(RitualService().reject_for_issue(
+                gate_close_ritual, test_issue.id, owner.id, "too late",
+            ))
+            await asyncio.sleep(0.5)
+            assert not ours.done(), "the reject must wait behind the rival's writer lock"
+            # Bounded for an ordinary slow commit; a missing lock stalls the
+            # event loop, which no wait_for can interrupt (see docstring).
+            await asyncio.wait_for(tx.__aexit__(None, None, None), timeout=10)  # the completion commits
+            with pytest.raises(RitualAlreadyResolvedError) as refused:
+                await asyncio.wait_for(ours, timeout=10)
+            assert refused.value.resolution == "approved"
+        finally:
+            await rival.disconnect()
+
+        assert await OxydeRitualRejection.objects.count() == 0
+        assert await _entries(test_issue, InboxEntryKind.GATE_REJECTED) == []
+
+    async def test_a_completion_between_the_reject_commit_and_its_inbox_entry_settles_it(
+        self, client, auth_headers, test_issue, agent, owner, gate_close_ritual, monkeypatch,
+    ):
+        """CHT-1617, found racing a real server: the reject commits, then a
+        completion supersedes the rejection before the requester's
+        "rejected" entry exists, so nothing settled it. Now the reject
+        settles its own entry when it finds the rejection superseded."""
+        from app.services.inbox_service import InboxService
+
+        with pytest.raises(TicketRitualsError):
+            await _try_close(test_issue, agent.id)
+        real_notify = InboxService.notify_gate_rejected
+
+        async def completion_lands_first(self, **kwargs):
+            await RitualService().complete_gate_ritual_for_issue(
+                ritual=gate_close_ritual, issue_id=test_issue.id, user_id=owner.id, note="ok",
+            )
+            await real_notify(self, **kwargs)
+
+        monkeypatch.setattr(InboxService, "notify_gate_rejected", completion_lands_first)
+
+        resp = await _reject(client, auth_headers, gate_close_ritual, test_issue, note="hold on")
+
+        assert resp.status_code == 200, resp.text
+        assert await _entries(test_issue, InboxEntryKind.GATE_REJECTED, recipient_user_id=agent.id, read_at=None) == []
+
+    async def test_a_rejection_superseded_before_notifying_tells_nobody(
+        self, client, auth_headers, test_issue, agent, owner, gate_close_ritual, monkeypatch,
+    ):
+        """CHT-1617 (PR #602 re-review): a completion that superseded the
+        rejection before the reject's notifications ran: no "rejected"
+        entry is written at all, for the requester or the agent's owner."""
+        real_after = RitualService._after_reject
+
+        async def completion_lands_first(self, ritual, issue_id, rejection):
+            await RitualService().complete_gate_ritual_for_issue(
+                ritual=gate_close_ritual, issue_id=test_issue.id, user_id=owner.id, note="ok",
+            )
+            await real_after(self, ritual, issue_id, rejection)
+
+        with pytest.raises(TicketRitualsError):
+            await _try_close(test_issue, agent.id)
+        monkeypatch.setattr(RitualService, "_after_reject", completion_lands_first)
+
+        resp = await _reject(client, auth_headers, gate_close_ritual, test_issue, note="hold on")
+
+        assert resp.status_code == 200, resp.text
+        assert await _entries(test_issue, InboxEntryKind.GATE_REJECTED) == []
+
+    async def test_the_reject_takes_the_writer_lock_before_reading(
+        self, client, auth_headers, test_issue, agent, gate_close_ritual, monkeypatch,
+    ):
+        """CHT-1617: the lock statement is the transaction's first, so a
+        concurrent completion waits for the reject instead of committing
+        under it."""
+        from app.services import ritual_service as module
+
+        with pytest.raises(TicketRitualsError):
+            await _try_close(test_issue, agent.id)
+        order = []
+        real_raw = module.execute_raw
+        real_read = RitualService.get_issue_attestation
+
+        async def spy_raw(sql, *args, **kwargs):
+            order.append(sql)
+            return await real_raw(sql, *args, **kwargs)
+
+        async def spy_read(self, ritual_id, issue_id):
+            order.append("read")
+            return await real_read(self, ritual_id, issue_id)
+
+        monkeypatch.setattr(module, "execute_raw", spy_raw)
+        monkeypatch.setattr(RitualService, "get_issue_attestation", spy_read)
+
+        resp = await _reject(client, auth_headers, gate_close_ritual, test_issue)
+
+        assert resp.status_code == 200, resp.text
+        assert order[:2] == ["UPDATE ritual_rejections SET note = note WHERE 0", "read"]
+
     async def test_a_review_race_rolls_the_withdrawal_back(
         self, client, auth_headers, test_issue, agent, review_close_ritual, monkeypatch,
     ):
