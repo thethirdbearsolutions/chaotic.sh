@@ -15,6 +15,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- On the page where you approve an app's access to Chaotic over OAuth, each Access choice (write, worker, triage, read) now shows its radio button inline before its name, lined up with the Projects checkboxes. Each button used to sit on a line of its own above its label (CHT-1598).
 - In the web app's Inbox, "Mark all read" now also clears an entry that arrived just before you clicked it. Such an entry could stay unread on screen until the next inbox change if the live update that normally refreshes the list did not get through (CHT-1527).
 - Issue history now shows status, priority and type changes in lowercase (`in_progress`) in `chaotic activity`, `chaotic await`, the MCP `activity_recent` tool, the Android app and the API, matching everywhere else. Upgrading the server also fixes older entries. In the web app a type change now reads "Changed type from Task to Bug" (CHT-1347).
 - When MCP `issue_update` or `issue_start` refuses to start or close a ticket because the sprint's rituals are unfinished, the error now lists each ritual: whether it needs a document or a link, and whether it is already attested and waiting for a person to approve. Before, an agent learned a document was needed only when its attest failed (CHT-1422).

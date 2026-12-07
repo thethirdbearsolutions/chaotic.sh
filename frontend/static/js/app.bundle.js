@@ -2631,12 +2631,12 @@ Follow the project default anyway?`))return;const s=c=>c==null?"unlimited":`${c}
              disconnecting this app won't revoke them, and revoking them won't disconnect the app.`:"";return`${i}.${s}`}function Oh(e,t){const n=['<option value="">Create a new agent</option>'];for(const i of e?e.agents:[]){const s=i.id===t?" selected":"",o=i.owned_by_viewer||!i.owner_name?"":` (${i.owner_name}'s)`;n.push(`<option value="${m(i.id)}"${s}>${u(i.name+o)}</option>`)}return n.join("")}function Hh(e){return!e||e.projects.length===0?'<p class="oauth-muted">This team has no projects yet.</p>':e.projects.map(t=>`
         <label class="oauth-check">
             <input type="checkbox" name="oauth-project" value="${m(t.id)}">
-            ${u(t.name)} <span class="oauth-muted">${u(t.key)}</span>
+            <span>${u(t.name)} <span class="oauth-muted">${u(t.key)}</span></span>
         </label>`).join("")}function ZS(e){return e.policies.map(t=>{const n=t.available&&t.requested,i=t.available?t.requested?"":" (not requested by the app)":" (coming soon)";return`
         <label class="oauth-check${n?"":" oauth-disabled"}">
             <input type="radio" name="oauth-policy" value="${m(t.name)}"
                 ${n?"":"disabled"} ${t.name==="write"&&n?"checked":""}>
-            ${u(t.name)}${u(i)}
+            <span>${u(t.name)}${u(i)}</span>
         </label>`}).join("")}function XS(e,t){const n=u(t.client.name),i=t.offline_access?`<p class="oauth-note">You stay signed in on this device while you use the app at least once every
              ${t.refresh_idle_days} days, for at most ${t.refresh_absolute_days} days. You can sign
              the device out at any time from Connected apps.</p>`:"";e.innerHTML=`
