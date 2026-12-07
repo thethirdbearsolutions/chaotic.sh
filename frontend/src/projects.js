@@ -69,6 +69,11 @@ export function chooseAllProjects() {
   setCurrentProject(null);
 }
 
+// A zero-point estimate charges nothing on close (CHT-1397). It is offered on
+// every scale, last, so the number-key shortcuts for the scale's own values
+// keep their keys; pickers give it no shortcut (CHT-1421).
+export const ZERO_ESTIMATE_OPTION = Object.freeze({ value: 0, label: '0 points' });
+
 // Estimate scale definitions
 const ESTIMATE_SCALES = {
   fibonacci: [
@@ -138,7 +143,7 @@ export function setProjects(newProjects) {
 export function getEstimateOptions(projectId) {
   const project = projects.find((p) => p.id === projectId);
   const scale = project?.estimate_scale || 'fibonacci';
-  return ESTIMATE_SCALES[scale] || ESTIMATE_SCALES.fibonacci;
+  return [...(ESTIMATE_SCALES[scale] || ESTIMATE_SCALES.fibonacci), ZERO_ESTIMATE_OPTION];
 }
 
 /**

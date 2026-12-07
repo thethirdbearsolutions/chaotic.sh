@@ -291,6 +291,56 @@ describe('inline-dropdown', () => {
             const dropdown = document.querySelector('.inline-dropdown');
             expect(dropdown.innerHTML).toContain('Set estimate');
         });
+
+        // CHT-1421: the zero-point option is offered but has no number key,
+        // so the scale's own values keep theirs.
+        it('offers a zero-point option with no number-key shortcut', async () => {
+            getEstimateOptions.mockReturnValue([
+                { value: null, label: 'No estimate' },
+                { value: 1, label: '1 point' },
+                { value: 0, label: '0 points' },
+            ]);
+            const mockEvent = {
+                preventDefault: vi.fn(),
+                currentTarget: {
+                    getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }),
+                },
+            };
+
+            await showInlineDropdown(mockEvent, 'estimate', 'issue-1');
+
+            const options = [...document.querySelectorAll('.inline-dropdown [data-field="estimate"]')];
+            const zero = options.find((b) => b.dataset.value === '0');
+            expect(zero).toBeTruthy();
+            expect(zero.textContent).toContain('0 points');
+            expect(zero.querySelector('.dropdown-shortcut')).toBeNull();
+            const one = options.find((b) => b.dataset.value === '1');
+            expect(one.querySelector('.dropdown-shortcut').textContent).toBe('1');
+        });
+
+        it('does not pick the zero-point option from a number key (CHT-1421)', async () => {
+            getEstimateOptions.mockReturnValue([
+                { value: null, label: 'No estimate' },
+                { value: 1, label: '1 point' },
+                { value: 0, label: '0 points' },
+            ]);
+            getCurrentDetailIssue.mockReturnValue({ id: 'issue-1', project_id: 'proj-1' });
+            const mockEvent = {
+                preventDefault: vi.fn(),
+                currentTarget: {
+                    getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }),
+                },
+            };
+
+            await showInlineDropdown(mockEvent, 'estimate', 'issue-1');
+            api.updateIssue.mockClear();
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
+
+            // Stray listeners from earlier tests may fire for other fields
+            // (see the Tab tests below); none may set the estimate.
+            const estimateCalls = api.updateIssue.mock.calls.filter(([, body]) => 'estimate' in body);
+            expect(estimateCalls).toEqual([]);
+        });
     });
 
     // CHT-1215: keyHandler/sprintKeyHandler closed on Escape and number-key

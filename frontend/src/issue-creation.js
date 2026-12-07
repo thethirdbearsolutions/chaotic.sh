@@ -413,7 +413,7 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
             ${estimateOptions.map(est => {
                 const strValue = est.value === null ? '' : String(est.value);
                 return `
-                <button class="dropdown-option ${strValue === currentEstimate ? 'selected' : ''}" data-action="set-create-field" data-field="estimate" data-value="${escapeAttr(strValue)}" data-label="${escapeAttr(est.value ? est.label : 'Estimate')}">
+                <button class="dropdown-option ${strValue === currentEstimate ? 'selected' : ''}" data-action="set-create-field" data-field="estimate" data-value="${escapeAttr(strValue)}" data-label="${escapeAttr(est.value !== null ? est.label : 'Estimate')}">
                     <span>${escapeHtml(est.label)}</span>
                 </button>
             `}).join('')}
