@@ -9115,6 +9115,19 @@ button.stat-card-link:hover .stat-note {
 .oauth-muted { color: var(--text-muted); font-size: var(--font-sm); }
 .oauth-note { color: var(--text-secondary); }
 .oauth-check { display: block; margin: var(--space-xs) 0; }
+/* The global input rule makes every input full width and padded; the
+   Access radios sat on a line of their own above their labels. Size
+   them like the Projects checkboxes, inline before the text (CHT-1598). */
+.oauth-check input[type="radio"] {
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    margin: 0 var(--space-xs) 0 0;
+    vertical-align: middle;
+    accent-color: var(--accent-color);
+    cursor: pointer;
+}
+.oauth-check input[type="radio"]:disabled { cursor: not-allowed; }
 .oauth-disabled { color: var(--text-muted); }
 .oauth-actions { display: flex; justify-content: flex-end; gap: var(--space-md); }
 
