@@ -4,7 +4,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from oxyde import IntegrityError
+from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic
 
 from app.enums import (
@@ -1923,6 +1923,13 @@ class RitualService:
 
         try:
             async with atomic():
+                # Take SQLite's writer lock before reading (CHT-1617). A
+                # deferred transaction only locks at its first write, so a
+                # gate completion could commit between the approval check
+                # below and the insert, leaving a rejection on an approved
+                # gate. Taken first, a completion either committed before
+                # (and is seen) or waits for this commit.
+                await execute_raw("UPDATE ritual_rejections SET note = note WHERE 0")
                 attestation = await self.get_issue_attestation(ritual.id, issue_id)
                 if attestation is not None and attestation.approved_at is not None:
                     raise RitualAlreadyResolvedError(
@@ -2018,6 +2025,12 @@ class RitualService:
                     note=note,
                     **record,
                 )
+                # Checked again now the row is written: an approval that
+                # got in anyway (a database without the lock above) wins,
+                # and this reject rolls back with no record or inbox entry.
+                late = await self.get_issue_attestation(ritual.id, issue_id)
+                if late is not None and late.approved_at is not None:
+                    raise RitualAlreadyResolvedError("approved", late.approved_by, late.approved_at)
                 # Same shape as RITUAL_ATTESTED: the ritual in field_name, the
                 # note (here the reason) in new_value.
                 await OxydeIssueActivity.objects.create(

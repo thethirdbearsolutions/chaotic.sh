@@ -55,6 +55,18 @@ async def agent(db, test_team, test_project, owner):
     )
 
 
+def _fake_open_request(requester):
+    """An open gate request from `requester`, for a test whose first
+    attestation read is made blind."""
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    async def fake(self, ritual_id, issue_id):
+        return SimpleNamespace(requested_by_id=requester.id, requested_at=datetime.now(timezone.utc))
+
+    return fake
+
+
 async def _try_close(issue, user_id: str):
     issue = await OxydeIssue.objects.get(id=issue.id)
     return await IssueService().update(
@@ -485,6 +497,68 @@ class TestReviewFindings:
         assert resp.json()["detail"]["resolution"] == "rejected"
         assert resp.json()["detail"]["resolved_by"] == test_user.id
         assert await OxydeRitualRejection.objects.count() == 1
+
+    async def test_a_gate_completed_during_the_reject_wins(
+        self, client, auth_headers, test_user, test_issue, agent, owner, gate_close_ritual, monkeypatch,
+    ):
+        """CHT-1617: a gate completion that commits between the reject's
+        approval check and its insert (simulated by a first read that
+        misses it) leaves no rejection, no activity and no "rejected"
+        inbox entry; the reject answers 409 approved."""
+        with pytest.raises(TicketRitualsError):
+            await _try_close(test_issue, agent.id)
+        await RitualService().complete_gate_ritual_for_issue(
+            ritual=gate_close_ritual, issue_id=test_issue.id, user_id=owner.id, note="ok",
+        )
+
+        real = RitualService.get_issue_attestation
+        calls = {"n": 0}
+
+        async def blind_first_read(self, ritual_id, issue_id):
+            calls["n"] += 1
+            return None if calls["n"] == 1 else await real(self, ritual_id, issue_id)
+
+        monkeypatch.setattr(RitualService, "get_issue_attestation", blind_first_read)
+        # The first read is blind, so the open request must still be found.
+        monkeypatch.setattr(RitualService, "_open_gate_request", _fake_open_request(agent))
+
+        resp = await _reject(client, auth_headers, gate_close_ritual, test_issue, note="too late")
+
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["resolution"] == "approved"
+        assert resp.json()["detail"]["resolved_by"] == owner.id
+        assert await OxydeRitualRejection.objects.count() == 0
+        assert await _entries(test_issue, InboxEntryKind.GATE_REJECTED) == []
+
+    async def test_the_reject_takes_the_writer_lock_before_reading(
+        self, client, auth_headers, test_issue, agent, gate_close_ritual, monkeypatch,
+    ):
+        """CHT-1617: the lock statement is the transaction's first, so a
+        concurrent completion waits for the reject instead of committing
+        under it."""
+        from app.services import ritual_service as module
+
+        with pytest.raises(TicketRitualsError):
+            await _try_close(test_issue, agent.id)
+        order = []
+        real_raw = module.execute_raw
+        real_read = RitualService.get_issue_attestation
+
+        async def spy_raw(sql, *args, **kwargs):
+            order.append(sql)
+            return await real_raw(sql, *args, **kwargs)
+
+        async def spy_read(self, ritual_id, issue_id):
+            order.append("read")
+            return await real_read(self, ritual_id, issue_id)
+
+        monkeypatch.setattr(module, "execute_raw", spy_raw)
+        monkeypatch.setattr(RitualService, "get_issue_attestation", spy_read)
+
+        resp = await _reject(client, auth_headers, gate_close_ritual, test_issue)
+
+        assert resp.status_code == 200, resp.text
+        assert order[:2] == ["UPDATE ritual_rejections SET note = note WHERE 0", "read"]
 
     async def test_a_review_race_rolls_the_withdrawal_back(
         self, client, auth_headers, test_issue, agent, review_close_ritual, monkeypatch,
