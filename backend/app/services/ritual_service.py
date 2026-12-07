@@ -2097,6 +2097,16 @@ class RitualService:
             await inbox.notify_gate_rejected(
                 ritual=ritual, issue=issue, project=project, rejection=rejection,
             )
+            # A completion or re-attest that committed after the reject
+            # but before the entry above existed superseded the rejection
+            # with nothing yet to settle; settle it now (CHT-1617). One
+            # landing after this read finds the entry and settles it.
+            fresh = await OxydeRitualRejection.objects.get_or_none(id=rejection.id)
+            if fresh is not None and fresh.superseded_at is not None and fresh.attested_by_id:
+                await inbox.resolve_rejected(
+                    ritual_id=ritual.id, issue_id=issue_id,
+                    recipient_user_ids=[fresh.attested_by_id],
+                )
         except Exception:
             logger.exception(
                 "Failed to notify the attester of a reject ritual=%s issue=%s",

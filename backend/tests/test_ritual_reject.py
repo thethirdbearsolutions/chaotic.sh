@@ -530,6 +530,32 @@ class TestReviewFindings:
         assert await OxydeRitualRejection.objects.count() == 0
         assert await _entries(test_issue, InboxEntryKind.GATE_REJECTED) == []
 
+    async def test_a_completion_between_the_reject_commit_and_its_inbox_entry_settles_it(
+        self, client, auth_headers, test_issue, agent, owner, gate_close_ritual, monkeypatch,
+    ):
+        """CHT-1617, found racing a real server: the reject commits, then a
+        completion supersedes the rejection before the requester's
+        "rejected" entry exists, so nothing settled it. Now the reject
+        settles its own entry when it finds the rejection superseded."""
+        from app.services.inbox_service import InboxService
+
+        with pytest.raises(TicketRitualsError):
+            await _try_close(test_issue, agent.id)
+        real_notify = InboxService.notify_gate_rejected
+
+        async def completion_lands_first(self, **kwargs):
+            await RitualService().complete_gate_ritual_for_issue(
+                ritual=gate_close_ritual, issue_id=test_issue.id, user_id=owner.id, note="ok",
+            )
+            await real_notify(self, **kwargs)
+
+        monkeypatch.setattr(InboxService, "notify_gate_rejected", completion_lands_first)
+
+        resp = await _reject(client, auth_headers, gate_close_ritual, test_issue, note="hold on")
+
+        assert resp.status_code == 200, resp.text
+        assert await _entries(test_issue, InboxEntryKind.GATE_REJECTED, recipient_user_id=agent.id, read_at=None) == []
+
     async def test_the_reject_takes_the_writer_lock_before_reading(
         self, client, auth_headers, test_issue, agent, gate_close_ritual, monkeypatch,
     ):
