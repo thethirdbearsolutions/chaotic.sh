@@ -266,7 +266,7 @@ def register(cli):
         table.add_column("Name")
         table.add_column("Scope")
         table.add_column("Kind")
-        table.add_column("Created By")
+        table.add_column("Owner")
         table.add_column("Created At")
 
         for a, nested in _grouped_by_registrar(agents):
@@ -293,9 +293,9 @@ def register(cli):
                 # under its name: the table has no width for a column.
                 handle_markup = f"[dim]@{esc(a['mention_handle'])}[/dim]"
                 name_markup = f"{name_markup}\n    {handle_markup}" if nested else f"{name_markup}\n{handle_markup}"
-            created_by = a.get("parent_user_name", "Unknown")
+            owner = a.get("parent_user_name", "Unknown")
             created_at = a["created_at"][:10]
-            table.add_row(agent_id, markup(name_markup), scope, kind, created_by, created_at)
+            table.add_row(agent_id, markup(name_markup), scope, kind, owner, created_at)
 
         console.print(table)
 

@@ -534,7 +534,10 @@ class InboxService:
                 f"{'them' if revoked != 1 else 'it'} has stopped."
             )
         if new_owner is not None:
-            parts.append(f"{new_owner.name} now owns the agent.")
+            parts.append(
+                "You now own the agent." if new_owner.id == recipient_user_id
+                else f"{new_owner.name} now owns the agent."
+            )
         parts.append("Mint a replacement key with `chaotic agent keys create` if it is still in use.")
         entry = await OxydeInboxEntry.objects.create(
             recipient_user_id=recipient_user_id,

@@ -354,7 +354,8 @@ class TeamService:
 
     async def acting_owner_ids(self, team_id: str, *, excluding: str | None = None) -> list[str]:
         """The team's owners who can act as one (a person with an active
-        account, as _ANOTHER_OWNER counts them), longest-standing first,
+        account, as _ANOTHER_OWNER counts them), earliest-joined first (by
+        team membership, not by when they became owner),
         without ``excluding`` (CHT-1848). Who inherits the agents of a
         member who leaves (PR #455 review 3)."""
         rows = await execute_raw(
