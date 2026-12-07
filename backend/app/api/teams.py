@@ -374,10 +374,11 @@ async def remove_member(
         # outlive that admin's later demotion (CHT-1530).
         owners = await team_service.acting_owner_ids(team_id, excluding=user_id)
         new_owner_id = owners[0] if owners else None
-        if new_owner_id is None and user_id != current_user.id:
+        if new_owner_id is None and user_id != current_user.id and not current_user.is_agent:
             # No owner can act (an agent's OWNER row, a deactivated
             # account): the admin removing them keeps the agents reachable
             # rather than leaving them with the ex-member (PR #600 review 2).
+            # Never an agent: no agent is another agent's parent.
             new_owner_id = current_user.id
         released = await agent_service.release_member_agents(
             team_id, user_id, new_owner_id, actor_id=current_user.id,
