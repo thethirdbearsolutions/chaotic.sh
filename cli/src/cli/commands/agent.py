@@ -266,7 +266,7 @@ def register(cli):
         table.add_column("Name")
         table.add_column("Scope")
         table.add_column("Kind")
-        table.add_column("Created By")
+        table.add_column("Owner")
         table.add_column("Created At")
 
         for a, nested in _grouped_by_registrar(agents):
