@@ -13,7 +13,7 @@ import { closeAllDropdowns, registerDropdownClickOutside, setDropdownKeyHandler,
 import { getStatusIcon, getPriorityIcon, renderIssueRow, renderIssues } from './issue-list.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
 import { registerActions } from './event-delegation.js';
-import { formatEstimate, getEstimateOptions } from './projects.js';
+import { formatEstimate, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
 import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList, getAssigneeById } from './assignees.js';
 import { updateSprintCacheForProject } from './sprints.js';
 import { updateSprintBudgetBar } from './issues-view.js';
@@ -205,7 +205,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         dropdown.innerHTML = `
             <div class="dropdown-header">Set estimate...</div>
             ${estimateOptions.map((est, i) => `
-                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="estimate" data-value="${est.value}">
+                <button class="dropdown-option${est.value === 0 ? ' dropdown-option-zero-estimate' : ''}" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="estimate" data-value="${est.value}"${est.value === 0 ? ` title="${escapeAttr(ZERO_ESTIMATE_HINT)}"` : ''}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                     <span>${est.label}</span>
                     ${i < 9 && est.value !== 0 ? `<span class="dropdown-shortcut">${i}</span>` : ''}

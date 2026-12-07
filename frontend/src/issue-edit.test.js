@@ -31,6 +31,7 @@ vi.mock('./utils.js', () => ({
 }));
 
 vi.mock('./projects.js', () => ({
+    ZERO_ESTIMATE_HINT: 'zero hint',
     getEstimateOptions: vi.fn(() => [
         { value: null, label: 'None' },
         { value: 1, label: '1' },

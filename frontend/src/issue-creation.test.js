@@ -23,6 +23,7 @@ vi.mock('./api.js', () => ({
 }));
 
 vi.mock('./projects.js', () => ({
+    ZERO_ESTIMATE_HINT: 'zero hint',
     getProjects: vi.fn(() => [
         { id: 'proj-1', key: 'TST', name: 'Test Project' },
         { id: 'proj-2', key: 'OTH', name: 'Other Project' },
@@ -1026,6 +1027,7 @@ describe('issue-creation', () => {
             const options = [...document.querySelectorAll('.inline-dropdown [data-field="estimate"]')];
             expect(options.find((b) => b.dataset.value === '').dataset.label).toBe('Estimate');
             expect(options.find((b) => b.dataset.value === '0').dataset.label).toBe('0 points');
+            expect(options.find((b) => b.dataset.value === '0').getAttribute('title')).toBe('zero hint');
         });
 
         it('creates sprint dropdown after loading sprints', async () => {

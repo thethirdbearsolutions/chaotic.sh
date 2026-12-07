@@ -74,6 +74,10 @@ export function chooseAllProjects() {
 // keep their keys; pickers give it no shortcut (CHT-1421).
 export const ZERO_ESTIMATE_OPTION = Object.freeze({ value: 0, label: '0 points' });
 
+// Shown on the zero option in every picker: how it differs from "No
+// estimate", which a close charges as 1 point (CHT-1421).
+export const ZERO_ESTIMATE_HINT = 'Charges nothing when the issue closes. "No estimate" counts as 1 point.';
+
 // Estimate scale definitions
 const ESTIMATE_SCALES = {
   fibonacci: [

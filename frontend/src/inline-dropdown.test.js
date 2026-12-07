@@ -65,6 +65,7 @@ vi.mock('./utils.js', () => ({
 }));
 
 vi.mock('./projects.js', () => ({
+    ZERO_ESTIMATE_HINT: 'zero hint',
     formatEstimate: vi.fn((e) => e ? `${e}pt` : 'None'),
     getEstimateOptions: vi.fn(() => [{ value: null, label: 'None' }, { value: 1, label: '1' }]),
 }));
@@ -314,6 +315,8 @@ describe('inline-dropdown', () => {
             expect(zero).toBeTruthy();
             expect(zero.textContent).toContain('0 points');
             expect(zero.querySelector('.dropdown-shortcut')).toBeNull();
+            expect(zero.classList.contains('dropdown-option-zero-estimate')).toBe(true);
+            expect(zero.getAttribute('title')).toBe('zero hint');
             const one = options.find((b) => b.dataset.value === '1');
             expect(one.querySelector('.dropdown-shortcut').textContent).toBe('1');
         });

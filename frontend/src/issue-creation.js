@@ -7,7 +7,7 @@
 import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabelsLabel, renderCreateIssueLabelDropdown } from './inline-dropdown.js';
 import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from './storage.js';
 import { api } from './api.js';
-import { getProjects, getEstimateOptions } from './projects.js';
+import { getProjects, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
 import { getCurrentView, getLabels, setLabels, getCurrentTeam, getCurrentProject } from './state.js';
 import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside, markModalDirty, clearModalDirty, setModalDraftKeeps } from './ui.js';
 import { viewIssue } from './issue-detail-view.js';
@@ -413,7 +413,7 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
             ${estimateOptions.map(est => {
                 const strValue = est.value === null ? '' : String(est.value);
                 return `
-                <button class="dropdown-option ${strValue === currentEstimate ? 'selected' : ''}" data-action="set-create-field" data-field="estimate" data-value="${escapeAttr(strValue)}" data-label="${escapeAttr(est.value !== null ? est.label : 'Estimate')}">
+                <button class="dropdown-option ${strValue === currentEstimate ? 'selected' : ''}${est.value === 0 ? ' dropdown-option-zero-estimate' : ''}" data-action="set-create-field" data-field="estimate" data-value="${escapeAttr(strValue)}" data-label="${escapeAttr(est.value !== null ? est.label : 'Estimate')}"${est.value === 0 ? ` title="${escapeAttr(ZERO_ESTIMATE_HINT)}"` : ''}>
                     <span>${escapeHtml(est.label)}</span>
                 </button>
             `}).join('')}
