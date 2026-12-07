@@ -23,6 +23,7 @@ vi.mock('./api.js', () => ({
 }));
 
 vi.mock('./projects.js', () => ({
+    ZERO_ESTIMATE_HINT: 'zero hint',
     getProjects: vi.fn(() => [
         { id: 'proj-1', key: 'TST', name: 'Test Project' },
         { id: 'proj-2', key: 'OTH', name: 'Other Project' },
@@ -118,6 +119,7 @@ import { viewIssue } from './issue-detail-view.js';
 import { loadIssues } from './issues-view.js';
 import { loadMyIssues } from './dashboard.js';
 import { getAssigneeOptionList } from './assignees.js';
+import { getEstimateOptions } from './projects.js';
 
 function setupModalDOM() {
     document.body.innerHTML = `
@@ -412,6 +414,17 @@ describe('issue-creation', () => {
             );
         });
 
+        it('sends a zero-point estimate as 0, not null (CHT-1421)', async () => {
+            document.getElementById('create-issue-title').value = 'Test';
+            document.getElementById('create-issue-estimate').value = '0';
+
+            await handleCreateSubIssue('parent-1', 'proj-1');
+
+            expect(api.createIssue).toHaveBeenCalledWith('proj-1',
+                expect.objectContaining({ estimate: 0 })
+            );
+        });
+
         it('sends null estimate when empty', async () => {
             document.getElementById('create-issue-title').value = 'Test';
             document.getElementById('create-issue-estimate').value = '';
@@ -497,6 +510,15 @@ describe('issue-creation', () => {
 
             expect(showToast).toHaveBeenCalledWith('Please enter a title', 'error');
             expect(api.createIssue).not.toHaveBeenCalled();
+        });
+
+        it('sends a zero-point estimate as 0 from New Issue (CHT-1421)', async () => {
+            document.getElementById('create-issue-title').value = 'Free';
+            document.getElementById('create-issue-estimate').value = '0';
+
+            await handleCreateIssueNew();
+
+            expect(api.createIssue.mock.calls[0][1].estimate).toBe(0);
         });
 
         it('creates issue with full payload', async () => {
@@ -1000,6 +1022,21 @@ describe('issue-creation', () => {
             const dropdown = document.querySelector('.inline-dropdown');
             expect(dropdown.innerHTML).toContain('Estimate');
             expect(dropdown.querySelectorAll('[data-field="estimate"]').length).toBe(3);
+        });
+
+        it('labels the zero-point option with its own label, not the placeholder (CHT-1421)', async () => {
+            getEstimateOptions.mockReturnValueOnce([
+                { value: null, label: 'No estimate' },
+                { value: 1, label: '1 point' },
+                { value: 0, label: '0 points' },
+            ]);
+            const btn = document.querySelector('[data-dropdown-type="estimate"]');
+            await toggleCreateIssueDropdown('estimate', { currentTarget: btn });
+
+            const options = [...document.querySelectorAll('.inline-dropdown [data-field="estimate"]')];
+            expect(options.find((b) => b.dataset.value === '').dataset.label).toBe('Estimate');
+            expect(options.find((b) => b.dataset.value === '0').dataset.label).toBe('0 points');
+            expect(options.find((b) => b.dataset.value === '0').getAttribute('title')).toBe('zero hint');
         });
 
         it('creates sprint dropdown after loading sprints', async () => {

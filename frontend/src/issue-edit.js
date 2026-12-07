@@ -8,7 +8,7 @@ import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
 import { showModal, closeModal, showToast, showApiError, setModalDraftKeeps } from './ui.js';
 import { escapeHtml, escapeAttr } from './utils.js';
-import { getEstimateOptions, loadProjects } from './projects.js';
+import { getEstimateOptions, loadProjects, ZERO_ESTIMATE_HINT } from './projects.js';
 import { viewIssue, syncDescriptionDraftBadge } from './issue-detail-view.js';
 import { navigateTo } from './router.js';
 import { loadIssues } from './issues-view.js';
@@ -23,7 +23,7 @@ export async function showEditIssueModal(issueId) {
         const estimateOptions = getEstimateOptions(issue.project_id);
 
         const estimateSelectOptions = estimateOptions.map(opt => `
-            <option value="${opt.value === null ? '' : opt.value}" ${issue.estimate === opt.value ? 'selected' : ''}>${escapeHtml(opt.label)}</option>
+            <option value="${opt.value === null ? '' : opt.value}" ${issue.estimate === opt.value ? 'selected' : ''}${opt.value === 0 ? ` title="${escapeAttr(ZERO_ESTIMATE_HINT)}"` : ''}>${escapeHtml(opt.label)}</option>
         `).join('');
 
         document.getElementById('modal-title').textContent = 'Edit Issue';

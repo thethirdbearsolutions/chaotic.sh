@@ -13,7 +13,7 @@ import { closeAllDropdowns, registerDropdownClickOutside, setDropdownKeyHandler,
 import { getStatusIcon, getPriorityIcon, renderIssueRow, renderIssues } from './issue-list.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
 import { registerActions } from './event-delegation.js';
-import { formatEstimate, getEstimateOptions } from './projects.js';
+import { formatEstimate, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
 import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList, getAssigneeById } from './assignees.js';
 import { updateSprintCacheForProject } from './sprints.js';
 import { updateSprintBudgetBar } from './issues-view.js';
@@ -205,10 +205,10 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         dropdown.innerHTML = `
             <div class="dropdown-header">Set estimate...</div>
             ${estimateOptions.map((est, i) => `
-                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="estimate" data-value="${est.value}">
+                <button class="dropdown-option${est.value === 0 ? ' dropdown-option-zero-estimate' : ''}" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="estimate" data-value="${est.value}"${est.value === 0 ? ` title="${escapeAttr(ZERO_ESTIMATE_HINT)}"` : ''}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                     <span>${est.label}</span>
-                    ${i < 9 ? `<span class="dropdown-shortcut">${i}</span>` : ''}
+                    ${i < 9 && est.value !== 0 ? `<span class="dropdown-shortcut">${i}</span>` : ''}
                 </button>
             `).join('')}
         `;
@@ -410,9 +410,14 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
             updateIssueField(issueId, 'priority', PRIORITY_OPTIONS[num]);
             shouldClose = true;
         } else if (type === 'estimate') {
-            const issue = getCurrentDetailIssue();
-            const estimateOptions = getEstimateOptions(issue?.project_id);
-            if (num >= 0 && num < estimateOptions.length) {
+            // The same scale the options were drawn from: the list row's
+            // project, else the open issue's. Reading only the open issue
+            // mapped keys on a list row to another scale's values.
+            const row = document.querySelector(`.issue-row[data-issue-id="${issueId}"]`);
+            const estimateOptions = getEstimateOptions(row?.dataset.projectId || getCurrentDetailIssue()?.project_id);
+            // The zero option has no number key (CHT-1421): it sits last, so
+            // a key would land on a different value per scale.
+            if (num >= 0 && num < estimateOptions.length && estimateOptions[num].value !== 0) {
                 updateIssueField(issueId, 'estimate', estimateOptions[num].value);
                 shouldClose = true;
             }
