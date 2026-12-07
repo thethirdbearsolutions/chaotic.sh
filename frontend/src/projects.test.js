@@ -133,6 +133,22 @@ describe('getEstimateOptions', () => {
     const options = getEstimateOptions('unknown');
     expect(options.some((o) => o.value === 5)).toBe(true);
   });
+
+  it.each(['fibonacci', 'linear', 'powers_of_2', 'tshirt'])(
+    'offers a zero-point option last on the %s scale (CHT-1421)',
+    (scale) => {
+      setProjects([{ id: 'proj-1', name: 'Test', estimate_scale: scale }]);
+      const options = getEstimateOptions('proj-1');
+      expect(options[0].value).toBe(null);
+      expect(options.at(-1)).toEqual({ value: 0, label: '0 points' });
+      expect(options.filter((o) => o.value === 0)).toHaveLength(1);
+    }
+  );
+
+  it('formats 0 from the option on the tshirt scale too (CHT-1421)', () => {
+    setProjects([{ id: 'proj-1', name: 'Test', estimate_scale: 'tshirt' }]);
+    expect(formatEstimate(0, 'proj-1')).toBe('0 points');
+  });
 });
 
 describe('formatEstimate', () => {

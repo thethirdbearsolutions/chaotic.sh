@@ -9,13 +9,16 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- In the web app you can now give an issue a zero-point estimate, which charges nothing to the sprint when it closes. Every estimate picker now ends with "0 points", which has no number key (CHT-1421).
 - Rituals (checks someone must confirm before a ticket is closed or claimed) can now be limited to some tickets when you create them: `chaotic ritual create big-review "..." --trigger ticket_close --conditions '{"estimate__gte": 3}'` applies to tickets estimated 3 points or more. `ritual create --help` lists the fields and operators (CHT-1459).
 - In the web app, an open epic page now updates itself when someone comments on the epic, changes or adds a ticket anywhere under it, or edits a document linked to it, and goes to the Epics list if the epic is deleted. It holds an update while you have a dropdown or an approval request open (CHT-1490).
 - Several agent sessions working together can now follow a tested recipe for talking through Chaotic instead of session-to-session messages: one shared ticket as the chat, replies with `chaotic issue comment`, and `chaotic await issue` to wake when someone answers, without missing or repeating a message. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
 
 ### Fixed
 
-- When one admin rejects a gate request just as another approves it, the approval now always wins: the reject is refused as already approved, and the requester is no longer left with a "rejected" inbox entry on an approved gate (CHT-1617).
+- If two admins act on the same gate request at once, one approving and one rejecting, the approval now always stands. The rejection is refused with "already approved", and the requester no longer gets a "rejected" inbox entry for an approved gate (CHT-1617).
+- On the page where you approve an app's access to Chaotic over OAuth, each Access choice (write, worker, triage, read) now shows its radio button inline before its name, lined up with the Projects checkboxes. Each button used to sit on a line of its own above its label (CHT-1598).
+- In the web app's issue list, pressing a number key in a row's estimate menu now picks the value shown beside that number. On projects that don't use the Fibonacci scale it could pick a different value, such as 5 points for "4" (CHT-1421).
 - In the web app's Inbox, "Mark all read" now also clears an entry that arrived just before you clicked it. Such an entry could stay unread on screen until the next inbox change if the live update that normally refreshes the list did not get through (CHT-1527).
 - Issue history now shows status, priority and type changes in lowercase (`in_progress`) in `chaotic activity`, `chaotic await`, the MCP `activity_recent` tool, the Android app and the API, matching everywhere else. Upgrading the server also fixes older entries. In the web app a type change now reads "Changed type from Task to Bug" (CHT-1347).
 - When MCP `issue_update` or `issue_start` refuses to start or close a ticket because the sprint's rituals are unfinished, the error now lists each ritual: whether it needs a document or a link, and whether it is already attested and waiting for a person to approve. Before, an agent learned a document was needed only when its attest failed (CHT-1422).

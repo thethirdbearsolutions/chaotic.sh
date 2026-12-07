@@ -3569,6 +3569,13 @@ input[type="checkbox"] {
     border-bottom: 1px solid var(--border-color);
 }
 
+/* The zero-point estimate sits last, apart from the scale (CHT-1421).
+   Two classes, so it outranks .dropdown-option's `border: none`. */
+.dropdown-option.dropdown-option-zero-estimate {
+    border-top: 1px solid var(--border-color);
+    margin-top: var(--space-xs);
+}
+
 .dropdown-option {
     display: flex;
     align-items: center;
@@ -9114,7 +9121,34 @@ button.stat-card-link:hover .stat-note {
 .oauth-warning { color: var(--warning-color); }
 .oauth-muted { color: var(--text-muted); font-size: var(--font-sm); }
 .oauth-note { color: var(--text-secondary); }
-.oauth-check { display: block; margin: var(--space-xs) 0; }
+.oauth-check {
+    /* The control, then its text in one span: a wrapped name hangs under
+       the text, and the whole row takes the click and the cursor, like
+       .radio-label (CHT-1598). */
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-sm);
+    margin: var(--space-xs) 0;
+    cursor: pointer;
+}
+.oauth-check.oauth-disabled { cursor: not-allowed; }
+/* The global input rule (full width, padded) put each Access radio on a
+   line of its own above its label. Size radios and checkboxes alike. */
+.oauth-check input[type="radio"],
+.oauth-check input[type="checkbox"] {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    /* Centre the 16px control on the first line of text: 1lh must measure
+       the row's line, so the input takes the row's font size and line
+       height rather than the global input rule's 14px. */
+    font-size: inherit;
+    line-height: inherit;
+    margin: calc((1lh - 16px) / 2) 0 0;
+    accent-color: var(--accent-color);
+    cursor: inherit;
+}
 .oauth-disabled { color: var(--text-muted); }
 .oauth-actions { display: flex; justify-content: flex-end; gap: var(--space-md); }
 

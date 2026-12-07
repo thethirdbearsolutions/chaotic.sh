@@ -65,6 +65,7 @@ vi.mock('./utils.js', () => ({
 }));
 
 vi.mock('./projects.js', () => ({
+    ZERO_ESTIMATE_HINT: 'zero hint',
     formatEstimate: vi.fn((e) => e ? `${e}pt` : 'None'),
     getEstimateOptions: vi.fn(() => [{ value: null, label: 'None' }, { value: 1, label: '1' }]),
 }));
@@ -290,6 +291,89 @@ describe('inline-dropdown', () => {
 
             const dropdown = document.querySelector('.inline-dropdown');
             expect(dropdown.innerHTML).toContain('Set estimate');
+        });
+
+        // CHT-1421: the zero-point option is offered but has no number key,
+        // so the scale's own values keep theirs.
+        it('offers a zero-point option with no number-key shortcut', async () => {
+            getEstimateOptions.mockReturnValue([
+                { value: null, label: 'No estimate' },
+                { value: 1, label: '1 point' },
+                { value: 0, label: '0 points' },
+            ]);
+            const mockEvent = {
+                preventDefault: vi.fn(),
+                currentTarget: {
+                    getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }),
+                },
+            };
+
+            await showInlineDropdown(mockEvent, 'estimate', 'issue-1');
+
+            const options = [...document.querySelectorAll('.inline-dropdown [data-field="estimate"]')];
+            const zero = options.find((b) => b.dataset.value === '0');
+            expect(zero).toBeTruthy();
+            expect(zero.textContent).toContain('0 points');
+            expect(zero.querySelector('.dropdown-shortcut')).toBeNull();
+            expect(zero.classList.contains('dropdown-option-zero-estimate')).toBe(true);
+            expect(zero.getAttribute('title')).toBe('zero hint');
+            const one = options.find((b) => b.dataset.value === '1');
+            expect(one.querySelector('.dropdown-shortcut').textContent).toBe('1');
+        });
+
+        it('maps number keys on a list row to that row\'s scale, not the open issue\'s (CHT-1421 review)', async () => {
+            document.body.insertAdjacentHTML('beforeend',
+                '<div class="issue-row" data-issue-id="row-1" data-project-id="linear-proj"></div>');
+            getCurrentDetailIssue.mockReturnValue(null);
+            getEstimateOptions.mockImplementation((projectId) => projectId === 'linear-proj'
+                ? [{ value: null, label: 'None' }, { value: 1, label: '1' }, { value: 2, label: '2' },
+                    { value: 3, label: '3' }, { value: 4, label: '4' }]
+                : [{ value: null, label: 'None' }, { value: 1, label: '1' }, { value: 2, label: '2' },
+                    { value: 3, label: '3' }, { value: 5, label: '5' }]);
+            const mockEvent = {
+                preventDefault: vi.fn(),
+                currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }) },
+            };
+
+            await showInlineDropdown(mockEvent, 'estimate', 'row-1');
+            api.updateIssue.mockClear();
+            api.updateIssue.mockResolvedValue({ id: 'row-1', estimate: 4 });
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true }));
+
+            // Stray handlers from earlier tests answer for their own issues.
+            const sent = api.updateIssue.mock.calls
+                .filter(([id, body]) => id === 'row-1' && 'estimate' in body).map(([, body]) => body.estimate);
+            expect(sent).toEqual([4]);
+            getEstimateOptions.mockReset();
+        });
+
+        it('does not pick the zero-point option from a number key (CHT-1421)', async () => {
+            getEstimateOptions.mockReturnValue([
+                { value: null, label: 'No estimate' },
+                { value: 1, label: '1 point' },
+                { value: 0, label: '0 points' },
+            ]);
+            getCurrentDetailIssue.mockReturnValue({ id: 'issue-1', project_id: 'proj-1' });
+            const mockEvent = {
+                preventDefault: vi.fn(),
+                currentTarget: {
+                    getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }),
+                },
+            };
+
+            await showInlineDropdown(mockEvent, 'estimate', 'issue-1');
+            api.updateIssue.mockClear();
+            api.updateIssue.mockResolvedValue({ id: 'issue-1', estimate: 1 });
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
+
+            // Stray listeners from earlier tests may fire for other fields
+            // (see the Tab tests below); none may set the estimate.
+            const estimateCalls = () => api.updateIssue.mock.calls.filter(([, body]) => 'estimate' in body);
+            expect(estimateCalls()).toEqual([]);
+
+            // The handler is live: key 1 still sets 1 point.
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+            expect(estimateCalls().map(([, body]) => body.estimate)).toEqual([1]);
         });
     });
 

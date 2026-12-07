@@ -31,6 +31,7 @@ vi.mock('./utils.js', () => ({
 }));
 
 vi.mock('./projects.js', () => ({
+    ZERO_ESTIMATE_HINT: 'zero hint',
     getEstimateOptions: vi.fn(() => [
         { value: null, label: 'None' },
         { value: 1, label: '1' },
@@ -65,6 +66,7 @@ import { loadIssues } from './issues-view.js';
 import { registerActions } from './event-delegation.js';
 import { getDescriptionDraft, setDescriptionDraft, getDescriptionDraftBase } from './storage.js';
 import { showEditIssueModal, handleUpdateIssue, deleteIssue } from './issue-edit.js';
+import { getEstimateOptions } from './projects.js';
 
 const issueEditActions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
 
@@ -107,6 +109,23 @@ describe('issue-edit', () => {
             expect(document.getElementById('edit-issue-title').value).toBe('Test Issue');
             expect(document.getElementById('edit-issue-description').value).toBe('Original description');
             expect(showModal).toHaveBeenCalled();
+        });
+
+        it('shows a zero estimate as 0 points and keeps it on save (CHT-1421)', async () => {
+            getEstimateOptions.mockReturnValueOnce([
+                { value: null, label: 'None' },
+                { value: 1, label: '1' },
+                { value: 0, label: '0 points' },
+            ]);
+            api.getIssue.mockResolvedValue({ ...mockIssue, estimate: 0 });
+
+            await showEditIssueModal('issue-1');
+            const select = document.getElementById('edit-issue-estimate');
+            expect(select.value).toBe('0');
+            expect(select.selectedOptions[0].textContent).toBe('0 points');
+
+            await handleUpdateIssue({}, 'issue-1');
+            expect(api.updateIssue.mock.calls[0][1].estimate).toBe(0);
         });
 
         it('shows an error toast on API failure', async () => {

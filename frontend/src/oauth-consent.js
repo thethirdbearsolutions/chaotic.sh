@@ -133,7 +133,7 @@ function projectChecks(team) {
     return team.projects.map((p) => `
         <label class="oauth-check">
             <input type="checkbox" name="oauth-project" value="${escapeAttr(p.id)}">
-            ${escapeHtml(p.name)} <span class="oauth-muted">${escapeHtml(p.key)}</span>
+            <span>${escapeHtml(p.name)} <span class="oauth-muted">${escapeHtml(p.key)}</span></span>
         </label>`).join('');
 }
 
@@ -145,7 +145,7 @@ function policyRadios(request) {
         <label class="oauth-check${enabled ? '' : ' oauth-disabled'}">
             <input type="radio" name="oauth-policy" value="${escapeAttr(p.name)}"
                 ${enabled ? '' : 'disabled'} ${p.name === 'write' && enabled ? 'checked' : ''}>
-            ${escapeHtml(p.name)}${escapeHtml(why)}
+            <span>${escapeHtml(p.name)}${escapeHtml(why)}</span>
         </label>`;
     }).join('');
 }
