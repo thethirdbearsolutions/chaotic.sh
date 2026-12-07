@@ -9133,8 +9133,10 @@ button.stat-card-link:hover .stat-note {
     width: 16px;
     height: 16px;
     padding: 0;
-    /* Centre the 16px control on the first line of text: the row's line
-       height, not the input's own, is what 1lh must measure. */
+    /* Centre the 16px control on the first line of text: 1lh must measure
+       the row's line, so the input takes the row's font size and line
+       height rather than the global input rule's 14px. */
+    font-size: inherit;
     line-height: inherit;
     margin: calc((1lh - 16px) / 2) 0 0;
     accent-color: var(--accent-color);
