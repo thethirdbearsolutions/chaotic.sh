@@ -512,6 +512,15 @@ describe('issue-creation', () => {
             expect(api.createIssue).not.toHaveBeenCalled();
         });
 
+        it('sends a zero-point estimate as 0 from New Issue (CHT-1421)', async () => {
+            document.getElementById('create-issue-title').value = 'Free';
+            document.getElementById('create-issue-estimate').value = '0';
+
+            await handleCreateIssueNew();
+
+            expect(api.createIssue.mock.calls[0][1].estimate).toBe(0);
+        });
+
         it('creates issue with full payload', async () => {
             document.getElementById('create-issue-title').value = 'My Issue';
             document.getElementById('create-issue-description').value = 'Description here';

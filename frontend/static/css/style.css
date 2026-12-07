@@ -3569,8 +3569,9 @@ input[type="checkbox"] {
     border-bottom: 1px solid var(--border-color);
 }
 
-/* The zero-point estimate sits last, apart from the scale (CHT-1421). */
-.dropdown-option-zero-estimate {
+/* The zero-point estimate sits last, apart from the scale (CHT-1421).
+   Two classes, so it outranks .dropdown-option's `border: none`. */
+.dropdown-option.dropdown-option-zero-estimate {
     border-top: 1px solid var(--border-color);
     margin-top: var(--space-xs);
 }

@@ -410,8 +410,11 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
             updateIssueField(issueId, 'priority', PRIORITY_OPTIONS[num]);
             shouldClose = true;
         } else if (type === 'estimate') {
-            const issue = getCurrentDetailIssue();
-            const estimateOptions = getEstimateOptions(issue?.project_id);
+            // The same scale the options were drawn from: the list row's
+            // project, else the open issue's. Reading only the open issue
+            // mapped keys on a list row to another scale's values.
+            const row = document.querySelector(`.issue-row[data-issue-id="${issueId}"]`);
+            const estimateOptions = getEstimateOptions(row?.dataset.projectId || getCurrentDetailIssue()?.project_id);
             // The zero option has no number key (CHT-1421): it sits last, so
             // a key would land on a different value per scale.
             if (num >= 0 && num < estimateOptions.length && estimateOptions[num].value !== 0) {
