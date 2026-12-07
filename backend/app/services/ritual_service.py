@@ -1928,7 +1928,12 @@ class RitualService:
                 # gate completion could commit between the approval check
                 # below and the insert, leaving a rejection on an approved
                 # gate. Taken first, a completion either committed before
-                # (and is seen) or waits for this commit.
+                # (and is seen) or waits for this commit. This must be the
+                # transaction's first statement: a caller that has already
+                # read inside its own transaction gets SQLITE_BUSY_SNAPSHOT
+                # here instead of a wait (CHT-1411). Only an outer
+                # transaction that took the lock itself, as @idempotent's
+                # does, may wrap this call.
                 await execute_raw("UPDATE ritual_rejections SET note = note WHERE 0")
                 attestation = await self.get_issue_attestation(ritual.id, issue_id)
                 if attestation is not None and attestation.approved_at is not None:
@@ -2025,12 +2030,6 @@ class RitualService:
                     note=note,
                     **record,
                 )
-                # Checked again now the row is written: an approval that
-                # got in anyway (a database without the lock above) wins,
-                # and this reject rolls back with no record or inbox entry.
-                late = await self.get_issue_attestation(ritual.id, issue_id)
-                if late is not None and late.approved_at is not None:
-                    raise RitualAlreadyResolvedError("approved", late.approved_by, late.approved_at)
                 # Same shape as RITUAL_ATTESTED: the ritual in field_name, the
                 # note (here the reason) in new_value.
                 await OxydeIssueActivity.objects.create(
@@ -2094,19 +2093,28 @@ class RitualService:
             return
 
         try:
-            await inbox.notify_gate_rejected(
-                ritual=ritual, issue=issue, project=project, rejection=rejection,
-            )
-            # A completion or re-attest that committed after the reject
-            # but before the entry above existed superseded the rejection
-            # with nothing yet to settle; settle it now (CHT-1617). One
-            # landing after this read finds the entry and settles it.
+            # A completion or re-attest can commit between the reject's
+            # commit and here, superseding the rejection while it has no
+            # inbox entry yet to settle (CHT-1617). Already answered: tell
+            # nobody.
             fresh = await OxydeRitualRejection.objects.get_or_none(id=rejection.id)
-            if fresh is not None and fresh.superseded_at is not None and fresh.attested_by_id:
-                await inbox.resolve_rejected(
-                    ritual_id=ritual.id, issue_id=issue_id,
-                    recipient_user_ids=[fresh.attested_by_id],
+            if fresh is not None and fresh.superseded_at is None:
+                await inbox.notify_gate_rejected(
+                    ritual=ritual, issue=issue, project=project, rejection=rejection,
                 )
+                # Superseded while the entry was being written: settle it.
+                # One landing after this read finds the entry and settles it
+                # itself. Not when a newer rejection is outstanding: its
+                # entry is live.
+                fresh = await OxydeRitualRejection.objects.get_or_none(id=rejection.id)
+                if (
+                    fresh is not None and fresh.superseded_at is not None and fresh.attested_by_id
+                    and await self.outstanding_rejection(ritual.id, issue_id) is None
+                ):
+                    await inbox.resolve_rejected(
+                        ritual_id=ritual.id, issue_id=issue_id,
+                        recipient_user_ids=[fresh.attested_by_id],
+                    )
         except Exception:
             logger.exception(
                 "Failed to notify the attester of a reject ritual=%s issue=%s",
