@@ -349,8 +349,8 @@ async def remove_member(
 
     # Leaving the team ends the agent keys the member holds for it, in the
     # same transaction (CHT-1510): those secrets left with them. Agents
-    # they created pass to the admin removing them, or, when they leave on
-    # their own, to the team's longest-standing owner.
+    # they created pass to the team's longest-standing owner, whoever
+    # removed them (CHT-1530).
     agent_service = AgentService()
     async with revoking():
         try:
@@ -367,14 +367,13 @@ async def remove_member(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Member not found",
             )
-        if user_id != current_user.id:
-            new_owner_id = current_user.id
-        else:
-            # The longest-standing owner who can act as one: a person with
-            # an active account, as the last-owner check counts them, never
-            # an agent's OWNER row or a deactivated account (PR #455 review 3).
-            owners = await team_service.acting_owner_ids(team_id, excluding=user_id)
-            new_owner_id = owners[0] if owners else None
+        # The longest-standing owner who can act as one: a person with an
+        # active account, as the last-owner check counts them, never an
+        # agent's OWNER row or a deactivated account (PR #455 review 3).
+        # Not the admin removing them: an inherited creator's right would
+        # outlive that admin's later demotion (CHT-1530).
+        owners = await team_service.acting_owner_ids(team_id, excluding=user_id)
+        new_owner_id = owners[0] if owners else None
         released = await agent_service.release_member_agents(
             team_id, user_id, new_owner_id, actor_id=current_user.id,
         )

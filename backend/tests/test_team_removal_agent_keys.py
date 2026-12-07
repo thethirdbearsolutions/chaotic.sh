@@ -13,8 +13,8 @@ ex-member kept acting in the team as it. Now:
   (including the legacy self-minted keys of the agents they created,
   which migration 0021 recorded as held by the creator, CHT-1537); the
   agents they created pass to
-  the removing admin (or the team's owner when the member leaves on their
-  own) and the team's other admins get an inbox entry.
+  the team's longest-standing owner, whoever removed them (CHT-1530), and
+  the team's other admins get an inbox entry.
 * Key auth refuses an agent key whose holder is no longer in the agent's
   team, with the revoked-key 401, even if nothing revoked it.
 """
@@ -110,15 +110,28 @@ class TestAdminRemovesTheCreator:
         assert (await client.get("/api/auth/me", headers=_bearer(w["k2"]))).status_code == 200
         assert (await client.get("/api/auth/me", headers=_bearer(w["k5"]))).status_code == 200
 
-    async def test_the_agent_passes_to_the_removing_admin(self, client, world):
+    async def test_the_agent_passes_to_the_team_owner_not_the_removing_admin(self, client, world):
+        """CHT-1530: the removing admin used to become the agent's creator."""
         w = world
         await self._remove(client, w)
 
         agent = await client.get(f"/api/agents/{w['agent_id']}", headers=w["carol_headers"])
-        assert agent.json()["parent_user_id"] == w["carol"].id
+        assert agent.json()["parent_user_id"] == w["owner"].id
         assert agent.json()["is_active"] is True
         minted = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["carol_headers"])
         assert minted.status_code == 201
+
+    async def test_the_removing_admin_keeps_no_right_over_the_agent_once_demoted(self, client, world):
+        """CHT-1530: an inherited creator's right outlived the admin's
+        demotion. Now the admin manages the agent only as an admin."""
+        w = world
+        await self._remove(client, w)
+        await OxydeTeamMember.objects.filter(team_id=w["team"].id, user_id=w["carol"].id).update(role=TeamRole.MEMBER)
+
+        refused = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["carol_headers"])
+        assert refused.status_code == 403, refused.text
+        allowed = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["owner_headers"])
+        assert allowed.status_code == 201, allowed.text
 
     async def test_other_admins_are_told_but_not_the_actor_or_the_ex_member(self, client, world):
         w = world
@@ -127,7 +140,7 @@ class TestAdminRemovesTheCreator:
         [entry] = await _agent_status_entries(w["owner"].id)
         assert entry.title == "Test User 2 was removed from the team: agent bobbot needs attention"
         assert "2 API keys they held for it were revoked" in entry.body
-        assert "Carol now owns the agent." in entry.body
+        assert "Test User now owns the agent." in entry.body
         assert entry.source_user_id == w["carol"].id
         assert await _agent_status_entries(w["carol"].id) == []
         assert await _agent_status_entries(w["bob"].id) == []

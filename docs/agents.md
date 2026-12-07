@@ -1329,9 +1329,11 @@ there's no local profile to fall back on the way the stdio server has:
   self-minted keys of agents they created (held by the creator).
   Anything still running on those keys
   stops, with the same 401 as any revoked key, over REST and MCP alike.
-  The agents stay. Agents the member created pass to the admin who
-  removed them, or to the team's longest-standing owner if they left on
-  their own. The team's other admins get an inbox entry for each affected
+  The agents stay. Agents the member created pass to the team's
+  longest-standing owner, whoever removed them: an owner keeps the
+  agent's creator rights only while a member of the team, and an admin
+  who removed them would otherwise keep those rights after being made a
+  plain member. The team's other admins get an inbox entry for each affected
   agent, so
   someone can mint a replacement key. Separately from that revocation,
   an agent key whose holder is no longer in the agent's team does not
