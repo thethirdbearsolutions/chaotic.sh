@@ -130,6 +130,40 @@ class TestNotifyGatePending:
         assert len(entries) == 2
 
 
+    async def test_reading_an_entry_does_not_make_a_second_one(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        """CHT-1623: reading is not deciding. An admin who read the gate
+        entry and then saw the gate fire again used to get a second row
+        with its own approve/reject."""
+        from datetime import datetime, timezone
+
+        service = InboxService()
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=datetime.now(timezone.utc))
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        assert await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count() == 1
+
+    async def test_an_archived_entry_lets_the_gate_ask_again(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        from datetime import datetime, timezone
+
+        service = InboxService()
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(archived_at=datetime.now(timezone.utc))
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        assert await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count() == 2
+
+
 # ---------------------------------------------------------------------------
 # Gate-pending email carries the issue deep link (PR #218 review finding 1)
 # ---------------------------------------------------------------------------
