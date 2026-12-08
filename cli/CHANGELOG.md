@@ -16,7 +16,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- Deleting your account, or an agent, now removes its inbox, and entries it triggered in other people's inboxes no longer link to it as the sender (their titles still read as written). The web app used to offer "Reassign back" to the deleted account (CHT-1540).
+- Deleting your account, or an agent, now removes its inbox, and entries it triggered in other people's inboxes no longer link to it as the sender (their titles still read as written). The web app used to offer "Reassign back" to the deleted account. Upgrading also clears what earlier deletes left behind (CHT-1540).
 - If `chaotic system install` failed part way, running it again now finishes the job instead of saying the server is already installed. It keeps the earlier attempt's secret key, host, port and settings unless you pass them again, moves to the newest release, and backs up an existing database before migrating it (CHT-1319).
 - Two different failures of the live-update sign-in check (`/ws`) raised in different places now each get their own traceback in the server log. Errors whose messages differed only in a long name, such as a missing column, used to count as one, so the second's traceback could be held back behind the first's (CHT-1643).
 - An admin who reads or archives a gate or review request in the Inbox without deciding it no longer gets a second copy, with its own Approve and Reject, when the same request fires again. Upgrading also settles such entries left read from before the Inbox tracked settled requests (CHT-1623).
