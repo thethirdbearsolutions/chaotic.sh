@@ -285,7 +285,25 @@ async def test_an_inbox_entry_naming_a_missing_sender_does_not_send_its_id(clien
     response = await client.get("/api/inbox", headers=auth_headers)
     assert response.status_code == 200, response.text
     entries = response.json()
-    entries = entries.get("entries", entries) if isinstance(entries, dict) else entries
+    assert isinstance(entries, list)
     row = next(e for e in entries if e["title"] == "t")
     assert row["source_user_id"] is None
     assert row["source_user_name"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_refused_delete_leaves_every_inbox_alone(client, auth_headers, test_user, test_user2, test_team, test_project):
+    """The cleanup runs after the refusal checks, inside the delete's
+    transaction: a refused delete (here, authored work and sole
+    ownership) changes no inbox (CHT-1540 review)."""
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
+    await _issue(test_project, 1, test_user.id)
+    own = await _entry(test_user.id, test_team.id, source_id=test_user2.id)
+    theirs = await _entry(test_user2.id, test_team.id, source_id=test_user.id)
+
+    response = await client.delete("/api/users/me", headers=auth_headers)
+
+    assert response.status_code == 409, response.text
+    assert await OxydeInboxEntry.objects.filter(id=own.id).count() == 1
+    assert (await OxydeInboxEntry.objects.get(id=theirs.id)).source_user_id == test_user.id

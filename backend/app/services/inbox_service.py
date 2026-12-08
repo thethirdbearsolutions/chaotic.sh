@@ -835,14 +835,19 @@ class InboxService:
         with them, and entries they triggered in other people's inboxes
         stop naming them. ``recipient_user_id`` and ``source_user_id``
         carry no foreign key, so nothing in the database does either.
-        Each changed entry gets a fresh ``updated_at``, so a synced
-        device re-fetches it without the sender."""
+        An open entry that changes gets a fresh ``updated_at``, so a
+        synced device re-fetches it without the sender, as a rename
+        re-sends the open entries showing the name (``touch``); settled
+        and archived ones are not re-sent, since devices dropped them.
+        No index serves ``source_user_id``: a full scan, under the delete's
+        writer lock, for a rare operation."""
         if not user_ids:
             return
         await OxydeInboxEntry.objects.filter(recipient_user_id__in=user_ids).delete()
-        await OxydeInboxEntry.objects.filter(source_user_id__in=user_ids).update(
-            source_user_id=None, updated_at=datetime.now(timezone.utc),
-        )
+        await OxydeInboxEntry.objects.filter(
+            source_user_id__in=user_ids, resolved_at=None, archived_at=None,
+        ).update(source_user_id=None, updated_at=datetime.now(timezone.utc))
+        await OxydeInboxEntry.objects.filter(source_user_id__in=user_ids).update(source_user_id=None)
 
     async def touch(self, **filters) -> int:
         """Bump updated_at on the open entries matching `filters`: text an
