@@ -36,11 +36,11 @@ class OxydePushDevice(Model):
     label: str | None
     holder_session: OxydeHolderSession | None
     credential: OxydeAPIKey | None
-    credential_expires_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None
+    credential_expires_at: datetime | None
     vapid_key_id: str | None
     created_at: datetime
     updated_at: datetime
-    last_success_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None
+    last_success_at: datetime | None
     failure_count: int
     user_id: str | None
     holder_session_id: str | None
@@ -81,8 +81,8 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         credential: OxydeAPIKey | None = None,
         credential__in: list[OxydeAPIKey] | None = None,
         credential__isnull: bool | None = None,
-        credential_expires_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        credential_expires_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        credential_expires_at: datetime | None = None,
+        credential_expires_at__in: list[datetime] | None = None,
         credential_expires_at__isnull: bool | None = None,
         credential_id: str | None = None,
         credential_id__contains: str | None = None,
@@ -156,8 +156,8 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         label__iexact: str | None = None,
         label__in: list[str] | None = None,
         label__isnull: bool | None = None,
-        last_success_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        last_success_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        last_success_at: datetime | None = None,
+        last_success_at__in: list[datetime] | None = None,
         last_success_at__isnull: bool | None = None,
         p256dh: str | None = None,
         p256dh__contains: str | None = None,
@@ -249,8 +249,8 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         credential: OxydeAPIKey | None = None,
         credential__in: list[OxydeAPIKey] | None = None,
         credential__isnull: bool | None = None,
-        credential_expires_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        credential_expires_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        credential_expires_at: datetime | None = None,
+        credential_expires_at__in: list[datetime] | None = None,
         credential_expires_at__isnull: bool | None = None,
         credential_id: str | None = None,
         credential_id__contains: str | None = None,
@@ -324,8 +324,8 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         label__iexact: str | None = None,
         label__in: list[str] | None = None,
         label__isnull: bool | None = None,
-        last_success_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        last_success_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        last_success_at: datetime | None = None,
+        last_success_at__in: list[datetime] | None = None,
         last_success_at__isnull: bool | None = None,
         p256dh: str | None = None,
         p256dh__contains: str | None = None,
@@ -590,8 +590,8 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         credential: OxydeAPIKey | None = None,
         credential__in: list[OxydeAPIKey] | None = None,
         credential__isnull: bool | None = None,
-        credential_expires_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        credential_expires_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        credential_expires_at: datetime | None = None,
+        credential_expires_at__in: list[datetime] | None = None,
         credential_expires_at__isnull: bool | None = None,
         credential_id: str | None = None,
         credential_id__contains: str | None = None,
@@ -665,8 +665,8 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         label__iexact: str | None = None,
         label__in: list[str] | None = None,
         label__isnull: bool | None = None,
-        last_success_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        last_success_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        last_success_at: datetime | None = None,
+        last_success_at__in: list[datetime] | None = None,
         last_success_at__isnull: bool | None = None,
         p256dh: str | None = None,
         p256dh__contains: str | None = None,
@@ -758,8 +758,8 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         credential: OxydeAPIKey | None = None,
         credential__in: list[OxydeAPIKey] | None = None,
         credential__isnull: bool | None = None,
-        credential_expires_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        credential_expires_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        credential_expires_at: datetime | None = None,
+        credential_expires_at__in: list[datetime] | None = None,
         credential_expires_at__isnull: bool | None = None,
         credential_id: str | None = None,
         credential_id__contains: str | None = None,
@@ -833,8 +833,8 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         label__iexact: str | None = None,
         label__in: list[str] | None = None,
         label__isnull: bool | None = None,
-        last_success_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
-        last_success_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        last_success_at: datetime | None = None,
+        last_success_at__in: list[datetime] | None = None,
         last_success_at__isnull: bool | None = None,
         p256dh: str | None = None,
         p256dh__contains: str | None = None,
@@ -1056,7 +1056,7 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         auth: str | None = None,
         created_at: datetime | None = None,
         credential: OxydeAPIKey | None = None,
-        credential_expires_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
+        credential_expires_at: datetime | None = None,
         credential_id: str | None = None,
         endpoint: str | None = None,
         failure_count: int | None = None,
@@ -1065,7 +1065,7 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         id: str | None = None,
         installation_id: str | None = None,
         label: str | None = None,
-        last_success_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fb2d4e16b60>, json_schema_input_type=PydanticUndefined)] | None = None,
+        last_success_at: datetime | None = None,
         p256dh: str | None = None,
         platform: str | None = None,
         transport: PushTransport | None = None,

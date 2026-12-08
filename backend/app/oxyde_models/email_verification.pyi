@@ -29,7 +29,7 @@ class OxydeEmailVerificationCode(Model):
     armed: bool
     expires_at: datetime
     attempts: int
-    used_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)] | None
+    used_at: datetime | None
     created_at: datetime
     objects: ClassVar["OxydeEmailVerificationCodeManager"]
 
@@ -128,8 +128,8 @@ class OxydeEmailVerificationCodeQuery(Query[OxydeEmailVerificationCode]):
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        used_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)] | None = None,
-        used_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        used_at: datetime | None = None,
+        used_at__in: list[datetime] | None = None,
         used_at__isnull: bool | None = None,
         user_id: str | None = None,
         user_id__contains: str | None = None,
@@ -234,8 +234,8 @@ class OxydeEmailVerificationCodeQuery(Query[OxydeEmailVerificationCode]):
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        used_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)] | None = None,
-        used_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        used_at: datetime | None = None,
+        used_at__in: list[datetime] | None = None,
         used_at__isnull: bool | None = None,
         user_id: str | None = None,
         user_id__contains: str | None = None,
@@ -513,8 +513,8 @@ class OxydeEmailVerificationCodeManager(QueryManager[OxydeEmailVerificationCode]
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        used_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)] | None = None,
-        used_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        used_at: datetime | None = None,
+        used_at__in: list[datetime] | None = None,
         used_at__isnull: bool | None = None,
         user_id: str | None = None,
         user_id__contains: str | None = None,
@@ -619,8 +619,8 @@ class OxydeEmailVerificationCodeManager(QueryManager[OxydeEmailVerificationCode]
         team_id__iexact: str | None = None,
         team_id__in: list[str] | None = None,
         team_id__isnull: bool | None = None,
-        used_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)] | None = None,
-        used_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        used_at: datetime | None = None,
+        used_at__in: list[datetime] | None = None,
         used_at__isnull: bool | None = None,
         user_id: str | None = None,
         user_id__contains: str | None = None,
@@ -800,7 +800,7 @@ class OxydeEmailVerificationCodeManager(QueryManager[OxydeEmailVerificationCode]
         id: str | None = None,
         invitation_id: str | None = None,
         team_id: str | None = None,
-        used_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7fe593d1f880>, json_schema_input_type=PydanticUndefined)] | None = None,
+        used_at: datetime | None = None,
         user_id: str | None = None,
     ) -> OxydeEmailVerificationCode:
         """Create new object."""

@@ -663,7 +663,7 @@ class OxydeRitual(Model):
     trigger: RitualTrigger
     approval_mode: ApprovalMode
     note_required: bool
-    artifact: Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')] | None
+    artifact: RitualArtifact | None
     conditions: str | None
     group: OxydeRitualGroup | None
     weight: float
@@ -689,8 +689,8 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         approval_mode: ApprovalMode | None = None,
         approval_mode__in: list[ApprovalMode] | None = None,
         approval_mode__isnull: bool | None = None,
-        artifact: Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        artifact__in: list[Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        artifact: RitualArtifact | None = None,
+        artifact__in: list[RitualArtifact] | None = None,
         artifact__isnull: bool | None = None,
         conditions: str | None = None,
         conditions__contains: str | None = None,
@@ -816,8 +816,8 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         approval_mode: ApprovalMode | None = None,
         approval_mode__in: list[ApprovalMode] | None = None,
         approval_mode__isnull: bool | None = None,
-        artifact: Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        artifact__in: list[Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        artifact: RitualArtifact | None = None,
+        artifact__in: list[RitualArtifact] | None = None,
         artifact__isnull: bool | None = None,
         conditions: str | None = None,
         conditions__contains: str | None = None,
@@ -1116,8 +1116,8 @@ class OxydeRitualManager(QueryManager[OxydeRitual]):
         approval_mode: ApprovalMode | None = None,
         approval_mode__in: list[ApprovalMode] | None = None,
         approval_mode__isnull: bool | None = None,
-        artifact: Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        artifact__in: list[Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        artifact: RitualArtifact | None = None,
+        artifact__in: list[RitualArtifact] | None = None,
         artifact__isnull: bool | None = None,
         conditions: str | None = None,
         conditions__contains: str | None = None,
@@ -1243,8 +1243,8 @@ class OxydeRitualManager(QueryManager[OxydeRitual]):
         approval_mode: ApprovalMode | None = None,
         approval_mode__in: list[ApprovalMode] | None = None,
         approval_mode__isnull: bool | None = None,
-        artifact: Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        artifact__in: list[Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        artifact: RitualArtifact | None = None,
+        artifact__in: list[RitualArtifact] | None = None,
         artifact__isnull: bool | None = None,
         conditions: str | None = None,
         conditions__contains: str | None = None,
@@ -1520,7 +1520,7 @@ class OxydeRitualManager(QueryManager[OxydeRitual]):
         client: Any | None = None,
         using: str | None = None,
         approval_mode: ApprovalMode | None = None,
-        artifact: Annotated[app.enums.RitualArtifact, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f2b15db82c0>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f2b15db8360>, return_type=PydanticUndefined, when_used='always')] | None = None,
+        artifact: RitualArtifact | None = None,
         conditions: str | None = None,
         created_at: datetime | None = None,
         group: OxydeRitualGroup | None = None,
@@ -1575,7 +1575,7 @@ class OxydeRitualAttestation(Model):
     note: str | None
     artifact_ref: str | None
     approved_by: str | None
-    approved_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None
+    approved_at: datetime | None
     ritual_id: str | None
     sprint_id: str | None
     issue_id: str | None
@@ -1602,8 +1602,8 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
     def filter(
         self,
         *args: Any,
-        approved_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        approved_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        approved_at: datetime | None = None,
+        approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
         approved_by: str | None = None,
         approved_by__contains: str | None = None,
@@ -1713,8 +1713,8 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
     def exclude(
         self,
         *args: Any,
-        approved_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        approved_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        approved_at: datetime | None = None,
+        approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
         approved_by: str | None = None,
         approved_by__contains: str | None = None,
@@ -1997,8 +1997,8 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
     def filter(
         self,
         *args: Any,
-        approved_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        approved_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        approved_at: datetime | None = None,
+        approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
         approved_by: str | None = None,
         approved_by__contains: str | None = None,
@@ -2108,8 +2108,8 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
     def exclude(
         self,
         *args: Any,
-        approved_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        approved_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        approved_at: datetime | None = None,
+        approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
         approved_by: str | None = None,
         approved_by__contains: str | None = None,
@@ -2371,7 +2371,7 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
         instance: OxydeRitualAttestation | None = None,
         client: Any | None = None,
         using: str | None = None,
-        approved_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
+        approved_at: datetime | None = None,
         approved_by: str | None = None,
         artifact_ref: str | None = None,
         attested_at: datetime | None = None,
@@ -2419,13 +2419,13 @@ class OxydeRitualRejection(Model):
     ritual: OxydeRitual | None
     issue: OxydeIssue | None
     attested_by: OxydeUser | None
-    attested_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None
+    attested_at: datetime | None
     attestation_note: str | None
     artifact_ref: str | None
     rejected_by: OxydeUser | None
     rejected_at: datetime
     note: str
-    superseded_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None
+    superseded_at: datetime | None
     ritual_id: str | None
     issue_id: str | None
     attested_by_id: str | None
@@ -2473,8 +2473,8 @@ class OxydeRitualRejectionQuery(Query[OxydeRitualRejection]):
         attestation_note__iexact: str | None = None,
         attestation_note__in: list[str] | None = None,
         attestation_note__isnull: bool | None = None,
-        attested_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        attested_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        attested_at: datetime | None = None,
+        attested_at__in: list[datetime] | None = None,
         attested_at__isnull: bool | None = None,
         attested_by: OxydeUser | None = None,
         attested_by__in: list[OxydeUser] | None = None,
@@ -2560,8 +2560,8 @@ class OxydeRitualRejectionQuery(Query[OxydeRitualRejection]):
         ritual_id__iexact: str | None = None,
         ritual_id__in: list[str] | None = None,
         ritual_id__isnull: bool | None = None,
-        superseded_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        superseded_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        superseded_at: datetime | None = None,
+        superseded_at__in: list[datetime] | None = None,
         superseded_at__isnull: bool | None = None,
     ) -> "OxydeRitualRejectionQuery":
         """Filter by Q-expressions or field lookups."""
@@ -2590,8 +2590,8 @@ class OxydeRitualRejectionQuery(Query[OxydeRitualRejection]):
         attestation_note__iexact: str | None = None,
         attestation_note__in: list[str] | None = None,
         attestation_note__isnull: bool | None = None,
-        attested_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        attested_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        attested_at: datetime | None = None,
+        attested_at__in: list[datetime] | None = None,
         attested_at__isnull: bool | None = None,
         attested_by: OxydeUser | None = None,
         attested_by__in: list[OxydeUser] | None = None,
@@ -2677,8 +2677,8 @@ class OxydeRitualRejectionQuery(Query[OxydeRitualRejection]):
         ritual_id__iexact: str | None = None,
         ritual_id__in: list[str] | None = None,
         ritual_id__isnull: bool | None = None,
-        superseded_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        superseded_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        superseded_at: datetime | None = None,
+        superseded_at__in: list[datetime] | None = None,
         superseded_at__isnull: bool | None = None,
     ) -> "OxydeRitualRejectionQuery":
         """Exclude objects matching field lookups."""
@@ -2880,8 +2880,8 @@ class OxydeRitualRejectionManager(QueryManager[OxydeRitualRejection]):
         attestation_note__iexact: str | None = None,
         attestation_note__in: list[str] | None = None,
         attestation_note__isnull: bool | None = None,
-        attested_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        attested_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        attested_at: datetime | None = None,
+        attested_at__in: list[datetime] | None = None,
         attested_at__isnull: bool | None = None,
         attested_by: OxydeUser | None = None,
         attested_by__in: list[OxydeUser] | None = None,
@@ -2967,8 +2967,8 @@ class OxydeRitualRejectionManager(QueryManager[OxydeRitualRejection]):
         ritual_id__iexact: str | None = None,
         ritual_id__in: list[str] | None = None,
         ritual_id__isnull: bool | None = None,
-        superseded_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        superseded_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        superseded_at: datetime | None = None,
+        superseded_at__in: list[datetime] | None = None,
         superseded_at__isnull: bool | None = None,
     ) -> OxydeRitualRejectionQuery:
         """Filter by Q-expressions or field lookups."""
@@ -2997,8 +2997,8 @@ class OxydeRitualRejectionManager(QueryManager[OxydeRitualRejection]):
         attestation_note__iexact: str | None = None,
         attestation_note__in: list[str] | None = None,
         attestation_note__isnull: bool | None = None,
-        attested_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        attested_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        attested_at: datetime | None = None,
+        attested_at__in: list[datetime] | None = None,
         attested_at__isnull: bool | None = None,
         attested_by: OxydeUser | None = None,
         attested_by__in: list[OxydeUser] | None = None,
@@ -3084,8 +3084,8 @@ class OxydeRitualRejectionManager(QueryManager[OxydeRitualRejection]):
         ritual_id__iexact: str | None = None,
         ritual_id__in: list[str] | None = None,
         ritual_id__isnull: bool | None = None,
-        superseded_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        superseded_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        superseded_at: datetime | None = None,
+        superseded_at__in: list[datetime] | None = None,
         superseded_at__isnull: bool | None = None,
     ) -> OxydeRitualRejectionQuery:
         """Exclude objects matching field lookups."""
@@ -3248,7 +3248,7 @@ class OxydeRitualRejectionManager(QueryManager[OxydeRitualRejection]):
         using: str | None = None,
         artifact_ref: str | None = None,
         attestation_note: str | None = None,
-        attested_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
+        attested_at: datetime | None = None,
         attested_by: OxydeUser | None = None,
         attested_by_id: str | None = None,
         id: str | None = None,
@@ -3260,7 +3260,7 @@ class OxydeRitualRejectionManager(QueryManager[OxydeRitualRejection]):
         rejected_by_id: str | None = None,
         ritual: OxydeRitual | None = None,
         ritual_id: str | None = None,
-        superseded_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f2b16cd23e0>, json_schema_input_type=PydanticUndefined)] | None = None,
+        superseded_at: datetime | None = None,
     ) -> OxydeRitualRejection:
         """Create new object."""
         ...
