@@ -1095,6 +1095,17 @@ class TestRefusalLimits:
         monkeypatch.setattr(ws_auth, "_APP_DIR", os.path.dirname(os.path.abspath(__file__)) + os.sep)
         assert ws_auth._raised_at(error) == (__file__, call.__code__.co_firstlineno + 1)
 
+    def test_app_dir_is_the_app_package(self):
+        """Pinned: if it drifted to backend/, frames from libraries under
+        backend/.venv would count as the app's and every test above would
+        still pass (PR #606 review)."""
+        import app
+
+        assert ws_auth._APP_DIR == os.path.dirname(os.path.abspath(app.__file__)) + os.sep
+        assert ws_auth._in_app(ws_auth.__file__, ws_auth._APP_DIR)
+        assert not ws_auth._in_app(logging.__file__, ws_auth._APP_DIR)
+        assert not ws_auth._in_app("<string>", ws_auth._APP_DIR)
+
     def test_the_kind_without_a_traceback(self):
         assert ws_auth._raised_at(OSError("x")) is None
 
