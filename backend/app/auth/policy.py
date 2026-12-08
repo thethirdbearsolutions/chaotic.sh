@@ -258,7 +258,7 @@ def _validate_constraints(where: str, constraints: Any) -> dict[str, Any]:
         if name not in CONSTRAINTS:
             raise PolicyRuleError(f"{where}: unknown constraint {name!r} (known: {', '.join(CONSTRAINTS)})")
         if name in ("status_in", "labels_in", "projects_in"):
-            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            if not isinstance(value, (list, tuple, set, frozenset)) or not all(isinstance(v, str) for v in value):
                 raise PolicyRuleError(f"{where}: {name} must be a list of strings")
             if not value:
                 raise PolicyRuleError(f"{where}: {name} is empty, so nothing could pass; deny the action instead")
@@ -312,16 +312,38 @@ class Policy:
     deny: tuple[str, ...] = ()
 
     def __post_init__(self):
-        # Shared (BUILTIN_POLICIES) and frozen, so read-only all the way
-        # down; and a Policy built without from_rules still may not carry
-        # a constraint the evaluator does not know (PR #603 review).
-        for pattern, constraints in self.allow.items():
-            unknown = set(constraints) - set(CONSTRAINTS)
-            if unknown:
-                raise PolicyRuleError(f"policy {self.name!r} allow {pattern!r}: unknown constraints {sorted(unknown)}")
-        object.__setattr__(self, "allow", MappingProxyType(
-            {p: MappingProxyType(dict(c)) for p, c in self.allow.items()}))
-        object.__setattr__(self, "deny", tuple(self.deny))
+        # Every way of building a Policy validates the same way, so one
+        # built directly cannot carry what from_rules would refuse: an
+        # unknown constraint, a str where a list belongs (it would match
+        # as a substring), an fnmatch class pattern (PR #603 re-review).
+        # Then read-only all the way down: built-ins are shared.
+        name = self.name
+        if not isinstance(self.allow, Mapping):
+            raise PolicyRuleError(f"policy {name!r}: allow must be an object")
+        if isinstance(self.deny, (str, bytes)) or not isinstance(self.deny, (list, tuple)):
+            raise PolicyRuleError(f"policy {name!r}: deny must be a list")
+        allow = {
+            _validate_pattern(f"policy {name!r} allow", p): _validate_constraints(f"policy {name!r} allow {p!r}", c)
+            for p, c in self.allow.items()
+        }
+        deny = tuple(_validate_pattern(f"policy {name!r} deny", p) for p in self.deny)
+        object.__setattr__(self, "allow", MappingProxyType({p: MappingProxyType(c) for p, c in allow.items()}))
+        object.__setattr__(self, "deny", deny)
+
+    def rules(self) -> dict[str, Any]:
+        """The rules as plain JSON-able data (lists, not sets)."""
+        out: dict[str, Any] = {"allow": {
+            p: {k: (sorted(v) if isinstance(v, frozenset) else v) for k, v in c.items()}
+            for p, c in self.allow.items()
+        }}
+        if self.deny:
+            out["deny"] = list(self.deny)
+        return out
+
+    def __reduce__(self):
+        # MappingProxyType does not pickle; rebuild from plain rules, which
+        # validates again (copy.deepcopy and pickle both come through here).
+        return (Policy.from_rules, (self.name, self.rules(), self.version))
 
     @classmethod
     def from_rules(cls, name: str, rules: Mapping[str, Any] | str, version: int = 1) -> "Policy":
@@ -339,16 +361,10 @@ class Policy:
             raise PolicyRuleError(f"policy {name!r}: unknown keys {sorted(unknown)} (expected allow, deny)")
         allow_in = rules.get("allow", {})
         deny_in = rules.get("deny", [])
-        if not isinstance(allow_in, Mapping):
-            raise PolicyRuleError(f"policy {name!r}: allow must be an object")
         if not isinstance(deny_in, list):
             raise PolicyRuleError(f"policy {name!r}: deny must be a list")
-        allow = {
-            _validate_pattern(f"policy {name!r} allow", p): _validate_constraints(f"policy {name!r} allow {p!r}", c)
-            for p, c in allow_in.items()
-        }
-        deny = tuple(_validate_pattern(f"policy {name!r} deny", p) for p in deny_in)
-        return cls(name=name, version=version, allow=allow, deny=deny)
+        # Validation is in __post_init__, so it is the same for every Policy.
+        return cls(name=name, version=version, allow=allow_in, deny=tuple(deny_in))
 
     def constraints_for(self, action: str) -> dict[str, Any] | None:
         """The constraints this policy puts on ``action``, or None if it

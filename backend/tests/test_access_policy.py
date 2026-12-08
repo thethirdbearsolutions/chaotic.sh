@@ -193,8 +193,32 @@ def test_an_exact_entry_cannot_lift_a_wider_patterns_constraints():
 
 def test_an_unknown_constraint_on_a_directly_built_policy_is_refused():
     """PR #603 review: allows() skipped constraint names it did not know."""
-    with pytest.raises(PolicyRuleError, match="unknown constraints"):
+    with pytest.raises(PolicyRuleError, match="unknown constraint"):
         Policy("x", 1, allow={"*": {"project_in": frozenset({"p1"})}})
+
+
+@pytest.mark.parametrize("allow,deny,needle", [
+    ({"*": {"projects_in": "p1-p2"}}, (), "list of strings"),
+    ({"*": {"status_in": "backlog-ish"}}, (), "list of strings"),
+    ({"[!x]*": {}}, (), "not an action or a"),
+    ({"issue.read": {}}, ("[!x]*",), "not an action or a"),
+    ({"issue.read": {}}, "issue.read", "deny must be a list"),
+])
+def test_a_directly_built_policy_is_validated_like_from_rules(allow, deny, needle):
+    """PR #603 re-review N1: a str constraint matched as a substring, and
+    an fnmatch class slipped past, when Policy was built without from_rules."""
+    with pytest.raises(PolicyRuleError, match=needle):
+        Policy("x", 1, allow=allow, deny=deny)
+
+
+def test_a_policy_survives_deepcopy_and_pickle():
+    import copy
+    import pickle
+
+    for name, policy in BUILTIN_POLICIES.items():
+        for clone in (copy.deepcopy(policy), pickle.loads(pickle.dumps(policy))):
+            assert clone == policy
+            assert clone.rules() == BUILTIN_RULES[name]
 
 
 def test_constraints_for_an_unknown_action_is_none():
