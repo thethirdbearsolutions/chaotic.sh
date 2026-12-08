@@ -98,29 +98,41 @@ class InboxService:
         members = await TeamService().get_members(team_id)
         return [m for m in members if m.role in (TeamRole.OWNER, TeamRole.ADMIN)]
 
-    async def _has_open_entry(
+    async def _open_entry(
         self, recipient_user_id: str, kind: InboxEntryKind,
         ritual_id: str | None = None, issue_id: str | None = None,
-    ) -> bool:
-        """True if an open entry already covers this (recipient, kind,
-        ritual, issue) tuple -- de-dupes repeated triggers (e.g. the same
-        GATE ritual firing again if a new ritual is added to the same
-        already-open intent) into one inbox row per recipient.
+    ):
+        """The unsettled entry already covering this (recipient, kind,
+        ritual, issue), or None -- de-dupes repeated triggers (e.g. the
+        same GATE ritual firing again) into one inbox row per recipient.
 
-        Open means not settled (CHT-1623). It used to mean unread, so an
-        admin who read a gate entry without deciding it got a second one,
-        with its own approve/reject, when the gate fired again. Reading is
-        not deciding, and neither is archiving: an archived, undecided
-        request still shows under Approvals (CHT-2032), so a second entry
-        would put the same decision there twice. Migration 0054 settles
-        read entries from before resolved_at existed, which would
-        otherwise count as open for ever.
+        Unsettled (resolved_at) is what counts (CHT-1623). It used to be
+        unread, so an admin who read a gate entry without deciding it got
+        a second one, with its own approve/reject, when the gate fired
+        again; and an archived, undecided request still shows under
+        Approvals (CHT-2032), so archiving doubled it there. Migration
+        0054 settles read entries from before resolved_at existed, which
+        would otherwise count as open for ever.
         """
-        existing = await OxydeInboxEntry.objects.filter(
+        return await OxydeInboxEntry.objects.filter(
             recipient_user_id=recipient_user_id, kind=kind.name,
             ritual_id=ritual_id, issue_id=issue_id, resolved_at=None,
         ).first()
-        return existing is not None
+
+    async def _reopen(self, entry, **changes):
+        """A request fired again while ``entry`` still covers it. If its
+        recipient had read or archived it, it is asked anew: unread, back
+        in the inbox, with ``changes`` (a review's new note and attester),
+        and returned so the caller notifies as for a new entry (PR #608
+        review: otherwise whoever had read it heard nothing). An entry
+        still unread and in the inbox already says it all: None, and
+        nothing is sent."""
+        if entry.read_at is None and entry.archived_at is None:
+            return None
+        await OxydeInboxEntry.objects.filter(id=entry.id).update(
+            read_at=None, archived_at=None, updated_at=datetime.now(timezone.utc), **changes,
+        )
+        return await OxydeInboxEntry.objects.get(id=entry.id)
 
     async def _broadcast(self, team_id: str, event_type: str, entry) -> None:
         """Tell the recipient's sockets, once the entry is committed: a
@@ -198,18 +210,22 @@ class InboxService:
         email_svc = EmailService()
         created = []
         for member in admins:
-            if await self._has_open_entry(member.user_id, InboxEntryKind.GATE_PENDING, ritual.id, issue.id):
-                continue
-            entry = await OxydeInboxEntry.objects.create(
-                recipient_user_id=member.user_id,
-                kind=InboxEntryKind.GATE_PENDING,
-                team_id=project.team_id,
-                project_id=project.id,
-                issue_id=issue.id,
-                ritual_id=ritual.id,
-                title=title,
-                body=ritual.prompt,
-            )
+            existing = await self._open_entry(member.user_id, InboxEntryKind.GATE_PENDING, ritual.id, issue.id)
+            if existing is not None:
+                entry = await self._reopen(existing)
+                if entry is None:
+                    continue
+            else:
+                entry = await OxydeInboxEntry.objects.create(
+                    recipient_user_id=member.user_id,
+                    kind=InboxEntryKind.GATE_PENDING,
+                    team_id=project.team_id,
+                    project_id=project.id,
+                    issue_id=issue.id,
+                    ritual_id=ritual.id,
+                    title=title,
+                    body=ritual.prompt,
+                )
             created.append(entry)
             await self._broadcast(project.team_id, "created", entry)
 
@@ -276,21 +292,27 @@ class InboxService:
         admins = await self._team_admins(project.team_id)
         title = f"Review requested: {ritual.name} on {issue.identifier}"
         created = []
+        body = (attestation_note or "").strip() or None
         for member in admins:
-            if await self._has_open_entry(member.user_id, InboxEntryKind.REVIEW_REQUESTED, ritual.id, issue.id):
-                continue
-            entry = await OxydeInboxEntry.objects.create(
-                recipient_user_id=member.user_id,
-                kind=InboxEntryKind.REVIEW_REQUESTED,
-                team_id=project.team_id,
-                project_id=project.id,
-                issue_id=issue.id,
-                ritual_id=ritual.id,
-                # Who attested: the row's avatar and "from" (CHT-2031).
-                source_user_id=attested_by_id,
-                title=title,
-                body=(attestation_note or "").strip() or None,
-            )
+            existing = await self._open_entry(member.user_id, InboxEntryKind.REVIEW_REQUESTED, ritual.id, issue.id)
+            if existing is not None:
+                # Asked anew: the new attestation is what they decide on.
+                entry = await self._reopen(existing, source_user_id=attested_by_id, body=body)
+                if entry is None:
+                    continue
+            else:
+                entry = await OxydeInboxEntry.objects.create(
+                    recipient_user_id=member.user_id,
+                    kind=InboxEntryKind.REVIEW_REQUESTED,
+                    team_id=project.team_id,
+                    project_id=project.id,
+                    issue_id=issue.id,
+                    ritual_id=ritual.id,
+                    # Who attested: the row's avatar and "from" (CHT-2031).
+                    source_user_id=attested_by_id,
+                    title=title,
+                    body=body,
+                )
             created.append(entry)
             await self._broadcast(project.team_id, "created", entry)
         await self._push(created, attested_by_id)

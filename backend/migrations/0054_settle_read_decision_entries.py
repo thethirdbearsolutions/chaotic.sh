@@ -25,8 +25,11 @@ archived one would block the next request just the same.
 0027's applied_at comes from oxyde_migrations. A database without that
 row (hand-built, never migrated through 0027) matches nothing: the
 subquery is NULL. Unread and post-0027 rows are never touched.
-updated_at is written with microseconds, as the app writes it. The downgrade does nothing: which rows were settled here is
-not recorded, and the data is correct for the old code too (it keys
+updated_at is written with microseconds, as the app writes it. No
+push withdrawal is sent for these: they were already read.
+
+The downgrade does nothing: which rows were settled here is not
+recorded, and the data is correct for the old code too (it keys
 on read_at, which this leaves alone).
 """
 

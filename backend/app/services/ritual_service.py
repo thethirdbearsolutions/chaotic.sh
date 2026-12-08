@@ -2076,7 +2076,9 @@ class RitualService:
                 # The gate is still pending and any approver can still
                 # complete it: only the rejecter's own prompt is settled
                 # (PR #353 review finding 4). Asking again re-notifies the
-                # rejecter; the others' unread entries dedupe it.
+                # rejecter with a new entry; the others' open entries are
+                # reopened if they had read or archived them, else left as
+                # they are (InboxService._reopen, CHT-1623).
                 await inbox.resolve_gate_or_review(
                     ritual_id=ritual.id, issue_id=issue_id,
                     recipient_user_id=rejection.rejected_by_id,
