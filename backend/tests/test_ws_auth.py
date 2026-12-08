@@ -1036,6 +1036,79 @@ class TestRefusalLimits:
         assert [r.exc_info[0] for r in caplog.records] == [OSError, ValueError, OSError]
         assert caplog.records[-1].getMessage() == "another call site"
 
+    def test_failures_raised_at_different_lines_are_different_kinds(self, clock, caplog):
+        """CHT-1643: blanking long names merged these into one kind, so the
+        second one's traceback was held back behind the first's."""
+        log = logging.getLogger("app.main")
+
+        def first():
+            return {}["a_rather_long_dictionary_key_one"]
+
+        def second():
+            return {}["a_rather_long_dictionary_key_two"]
+
+        with caplog.at_level(logging.ERROR):
+            for fail in (first, second, first, second):
+                try:
+                    fail()
+                except Exception:
+                    ws_auth.log_check_error(log, "check failed")
+        assert len(caplog.records) == 2
+        assert [r.exc_info[0] for r in caplog.records] == [KeyError, KeyError]
+
+    def test_a_library_error_from_two_app_call_sites_is_two_kinds(self, clock, caplog, monkeypatch):
+        """The kind keys on the innermost frame in the app, not in the
+        library that raised (the private loop on CHT-1643): one ORM error
+        reached from two of our call sites must not hide the second."""
+        import json
+
+        # These call sites stand in for app code: they live in tests/.
+        monkeypatch.setattr(ws_auth, "_APP_DIR", os.path.dirname(os.path.abspath(__file__)) + os.sep)
+        log = logging.getLogger("app.main")
+
+        def site_a():
+            return json.loads("{")  # raised inside the json package
+
+        def site_b():
+            return json.loads("{")
+
+        with caplog.at_level(logging.ERROR):
+            for fail in (site_a, site_b, site_a):
+                try:
+                    fail()
+                except Exception:
+                    ws_auth.log_check_error(log, "check failed")
+        assert len(caplog.records) == 2
+
+    def test_raised_at_prefers_the_apps_frame(self, monkeypatch):
+        import json
+
+        def call():
+            json.loads("{")
+
+        try:
+            call()
+        except ValueError as e:
+            error = e
+        # Nothing of ours on the stack: the innermost frame, json's own.
+        assert ws_auth._raised_at(error)[0].endswith(os.path.join("json", "decoder.py"))
+        monkeypatch.setattr(ws_auth, "_APP_DIR", os.path.dirname(os.path.abspath(__file__)) + os.sep)
+        assert ws_auth._raised_at(error) == (__file__, call.__code__.co_firstlineno + 1)
+
+    def test_app_dir_is_the_app_package(self):
+        """Pinned: if it drifted to backend/, frames from libraries under
+        backend/.venv would count as the app's and every test above would
+        still pass (PR #606 review)."""
+        import app
+
+        assert ws_auth._APP_DIR == os.path.dirname(os.path.abspath(app.__file__)) + os.sep
+        assert ws_auth._in_app(ws_auth.__file__, ws_auth._APP_DIR)
+        assert not ws_auth._in_app(logging.__file__, ws_auth._APP_DIR)
+        assert not ws_auth._in_app("<string>", ws_auth._APP_DIR)
+
+    def test_the_kind_without_a_traceback(self):
+        assert ws_auth._raised_at(OSError("x")) is None
+
     @pytest.mark.parametrize("make", [
         lambda n: f"no row for {uuid.uuid4()}",
         lambda n: f"lookup {uuid.uuid4().hex} failed",
