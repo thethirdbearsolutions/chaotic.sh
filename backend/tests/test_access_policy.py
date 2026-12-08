@@ -1,0 +1,267 @@
+"""The access-policy evaluator (CHT-1435, spec §5.4).
+
+The full action x built-in matrix is written out by hand below, rather
+than derived from the rules, so a change to a built-in has to change
+this table too.
+"""
+import json
+
+import pytest
+
+from app.auth.policy import (
+    ACTIONS,
+    BUILTIN_POLICIES,
+    BUILTIN_RULES,
+    EffectivePolicy,
+    Policy,
+    PolicyContext,
+    PolicyRuleError,
+)
+from app.enums import IssueStatus
+
+# What each built-in decides for each action with no context:
+#   "y" allowed outright, "c" allowed only under constraints (so refused
+#   when the context does not show they hold), "n" refused.
+MATRIX = {
+    #                          read write triage worker
+    "issue.read":              ("y", "y", "y", "y"),
+    "issue.create":            ("n", "y", "c", "y"),
+    "issue.update_fields":     ("n", "y", "n", "y"),
+    "issue.update_status":     ("n", "y", "n", "c"),
+    "issue.close":             ("n", "y", "n", "c"),
+    "issue.delete":            ("n", "y", "n", "n"),
+    "issue.assign":            ("n", "y", "n", "n"),
+    "issue.lease":             ("n", "y", "n", "y"),
+    "issue.relate":            ("n", "y", "n", "n"),
+    "comment.create":          ("n", "y", "y", "n"),
+    "comment.edit_own":        ("n", "y", "n", "y"),
+    "comment.delete_own":      ("n", "y", "n", "y"),
+    "label.apply":             ("n", "y", "y", "n"),
+    "label.remove":            ("n", "y", "n", "n"),
+    "label.read":              ("y", "y", "y", "y"),
+    "doc.read":                ("y", "y", "y", "y"),
+    "doc.create":              ("n", "y", "n", "n"),
+    "doc.update":              ("n", "y", "n", "n"),
+    "doc.comment":             ("n", "y", "n", "n"),
+    "sprint.modify":           ("n", "y", "n", "n"),
+    "ritual.attest":           ("n", "y", "n", "y"),
+    "identity.update_profile": ("n", "y", "n", "n"),
+    "identity.register":       ("n", "y", "n", "n"),
+    "project.create":          ("n", "y", "n", "n"),
+    "project.configure":       ("n", "y", "n", "n"),
+}
+NAMES = ("read", "write", "triage", "worker")
+
+
+def test_matrix_covers_every_action_and_builtin():
+    assert set(MATRIX) == set(ACTIONS)
+    assert set(BUILTIN_POLICIES) == set(NAMES)
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+@pytest.mark.parametrize("index,name", list(enumerate(NAMES)))
+def test_builtin_matrix(action, index, name):
+    policy = BUILTIN_POLICIES[name]
+    expected = MATRIX[action][index]
+    decision = policy.allows(action)
+    constraints = policy.constraints_for(action)
+    if expected == "y":
+        assert decision, decision.reason
+        assert constraints == {}
+    elif expected == "c":
+        assert not decision
+        assert decision.constraint is not None
+        assert constraints
+    else:
+        assert not decision
+        assert decision.constraint is None
+        assert constraints is None
+        assert decision.policy == name
+
+
+def test_triage_creates_only_in_triage():
+    triage = BUILTIN_POLICIES["triage"]
+    assert triage.allows("issue.create", PolicyContext(status="triage"))
+    refused = triage.allows("issue.create", PolicyContext(status=IssueStatus.BACKLOG))
+    assert not refused
+    assert refused.constraint == "status_in"
+    assert "backlog" in refused.reason
+
+
+def test_worker_moves_and_closes_only_its_own():
+    worker = BUILTIN_POLICIES["worker"]
+    for action in ("issue.update_status", "issue.close"):
+        assert worker.allows(action, PolicyContext(is_own=True))
+        decision = worker.allows(action, PolicyContext(is_own=False))
+        assert not decision and decision.constraint == "own_only"
+
+
+def test_unknown_action_is_refused():
+    decision = BUILTIN_POLICIES["write"].allows("issue.teleport")
+    assert not decision
+    assert "not a known action" in decision.reason
+
+
+def test_decision_is_falsy_when_refused():
+    assert bool(BUILTIN_POLICIES["read"].allows("issue.create")) is False
+    assert bool(BUILTIN_POLICIES["read"].allows("issue.read")) is True
+
+
+# --- constraints -------------------------------------------------------------
+
+def _policy(rules):
+    return Policy.from_rules("p", rules)
+
+
+def test_constraints_fail_closed_on_missing_context():
+    p = _policy({"allow": {"issue.create": {
+        "status_in": ["todo"], "own_only": True, "labels_in": ["bug"],
+        "projects_in": ["p1"], "max_per_hour": 3,
+    }}})
+    full = PolicyContext(status="todo", is_own=True, labels=frozenset({"bug"}), project_id="p1", actions_last_hour=0)
+    assert p.allows("issue.create", full)
+    # Constraints are checked in CONSTRAINTS order; drop each field in turn.
+    for field, constraint in [("status", "status_in"), ("is_own", "own_only"), ("labels", "labels_in"),
+                              ("project_id", "projects_in"), ("actions_last_hour", "max_per_hour")]:
+        ctx = PolicyContext(**{**full.__dict__, field: None})
+        decision = p.allows("issue.create", ctx)
+        assert not decision and decision.constraint == constraint, field
+        assert "not known" in decision.reason
+
+
+def test_labels_in_allows_a_subset_and_refuses_others():
+    p = _policy({"allow": {"label.apply": {"labels_in": ["bug", "ux"]}}})
+    assert p.allows("label.apply", PolicyContext(labels=frozenset({"bug"})))
+    assert p.allows("label.apply", PolicyContext(labels=frozenset()))
+    decision = p.allows("label.apply", PolicyContext(labels=frozenset({"bug", "security"})))
+    assert not decision and "security" in decision.reason
+
+
+def test_projects_in():
+    p = _policy({"allow": {"*": {"projects_in": ["p1"]}}})
+    assert p.allows("doc.read", PolicyContext(project_id="p1"))
+    assert not p.allows("doc.read", PolicyContext(project_id="p2"))
+
+
+def test_max_per_hour_counts_before_this_action():
+    p = _policy({"allow": {"comment.create": {"max_per_hour": 2}}})
+    assert p.allows("comment.create", PolicyContext(actions_last_hour=1))
+    decision = p.allows("comment.create", PolicyContext(actions_last_hour=2))
+    assert not decision and decision.constraint == "max_per_hour"
+
+
+def test_deny_beats_a_wide_allow():
+    p = _policy({"allow": {"*": {}}, "deny": ["issue.*"]})
+    assert p.allows("doc.create")
+    assert not p.allows("issue.read")
+    assert p.constraints_for("issue.read") is None
+
+
+def test_exact_entry_beats_patterns():
+    p = _policy({"allow": {"*": {"projects_in": ["p1"]}, "issue.read": {}}})
+    assert p.constraints_for("issue.read") == {}
+    assert p.constraints_for("doc.read") == {"projects_in": frozenset({"p1"})}
+
+
+def test_matching_patterns_are_conjoined():
+    p = _policy({"allow": {
+        "*": {"projects_in": ["p1", "p2"], "max_per_hour": 10},
+        "*.read": {"projects_in": ["p2", "p3"], "max_per_hour": 5, "own_only": True},
+    }})
+    assert p.constraints_for("doc.read") == {
+        "projects_in": frozenset({"p2"}), "max_per_hour": 5, "own_only": True,
+    }
+    assert p.constraints_for("doc.create") == {"projects_in": frozenset({"p1", "p2"}), "max_per_hour": 10}
+
+
+def test_constraints_for_returns_a_copy():
+    p = _policy({"allow": {"issue.read": {"own_only": True}}})
+    p.constraints_for("issue.read")["own_only"] = False
+    assert p.constraints_for("issue.read") == {"own_only": True}
+
+
+# --- intersection ------------------------------------------------------------
+
+def test_intersection_allows_only_what_every_policy_allows():
+    eff = EffectivePolicy.of(BUILTIN_POLICIES["write"], BUILTIN_POLICIES["triage"])
+    assert eff.allows("comment.create")
+    decision = eff.allows("issue.close")
+    assert not decision and decision.policy == "triage"
+    assert eff.name == "write ∩ triage"
+
+
+def test_intersection_with_read_is_read():
+    for name in NAMES:
+        eff = EffectivePolicy.of(BUILTIN_POLICIES[name], BUILTIN_POLICIES["read"])
+        for action in ACTIONS:
+            assert bool(eff.allows(action)) == (action.endswith(".read")), (name, action)
+
+
+def test_intersection_conjoins_constraints():
+    a = _policy({"allow": {"issue.create": {"status_in": ["triage", "backlog"]}}})
+    b = _policy({"allow": {"issue.create": {"status_in": ["backlog", "todo"], "max_per_hour": 4}}})
+    eff = EffectivePolicy.of(a, b)
+    assert eff.constraints_for("issue.create") == {"status_in": frozenset({"backlog"}), "max_per_hour": 4}
+    assert eff.allows("issue.create", PolicyContext(status="backlog", actions_last_hour=0))
+    assert not eff.allows("issue.create", PolicyContext(status="triage", actions_last_hour=0))
+    assert not eff.allows("issue.create", PolicyContext(status="todo", actions_last_hour=0))
+    assert not eff.allows("issue.create", PolicyContext(status="backlog", actions_last_hour=4))
+
+
+def test_intersection_reports_the_first_refusal_in_chain_order():
+    worker, triage = BUILTIN_POLICIES["worker"], BUILTIN_POLICIES["triage"]
+    assert EffectivePolicy.of(worker, triage).allows("issue.delete").policy == "worker"
+    assert EffectivePolicy.of(triage, worker).allows("issue.delete").policy == "triage"
+
+
+def test_intersection_constraints_for_none_when_any_refuses():
+    eff = EffectivePolicy.of(BUILTIN_POLICIES["worker"], BUILTIN_POLICIES["triage"])
+    assert eff.constraints_for("issue.close") is None
+    assert eff.constraints_for("issue.read") == {}
+
+
+def test_triage_and_worker_meet_at_reads():
+    eff = EffectivePolicy.of(BUILTIN_POLICIES["worker"], BUILTIN_POLICIES["triage"])
+    allowed = {a for a in ACTIONS if eff.allows(a, PolicyContext(status="triage", is_own=True))}
+    assert allowed == {"issue.read", "label.read", "doc.read", "issue.create"}
+
+
+def test_empty_intersection_is_refused():
+    with pytest.raises(ValueError):
+        EffectivePolicy.of()
+
+
+# --- rule validation ---------------------------------------------------------
+
+@pytest.mark.parametrize("rules,needle", [
+    ({"allow": {"issue.teleport": {}}}, "names no known action"),
+    ({"allow": {"*.write": {}}}, "names no known action"),
+    ({"deny": ["nope"]}, "names no known action"),
+    ({"allow": {"issue.read": {"colour": ["red"]}}}, "unknown constraint"),
+    ({"allow": {"issue.read": {"status_in": "todo"}}}, "list of strings"),
+    ({"allow": {"issue.read": {"labels_in": [1]}}}, "list of strings"),
+    ({"allow": {"issue.read": {"own_only": False}}}, "own_only must be true"),
+    ({"allow": {"issue.read": {"max_per_hour": 0}}}, "positive integer"),
+    ({"allow": {"issue.read": {"max_per_hour": True}}}, "positive integer"),
+    ({"allow": {"issue.read": []}}, "constraints must be an object"),
+    ({"allow": ["issue.read"]}, "allow must be an object"),
+    ({"deny": "issue.read"}, "deny must be a list"),
+    ({"permit": {}}, "unknown keys"),
+    ([], "rules must be an object"),
+    ("{not json", "not valid JSON"),
+])
+def test_malformed_rules_are_refused(rules, needle):
+    with pytest.raises(PolicyRuleError, match=needle):
+        Policy.from_rules("bad", rules)
+
+
+def test_rules_parse_from_json_text():
+    policy = Policy.from_rules("t", json.dumps(BUILTIN_RULES["triage"]), version=3)
+    assert policy.version == 3
+    assert policy.allows("comment.create")
+    assert not policy.allows("issue.close")
+
+
+def test_empty_rules_allow_nothing():
+    policy = Policy.from_rules("nothing", {})
+    assert not any(policy.allows(a) for a in ACTIONS)

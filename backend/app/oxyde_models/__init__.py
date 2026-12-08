@@ -49,8 +49,10 @@ from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.issue_alias import OxydeIssueAlias
+from app.oxyde_models.access_policy import OxydeAccessPolicy
 
 __all__ = [
+    "OxydeAccessPolicy",
     "OxydeAttachment",
     "OxydeIssueAlias",
     "OxydeEmailVerificationCode",

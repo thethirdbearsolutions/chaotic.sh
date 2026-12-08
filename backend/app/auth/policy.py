@@ -1,0 +1,354 @@
+"""Access policies: a named RBAC matrix of actions and constraints (CHT-1435).
+
+Spec: the Chaotic doc "Agent identities -- spec (2026-09)", §5.4. A
+policy says, for each action, allow, allow under constraints, or deny.
+Credentials, grants and identities will each carry one, and a request's
+effective authority is the intersection of every policy in its chain:
+an action is allowed only if every policy allows it, and the
+constraints of all of them must hold. The most restrictive wins.
+
+This module is the model and the evaluator only. Nothing calls it on a
+request path yet: the action registry (CHT-1437), the field-to-action
+mapping (CHT-1438) and ``authorize()`` at every write (CHT-1439) do.
+
+Rules
+-----
+A policy's ``rules`` is JSON of this shape::
+
+    {"allow": {"*.read": {}, "issue.create": {"status_in": ["triage"]}},
+     "deny": ["issue.delete"]}
+
+* ``allow`` maps an action, or a pattern, to its constraints (``{}`` for
+  none). Patterns are shell-style (``*`` matches any run of characters):
+  ``*`` is every action, ``*.read`` every read, ``comment.*_own`` the two
+  own-comment actions. Every key must name or match at least one action
+  in ``ACTIONS``, so a typo is refused rather than silently granting
+  nothing.
+* ``deny`` lists actions or patterns that are refused whatever ``allow``
+  says. Anything not allowed is denied anyway; ``deny`` is for saying so
+  explicitly, and for carving an exception out of a wide pattern.
+* When an action has an exact ``allow`` entry, that entry's constraints
+  apply. Otherwise the constraints of every pattern that matches it are
+  conjoined.
+
+Constraints
+-----------
+Each is checked against a ``PolicyContext`` the caller fills in. A
+constraint whose context field the caller left as None fails: the
+evaluator never guesses (fail closed).
+
+* ``status_in``: the status the issue is created with, or moved to, is
+  one of these (``IssueStatus`` values, e.g. ``"backlog"``).
+* ``own_only``: the actor authored the subject or holds its lease.
+* ``labels_in``: every label being applied is one of these (names).
+* ``projects_in``: the subject's project is one of these (project ids).
+* ``max_per_hour``: the actor did this action fewer than N times in the
+  last hour (the caller counts; the evaluator compares).
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from typing import Any, Mapping
+
+# The initial action set (spec §5.4), one per kind of write plus the
+# reads. CHT-1437 turns this into the registry every write route
+# declares against; until then it is the vocabulary rules may name.
+ACTIONS: tuple[str, ...] = (
+    "issue.read",
+    "issue.create",
+    "issue.update_fields",
+    "issue.update_status",
+    "issue.close",
+    "issue.delete",
+    "issue.assign",
+    "issue.lease",
+    "issue.relate",
+    "comment.create",
+    "comment.edit_own",
+    "comment.delete_own",
+    "label.apply",
+    "label.remove",
+    "label.read",
+    "doc.read",
+    "doc.create",
+    "doc.update",
+    "doc.comment",
+    "sprint.modify",
+    "ritual.attest",
+    "identity.update_profile",
+    "identity.register",
+    "project.create",
+    "project.configure",
+)
+
+CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in", "max_per_hour")
+
+# The built-in policies, as seeded by migration 0053 (team_id NULL).
+# Migrations are frozen, so 0053 carries its own copy; a test pins the
+# two together. Changing a built-in means a new migration that bumps its
+# version, not an edit here alone.
+BUILTIN_RULES: dict[str, dict[str, Any]] = {
+    # Every read; nothing else.
+    "read": {"allow": {"*.read": {}}},
+    # Everything today's keys can do: the backfill for existing keys,
+    # so adopting policies changes no one's behaviour.
+    "write": {"allow": {"*": {}}},
+    # Reads, comments and new issues that land in triage; labels. Never
+    # moves, closes, deletes or assigns work.
+    "triage": {
+        "allow": {
+            "*.read": {},
+            "comment.create": {},
+            "issue.create": {"status_in": ["triage"]},
+            "label.apply": {},
+        },
+        "deny": [
+            "issue.update_status",
+            "issue.close",
+            "issue.delete",
+            "issue.assign",
+            "sprint.modify",
+            "ritual.attest",
+        ],
+    },
+    # Picks up and completes its own work; deletes nothing, plans nothing.
+    "worker": {
+        "allow": {
+            "*.read": {},
+            "issue.create": {},
+            "issue.lease": {},
+            "issue.update_fields": {},
+            "issue.update_status": {"own_only": True},
+            "issue.close": {"own_only": True},
+            "comment.*_own": {},
+            "ritual.attest": {},
+        },
+        "deny": ["issue.delete", "sprint.modify"],
+    },
+}
+
+
+class PolicyRuleError(ValueError):
+    """A policy's rules are malformed: unknown key, action, pattern or
+    constraint, or a constraint value of the wrong type."""
+
+
+@dataclass(frozen=True)
+class PolicyContext:
+    """What the caller knows about the action being authorized. Leave a
+    field None when it does not apply; a constraint that needs it then
+    fails rather than passes."""
+
+    project_id: str | None = None
+    # The status the issue is being created with or moved to (a value,
+    # e.g. "triage"; an IssueStatus member works too).
+    status: Any = None
+    # Labels being applied, by name.
+    labels: frozenset[str] | None = None
+    # The actor authored the subject, or holds its lease.
+    is_own: bool | None = None
+    # How many times the actor did this action in the last hour, before
+    # this one.
+    actions_last_hour: int | None = None
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The outcome of one check. Truthy when allowed. On a denial,
+    ``policy`` names the policy that refused and ``constraint`` the
+    failing constraint (None when the action itself is not allowed),
+    which is what a ``403 policy_denied`` reports (spec §5.4)."""
+
+    allowed: bool
+    action: str
+    policy: str | None = None
+    constraint: str | None = None
+    reason: str = ""
+
+    def __bool__(self) -> bool:
+        return self.allowed
+
+
+def _status_value(status: Any) -> str:
+    return getattr(status, "value", status)
+
+
+def _check_constraint(name: str, value: Any, ctx: PolicyContext) -> str | None:
+    """None if ``name`` holds in ``ctx``, else why not."""
+    if name == "status_in":
+        if ctx.status is None:
+            return "the status is not known"
+        if _status_value(ctx.status) not in value:
+            return f"status {_status_value(ctx.status)!r} is not one of {sorted(value)}"
+    elif name == "own_only":
+        if ctx.is_own is None:
+            return "whether the actor owns the subject is not known"
+        if not ctx.is_own:
+            return "the actor neither authored the subject nor holds its lease"
+    elif name == "labels_in":
+        if ctx.labels is None:
+            return "the labels are not known"
+        outside = sorted(set(ctx.labels) - set(value))
+        if outside:
+            return f"labels {outside} are not among {sorted(value)}"
+    elif name == "projects_in":
+        if ctx.project_id is None:
+            return "the project is not known"
+        if ctx.project_id not in value:
+            return "the project is outside the policy's projects"
+    elif name == "max_per_hour":
+        if ctx.actions_last_hour is None:
+            return "the hourly count is not known"
+        if ctx.actions_last_hour >= value:
+            return f"the limit of {value} per hour is reached"
+    else:  # pragma: no cover -- from_rules refuses unknown constraints
+        return f"unknown constraint {name!r}"
+    return None
+
+
+def _validate_constraints(where: str, constraints: Any) -> dict[str, Any]:
+    if not isinstance(constraints, Mapping):
+        raise PolicyRuleError(f"{where}: constraints must be an object, got {type(constraints).__name__}")
+    out: dict[str, Any] = {}
+    for name, value in constraints.items():
+        if name not in CONSTRAINTS:
+            raise PolicyRuleError(f"{where}: unknown constraint {name!r} (known: {', '.join(CONSTRAINTS)})")
+        if name in ("status_in", "labels_in", "projects_in"):
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise PolicyRuleError(f"{where}: {name} must be a list of strings")
+            out[name] = frozenset(value)
+        elif name == "own_only":
+            if value is not True:
+                raise PolicyRuleError(f"{where}: own_only must be true (omit it to not constrain)")
+            out[name] = True
+        else:  # max_per_hour
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise PolicyRuleError(f"{where}: max_per_hour must be a positive integer")
+            out[name] = value
+    return out
+
+
+def _validate_pattern(where: str, pattern: Any) -> str:
+    if not isinstance(pattern, str) or not any(fnmatchcase(a, pattern) for a in ACTIONS):
+        raise PolicyRuleError(f"{where}: {pattern!r} names no known action")
+    return pattern
+
+
+@dataclass(frozen=True)
+class Policy:
+    """One parsed, validated policy. Build it with ``from_rules``."""
+
+    name: str
+    version: int
+    allow: Mapping[str, Mapping[str, Any]]
+    deny: tuple[str, ...] = ()
+
+    @classmethod
+    def from_rules(cls, name: str, rules: Mapping[str, Any] | str, version: int = 1) -> "Policy":
+        if isinstance(rules, str):
+            try:
+                rules = json.loads(rules)
+            except ValueError as e:
+                raise PolicyRuleError(f"policy {name!r}: rules are not valid JSON: {e}") from e
+        if not isinstance(rules, Mapping):
+            raise PolicyRuleError(f"policy {name!r}: rules must be an object")
+        unknown = set(rules) - {"allow", "deny"}
+        if unknown:
+            raise PolicyRuleError(f"policy {name!r}: unknown keys {sorted(unknown)} (expected allow, deny)")
+        allow_in = rules.get("allow", {})
+        deny_in = rules.get("deny", [])
+        if not isinstance(allow_in, Mapping):
+            raise PolicyRuleError(f"policy {name!r}: allow must be an object")
+        if not isinstance(deny_in, list):
+            raise PolicyRuleError(f"policy {name!r}: deny must be a list")
+        allow = {
+            _validate_pattern(f"policy {name!r} allow", p): _validate_constraints(f"policy {name!r} allow {p!r}", c)
+            for p, c in allow_in.items()
+        }
+        deny = tuple(_validate_pattern(f"policy {name!r} deny", p) for p in deny_in)
+        return cls(name=name, version=version, allow=allow, deny=deny)
+
+    def constraints_for(self, action: str) -> dict[str, Any] | None:
+        """The constraints this policy puts on ``action``, or None if it
+        does not allow it at all. Constraints from several matching
+        patterns are conjoined: a list constraint becomes the
+        intersection of its lists, ``max_per_hour`` the smallest."""
+        if any(fnmatchcase(action, p) for p in self.deny):
+            return None
+        if action in self.allow:
+            return dict(self.allow[action])
+        matching = [c for p, c in self.allow.items() if fnmatchcase(action, p)]
+        return _conjoin(matching) if matching else None
+
+    def allows(self, action: str, ctx: PolicyContext | None = None) -> Decision:
+        if action not in ACTIONS:
+            return Decision(False, action, self.name, None, f"{action!r} is not a known action")
+        constraints = self.constraints_for(action)
+        if constraints is None:
+            return Decision(False, action, self.name, None, f"policy {self.name!r} does not allow {action}")
+        ctx = ctx or PolicyContext()
+        for name in CONSTRAINTS:  # a fixed order, so the reported constraint is stable
+            if name in constraints:
+                why = _check_constraint(name, constraints[name], ctx)
+                if why is not None:
+                    return Decision(False, action, self.name, name, f"policy {self.name!r}: {why}")
+        return Decision(True, action, self.name)
+
+
+def _conjoin(constraint_sets: list[Mapping[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for cs in constraint_sets:
+        for name, value in cs.items():
+            if name not in out:
+                out[name] = value
+            elif name == "max_per_hour":
+                out[name] = min(out[name], value)
+            elif name == "own_only":
+                out[name] = True
+            else:
+                out[name] = out[name] & value
+    return out
+
+
+@dataclass(frozen=True)
+class EffectivePolicy:
+    """The intersection of a request's policies (identity, grant,
+    credential: spec §5.3, invariant I1). Allowed only if every one
+    allows; the first refusal, in chain order, is the one reported."""
+
+    policies: tuple[Policy, ...]
+
+    def __post_init__(self):
+        if not self.policies:
+            # An empty intersection would allow everything; nothing should
+            # ever build one, so refuse rather than fail open.
+            raise ValueError("an effective policy needs at least one policy")
+
+    @classmethod
+    def of(cls, *policies: Policy) -> "EffectivePolicy":
+        return cls(tuple(policies))
+
+    @property
+    def name(self) -> str:
+        return " ∩ ".join(p.name for p in self.policies)
+
+    def constraints_for(self, action: str) -> dict[str, Any] | None:
+        """The conjoined constraints on ``action``, or None if any policy
+        refuses it. Lets a caller compute only the context it needs (an
+        hourly count only when some policy has ``max_per_hour``)."""
+        parts = [p.constraints_for(action) for p in self.policies]
+        if any(c is None for c in parts):
+            return None
+        return _conjoin(parts)
+
+    def allows(self, action: str, ctx: PolicyContext | None = None) -> Decision:
+        for policy in self.policies:
+            decision = policy.allows(action, ctx)
+            if not decision:
+                return decision
+        return Decision(True, action, self.name)
+
+
+BUILTIN_POLICIES: dict[str, Policy] = {name: Policy.from_rules(name, rules) for name, rules in BUILTIN_RULES.items()}

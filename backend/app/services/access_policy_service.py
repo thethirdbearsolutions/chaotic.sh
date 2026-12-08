@@ -1,0 +1,37 @@
+"""Loading access policies from ``access_policies`` (CHT-1435).
+
+The rules format and the evaluator are in ``app.auth.policy``; this
+reads rows and parses them. Nothing calls it on a request path yet
+(CHT-1439 will).
+"""
+from app.auth.policy import Policy
+from app.oxyde_models.access_policy import OxydeAccessPolicy
+
+
+class PolicyNotFound(LookupError):
+    """No built-in, and no policy of the team's, has that name or id."""
+
+
+def _parse(row: OxydeAccessPolicy) -> Policy:
+    return Policy.from_rules(row.name, row.rules, version=row.version)
+
+
+async def get_policy(name: str, team_id: str | None = None) -> Policy:
+    """The policy called ``name``: a built-in first, else the team's own.
+
+    Built-ins win so that a team policy can never shadow ``write`` or
+    ``read``, which credentials are backfilled with (spec §5.3).
+    """
+    row = await OxydeAccessPolicy.objects.filter(team_id=None, name=name).first()
+    if row is None and team_id is not None:
+        row = await OxydeAccessPolicy.objects.filter(team_id=team_id, name=name).first()
+    if row is None:
+        raise PolicyNotFound(f"no policy named {name!r}")
+    return _parse(row)
+
+
+async def get_policy_by_id(policy_id: str) -> Policy:
+    row = await OxydeAccessPolicy.objects.filter(id=policy_id).first()
+    if row is None:
+        raise PolicyNotFound(f"no policy with id {policy_id!r}")
+    return _parse(row)
