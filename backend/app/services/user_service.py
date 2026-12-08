@@ -626,6 +626,10 @@ class UserService:
             # agents (CHT-1537).
             await OxydeAPIKey.objects.filter(principal_user_id=user.id).delete()
             await OxydeAPIKey.objects.filter(holder_user_id=user.id).delete()
+            # Their inbox, and their name on entries in other inboxes
+            # (CHT-1540).
+            from app.services.inbox_service import InboxService
+            await InboxService().forget_principals([user.id, *(agent.id for agent in agents)])
             # Their pictures, and their agents' (CHT-1992).
             from app.services.avatar_service import AvatarService
             await AvatarService.forget([user.id, *(agent.id for agent in agents)])

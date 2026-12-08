@@ -830,6 +830,20 @@ class InboxService:
         """Settle the entries about a deleted document (CHT-1607)."""
         return await self._resolve({"document_id": document_id})
 
+    async def forget_principals(self, user_ids: list[str]) -> None:
+        """For deleted accounts or agents (CHT-1540): their own inbox goes
+        with them, and entries they triggered in other people's inboxes
+        stop naming them. ``recipient_user_id`` and ``source_user_id``
+        carry no foreign key, so nothing in the database does either.
+        Each changed entry gets a fresh ``updated_at``, so a synced
+        device re-fetches it without the sender."""
+        if not user_ids:
+            return
+        await OxydeInboxEntry.objects.filter(recipient_user_id__in=user_ids).delete()
+        await OxydeInboxEntry.objects.filter(source_user_id__in=user_ids).update(
+            source_user_id=None, updated_at=datetime.now(timezone.utc),
+        )
+
     async def touch(self, **filters) -> int:
         """Bump updated_at on the open entries matching `filters`: text an
         entry shows changed (a document title, a person's name) though the
