@@ -2656,13 +2656,23 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
 
     settings = _parse_install_settings(config_pairs)
 
-    # Check if already installed
+    # Check if already installed. A checkout without a service file is an
+    # install that failed part way (CHT-1319): resume it instead.
+    resuming = False
+    previous: dict = {}
     if is_server_installed():
-        console.print("[yellow]Chaotic server is already installed.[/yellow]")
-        console.print(f"  Location: {esc(SERVER_DIR)}")
-        console.print("\nRun 'chaotic system status' to check server status.")
-        console.print("Run 'chaotic system upgrade' to upgrade to a new version.")
-        raise SystemExit(1)
+        if service_file_present():
+            console.print("[yellow]Chaotic server is already installed.[/yellow]")
+            console.print(f"  Location: {esc(SERVER_DIR)}")
+            console.print("\nRun 'chaotic system status' to check server status.")
+            console.print("Run 'chaotic system upgrade' to upgrade to a new version.")
+            raise SystemExit(1)
+        resuming = True
+        previous = load_server_json()
+        host, port, settings = _resume_install_settings(previous, host, port, settings)
+        console.print("[yellow]A previous install did not finish[/yellow] "
+                      f"(there is no service file at {esc(get_service_file_path())}).")
+        console.print("Resuming it: the remaining steps run again. Your data directory is not touched.")
 
     # Check prerequisites
     prereqs = check_all_prerequisites()
@@ -2696,6 +2706,7 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     # Clone or update repository
     if (SERVER_DIR / ".git").exists():
         console.print(f"Existing installation found at {esc(SERVER_DIR)}, updating...")
+        _reset_committed_bundles(SERVER_DIR)
         try:
             run_command(["git", "fetch", "--tags"], cwd=SERVER_DIR, timeout=120)
             run_command(["git", "pull", "--ff-only"], cwd=SERVER_DIR, timeout=120)
@@ -2760,12 +2771,20 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         raise SystemExit(1)
     console.print(f"  [dim]{escape(message)}[/dim]")
 
-    # Generate secure secret key
-    console.print("Generating secure SECRET_KEY...")
-    secret_key = generate_secret_key()
+    # Generate secure secret key. A resumed install keeps the one the
+    # earlier attempt stored: a server it started may have signed sessions
+    # with it.
+    secret_key = previous.get("secret_key") if resuming else None
+    if secret_key:
+        console.print("Keeping the SECRET_KEY from the earlier attempt...")
+    else:
+        console.print("Generating secure SECRET_KEY...")
+        secret_key = generate_secret_key()
 
-    # Save server metadata (including secret key)
+    # Save server metadata (including secret key). A resumed install keeps
+    # any other keys the earlier attempt stored.
     server_info = {
+        **previous,
         "host": host,
         "port": port,
         "secret_key": secret_key,
@@ -2822,6 +2841,52 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     console.print("[bold]Next steps:[/bold]")
     console.print("  chaotic quickstart     # Interactive setup (recommended)")
     console.print("  chaotic init           # Browser-based setup")
+
+
+def service_file_present() -> bool:
+    """Whether `system install` got as far as writing the service file
+    (or the owner put one there, possibly as a symlink). Install writes
+    it last before starting, so a checkout without one is an install
+    that failed part way (CHT-1319)."""
+    path = get_service_file_path()
+    return path.exists() or path.is_symlink()
+
+
+def _resume_install_settings(previous: dict, host: str, port: int,
+                             settings: dict[str, str]) -> tuple[str, int, dict[str, str]]:
+    """Host, port and settings for a resumed install: what the earlier
+    attempt stored in server.json, unless given again on this command
+    line (a --config NAME=VALUE replaces that one setting)."""
+    ctx = click.get_current_context()
+    if ctx.get_parameter_source("host") == click.core.ParameterSource.DEFAULT:
+        stored = previous.get("host")
+        if isinstance(stored, str) and validate_host(stored):
+            host = stored
+    if ctx.get_parameter_source("port") == click.core.ParameterSource.DEFAULT:
+        stored = previous.get("port")
+        if isinstance(stored, int) and validate_port(stored):
+            port = stored
+    stored_settings_map = previous.get(SETTINGS_KEY)
+    if isinstance(stored_settings_map, dict):
+        settings = {**stored_settings_map, **settings}
+    return host, port, settings
+
+
+def _reset_committed_bundles(checkout: Path) -> None:
+    """Put the committed frontend bundles back before a pull: a build in
+    the checkout (an upgrade's in-place rebuild) leaves them modified, and
+    `git pull --ff-only` then refuses to overwrite them (CHT-1192, folded
+    into CHT-1319). Only these generated files; nothing else in the
+    checkout is reset. Best effort: a failure here shows up as the pull's
+    own warning."""
+    paths = [str(FRONTEND_BUNDLE)] + [str(FRONTEND_BUNDLE.with_name(n)) for n in FRONTEND_SIDE_BUNDLES]
+    try:
+        tracked = run_command(["git", "ls-files", "--", *paths], cwd=checkout, check=False)
+        names = (tracked.stdout or "").split() if tracked.returncode == 0 else []
+        if names:
+            run_command(["git", "checkout", "--", *names], cwd=checkout, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _parse_install_settings(pairs) -> dict[str, str]:
