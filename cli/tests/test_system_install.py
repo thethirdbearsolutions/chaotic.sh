@@ -164,6 +164,7 @@ class TestResumePartialInstall:
         result, saved, patches = self._run(tmp_path, service_present=False, previous=previous)
         assert result.exit_code == 0, result.output
         assert "Keeping the SECRET_KEY" in result.output
+        assert "host 0.0.0.0, port 25000" in result.output
         patches["generate_secret_key"].assert_not_called()
         assert saved["secret_key"] == "earlier"
         assert (saved["host"], saved["port"]) == ("0.0.0.0", 25000)
@@ -235,9 +236,25 @@ class TestBundleResetBeforePull:
 
         def fake(cmd, cwd=None, check=True, **kw):
             calls.append(cmd)
-            return MagicMock(returncode=1, stdout="")
+            return MagicMock(returncode=0 if cmd[:2] == ["git", "symbolic-ref"] else 1, stdout="")
 
         result = _run_install(tmp_path, run_command=MagicMock(side_effect=fake))
         assert result.exit_code == 0, result.output
         firsts = [c[:2] for c in calls]
         assert firsts.index(["git", "ls-files"]) < firsts.index(["git", "pull"])
+
+    def test_a_detached_checkout_is_not_pulled(self, tmp_path):
+        """A checkout on a release tag: the pull could only fail and warn."""
+        server = tmp_path / "server"
+        (server / ".git").mkdir(parents=True)
+        calls = []
+
+        def fake(cmd, cwd=None, check=True, **kw):
+            calls.append(cmd)
+            return MagicMock(returncode=1, stdout="")
+
+        result = _run_install(tmp_path, run_command=MagicMock(side_effect=fake))
+        assert result.exit_code == 0, result.output
+        assert ["git", "fetch", "--tags"] in calls
+        assert not any(c[:2] == ["git", "pull"] for c in calls)
+        assert "Could not update" not in result.output

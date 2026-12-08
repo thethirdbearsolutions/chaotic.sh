@@ -2672,7 +2672,10 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         host, port, settings = _resume_install_settings(previous, host, port, settings)
         console.print("[yellow]A previous install did not finish[/yellow] "
                       f"(there is no service file at {esc(get_service_file_path())}).")
-        console.print("Resuming it: the remaining steps run again. Your data directory is not touched.")
+        console.print("Resuming it: the remaining steps run again. Your data is kept "
+                      "(the migrations run on it as usual).")
+        console.print(f"Using host {esc(host)}, port {esc(port)} from the earlier attempt unless given "
+                      "again (pass --host/--port to change them).")
 
     # Check prerequisites
     prereqs = check_all_prerequisites()
@@ -2709,7 +2712,12 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         _reset_committed_bundles(SERVER_DIR)
         try:
             run_command(["git", "fetch", "--tags"], cwd=SERVER_DIR, timeout=120)
-            run_command(["git", "pull", "--ff-only"], cwd=SERVER_DIR, timeout=120)
+            # A checkout left on a release tag (detached) has nothing to
+            # pull: the fetch brought the tags, and the checkout below
+            # picks one. Pulling there only fails with a warning (CHT-1319).
+            on_branch = run_command(["git", "symbolic-ref", "-q", "HEAD"], cwd=SERVER_DIR, check=False)
+            if getattr(on_branch, "returncode", 1) == 0:
+                run_command(["git", "pull", "--ff-only"], cwd=SERVER_DIR, timeout=120)
         except subprocess.CalledProcessError as e:
             console.print(f"[yellow]Warning: Could not update repository: {esc(e.stderr)}[/yellow]")
             console.print("[dim]Continuing with existing version.[/dim]")
@@ -2885,6 +2893,7 @@ def _reset_committed_bundles(checkout: Path) -> None:
         names = (tracked.stdout or "").split() if tracked.returncode == 0 else []
         if names:
             run_command(["git", "checkout", "--", *names], cwd=checkout, check=False)
+            console.print("  [dim]Put the committed frontend bundles back before updating.[/dim]")
     except (OSError, subprocess.SubprocessError):
         pass
 
