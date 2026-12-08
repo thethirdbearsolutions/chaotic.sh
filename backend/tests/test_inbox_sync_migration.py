@@ -53,7 +53,9 @@ def _rows(path: str) -> dict[str, dict]:
 
 def test_backfill_and_nothing_else_changes(at_before):
     before = _rows(at_before)
-    _migrate(at_before)
+    # Up to this migration only: later ones may rightly change rows
+    # (0055 deletes entries whose recipient is not a user, as these are).
+    _migrate(at_before, target=THIS)
     after = _rows(at_before)
 
     assert set(after) == set(ENTRIES)

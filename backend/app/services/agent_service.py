@@ -362,6 +362,9 @@ class AgentService:
             # validation outlives the agent (CHT-1523).
             await self.revoke_credentials_of([agent.id], actor_id=None, reason=REASON_PRINCIPAL_DELETED)
             await OxydeAPIKey.objects.filter(principal_user_id=agent.id).delete()
+            # Its inbox, and its name on entries in other inboxes (CHT-1540).
+            from app.services.inbox_service import InboxService
+            await InboxService().forget_principals([agent.id])
             # Its picture (CHT-1992).
             from app.services.avatar_service import AvatarService
             await AvatarService.forget([agent.id])

@@ -19,6 +19,10 @@ class OxydeInboxEntry(Model):
     """An 'awaiting you' entry for a specific human recipient."""
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), db_pk=True)
+    # db_on_delete below is declared but not in the database: no migration
+    # ever created these foreign keys (CHT-1410 explains why the replay
+    # does not see them). Deleting a principal clears its rows by hand,
+    # InboxService.forget_principals (CHT-1540); do not remove that.
     recipient_user_id: str = Field(db_index=True, db_on_delete="CASCADE")
     kind: DbEnum(InboxEntryKind) = Field()
     team_id: str = Field(db_index=True, db_on_delete="CASCADE")

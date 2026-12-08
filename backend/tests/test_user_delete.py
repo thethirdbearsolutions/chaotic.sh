@@ -223,3 +223,87 @@ async def test_the_database_refuses_to_delete_a_human_who_still_has_agents(test_
 
     assert await OxydeUser.objects.filter(id=agent.id).count() == 1
     assert await OxydeUser.objects.filter(id=test_user.id).count() == 1
+
+
+async def _entry(recipient_id, team_id, source_id=None, title="t"):
+    from app.enums import InboxEntryKind
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
+    return await OxydeInboxEntry.objects.create(
+        recipient_user_id=recipient_id, kind=InboxEntryKind.MENTION, team_id=team_id,
+        source_user_id=source_id, title=title,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_users_inbox_goes_and_their_name_leaves_others(
+    co_owner, client, auth_headers, test_user, test_user2, test_team,
+):
+    """CHT-1540: inbox_entries has no foreign key on either column, so a
+    delete used to leave the deleted user's own entries behind and their
+    id on entries they triggered for others."""
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
+    agent, _, _ = await AgentService().create(AgentCreate(name="Helper"), test_user, test_team.id)
+    await _entry(test_user.id, test_team.id, source_id=test_user2.id)
+    await _entry(agent.id, test_team.id)
+    triggered = await _entry(test_user2.id, test_team.id, source_id=test_user.id)
+    by_agent = await _entry(test_user2.id, test_team.id, source_id=agent.id)
+    untouched = await _entry(test_user2.id, test_team.id, source_id=co_owner.id)
+    before = triggered.updated_at
+
+    response = await client.delete("/api/users/me", headers=auth_headers)
+
+    assert response.status_code == 204, response.text
+    assert await OxydeInboxEntry.objects.filter(recipient_user_id__in=[test_user.id, agent.id]).count() == 0
+    triggered = await OxydeInboxEntry.objects.get(id=triggered.id)
+    assert triggered.source_user_id is None
+    assert triggered.updated_at > before  # a synced device re-fetches it
+    assert (await OxydeInboxEntry.objects.get(id=by_agent.id)).source_user_id is None
+    assert (await OxydeInboxEntry.objects.get(id=untouched.id)).source_user_id == co_owner.id
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_agents_inbox_goes_too(test_user, test_user2, test_team):
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
+    agent, _, _ = await AgentService().create(AgentCreate(name="Helper"), test_user, test_team.id)
+    await _entry(agent.id, test_team.id, source_id=test_user2.id)
+    theirs = await _entry(test_user2.id, test_team.id, source_id=agent.id)
+
+    await AgentService().delete(agent)
+
+    assert await OxydeInboxEntry.objects.filter(recipient_user_id=agent.id).count() == 0
+    assert (await OxydeInboxEntry.objects.get(id=theirs.id)).source_user_id is None
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_entry_naming_a_missing_sender_does_not_send_its_id(client, auth_headers, test_user, test_team):
+    """A row left by a delete before CHT-1540: its sender's id names no one,
+    and the web app would offer to reassign the issue back to it."""
+    await _entry(test_user.id, test_team.id, source_id="gone-user-id")
+    response = await client.get("/api/inbox", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    entries = response.json()
+    assert isinstance(entries, list)
+    row = next(e for e in entries if e["title"] == "t")
+    assert row["source_user_id"] is None
+    assert row["source_user_name"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_refused_delete_leaves_every_inbox_alone(client, auth_headers, test_user, test_user2, test_team, test_project):
+    """The cleanup runs after the refusal checks, inside the delete's
+    transaction: a refused delete (here, authored work and sole
+    ownership) changes no inbox (CHT-1540 review)."""
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
+    await _issue(test_project, 1, test_user.id)
+    own = await _entry(test_user.id, test_team.id, source_id=test_user2.id)
+    theirs = await _entry(test_user2.id, test_team.id, source_id=test_user.id)
+
+    response = await client.delete("/api/users/me", headers=auth_headers)
+
+    assert response.status_code == 409, response.text
+    assert await OxydeInboxEntry.objects.filter(id=own.id).count() == 1
+    assert (await OxydeInboxEntry.objects.get(id=theirs.id)).source_user_id == test_user.id

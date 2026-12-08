@@ -176,7 +176,10 @@ async def _build_responses(
             document_id=entry.document_id,
             document_title=document.title if document else None,
             ritual_id=entry.ritual_id,
-            source_user_id=entry.source_user_id,
+            # An id that names no one (its account deleted before CHT-1540
+            # cleared such ids) is not sent: a client would offer to
+            # reassign the issue back to it.
+            source_user_id=entry.source_user_id if source_user else None,
             source_user_name=source_user.name if source_user else None,
             source_user=source_user,
             title=entry.title,

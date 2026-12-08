@@ -1018,3 +1018,29 @@ class TestActionsByCredential:
         assert [a.model_dump(mode="json") for a in actions] == [
             {"kind": "archive", "method": "POST", "path": f"/api/inbox/{e.id}/archive", "note": "none"},
         ]
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_sender_is_resent_without_them(client, db, test_team, test_user, auth_headers):
+    """CHT-1540 review: a device synced before the sender's account was
+    deleted re-fetches the open entry, now without the sender; a settled
+    entry it already dropped is not re-sent."""
+    from app.schemas.agent import AgentCreate
+    from app.services.agent_service import AgentService
+
+    agent, _, _ = await AgentService().create(AgentCreate(name="Helper"), test_user, test_team.id)
+    open_entry = await _entry(test_user.id, test_team.id, title="open", source_user_id=agent.id)
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+    settled = await _entry(test_user.id, test_team.id, title="settled", source_user_id=agent.id,
+                           created_at=long_ago, resolved_at=long_ago, updated_at=long_ago)
+    first = await _sync(client, auth_headers)
+    assert {e["id"] for e in first["entries"]} >= {open_entry.id}
+
+    await AgentService().delete(agent)
+
+    later = await _sync(client, auth_headers, since=first["next_cursor"])
+    resent = {e["id"]: e for e in later["entries"]}
+    assert open_entry.id in resent
+    assert resent[open_entry.id]["source_user_id"] is None
+    assert settled.id not in resent
+    assert (await OxydeInboxEntry.objects.get(id=settled.id)).source_user_id is None
