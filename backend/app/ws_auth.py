@@ -344,6 +344,20 @@ _KIND_MESSAGE_CHARS = 200
 _MAX_ERROR_KINDS = 64
 
 
+def _raised_at(exc: BaseException) -> tuple[str, int] | None:
+    """Where ``exc`` was raised: the innermost frame's (filename, line).
+    Part of a failure's kind (CHT-1643), because the blanked message
+    alone merges different failures that differ only in a long name
+    (two KeyErrors on different long keys, ``no such column: a.b``);
+    the place tells them apart and holds no secret."""
+    tb = exc.__traceback__
+    if tb is None:
+        return None
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return (tb.tb_frame.f_code.co_filename, tb.tb_lineno)
+
+
 class _ErrorLog:
     """Logs a failed credential check with its traceback, rate-limited
     (PR #360 review, L2): during a database outage every handshake and
@@ -351,8 +365,9 @@ class _ErrorLog:
     would fill the log.
 
     Limited per kind of failure (PR #360 re-review, M2): the call site
-    (its message), the exception type, and the exception's message with
-    digits and ids blanked out. The first failure of each kind is always
+    (its message), the exception type, the exception's message with
+    digits and ids blanked out, and the file and line it was raised at
+    (CHT-1643). The first failure of each kind is always
     logged with its traceback, so a new failure is never hidden behind an
     outage's; its repeats are logged at most once per
     REFUSAL_LOG_INTERVAL_SECONDS, saying how many were not. At most
@@ -370,7 +385,7 @@ class _ErrorLog:
     @staticmethod
     def _kind(message: str, exc: BaseException | None) -> tuple:
         if exc is None:
-            return (message, None, "")
+            return (message, None, "", None)
         try:
             text = str(exc)[:_KIND_MESSAGE_CHARS]
         except Exception:
@@ -378,7 +393,7 @@ class _ErrorLog:
             # limiter: the refusal or the 4011 close it is logged for
             # still has to happen (PR #360 re-review 2, L6).
             text = "<unprintable>"
-        return (message, type(exc), _DIGITS_AND_IDS.sub("#", text))
+        return (message, type(exc), _DIGITS_AND_IDS.sub("#", text), _raised_at(exc))
 
     def exception(self, log: logging.Logger, message: str, *args) -> None:
         """``log.exception(message, *args)``, rate-limited; call it from an

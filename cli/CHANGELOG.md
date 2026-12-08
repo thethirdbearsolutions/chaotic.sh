@@ -16,6 +16,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- The server log now writes the traceback of every different failed live-update sign-in check (`/ws`). Two errors that differed only in a long name, such as a missing column, counted as one, so the second's traceback could be held back behind the first's (CHT-1643).
 - If two admins act on the same gate request at once, one approving and one rejecting, the approval now always stands. The rejection is refused with "already approved", and the requester no longer gets a "rejected" inbox entry for an approved gate (CHT-1617).
 - On the page where you approve an app's access to Chaotic over OAuth, each Access choice (write, worker, triage, read) now shows its radio button inline before its name, lined up with the Projects checkboxes. Each button used to sit on a line of its own above its label (CHT-1598).
 - In the web app's issue list, pressing a number key in a row's estimate menu now picks the value shown beside that number. On projects that don't use the Fibonacci scale it could pick a different value, such as 5 points for "4" (CHT-1421).

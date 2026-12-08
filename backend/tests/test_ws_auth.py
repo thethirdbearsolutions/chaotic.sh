@@ -1036,6 +1036,29 @@ class TestRefusalLimits:
         assert [r.exc_info[0] for r in caplog.records] == [OSError, ValueError, OSError]
         assert caplog.records[-1].getMessage() == "another call site"
 
+    def test_failures_raised_at_different_lines_are_different_kinds(self, clock, caplog):
+        """CHT-1643: blanking long names merged these into one kind, so the
+        second one's traceback was held back behind the first's."""
+        log = logging.getLogger("app.main")
+
+        def first():
+            return {}["a_rather_long_dictionary_key_one"]
+
+        def second():
+            return {}["a_rather_long_dictionary_key_two"]
+
+        with caplog.at_level(logging.ERROR):
+            for fail in (first, second, first, second):
+                try:
+                    fail()
+                except Exception:
+                    ws_auth.log_check_error(log, "check failed")
+        assert len(caplog.records) == 2
+        assert [r.exc_info[0] for r in caplog.records] == [KeyError, KeyError]
+
+    def test_the_kind_without_a_traceback(self):
+        assert ws_auth._raised_at(OSError("x")) is None
+
     @pytest.mark.parametrize("make", [
         lambda n: f"no row for {uuid.uuid4()}",
         lambda n: f"lookup {uuid.uuid4().hex} failed",
