@@ -46,6 +46,10 @@ def _db(applied_0027="2026-10-13 22:30:00"):
             "INSERT INTO inbox_entries VALUES (?, ?, ?, ?, NULL, ?, '1970-01-01 00:00:00')",
             (rid, kind, created, read, resolved),
         )
+    conn.execute(
+        "INSERT INTO inbox_entries VALUES ('old-archived-gate', 'GATE_PENDING', '2026-10-01 10:00:00', "
+        "'2026-10-02 09:00:00', '2026-10-02 09:30:00', NULL, '1970-01-01 00:00:00')"
+    )
     return conn
 
 
@@ -59,8 +63,10 @@ def test_only_read_decision_entries_from_before_0027_are_settled():
     state = _state(conn)
     assert state["old-read-gate"][0] == "2026-10-02 09:00:00.5"
     assert state["old-read-review"][0] == "2026-10-02 09:00:00"
-    for rid in ("old-read-gate", "old-read-review"):
+    assert state["old-archived-gate"][0] == "2026-10-02 09:00:00"  # archiving is not deciding
+    for rid in ("old-read-gate", "old-read-review", "old-archived-gate"):
         assert state[rid][1] > "2026-12-01"  # a fresh updated_at, for sync
+        assert len(state[rid][1].rsplit(".", 1)[1]) == 6  # microseconds, as the app writes
     for rid in ("old-unread-gate", "old-read-mention", "new-read-gate"):
         assert state[rid] == (None, "1970-01-01 00:00:00"), rid
     assert state["old-resolved-gate"] == ("2026-10-03 00:00:00", "1970-01-01 00:00:00")

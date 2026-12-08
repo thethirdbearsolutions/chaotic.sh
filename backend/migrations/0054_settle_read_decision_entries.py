@@ -18,10 +18,14 @@ still pending loses its approve/reject row, which its recipient had
 already seen. The gate itself is untouched, stays decidable from the
 issue, and the next time it fires a new entry is created.
 
+Archived entries are included: the de-dupe ignores archiving (an
+archived, undecided request still shows under Approvals), so an old
+archived one would block the next request just the same.
+
 0027's applied_at comes from oxyde_migrations. A database without that
 row (hand-built, never migrated through 0027) matches nothing: the
-subquery is NULL. Unread, archived and post-0027 rows are never
-touched. The downgrade does nothing: which rows were settled here is
+subquery is NULL. Unread and post-0027 rows are never touched.
+updated_at is written with microseconds, as the app writes it. The downgrade does nothing: which rows were settled here is
 not recorded, and the data is correct for the old code too (it keys
 on read_at, which this leaves alone).
 """
@@ -30,7 +34,7 @@ depends_on = "0053_access_policies"
 
 SETTLE_SQL = (
     "UPDATE inbox_entries "
-    "SET resolved_at = read_at, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
+    "SET resolved_at = read_at, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') || '000' "
     "WHERE kind IN ('GATE_PENDING', 'REVIEW_REQUESTED') "
     "AND resolved_at IS NULL AND read_at IS NOT NULL "
     "AND datetime(created_at) < ("

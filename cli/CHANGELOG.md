@@ -16,7 +16,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- An admin who reads a gate or review request in the Inbox without deciding it no longer gets a second copy, with its own Approve and Reject, when the same request fires again. Upgrading also settles such entries left read from before the Inbox tracked settled requests (CHT-1623).
+- An admin who reads or archives a gate or review request in the Inbox without deciding it no longer gets a second copy, with its own Approve and Reject, when the same request fires again. Upgrading also settles such entries left read from before the Inbox tracked settled requests (CHT-1623).
 - If two admins act on the same gate request at once, one approving and one rejecting, the approval now always stands. The rejection is refused with "already approved", and the requester no longer gets a "rejected" inbox entry for an approved gate (CHT-1617).
 - On the page where you approve an app's access to Chaotic over OAuth, each Access choice (write, worker, triage, read) now shows its radio button inline before its name, lined up with the Projects checkboxes. Each button used to sit on a line of its own above its label (CHT-1598).
 - In the web app's issue list, pressing a number key in a row's estimate menu now picks the value shown beside that number. On projects that don't use the Fibonacci scale it could pick a different value, such as 5 points for "4" (CHT-1421).

@@ -148,9 +148,12 @@ class TestNotifyGatePending:
         )
         assert await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count() == 1
 
-    async def test_an_archived_entry_lets_the_gate_ask_again(
+    async def test_an_archived_undecided_entry_is_not_doubled(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
+        """An archived, undecided request still shows under Approvals
+        (CHT-2032): a second entry would show the same decision twice
+        there (CHT-1623 private loop)."""
         from datetime import datetime, timezone
 
         service = InboxService()
@@ -161,7 +164,7 @@ class TestNotifyGatePending:
         await service.notify_gate_pending(
             ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
         )
-        assert await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count() == 2
+        assert await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count() == 1
 
 
 # ---------------------------------------------------------------------------

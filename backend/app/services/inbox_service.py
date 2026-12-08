@@ -107,16 +107,18 @@ class InboxService:
         GATE ritual firing again if a new ritual is added to the same
         already-open intent) into one inbox row per recipient.
 
-        Open means not settled and not archived (CHT-1623). It used to
-        mean unread, so an admin who read a gate entry without deciding
-        it got a second one, with its own approve/reject, when the gate
-        fired again. Reading is not deciding; settling (resolved_at) and
-        archiving are. Migration 0054 settles read entries from before
-        resolved_at existed, which would otherwise count as open forever.
+        Open means not settled (CHT-1623). It used to mean unread, so an
+        admin who read a gate entry without deciding it got a second one,
+        with its own approve/reject, when the gate fired again. Reading is
+        not deciding, and neither is archiving: an archived, undecided
+        request still shows under Approvals (CHT-2032), so a second entry
+        would put the same decision there twice. Migration 0054 settles
+        read entries from before resolved_at existed, which would
+        otherwise count as open for ever.
         """
         existing = await OxydeInboxEntry.objects.filter(
             recipient_user_id=recipient_user_id, kind=kind.name,
-            ritual_id=ritual_id, issue_id=issue_id, resolved_at=None, archived_at=None,
+            ritual_id=ritual_id, issue_id=issue_id, resolved_at=None,
         ).first()
         return existing is not None
 
