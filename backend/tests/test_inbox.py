@@ -200,6 +200,44 @@ class TestNotifyGatePending:
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(rows) == 2 and all(r.read_at is None for r in rows)
 
+    async def test_an_unread_review_takes_the_new_note_without_a_push(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        from unittest.mock import patch
+
+        service = InboxService()
+        await service.notify_review_requested(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project,
+            attested_by_name="A", attestation_note="first",
+        )
+        with patch.object(InboxService, "_push") as push:
+            await service.notify_review_requested(
+                ritual=gate_close_ritual, issue=test_issue, project=test_project,
+                attested_by_name="A", attestation_note="second",
+            )
+        assert push.call_args.args[0] == []
+        rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
+        assert len(rows) == 1 and rows[0].body == "second"
+
+    async def test_a_settle_that_wins_the_race_is_not_undone(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        """An approve that settles the entry between the read and the
+        reopen wins: the row stays settled and read, and nothing is sent."""
+        from datetime import datetime, timezone
+
+        service = InboxService()
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
+        )
+        now = datetime.now(timezone.utc)
+        await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now)
+        stale = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()
+        await OxydeInboxEntry.objects.filter(id=stale.id).update(resolved_at=now)
+        assert await service._reopen(stale) is None
+        row = await OxydeInboxEntry.objects.get(id=stale.id)
+        assert row.read_at is not None and row.resolved_at is not None
+
     async def test_a_review_asked_again_carries_the_new_note(
         self, db, test_project, test_issue, gate_close_ritual,
     ):

@@ -120,18 +120,29 @@ class InboxService:
         ).first()
 
     async def _reopen(self, entry, **changes):
-        """A request fired again while ``entry`` still covers it. If its
-        recipient had read or archived it, it is asked anew: unread, back
-        in the inbox, with ``changes`` (a review's new note and attester),
-        and returned so the caller notifies as for a new entry (PR #608
-        review: otherwise whoever had read it heard nothing). An entry
-        still unread and in the inbox already says it all: None, and
-        nothing is sent."""
-        if entry.read_at is None and entry.archived_at is None:
+        """A request fired again while ``entry`` still covers it. Its
+        ``changes`` (a review's new note and attester) are written either
+        way, so the entry shows what is being decided now. If its
+        recipient had read or archived it, it is also asked anew: unread,
+        back in the inbox, and returned so the caller notifies as for a
+        new entry (PR #608 review: otherwise whoever had read it heard
+        nothing). An entry still unread and in the inbox already asks:
+        None, and nothing is sent.
+
+        Guarded on resolved_at: a decision that settled the entry since
+        it was read wins, and nothing is reopened or sent (PR #608
+        re-review)."""
+        asked_anew = entry.read_at is not None or entry.archived_at is not None
+        if not asked_anew and not changes:
             return None
-        await OxydeInboxEntry.objects.filter(id=entry.id).update(
-            read_at=None, archived_at=None, updated_at=datetime.now(timezone.utc), **changes,
+        fields = dict(changes)
+        if asked_anew:
+            fields.update(read_at=None, archived_at=None)
+        updated = await OxydeInboxEntry.objects.filter(id=entry.id, resolved_at=None).update(
+            updated_at=datetime.now(timezone.utc), **fields,
         )
+        if not updated or not asked_anew:
+            return None
         return await OxydeInboxEntry.objects.get(id=entry.id)
 
     async def _broadcast(self, team_id: str, event_type: str, entry) -> None:
