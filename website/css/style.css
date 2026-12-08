@@ -452,6 +452,19 @@ section[id] {
     accent-color: var(--accent-color);
 }
 
+/* On the narrowest phones the slider sits under its two labels, full
+   width: between them it shrank to a thumb with no track (CHT-1485). */
+@media (max-width: 420px) {
+    .slider-row {
+        grid-template-columns: 1fr auto;
+    }
+
+    .growth-slider {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+}
+
 .growth-features {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
