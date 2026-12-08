@@ -1056,6 +1056,45 @@ class TestRefusalLimits:
         assert len(caplog.records) == 2
         assert [r.exc_info[0] for r in caplog.records] == [KeyError, KeyError]
 
+    def test_a_library_error_from_two_app_call_sites_is_two_kinds(self, clock, caplog, monkeypatch):
+        """The kind keys on the innermost frame in the app, not in the
+        library that raised (the private loop on CHT-1643): one ORM error
+        reached from two of our call sites must not hide the second."""
+        import json
+
+        # These call sites stand in for app code: they live in tests/.
+        monkeypatch.setattr(ws_auth, "_APP_DIR", os.path.dirname(os.path.abspath(__file__)) + os.sep)
+        log = logging.getLogger("app.main")
+
+        def site_a():
+            return json.loads("{")  # raised inside the json package
+
+        def site_b():
+            return json.loads("{")
+
+        with caplog.at_level(logging.ERROR):
+            for fail in (site_a, site_b, site_a):
+                try:
+                    fail()
+                except Exception:
+                    ws_auth.log_check_error(log, "check failed")
+        assert len(caplog.records) == 2
+
+    def test_raised_at_prefers_the_apps_frame(self, monkeypatch):
+        import json
+
+        def call():
+            json.loads("{")
+
+        try:
+            call()
+        except ValueError as e:
+            error = e
+        # Nothing of ours on the stack: the innermost frame, json's own.
+        assert ws_auth._raised_at(error)[0].endswith(os.path.join("json", "decoder.py"))
+        monkeypatch.setattr(ws_auth, "_APP_DIR", os.path.dirname(os.path.abspath(__file__)) + os.sep)
+        assert ws_auth._raised_at(error) == (__file__, call.__code__.co_firstlineno + 1)
+
     def test_the_kind_without_a_traceback(self):
         assert ws_auth._raised_at(OSError("x")) is None
 

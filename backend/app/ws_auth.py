@@ -81,6 +81,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import os
 import math
 import re
 import sys
@@ -344,18 +345,27 @@ _KIND_MESSAGE_CHARS = 200
 _MAX_ERROR_KINDS = 64
 
 
+_APP_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
+
+
 def _raised_at(exc: BaseException) -> tuple[str, int] | None:
-    """Where ``exc`` was raised: the innermost frame's (filename, line).
-    Part of a failure's kind (CHT-1643), because the blanked message
-    alone merges different failures that differ only in a long name
-    (two KeyErrors on different long keys, ``no such column: a.b``);
-    the place tells them apart and holds no secret."""
+    """Where ``exc`` was raised, as (filename, line): the innermost frame
+    in this app, or the innermost frame at all when none is. Part of a
+    failure's kind (CHT-1643), because the blanked message alone merges
+    different failures that differ only in a long name (two KeyErrors on
+    different long keys, ``no such column: a.b``); the place tells them
+    apart and holds no secret. The app's frame rather than a library's,
+    so one error raised inside the ORM from two of our call sites stays
+    two kinds."""
     tb = exc.__traceback__
-    if tb is None:
-        return None
-    while tb.tb_next is not None:
+    innermost = ours = None
+    while tb is not None:
+        filename = tb.tb_frame.f_code.co_filename
+        innermost = (filename, tb.tb_lineno)
+        if os.path.abspath(filename).startswith(_APP_DIR):
+            ours = innermost
         tb = tb.tb_next
-    return (tb.tb_frame.f_code.co_filename, tb.tb_lineno)
+    return ours or innermost
 
 
 class _ErrorLog:
