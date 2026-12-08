@@ -114,6 +114,9 @@ class TestSystemInstallRepeatsThePathWarning:
         assert tail.index("Warning:") < tail.index("Next steps:")
 
 
+EARLIER = "e" * 64
+
+
 class TestResumePartialInstall:
     """An install that failed after the clone used to leave a state
     neither install (refused: "already installed") nor upgrade (never
@@ -133,10 +136,9 @@ class TestResumePartialInstall:
             SERVER_DIR=tmp_path / "server",
             DATA_DIR=tmp_path / "data",
             LOGS_DIR=tmp_path / "logs",
-            is_port_in_use=MagicMock(return_value=False),
             start_service=MagicMock(return_value=True),
             health_check=MagicMock(return_value=True),
-            **overrides,
+            **{"is_port_in_use": MagicMock(return_value=False), **overrides},
         )
         with patch.multiple("cli.system", **patches):
             result = CliRunner().invoke(cli, ["system", "install", "--yes", *args])
@@ -159,22 +161,22 @@ class TestResumePartialInstall:
         assert saved["secret_key"] == "secret"
 
     def test_resume_keeps_the_earlier_secret_host_port_and_settings(self, tmp_path):
-        previous = {"secret_key": "earlier", "host": "0.0.0.0", "port": 25000,
+        previous = {"secret_key": EARLIER, "host": "0.0.0.0", "port": 25000,
                     "settings": {"APP_BASE_URL": "https://chaotic.example.com"}, "extra": 1}
         result, saved, patches = self._run(tmp_path, service_present=False, previous=previous)
         assert result.exit_code == 0, result.output
         assert "Keeping the SECRET_KEY" in result.output
         assert "host 0.0.0.0, port 25000" in result.output
         patches["generate_secret_key"].assert_not_called()
-        assert saved["secret_key"] == "earlier"
+        assert saved["secret_key"] == EARLIER
         assert (saved["host"], saved["port"]) == ("0.0.0.0", 25000)
         assert saved["settings"] == {"APP_BASE_URL": "https://chaotic.example.com"}
         assert saved["extra"] == 1
         port, secret, host, settings = patches["write_service_file"].call_args.args
-        assert (port, secret, host) == (25000, "earlier", "0.0.0.0")
+        assert (port, secret, host) == (25000, EARLIER, "0.0.0.0")
 
     def test_options_given_again_win_over_the_earlier_attempt(self, tmp_path):
-        previous = {"secret_key": "earlier", "host": "0.0.0.0", "port": 25000}
+        previous = {"secret_key": EARLIER, "host": "0.0.0.0", "port": 25000}
         result, saved, _ = self._run(tmp_path, service_present=False, previous=previous,
                                      args=("--port", "26000", "--host", "127.0.0.1"))
         assert result.exit_code == 0, result.output
@@ -196,6 +198,113 @@ class TestResumePartialInstall:
         assert "already installed" in result.output
 
 
+class TestResumeSafety:
+    """PR #605 review: a checkout without a service file can also be a
+    server run by hand, or one whose database is already migrated."""
+
+    def _run(self, tmp_path, previous, args=(), **overrides):
+        return TestResumePartialInstall()._run(tmp_path, service_present=False, previous=previous,
+                                               args=args, **overrides)
+
+    def test_a_hand_edited_secret_is_refused(self, tmp_path):
+        result, saved, patches = self._run(tmp_path, {"secret_key": "short"})
+        assert result.exit_code == 1
+        assert "secret_key is not one this CLI wrote" in result.output
+        patches["run_migrations"].assert_not_called()
+
+    def test_a_running_server_is_refused(self, tmp_path):
+        result, saved, patches = self._run(tmp_path, {"secret_key": EARLIER},
+                                           is_port_in_use=MagicMock(return_value=True))
+        assert result.exit_code == 1
+        assert "Something is listening" in result.output
+        patches["run_migrations"].assert_not_called()
+
+    def test_the_database_is_backed_up_before_migrating(self, tmp_path):
+        db = tmp_path / "data" / "chaotic.db"
+        db.parent.mkdir(parents=True)
+        db.write_bytes(b"x")
+        order = []
+        backup = MagicMock(side_effect=lambda **kw: order.append("backup") or tmp_path / "b.db")
+        migrate = MagicMock(side_effect=lambda **kw: order.append("migrate") or (True, "ok"))
+        result, _, _ = self._run(tmp_path, {"secret_key": EARLIER}, DATABASE_PATH=db,
+                                 create_backup=backup, run_migrations=migrate)
+        assert result.exit_code == 0, result.output
+        assert order == ["backup", "migrate"]
+        backup.assert_called_once_with(attachments=False)
+
+    def test_a_failed_backup_stops_the_resume(self, tmp_path):
+        db = tmp_path / "data" / "chaotic.db"
+        db.parent.mkdir(parents=True)
+        db.write_bytes(b"x")
+        result, _, patches = self._run(tmp_path, {"secret_key": EARLIER}, DATABASE_PATH=db,
+                                       create_backup=MagicMock(side_effect=OSError("disk full")))
+        assert result.exit_code == 1
+        assert "Backup failed" in result.output
+        patches["run_migrations"].assert_not_called()
+
+    def test_settings_are_checked_together_and_bad_stored_ones_left_out(self, tmp_path):
+        previous = {"secret_key": EARLIER,
+                    "settings": {"APP_BASE_URL": "https://chaotic.example.com", "OAUTH_ENABLED": "maybe"}}
+        result, saved, patches = self._run(tmp_path, previous, args=("--config", "OAUTH_ENABLED=true"))
+        assert result.exit_code == 0, result.output
+        assert saved["settings"] == {"APP_BASE_URL": "https://chaotic.example.com", "OAUTH_ENABLED": "true"}
+
+    def test_stored_invalid_setting_is_dropped_with_a_warning(self, tmp_path):
+        previous = {"secret_key": EARLIER, "settings": {"OAUTH_ENABLED": "maybe"}}
+        result, saved, _ = self._run(tmp_path, previous)
+        assert result.exit_code == 0, result.output
+        assert "Leaving out stored settings" in result.output
+        assert "OAUTH_ENABLED" not in saved.get("settings", {})
+
+    def test_an_incomplete_combination_is_refused(self, tmp_path):
+        result, _, patches = self._run(tmp_path, {"secret_key": EARLIER}, args=("--config", "OAUTH_ENABLED=true"))
+        assert result.exit_code == 1
+        patches["run_migrations"].assert_not_called()
+
+    def test_a_bad_stored_host_and_port_fall_back_with_real_validation(self, tmp_path):
+        from cli import system
+        result, saved, _ = self._run(tmp_path, {"secret_key": EARLIER, "host": "0.0.0.0\n", "port": True},
+                                     validate_host=system.validate_host, validate_port=system.validate_port)
+        assert result.exit_code == 0, result.output
+        assert (saved["host"], saved["port"]) == ("127.0.0.1", system.DEFAULT_PORT)
+
+
+class TestResumeTarget:
+    """A resume moves to the newest release, never backwards."""
+
+    def _call(self, direction, latest="v2"):
+        from cli import system
+
+        rc = MagicMock()
+        with patch.multiple(system, get_latest_version=MagicMock(return_value=latest),
+                            get_current_commit=MagicMock(return_value="aaa"),
+                            resolve_commit=MagicMock(return_value="bbb"),
+                            upgrade_direction=MagicMock(return_value=direction),
+                            describe_commit=MagicMock(return_value="v1"),
+                            run_command=rc):
+            system._checkout_newest_release_for_resume()
+        return rc
+
+    def test_forward_checks_out_the_newest_release(self):
+        rc = self._call("forward")
+        rc.assert_called_once()
+        assert rc.call_args.args[0] == ["git", "checkout", "v2"]
+
+    def test_backward_or_diverged_stays_put(self):
+        for direction in ("backward", "diverged", "same"):
+            self._call(direction).assert_not_called()
+
+    def test_no_tag_stays_put(self):
+        self._call("forward", latest=None).assert_not_called()
+
+
+def test_validate_host_refuses_a_trailing_newline():
+    from cli.system import validate_host
+
+    assert validate_host("127.0.0.1")
+    assert not validate_host("127.0.0.1\n")
+
+
 class TestBundleResetBeforePull:
     """A checkout whose committed bundle an in-place build dirtied made
     `git pull --ff-only` refuse (CHT-1192, folded into CHT-1319)."""
@@ -207,14 +316,29 @@ class TestBundleResetBeforePull:
 
         def fake(cmd, cwd=None, check=True, **kw):
             calls.append(cmd)
-            out = "frontend/static/js/app.bundle.js\n" if cmd[:2] == ["git", "ls-files"] else ""
+            out = "frontend/static/js/app.bundle.js\n" if cmd[:2] in (["git", "ls-files"], ["git", "diff"]) else ""
             return MagicMock(returncode=0, stdout=out)
 
         with patch.object(system, "run_command", side_effect=fake):
             system._reset_committed_bundles(tmp_path)
         assert calls[0][:3] == ["git", "ls-files", "--"]
         assert "frontend/static/js/editor.bundle.js" in calls[0]
-        assert calls[1] == ["git", "checkout", "--", "frontend/static/js/app.bundle.js"]
+        assert calls[1][:3] == ["git", "diff", "--name-only"]
+        assert calls[2] == ["git", "checkout", "--", "frontend/static/js/app.bundle.js"]
+
+    def test_clean_bundles_are_not_checked_out(self, tmp_path):
+        from cli import system
+
+        calls = []
+
+        def fake(cmd, cwd=None, check=True, **kw):
+            calls.append(cmd)
+            out = "frontend/static/js/app.bundle.js\n" if cmd[:2] == ["git", "ls-files"] else ""
+            return MagicMock(returncode=0, stdout=out)
+
+        with patch.object(system, "run_command", side_effect=fake):
+            system._reset_committed_bundles(tmp_path)
+        assert not any(c[:2] == ["git", "checkout"] for c in calls)
 
     def test_nothing_tracked_means_no_checkout(self, tmp_path):
         from cli import system

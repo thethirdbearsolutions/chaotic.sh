@@ -82,7 +82,7 @@ def validate_host(host: str) -> bool:
     # Allow IPv4, IPv6, and valid hostnames (no whitespace, no control chars)
     if not host or len(host) > 255:
         return False
-    if re.match(r'^[\w\.\-\:]+$', host):
+    if re.fullmatch(r'[\w\.\-\:]+', host):  # fullmatch: `$` would accept a trailing newline
         return True
     return False
 
@@ -2654,7 +2654,10 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         console.print("Version must be a valid git tag or branch name.")
         raise SystemExit(1)
 
-    settings = _parse_install_settings(config_pairs)
+    # A resumed install judges the combination of settings on what it ends
+    # up with, the earlier attempt's merged with these (PR #605 review).
+    partial = is_server_installed() and not service_file_present()
+    settings = _parse_install_settings(config_pairs, combination=not partial)
 
     # Check if already installed. A checkout without a service file is an
     # install that failed part way (CHT-1319): resume it instead.
@@ -2669,13 +2672,30 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
             raise SystemExit(1)
         resuming = True
         previous = load_server_json()
-        host, port, settings = _resume_install_settings(previous, host, port, settings)
+        host, port, settings, kept = _resume_install_settings(previous, host, port, settings)
         console.print("[yellow]A previous install did not finish[/yellow] "
                       f"(there is no service file at {esc(get_service_file_path())}).")
-        console.print("Resuming it: the remaining steps run again. Your data is kept "
-                      "(the migrations run on it as usual).")
-        console.print(f"Using host {esc(host)}, port {esc(port)} from the earlier attempt unless given "
-                      "again (pass --host/--port to change them).")
+        console.print("Resuming it: the remaining steps run again. The database is kept, backed up "
+                      "first, and migrated as usual.")
+        if kept:
+            console.print(f"Keeping {esc(', '.join(kept))} from the earlier attempt "
+                          "(pass --host/--port/--config to change them).")
+        if any(k.startswith("host ") for k in kept) and host not in ("127.0.0.1", "localhost", "::1"):
+            console.print(f"[yellow]Host {esc(host)} serves on the network, not only on this machine.[/yellow]")
+        stored_secret = previous.get("secret_key")
+        if stored_secret is not None and not (
+            isinstance(stored_secret, str) and re.fullmatch(r"[A-Za-z0-9_\-]{16,}", stored_secret)
+        ):
+            console.print(f"[red]server.json's secret_key is not one this CLI wrote; not resuming.[/red] "
+                          f"Fix or remove it in {esc(SERVER_JSON)} and run install again.")
+            raise SystemExit(1)
+        # A checkout with no service file can also be a server someone runs
+        # by hand (PR #605 review): never migrate under a running one.
+        if is_port_in_use(port, host):
+            console.print(f"[red]Something is listening on port {esc(port)}.[/red] A server may be running "
+                          "from this checkout without a service file. Stop it and run install again, "
+                          "or use 'chaotic system upgrade'.")
+            raise SystemExit(1)
 
     # Check prerequisites
     prereqs = check_all_prerequisites()
@@ -2713,10 +2733,12 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         try:
             run_command(["git", "fetch", "--tags"], cwd=SERVER_DIR, timeout=120)
             # A checkout left on a release tag (detached) has nothing to
-            # pull: the fetch brought the tags, and the checkout below
-            # picks one. Pulling there only fails with a warning (CHT-1319).
+            # pull: the fetch brought the tags and origin/main, and the
+            # resume picks the newest release from them
+            # (_checkout_newest_release_for_resume). Pulling there only
+            # fails with a warning (CHT-1319).
             on_branch = run_command(["git", "symbolic-ref", "-q", "HEAD"], cwd=SERVER_DIR, check=False)
-            if getattr(on_branch, "returncode", 1) == 0:
+            if getattr(on_branch, "returncode", None) == 0:
                 run_command(["git", "pull", "--ff-only"], cwd=SERVER_DIR, timeout=120)
         except subprocess.CalledProcessError as e:
             console.print(f"[yellow]Warning: Could not update repository: {esc(e.stderr)}[/yellow]")
@@ -2754,6 +2776,8 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         except subprocess.CalledProcessError as e:
             console.print(f"[red]Failed to checkout {esc(git_version)}: {esc(e.stderr)}[/red]")
             raise SystemExit(1)
+    elif resuming:
+        _checkout_newest_release_for_resume()
     else:
         # Try to get latest tag
         try:
@@ -2768,6 +2792,18 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
                 run_command(["git", "checkout", latest_tag], cwd=SERVER_DIR)
         except subprocess.CalledProcessError:
             console.print("[dim]No tags found, using main branch.[/dim]")
+
+    # A resumed install may migrate a database an earlier attempt (or a
+    # server run by hand) already used: back it up first, as upgrade does.
+    if resuming and DATABASE_PATH.exists():
+        console.print("Backing up the database before migrating...")
+        try:
+            backup = create_backup(attachments=False)
+        except Exception as e:  # noqa: BLE001 -- refuse to migrate without one
+            console.print(f"[red]Backup failed: {escape(str(e))}[/red] Not migrating.")
+            raise SystemExit(1)
+        if backup:
+            console.print(f"  [dim]{esc(backup)}[/dim]")
 
     # Install dependencies and run migrations
     console.print("Installing dependencies and running migrations...")
@@ -2800,6 +2836,8 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     }
     if settings:
         server_info[SETTINGS_KEY] = settings
+    else:
+        server_info.pop(SETTINGS_KEY, None)  # a resume's stored ones were all left out
     save_server_json(server_info)
     console.print("  [dim]Stored in ~/.chaotic/server.json[/dim]")
 
@@ -2860,24 +2898,73 @@ def service_file_present() -> bool:
     return path.exists() or path.is_symlink()
 
 
-def _resume_install_settings(previous: dict, host: str, port: int,
-                             settings: dict[str, str]) -> tuple[str, int, dict[str, str]]:
-    """Host, port and settings for a resumed install: what the earlier
-    attempt stored in server.json, unless given again on this command
-    line (a --config NAME=VALUE replaces that one setting)."""
+def _resume_install_settings(previous: dict, host: str, port: int, settings: dict[str, str]
+                             ) -> tuple[str, int, dict[str, str], list[str]]:
+    """Host, port and settings for a resumed install, and the names of
+    those taken from the earlier attempt: what it stored in server.json,
+    unless given again on this command line (a --config NAME=VALUE
+    replaces that one setting). Stored settings the server would refuse
+    are left out, as upgrade and reconfigure leave them out; the merged
+    set must then pass the combination check (PR #605 review)."""
     ctx = click.get_current_context()
+    kept: list[str] = []
     if ctx.get_parameter_source("host") == click.core.ParameterSource.DEFAULT:
         stored = previous.get("host")
         if isinstance(stored, str) and validate_host(stored):
             host = stored
+            kept.append(f"host {stored}")
     if ctx.get_parameter_source("port") == click.core.ParameterSource.DEFAULT:
         stored = previous.get("port")
-        if isinstance(stored, int) and validate_port(stored):
+        if isinstance(stored, int) and not isinstance(stored, bool) and validate_port(stored):
             port = stored
-    stored_settings_map = previous.get(SETTINGS_KEY)
-    if isinstance(stored_settings_map, dict):
-        settings = {**stored_settings_map, **settings}
-    return host, port, settings
+            kept.append(f"port {stored}")
+    if isinstance(previous.get(SETTINGS_KEY), dict):
+        bad = server_settings.invalid_settings(previous)
+        if bad:
+            console.print(f"[yellow]Leaving out stored settings the server would refuse: "
+                          f"{esc(', '.join(bad))}[/yellow]")
+        stored_ok = server_settings.valid_settings(previous)
+        carried = sorted(set(stored_ok) - set(settings))
+        if carried:
+            kept.append("settings " + ", ".join(carried))
+        settings = {**stored_ok, **settings}
+    errors, warnings = server_settings.check({SETTINGS_KEY: settings})
+    if errors:
+        _print_problems(errors, [])
+        raise SystemExit(1)
+    _print_problems([], warnings)
+    return host, port, settings, kept
+
+
+def _checkout_newest_release_for_resume() -> None:
+    """A resumed install moves to the newest release, as a fresh one
+    would, so a release that broke the first attempt is not retried for
+    ever: the newest tag on origin/main, as upgrade resolves it, not the
+    tag the checkout is already on (PR #605 review). Never backwards: a
+    database the earlier attempt migrated may already be ahead of an older
+    tag, so a target that does not descend from the checkout is refused
+    in favour of staying put, as upgrade refuses without --allow-downgrade.
+    Pass --version to choose another release or a branch."""
+    latest = get_latest_version()
+    if not latest:
+        console.print("[dim]No release tag found; staying on the checked-out commit.[/dim]")
+        return
+    current = get_current_commit()
+    target = resolve_commit(latest)
+    direction = upgrade_direction(current, target) if target else "unknown"
+    if direction in ("backward", "diverged"):
+        console.print(f"[yellow]The newest release {esc(latest)} is not ahead of the checked-out "
+                      f"{esc(describe_commit(current))}; staying on it.[/yellow]")
+        return
+    if direction == "same":
+        console.print(f"Staying on {esc(latest)}.")
+        return
+    console.print(f"Checking out {esc(latest)}...")
+    try:
+        run_command(["git", "checkout", latest], cwd=SERVER_DIR)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        console.print(f"[red]Failed to checkout {esc(latest)}: {esc(getattr(e, 'stderr', '') or e)}[/red]")
+        raise SystemExit(1)
 
 
 def _reset_committed_bundles(checkout: Path) -> None:
@@ -2892,15 +2979,21 @@ def _reset_committed_bundles(checkout: Path) -> None:
         tracked = run_command(["git", "ls-files", "--", *paths], cwd=checkout, check=False)
         names = (tracked.stdout or "").split() if tracked.returncode == 0 else []
         if names:
-            run_command(["git", "checkout", "--", *names], cwd=checkout, check=False)
-            console.print("  [dim]Put the committed frontend bundles back before updating.[/dim]")
+            dirty = run_command(["git", "diff", "--name-only", "--", *names], cwd=checkout, check=False)
+            changed = (dirty.stdout or "").split() if dirty.returncode == 0 else names
+            if changed:
+                done = run_command(["git", "checkout", "--", *changed], cwd=checkout, check=False)
+                if done.returncode == 0:
+                    console.print("  [dim]Put the committed frontend bundles back before updating.[/dim]")
     except (OSError, subprocess.SubprocessError):
         pass
 
 
-def _parse_install_settings(pairs) -> dict[str, str]:
+def _parse_install_settings(pairs, combination: bool = True) -> dict[str, str]:
     """install --config NAME=VALUE pairs, validated as 'system config set'
-    validates them (without --force) before anything is installed."""
+    validates them (without --force) before anything is installed.
+    combination=False leaves the combination check to a resumed install,
+    which judges it on these merged with the earlier attempt's."""
     settings: dict[str, str] = {}
     for pair in pairs:
         name, sep, value = pair.partition("=")
@@ -2913,7 +3006,7 @@ def _parse_install_settings(pairs) -> dict[str, str]:
             console.print(f"[red]{escape(problem)}[/red]")
             raise SystemExit(1)
         settings[name] = value
-    errors, warnings = server_settings.check({SETTINGS_KEY: settings})
+    errors, warnings = server_settings.check({SETTINGS_KEY: settings}, combination=combination)
     if errors:
         _print_problems(errors, [])
         raise SystemExit(1)
