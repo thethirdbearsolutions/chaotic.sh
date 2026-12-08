@@ -1665,7 +1665,6 @@ class OxydeOAuthAuthorizationRequestManager(QueryManager[OxydeOAuthAuthorization
         using: str | None = None,
         bound_user: OxydeUser | None = None,
         bound_user_id: str | None = None,
-        client: OxydeOAuthClient | None = None,
         client_id: str | None = None,
         code_challenge: str | None = None,
         consumed_at: datetime | None = None,
