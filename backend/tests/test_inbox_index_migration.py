@@ -42,7 +42,9 @@ def _plan(c, where):
 
 def test_indexes_added_and_nothing_else_changes(at_before):
     before = _rows(at_before)
-    _migrate(at_before)
+    # Up to this migration only: later ones may rightly change rows
+    # (0055 deletes entries whose recipient is not a user, as these are).
+    _migrate(at_before, target=THIS)
     assert _rows(at_before) == before
     with closing(sqlite3.connect(at_before)) as c:
         indexes = {row[1]: row for row in c.execute("PRAGMA index_list('inbox_entries')")}
