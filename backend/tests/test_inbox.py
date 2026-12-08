@@ -110,11 +110,12 @@ class TestNotifyGatePending:
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(entries) == 1
 
-    async def test_new_entry_after_prior_one_marked_read(
+    async def test_new_entry_after_prior_one_settled(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
-        """Dedup only suppresses while an entry is unread -- once resolved,
-        the same (ritual, issue) can gate again (e.g. reopened + reclaimed).
+        """Dedup only suppresses while an entry is unsettled -- once
+        resolved, the same (ritual, issue) can gate again (e.g. reopened +
+        reclaimed) (CHT-1623).
         """
         service = InboxService()
         await service.notify_gate_pending(
@@ -128,6 +129,132 @@ class TestNotifyGatePending:
         )
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(entries) == 2
+
+
+    async def test_reading_an_entry_does_not_make_a_second_one(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        """CHT-1623: reading is not deciding. An admin who read the gate
+        entry and then saw the gate fire again used to get a second row
+        with its own approve/reject. Now the one row is asked anew:
+        unread again (PR #608 review)."""
+        from datetime import datetime, timezone
+
+        service = InboxService()
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=datetime.now(timezone.utc))
+        before = (await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()).updated_at
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
+        assert len(rows) == 1
+        assert rows[0].read_at is None
+        assert rows[0].updated_at > before
+
+    async def test_an_archived_undecided_entry_is_reopened_not_doubled(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        """An archived, undecided request still shows under Approvals
+        (CHT-2032): a second entry would show the same decision twice
+        there (CHT-1623 private loop). Asked again, it comes back."""
+        from datetime import datetime, timezone
+
+        service = InboxService()
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        now = datetime.now(timezone.utc)
+        await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now, archived_at=now)
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
+        )
+        rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
+        assert len(rows) == 1
+        assert rows[0].archived_at is None and rows[0].read_at is None
+
+    async def test_two_admins_one_read_one_untouched(
+        self, db, test_project, test_team, test_user, test_user2, test_issue, gate_close_ritual,
+    ):
+        """PR #608 review: with two admins, re-asking reopens and notifies
+        the one who had read it, and leaves the one who had not alone."""
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
+        service = InboxService()
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
+        )
+        await OxydeInboxEntry.objects.filter(
+            issue_id=test_issue.id, recipient_user_id=test_user2.id,
+        ).update(read_at=datetime.now(timezone.utc))
+        with patch.object(InboxService, "_push") as push:
+            await service.notify_gate_pending(
+                ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
+            )
+        pushed = push.call_args.args[0]
+        assert [e.recipient_user_id for e in pushed] == [test_user2.id]
+        rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
+        assert len(rows) == 2 and all(r.read_at is None for r in rows)
+
+    async def test_an_unread_review_takes_the_new_note_without_a_push(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        from unittest.mock import patch
+
+        service = InboxService()
+        await service.notify_review_requested(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project,
+            attested_by_name="A", attestation_note="first",
+        )
+        with patch.object(InboxService, "_push") as push:
+            await service.notify_review_requested(
+                ritual=gate_close_ritual, issue=test_issue, project=test_project,
+                attested_by_name="A", attestation_note="second",
+            )
+        assert push.call_args.args[0] == []
+        rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
+        assert len(rows) == 1 and rows[0].body == "second"
+
+    async def test_a_settle_that_wins_the_race_is_not_undone(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        """An approve that settles the entry between the read and the
+        reopen wins: the row stays settled and read, and nothing is sent."""
+        from datetime import datetime, timezone
+
+        service = InboxService()
+        await service.notify_gate_pending(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
+        )
+        now = datetime.now(timezone.utc)
+        await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now)
+        stale = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()
+        await OxydeInboxEntry.objects.filter(id=stale.id).update(resolved_at=now)
+        assert await service._reopen(stale) is None
+        row = await OxydeInboxEntry.objects.get(id=stale.id)
+        assert row.read_at is not None and row.resolved_at is not None
+
+    async def test_a_review_asked_again_carries_the_new_note(
+        self, db, test_project, test_issue, gate_close_ritual,
+    ):
+        from datetime import datetime, timezone
+
+        service = InboxService()
+        await service.notify_review_requested(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project,
+            attested_by_name="A", attestation_note="first",
+        )
+        await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=datetime.now(timezone.utc))
+        await service.notify_review_requested(
+            ritual=gate_close_ritual, issue=test_issue, project=test_project,
+            attested_by_name="A", attestation_note="second",
+        )
+        rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
+        assert len(rows) == 1 and rows[0].body == "second" and rows[0].read_at is None
 
 
 # ---------------------------------------------------------------------------

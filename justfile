@@ -28,6 +28,12 @@ sync-backend:
 sync-cli:
     cd cli && uv sync --locked
 
+# Run after changing a model, and after `oxyde makemigrations`, which writes
+# the raw stubs (invalid stub syntax) again (CHT-1386).
+# Regenerate the Oxyde .pyi stubs, cleaned
+stubs:
+    cd backend && uv run python -m app.utils.oxyde_stubs
+
 # Run the backend server (with hot reload)
 serve:
     cd backend && uv run uvicorn app.main:app --reload --port 24267 --no-proxy-headers

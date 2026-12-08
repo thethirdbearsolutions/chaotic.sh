@@ -79,9 +79,11 @@ refusal looks like on the wire only together with that page.
 from __future__ import annotations
 
 import asyncio
+import functools
 import ipaddress
 import logging
 import math
+import os
 import re
 import sys
 import time
@@ -344,6 +346,44 @@ _KIND_MESSAGE_CHARS = 200
 _MAX_ERROR_KINDS = 64
 
 
+_APP_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
+
+
+@functools.lru_cache(maxsize=1024)
+def _in_app(filename: str, app_dir: str) -> bool:
+    """Whether a code object's filename is this app's source. Pseudo-files
+    (``<string>``, ``<frozen ...>``) never are: abspath would resolve them
+    against the working directory. Cached: a deep traceback (a
+    RecursionError) must not cost a path resolution per frame."""
+    return not filename.startswith("<") and os.path.abspath(filename).startswith(app_dir)
+
+
+def _raised_at(exc: BaseException) -> tuple[str, int] | None:
+    """Where ``exc`` was raised, as (filename, line): the innermost frame
+    in this app, or the innermost frame at all when none is. Part of a
+    failure's kind (CHT-1643), because the blanked message alone merges
+    different failures that differ only in a long name (two KeyErrors on
+    different long keys, ``no such column: a.b``); the place tells them
+    apart and holds no secret.
+
+    The app's frame rather than a library's, so one error raised inside
+    the ORM from two of our call sites stays two kinds. That holds one
+    frame down only: a shared app helper (``UserService.get_by_id``, the
+    patched ``QueryManager.create``) is the key for every caller above it.
+    It also means an outage makes a few kinds, one per query a credential
+    path reaches first, rather than one: still far under
+    ``_MAX_ERROR_KINDS``."""
+    tb = exc.__traceback__
+    innermost = ours = None
+    while tb is not None:
+        filename = tb.tb_frame.f_code.co_filename
+        innermost = (filename, tb.tb_lineno)
+        if _in_app(filename, _APP_DIR):
+            ours = innermost
+        tb = tb.tb_next
+    return ours or innermost
+
+
 class _ErrorLog:
     """Logs a failed credential check with its traceback, rate-limited
     (PR #360 review, L2): during a database outage every handshake and
@@ -351,8 +391,9 @@ class _ErrorLog:
     would fill the log.
 
     Limited per kind of failure (PR #360 re-review, M2): the call site
-    (its message), the exception type, and the exception's message with
-    digits and ids blanked out. The first failure of each kind is always
+    (its message), the exception type, the exception's message with
+    digits and ids blanked out, and the file and line it was raised at
+    (CHT-1643). The first failure of each kind is always
     logged with its traceback, so a new failure is never hidden behind an
     outage's; its repeats are logged at most once per
     REFUSAL_LOG_INTERVAL_SECONDS, saying how many were not. At most
@@ -370,7 +411,7 @@ class _ErrorLog:
     @staticmethod
     def _kind(message: str, exc: BaseException | None) -> tuple:
         if exc is None:
-            return (message, None, "")
+            return (message, None, "", None)
         try:
             text = str(exc)[:_KIND_MESSAGE_CHARS]
         except Exception:
@@ -378,7 +419,7 @@ class _ErrorLog:
             # limiter: the refusal or the 4011 close it is logged for
             # still has to happen (PR #360 re-review 2, L6).
             text = "<unprintable>"
-        return (message, type(exc), _DIGITS_AND_IDS.sub("#", text))
+        return (message, type(exc), _DIGITS_AND_IDS.sub("#", text), _raised_at(exc))
 
     def exception(self, log: logging.Logger, message: str, *args) -> None:
         """``log.exception(message, *args)``, rate-limited; call it from an

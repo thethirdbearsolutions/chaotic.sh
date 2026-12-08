@@ -25,8 +25,8 @@ class OxydeSprint(Model):
     name: str
     description: str | None
     status: SprintStatus
-    activated_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None
-    closed_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None
+    activated_at: datetime | None
+    closed_at: datetime | None
     budget: int | None
     budget_explicit: bool
     points_spent: int
@@ -50,8 +50,8 @@ class OxydeSprintQuery(Query[OxydeSprint]):
     def filter(
         self,
         *args: Any,
-        activated_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        activated_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        activated_at: datetime | None = None,
+        activated_at__in: list[datetime] | None = None,
         activated_at__isnull: bool | None = None,
         budget: int | None = None,
         budget__gt: int | None = None,
@@ -65,8 +65,8 @@ class OxydeSprintQuery(Query[OxydeSprint]):
         budget_explicit: bool | None = None,
         budget_explicit__in: list[bool] | None = None,
         budget_explicit__isnull: bool | None = None,
-        closed_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        closed_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        closed_at: datetime | None = None,
+        closed_at__in: list[datetime] | None = None,
         closed_at__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
@@ -154,8 +154,8 @@ class OxydeSprintQuery(Query[OxydeSprint]):
     def exclude(
         self,
         *args: Any,
-        activated_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        activated_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        activated_at: datetime | None = None,
+        activated_at__in: list[datetime] | None = None,
         activated_at__isnull: bool | None = None,
         budget: int | None = None,
         budget__gt: int | None = None,
@@ -169,8 +169,8 @@ class OxydeSprintQuery(Query[OxydeSprint]):
         budget_explicit: bool | None = None,
         budget_explicit__in: list[bool] | None = None,
         budget_explicit__isnull: bool | None = None,
-        closed_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        closed_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        closed_at: datetime | None = None,
+        closed_at__in: list[datetime] | None = None,
         closed_at__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
@@ -431,8 +431,8 @@ class OxydeSprintManager(QueryManager[OxydeSprint]):
     def filter(
         self,
         *args: Any,
-        activated_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        activated_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        activated_at: datetime | None = None,
+        activated_at__in: list[datetime] | None = None,
         activated_at__isnull: bool | None = None,
         budget: int | None = None,
         budget__gt: int | None = None,
@@ -446,8 +446,8 @@ class OxydeSprintManager(QueryManager[OxydeSprint]):
         budget_explicit: bool | None = None,
         budget_explicit__in: list[bool] | None = None,
         budget_explicit__isnull: bool | None = None,
-        closed_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        closed_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        closed_at: datetime | None = None,
+        closed_at__in: list[datetime] | None = None,
         closed_at__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
@@ -535,8 +535,8 @@ class OxydeSprintManager(QueryManager[OxydeSprint]):
     def exclude(
         self,
         *args: Any,
-        activated_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        activated_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        activated_at: datetime | None = None,
+        activated_at__in: list[datetime] | None = None,
         activated_at__isnull: bool | None = None,
         budget: int | None = None,
         budget__gt: int | None = None,
@@ -550,8 +550,8 @@ class OxydeSprintManager(QueryManager[OxydeSprint]):
         budget_explicit: bool | None = None,
         budget_explicit__in: list[bool] | None = None,
         budget_explicit__isnull: bool | None = None,
-        closed_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        closed_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        closed_at: datetime | None = None,
+        closed_at__in: list[datetime] | None = None,
         closed_at__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
@@ -791,10 +791,10 @@ class OxydeSprintManager(QueryManager[OxydeSprint]):
         instance: OxydeSprint | None = None,
         client: Any | None = None,
         using: str | None = None,
-        activated_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
+        activated_at: datetime | None = None,
         budget: int | None = None,
         budget_explicit: bool | None = None,
-        closed_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7efda34d63e0>, json_schema_input_type=PydanticUndefined)] | None = None,
+        closed_at: datetime | None = None,
         created_at: datetime | None = None,
         description: str | None = None,
         id: str | None = None,
