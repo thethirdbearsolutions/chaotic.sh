@@ -53,6 +53,7 @@ BUILTIN_RULES = {
             "issue.update_fields": {},
             "issue.update_status": {"own_only": True},
             "issue.close": {"own_only": True},
+            "comment.create": {},
             "comment.*_own": {},
             "ritual.attest": {},
         },

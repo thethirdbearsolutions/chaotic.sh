@@ -33,7 +33,7 @@ MATRIX = {
     "issue.assign":            ("n", "y", "n", "n"),
     "issue.lease":             ("n", "y", "n", "y"),
     "issue.relate":            ("n", "y", "n", "n"),
-    "comment.create":          ("n", "y", "y", "n"),
+    "comment.create":          ("n", "y", "y", "y"),
     "comment.edit_own":        ("n", "y", "n", "y"),
     "comment.delete_own":      ("n", "y", "n", "y"),
     "label.apply":             ("n", "y", "y", "n"),
@@ -79,6 +79,30 @@ def test_builtin_matrix(action, index, name):
         assert decision.policy == name
 
 
+def test_status_may_be_given_as_member_value_or_stored_name():
+    p = Policy.from_rules("p", {"allow": {"issue.create": {"status_in": ["backlog"]}}})
+    for status in (IssueStatus.BACKLOG, "backlog", "BACKLOG"):
+        assert p.allows("issue.create", PolicyContext(status=status)), status
+    assert not p.allows("issue.create", PolicyContext(status="todo"))
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"labels": "bug"}, {"labels": 3}, {"actions_last_hour": "3"}, {"actions_last_hour": True}, {"is_own": 1},
+])
+def test_a_badly_typed_context_is_refused(kwargs):
+    with pytest.raises(TypeError):
+        PolicyContext(**kwargs)
+
+
+def test_labels_may_be_any_collection():
+    assert PolicyContext(labels=["a", "b"]).labels == frozenset({"a", "b"})
+
+
+def test_a_projects_in_refusal_names_the_project():
+    p = Policy.from_rules("p", {"allow": {"*": {"projects_in": ["p1"]}}})
+    assert "p2" in p.allows("doc.read", PolicyContext(project_id="p2")).reason
+
+
 def test_triage_creates_only_in_triage():
     triage = BUILTIN_POLICIES["triage"]
     assert triage.allows("issue.create", PolicyContext(status="triage"))
@@ -100,6 +124,7 @@ def test_unknown_action_is_refused():
     decision = BUILTIN_POLICIES["write"].allows("issue.teleport")
     assert not decision
     assert "not a known action" in decision.reason
+    assert decision.policy is None  # a caller bug, not the policy's refusal
 
 
 def test_decision_is_falsy_when_refused():
@@ -223,7 +248,7 @@ def test_intersection_constraints_for_none_when_any_refuses():
 def test_triage_and_worker_meet_at_reads():
     eff = EffectivePolicy.of(BUILTIN_POLICIES["worker"], BUILTIN_POLICIES["triage"])
     allowed = {a for a in ACTIONS if eff.allows(a, PolicyContext(status="triage", is_own=True))}
-    assert allowed == {"issue.read", "label.read", "doc.read", "issue.create"}
+    assert allowed == {"issue.read", "label.read", "doc.read", "issue.create", "comment.create"}
 
 
 def test_empty_intersection_is_refused():
@@ -239,6 +264,9 @@ def test_empty_intersection_is_refused():
     ({"deny": ["nope"]}, "names no known action"),
     ({"allow": {"issue.read": {"colour": ["red"]}}}, "unknown constraint"),
     ({"allow": {"issue.read": {"status_in": "todo"}}}, "list of strings"),
+    ({"allow": {"issue.create": {"status_in": ["triag"]}}}, "unknown statuses"),
+    ({"allow": {"issue.create": {"status_in": ["TODO"]}}}, "unknown statuses"),
+    ({"allow": {"issue.create": {"labels_in": []}}}, "is empty"),
     ({"allow": {"issue.read": {"labels_in": [1]}}}, "list of strings"),
     ({"allow": {"issue.read": {"own_only": False}}}, "own_only must be true"),
     ({"allow": {"issue.read": {"max_per_hour": 0}}}, "positive integer"),

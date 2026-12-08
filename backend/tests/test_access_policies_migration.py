@@ -90,6 +90,14 @@ async def test_get_policy_reads_a_team_policy_and_builtins_win(db, test_team, te
         await get_policy_by_id("nope")
 
 
+async def test_a_second_teamless_row_cannot_shadow_a_builtin(db):
+    """NULL team ids are distinct to the unique index; the loader goes by
+    the built-in's fixed id, so another team-less `read` is never it."""
+    await OxydeAccessPolicy.objects.create(name="read", rules=json.dumps({"allow": {"*": {}}}))
+    for _ in range(5):
+        assert not (await get_policy("read")).allows("issue.delete")
+
+
 async def test_team_policy_names_are_unique_per_team(db, test_team, test_user):
     await OxydeAccessPolicy.objects.create(team_id=test_team.id, name="x", rules="{}")
     with pytest.raises(Exception):

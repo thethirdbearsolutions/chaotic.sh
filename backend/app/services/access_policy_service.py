@@ -8,6 +8,10 @@ from app.auth.policy import Policy
 from app.oxyde_models.access_policy import OxydeAccessPolicy
 
 
+# Migration 0053 seeds each built-in as ``builtin-<name>``.
+BUILTIN_ID_PREFIX = "builtin-"
+
+
 class PolicyNotFound(LookupError):
     """No built-in, and no policy of the team's, has that name or id."""
 
@@ -22,7 +26,9 @@ async def get_policy(name: str, team_id: str | None = None) -> Policy:
     Built-ins win so that a team policy can never shadow ``write`` or
     ``read``, which credentials are backfilled with (spec §5.3).
     """
-    row = await OxydeAccessPolicy.objects.filter(team_id=None, name=name).first()
+    # By its fixed id, not by name: NULL team ids are distinct to the
+    # unique index, so another team-less row could share a built-in's name.
+    row = await OxydeAccessPolicy.objects.filter(id=f"{BUILTIN_ID_PREFIX}{name}").first()
     if row is None and team_id is not None:
         row = await OxydeAccessPolicy.objects.filter(team_id=team_id, name=name).first()
     if row is None:

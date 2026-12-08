@@ -38,7 +38,11 @@ constraint whose context field the caller left as None fails: the
 evaluator never guesses (fail closed).
 
 * ``status_in``: the status the issue is created with, or moved to, is
-  one of these (``IssueStatus`` values, e.g. ``"backlog"``).
+  one of these (``IssueStatus`` values, e.g. ``"backlog"``, or
+  ``"triage"``, the pre-backlog status the spec adds separately (§5.4,
+  §13 Q2); until it exists, ``triage``'s ``issue.create`` cannot pass).
+  Anything else is refused when the rules are read. The context may give
+  the status as a member, its value or its stored name.
 * ``own_only``: the actor authored the subject or holds its lease.
 * ``labels_in``: every label being applied is one of these (names).
 * ``projects_in``: the subject's project is one of these (project ids).
@@ -51,6 +55,8 @@ import json
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, Mapping
+
+from app.enums import IssueStatus
 
 # The initial action set (spec §5.4), one per kind of write plus the
 # reads. CHT-1437 turns this into the registry every write route
@@ -85,6 +91,11 @@ ACTIONS: tuple[str, ...] = (
 
 CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in", "max_per_hour")
 
+# What ``status_in`` may name: every IssueStatus value, plus the triage
+# status the spec plans (§5.4), so the built-in ``triage`` policy can be
+# written now and starts working when the status lands.
+STATUS_VALUES: frozenset[str] = frozenset(s.value for s in IssueStatus) | {"triage"}
+
 # The built-in policies, as seeded by migration 0053 (team_id NULL).
 # Migrations are frozen, so 0053 carries its own copy; a test pins the
 # two together. Changing a built-in means a new migration that bumps its
@@ -113,7 +124,10 @@ BUILTIN_RULES: dict[str, dict[str, Any]] = {
             "ritual.attest",
         ],
     },
-    # Picks up and completes its own work; deletes nothing, plans nothing.
+    # Picks up and completes its own work, and comments on it; deletes
+    # nothing, plans nothing. The spec's table lists `comment.*_own` only,
+    # which would let a worker edit its comments but never write one;
+    # `comment.create` is added as the evident intent (CHT-1435 review).
     "worker": {
         "allow": {
             "*.read": {},
@@ -122,6 +136,7 @@ BUILTIN_RULES: dict[str, dict[str, Any]] = {
             "issue.update_fields": {},
             "issue.update_status": {"own_only": True},
             "issue.close": {"own_only": True},
+            "comment.create": {},
             "comment.*_own": {},
             "ritual.attest": {},
         },
@@ -153,6 +168,21 @@ class PolicyContext:
     # this one.
     actions_last_hour: int | None = None
 
+    def __post_init__(self):
+        # A caller bug must not turn into an allow or a crash: a str of
+        # labels would be read letter by letter, a str count compared
+        # with an int.
+        if self.labels is not None:
+            if isinstance(self.labels, (str, bytes)) or not isinstance(self.labels, (set, frozenset, list, tuple)):
+                raise TypeError("PolicyContext.labels must be a set of label names")
+            object.__setattr__(self, "labels", frozenset(self.labels))
+        if self.actions_last_hour is not None and (
+            isinstance(self.actions_last_hour, bool) or not isinstance(self.actions_last_hour, int)
+        ):
+            raise TypeError("PolicyContext.actions_last_hour must be an int")
+        if self.is_own is not None and not isinstance(self.is_own, bool):
+            raise TypeError("PolicyContext.is_own must be a bool")
+
 
 @dataclass(frozen=True)
 class Decision:
@@ -171,8 +201,13 @@ class Decision:
         return self.allowed
 
 
-def _status_value(status: Any) -> str:
-    return getattr(status, "value", status)
+def _status_value(status: Any) -> Any:
+    """A member, its value or its stored name, as the value."""
+    if isinstance(status, IssueStatus):
+        return status.value
+    if isinstance(status, str) and status in IssueStatus.__members__:
+        return IssueStatus[status].value
+    return status
 
 
 def _check_constraint(name: str, value: Any, ctx: PolicyContext) -> str | None:
@@ -197,7 +232,7 @@ def _check_constraint(name: str, value: Any, ctx: PolicyContext) -> str | None:
         if ctx.project_id is None:
             return "the project is not known"
         if ctx.project_id not in value:
-            return "the project is outside the policy's projects"
+            return f"project {ctx.project_id} is not one of the policy's projects"
     elif name == "max_per_hour":
         if ctx.actions_last_hour is None:
             return "the hourly count is not known"
@@ -218,6 +253,13 @@ def _validate_constraints(where: str, constraints: Any) -> dict[str, Any]:
         if name in ("status_in", "labels_in", "projects_in"):
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise PolicyRuleError(f"{where}: {name} must be a list of strings")
+            if not value:
+                raise PolicyRuleError(f"{where}: {name} is empty, so nothing could pass; deny the action instead")
+            if name == "status_in":
+                unknown = sorted(set(value) - STATUS_VALUES)
+                if unknown:
+                    raise PolicyRuleError(
+                        f"{where}: status_in names unknown statuses {unknown} (known: {', '.join(sorted(STATUS_VALUES))})")
             out[name] = frozenset(value)
         elif name == "own_only":
             if value is not True:
@@ -284,7 +326,8 @@ class Policy:
 
     def allows(self, action: str, ctx: PolicyContext | None = None) -> Decision:
         if action not in ACTIONS:
-            return Decision(False, action, self.name, None, f"{action!r} is not a known action")
+            # A caller bug, not this policy's refusal: name no policy.
+            return Decision(False, action, None, None, f"{action!r} is not a known action")
         constraints = self.constraints_for(action)
         if constraints is None:
             return Decision(False, action, self.name, None, f"policy {self.name!r} does not allow {action}")
