@@ -248,13 +248,29 @@ class TestResumeSafety:
         result, saved, patches = self._run(tmp_path, previous, args=("--config", "OAUTH_ENABLED=true"))
         assert result.exit_code == 0, result.output
         assert saved["settings"] == {"APP_BASE_URL": "https://chaotic.example.com", "OAUTH_ENABLED": "true"}
+        assert patches["write_service_file"].call_args.args[3] == saved["settings"]
 
-    def test_stored_invalid_setting_is_dropped_with_a_warning(self, tmp_path):
+    def test_a_stored_invalid_setting_stays_in_server_json_but_not_the_service_file(self, tmp_path):
+        """PR #605 re-review A: a resume must not erase a stored entry, as
+        upgrade and reconfigure never do; it only keeps it out of the unit."""
         previous = {"secret_key": EARLIER, "settings": {"OAUTH_ENABLED": "maybe"}}
-        result, saved, _ = self._run(tmp_path, previous)
+        result, saved, patches = self._run(tmp_path, previous)
         assert result.exit_code == 0, result.output
-        assert "Leaving out stored settings" in result.output
-        assert "OAUTH_ENABLED" not in saved.get("settings", {})
+        assert "stay in server.json" in " ".join(result.output.split())
+        assert saved["settings"] == {"OAUTH_ENABLED": "maybe"}
+        assert patches["write_service_file"].call_args.args[3] == {}
+
+    def test_an_empty_stored_secret_is_replaced(self, tmp_path):
+        result, saved, _ = self._run(tmp_path, {"secret_key": ""})
+        assert result.exit_code == 0, result.output
+        assert saved["secret_key"] == "secret"
+
+    def test_a_running_server_is_refused_with_no_start_too(self, tmp_path):
+        result, _, patches = TestResumePartialInstall()._run(
+            tmp_path, service_present=False, previous={"secret_key": EARLIER}, args=("--no-start",),
+            is_port_in_use=MagicMock(return_value=True))
+        assert result.exit_code == 1
+        patches["run_migrations"].assert_not_called()
 
     def test_an_incomplete_combination_is_refused(self, tmp_path):
         result, _, patches = self._run(tmp_path, {"secret_key": EARLIER}, args=("--config", "OAUTH_ENABLED=true"))
@@ -290,8 +306,10 @@ class TestResumeTarget:
         rc.assert_called_once()
         assert rc.call_args.args[0] == ["git", "checkout", "v2"]
 
-    def test_backward_or_diverged_stays_put(self):
-        for direction in ("backward", "diverged", "same"):
+    def test_backward_diverged_or_unknown_stays_put(self):
+        """A branch checkout pulled to its tip is ahead of the newest tag
+        ("backward"), so a resume without --version stays on the branch."""
+        for direction in ("backward", "diverged", "same", "unknown"):
             self._call(direction).assert_not_called()
 
     def test_no_tag_stays_put(self):

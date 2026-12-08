@@ -2683,7 +2683,7 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         if any(k.startswith("host ") for k in kept) and host not in ("127.0.0.1", "localhost", "::1"):
             console.print(f"[yellow]Host {esc(host)} serves on the network, not only on this machine.[/yellow]")
         stored_secret = previous.get("secret_key")
-        if stored_secret is not None and not (
+        if stored_secret not in (None, "") and not (
             isinstance(stored_secret, str) and re.fullmatch(r"[A-Za-z0-9_\-]{16,}", stored_secret)
         ):
             console.print(f"[red]server.json's secret_key is not one this CLI wrote; not resuming.[/red] "
@@ -2818,7 +2818,7 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     # Generate secure secret key. A resumed install keeps the one the
     # earlier attempt stored: a server it started may have signed sessions
     # with it.
-    secret_key = previous.get("secret_key") if resuming else None
+    secret_key = (previous.get("secret_key") or None) if resuming else None
     if secret_key:
         console.print("Keeping the SECRET_KEY from the earlier attempt...")
     else:
@@ -2843,7 +2843,8 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
 
     # Write service file
     console.print(f"Installing {esc('systemd' if os_type == 'linux' else 'launchd')} service...")
-    service_path = write_service_file(port, secret_key, host, settings)
+    service_path = write_service_file(port, secret_key, host,
+                                      server_settings.valid_settings({SETTINGS_KEY: settings}))
     console.print(f"  [dim]{esc(service_path)}[/dim]")
 
     # Start service
@@ -2919,16 +2920,19 @@ def _resume_install_settings(previous: dict, host: str, port: int, settings: dic
             port = stored
             kept.append(f"port {stored}")
     if isinstance(previous.get(SETTINGS_KEY), dict):
-        bad = server_settings.invalid_settings(previous)
+        bad = [n for n in server_settings.invalid_settings(previous) if n not in settings]
         if bad:
-            console.print(f"[yellow]Leaving out stored settings the server would refuse: "
-                          f"{esc(', '.join(bad))}[/yellow]")
-        stored_ok = server_settings.valid_settings(previous)
-        carried = sorted(set(stored_ok) - set(settings))
+            console.print(f"[yellow]Leaving stored settings the server would refuse out of the service "
+                          f"file (they stay in server.json): {esc(', '.join(bad))}[/yellow]")
+        carried = sorted(set(server_settings.valid_settings(previous)) - set(settings))
         if carried:
             kept.append("settings " + ", ".join(carried))
-        settings = {**stored_ok, **settings}
-    errors, warnings = server_settings.check({SETTINGS_KEY: settings})
+        # server.json keeps every stored entry, as upgrade and reconfigure
+        # keep them (PR #605 re-review A); only the service file is
+        # filtered, through valid_settings, by the caller.
+        settings = {**previous[SETTINGS_KEY], **settings}
+    errors, warnings = server_settings.check(
+        {SETTINGS_KEY: server_settings.valid_settings({SETTINGS_KEY: settings})})
     if errors:
         _print_problems(errors, [])
         raise SystemExit(1)
@@ -2952,6 +2956,12 @@ def _checkout_newest_release_for_resume() -> None:
     current = get_current_commit()
     target = resolve_commit(latest)
     direction = upgrade_direction(current, target) if target else "unknown"
+    if direction == "unknown":
+        # A shallow clone, or a tag git cannot resolve: never risk a silent
+        # downgrade (PR #605 re-review C).
+        console.print(f"[yellow]Could not tell whether {esc(latest)} is ahead of the checked-out commit; "
+                      "staying on it. Pass --version to choose.[/yellow]")
+        return
     if direction in ("backward", "diverged"):
         console.print(f"[yellow]The newest release {esc(latest)} is not ahead of the checked-out "
                       f"{esc(describe_commit(current))}; staying on it.[/yellow]")
