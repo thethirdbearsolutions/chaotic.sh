@@ -36,8 +36,11 @@ async def get_policy(name: str, team_id: str | None = None) -> Policy:
     return _parse(row)
 
 
-async def get_policy_by_id(policy_id: str) -> Policy:
+async def get_policy_by_id(policy_id: str, team_id: str | None = None) -> Policy:
+    """The policy with this id, if it is a built-in or ``team_id``'s own.
+    Another team's policy answers exactly like a missing one, so an id
+    cannot be used to probe, or attach, a policy across teams."""
     row = await OxydeAccessPolicy.objects.filter(id=policy_id).first()
-    if row is None:
+    if row is None or (row.team_id is not None and row.team_id != team_id):
         raise PolicyNotFound(f"no policy with id {policy_id!r}")
     return _parse(row)

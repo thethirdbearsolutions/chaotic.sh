@@ -19,17 +19,21 @@ A policy's ``rules`` is JSON of this shape::
      "deny": ["issue.delete"]}
 
 * ``allow`` maps an action, or a pattern, to its constraints (``{}`` for
-  none). Patterns are shell-style (``*`` matches any run of characters):
+  none). A pattern's only wildcard is ``*``, any run of characters:
   ``*`` is every action, ``*.read`` every read, ``comment.*_own`` the two
   own-comment actions. Every key must name or match at least one action
   in ``ACTIONS``, so a typo is refused rather than silently granting
-  nothing.
+  nothing. A pattern covers the actions in ``ACTIONS`` when it is
+  evaluated, so a new action is granted by every pattern it matches;
+  the built-in matrix test fails until each new action's row is written,
+  which is where that is decided.
 * ``deny`` lists actions or patterns that are refused whatever ``allow``
   says. Anything not allowed is denied anyway; ``deny`` is for saying so
   explicitly, and for carving an exception out of a wide pattern.
-* When an action has an exact ``allow`` entry, that entry's constraints
-  apply. Otherwise the constraints of every pattern that matches it are
-  conjoined.
+* The constraints of every ``allow`` entry that matches an action, exact
+  or pattern, are conjoined: a narrower entry can add constraints but
+  never lift a wider one's (PR #603 review). Duplicate keys in the JSON
+  are refused rather than letting the last one win.
 
 Constraints
 -----------
@@ -52,8 +56,10 @@ evaluator never guesses (fail closed).
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from types import MappingProxyType
 from typing import Any, Mapping
 
 from app.enums import IssueStatus
@@ -178,8 +184,9 @@ class PolicyContext:
             object.__setattr__(self, "labels", frozenset(self.labels))
         if self.actions_last_hour is not None and (
             isinstance(self.actions_last_hour, bool) or not isinstance(self.actions_last_hour, int)
+            or self.actions_last_hour < 0
         ):
-            raise TypeError("PolicyContext.actions_last_hour must be an int")
+            raise TypeError("PolicyContext.actions_last_hour must be a non-negative int")
         if self.is_own is not None and not isinstance(self.is_own, bool):
             raise TypeError("PolicyContext.is_own must be a bool")
 
@@ -238,7 +245,7 @@ def _check_constraint(name: str, value: Any, ctx: PolicyContext) -> str | None:
             return "the hourly count is not known"
         if ctx.actions_last_hour >= value:
             return f"the limit of {value} per hour is reached"
-    else:  # pragma: no cover -- from_rules refuses unknown constraints
+    else:  # pragma: no cover -- Policy refuses unknown constraints when built
         return f"unknown constraint {name!r}"
     return None
 
@@ -272,10 +279,27 @@ def _validate_constraints(where: str, constraints: Any) -> dict[str, Any]:
     return out
 
 
+# An action name, or a pattern whose only wildcard is `*`: fnmatch's `?`
+# and `[...]` classes (`[!x]*` matches everything) are not part of the
+# format (PR #603 review).
+_PATTERN = re.compile(r"[a-z_.*]+")
+
+
 def _validate_pattern(where: str, pattern: Any) -> str:
-    if not isinstance(pattern, str) or not any(fnmatchcase(a, pattern) for a in ACTIONS):
+    if not isinstance(pattern, str) or not _PATTERN.fullmatch(pattern):
+        raise PolicyRuleError(f"{where}: {pattern!r} is not an action or a `*` pattern")
+    if not any(fnmatchcase(a, pattern) for a in ACTIONS):
         raise PolicyRuleError(f"{where}: {pattern!r} names no known action")
     return pattern
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    seen: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in seen:
+            raise PolicyRuleError(f"duplicate key {key!r} in the rules")
+        seen[key] = value
+    return seen
 
 
 @dataclass(frozen=True)
@@ -287,11 +311,25 @@ class Policy:
     allow: Mapping[str, Mapping[str, Any]]
     deny: tuple[str, ...] = ()
 
+    def __post_init__(self):
+        # Shared (BUILTIN_POLICIES) and frozen, so read-only all the way
+        # down; and a Policy built without from_rules still may not carry
+        # a constraint the evaluator does not know (PR #603 review).
+        for pattern, constraints in self.allow.items():
+            unknown = set(constraints) - set(CONSTRAINTS)
+            if unknown:
+                raise PolicyRuleError(f"policy {self.name!r} allow {pattern!r}: unknown constraints {sorted(unknown)}")
+        object.__setattr__(self, "allow", MappingProxyType(
+            {p: MappingProxyType(dict(c)) for p, c in self.allow.items()}))
+        object.__setattr__(self, "deny", tuple(self.deny))
+
     @classmethod
     def from_rules(cls, name: str, rules: Mapping[str, Any] | str, version: int = 1) -> "Policy":
         if isinstance(rules, str):
             try:
-                rules = json.loads(rules)
+                rules = json.loads(rules, object_pairs_hook=_no_duplicate_keys)
+            except PolicyRuleError as e:
+                raise PolicyRuleError(f"policy {name!r}: {e}") from e
             except ValueError as e:
                 raise PolicyRuleError(f"policy {name!r}: rules are not valid JSON: {e}") from e
         if not isinstance(rules, Mapping):
@@ -314,13 +352,11 @@ class Policy:
 
     def constraints_for(self, action: str) -> dict[str, Any] | None:
         """The constraints this policy puts on ``action``, or None if it
-        does not allow it at all. Constraints from several matching
-        patterns are conjoined: a list constraint becomes the
-        intersection of its lists, ``max_per_hour`` the smallest."""
-        if any(fnmatchcase(action, p) for p in self.deny):
+        does not allow it at all (or it is not an action). Constraints
+        from every matching entry are conjoined: a list constraint becomes
+        the intersection of its lists, ``max_per_hour`` the smallest."""
+        if action not in ACTIONS or any(fnmatchcase(action, p) for p in self.deny):
             return None
-        if action in self.allow:
-            return dict(self.allow[action])
         matching = [c for p, c in self.allow.items() if fnmatchcase(action, p)]
         return _conjoin(matching) if matching else None
 
@@ -332,11 +368,13 @@ class Policy:
         if constraints is None:
             return Decision(False, action, self.name, None, f"policy {self.name!r} does not allow {action}")
         ctx = ctx or PolicyContext()
-        for name in CONSTRAINTS:  # a fixed order, so the reported constraint is stable
-            if name in constraints:
-                why = _check_constraint(name, constraints[name], ctx)
-                if why is not None:
-                    return Decision(False, action, self.name, name, f"policy {self.name!r}: {why}")
+        # Every constraint present is checked, in a fixed order so the
+        # reported one is stable; one the evaluator does not know refuses.
+        order = {name: i for i, name in enumerate(CONSTRAINTS)}
+        for name in sorted(constraints, key=lambda n: order.get(n, len(order))):
+            why = _check_constraint(name, constraints[name], ctx)
+            if why is not None:
+                return Decision(False, action, self.name, name, f"policy {self.name!r}: {why}")
         return Decision(True, action, self.name)
 
 

@@ -182,10 +182,37 @@ def test_deny_beats_a_wide_allow():
     assert p.constraints_for("issue.read") is None
 
 
-def test_exact_entry_beats_patterns():
-    p = _policy({"allow": {"*": {"projects_in": ["p1"]}, "issue.read": {}}})
-    assert p.constraints_for("issue.read") == {}
-    assert p.constraints_for("doc.read") == {"projects_in": frozenset({"p1"})}
+def test_an_exact_entry_cannot_lift_a_wider_patterns_constraints():
+    """PR #603 review: exact-wins let `"issue.delete": {}` escape `*`'s
+    project limit. Every matching entry is conjoined."""
+    p = _policy({"allow": {"*": {"projects_in": ["p1"]}, "issue.delete": {}}})
+    assert p.constraints_for("issue.delete") == {"projects_in": frozenset({"p1"})}
+    assert not p.allows("issue.delete", PolicyContext(project_id="p2"))
+    assert p.allows("issue.delete", PolicyContext(project_id="p1"))
+
+
+def test_an_unknown_constraint_on_a_directly_built_policy_is_refused():
+    """PR #603 review: allows() skipped constraint names it did not know."""
+    with pytest.raises(PolicyRuleError, match="unknown constraints"):
+        Policy("x", 1, allow={"*": {"project_in": frozenset({"p1"})}})
+
+
+def test_constraints_for_an_unknown_action_is_none():
+    assert BUILTIN_POLICIES["write"].constraints_for("issue.teleport") is None
+    eff = EffectivePolicy.of(BUILTIN_POLICIES["write"], BUILTIN_POLICIES["write"])
+    assert eff.constraints_for("issue.teleport") is None
+
+
+def test_builtins_cannot_be_mutated():
+    with pytest.raises(TypeError):
+        BUILTIN_POLICIES["read"].allow["*"] = {}
+    with pytest.raises(TypeError):
+        BUILTIN_POLICIES["worker"].allow["issue.close"]["own_only"] = False
+
+
+def test_a_negative_hourly_count_is_refused():
+    with pytest.raises(TypeError):
+        PolicyContext(actions_last_hour=-1)
 
 
 def test_matching_patterns_are_conjoined():
@@ -275,6 +302,11 @@ def test_empty_intersection_is_refused():
     ({"allow": ["issue.read"]}, "allow must be an object"),
     ({"deny": "issue.read"}, "deny must be a list"),
     ({"permit": {}}, "unknown keys"),
+    ({"allow": {"[!x]*": {}}}, "not an action or a"),
+    ({"allow": {"issue.?ead": {}}}, "not an action or a"),
+    ({"deny": ["Issue.Read"]}, "not an action or a"),
+    ('{"deny": ["issue.delete"], "deny": []}', "duplicate key"),
+    ('{"allow": {"issue.read": {}, "issue.read": {"own_only": true}}}', "duplicate key"),
     ([], "rules must be an object"),
     ("{not json", "not valid JSON"),
 ])

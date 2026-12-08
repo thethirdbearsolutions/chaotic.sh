@@ -37,6 +37,9 @@ class _Recorder:
     def create_table(self, *args, **kwargs):
         pass
 
+    def drop_table(self, name):
+        self.executed.append(f"DROP {name}")
+
     def execute(self, sql):
         self.executed.append(sql)
 
@@ -49,6 +52,9 @@ def test_seed_is_skipped_in_the_replay():
     run = _Recorder("execute")
     module.upgrade(run)
     assert len(run.executed) == 4
+    down = _Recorder("execute")
+    module.downgrade(down)
+    assert down.executed == ["DROP access_policies"]
 
 
 async def test_builtins_are_seeded(db):
@@ -88,6 +94,13 @@ async def test_get_policy_reads_a_team_policy_and_builtins_win(db, test_team, te
         await get_policy("docs-only")  # not without the team
     with pytest.raises(PolicyNotFound):
         await get_policy_by_id("nope")
+    # By id: a built-in or the caller's team's own, never another team's.
+    row = await OxydeAccessPolicy.objects.filter(team_id=test_team.id, name="docs-only").first()
+    assert (await get_policy_by_id(row.id, team_id=test_team.id)).name == "docs-only"
+    for other in (None, "another-team-id"):
+        with pytest.raises(PolicyNotFound):
+            await get_policy_by_id(row.id, team_id=other)
+    assert (await get_policy_by_id("builtin-read", team_id="another-team-id")).name == "read"
 
 
 async def test_a_second_teamless_row_cannot_shadow_a_builtin(db):
