@@ -2079,8 +2079,8 @@ class OxydeTeamActivity(Model):
     target_user_id: str | None
     invitation_id: str | None
     email: str | None
-    role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')] | None
-    old_role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')] | None
+    role: TeamRole | None
+    old_role: TeamRole | None
     created_at: datetime
     objects: ClassVar["OxydeTeamActivityManager"]
 
@@ -2148,11 +2148,11 @@ class OxydeTeamActivityQuery(Query[OxydeTeamActivity]):
         invitation_id__iexact: str | None = None,
         invitation_id__in: list[str] | None = None,
         invitation_id__isnull: bool | None = None,
-        old_role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        old_role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        old_role: TeamRole | None = None,
+        old_role__in: list[TeamRole] | None = None,
         old_role__isnull: bool | None = None,
-        role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        role: TeamRole | None = None,
+        role__in: list[TeamRole] | None = None,
         role__isnull: bool | None = None,
         target_user_id: str | None = None,
         target_user_id__contains: str | None = None,
@@ -2236,11 +2236,11 @@ class OxydeTeamActivityQuery(Query[OxydeTeamActivity]):
         invitation_id__iexact: str | None = None,
         invitation_id__in: list[str] | None = None,
         invitation_id__isnull: bool | None = None,
-        old_role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        old_role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        old_role: TeamRole | None = None,
+        old_role__in: list[TeamRole] | None = None,
         old_role__isnull: bool | None = None,
-        role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        role: TeamRole | None = None,
+        role__in: list[TeamRole] | None = None,
         role__isnull: bool | None = None,
         target_user_id: str | None = None,
         target_user_id__contains: str | None = None,
@@ -2497,11 +2497,11 @@ class OxydeTeamActivityManager(QueryManager[OxydeTeamActivity]):
         invitation_id__iexact: str | None = None,
         invitation_id__in: list[str] | None = None,
         invitation_id__isnull: bool | None = None,
-        old_role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        old_role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        old_role: TeamRole | None = None,
+        old_role__in: list[TeamRole] | None = None,
         old_role__isnull: bool | None = None,
-        role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        role: TeamRole | None = None,
+        role__in: list[TeamRole] | None = None,
         role__isnull: bool | None = None,
         target_user_id: str | None = None,
         target_user_id__contains: str | None = None,
@@ -2585,11 +2585,11 @@ class OxydeTeamActivityManager(QueryManager[OxydeTeamActivity]):
         invitation_id__iexact: str | None = None,
         invitation_id__in: list[str] | None = None,
         invitation_id__isnull: bool | None = None,
-        old_role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        old_role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        old_role: TeamRole | None = None,
+        old_role__in: list[TeamRole] | None = None,
         old_role__isnull: bool | None = None,
-        role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        role__in: list[Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        role: TeamRole | None = None,
+        role__in: list[TeamRole] | None = None,
         role__isnull: bool | None = None,
         target_user_id: str | None = None,
         target_user_id__contains: str | None = None,
@@ -2776,8 +2776,8 @@ class OxydeTeamActivityManager(QueryManager[OxydeTeamActivity]):
         email: str | None = None,
         id: str | None = None,
         invitation_id: str | None = None,
-        old_role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276340>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b5275ee0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        role: Annotated[app.enums.TeamRole, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7fe5b5276160>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7fe5b52760c0>, return_type=PydanticUndefined, when_used='always')] | None = None,
+        old_role: TeamRole | None = None,
+        role: TeamRole | None = None,
         target_user_id: str | None = None,
         team_id: str | None = None,
     ) -> OxydeTeamActivity:

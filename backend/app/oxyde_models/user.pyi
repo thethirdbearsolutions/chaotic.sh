@@ -32,13 +32,13 @@ class OxydeUser(Model):
     is_superuser: bool
     created_at: datetime
     updated_at: datetime
-    email_verified_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)] | None
+    email_verified_at: datetime | None
     email_folded: str | None
     is_agent: bool
     parent_user: OxydeUser | None
     agent_team_id: str | None
     agent_project_id: str | None
-    kind: Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')] | None
+    kind: AgentKind | None
     external_ref: str | None
     registered_by_id: str | None
     can_register: bool
@@ -132,8 +132,8 @@ class OxydeUserQuery(Query[OxydeUser]):
         email_folded__iexact: str | None = None,
         email_folded__in: list[str] | None = None,
         email_folded__isnull: bool | None = None,
-        email_verified_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        email_verified_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        email_verified_at: datetime | None = None,
+        email_verified_at__in: list[datetime] | None = None,
         email_verified_at__isnull: bool | None = None,
         external_ref: str | None = None,
         external_ref__contains: str | None = None,
@@ -174,8 +174,8 @@ class OxydeUserQuery(Query[OxydeUser]):
         is_superuser: bool | None = None,
         is_superuser__in: list[bool] | None = None,
         is_superuser__isnull: bool | None = None,
-        kind: Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        kind__in: list[Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        kind: AgentKind | None = None,
+        kind__in: list[AgentKind] | None = None,
         kind__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
@@ -324,8 +324,8 @@ class OxydeUserQuery(Query[OxydeUser]):
         email_folded__iexact: str | None = None,
         email_folded__in: list[str] | None = None,
         email_folded__isnull: bool | None = None,
-        email_verified_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        email_verified_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        email_verified_at: datetime | None = None,
+        email_verified_at__in: list[datetime] | None = None,
         email_verified_at__isnull: bool | None = None,
         external_ref: str | None = None,
         external_ref__contains: str | None = None,
@@ -366,8 +366,8 @@ class OxydeUserQuery(Query[OxydeUser]):
         is_superuser: bool | None = None,
         is_superuser__in: list[bool] | None = None,
         is_superuser__isnull: bool | None = None,
-        kind: Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        kind__in: list[Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        kind: AgentKind | None = None,
+        kind__in: list[AgentKind] | None = None,
         kind__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
@@ -689,8 +689,8 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         email_folded__iexact: str | None = None,
         email_folded__in: list[str] | None = None,
         email_folded__isnull: bool | None = None,
-        email_verified_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        email_verified_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        email_verified_at: datetime | None = None,
+        email_verified_at__in: list[datetime] | None = None,
         email_verified_at__isnull: bool | None = None,
         external_ref: str | None = None,
         external_ref__contains: str | None = None,
@@ -731,8 +731,8 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         is_superuser: bool | None = None,
         is_superuser__in: list[bool] | None = None,
         is_superuser__isnull: bool | None = None,
-        kind: Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        kind__in: list[Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        kind: AgentKind | None = None,
+        kind__in: list[AgentKind] | None = None,
         kind__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
@@ -881,8 +881,8 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         email_folded__iexact: str | None = None,
         email_folded__in: list[str] | None = None,
         email_folded__isnull: bool | None = None,
-        email_verified_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)] | None = None,
-        email_verified_at__in: list[Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)]] | None = None,
+        email_verified_at: datetime | None = None,
+        email_verified_at__in: list[datetime] | None = None,
         email_verified_at__isnull: bool | None = None,
         external_ref: str | None = None,
         external_ref__contains: str | None = None,
@@ -923,8 +923,8 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         is_superuser: bool | None = None,
         is_superuser__in: list[bool] | None = None,
         is_superuser__isnull: bool | None = None,
-        kind: Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')] | None = None,
-        kind__in: list[Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')]] | None = None,
+        kind: AgentKind | None = None,
+        kind__in: list[AgentKind] | None = None,
         kind__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
@@ -1158,14 +1158,14 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         created_at: datetime | None = None,
         email: str | None = None,
         email_folded: str | None = None,
-        email_verified_at: Annotated[datetime.datetime, BeforeValidator(func=<function ensure_utc at 0x7f8daa4d94e0>, json_schema_input_type=PydanticUndefined)] | None = None,
+        email_verified_at: datetime | None = None,
         external_ref: str | None = None,
         hashed_password: str | None = None,
         id: str | None = None,
         is_active: bool | None = None,
         is_agent: bool | None = None,
         is_superuser: bool | None = None,
-        kind: Annotated[app.enums.AgentKind, BeforeValidator(func=<function DbEnum.<locals>.coerce at 0x7f8daa232c00>, json_schema_input_type=PydanticUndefined), PlainSerializer(func=<function DbEnum.<locals>.serialize at 0x7f8daa232ca0>, return_type=PydanticUndefined, when_used='always')] | None = None,
+        kind: AgentKind | None = None,
         name: str | None = None,
         parent_user: OxydeUser | None = None,
         parent_user_id: str | None = None,

@@ -332,8 +332,11 @@ Using SQLite with Oxyde ORM and Oxyde migrations.
    cd backend && source .venv/bin/activate
    oxyde makemigrations --name "description_of_change"
    ```
-3. **Review the generated migration** in `backend/migrations/`
-4. **Apply migration**:
+3. **Regenerate the stubs**: `just stubs`. `makemigrations` rewrites the
+   `.pyi` stubs in Oxyde's raw form, which is not valid stub syntax;
+   `just stubs` writes the cleaned form the stub test expects (CHT-1386).
+4. **Review the generated migration** in `backend/migrations/`
+5. **Apply migration**:
    ```bash
    oxyde migrate
    ```
