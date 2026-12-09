@@ -1389,6 +1389,27 @@ describe('issue-detail-view', () => {
                     expect(document.querySelector('[data-action="navigate-issue-by-number"]')).not.toBeNull();
                 });
 
+                it('Back to an issue stepped to by number keeps by-number mode', async () => {
+                    const row = numbered('issue-7', 7);
+                    getDetailNavContext.mockReturnValue([row, numbered('issue-2', 2)]);
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.getIssue.mockResolvedValue(row);
+                    const push = vi.spyOn(history, 'pushState');
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+                    await flush();
+                    await flush();
+                    const state = push.mock.calls.at(-1)[0];
+                    expect(state).toMatchObject({ issueId: 'issue-7', byNumber: true });
+                    push.mockRestore();
+
+                    // Popstate re-opens it with pushHistory=false and that state.
+                    history.replaceState(state, '', '/issue/TEST-7');
+                    await viewIssue('issue-7', false);
+                    expect(document.querySelector('.issue-nav-counter').textContent).toBe('by number');
+                });
+
                 it('opening an issue from the list leaves by-number mode', async () => {
                     const row = numbered('issue-7', 7);
                     getDetailNavContext.mockReturnValue([row, numbered('issue-2', 2)]);

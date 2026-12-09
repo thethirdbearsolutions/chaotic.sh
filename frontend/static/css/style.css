@@ -3713,7 +3713,10 @@ input[type="checkbox"] {
     font-size: var(--font-sm);
     color: var(--text-muted);
     padding: 0 6px;
-    min-width: 40px;
+    /* Wide enough for "by number" and a list's "12 / 345", so the
+       breadcrumb beside it doesn't shift between the two (CHT-2206). */
+    min-width: 5.5em;
+    white-space: nowrap;
     text-align: center;
 }
 

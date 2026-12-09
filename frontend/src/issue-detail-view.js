@@ -839,8 +839,11 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // history entry now, so Back works while the rest loads.
         let historyPushed = false;
         // Any other way in (a list, a link, Back) leaves by-number mode.
+        // Back/Forward to an entry stepped to by number keeps that mode,
+        // which its history state records.
         if (!refresh) {
-            byNumberIssueId = steppingByNumber ? issueId : null;
+            const backToByNumber = !pushHistory && history.state?.byNumber && history.state.issueId === issueId;
+            byNumberIssueId = (steppingByNumber || backToByNumber) ? issueId : null;
             steppingByNumber = false;
         }
         if (!refresh) {
@@ -848,7 +851,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
             if (row) {
                 paintDetailFromRow(row);
                 if (pushHistory) {
-                    history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${row.identifier}`);
+                    history.pushState({ issueId, view: getCurrentView(), ...(byNumberIssueId === issueId ? { byNumber: true } : {}) }, '', `/issue/${row.identifier}`);
                     historyPushed = true;
                 }
             }
@@ -897,7 +900,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
                 // The identifier on screen is the newer one (the issue may
                 // have moved project since this fetch).
                 const shown = getCurrentDetailIssue()?.identifier || issue.identifier;
-                history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${shown}`);
+                history.pushState({ issueId, view: getCurrentView(), ...(byNumberIssueId === issueId ? { byNumber: true } : {}) }, '', `/issue/${shown}`);
             }
             return 'dropped';
         }
@@ -927,7 +930,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
 
         // Update URL
         if (pushHistory && !historyPushed) {
-            history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${issue.identifier}`);
+            history.pushState({ issueId, view: getCurrentView(), ...(byNumberIssueId === issueId ? { byNumber: true } : {}) }, '', `/issue/${issue.identifier}`);
         }
 
         // Store current issue for inline editing
