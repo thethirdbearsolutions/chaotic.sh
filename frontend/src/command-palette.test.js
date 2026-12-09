@@ -94,11 +94,65 @@ describe('command-palette module', () => {
             setIssueOpener(null);
             open();
             const first = document.querySelector('[data-command-index="0"]');
-            first.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            first.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
             expect(document.querySelector('[data-command-index="0"]')).toBe(first);
             const second = document.querySelector('[data-command-index="1"]');
-            second.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            second.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
             expect(getSelectedIndex()).toBe(1);
+        });
+
+        // PR #615 review I2: a pointer resting over the list (mouseover
+        // from a redraw, no movement) doesn't take the selection.
+        it('a resting pointer does not steal the selection from the keyboard', () => {
+            setCommands([...mockCommands, { id: 'n', title: 'ENG-7 notes', subtitle: '', icon: '', category: 'Docs', action: vi.fn() }]);
+            open();
+            filter('eng-7');
+            const items = document.querySelectorAll('[data-action="execute-command"]');
+            expect(items.length).toBe(2);
+            items[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            expect(getSelectedIndex()).toBe(0);
+            handleKeydown(new KeyboardEvent('keydown', { key: 'Enter' }));
+            expect(opener).toHaveBeenCalledWith('ENG-7');
+        });
+
+        it('offers nothing for a key the viewer has no project for', () => {
+            setIssueOpener(opener, (key) => key === 'ENG');
+            filter('utf-8');
+            expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+            filter('eng-8');
+            expect(getFiltered()[0].title).toBe('Open ENG-8');
+        });
+
+        it('keeps the number as typed, without float rounding, and drops leading zeros', () => {
+            filter('eng-000000123');
+            expect(getFiltered()[0].title).toBe('Open ENG-123');
+            filter('eng-0');
+            expect(getFiltered()[0].title).toBe('Open ENG-0');
+            filter('eng-1234567890');
+            expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+            filter('e-1');
+            expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+        });
+
+        // PR #615 review M5: list positions and the commands they run agree.
+        it('lists matches grouped by category in the order they run', () => {
+            setCommands([
+                { id: 'a', title: 'Alpha go', subtitle: '', icon: '', category: 'Navigation', action: vi.fn() },
+                { id: 'b', title: 'Beta go', subtitle: '', icon: '', category: 'Create', action: vi.fn() },
+                { id: 'c', title: 'Gamma go', subtitle: '', icon: '', category: 'Navigation', action: vi.fn() },
+            ]);
+            document.body.innerHTML = '<div id="command-results"></div>';
+            filter('go');
+            expect(getFiltered().map(c => c.id)).toEqual(['a', 'c', 'b']);
+            const rendered = [...document.querySelectorAll('.command-item-title')].map(e => e.textContent);
+            expect(rendered).toEqual(['Alpha go', 'Gamma go', 'Beta go']);
+        });
+
+        it('escapes command text', () => {
+            setCommands([{ id: 'x', title: '<b>x</b>', subtitle: '&', icon: '', category: '<i>c</i>', action: vi.fn() }]);
+            document.body.innerHTML = '<div id="command-results"></div>';
+            filter('x');
+            expect(document.getElementById('command-results').innerHTML).toContain('&lt;b&gt;x&lt;/b&gt;');
         });
 
         it('renders the entry instead of "No commands found"', () => {
