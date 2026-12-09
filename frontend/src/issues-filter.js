@@ -11,7 +11,7 @@ import { getCurrentTeam, getCurrentProject, setCurrentProject } from './state.js
 import { getIssueFilters, setIssueFilters } from './storage.js';
 import { selectAssigneeFilter } from './assignees.js';
 import { OPEN_STATUSES } from './constants.js';
-import { getProjects } from './projects.js';
+import { getProjects, projectIdFromUrlParam, projectUrlParam, looksLikeProjectId } from './projects.js';
 
 // ========================================
 // Filter Getter Functions
@@ -156,7 +156,8 @@ export function syncFiltersToUrl() {
     labels.forEach(l => params.append('label', l));
     excludedLabels.forEach(l => params.append('exclude_label', l));
     if (assignee) params.set('assignee', assignee);
-    if (project) params.set('project', project);
+    // By key, which a person can read and type (CHT-2204).
+    if (project) params.set('project', projectUrlParam(project));
     if (sprint) params.set('sprint', sprint);
     if (issueType) params.set('issue_type', issueType);
     if (groupBy) params.set('groupBy', groupBy);
@@ -232,9 +233,12 @@ export function loadFiltersFromUrl(setSuppressProjectSubscriber) {
     // Only a project this team has: a stale or hand-edited ?project= must
     // not become the scope of every view (PR #543 review C1). Before the
     // list has loaded there is nothing to check against yet.
-    const project = params.get('project');
+    // The address names it by key, or by id in older links and saved
+    // filters (CHT-2204). An unresolved key can't be set before the list
+    // has loaded: it is not an id.
+    const project = projectIdFromUrlParam(params.get('project'));
     const known = getProjects();
-    if (project && (!known.length || known.some(p => p.id === project))) {
+    if (project && (known.length ? known.some(p => p.id === project) : looksLikeProjectId(project))) {
         setSuppressProjectSubscriber(true);
         setCurrentProject(project);
         setSuppressProjectSubscriber(false);

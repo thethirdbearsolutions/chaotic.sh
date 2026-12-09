@@ -245,6 +245,17 @@ describe('selectTeam', () => {
     }
   });
 
+  // CHT-2204: the address names the project by key, in any case.
+  it('paints from a seed that has the project a key link names', async () => {
+    history.replaceState(null, '', '/issues?project=eng');
+    try {
+      await selectTeam({ id: 'team-1', name: 'T' }, true, { seed: { projects: [{ id: 'p1', key: 'ENG' }] } });
+      expect(mockSetProjects).toHaveBeenCalledWith([{ id: 'p1', key: 'ENG' }]);
+    } finally {
+      history.replaceState(null, '', '/');
+    }
+  });
+
   // PR #517 review I4: a seed that fails to paint falls back to the network.
   it('loads from the network when the seed fails to paint', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});

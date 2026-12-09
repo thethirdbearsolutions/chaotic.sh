@@ -17,6 +17,9 @@ vi.mock('./state.js', () => ({
 // Mock url-helpers.js
 vi.mock('./url-helpers.js', () => ({
     getProjectFromUrl: vi.fn(() => null),
+    // One project has a key (CHT-2204); other ids pass through as the
+    // real helper does for a project it doesn't know.
+    projectUrlParam: vi.fn((id) => (id === 'proj-eng' ? 'ENG' : id)),
 }));
 
 import { setCurrentView, getCurrentView } from './state.js';
@@ -224,6 +227,15 @@ describe('router', () => {
             registerViews({ [view]: vi.fn() });
             navigateTo(view);
             expect(pushStateSpy).toHaveBeenCalledWith({ view }, '', expectedUrl);
+        });
+
+        it('names the project by key, not id (CHT-2204)', () => {
+            getProjectFromUrl.mockReturnValue('proj-eng');
+            registerViews({ 'sprints': vi.fn() });
+            navigateTo('sprints');
+            expect(pushStateSpy).toHaveBeenCalledWith({ view: 'sprints' }, '', '/sprints?project=ENG');
+            navigateTo('my-issues');
+            expect(pushStateSpy).toHaveBeenCalledWith({ view: 'my-issues' }, '', '/?project=ENG');
         });
 
         it('includes project param for my-issues (served at /) URL', () => {
@@ -782,6 +794,11 @@ describe('router', () => {
             expect(navHref('issues')).toBe('/issues?project=mine');
             mockProject = null;  // "All projects" in this tab
             expect(navHref('issues')).toBe('/issues');
+        });
+
+        it('names the project by key (CHT-2204)', () => {
+            mockProject = 'proj-eng';
+            expect(navHref('issues')).toBe('/issues?project=ENG');
         });
 
         it('leaves team-wide views bare', () => {

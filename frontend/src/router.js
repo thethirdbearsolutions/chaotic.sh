@@ -6,7 +6,7 @@
  */
 
 import { getCurrentView, setCurrentView, getCurrentProject } from './state.js';
-import { getProjectFromUrl } from './url-helpers.js';
+import { getProjectFromUrl, projectUrlParam } from './url-helpers.js';
 
 // View handler registry: { viewName: loadFunction }
 const viewHandlers = {};
@@ -111,7 +111,7 @@ const navItemFor = { board: 'issues', rituals: 'projects' };
 export function navHref(view) {
     const path = view === 'my-issues' ? '/' : `/${view}`;
     const projectId = viewsWithProject.includes(view) ? getCurrentProject() : null;
-    return projectId ? `${path}?project=${encodeURIComponent(projectId)}` : path;
+    return projectId ? `${path}?project=${encodeURIComponent(projectUrlParam(projectId))}` : path;
 }
 
 /**
@@ -179,17 +179,19 @@ export function navigateTo(view, pushHistory = true, { transition = false } = {}
     if (pushHistory) {
         let url;
         const projectId = getProjectFromUrl();
+        // The address names the project by key (CHT-2204).
+        const projectParam = projectId ? encodeURIComponent(projectUrlParam(projectId)) : null;
 
         if (view === 'my-issues') {
             // my-issues (Dashboard) is served at '/' — still round-trip
             // ?project= for it like the other project-scoped views (CHT-1211)
-            url = (projectId) ? `/?project=${projectId}` : '/';
+            url = (projectId) ? `/?project=${projectParam}` : '/';
         } else if (view === 'issues' && window.location.search) {
             // Preserve existing query params when navigating to issues
             url = `/issues${window.location.search}`;
         } else if (viewsWithProject.includes(view) && projectId) {
             // Include project param for views that use project filtering
-            url = `/${view}?project=${projectId}`;
+            url = `/${view}?project=${projectParam}`;
         } else {
             url = `/${view}`;
         }

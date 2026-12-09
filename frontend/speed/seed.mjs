@@ -40,4 +40,4 @@ for (let i = 0; i < n; i++) {
         priority: priorities[i % 4],
     }, token);
 }
-process.stdout.write(JSON.stringify({ token, projectId: project.id }));
+process.stdout.write(JSON.stringify({ token, projectId: project.id, projectKey: project.key }));

@@ -182,7 +182,10 @@ async function loadTeamData(team) {
  */
 function seedCoversUrl(seed) {
   const urlProject = new URLSearchParams(window.location.search).get('project');
-  return !urlProject || (Array.isArray(seed.projects) && seed.projects.some(p => p.id === urlProject));
+  // By key or, in older links, by id (CHT-2204).
+  const upper = urlProject?.toUpperCase();
+  return !urlProject || (Array.isArray(seed.projects) && seed.projects.some(
+    p => p.id === urlProject || (typeof p.key === 'string' && p.key.toUpperCase() === upper)));
 }
 
 /**
