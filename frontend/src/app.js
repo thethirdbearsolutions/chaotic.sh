@@ -191,7 +191,9 @@ configureRouter({
     },
     detailPopstate: (state) => {
         if (state.epicId) { viewEpic(state.epicId, false); return true; }
-        if (state.issueId) { viewIssue(state.issueId, false); return true; }
+        // The promise, so the router restores the scroll once the issue
+        // has painted, not onto the page it is replacing (CHT-2205).
+        if (state.issueId) return viewIssue(state.issueId, false) || true;
         if (state.identifier) { viewIssueByPath(state.identifier); return true; }
         if (state.documentId) { viewDocument(state.documentId, false); return true; }
         if (state.sprintId) { viewSprint(state.sprintId, false); return true; }

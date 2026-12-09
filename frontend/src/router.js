@@ -55,7 +55,9 @@ export function registerViews(handlers) {
  * @param {Object} opts
  * @param {Function} [opts.beforeNavigate] - Called before each navigation (cleanup)
  * @param {Function} [opts.detailRoute] - (parts) => bool, handles detail URL routes
- * @param {Function} [opts.detailPopstate] - (state) => bool, handles detail popstate
+ * @param {Function} [opts.detailPopstate] - (state) => bool, or a promise
+ *   for the load, handles detail popstate; with a promise the scroll is
+ *   restored once it settles (CHT-2205)
  * @param {Function} [opts.restoreProject] - Restores project selection from URL
  * @param {Function} [opts.issueNavigate] - (identifier) => void, navigates to issue
  * @param {Function} [opts.beforeScrollRestore] - Called just before Back
@@ -370,8 +372,19 @@ export function initRouter() {
         if (onRestoreProject) onRestoreProject({ fromHistory: true });
 
         // Try detail popstate handler first (issues, documents, sprints)
-        if (e.state && onDetailPopstate && onDetailPopstate(e.state)) {
-            restoreScrollPosition();
+        const handled = e.state && onDetailPopstate ? onDetailPopstate(e.state) : false;
+        if (handled) {
+            // A handler that returns its load's promise gets the scroll
+            // back once that page has painted; on the next frame it would
+            // be clamped to the half-loaded page (CHT-2205).
+            if (typeof handled.then === 'function') {
+                const href = window.location.href;
+                handled.then(() => {
+                    if (window.location.href === href) restoreScrollPosition();
+                }, () => {});
+            } else {
+                restoreScrollPosition();
+            }
             return;
         }
         // Standard view navigation

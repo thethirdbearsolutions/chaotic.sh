@@ -553,6 +553,65 @@ describe('issue-detail-view', () => {
                 expect(content.querySelector('[data-action="retry-issue-comments"]')).toBeNull();
             });
 
+            // CHT-2205: the first paint has the full page's shape, so the
+            // full render fills it in rather than rearranging it.
+            it('paints the row in the full page\'s layout', async () => {
+                getDetailNavContext.mockReturnValue([{ ...row, labels: [{ name: 'bug', color: '#ff0000' }] }]);
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                const content = document.getElementById('issue-detail-content');
+                const partialState = content.querySelector('.issue-state');
+                expect(partialState).not.toBeNull();
+                expect(partialState.textContent.toLowerCase()).toContain('todo');
+                expect(content.querySelector('.detail-sidebar h4').textContent).toBe('Details');
+                expect(content.querySelectorAll('.issue-detail-description .skeleton-line').length).toBe(3);
+                expect(content.querySelector('.detail-sidebar').textContent).toContain('bug');
+                const partialLabels = [...content.querySelectorAll('.detail-sidebar .property-label')].map(e => e.textContent.trim());
+                resolve(mockIssue);
+                await pending;
+                expect(content.querySelector('.issue-state')).not.toBeNull();
+                expect(content.querySelector('.detail-sidebar h4').textContent).toBe('Details');
+                const fullLabels = [...content.querySelectorAll('.detail-sidebar .property-label')].map(e => e.textContent.trim());
+                // The full sidebar starts with the partial one's rows, in order.
+                expect(fullLabels.filter(l => partialLabels.includes(l))).toEqual(partialLabels);
+            });
+
+            it('opens a new issue at the top, and leaves Back/Forward\'s scroll to the router', async () => {
+                getDetailNavContext.mockReturnValue([row]);
+                const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+                await viewIssue('issue-1');
+                expect(scrollSpy).toHaveBeenCalledWith(0, 0);
+                scrollSpy.mockClear();
+                await viewIssue('issue-1', false);
+                expect(scrollSpy).not.toHaveBeenCalledWith(0, 0);
+                scrollSpy.mockRestore();
+            });
+
+            it('dims the issue on screen while one no list has loads, then undims', async () => {
+                await viewIssue('issue-1');
+                const content = document.getElementById('issue-detail-content');
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-2');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(true);
+                expect(content.getAttribute('aria-busy')).toBe('true');
+                resolve({ ...mockIssue, id: 'issue-2', identifier: 'TEST-2', title: 'Two' });
+                await pending;
+                expect(content.classList.contains('detail-loading')).toBe(false);
+                expect(content.hasAttribute('aria-busy')).toBe(false);
+            });
+
+            it('undims when that load fails', async () => {
+                await viewIssue('issue-1');
+                const content = document.getElementById('issue-detail-content');
+                api.getIssue.mockRejectedValueOnce(new Error('offline'));
+                await viewIssue('issue-2');
+                expect(content.classList.contains('detail-loading')).toBe(false);
+            });
+
             it('waits for the API when no list has the issue', async () => {
                 let resolve;
                 api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));

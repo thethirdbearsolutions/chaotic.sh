@@ -17,6 +17,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, moving from one issue to another no longer jumps: the quick first view has the same layout as the full page, and the page no longer shifts sideways as its scrollbar comes and goes. A newly opened issue starts at the top, and Back returns to where you were scrolled (CHT-2205).
 - Deleting your account, or an agent, now removes its inbox. Entries it caused for others, such as an assignment or a mention, no longer name it as the sender, so the web app stops offering "Reassign back" to an account that is gone. Upgrading also cleans up after earlier deletes (CHT-1540).
 - If `chaotic system install` failed part way, running it again now finishes the job instead of saying the server is already installed. It keeps the earlier attempt's secret key, host, port and settings unless you pass them again, moves to the newest release, and backs up an existing database before migrating it (CHT-1319).
 - The server log now keeps the traceback of each different failure when a live-update connection (`/ws`) fails its sign-in check. The log shows one traceback per kind of failure, and two different errors whose messages differed only in a long name, such as a missing column, used to count as one kind, hiding the second (CHT-1643).

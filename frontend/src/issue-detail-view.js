@@ -663,9 +663,26 @@ function findLoadedIssue(issueId) {
 }
 
 /**
+ * Dim the detail content while another issue loads in its place, or undim
+ * it (CHT-2205). The full render replaces the content, which clears it too.
+ * @param {boolean} on
+ */
+function markDetailLoading(on) {
+    const content = document.querySelector('#issue-detail-view:not(.hidden) #issue-detail-content');
+    if (!content) return;
+    content.classList.toggle('detail-loading', on);
+    if (on) content.setAttribute('aria-busy', 'true');
+    else content.removeAttribute('aria-busy');
+}
+
+/**
  * Paint the issue from the row a list already loaded, at once, while the
  * full detail (description, comments, activity) loads (CHT-1899). VISION.md:
  * opening an issue from a list shows something within 100 ms.
+ *
+ * It has the full page's shape (CHT-2205): the status row under the title,
+ * a description placeholder of fixed height, the "Details" sidebar in the
+ * same order, so the full render fills it in rather than rearranging it.
  *
  * Deliberately inert: its property rows have no data-field or action and
  * there are no editors, so no shortcut or dropdown can act on a partial
@@ -699,17 +716,32 @@ function paintDetailFromRow(row) {
                         <span class="issue-detail-breadcrumb">${project ? escapeHtml(project.name) : 'Project'} › ${escapeHtml(row.identifier)}</span>
                     </div>
                     <h1 class="issue-detail-title">${escapeHtml(row.title)}</h1>
+                    <div class="issue-state" role="group" aria-label="Status, assignee and priority">
+                        <div class="property-row"><span class="property-label sr-only">Status</span><span class="property-value">${getStatusIcon(row.status)}<span>${formatStatus(row.status)}</span></span></div>
+                        <div class="property-row"><span class="property-label sr-only">Assignee</span><span class="property-value">${assignee ? `${renderAvatar(assignee, 'avatar-small')}<span>${escapeHtml(formatAssigneeName(assignee))}</span>` : '<span class="text-muted">Unassigned</span>'}</span></div>
+                        <div class="property-row"><span class="property-label sr-only">Priority</span><span class="property-value">${getPriorityIcon(row.priority)}<span>${formatPriority(row.priority)}</span></span></div>
+                    </div>
                     <div class="issue-detail-description">
-                        <div class="skeleton skeleton-title"></div>
-                        <div class="skeleton skeleton-title" style="width: 70%"></div>
+                        <div class="section-header description-edit-row"></div>
+                        <div class="description-content">
+                            <div class="skeleton skeleton-line"></div>
+                            <div class="skeleton skeleton-line" style="width: 85%"></div>
+                            <div class="skeleton skeleton-line" style="width: 60%"></div>
+                        </div>
                     </div>
                 </div>
                 <aside class="detail-sidebar">
+                    <div class="detail-sidebar-inner">
                     <div class="sidebar-section">
-                        <h4>Properties</h4>
-                        <div class="property-row"><span class="property-label">Status</span><span class="property-value">${getStatusIcon(row.status)}<span>${formatStatus(row.status)}</span></span></div>
-                        <div class="property-row"><span class="property-label">Priority</span><span class="property-value">${getPriorityIcon(row.priority)}<span>${formatPriority(row.priority)}</span></span></div>
-                        <div class="property-row"><span class="property-label">Assignee</span><span class="property-value">${assignee ? escapeHtml(formatAssigneeName(assignee)) : 'Unassigned'}</span></div>
+                        <h4>Details</h4>
+                        <div class="property-row"><span class="property-label">Type</span><span class="property-value"><span class="issue-type-badge type-${escapeAttr(row.issue_type || 'task')}">${formatIssueType(row.issue_type)}</span></span></div>
+                        <div class="property-row"><span class="property-label">Sprint</span><span class="property-value"><span class="skeleton skeleton-line" style="width: 6em"></span></span></div>
+                        <div class="property-row"><span class="property-label">Labels</span><span class="property-value property-labels-btn">${Array.isArray(row.labels) && row.labels.length > 0
+                            ? row.labels.map(label => `<span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>`).join('')
+                            : '<span class="text-muted">No Labels</span>'}</span></div>
+                        ${project ? `<div class="property-row"><span class="property-label">Project</span><span class="property-value-static">${escapeHtml(project.name)}</span></div>` : ''}
+                        <div class="property-row"><span class="property-label">Estimate</span><span class="property-value"><span>${formatEstimate(row.estimate, row.project_id)}</span></span></div>
+                    </div>
                     </div>
                 </aside>
             </div>`;
@@ -755,6 +787,15 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
             const row = findLoadedIssue(issueId);
             if (row) {
                 paintDetailFromRow(row);
+            } else {
+                // No row to paint: dim what is on screen, so the previous
+                // issue does not pass for this one while it loads (CHT-2205).
+                markDetailLoading(true);
+            }
+            // A new issue opens at its top, not at the last one's offset;
+            // Back/Forward restore theirs once painted (CHT-2205).
+            if (pushHistory) window.scrollTo(0, 0);
+            if (row) {
                 if (pushHistory) {
                     history.pushState({ issueId, view: getCurrentView() }, '', `/issue/${row.identifier}`);
                     historyPushed = true;
@@ -865,6 +906,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         const nav = computeDetailNav(issue.id);
         const { prevIssue, nextIssue } = nav;
 
+        markDetailLoading(false);
         detailView.querySelector('#issue-detail-content').innerHTML = `
             <div class="detail-layout">
                 <div class="detail-main">
@@ -1176,6 +1218,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
             // A load the user already left (opened another issue, went Back)
             // says nothing (CHT-1899 review M4).
             if (navigationId !== viewIssueNavigationId) return 'dropped';
+            markDetailLoading(false);
             showApiError('load issue', e);
             // The row painted at once must not sit there loading forever.
             const fromRow = document.querySelector('#issue-detail-content .detail-from-row .issue-detail-description');

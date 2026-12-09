@@ -766,6 +766,50 @@ describe('router', () => {
         });
     });
 
+    // CHT-2205: a detail page that loads asynchronously gets its scroll
+    // back once it has painted, not on the next frame onto the old page.
+    describe('restoring a detail page\'s scroll after it loads (CHT-2205)', () => {
+        it('waits for the promise the detail handler returns', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailPopstate: vi.fn(() => load) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-2';
+            Object.defineProperty(window, 'scrollY', { value: 900, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'i2' } }));
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 900);
+            finish('rendered');
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 900);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        it('does not restore when the address changed while it loaded', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailPopstate: vi.fn(() => load) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-3';
+            Object.defineProperty(window, 'scrollY', { value: 700, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'i3' } }));
+            window.location.href = 'http://localhost/issue/ENG-9';
+            finish('rendered');
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 700);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+    });
+
     describe('initRouter guard', () => {
         it('only adds popstate listener once', () => {
             const addEventSpy = vi.spyOn(window, 'addEventListener');

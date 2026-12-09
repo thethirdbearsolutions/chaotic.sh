@@ -669,8 +669,16 @@ describe('app.js router configuration', () => {
 
     it('configures detailPopstate for issue state', () => {
         const result = routerConfig.detailPopstate({ issueId: 'issue-1' });
-        expect(result).toBe(true);
+        expect(result).toBeTruthy();
         expect(viewIssue).toHaveBeenCalledWith('issue-1', false);
+    });
+
+    // CHT-2205: the load's promise goes back to the router, which restores
+    // the scroll once the issue has painted.
+    it('detailPopstate hands back the issue load\'s promise', () => {
+        const load = Promise.resolve('rendered');
+        viewIssue.mockReturnValueOnce(load);
+        expect(routerConfig.detailPopstate({ issueId: 'issue-1' })).toBe(load);
     });
 
     it('configures detailPopstate for identifier state', () => {
