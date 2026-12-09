@@ -611,9 +611,25 @@ describe('sprint close rituals (CHT-2032)', () => {
         expect(r.textContent).toContain('Was the demo given?');
         const btn = r.querySelector('[data-action="sign-off-inbox-entry"]');
         press('sign-off-inbox-entry', { ...btn.dataset });
-        expect(completeGateRitual).toHaveBeenCalledWith('sg-1', 'proj-1', 'demo', '', expect.any(Function), expect.any(Boolean));
+        // GATE_R has no note_required: no note is asked for.
+        expect(completeGateRitual).toHaveBeenCalledWith('sg-1', 'proj-1', 'demo', '', expect.any(Function), false, expect.any(Function));
         await completeGateRitual.mock.calls[0][4]();
         expect(api.archiveInbox).toHaveBeenCalledWith('sprint-2');
+    });
+
+    // PR #617 review M3: a sprint gate that needs a note says so, and a
+    // refused sign-off reloads the row's gate.
+    it('a sprint gate needing a note asks for it, and a refusal reloads the gate', async () => {
+        const r = await openSprintRow(SPRINT_GATE, { in_limbo: true, pending_rituals: [{ ...GATE_R, note_required: true }] });
+        const btn = r.querySelector('[data-action="sign-off-inbox-entry"]');
+        completeGateRitual.mockClear();
+        press('sign-off-inbox-entry', { ...btn.dataset });
+        const call = completeGateRitual.mock.calls.at(-1);
+        expect(call[5]).toBe(true);
+        const before = api.getLimboStatus.mock.calls.length;
+        call[6]();
+        await Promise.resolve();
+        expect(api.getLimboStatus.mock.calls.length).toBeGreaterThan(before);
     });
 
     it('says the sprint has closed when the project left limbo', async () => {

@@ -1162,11 +1162,11 @@ function signOffInboxEntry(data) {
         // The dialog reloads the current project's limbo banner itself,
         // the only one on screen.
         const entryId = data.entryId;
-        const sr = entry ? decidableRitual(entry) : null;
+        const sr = decidableRitual(entry);
         completeGateRitual(data.ritualId, data.projectId, data.ritualName, data.ritualArtifact || '', () => {
             decisionDetails.delete(entryId);
             archiveInboxEntry(entryId);
-        }, !!sr?.note_required);
+        }, !!sr?.note_required, () => loadDecisionDetails(entry, { force: true }));
         return;
     }
     // A ticket gate that needs a note (the default) or an artifact is signed

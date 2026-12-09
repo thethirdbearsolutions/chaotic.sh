@@ -1323,6 +1323,23 @@ describe('showLimboDetailsModal', () => {
         expect(document.getElementById('modal-title').textContent).toBe('Limbo Status');
         expect(document.getElementById('modal-content').innerHTML).toContain('run-tests');
     });
+
+    // PR #617 review I1: the limbo dialog's Complete says whether a note is required.
+    it('marks a gate Complete with whether it needs a note', async () => {
+        setState('currentProject', 'p1');
+        api.getLimboStatus.mockResolvedValue({
+            in_limbo: true,
+            pending_rituals: [
+                { id: 'g1', name: 'demo', prompt: 'Demo?', approval_mode: 'gate', note_required: true },
+                { id: 'g2', name: 'quick', prompt: 'Quick?', approval_mode: 'gate', note_required: false },
+            ],
+            completed_rituals: [],
+        });
+        await loadLimboStatus();
+        showLimboDetailsModal();
+        const buttons = [...document.querySelectorAll('[data-action="complete-gate-ritual"]')];
+        expect(buttons.map(b => b.dataset.ritualNoteRequired)).toEqual(['1', '']);
+    });
 });
 
 

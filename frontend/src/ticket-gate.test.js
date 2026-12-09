@@ -82,6 +82,13 @@ describe('renderTicketGatePanel', () => {
         expect(none.querySelector('[data-action="complete-ticket-ritual"]').dataset.ritualNoteRequired).toBe('');
     });
 
+    it('tells Sign off anyway whether the gate needs a note', () => {
+        const sentBack = { ...gate, note_required: true, last_rejection: { reason: 'no', superseded_at: null } };
+        const el = dom(renderTicketGatePanel({ pending_rituals: [sentBack], completed_rituals: [] }, 'i1', { canAct: true }));
+        const anyway = [...el.querySelectorAll('[data-action="complete-ticket-ritual"]')].find(b => b.textContent === 'Sign off anyway');
+        expect(anyway?.dataset.ritualNoteRequired).toBe('1');
+    });
+
     it('offers Sign off for an open gate', () => {
         const el = dom(renderTicketGatePanel({ pending_rituals: [gate], completed_rituals: [] }, 'i1', { canAct: true }));
         expect(el.querySelector('.ticket-gate-step').textContent).toBe('Sign off on human-qa');

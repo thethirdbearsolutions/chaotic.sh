@@ -129,7 +129,7 @@ export function readArtifactField(artifact) {
  * the sign-off instead of the limbo details dialog: the Inbox signs off
  * from here too (CHT-2032).
  */
-export async function completeGateRitual(ritualId, projectId, ritualName, artifact = '', onCompleted = null, noteRequired = false) {
+export async function completeGateRitual(ritualId, projectId, ritualName, artifact = '', onCompleted = null, noteRequired = false, onFailed = null) {
     document.getElementById('modal-title').textContent = `Sign off: ${ritualName}`;
     document.getElementById('modal-content').innerHTML = `
         <form id="complete-gate-ritual-form">
@@ -143,12 +143,12 @@ export async function completeGateRitual(ritualId, projectId, ritualName, artifa
     `;
     // Attach event listener programmatically to avoid XSS via inline handlers (CHT-166)
     document.getElementById('complete-gate-ritual-form').addEventListener('submit', (event) => {
-        handleCompleteGateRitual(event, ritualId, projectId, artifact, onCompleted, ritualName, noteRequired);
+        handleCompleteGateRitual(event, ritualId, projectId, artifact, onCompleted, ritualName, noteRequired, onFailed);
     });
     showModal();
 }
 
-async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '', onCompleted = null, ritualName = '', noteRequired = false) {
+async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '', onCompleted = null, ritualName = '', noteRequired = false, onFailed = null) {
     event.preventDefault();
     const note = document.getElementById('gate-note').value.trim();
     // As for a ticket gate (CHT-2203, PR #616 independent review M5).
@@ -160,8 +160,21 @@ async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '
     const bound = readArtifactField(artifact);
     if (bound === undefined) return false;
 
+    // One request at a time, as for a ticket gate (PR #617 review I2).
+    const submit = event.target?.querySelector?.('button[type="submit"]');
+    if (submit?.disabled) return false;
+    if (submit) submit.disabled = true;
     try {
         await api.completeGateRitual(ritualId, projectId, note || null, bound);
+    } catch (e) {
+        if (submit) submit.disabled = false;
+        showApiError('complete gate ritual', e);
+        if (onFailed) onFailed();
+        return false;
+    }
+    // Signed off: what follows only refreshes the page, so a failure here
+    // is not reported as a failed sign-off (PR #617 review M2).
+    try {
         showToast(ritualName ? `Signed off on ${ritualName}.` : 'Signed off.', 'success');
         await loadLimboStatus();
         if (onCompleted) {
@@ -178,7 +191,7 @@ async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '
             showLimboDetailsModal();
         }
     } catch (e) {
-        showApiError('complete gate ritual', e);
+        console.error('Failed to refresh after a sign-off:', e);
     }
     return false;
 }
@@ -381,14 +394,20 @@ async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '
     if (submit) submit.disabled = true;
     try {
         await api.completeTicketGateRitual(ritualId, issueId, note || null, bound);
-        showToast('Signed off.', 'success');
-        closeModal();
-        if (onCompleted) await onCompleted();
-        else await loadTicketRituals(issueId);
     } catch (e) {
         if (submit) submit.disabled = false;
         showApiError('complete ticket ritual', e);
         if (onFailed) onFailed();
+        return false;
+    }
+    // Signed off: a failed refresh below is not a failed sign-off (M2).
+    showToast('Signed off.', 'success');
+    closeModal();
+    try {
+        if (onCompleted) await onCompleted();
+        else await loadTicketRituals(issueId);
+    } catch (e) {
+        console.error('Failed to refresh after a sign-off:', e);
     }
     return false;
 }
@@ -404,8 +423,9 @@ registerActions({
         );
     },
     'complete-ticket-ritual': (_event, data) => {
-        // Every Sign off button says whether its note is required
-        // (PR #616 independent review I1).
+        // Every ticket gate's Sign off button says whether its note is
+        // required (PR #616 independent review I1); sprints.js does the
+        // same for the limbo dialog's Complete.
         showCompleteTicketRitualModal(data.ritualId, data.issueId, data.ritualName, data.ritualArtifact || '', null, data.ritualNoteRequired === '1');
     },
     'attest-ticket-ritual-modal': (_event, data) => {
