@@ -283,7 +283,7 @@ export function handleRoute() {
     if (!getCurrentView()) setCurrentView('my-issues');
 
     let view = 'my-issues';
-    let routed = false;
+    let routed;
     if (parts.length === 0 || parts[0] === '') {
         navigateTo('my-issues', false);
     } else if (onDetailRoute && (routed = onDetailRoute(parts))) {
