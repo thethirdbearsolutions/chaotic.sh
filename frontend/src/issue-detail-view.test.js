@@ -8,6 +8,8 @@ vi.mock('./api.js', () => ({
     api: {
         getIssue: vi.fn(),
         getIssueByIdentifier: vi.fn(),
+        // No neighbours by number unless a test says so (CHT-2206).
+        queryIssues: vi.fn().mockResolvedValue({ issues: [] }),
         getComments: vi.fn().mockResolvedValue([]),
         getActivities: vi.fn().mockResolvedValue([]),
         getSubIssues: vi.fn().mockResolvedValue([]),
@@ -1270,6 +1272,110 @@ describe('issue-detail-view', () => {
 
                 const html = document.getElementById('issue-detail-content').innerHTML;
                 expect(html).not.toContain('issue-nav-arrows');
+            });
+
+            // CHT-2206: opened from a link, so in no list: the arrows and
+            // the keys step through the project by issue number.
+            describe('neighbours by number when opened from a link', () => {
+                const flush = () => new Promise(r => setTimeout(r, 0));
+                const numbered = (id, n) => ({ ...mockIssue, id, identifier: `TEST-${n}`, number: n });
+
+                beforeEach(() => {
+                    getDetailNavContext.mockReturnValue([]);
+                    api.queryIssues.mockClear();
+                    api.queryIssues.mockImplementation(({ order }) => Promise.resolve({
+                        issues: order === '-identifier'
+                            ? [{ id: 'issue-3', identifier: 'TEST-3', title: 'Three' }]
+                            : [{ id: 'issue-7', identifier: 'TEST-7', title: 'Seven' }],
+                    }));
+                });
+
+                afterEach(() => {
+                    api.queryIssues.mockReset();
+                    api.queryIssues.mockResolvedValue({ issues: [] });
+                });
+
+                it('asks for the nearest lower and higher number in the project', async () => {
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    expect(api.queryIssues).toHaveBeenCalledWith({ projectId: 'project-1', where: 'identifier=TEST-4,TEST-3,TEST-2,TEST-1', order: '-identifier', limit: 1 });
+                    const up = api.queryIssues.mock.calls.find(([q]) => q.order === 'identifier')[0];
+                    const ids = up.where.slice('identifier='.length).split(',');
+                    expect(ids.length).toBe(50);
+                    expect(ids[0]).toBe('TEST-6');
+                    expect(ids[49]).toBe('TEST-55');
+                });
+
+                it('shows arrows to them, skipping gaps, labelled with their identifiers', async () => {
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    const prev = document.querySelector('[title="Previous issue (TEST-3)"]');
+                    const next = document.querySelector('[title="Next issue (TEST-7)"]');
+                    expect(prev.dataset.issueId).toBe('issue-3');
+                    expect(next.dataset.issueId).toBe('issue-7');
+                    expect(document.querySelector('.issue-nav-counter').textContent).toBe('by number');
+                });
+
+                it('ArrowRight and j open the next issue by number', async () => {
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.getIssue.mockClear();
+                    api.getIssue.mockResolvedValue(numbered('issue-7', 7));
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+                    await flush();
+                    expect(api.getIssue).toHaveBeenCalledWith('issue-7');
+
+                    api.getIssue.mockClear();
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.getIssue.mockClear();
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' }));
+                    await flush();
+                    expect(api.getIssue).toHaveBeenCalledWith('issue-3');
+                });
+
+                it('issue 1 does not ask for a lower one, and shows no prev arrow target', async () => {
+                    api.queryIssues.mockResolvedValue({ issues: [{ id: 'issue-2', identifier: 'TEST-2', title: 'Two' }] });
+                    api.getIssue.mockResolvedValue(numbered('issue-1', 1));
+                    await viewIssue('issue-1');
+                    await flush();
+                    expect(api.queryIssues).toHaveBeenCalledTimes(1);
+                    const prev = document.querySelector('.issue-nav-btn');
+                    expect(prev.hasAttribute('disabled')).toBe(true);
+                    expect(document.querySelector('[title="Next issue (TEST-2)"]')).not.toBeNull();
+                });
+
+                it('shows no arrows when the project has no other issue', async () => {
+                    api.queryIssues.mockResolvedValue({ issues: [] });
+                    api.getIssue.mockResolvedValue(numbered('issue-9', 9));
+                    await viewIssue('issue-9');
+                    await flush();
+                    expect(document.querySelector('.issue-nav-arrows')).toBeNull();
+                });
+
+                it('does not query when the issue is in the list the user came from', async () => {
+                    const row = numbered('issue-5', 5);
+                    getDetailNavContext.mockReturnValue([row, numbered('issue-8', 8)]);
+                    api.getIssue.mockResolvedValue(row);
+                    await viewIssue('issue-5');
+                    await flush();
+                    expect(api.queryIssues).not.toHaveBeenCalled();
+                    expect(document.querySelector('.issue-nav-counter').textContent.trim()).toBe('1 / 2');
+                });
+
+                it('a failed lookup leaves the page without arrows', async () => {
+                    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+                    api.queryIssues.mockRejectedValue(new Error('down'));
+                    api.getIssue.mockResolvedValue(numbered('issue-11', 11));
+                    await viewIssue('issue-11');
+                    await flush();
+                    expect(document.querySelector('.issue-nav-arrows')).toBeNull();
+                    err.mockRestore();
+                });
             });
 
             // CHT-1211 review #1: ws-handlers patches the context on remote

@@ -504,36 +504,103 @@ export async function viewIssueByPath(identifier) {
     }
 }
 
+// The issues numbered either side of the one on screen, for when it was
+// opened from outside any list (a link, a reload): CHT-2206. Keyed by
+// issue id so a late answer for another issue is never shown.
+let numberNeighbors = { issueId: null, prev: null, next: null };
+
 /**
  * Compute prev/next navigation for an issue from the detail nav context.
+ * When the issue is not in that list, prev/next are its neighbours by
+ * number in its project, once loadNumberNeighbors() has found them
+ * (`byNumber` is then true).
  * @param {string} issueId - Issue ID
- * @returns {{issueList: Array, currentIndex: number, prevIssue: Object|null, nextIssue: Object|null, inList: boolean}}
+ * @returns {{issueList: Array, currentIndex: number, prevIssue: Object|null, nextIssue: Object|null, inList: boolean, byNumber: boolean}}
  */
 function computeDetailNav(issueId) {
     const issueList = getDetailNavContext();
     const currentIndex = issueList.findIndex(i => i.id === issueId);
+    if (currentIndex < 0 && numberNeighbors.issueId === issueId) {
+        return {
+            issueList, currentIndex, inList: false, byNumber: true,
+            prevIssue: numberNeighbors.prev, nextIssue: numberNeighbors.next,
+        };
+    }
     return {
         issueList,
         currentIndex,
         prevIssue: currentIndex > 0 ? issueList[currentIndex - 1] : null,
         nextIssue: currentIndex >= 0 && currentIndex < issueList.length - 1 ? issueList[currentIndex + 1] : null,
         inList: currentIndex >= 0,
+        byNumber: false,
     };
+}
+
+// How far either side loadNumberNeighbors() looks: a gap of deleted or
+// moved-away numbers wider than this shows no arrow that way. The query
+// language takes at most 100 values in one row.
+const NUMBER_NEIGHBOR_WINDOW = 50;
+
+/**
+ * Find the issues numbered just below and just above `issue` in its
+ * project (skipping numbers that were deleted or moved away) and show
+ * them as the prev/next arrows and ←/→, when the issue is not in the list
+ * the user came from (CHT-2206). One query each way, naming the
+ * identifiers in a window either side; a failure leaves the page without
+ * arrows, as before.
+ * @param {Object} issue - needs id, project_id and identifier (KEY-N)
+ */
+async function loadNumberNeighbors(issue) {
+    if (!issue?.id || !issue.project_id || typeof issue.identifier !== 'string') return;
+    if (numberNeighbors.issueId === issue.id) return;
+    if (getDetailNavContext().some(i => i.id === issue.id)) return;
+    const dash = issue.identifier.lastIndexOf('-');
+    const key = issue.identifier.slice(0, dash);
+    const number = Number(issue.identifier.slice(dash + 1));
+    if (dash < 1 || !Number.isInteger(number) || number < 1) return;
+    const window = (from, step) => {
+        const ids = [];
+        for (let n = from; n >= 1 && ids.length < NUMBER_NEIGHBOR_WINDOW; n += step) ids.push(`${key}-${n}`);
+        return ids;
+    };
+    const nearest = (ids, order) => (ids.length
+        ? api.queryIssues({ projectId: issue.project_id, where: `identifier=${ids.join(',')}`, order, limit: 1 })
+        : null);
+    const pick = (res) => {
+        const row = res?.issues?.[0];
+        return row ? { id: row.id, identifier: row.identifier, title: row.title } : null;
+    };
+    try {
+        const [before, after] = await Promise.all([
+            nearest(window(number - 1, -1), '-identifier'),
+            nearest(window(number + 1, 1), 'identifier'),
+        ]);
+        if (getCurrentDetailIssue()?.id !== issue.id) return;
+        numberNeighbors = { issueId: issue.id, prev: pick(before), next: pick(after) };
+        refreshDetailNavArrows();
+    } catch (err) {
+        console.error('Failed to load adjacent issues:', err);
+    }
 }
 
 /**
  * Render the prev/next arrows + counter strip, or '' when the issue isn't in
- * the nav context list.
+ * the nav context list and has no neighbours by number.
  */
-function renderDetailNavArrows({ issueList, currentIndex, prevIssue, nextIssue, inList }) {
-    if (!inList) return '';
+function renderDetailNavArrows({ issueList, currentIndex, prevIssue, nextIssue, inList, byNumber }) {
+    if (!inList && !(byNumber && (prevIssue || nextIssue))) return '';
+    // By number the arrows say where they go, since no list is on show.
+    const label = (which, row) => (byNumber && row ? `${which} issue (${row.identifier})` : `${which} issue`);
+    const counter = byNumber
+        ? '<span class="issue-nav-counter" title="Opened from a link: arrows step through the project by issue number">by number</span>'
+        : `<span class="issue-nav-counter">${currentIndex + 1} / ${issueList.length}</span>`;
     return `
                         <div class="issue-nav-arrows">
-                            <button class="issue-nav-btn" ${prevIssue ? `data-action="navigate-issue" data-issue-id="${escapeAttr(prevIssue.id)}" data-identifier="${escapeAttr(prevIssue.identifier)}"` : 'disabled'} title="Previous issue">
+                            <button class="issue-nav-btn" ${prevIssue ? `data-action="navigate-issue" data-issue-id="${escapeAttr(prevIssue.id)}" data-identifier="${escapeAttr(prevIssue.identifier)}"` : 'disabled'} title="${escapeAttr(label('Previous', prevIssue))}" aria-label="${escapeAttr(label('Previous', prevIssue))}">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
                             </button>
-                            <span class="issue-nav-counter">${currentIndex + 1} / ${issueList.length}</span>
-                            <button class="issue-nav-btn" ${nextIssue ? `data-action="navigate-issue" data-issue-id="${escapeAttr(nextIssue.id)}" data-identifier="${escapeAttr(nextIssue.identifier)}"` : 'disabled'} title="Next issue">
+                            ${counter}
+                            <button class="issue-nav-btn" ${nextIssue ? `data-action="navigate-issue" data-issue-id="${escapeAttr(nextIssue.id)}" data-identifier="${escapeAttr(nextIssue.identifier)}"` : 'disabled'} title="${escapeAttr(label('Next', nextIssue))}" aria-label="${escapeAttr(label('Next', nextIssue))}">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
                             </button>
                         </div>`;
@@ -1084,6 +1151,9 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // Set up prev/next keyboard navigation
         detailNavPrevId = prevIssue ? prevIssue.id : null;
         detailNavNextId = nextIssue ? nextIssue.id : null;
+        // Opened from outside any list: find its neighbours by number, which
+        // refreshDetailNavArrows() then shows (CHT-2206). Not awaited.
+        loadNumberNeighbors(issue);
         const detailKeyHandler = (e) => {
             // Quote selected text into comment (CHT-1173)
             if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === '>' || e.key === '.' || e.code === 'Period')) {
@@ -1598,11 +1668,15 @@ function navigateAdjacentIssue(direction) {
     if (!currentIssue) return;
 
     // Navigate within the list the user actually arrived from (CHT-1211 item 2)
-    const issues = getDetailNavContext();
-    if (!issues || issues.length === 0) return;
-
+    const issues = getDetailNavContext() || [];
     const currentIndex = issues.findIndex(i => i.id === currentIssue.id);
-    if (currentIndex === -1) return;
+    if (currentIndex === -1) {
+        // Opened from a link: step by issue number instead (CHT-2206).
+        const nav = computeDetailNav(currentIssue.id);
+        const target = direction > 0 ? nav.nextIssue : nav.prevIssue;
+        if (nav.byNumber && target) viewIssue(target.id);
+        return;
+    }
 
     const nextIndex = currentIndex + direction;
     if (nextIndex < 0 || nextIndex >= issues.length) return;
