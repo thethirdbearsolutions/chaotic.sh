@@ -58,8 +58,9 @@ is_fingerprint() {
 # and reads '%Lp' as a file name, printing file-system details for the
 # real file before failing, so a BSD-first chain returns junk on Linux
 # (CHT-2208).
+# -L reads a symlinked keystore's target, which `chmod 600` then fixes.
 file_mode() {
-    stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+    stat -L -c '%a' "$1" 2>/dev/null || stat -L -f '%Lp' "$1"
 }
 
 # The signing files must not be readable by anyone else.

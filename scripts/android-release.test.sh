@@ -59,6 +59,8 @@ check "and the refusal names the mode alone" bash -c "(ANDROID_RELEASE_LIB=1 sou
 chmod 600 "$WORK/open"
 check "a private one is accepted" require_private "$WORK/open"
 check "file_mode prints only the permission bits (CHT-2208)" test "$(file_mode "$WORK/open")" = 600
+ln -s "$WORK/open" "$WORK/link"
+check "a symlink is judged by its target" test "$(file_mode "$WORK/link")" = 600
 
 # --new-key, in a throwaway HOME. The password has a backslash, which the
 # properties file must carry doubled.
@@ -68,9 +70,9 @@ check "--new-key succeeds" test $? = 0
 PROPS="$WORK/home/.chaotic/android-signing.properties"
 STORE="$WORK/home/.chaotic/android-release.jks"
 check "it writes the keystore and the properties" test -f "$STORE" -a -f "$PROPS"
-# GNU stat (Linux) first, BSD stat (macOS) second, as the script's own
-# file_mode() does (CHT-2208).
-check "both private" bash -c "[ \"\$( stat -c %a '$PROPS' 2>/dev/null || stat -f %Lp '$PROPS')\" = 600 ] && [ \"\$( stat -c %a '$STORE' 2>/dev/null || stat -f %Lp '$STORE')\" = 600 ]"
+# Through the script's own file_mode(), so the check can't drift from it
+# (PR #614 review).
+check "both private" test "$(file_mode "$PROPS") $(file_mode "$STORE")" = "600 600"
 check "the properties file doubles the backslash" grep -qxF 'storePassword=correct horse\\battery staple' "$PROPS"
 check "Java reads the password back as typed" python3 -I - "$PROPS" "$PW" <<'EOF'
 import sys
