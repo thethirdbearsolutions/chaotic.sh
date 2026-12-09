@@ -33,6 +33,7 @@ import {
   ALL_PROJECTS,
   projectUrlParam,
   projectIdFromUrlParam,
+  looksLikeProjectId,
 } from './projects.js';
 import { api } from './api.js';
 import { showToast } from './ui.js';
@@ -112,6 +113,12 @@ describe('project keys in the address (CHT-2204)', () => {
     expect(projectUrlParam('id-ops')).toBe('OPS');
     expect(projectUrlParam('id-gone')).toBe('id-gone');
     expect(projectUrlParam(null)).toBe(null);
+  });
+
+  it('looksLikeProjectId tells an id from a key', () => {
+    expect(looksLikeProjectId('0f8fad5b-d9cb-469f-a165-70867728950e')).toBe(true);
+    expect(looksLikeProjectId('ENG')).toBe(false);
+    expect(looksLikeProjectId(null)).toBe(false);
   });
 
   it('projectIdFromUrlParam takes a key in any case, or an id', () => {

@@ -580,6 +580,23 @@ describe('review findings on PR #429', () => {
         expect(document.getElementById('query-notice').classList.contains('hidden')).toBe(true);
     });
 
+    // CHT-2204 (PR #610 review I1): a key is resolved in the viewer's own
+    // team. One this team has opens that project with no notice; one it
+    // lacks gets the same notice as an unknown id.
+    it('a key link opens this team\'s project of that key, or says it is not available', async () => {
+        go('/query?project=oth');
+        api.queryIssues.mockResolvedValue(response());
+        await loadQueryView();
+        expect(document.getElementById('query-notice').classList.contains('hidden')).toBe(true);
+        expect(api.queryIssues.mock.calls.at(-1)[0]).toMatchObject({ projectId: 'p2' });
+        expect(new URLSearchParams(window.location.search).get('project')).toBe('OTH');
+
+        _resetQueryViewForTest();
+        go('/query?project=NOPE');
+        await loadQueryView();
+        expect(document.getElementById('query-notice').classList.contains('hidden')).toBe(false);
+    });
+
     it('7: the pager is disabled while a run is in flight', async () => {
         setCurrentProject('p1');
         api.queryIssues.mockResolvedValueOnce(response({ total: 250, issues: Array.from({ length: 100 }, (_, n) => issue(n + 1)) }));

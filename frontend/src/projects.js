@@ -46,6 +46,17 @@ export function projectUrlParam(projectId) {
  * @param {string|null} value
  * @returns {string|null}
  */
+/**
+ * True for a value shaped like a project id (a UUID), as opposed to a
+ * key: before the project list loads, only an id can be trusted as the
+ * scope (CHT-2204).
+ * @param {string|null} value
+ */
+export function looksLikeProjectId(value) {
+  return typeof value === 'string' && PROJECT_ID_RE.test(value);
+}
+const PROJECT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function projectIdFromUrlParam(value) {
   if (!value) return value || null;
   if (projects.some(p => p.id === value)) return value;

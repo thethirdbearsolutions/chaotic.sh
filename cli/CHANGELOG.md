@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- In the web app, the Issues, Board, Query, Sprints, Epics, Documents and Home pages now name their project by key in the address, so you can type `/issues?project=ENG` (any case) instead of a 36-character id. Older links with an id still work and switch to the key (CHT-2204).
 - In the web app you can now give an issue a zero-point estimate, which charges nothing to the sprint when it closes. Every estimate picker now ends with "0 points", which has no number key (CHT-1421).
 - Rituals (checks someone must confirm before a ticket is closed or claimed) can now be limited to some tickets when you create them: `chaotic ritual create big-review "..." --trigger ticket_close --conditions '{"estimate__gte": 3}'` applies to tickets estimated 3 points or more. `ritual create --help` lists the fields and operators (CHT-1459).
 - In the web app, an open epic page now updates itself when someone comments on the epic, changes or adds a ticket anywhere under it, or edits a document linked to it, and goes to the Epics list if the epic is deleted. It holds an update while you have a dropdown or an approval request open (CHT-1490).
@@ -16,7 +17,6 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, an address now names its project by key, so you can type `/issues?project=ENG` (any case) instead of a 36-character id. Links that still carry an id keep working and change to the key when opened (CHT-2204).
 - Deleting your account, or an agent, now removes its inbox. Entries it caused for others, such as an assignment or a mention, no longer name it as the sender, so the web app stops offering "Reassign back" to an account that is gone. Upgrading also cleans up after earlier deletes (CHT-1540).
 - If `chaotic system install` failed part way, running it again now finishes the job instead of saying the server is already installed. It keeps the earlier attempt's secret key, host, port and settings unless you pass them again, moves to the newest release, and backs up an existing database before migrating it (CHT-1319).
 - The server log now keeps the traceback of each different failure when a live-update connection (`/ws`) fails its sign-in check. The log shows one traceback per kind of failure, and two different errors whose messages differed only in a long name, such as a missing column, used to count as one kind, hiding the second (CHT-1643).

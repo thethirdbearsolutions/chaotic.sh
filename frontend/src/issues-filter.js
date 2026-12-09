@@ -11,9 +11,7 @@ import { getCurrentTeam, getCurrentProject, setCurrentProject } from './state.js
 import { getIssueFilters, setIssueFilters } from './storage.js';
 import { selectAssigneeFilter } from './assignees.js';
 import { OPEN_STATUSES } from './constants.js';
-import { getProjects, projectIdFromUrlParam, projectUrlParam } from './projects.js';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { getProjects, projectIdFromUrlParam, projectUrlParam, looksLikeProjectId } from './projects.js';
 
 // ========================================
 // Filter Getter Functions
@@ -240,7 +238,7 @@ export function loadFiltersFromUrl(setSuppressProjectSubscriber) {
     // has loaded: it is not an id.
     const project = projectIdFromUrlParam(params.get('project'));
     const known = getProjects();
-    if (project && (known.length ? known.some(p => p.id === project) : UUID_RE.test(project))) {
+    if (project && (known.length ? known.some(p => p.id === project) : looksLikeProjectId(project))) {
         setSuppressProjectSubscriber(true);
         setCurrentProject(project);
         setSuppressProjectSubscriber(false);

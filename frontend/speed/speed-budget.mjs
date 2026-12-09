@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 const [base = 'http://127.0.0.1:24399', seedPath = 'speed/.seed.json'] = process.argv.slice(2);
-const { token, projectId } = JSON.parse(readFileSync(seedPath, 'utf8'));
+const { token, projectKey } = JSON.parse(readFileSync(seedPath, 'utf8'));
 const BUDGET_MS = Number(process.env.SPEED_BUDGET_MS || 100);
 const RUNS = 5;
 const MIN_ROWS = 25;
@@ -47,7 +47,8 @@ const browser = await chromium.launch();
 try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.addInitScript((t) => localStorage.setItem('chaotic_token', t), token);
-    await page.goto(`${base}/issues?project=${projectId}`);
+    // The address users get names the project by key (CHT-2204).
+    await page.goto(`${base}/issues?project=${projectKey}`);
     await page.waitForSelector('#issues-list .issue-row', { timeout: 30000 });
     await settle(page);
     await page.addScriptTag({ content: `window.__untilFrame = ${untilFrame};` });

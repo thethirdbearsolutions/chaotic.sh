@@ -36,6 +36,7 @@ vi.mock('./projects.js', () => {
             return list.find(p => p.key && p.key.toUpperCase() === v.toUpperCase())?.id || v;
         }),
         projectUrlParam: vi.fn((id) => getProjects().find(p => p.id === id)?.key || id),
+        looksLikeProjectId: vi.fn((v) => /^[0-9a-f-]{36}$/i.test(v || '')),
     };
 });
 
