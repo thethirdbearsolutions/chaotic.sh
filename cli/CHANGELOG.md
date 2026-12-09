@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- In the web app, an issue opened from a link or a reload now has previous and next arrows, and ←/→ and j/k work: they step to the nearest issue numbered below or above it in the same project, across gaps of up to 50 deleted or moved numbers. Before, they appeared only when you came from a list (CHT-2206).
 - In the web app, the Issues, Board, Query, Sprints, Epics, Documents and Home pages now name their project by key in the address, so you can type `/issues?project=ENG` (any case) instead of a 36-character id. Older links with an id still work and switch to the key (CHT-2204).
 - In the web app you can now give an issue a zero-point estimate, which charges nothing to the sprint when it closes. Every estimate picker now ends with "0 points", which has no number key (CHT-1421).
 - Rituals (checks someone must confirm before a ticket is closed or claimed) can now be limited to some tickets when you create them: `chaotic ritual create big-review "..." --trigger ticket_close --conditions '{"estimate__gte": 3}'` applies to tickets estimated 3 points or more. `ritual create --help` lists the fields and operators (CHT-1459).

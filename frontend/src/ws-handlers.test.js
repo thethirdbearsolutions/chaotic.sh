@@ -81,6 +81,7 @@ vi.mock('./projects.js', () => ({
 vi.mock('./issue-detail-view.js', () => ({
     viewIssue: vi.fn(),
     noteSkippedDetailRefresh: vi.fn(),
+    refreshNumberNeighbors: vi.fn(),
 }));
 
 // Mock router.js
@@ -128,7 +129,7 @@ import { loadIssues } from './issues-view.js';
 import { loadBoard, scheduleBoardRefresh } from './board.js';
 import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds } from './sprints.js';
 import { loadProjects, renderProjects } from './projects.js';
-import { viewIssue, noteSkippedDetailRefresh } from './issue-detail-view.js';
+import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted } from './documents.js';
 import { loadEpics } from './epics.js';
 import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent } from './inbox.js';
@@ -592,6 +593,16 @@ describe('ws-handlers.js', () => {
             expect(setIssues).toHaveBeenCalledWith([{ id: 'issue-2' }]);
             expect(setMyIssues).toHaveBeenCalledWith([]);
             expect(showToast).toHaveBeenCalledWith('Issue CHT-1 was deleted', 'info');
+        });
+
+        // CHT-2206 (PR #611 review I1): an open by-number strip re-checks.
+        it('asks an open issue page to look its neighbours up again', () => {
+            getIssues.mockReturnValue([]);
+            getMyIssues.mockReturnValue([]);
+            dispatch({ type: 'deleted', entity: 'issue', data: deletedIssue });
+            expect(refreshNumberNeighbors).toHaveBeenCalledWith(deletedIssue);
+            dispatch({ type: 'created', entity: 'issue', data: { id: 'issue-9', title: 'New', project_id: 'p1' } });
+            expect(refreshNumberNeighbors).toHaveBeenCalledWith(expect.objectContaining({ id: 'issue-9' }));
         });
 
         // CHT-2034: say what was deleted and by whom.
