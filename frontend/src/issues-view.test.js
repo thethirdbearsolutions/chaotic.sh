@@ -23,9 +23,21 @@ vi.mock('./state.js', () => ({
 }));
 
 // Mock projects.js
-vi.mock('./projects.js', () => ({
-    getProjects: vi.fn(() => []),
-}));
+// projectIdFromUrlParam / projectUrlParam resolve against getProjects(),
+// as the real ones resolve against the loaded list (CHT-2204).
+vi.mock('./projects.js', () => {
+    const getProjects = vi.fn(() => []);
+    return {
+        getProjects,
+        projectIdFromUrlParam: vi.fn((v) => {
+            if (!v) return v || null;
+            const list = getProjects();
+            if (list.some(p => p.id === v)) return v;
+            return list.find(p => p.key && p.key.toUpperCase() === v.toUpperCase())?.id || v;
+        }),
+        projectUrlParam: vi.fn((id) => getProjects().find(p => p.id === id)?.key || id),
+    };
+});
 
 // Mock teams.js
 vi.mock('./teams.js', () => ({
@@ -739,15 +751,46 @@ describe('issues-view', () => {
 
         it('applies project filter from URL before the project list loads', () => {
             getProjects.mockReturnValue([]);
+            const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
             Object.defineProperty(window, 'location', {
-                value: { search: '?project=proj-1', pathname: '/issues', href: 'http://localhost/issues' },
+                value: { search: `?project=${id}`, pathname: '/issues', href: 'http://localhost/issues' },
                 writable: true,
                 configurable: true,
             });
 
             loadFiltersFromUrl();
 
-            expect(setCurrentProject).toHaveBeenCalledWith('proj-1');
+            expect(setCurrentProject).toHaveBeenCalledWith(id);
+        });
+
+        // CHT-2204: a key is not an id, so before the list loads there is
+        // nothing to resolve it to and it is not set as the scope.
+        it('does not set a key as the project before the project list loads', () => {
+            getProjects.mockReturnValue([]);
+            Object.defineProperty(window, 'location', {
+                value: { search: '?project=ENG', pathname: '/issues', href: 'http://localhost/issues' },
+                writable: true,
+                configurable: true,
+            });
+            setCurrentProject.mockClear();
+
+            loadFiltersFromUrl();
+
+            expect(setCurrentProject).not.toHaveBeenCalled();
+        });
+
+        it('resolves a project key in the URL, in any case, to its id (CHT-2204)', () => {
+            getProjects.mockReturnValue([{ id: 'proj-1', key: 'ENG' }, { id: 'proj-2', key: 'OPS' }]);
+            Object.defineProperty(window, 'location', {
+                value: { search: '?project=ops', pathname: '/issues', href: 'http://localhost/issues' },
+                writable: true,
+                configurable: true,
+            });
+            setCurrentProject.mockClear();
+
+            loadFiltersFromUrl();
+
+            expect(setCurrentProject).toHaveBeenCalledWith('proj-2');
         });
 
         // PR #543 review C1: a stale or hand-edited id, such as a saved

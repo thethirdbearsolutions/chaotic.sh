@@ -13,11 +13,20 @@ vi.mock('./ui.js', () => ({
 
 vi.mock('./projects.js', async () => {
     const state = await vi.importActual('./state.js');
+    const getProjects = vi.fn(() => [
+        { id: 'p1', name: 'Demo <Project>', key: 'DEM' },
+        { id: 'p2', name: 'Other', key: 'OTH' },
+    ]);
     return {
-        getProjects: vi.fn(() => [
-            { id: 'p1', name: 'Demo <Project>', key: 'DEM' },
-            { id: 'p2', name: 'Other', key: 'OTH' },
-        ]),
+        getProjects,
+        // Resolve against getProjects(), as the real ones do (CHT-2204).
+        projectIdFromUrlParam: vi.fn((v) => {
+            if (!v) return v || null;
+            const list = getProjects();
+            if (list.some(p => p.id === v)) return v;
+            return list.find(p => p.key.toUpperCase() === v.toUpperCase())?.id || v;
+        }),
+        projectUrlParam: vi.fn((id) => getProjects().find(p => p.id === id)?.key || id),
         chooseAllProjects: vi.fn(() => state.setCurrentProject(null)),
         syncProjectSwitcher: vi.fn(),
     };
@@ -157,7 +166,7 @@ describe('parseQueryUrl / buildQueryUrl', () => {
     it('round-trips a state and omits defaults', () => {
         const state = parseQueryUrl('?scope=team&where=label%3Dbug%2Cregression&order=priority%2C-updated&cols=identifier,title,labels&group=type&view=v9&page=2');
         expect(parseQueryUrl(buildQueryUrl(state).slice('/query'.length))).toEqual(state);
-        expect(buildQueryUrl({ projectId: 'p1', where: null, cols: [...DEFAULT_COLUMNS], page: 1 })).toBe('/query?project=p1');
+        expect(buildQueryUrl({ projectId: 'p1', where: null, cols: [...DEFAULT_COLUMNS], page: 1 })).toBe('/query?project=DEM');
         expect(buildQueryUrl({ teamScope: true, projectId: 'p1', where: '', cols: DEFAULT_COLUMNS })).toBe('/query?scope=team&where=');
     });
 });
@@ -267,7 +276,7 @@ describe('loadQueryView', () => {
         expect(api.queryIssues).toHaveBeenCalledWith({
             projectId: 'p1', where: DEFAULT_WHERE, order: null, skip: 0, limit: PAGE_SIZE,
         });
-        expect(window.location.pathname + window.location.search).toBe('/query?project=p1&where=status%21%3Ddone%2Ccanceled');
+        expect(window.location.pathname + window.location.search).toBe('/query?project=DEM&where=status%21%3Ddone%2Ccanceled');
         expect(document.getElementById('query-where').value).toBe('status!=done,canceled');
         expect(document.querySelectorAll('.query-row')).toHaveLength(1);
         // The sidebar switcher shows the query's project (CHT-2058).
@@ -369,7 +378,7 @@ describe('interactions', () => {
         document.getElementById('query-run-btn').click();
         await flush();
         expect(api.queryIssues.mock.calls[0][0].where).toBe('');
-        expect(window.location.search).toBe('?project=p1&where=');
+        expect(window.location.search).toBe('?project=DEM&where=');
     });
 
     it('pages forward and back', async () => {
@@ -496,13 +505,13 @@ describe('review findings on PR #429', () => {
         api.queryIssues.mockRejectedValueOnce(Object.assign(new Error('still bad'), { status: 400 }));
         await setQueryScope('p2');
         expect(history.length).toBe(before);
-        expect(window.location.search).toBe('?project=p1&where=status%21%3Ddone%2Ccanceled');
+        expect(window.location.search).toBe('?project=DEM&where=status%21%3Ddone%2Ccanceled');
         expect(getCurrentProject()).toBe('p1');
         // Once a run is accepted the URL moves and the project follows.
         api.queryIssues.mockResolvedValueOnce(response({ where: 'status=todo' }));
         document.getElementById('query-where').value = 'status=todo';
         await setQueryScope('p2');
-        expect(window.location.search).toBe('?project=p2&where=status%3Dtodo');
+        expect(window.location.search).toBe('?project=OTH&where=status%3Dtodo');
         expect(history.length).toBe(before + 1);
         expect(getCurrentProject()).toBe('p2');
     });

@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { getProjectFromUrl, updateUrlWithProject } from './url-helpers.js';
+import { getProjectFromUrl, updateUrlWithProject, canonicalizeProjectParam } from './url-helpers.js';
 
-// Mock the projects module
+// Mock the projects module. The key helpers know one project, ENG
+// (CHT-2204); any other value passes through as the real ones do.
 vi.mock('./projects.js', () => ({
     getSavedProjectId: vi.fn(() => null),
+    projectIdFromUrlParam: vi.fn((v) => (v && v.toUpperCase() === 'ENG' ? 'proj-eng' : v)),
+    projectUrlParam: vi.fn((id) => (id === 'proj-eng' ? 'ENG' : id)),
 }));
 
 import { getSavedProjectId } from './projects.js';
@@ -214,5 +217,48 @@ describe('updateUrlWithProject', () => {
         updateUrlWithProject('proj-abc_123');
         const calledUrl = replaceStateSpy.mock.calls[0][2];
         expect(calledUrl).toContain('project=proj-abc_123');
+    });
+});
+
+describe('project keys in the address (CHT-2204)', () => {
+    let originalLocation;
+    let replaceStateSpy;
+
+    beforeEach(() => {
+        originalLocation = window.location;
+        delete window.location;
+        window.location = { search: '', pathname: '/issues', hash: '' };
+        replaceStateSpy = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        window.location = originalLocation;
+        replaceStateSpy.mockRestore();
+    });
+
+    it('getProjectFromUrl resolves a key, in any case, to the id', () => {
+        window.location.search = '?project=eng';
+        expect(getProjectFromUrl()).toBe('proj-eng');
+    });
+
+    it('updateUrlWithProject writes the key, not the id', () => {
+        window.location.search = '?status=todo';
+        updateUrlWithProject('proj-eng');
+        expect(replaceStateSpy).toHaveBeenCalledWith(history.state, '', '/issues?status=todo&project=ENG');
+    });
+
+    it('canonicalizeProjectParam rewrites an old id link to the key, keeping the rest', () => {
+        window.location.search = '?project=proj-eng&status=todo';
+        window.location.hash = '#x';
+        canonicalizeProjectParam();
+        expect(replaceStateSpy).toHaveBeenCalledWith(history.state, '', '/issues?project=ENG&status=todo#x');
+    });
+
+    it('canonicalizeProjectParam leaves a key, an unknown value or no project alone', () => {
+        for (const search of ['?project=ENG', '?project=nope', '', '?status=todo']) {
+            window.location.search = search;
+            canonicalizeProjectParam();
+        }
+        expect(replaceStateSpy).not.toHaveBeenCalled();
     });
 });

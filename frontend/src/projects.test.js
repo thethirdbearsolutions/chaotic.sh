@@ -31,6 +31,8 @@ import {
   chooseAllProjects,
   adoptProjectFromHistory,
   ALL_PROJECTS,
+  projectUrlParam,
+  projectIdFromUrlParam,
 } from './projects.js';
 import { api } from './api.js';
 import { showToast } from './ui.js';
@@ -94,6 +96,42 @@ describe('getProjects / setProjects', () => {
     const newProjects = [{ id: 'proj-1', name: 'Test' }];
     setProjects(newProjects);
     expect(getProjects()).toEqual(newProjects);
+  });
+});
+
+describe('project keys in the address (CHT-2204)', () => {
+  beforeEach(() => {
+    setProjects([{ id: 'id-eng', key: 'ENG' }, { id: 'id-ops', key: 'OPS' }]);
+  });
+  afterEach(() => {
+    setProjects([]);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('projectUrlParam names a loaded project by key and passes an unknown id through', () => {
+    expect(projectUrlParam('id-ops')).toBe('OPS');
+    expect(projectUrlParam('id-gone')).toBe('id-gone');
+    expect(projectUrlParam(null)).toBe(null);
+  });
+
+  it('projectIdFromUrlParam takes a key in any case, or an id', () => {
+    expect(projectIdFromUrlParam('ops')).toBe('id-ops');
+    expect(projectIdFromUrlParam('ENG')).toBe('id-eng');
+    expect(projectIdFromUrlParam('id-eng')).toBe('id-eng');
+    expect(projectIdFromUrlParam('nope')).toBe('nope');
+    expect(projectIdFromUrlParam('')).toBe(null);
+  });
+
+  it('chooseCurrentProject picks the key\'s project and rewrites an old id link to the key', () => {
+    setCurrentProject(null);
+    window.history.replaceState(null, '', '/issues?project=ops');
+    chooseCurrentProject();
+    expect(getCurrentProject()).toBe('id-ops');
+    expect(window.location.search).toBe('?project=OPS');
+
+    window.history.replaceState(null, '', '/issues?project=id-eng&status=todo');
+    chooseCurrentProject();
+    expect(window.location.search).toBe('?project=ENG&status=todo');
   });
 });
 
