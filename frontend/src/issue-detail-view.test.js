@@ -581,6 +581,65 @@ describe('issue-detail-view', () => {
                 expect(fullLabels.filter(l => partialLabels.includes(l))).toEqual(partialLabels);
             });
 
+            // PR #612 review C1: the page being left keeps its own saved
+            // scroll: nothing scrolls until the new issue's entry exists.
+            it('from another page, scrolls only after the issue\'s history entry is pushed', async () => {
+                document.getElementById('issue-detail-view').classList.add('hidden');
+                const order = [];
+                const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => order.push('scroll'));
+                const pushSpy = vi.spyOn(history, 'pushState').mockImplementation(() => order.push('push'));
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                expect(order).toEqual([]);
+                expect(document.getElementById('issue-detail-content').classList.contains('detail-loading')).toBe(false);
+                resolve(mockIssue);
+                await pending;
+                expect(order.slice(0, 2)).toEqual(['push', 'scroll']);
+                scrollSpy.mockRestore();
+                pushSpy.mockRestore();
+            });
+
+            // PR #612 review I1: re-rendering the issue on screen (after a
+            // comment, say) neither scrolls nor dims.
+            it('re-rendering the issue on screen neither scrolls nor dims', async () => {
+                await viewIssue('issue-1');
+                const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                expect(document.getElementById('issue-detail-content').classList.contains('detail-loading')).toBe(false);
+                resolve(mockIssue);
+                await pending;
+                expect(scrollSpy).not.toHaveBeenCalledWith(0, 0);
+                scrollSpy.mockRestore();
+            });
+
+            // PR #612 review I2: the first paint and an abandoned load clear the dim.
+            it('a row paint clears a dim, and so does leaving a load', async () => {
+                await viewIssue('issue-1');
+                const content = document.getElementById('issue-detail-content');
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-2');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(true);
+                abandonIssueLoad();
+                expect(content.classList.contains('detail-loading')).toBe(false);
+                expect(content.hasAttribute('aria-busy')).toBe(false);
+
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-3');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(true);
+                getDetailNavContext.mockReturnValue([{ ...row, id: 'issue-4', identifier: 'TEST-4' }]);
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-4');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(false);
+            });
+
             it('keeps a line for the parent link on a sub-issue', async () => {
                 getDetailNavContext.mockReturnValue([{ ...row, parent_id: 'parent-1' }]);
                 api.getIssue.mockReturnValueOnce(new Promise(() => {}));

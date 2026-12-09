@@ -27,6 +27,11 @@ let initialized = false;
 // scroll events in between (the browser clamping to a shorter page) are
 // not the user's and must not overwrite the saved position (CHT-2205).
 let restoringScroll = false;
+// Bumped by every Back/Forward and forward navigation: only the newest may
+// restore a position or end restoringScroll (PR #612 review I3).
+let restoreGeneration = 0;
+// Positions kept, oldest dropped first (PR #612 review M3).
+const MAX_SCROLL_POSITIONS = 200;
 
 /**
  * Reset all router state. Used by tests for isolation.
@@ -45,6 +50,7 @@ export function resetRouter() {
     onBeforeScrollRestore = null;
     initialized = false;
     restoringScroll = false;
+    restoreGeneration = 0;
 }
 
 /**
@@ -331,7 +337,8 @@ export function handleRoute() {
 export function saveScrollPosition() {
     // A forward navigation: whatever restore was pending is moot.
     restoringScroll = false;
-    scrollPositions.set(window.location.href, window.scrollY);
+    restoreGeneration++;
+    recordScrollPosition(window.location.href, window.scrollY);
 }
 
 /**
@@ -356,16 +363,26 @@ export function navigateToEpicByIdentifier(identifier) {
  * Restore saved scroll position for the current URL after a brief delay
  * to allow the DOM to render.
  */
-function restoreScrollPosition() {
-    const savedY = scrollPositions.get(window.location.href);
+function restoreScrollPosition(href = window.location.href, generation = restoreGeneration) {
+    const savedY = scrollPositions.get(href);
     if (savedY !== undefined) {
         requestAnimationFrame(() => {
+            if (generation !== restoreGeneration) return;
             if (onBeforeScrollRestore) onBeforeScrollRestore();
             window.scrollTo(0, savedY);
             restoringScroll = false;
         });
-    } else {
+    } else if (generation === restoreGeneration) {
         restoringScroll = false;
+    }
+}
+
+/** Keep `y` for `href`, most recent last, at most MAX_SCROLL_POSITIONS. */
+function recordScrollPosition(href, y) {
+    scrollPositions.delete(href);
+    scrollPositions.set(href, y);
+    if (scrollPositions.size > MAX_SCROLL_POSITIONS) {
+        scrollPositions.delete(scrollPositions.keys().next().value);
     }
 }
 
@@ -376,15 +393,26 @@ function restoreScrollPosition() {
  * still on screen (CHT-2205). Skipped if the address changed meanwhile.
  */
 function restoreScrollAfter(result) {
+    const generation = restoreGeneration;
+    // The position saved for the entry's own address, even if the page
+    // rewrites its address while loading (?project=, say).
+    const href = window.location.href;
     if (result && typeof result.then === 'function') {
-        const href = window.location.href;
-        result.then(() => {
-            if (window.location.href === href) restoreScrollPosition();
-        }, () => { if (window.location.href === href) restoringScroll = false; });
+        const settle = () => {
+            if (generation === restoreGeneration) restoreScrollPosition(href, generation);
+        };
+        result.then(settle, () => {
+            if (generation === restoreGeneration) restoringScroll = false;
+        });
+        // A load that never settles must not leave recording off for good.
+        setTimeout(() => {
+            if (generation === restoreGeneration) restoringScroll = false;
+        }, RESTORE_TIMEOUT_MS);
     } else {
-        restoreScrollPosition();
+        restoreScrollPosition(href, generation);
     }
 }
+const RESTORE_TIMEOUT_MS = 10000;
 
 /**
  * Initialize the router: sets up the popstate listener for browser back/forward.
@@ -397,10 +425,11 @@ export function initRouter() {
     // saved however the page is left: a link, Back, or Forward. Forward
     // used to leave the old position in place (CHT-2205).
     window.addEventListener('scroll', () => {
-        if (!restoringScroll) scrollPositions.set(window.location.href, window.scrollY);
+        if (!restoringScroll) recordScrollPosition(window.location.href, window.scrollY);
     }, { passive: true });
     window.addEventListener('popstate', (e) => {
         restoringScroll = true;
+        restoreGeneration++;
         // The entry's ?project= wins over whatever project the page now
         // has selected, as it does on a reload (CHT-1233): Back from
         // project B's issues to project A's shows A again. Quietly: the

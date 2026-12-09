@@ -484,9 +484,11 @@ function setupRelatedAddMenu(signal) {
  * @returns {Promise<boolean>} true if the issue was found and rendered
  */
 export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) {
-    // A link from one issue to another: dim the one on screen and go to
-    // the top now, not once the identifier has been looked up (CHT-2205).
-    if (scrollToTop) {
+    // A link from one issue to another (its address is already pushed):
+    // dim the one on screen and go to the top now, not once the identifier
+    // has been looked up. From any other page, viewIssue() goes to the top
+    // when the issue renders, so that page doesn't jump first (CHT-2205).
+    if (scrollToTop && isDetailOnScreen()) {
         markDetailLoading(true);
         window.scrollTo(0, 0);
     }
@@ -499,7 +501,7 @@ export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) 
             issue = await api.getIssue(identifier);
         }
         if (issue) {
-            await viewIssue(issue.id, false);
+            await viewIssue(issue.id, false, { scrollToTop });
             return true;
         }
         markDetailLoading(false);
@@ -729,6 +731,7 @@ const ACTIVITY_PAGE = 500;
  */
 export function abandonIssueLoad() {
     viewIssueNavigationId++;
+    markDetailLoading(false);
 }
 // Bumped by every viewIssue() call, refresh or navigation: a refresh renders
 // only if no later call of either kind started while it was fetching, so two
@@ -795,13 +798,23 @@ function findLoadedIssue(issueId) {
         || null;
 }
 
+/** True while the issue page is the view on screen. */
+function isDetailOnScreen() {
+    const el = document.getElementById('issue-detail-view');
+    return !!el && !el.classList.contains('hidden');
+}
+
 /**
  * Dim the detail content while another issue loads in its place, or undim
- * it (CHT-2205). The full render replaces the content, which clears it too.
+ * it (CHT-2205). The first paint from a row and the full render clear it.
  * @param {boolean} on
  */
 function markDetailLoading(on) {
-    const content = document.querySelector('#issue-detail-view:not(.hidden) #issue-detail-content');
+    // Only an issue on screen is dimmed; clearing works on a hidden one too,
+    // so a dim left by a dropped load never greets the next issue.
+    const content = on
+        ? document.querySelector('#issue-detail-view:not(.hidden) #issue-detail-content')
+        : document.getElementById('issue-detail-content');
     if (!content) return;
     content.classList.toggle('detail-loading', on);
     if (on) content.setAttribute('aria-busy', 'true');
@@ -838,6 +851,7 @@ function paintDetailFromRow(row) {
 
     document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
     detailView.classList.remove('hidden');
+    markDetailLoading(false);
     content.innerHTML = `
             <div class="detail-layout detail-from-row" aria-busy="true">
                 <div class="detail-main">
@@ -902,8 +916,21 @@ function paintDetailFromRow(row) {
  * @returns {Promise<'rendered'|'dropped'|'deferred'|'retry'|'failed'>} what
  *   happened; ws-handlers.js retries a refresh that returns 'retry'.
  */
-export async function viewIssue(issueId, pushHistory = true, { refresh = false } = {}) {
+export async function viewIssue(issueId, pushHistory = true, { refresh = false, scrollToTop = false } = {}) {
     const navigationId = refresh ? viewIssueNavigationId : ++viewIssueNavigationId;
+    // A different issue from the one on screen opens at its top, once its
+    // own history entry exists, so the scroll recorded for the page being
+    // left stays its own (PR #612 review C1). Re-rendering the issue on
+    // screen (after a comment, say) neither scrolls nor dims (review I1).
+    const shownIssueId = isDetailOnScreen() ? getCurrentDetailIssue()?.id : null;
+    const switching = !refresh && shownIssueId !== issueId;
+    let wentToTop = false;
+    const goToTop = () => {
+        if (switching && (pushHistory || scrollToTop) && !wentToTop) {
+            wentToTop = true;
+            window.scrollTo(0, 0);
+        }
+    };
     const refreshSeq = ++viewIssueRefreshSeq;
     if (refresh) {
         const blocker = detailRefreshBlocker();
@@ -934,19 +961,18 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
             const row = findLoadedIssue(issueId);
             if (row) {
                 paintDetailFromRow(row);
-            } else {
-                // No row to paint: dim what is on screen, so the previous
-                // issue does not pass for this one while it loads (CHT-2205).
+            } else if (switching && shownIssueId) {
+                // No row to paint: dim the issue on screen, so it does not
+                // pass for this one while it loads (CHT-2205).
                 markDetailLoading(true);
             }
-            // A new issue opens at its top, not at the last one's offset;
-            // Back/Forward restore theirs once painted (CHT-2205).
-            if (pushHistory) window.scrollTo(0, 0);
             if (row) {
                 if (pushHistory) {
                     history.pushState({ issueId, view: getCurrentView(), ...(byNumberIssueId === issueId ? { byNumber: true } : {}) }, '', `/issue/${row.identifier}`);
                     historyPushed = true;
                 }
+                // At its top, not at the last page's offset (CHT-2205).
+                goToTop();
             }
         }
         // CHT-1224: comments used to be the one fetch in this Promise.all with
@@ -1053,6 +1079,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         const nav = computeDetailNav(issue.id);
         const { prevIssue, nextIssue } = nav;
 
+        goToTop();
         markDetailLoading(false);
         detailView.querySelector('#issue-detail-content').innerHTML = `
             <div class="detail-layout">

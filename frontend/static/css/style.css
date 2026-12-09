@@ -2213,6 +2213,8 @@ select:focus-visible {
     /* Delayed: a load that answers within ~60 ms never dims, so a fast
        step doesn't flash; a slower one fades the old issue out. */
     transition: opacity 80ms ease-out 60ms;
+    /* The issue being replaced can't be clicked meanwhile. */
+    pointer-events: none;
 }
 
 .skeleton-list-item .skeleton-title {
