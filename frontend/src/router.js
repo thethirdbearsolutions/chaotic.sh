@@ -23,6 +23,15 @@ let onIssueNavigate = null;
 let onEpicNavigate = null;
 let onBeforeScrollRestore = null;
 let initialized = false;
+// True from a Back/Forward until its scroll position is restored: the
+// scroll events in between (the browser clamping to a shorter page) are
+// not the user's and must not overwrite the saved position (CHT-2205).
+let restoringScroll = false;
+// Bumped by every Back/Forward and forward navigation: only the newest may
+// restore a position or end restoringScroll (PR #612 review I3).
+let restoreGeneration = 0;
+// Positions kept, oldest dropped first (PR #612 review M3).
+const MAX_SCROLL_POSITIONS = 200;
 
 /**
  * Reset all router state. Used by tests for isolation.
@@ -40,6 +49,8 @@ export function resetRouter() {
     onEpicNavigate = null;
     onBeforeScrollRestore = null;
     initialized = false;
+    restoringScroll = false;
+    restoreGeneration = 0;
 }
 
 /**
@@ -55,7 +66,9 @@ export function registerViews(handlers) {
  * @param {Object} opts
  * @param {Function} [opts.beforeNavigate] - Called before each navigation (cleanup)
  * @param {Function} [opts.detailRoute] - (parts) => bool, handles detail URL routes
- * @param {Function} [opts.detailPopstate] - (state) => bool, handles detail popstate
+ * @param {Function} [opts.detailPopstate] - (state) => bool, or a promise
+ *   for the load, handles detail popstate; with a promise the scroll is
+ *   restored once it settles (CHT-2205)
  * @param {Function} [opts.restoreProject] - Restores project selection from URL
  * @param {Function} [opts.issueNavigate] - (identifier) => void, navigates to issue
  * @param {Function} [opts.beforeScrollRestore] - Called just before Back
@@ -281,14 +294,16 @@ export function handleRoute() {
     if (!getCurrentView()) setCurrentView('my-issues');
 
     let view = 'my-issues';
+    let routed;
     if (parts.length === 0 || parts[0] === '') {
         navigateTo('my-issues', false);
-    } else if (onDetailRoute && onDetailRoute(parts)) {
+    } else if (onDetailRoute && (routed = onDetailRoute(parts))) {
         // Detail route handled. The page HTML marks Dashboard active, so on a
         // direct load or reload point the sidebar at the page's own section.
         const section = detailRouteSection[parts[0]];
         if (section) setActiveNav(section);
-        return;
+        // The detail route's load, when it hands one back (CHT-2205).
+        return routed;
     } else {
         // Standard view routing
         view = parts[0];
@@ -310,7 +325,7 @@ export function handleRoute() {
 
     // Ensure history state is set for this entry (handles initial page load)
     if (!history.state?.view) {
-        history.replaceState({ view }, '', window.location.href);
+        history.replaceState({ ...(history.state || {}), view }, '', window.location.href);
     }
 }
 
@@ -320,7 +335,10 @@ export function handleRoute() {
  * viewDocument) calls this before replacing the page with detail content.
  */
 export function saveScrollPosition() {
-    scrollPositions.set(window.location.href, window.scrollY);
+    // A forward navigation: whatever restore was pending is moot.
+    restoringScroll = false;
+    restoreGeneration++;
+    recordScrollPosition(window.scrollY);
 }
 
 /**
@@ -345,15 +363,82 @@ export function navigateToEpicByIdentifier(identifier) {
  * Restore saved scroll position for the current URL after a brief delay
  * to allow the DOM to render.
  */
-function restoreScrollPosition() {
-    const savedY = scrollPositions.get(window.location.href);
+function restoreScrollPosition(keys = scrollKeys(), generation = restoreGeneration) {
+    const savedY = keys.map(k => scrollPositions.get(k)).find(y => y !== undefined);
     if (savedY !== undefined) {
         requestAnimationFrame(() => {
+            if (generation !== restoreGeneration) return;
             if (onBeforeScrollRestore) onBeforeScrollRestore();
             window.scrollTo(0, savedY);
+            restoringScroll = false;
         });
+    } else if (generation === restoreGeneration) {
+        restoringScroll = false;
     }
 }
+
+let scrollKeySeq = 0;
+
+/**
+ * The keys a position is kept under for the current history entry: the
+ * entry's own key first, then its address. The entry key, kept in its
+ * history state, tells two visits to one address apart, so Back to the
+ * first doesn't get the second's position (PR #612 loop finding). The
+ * address is the fallback for an entry whose state was replaced since.
+ * @param {boolean} [assign] - give the entry a key if it has none
+ */
+function scrollKeys(assign = false) {
+    const href = window.location.href;
+    let key = history.state?.scrollKey;
+    if (!key && assign) {
+        key = `s${Date.now().toString(36)}${++scrollKeySeq}`;
+        try {
+            history.replaceState({ ...(history.state || {}), scrollKey: key }, '', href);
+        } catch {
+            key = null;
+        }
+    }
+    return key ? [`entry:${key}`, href] : [href];
+}
+
+/** Keep `y` for this entry, most recent last, at most MAX_SCROLL_POSITIONS. */
+function recordScrollPosition(y) {
+    for (const k of scrollKeys(true)) {
+        scrollPositions.delete(k);
+        scrollPositions.set(k, y);
+    }
+    while (scrollPositions.size > MAX_SCROLL_POSITIONS) {
+        scrollPositions.delete(scrollPositions.keys().next().value);
+    }
+}
+
+/**
+ * Restore the scroll position once `result` settles when it is a promise
+ * (a detail page still loading), else on the next frame as before. On the
+ * next frame a loading page's position would be clamped to whatever is
+ * still on screen (CHT-2205). Skipped if the address changed meanwhile.
+ */
+function restoreScrollAfter(result) {
+    const generation = restoreGeneration;
+    // The position saved for this entry, even if the page rewrites its
+    // address while loading (?project=, say).
+    const keys = scrollKeys();
+    if (result && typeof result.then === 'function') {
+        const settle = () => {
+            if (generation === restoreGeneration) restoreScrollPosition(keys, generation);
+        };
+        result.then(settle, () => {
+            if (generation === restoreGeneration) restoringScroll = false;
+        });
+        // A load that never settles must not leave recording off for good.
+        setTimeout(() => {
+            if (generation === restoreGeneration) restoringScroll = false;
+        }, RESTORE_TIMEOUT_MS);
+    } else {
+        restoreScrollPosition(keys, generation);
+    }
+}
+const RESTORE_TIMEOUT_MS = 10000;
 
 /**
  * Initialize the router: sets up the popstate listener for browser back/forward.
@@ -362,7 +447,15 @@ function restoreScrollPosition() {
 export function initRouter() {
     if (initialized) return;
     initialized = true;
+    // Keep each address's scroll position as the user scrolls, so it is
+    // saved however the page is left: a link, Back, or Forward. Forward
+    // used to leave the old position in place (CHT-2205).
+    window.addEventListener('scroll', () => {
+        if (!restoringScroll) recordScrollPosition(window.scrollY);
+    }, { passive: true });
     window.addEventListener('popstate', (e) => {
+        restoringScroll = true;
+        restoreGeneration++;
         // The entry's ?project= wins over whatever project the page now
         // has selected, as it does on a reload (CHT-1233): Back from
         // project B's issues to project A's shows A again. Quietly: the
@@ -370,16 +463,19 @@ export function initRouter() {
         if (onRestoreProject) onRestoreProject({ fromHistory: true });
 
         // Try detail popstate handler first (issues, documents, sprints)
-        if (e.state && onDetailPopstate && onDetailPopstate(e.state)) {
-            restoreScrollPosition();
+        const handled = e.state && onDetailPopstate ? onDetailPopstate(e.state) : false;
+        if (handled) {
+            restoreScrollAfter(handled);
             return;
         }
         // Standard view navigation
         if (e.state?.view) {
             navigateTo(e.state.view, false);
+            restoreScrollPosition();
         } else {
-            handleRoute();
+            // An entry with no state (the page's first load, say) routes by
+            // its address; a detail route hands back its load (CHT-2205).
+            restoreScrollAfter(handleRoute());
         }
-        restoreScrollPosition();
     });
 }

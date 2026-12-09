@@ -556,6 +556,133 @@ describe('issue-detail-view', () => {
                 expect(content.querySelector('[data-action="retry-issue-comments"]')).toBeNull();
             });
 
+            // CHT-2205: the first paint has the full page's shape, so the
+            // full render fills it in rather than rearranging it.
+            it('paints the row in the full page\'s layout', async () => {
+                getDetailNavContext.mockReturnValue([{ ...row, labels: [{ name: 'bug', color: '#ff0000' }] }]);
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                const content = document.getElementById('issue-detail-content');
+                const partialState = content.querySelector('.issue-state');
+                expect(partialState).not.toBeNull();
+                expect(partialState.textContent.toLowerCase()).toContain('todo');
+                expect(content.querySelector('.detail-sidebar h4').textContent).toBe('Details');
+                expect(content.querySelectorAll('.issue-detail-description .skeleton-line').length).toBe(3);
+                expect(content.querySelector('.detail-sidebar').textContent).toContain('bug');
+                const partialLabels = [...content.querySelectorAll('.detail-sidebar .property-label')].map(e => e.textContent.trim());
+                resolve(mockIssue);
+                await pending;
+                expect(content.querySelector('.issue-state')).not.toBeNull();
+                expect(content.querySelector('.detail-sidebar h4').textContent).toBe('Details');
+                const fullLabels = [...content.querySelectorAll('.detail-sidebar .property-label')].map(e => e.textContent.trim());
+                // The full sidebar starts with the partial one's rows, in order.
+                expect(fullLabels.filter(l => partialLabels.includes(l))).toEqual(partialLabels);
+            });
+
+            // PR #612 review C1: the page being left keeps its own saved
+            // scroll: nothing scrolls until the new issue's entry exists.
+            it('from another page, scrolls only after the issue\'s history entry is pushed', async () => {
+                document.getElementById('issue-detail-view').classList.add('hidden');
+                const order = [];
+                const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => order.push('scroll'));
+                const pushSpy = vi.spyOn(history, 'pushState').mockImplementation(() => order.push('push'));
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                expect(order).toEqual([]);
+                expect(document.getElementById('issue-detail-content').classList.contains('detail-loading')).toBe(false);
+                resolve(mockIssue);
+                await pending;
+                expect(order.slice(0, 2)).toEqual(['push', 'scroll']);
+                scrollSpy.mockRestore();
+                pushSpy.mockRestore();
+            });
+
+            // PR #612 review I1: re-rendering the issue on screen (after a
+            // comment, say) neither scrolls nor dims.
+            it('re-rendering the issue on screen neither scrolls nor dims', async () => {
+                await viewIssue('issue-1');
+                const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                expect(document.getElementById('issue-detail-content').classList.contains('detail-loading')).toBe(false);
+                resolve(mockIssue);
+                await pending;
+                expect(scrollSpy).not.toHaveBeenCalledWith(0, 0);
+                scrollSpy.mockRestore();
+            });
+
+            // PR #612 review I2: the first paint and an abandoned load clear the dim.
+            it('a row paint clears a dim, and so does leaving a load', async () => {
+                await viewIssue('issue-1');
+                const content = document.getElementById('issue-detail-content');
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-2');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(true);
+                abandonIssueLoad();
+                expect(content.classList.contains('detail-loading')).toBe(false);
+                expect(content.hasAttribute('aria-busy')).toBe(false);
+
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-3');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(true);
+                getDetailNavContext.mockReturnValue([{ ...row, id: 'issue-4', identifier: 'TEST-4' }]);
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-4');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(false);
+            });
+
+            it('keeps a line for the parent link on a sub-issue', async () => {
+                getDetailNavContext.mockReturnValue([{ ...row, parent_id: 'parent-1' }]);
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-1');
+                await Promise.resolve();
+                const content = document.getElementById('issue-detail-content');
+                expect(content.querySelector('.detail-from-row .parent-issue-link .skeleton-line')).not.toBeNull();
+            });
+
+            it('opens a new issue at the top, and leaves Back/Forward\'s scroll to the router', async () => {
+                getDetailNavContext.mockReturnValue([row]);
+                const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+                await viewIssue('issue-1');
+                expect(scrollSpy).toHaveBeenCalledWith(0, 0);
+                scrollSpy.mockClear();
+                await viewIssue('issue-1', false);
+                expect(scrollSpy).not.toHaveBeenCalledWith(0, 0);
+                scrollSpy.mockRestore();
+            });
+
+            it('dims the issue on screen while one no list has loads, then undims', async () => {
+                await viewIssue('issue-1');
+                const content = document.getElementById('issue-detail-content');
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-2');
+                await Promise.resolve();
+                expect(content.classList.contains('detail-loading')).toBe(true);
+                expect(content.getAttribute('aria-busy')).toBe('true');
+                resolve({ ...mockIssue, id: 'issue-2', identifier: 'TEST-2', title: 'Two' });
+                await pending;
+                expect(content.classList.contains('detail-loading')).toBe(false);
+                expect(content.hasAttribute('aria-busy')).toBe(false);
+            });
+
+            it('undims when that load fails', async () => {
+                await viewIssue('issue-1');
+                const content = document.getElementById('issue-detail-content');
+                api.getIssue.mockRejectedValueOnce(new Error('offline'));
+                await viewIssue('issue-2');
+                expect(content.classList.contains('detail-loading')).toBe(false);
+            });
+
             it('waits for the API when no list has the issue', async () => {
                 let resolve;
                 api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
@@ -1853,6 +1980,37 @@ describe('issue-detail-view', () => {
             const timeline = document.getElementById('comments-section');
             expect(timeline.textContent).toContain('Builder');
             expect(timeline.innerHTML).not.toContain('badge-agent');
+        });
+    });
+
+    // CHT-2205: a link from one issue to another dims the one on screen
+    // and goes to the top before the identifier is even looked up.
+    describe('viewIssueByPath from a link (CHT-2205)', () => {
+        it('dims and scrolls to the top at once, then undims on render', async () => {
+            const issue = { id: 'issue-1', identifier: 'TEST-1', title: 'One', status: 'todo', priority: 'medium', project_id: 'project-1' };
+            api.getIssue.mockResolvedValue(issue);
+            await viewIssue('issue-1');
+            const content = document.getElementById('issue-detail-content');
+            let answer;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise(r => { answer = r; }));
+            const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            const pending = viewIssueByPath('TEST-2', { scrollToTop: true });
+            expect(content.classList.contains('detail-loading')).toBe(true);
+            expect(scrollSpy).toHaveBeenCalledWith(0, 0);
+            api.getIssue.mockResolvedValue({ ...issue, id: 'issue-2', identifier: 'TEST-2' });
+            answer({ id: 'issue-2' });
+            await pending;
+            expect(content.classList.contains('detail-loading')).toBe(false);
+            scrollSpy.mockRestore();
+        });
+
+        it('undims when the identifier is not found', async () => {
+            const issue = { id: 'issue-1', identifier: 'TEST-1', title: 'One', status: 'todo', priority: 'medium', project_id: 'project-1' };
+            api.getIssue.mockResolvedValue(issue);
+            await viewIssue('issue-1');
+            api.getIssueByIdentifier.mockRejectedValueOnce(new Error('404'));
+            await viewIssueByPath('TEST-404', { scrollToTop: true });
+            expect(document.getElementById('issue-detail-content').classList.contains('detail-loading')).toBe(false);
         });
     });
 

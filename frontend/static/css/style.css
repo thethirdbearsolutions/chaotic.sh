@@ -192,6 +192,13 @@ body.theme-light {
 }
 
 /* Base */
+/* Keep the scrollbar's space whether or not the page scrolls, so a
+   short page and a long one (an issue's first paint and its full
+   render) line up instead of shifting sideways (CHT-2205). */
+html {
+    scrollbar-gutter: stable;
+}
+
 body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
     font-size: var(--font-base);
@@ -2187,6 +2194,27 @@ select:focus-visible {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     margin-bottom: 0.5rem;
+}
+
+/* Placeholder lines on an issue painted from its list row (CHT-2205):
+   a fixed height, so the full page fills them in without moving. */
+.skeleton-line {
+    display: block;
+    height: 14px;
+    margin: 6px 0;
+}
+.property-value .skeleton-line {
+    display: inline-block;
+    margin: 0;
+}
+/* Another issue is loading in place of this one (CHT-2205). */
+#issue-detail-content.detail-loading {
+    opacity: 0.4;
+    /* Delayed: a load that answers within ~60 ms never dims, so a fast
+       step doesn't flash; a slower one fades the old issue out. */
+    transition: opacity 80ms ease-out 60ms;
+    /* The issue being replaced can't be clicked meanwhile. */
+    pointer-events: none;
 }
 
 .skeleton-list-item .skeleton-title {

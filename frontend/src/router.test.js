@@ -766,6 +766,180 @@ describe('router', () => {
         });
     });
 
+    // CHT-2205: a detail page that loads asynchronously gets its scroll
+    // back once it has painted, not on the next frame onto the old page.
+    describe('restoring a detail page\'s scroll after it loads (CHT-2205)', () => {
+        it('waits for the promise the detail handler returns', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailPopstate: vi.fn(() => load) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-2';
+            Object.defineProperty(window, 'scrollY', { value: 900, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'i2' } }));
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 900);
+            finish('rendered');
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 900);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        it('an entry with no state waits for the detail route\'s load too', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailRoute: vi.fn(() => load), detailPopstate: vi.fn(() => false) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-4';
+            window.location.pathname = '/issue/ENG-4';
+            Object.defineProperty(window, 'scrollY', { value: 1400, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 1400);
+            finish(true);
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 1400);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        // PR #612 review I3: an address rewrite during the load (?project=
+        // canonicalised, say) still restores the entry's own position.
+        it('restores the entry\'s position even if its address is rewritten while loading', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailPopstate: vi.fn(() => load) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issues?project=x';
+            Object.defineProperty(window, 'scrollY', { value: 333, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'i' } }));
+            window.location.href = 'http://localhost/issues?project=ENG';
+            finish('rendered');
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 333);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        it('an older Back\'s load settling does not end a newer one\'s restore', async () => {
+            const finishers = [];
+            configureRouter({ detailPopstate: vi.fn(() => new Promise((r) => finishers.push(r))) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-1';
+            Object.defineProperty(window, 'scrollY', { value: 100, configurable: true });
+            saveScrollPosition();
+            window.location.href = 'http://localhost/issue/ENG-2';
+            Object.defineProperty(window, 'scrollY', { value: 200, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'a' } }));
+            // Listeners from earlier tests' initRouter() calls run too.
+            const perEvent = finishers.length;
+            window.location.href = 'http://localhost/issue/ENG-1';
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'b' } }));
+            finishers.slice(0, perEvent).forEach(f => f('rendered'));
+            await Promise.resolve(); await Promise.resolve();
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 200);
+            // Still restoring: a clamp-scroll now is not recorded.
+            Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            finishers.slice(perEvent).forEach(f => f('rendered'));
+            await Promise.resolve(); await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 100);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        // PR #612 loop finding: two visits to one address in the history
+        // keep their own positions (keyed by entry, the address as fallback).
+        it('two visits to the same address keep their own positions', async () => {
+            let state = { issueId: 'first' };
+            const stateSpy = vi.spyOn(history, 'state', 'get').mockImplementation(() => state);
+            const replaceSpy = vi.spyOn(history, 'replaceState').mockImplementation((s) => { state = s; });
+            configureRouter({ detailPopstate: vi.fn(() => Promise.resolve('rendered')) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-1';
+            Object.defineProperty(window, 'scrollY', { value: 900, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            const firstEntry = state;
+            expect(firstEntry.scrollKey).toBeTruthy();
+            // ...a link away and a link back: a new entry at the same address
+            saveScrollPosition();
+            state = { issueId: 'second' };
+            Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            // Back, Back to the first visit
+            state = firstEntry;
+            window.dispatchEvent(new PopStateEvent('popstate', { state: firstEntry }));
+            await Promise.resolve(); await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 900);
+            stateSpy.mockRestore();
+            replaceSpy.mockRestore();
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        // Loop finding: leaving by Forward didn't save the page's scroll.
+        it('saves the scroll as the user scrolls, but not while a Back is being restored', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailPopstate: vi.fn(() => load) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-5';
+            Object.defineProperty(window, 'scrollY', { value: 640, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            // A Back to ENG-5 while the browser clamps the page to 0
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'i5' } }));
+            Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            finish('rendered');
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 640);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        it('does not restore when the user navigated on while it loaded', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailPopstate: vi.fn(() => load) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-3';
+            Object.defineProperty(window, 'scrollY', { value: 700, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'i3' } }));
+            // The user navigates on before it loads (every forward
+            // navigation saves its scroll first).
+            saveScrollPosition();
+            window.location.href = 'http://localhost/issue/ENG-9';
+            finish('rendered');
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 700);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+    });
+
     describe('initRouter guard', () => {
         it('only adds popstate listener once', () => {
             const addEventSpy = vi.spyOn(window, 'addEventListener');
