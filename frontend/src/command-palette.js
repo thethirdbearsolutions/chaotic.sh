@@ -12,6 +12,19 @@ let commandPaletteOpen = false;
 let selectedCommandIndex = 0;
 let filteredCommands = [];
 let commands = [];
+// Opens an issue by its key (KEY-N); app.js points it at the router.
+let openIssue = null;
+
+// What an issue key looks like: a project key, a dash, a number (CHT-2207).
+const ISSUE_KEY = /^([a-z0-9]+)-(\d+)$/i;
+
+/**
+ * Set how the palette opens an issue typed as a key (CHT-2207).
+ * @param {(identifier: string) => void} fn
+ */
+export function setIssueOpener(fn) {
+    openIssue = fn;
+}
 
 /**
  * Set the available commands.
@@ -116,6 +129,19 @@ export function filter(query) {
             cmd.subtitle.toLowerCase().includes(q) ||
             cmd.category.toLowerCase().includes(q)
         );
+        // Typing an issue key offers to open it, first (CHT-2207).
+        const key = q.match(ISSUE_KEY);
+        if (key && openIssue) {
+            const identifier = `${key[1].toUpperCase()}-${Number(key[2])}`;
+            filteredCommands.unshift({
+                id: 'open-issue',
+                title: `Open ${identifier}`,
+                subtitle: 'Go to this issue',
+                icon: '🔗',
+                category: 'Issue',
+                action: () => openIssue(identifier),
+            });
+        }
     }
     selectedCommandIndex = 0;
     render();

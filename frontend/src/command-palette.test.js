@@ -20,6 +20,7 @@ import {
     executeCommand,
     handleKeydown,
     setCommands,
+    setIssueOpener,
 } from './command-palette.js';
 
 describe('command-palette module', () => {
@@ -48,6 +49,51 @@ describe('command-palette module', () => {
         // Clean up
         close();
         document.body.innerHTML = '';
+    });
+
+    // CHT-2207: typing an issue key offers to open it, first.
+    describe('opening an issue by key', () => {
+        let opener;
+        beforeEach(() => {
+            opener = vi.fn();
+            setIssueOpener(opener);
+        });
+        afterEach(() => setIssueOpener(null));
+
+        it('offers "Open KEY-N" first for a key, in any case, and opens it', () => {
+            filter('eng-07');
+            const first = getFiltered()[0];
+            expect(first.title).toBe('Open ENG-7');
+            executeCommand(0);
+            expect(opener).toHaveBeenCalledWith('ENG-7');
+        });
+
+        it('keeps the matching commands after it', () => {
+            setCommands([...mockCommands, { id: 'x', title: 'ENG-1 notes', subtitle: '', icon: '', category: 'Docs', action: vi.fn() }]);
+            filter('ENG-1');
+            expect(getFiltered().map(c => c.id)).toEqual(['open-issue', 'x']);
+        });
+
+        it('offers nothing for text that is not a key', () => {
+            for (const q of ['eng', 'eng-', '-7', 'eng 7', 'en g-7', 'home']) {
+                filter(q);
+                expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+            }
+        });
+
+        it('offers nothing when no opener is set', () => {
+            setIssueOpener(null);
+            filter('ENG-7');
+            expect(getFiltered()).toEqual([]);
+        });
+
+        it('renders the entry instead of "No commands found"', () => {
+            document.body.innerHTML = '<div id="command-results"></div>';
+            filter('OPS-12');
+            const html = document.getElementById('command-results').innerHTML;
+            expect(html).toContain('Open OPS-12');
+            expect(html).not.toContain('No commands found');
+        });
     });
 
     describe('isOpen', () => {

@@ -89,6 +89,7 @@ import { loadConnections } from './connected-apps.js';
 import { loadPushDevices } from './push-devices.js';
 import {
     setCommands as setCommandPaletteCommands,
+    setIssueOpener as setCommandPaletteIssueOpener,
     open as openCommandPalette,
     close as closeCommandPalette,
     isOpen as isCommandPaletteOpen,
@@ -940,6 +941,8 @@ document.addEventListener('keydown', createKeyboardHandler({
 // ============================================
 
 // Initialize command palette with available commands
+// Typing an issue key in the palette opens it (CHT-2207).
+setCommandPaletteIssueOpener((identifier) => navigateToIssueByIdentifier(identifier));
 setCommandPaletteCommands([
     // Navigation
     { id: 'nav-my-issues', title: 'Home', subtitle: 'View issues assigned to you', icon: '👤', shortcut: 'M', action: () => navigateTo('my-issues'), category: 'Navigation' },

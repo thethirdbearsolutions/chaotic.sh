@@ -12,6 +12,7 @@ let registeredViews = {};
 let registeredActions = {};
 let routerConfig = {};
 let commandPaletteCommands = [];
+let paletteIssueOpener = null;
 let domReadyCallback = null;
 
 // Capture DOMContentLoaded handler
@@ -178,6 +179,7 @@ vi.mock('./push-devices.js', () => ({
 }));
 vi.mock('./command-palette.js', () => ({
     setCommands: vi.fn((cmds) => { commandPaletteCommands = cmds; }),
+    setIssueOpener: vi.fn((fn) => { paletteIssueOpener = fn; }),
     open: vi.fn(),
     close: vi.fn(),
     isOpen: vi.fn().mockReturnValue(false),
@@ -685,6 +687,14 @@ describe('app.js router configuration', () => {
     it('issueNavigate opens the issue at its top', () => {
         routerConfig.issueNavigate('ENG-3');
         expect(viewIssueByPath).toHaveBeenCalledWith('ENG-3', { scrollToTop: true });
+    });
+
+    // CHT-2207: the palette opens a typed issue key through the router.
+    it('points the command palette\'s issue opener at the router', async () => {
+        const { navigateToIssueByIdentifier } = await import('./router.js');
+        expect(typeof paletteIssueOpener).toBe('function');
+        paletteIssueOpener('ENG-7');
+        expect(navigateToIssueByIdentifier).toHaveBeenCalledWith('ENG-7');
     });
 
     it('configures detailPopstate for identifier state', () => {
