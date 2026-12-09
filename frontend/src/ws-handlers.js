@@ -15,7 +15,7 @@ import { loadBoard, scheduleBoardRefresh } from './board.js';
 import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds } from './sprints.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
-import { viewIssue, noteSkippedDetailRefresh } from './issue-detail-view.js';
+import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
 import { openEpicTree, refreshEpic } from './epic-detail-view.js';
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, openDetailDocumentId } from './documents.js';
 import { navigateTo } from './router.js';
@@ -225,6 +225,8 @@ function showIssueToast(issue, lines, type) {
 }
 
 function handleIssueCreated(data) {
+    // An open issue stepping by number may have a new neighbour (CHT-2206).
+    refreshNumberNeighbors(data);
     // A closed view's remembered result is stale now (CHT-1973).
     forgetResultsUnlessOpen(getCurrentView(), 'board', 'sprints', 'epics');
     // Check for duplicates - by real ID OR by optimistic temp ID with matching title
@@ -352,6 +354,8 @@ function handleIssueUpdated(data) {
 }
 
 function handleIssueDeleted(data) {
+    // An open issue stepping by number may have lost a neighbour (CHT-2206).
+    refreshNumberNeighbors(data);
     // A bundle cached from before CHT-2034 can meet a server that sends
     // only id + identifier the other way round too; fall back to the
     // cached row whenever the title is missing.

@@ -3713,7 +3713,10 @@ input[type="checkbox"] {
     font-size: var(--font-sm);
     color: var(--text-muted);
     padding: 0 6px;
-    min-width: 40px;
+    /* Wide enough for "by number" and a list's "12 / 345", so the
+       breadcrumb beside it doesn't shift between the two (CHT-2206). */
+    min-width: 5.5em;
+    white-space: nowrap;
     text-align: center;
 }
 
@@ -11301,7 +11304,8 @@ body.theme-light {
    ============================================================================ */
 #issue-detail-view .detail-main { padding: 32px 56px 0; }
 #issue-detail-view .detail-main > :not(.ticket-gate-sticky):not(.comment-form) { max-width: 720px; }
-#issue-detail-view .issue-detail-nav { gap: var(--space-lg); margin-bottom: var(--space-xl); }
+#issue-detail-view .issue-detail-nav { gap: var(--space-lg); margin-bottom: var(--space-xl); flex-wrap: wrap; }
+#issue-detail-view .issue-detail-breadcrumb { min-width: 0; overflow-wrap: anywhere; }
 #issue-detail-view .back-link { padding: 4px; }
 #issue-detail-view .issue-detail-breadcrumb { font-size: var(--font-sm); color: var(--text-muted); }
 #issue-detail-view .issue-detail-title {
