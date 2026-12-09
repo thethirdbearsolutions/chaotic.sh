@@ -344,7 +344,7 @@ export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, art
     `;
     // Attach event listener programmatically to avoid XSS via inline handlers (CHT-166)
     document.getElementById('complete-ticket-ritual-form').addEventListener('submit', (event) => {
-        handleCompleteTicketRitual(event, ritualId, issueId, artifact, onCompleted);
+        handleCompleteTicketRitual(event, ritualId, issueId, artifact, onCompleted, noteRequired);
     });
     showModal();
 }
@@ -354,9 +354,16 @@ export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, art
  * Inbox signs off from here too (CHT-2031) and must not paint ticket
  * detail state behind itself.
  */
-async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '', onCompleted = null) {
+async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '', onCompleted = null, noteRequired = false) {
     event.preventDefault();
     const note = document.getElementById('ticket-ritual-note').value;
+    // The browser's `required` check counts spaces as text, and the server
+    // then refuses the note as missing (CHT-2203).
+    if (noteRequired && !note.trim()) {
+        showToast('This sign-off needs a note.', 'error');
+        document.getElementById('ticket-ritual-note').focus();
+        return false;
+    }
     const bound = readArtifactField(artifact);
     if (bound === undefined) return false;
 
