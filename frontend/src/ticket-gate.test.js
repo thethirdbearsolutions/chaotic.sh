@@ -73,6 +73,22 @@ describe('renderTicketGatePanel', () => {
         expect(el.querySelector('.ticket-gate-list summary').textContent).toBe('1 of 3 rituals done');
     });
 
+    // PR #616 independent review I1: the ticket page's Sign off says
+    // whether the gate needs a note, as the Inbox's does.
+    it('tells Sign off whether the gate needs a note', () => {
+        const needs = dom(renderTicketGatePanel({ pending_rituals: [{ ...gate, note_required: true }], completed_rituals: [] }, 'i1', { canAct: true }));
+        expect(needs.querySelector('[data-action="complete-ticket-ritual"]').dataset.ritualNoteRequired).toBe('1');
+        const none = dom(renderTicketGatePanel({ pending_rituals: [{ ...gate, note_required: false }], completed_rituals: [] }, 'i1', { canAct: true }));
+        expect(none.querySelector('[data-action="complete-ticket-ritual"]').dataset.ritualNoteRequired).toBe('');
+    });
+
+    it('tells Sign off anyway whether the gate needs a note', () => {
+        const sentBack = { ...gate, note_required: true, last_rejection: { reason: 'no', superseded_at: null } };
+        const el = dom(renderTicketGatePanel({ pending_rituals: [sentBack], completed_rituals: [] }, 'i1', { canAct: true }));
+        const anyway = [...el.querySelectorAll('[data-action="complete-ticket-ritual"]')].find(b => b.textContent === 'Sign off anyway');
+        expect(anyway?.dataset.ritualNoteRequired).toBe('1');
+    });
+
     it('offers Sign off for an open gate', () => {
         const el = dom(renderTicketGatePanel({ pending_rituals: [gate], completed_rituals: [] }, 'i1', { canAct: true }));
         expect(el.querySelector('.ticket-gate-step').textContent).toBe('Sign off on human-qa');

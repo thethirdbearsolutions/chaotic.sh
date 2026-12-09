@@ -149,7 +149,7 @@ function renderYourActions(r, issueId) {
     // An open gate that has not been sent back (a sent-back one waits on a
     // new request, so it is never the viewer's step).
     return `
-        <button type="button" class="btn btn-primary" data-action="complete-ticket-ritual" ${ritualData(r, issueId)} data-ritual-artifact="${escapeAttr(r.artifact || '')}">Sign off</button>
+        <button type="button" class="btn btn-primary" data-action="complete-ticket-ritual" ${ritualData(r, issueId)} data-ritual-artifact="${escapeAttr(r.artifact || '')}" data-ritual-note-required="${r.note_required ? '1' : ''}">Sign off</button>
         ${sendBack}`;
 }
 
@@ -158,7 +158,7 @@ function renderAttestLink(r, issueId, canAct) {
     if (isSentBackGate(r)) {
         // An admin may still pass a sent-back gate, but it is not their turn.
         return canAct
-            ? `<button type="button" class="ticket-gate-text-btn" data-action="complete-ticket-ritual" ${ritualData(r, issueId)} data-ritual-artifact="${escapeAttr(r.artifact || '')}">Sign off anyway</button>`
+            ? `<button type="button" class="ticket-gate-text-btn" data-action="complete-ticket-ritual" ${ritualData(r, issueId)} data-ritual-artifact="${escapeAttr(r.artifact || '')}" data-ritual-note-required="${r.note_required ? '1' : ''}">Sign off anyway</button>`
             : '';
     }
     if (isAwaitingApproval(r) || isOpenGate(r)) return '';

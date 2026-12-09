@@ -1149,9 +1149,10 @@ export async function decideInboxEntry(entryId, { comment = null } = {}) {
 }
 
 /**
- * Sign off from the row. A gate that needs an artifact opens the
- * ticket's own sign-off dialog, which asks for it; the entry resolves on
- * the server and the next refresh shows that.
+ * Sign off from the row. A gate that needs a note (the default) or an
+ * artifact opens its own sign-off dialog, which asks for them; the row is
+ * archived once that succeeds, and refreshed if it is refused (CHT-2203).
+ * Any other gate is decided at once.
  */
 function signOffInboxEntry(data) {
     if (decisionInFlight.has(data.entryId)) return;
@@ -1161,10 +1162,11 @@ function signOffInboxEntry(data) {
         // The dialog reloads the current project's limbo banner itself,
         // the only one on screen.
         const entryId = data.entryId;
+        const sr = decidableRitual(entry);
         completeGateRitual(data.ritualId, data.projectId, data.ritualName, data.ritualArtifact || '', () => {
             decisionDetails.delete(entryId);
             archiveInboxEntry(entryId);
-        });
+        }, !!sr?.note_required, () => loadDecisionDetails(entry, { force: true }));
         return;
     }
     // A ticket gate that needs a note (the default) or an artifact is signed
@@ -1177,7 +1179,10 @@ function signOffInboxEntry(data) {
         showCompleteTicketRitualModal(data.ritualId, data.issueId, data.ritualName, data.ritualArtifact || '', () => {
             decisionDetails.delete(entryId);
             archiveInboxEntry(entryId);
-        }, noteRequired);
+        }, noteRequired, () => {
+            // Refused (someone else decided, say): show the gate as it is now.
+            if (entry) loadDecisionDetails(entry, { force: true });
+        });
         return;
     }
     decideInboxEntry(data.entryId);

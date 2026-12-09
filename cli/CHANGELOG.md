@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
-- In the web app's command palette (Ctrl/⌘+K), typing an issue number from one of your projects, such as `eng-7`, now offers "Open ENG-7" as the first entry, so you can jump straight to an issue you know. Clicking a palette entry with the mouse works again too (CHT-2207).
+- In the web app's command palette (Ctrl/⌘+K), typing an issue's key, its project key and number such as `eng-7`, now offers "Open ENG-7" as the first entry, so you can jump straight to an issue you know. Clicking a palette entry with the mouse, which did nothing before, now works (CHT-2207).
 - In the web app, an issue you open from a link or by reloading now has previous and next arrows, and the ←/→ and j/k keys work: from ENG-5 they go to ENG-4 and ENG-6, skipping numbers that were deleted (up to 50 in a row). Before, these appeared only when you came from a list (CHT-2206).
 - In the web app, page addresses now name the project by its short key, the prefix of its issue numbers, so you can type `/issues?project=eng` yourself. They used to carry a long internal id. Old links with the id still open, and the address bar then shows the key (CHT-2204).
 - In the web app you can now give an issue a zero-point estimate, which charges nothing to the sprint when it closes. Every estimate picker now ends with "0 points", which has no number key (CHT-1421).
@@ -19,7 +19,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app's Inbox, Sign off on a gate that needs a note now opens the note box first, and your note goes with the decision. It used to fail with "requires a note" and decide nothing (CHT-2203).
+- In the web app, Sign off on a gate that needs a note, in the Inbox or on the ticket page, now asks for the note first and sends it with the decision. It used to fail with "requires a note" and decide nothing (CHT-2203).
 - In the web app, moving from one issue to another no longer makes the page jump. The issue no longer rearranges itself as it finishes loading, and the page no longer shifts left and right. A newly opened issue starts at the top, and the browser's Back button returns you to where you had scrolled (CHT-2205).
 - Deleting your account, or an agent, now removes its inbox. Entries it caused for others, such as an assignment or a mention, no longer name it as the sender, so the web app stops offering "Reassign back" to an account that is gone. Upgrading also cleans up after earlier deletes (CHT-1540).
 - If `chaotic system install` failed part way, running it again now finishes the job instead of saying the server is already installed. It keeps the earlier attempt's secret key, host, port and settings unless you pass them again, moves to the newest release, and backs up an existing database before migrating it (CHT-1319).

@@ -1033,7 +1033,7 @@ function renderRitualActions(ritual, projectId) {
     if (ritual.approval_mode === 'gate') {
         return `
             <div class="ritual-actions">
-                <button class="btn btn-small btn-primary" data-action="complete-gate-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-project-id="${escapeAttr(projectId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-artifact="${escapeAttr(ritual.artifact || '')}">Complete</button>
+                <button class="btn btn-small btn-primary" data-action="complete-gate-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-project-id="${escapeAttr(projectId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-artifact="${escapeAttr(ritual.artifact || '')}" data-ritual-note-required="${ritual.note_required ? '1' : ''}">Complete</button>
             </div>
         `;
     }
@@ -1159,7 +1159,9 @@ registerActions({
         approveRitual(data.ritualId, data.projectId);
     },
     'complete-gate-ritual': (_event, data) => {
-        completeGateRitual(data.ritualId, data.projectId, data.ritualName, data.ritualArtifact || '');
+        // The limbo dialog's Complete says whether a note is required too
+        // (PR #617 review I1).
+        completeGateRitual(data.ritualId, data.projectId, data.ritualName, data.ritualArtifact || '', null, data.ritualNoteRequired === '1');
     },
     'scroll-to-budget-ledger': () => {
         document.getElementById('sprint-budget-ledger')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
