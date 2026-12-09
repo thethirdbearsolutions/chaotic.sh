@@ -7,7 +7,12 @@ vi.mock('./assignees.js', () => ({
     selectAssigneeFilter: vi.fn(),
 }));
 
-vi.mock('./projects.js', () => ({ getProjects: vi.fn(() => []) }));
+vi.mock('./projects.js', () => ({
+    getProjects: vi.fn(() => []),
+    projectIdFromUrlParam: vi.fn((v) => v || null),
+    projectUrlParam: vi.fn((id) => id),
+    looksLikeProjectId: vi.fn((v) => /^[0-9a-f-]{36}$/i.test(v || '')),
+}));
 vi.mock('./state.js', () => ({
     getCurrentTeam: vi.fn(() => ({ id: 'team-1' })),
     getCurrentProject: vi.fn(() => null),

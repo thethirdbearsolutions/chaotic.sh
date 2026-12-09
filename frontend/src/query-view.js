@@ -6,7 +6,7 @@
  * the results as a table with selectable columns and paging.
  *
  * The URL is the page's state; nothing goes to localStorage. Params:
- *   project=<id>   project scope (absent with scope=team)
+ *   project=<KEY>  project scope, by key; an id also works (absent with scope=team)
  *   scope=team     every project of the current team ("All projects")
  *   where=<text>   the server's canonical where text. Absent means the
  *                  default (open issues); present but empty means everything.
@@ -25,7 +25,7 @@ import { api } from './api.js';
 import { escapeHtml, escapeAttr, sanitizeColor, formatStatus, formatPriority, formatIssueType, formatDate } from './utils.js';
 import { showToast } from './ui.js';
 import { getCurrentProject, setCurrentProject, getCurrentTeam, getCurrentView } from './state.js';
-import { getProjects, chooseAllProjects, syncProjectSwitcher } from './projects.js';
+import { getProjects, chooseAllProjects, syncProjectSwitcher, projectIdFromUrlParam, projectUrlParam } from './projects.js';
 
 export const PAGE_SIZE = 100;
 export const DEFAULT_WHERE = 'status!=done,canceled';
@@ -136,7 +136,8 @@ export function buildQueryUrl(state) {
     if (state.teamScope) {
         params.set('scope', 'team');
     } else if (state.projectId) {
-        params.set('project', state.projectId);
+        // By key, like every other page's address (CHT-2204).
+        params.set('project', projectUrlParam(state.projectId));
     }
     if (state.where !== null && state.where !== undefined) params.set('where', state.where);
     if (state.order) params.set('order', state.order);
@@ -576,6 +577,8 @@ function initListeners() {
 export function loadQueryView() {
     initListeners();
     const parsed = parseQueryUrl(window.location.search);
+    // The address names the project by key, or by id in older links (CHT-2204).
+    parsed.projectId = projectIdFromUrlParam(parsed.projectId);
     const projects = getProjects();
     let notice = null;
     if (!parsed.teamScope) {

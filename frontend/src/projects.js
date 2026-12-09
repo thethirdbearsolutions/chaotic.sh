@@ -8,7 +8,7 @@ import { escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getSavedProject, setSavedProject } from './storage.js';
 import { getCurrentTeam, getCurrentProject, setCurrentProject, setCurrentProjectQuietly, getCurrentView, setCurrentView, subscribe } from './state.js';
-import { updateUrlWithProject } from './url-helpers.js';
+import { updateUrlWithProject, canonicalizeProjectParam } from './url-helpers.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
@@ -25,6 +25,44 @@ export const PROJECT_SWITCHER_ID = 'project-switcher';
 // What "All projects" is saved as, so the choice survives a reload. The
 // saved value is otherwise a project id, and no id looks like this.
 export const ALL_PROJECTS = 'all';
+
+/**
+ * How the address names a project: its key (`?project=CHT`), which a
+ * person can read and type, not its 36-character id (CHT-2204). An id
+ * this tab has no project for is written as is.
+ * @param {string|null} projectId
+ * @returns {string|null}
+ */
+export function projectUrlParam(projectId) {
+  if (!projectId) return projectId;
+  return projects.find(p => p.id === projectId)?.key || projectId;
+}
+
+/**
+ * The project id an address's `?project=` names (CHT-2204): a key, in
+ * any case, or an id (links written before keys were used, and saved
+ * filters, still carry one). A value that matches no loaded project
+ * comes back unchanged, for the caller's own "is it known?" check.
+ * @param {string|null} value
+ * @returns {string|null}
+ */
+/**
+ * True for a value shaped like a project id (a UUID), as opposed to a
+ * key: before the project list loads, only an id can be trusted as the
+ * scope (CHT-2204).
+ * @param {string|null} value
+ */
+export function looksLikeProjectId(value) {
+  return typeof value === 'string' && PROJECT_ID_RE.test(value);
+}
+const PROJECT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function projectIdFromUrlParam(value) {
+  if (!value) return value || null;
+  if (projects.some(p => p.id === value)) return value;
+  const upper = value.toUpperCase();
+  return projects.find(p => typeof p.key === 'string' && p.key.toUpperCase() === upper)?.id || value;
+}
 
 /** Show `projectId` (or All projects for null) in the switcher. */
 export function syncProjectSwitcher(projectId = getCurrentProject()) {
@@ -225,10 +263,13 @@ export async function loadProjects() {
  * used when the boot cache (CHT-1972) supplies the list.
  */
 export function chooseCurrentProject() {
+  // An address naming its project by id (an old link) is rewritten to
+  // the key once the list can say which key that is (CHT-2204).
+  canonicalizeProjectParam();
   const current = getCurrentProject();
   if (current && projects.some(p => p.id === current)) return;
   const params = new URLSearchParams(window.location.search);
-  const urlProject = params.get('project');
+  const urlProject = projectIdFromUrlParam(params.get('project'));
   if (urlProject && projects.some(p => p.id === urlProject)) {
     setCurrentProject(urlProject);
     return;
