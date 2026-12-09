@@ -810,6 +810,29 @@ describe('router', () => {
             scrollToSpy.mockRestore();
         });
 
+        // Loop finding: leaving by Forward didn't save the page's scroll.
+        it('saves the scroll as the user scrolls, but not while a Back is being restored', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailPopstate: vi.fn(() => load) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-5';
+            Object.defineProperty(window, 'scrollY', { value: 640, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            // A Back to ENG-5 while the browser clamps the page to 0
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { issueId: 'i5' } }));
+            Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            finish('rendered');
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 640);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
         it('does not restore when the address changed while it loaded', async () => {
             let finish;
             const load = new Promise((r) => { finish = r; });

@@ -23,6 +23,10 @@ let onIssueNavigate = null;
 let onEpicNavigate = null;
 let onBeforeScrollRestore = null;
 let initialized = false;
+// True from a Back/Forward until its scroll position is restored: the
+// scroll events in between (the browser clamping to a shorter page) are
+// not the user's and must not overwrite the saved position (CHT-2205).
+let restoringScroll = false;
 
 /**
  * Reset all router state. Used by tests for isolation.
@@ -40,6 +44,7 @@ export function resetRouter() {
     onEpicNavigate = null;
     onBeforeScrollRestore = null;
     initialized = false;
+    restoringScroll = false;
 }
 
 /**
@@ -324,6 +329,8 @@ export function handleRoute() {
  * viewDocument) calls this before replacing the page with detail content.
  */
 export function saveScrollPosition() {
+    // A forward navigation: whatever restore was pending is moot.
+    restoringScroll = false;
     scrollPositions.set(window.location.href, window.scrollY);
 }
 
@@ -355,7 +362,10 @@ function restoreScrollPosition() {
         requestAnimationFrame(() => {
             if (onBeforeScrollRestore) onBeforeScrollRestore();
             window.scrollTo(0, savedY);
+            restoringScroll = false;
         });
+    } else {
+        restoringScroll = false;
     }
 }
 
@@ -370,7 +380,7 @@ function restoreScrollAfter(result) {
         const href = window.location.href;
         result.then(() => {
             if (window.location.href === href) restoreScrollPosition();
-        }, () => {});
+        }, () => { if (window.location.href === href) restoringScroll = false; });
     } else {
         restoreScrollPosition();
     }
@@ -383,7 +393,14 @@ function restoreScrollAfter(result) {
 export function initRouter() {
     if (initialized) return;
     initialized = true;
+    // Keep each address's scroll position as the user scrolls, so it is
+    // saved however the page is left: a link, Back, or Forward. Forward
+    // used to leave the old position in place (CHT-2205).
+    window.addEventListener('scroll', () => {
+        if (!restoringScroll) scrollPositions.set(window.location.href, window.scrollY);
+    }, { passive: true });
     window.addEventListener('popstate', (e) => {
+        restoringScroll = true;
         // The entry's ?project= wins over whatever project the page now
         // has selected, as it does on a reload (CHT-1233): Back from
         // project B's issues to project A's shows A again. Quietly: the
