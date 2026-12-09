@@ -1265,13 +1265,18 @@ describe('issue-detail-view', () => {
                 expect(nextMatch[0]).toContain('disabled');
             });
 
-            it('hides nav arrows when issue not in list', async () => {
+            // CHT-2206: an issue in no list gets a by-number strip, shown
+            // at once with both arrows disabled so nothing moves when its
+            // neighbours arrive.
+            it('shows a disabled by-number strip when issue not in list', async () => {
                 getDetailNavContext.mockReturnValue([]);
 
                 await viewIssue('issue-1');
 
-                const html = document.getElementById('issue-detail-content').innerHTML;
-                expect(html).not.toContain('issue-nav-arrows');
+                const buttons = document.querySelectorAll('.issue-nav-arrows .issue-nav-btn');
+                expect(buttons.length).toBe(2);
+                buttons.forEach(b => expect(b.hasAttribute('disabled')).toBe(true));
+                expect(document.querySelector('.issue-nav-counter').textContent).toBe('by number');
             });
 
             // CHT-2206: opened from a link, so in no list: the arrows and
@@ -1349,12 +1354,52 @@ describe('issue-detail-view', () => {
                     expect(document.querySelector('[title="Next issue (TEST-2)"]')).not.toBeNull();
                 });
 
-                it('shows no arrows when the project has no other issue', async () => {
+                it('keeps both arrows disabled when the project has no other issue', async () => {
                     api.queryIssues.mockResolvedValue({ issues: [] });
                     api.getIssue.mockResolvedValue(numbered('issue-9', 9));
                     await viewIssue('issue-9');
                     await flush();
-                    expect(document.querySelector('.issue-nav-arrows')).toBeNull();
+                    document.querySelectorAll('.issue-nav-arrows .issue-nav-btn')
+                        .forEach(b => expect(b.hasAttribute('disabled')).toBe(true));
+                });
+
+                it('the strip is on screen before the neighbours arrive, so nothing jumps', async () => {
+                    const answers = [];
+                    api.queryIssues.mockImplementation(() => new Promise(r => { answers.push(r); }));
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    const strip = document.querySelector('.issue-nav-arrows');
+                    expect(strip).not.toBeNull();
+                    answers.forEach(r => r({ issues: [{ id: 'issue-7', identifier: 'TEST-7', title: 'Seven' }] }));
+                    await flush();
+                    expect(document.querySelector('[title="Next issue (TEST-7)"]')).not.toBeNull();
+                });
+
+                it('stepping by number stays by number even onto an issue in the list', async () => {
+                    // The list holds issue-7 (first) and issue-2; issue-5 is not in it.
+                    getDetailNavContext.mockReturnValue([numbered('issue-7', 7), numbered('issue-2', 2)]);
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.getIssue.mockResolvedValue(numbered('issue-7', 7));
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+                    await flush();
+                    await flush();
+                    expect(document.querySelector('.issue-nav-counter').textContent).toBe('by number');
+                    expect(document.querySelector('[data-action="navigate-issue-by-number"]')).not.toBeNull();
+                });
+
+                it('opening an issue from the list leaves by-number mode', async () => {
+                    const row = numbered('issue-7', 7);
+                    getDetailNavContext.mockReturnValue([row, numbered('issue-2', 2)]);
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.getIssue.mockResolvedValue(row);
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+                    await flush();
+                    await viewIssue('issue-7');
+                    expect(document.querySelector('.issue-nav-counter').textContent.trim()).toBe('1 / 2');
                 });
 
                 it('does not query when the issue is in the list the user came from', async () => {
@@ -1373,7 +1418,8 @@ describe('issue-detail-view', () => {
                     api.getIssue.mockResolvedValue(numbered('issue-11', 11));
                     await viewIssue('issue-11');
                     await flush();
-                    expect(document.querySelector('.issue-nav-arrows')).toBeNull();
+                    document.querySelectorAll('.issue-nav-arrows .issue-nav-btn')
+                        .forEach(b => expect(b.hasAttribute('disabled')).toBe(true));
                     err.mockRestore();
                 });
             });

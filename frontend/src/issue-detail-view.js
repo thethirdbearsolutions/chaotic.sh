@@ -508,6 +508,22 @@ export async function viewIssueByPath(identifier) {
 // opened from outside any list (a link, a reload): CHT-2206. Keyed by
 // issue id so a late answer for another issue is never shown.
 let numberNeighbors = { issueId: null, prev: null, next: null };
+// The issue the user reached by stepping by number: it stays in that mode
+// even if it is also in the list they first came from, so → → never
+// switches between the two orders mid-walk (CHT-2206 loop finding).
+let byNumberIssueId = null;
+
+/**
+ * Open an issue reached by a by-number arrow or key (CHT-2206).
+ * @param {string} issueId
+ */
+function viewIssueByNumber(issueId) {
+    steppingByNumber = true;
+    return viewIssue(issueId);
+}
+// Set by viewIssueByNumber() for the viewIssue() call it makes, which
+// reads and clears it synchronously.
+let steppingByNumber = false;
 
 /**
  * Compute prev/next navigation for an issue from the detail nav context.
@@ -519,11 +535,15 @@ let numberNeighbors = { issueId: null, prev: null, next: null };
  */
 function computeDetailNav(issueId) {
     const issueList = getDetailNavContext();
-    const currentIndex = issueList.findIndex(i => i.id === issueId);
-    if (currentIndex < 0 && numberNeighbors.issueId === issueId) {
+    const currentIndex = byNumberIssueId === issueId ? -1 : issueList.findIndex(i => i.id === issueId);
+    if (currentIndex < 0) {
+        // Until loadNumberNeighbors() answers, both arrows show disabled,
+        // so the strip holds its place and nothing beside it moves.
+        const known = numberNeighbors.issueId === issueId;
         return {
             issueList, currentIndex, inList: false, byNumber: true,
-            prevIssue: numberNeighbors.prev, nextIssue: numberNeighbors.next,
+            prevIssue: known ? numberNeighbors.prev : null,
+            nextIssue: known ? numberNeighbors.next : null,
         };
     }
     return {
@@ -553,7 +573,7 @@ const NUMBER_NEIGHBOR_WINDOW = 50;
 async function loadNumberNeighbors(issue) {
     if (!issue?.id || !issue.project_id || typeof issue.identifier !== 'string') return;
     if (numberNeighbors.issueId === issue.id) return;
-    if (getDetailNavContext().some(i => i.id === issue.id)) return;
+    if (!computeDetailNav(issue.id).byNumber) return;
     const dash = issue.identifier.lastIndexOf('-');
     const key = issue.identifier.slice(0, dash);
     const number = Number(issue.identifier.slice(dash + 1));
@@ -588,19 +608,19 @@ async function loadNumberNeighbors(issue) {
  * the nav context list and has no neighbours by number.
  */
 function renderDetailNavArrows({ issueList, currentIndex, prevIssue, nextIssue, inList, byNumber }) {
-    if (!inList && !(byNumber && (prevIssue || nextIssue))) return '';
+    if (!inList && !byNumber) return '';
     // By number the arrows say where they go, since no list is on show.
     const label = (which, row) => (byNumber && row ? `${which} issue (${row.identifier})` : `${which} issue`);
     const counter = byNumber
-        ? '<span class="issue-nav-counter" title="Opened from a link: arrows step through the project by issue number">by number</span>'
+        ? '<span class="issue-nav-counter" title="Not opened from a list: the arrows step through this project by issue number">by number</span>'
         : `<span class="issue-nav-counter">${currentIndex + 1} / ${issueList.length}</span>`;
     return `
                         <div class="issue-nav-arrows">
-                            <button class="issue-nav-btn" ${prevIssue ? `data-action="navigate-issue" data-issue-id="${escapeAttr(prevIssue.id)}" data-identifier="${escapeAttr(prevIssue.identifier)}"` : 'disabled'} title="${escapeAttr(label('Previous', prevIssue))}" aria-label="${escapeAttr(label('Previous', prevIssue))}">
+                            <button class="issue-nav-btn" ${prevIssue ? `data-action="${byNumber ? 'navigate-issue-by-number' : 'navigate-issue'}" data-issue-id="${escapeAttr(prevIssue.id)}" data-identifier="${escapeAttr(prevIssue.identifier)}"` : 'disabled'} title="${escapeAttr(label('Previous', prevIssue))}" aria-label="${escapeAttr(label('Previous', prevIssue))}">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
                             </button>
                             ${counter}
-                            <button class="issue-nav-btn" ${nextIssue ? `data-action="navigate-issue" data-issue-id="${escapeAttr(nextIssue.id)}" data-identifier="${escapeAttr(nextIssue.identifier)}"` : 'disabled'} title="${escapeAttr(label('Next', nextIssue))}" aria-label="${escapeAttr(label('Next', nextIssue))}">
+                            <button class="issue-nav-btn" ${nextIssue ? `data-action="${byNumber ? 'navigate-issue-by-number' : 'navigate-issue'}" data-issue-id="${escapeAttr(nextIssue.id)}" data-identifier="${escapeAttr(nextIssue.identifier)}"` : 'disabled'} title="${escapeAttr(label('Next', nextIssue))}" aria-label="${escapeAttr(label('Next', nextIssue))}">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
                             </button>
                         </div>`;
@@ -818,6 +838,11 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // Paint what a list already loaded at once (CHT-1899), and take the
         // history entry now, so Back works while the rest loads.
         let historyPushed = false;
+        // Any other way in (a list, a link, Back) leaves by-number mode.
+        if (!refresh) {
+            byNumberIssueId = steppingByNumber ? issueId : null;
+            steppingByNumber = false;
+        }
         if (!refresh) {
             const row = findLoadedIssue(issueId);
             if (row) {
@@ -1173,12 +1198,13 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
             // different issue, whose baked-in issue-id a later Enter would then
             // wrongly update (CHT-1290 review finding 1).
             if (isInlineDropdownOpen()) return;
+            const step = computeDetailNav(getCurrentDetailIssue()?.id).byNumber ? viewIssueByNumber : viewIssue;
             if (e.key === 'ArrowLeft' && detailNavPrevId) {
                 e.preventDefault();
-                viewIssue(detailNavPrevId);
+                step(detailNavPrevId);
             } else if (e.key === 'ArrowRight' && detailNavNextId) {
                 e.preventDefault();
-                viewIssue(detailNavNextId);
+                step(detailNavNextId);
             } else if (e.key === 'c') {
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -1669,12 +1695,12 @@ function navigateAdjacentIssue(direction) {
 
     // Navigate within the list the user actually arrived from (CHT-1211 item 2)
     const issues = getDetailNavContext() || [];
-    const currentIndex = issues.findIndex(i => i.id === currentIssue.id);
+    const currentIndex = byNumberIssueId === currentIssue.id ? -1 : issues.findIndex(i => i.id === currentIssue.id);
     if (currentIndex === -1) {
         // Opened from a link: step by issue number instead (CHT-2206).
         const nav = computeDetailNav(currentIssue.id);
         const target = direction > 0 ? nav.nextIssue : nav.prevIssue;
-        if (nav.byNumber && target) viewIssue(target.id);
+        if (nav.byNumber && target) viewIssueByNumber(target.id);
         return;
     }
 
@@ -1700,6 +1726,12 @@ function openDocumentLink(event, documentId) {
 }
 
 registerActions({
+    // A by-number arrow (CHT-2206); a modified click opens the link as is.
+    'navigate-issue-by-number': (event, data) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
+        event.preventDefault();
+        viewIssueByNumber(data.issueId);
+    },
     'retry-issue-comments': (_event, data) => {
         // Simplest correct fix (CHT-1224, mirrors documents.js's
         // retry-document-comments): re-run the whole detail-view load rather
