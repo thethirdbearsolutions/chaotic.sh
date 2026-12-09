@@ -507,7 +507,10 @@ export async function viewIssueByPath(identifier) {
 // The issues numbered either side of the one on screen, for when it was
 // opened from outside any list (a link, a reload): CHT-2206. Keyed by
 // issue id so a late answer for another issue is never shown.
-let numberNeighbors = { issueId: null, prev: null, next: null };
+let numberNeighbors = { issueId: null, identifier: null, prev: null, next: null };
+// The `${id}|${identifier}` whose neighbours are being looked up, so a
+// render and the live refreshes after it ask once (PR #611 review M1).
+let numberNeighborsLoading = null;
 // The issue the user reached by stepping by number: it stays in that mode
 // even if it is also in the list they first came from, so → → never
 // switches between the two orders mid-walk (CHT-2206 loop finding).
@@ -541,7 +544,7 @@ function computeDetailNav(issueId) {
         // so the strip holds its place and nothing beside it moves.
         const known = numberNeighbors.issueId === issueId;
         return {
-            issueList, currentIndex, inList: false, byNumber: true,
+            issueList, currentIndex, inList: false, byNumber: true, loading: !known,
             prevIssue: known ? numberNeighbors.prev : null,
             nextIssue: known ? numberNeighbors.next : null,
         };
@@ -557,8 +560,9 @@ function computeDetailNav(issueId) {
 }
 
 // How far either side loadNumberNeighbors() looks: a gap of deleted or
-// moved-away numbers wider than this shows no arrow that way. The query
-// language takes at most 100 values in one row.
+// moved-away numbers wider than this shows no arrow that way (the arrow
+// says so in its tooltip). The query language takes at most 100 values in
+// one row; a numeric range would need a new `number` field in it.
 const NUMBER_NEIGHBOR_WINDOW = 50;
 
 /**
@@ -566,17 +570,24 @@ const NUMBER_NEIGHBOR_WINDOW = 50;
  * project (skipping numbers that were deleted or moved away) and show
  * them as the prev/next arrows and ←/→, when the issue is not in the list
  * the user came from (CHT-2206). One query each way, naming the
- * identifiers in a window either side; a failure leaves the page without
- * arrows, as before.
+ * identifiers in a window either side; a failure leaves both arrows
+ * disabled.
+ *
+ * The answer is kept for this issue and identifier until the issue page
+ * is left, or `force` (a create or delete in the project, see
+ * refreshNumberNeighbors()) asks again (PR #611 review I1).
  * @param {Object} issue - needs id, project_id and identifier (KEY-N)
+ * @param {{force?: boolean}} [options]
  */
-async function loadNumberNeighbors(issue) {
+async function loadNumberNeighbors(issue, { force = false } = {}) {
     if (!issue?.id || !issue.project_id || typeof issue.identifier !== 'string') return;
-    if (numberNeighbors.issueId === issue.id) return;
+    const cacheKey = `${issue.id}|${issue.identifier}`;
+    if (numberNeighborsLoading === cacheKey) return;
+    if (!force && numberNeighbors.issueId === issue.id && numberNeighbors.identifier === issue.identifier) return;
     if (!computeDetailNav(issue.id).byNumber) return;
     const dash = issue.identifier.lastIndexOf('-');
     const key = issue.identifier.slice(0, dash);
-    const number = Number(issue.identifier.slice(dash + 1));
+    const number = Number.isInteger(issue.number) ? issue.number : Number(issue.identifier.slice(dash + 1));
     if (dash < 1 || !Number.isInteger(number) || number < 1) return;
     const window = (from, step) => {
         const ids = [];
@@ -590,32 +601,59 @@ async function loadNumberNeighbors(issue) {
         const row = res?.issues?.[0];
         return row ? { id: row.id, identifier: row.identifier, title: row.title } : null;
     };
+    numberNeighborsLoading = cacheKey;
     try {
         const [before, after] = await Promise.all([
             nearest(window(number - 1, -1), '-identifier'),
             nearest(window(number + 1, 1), 'identifier'),
         ]);
         if (getCurrentDetailIssue()?.id !== issue.id) return;
-        numberNeighbors = { issueId: issue.id, prev: pick(before), next: pick(after) };
+        numberNeighbors = { issueId: issue.id, identifier: issue.identifier, prev: pick(before), next: pick(after) };
         refreshDetailNavArrows();
     } catch (err) {
         console.error('Failed to load adjacent issues:', err);
+        // Settled, with nothing found: the strip stops saying it is busy.
+        if (getCurrentDetailIssue()?.id === issue.id) {
+            numberNeighbors = { issueId: issue.id, identifier: issue.identifier, prev: null, next: null };
+            refreshDetailNavArrows();
+        }
+    } finally {
+        if (numberNeighborsLoading === cacheKey) numberNeighborsLoading = null;
     }
+}
+
+/**
+ * An issue was created in, deleted from or moved within a project: if the
+ * issue page on screen steps by number through that project, look its
+ * neighbours up again (PR #611 review I1). ws-handlers.js calls this.
+ * @param {{project_id?: string}} [changed] - the issue that changed
+ */
+export function refreshNumberNeighbors(changed) {
+    const current = getCurrentDetailIssue();
+    const view = document.getElementById('issue-detail-view');
+    if (!current || !view || view.classList.contains('hidden')) return;
+    if (numberNeighbors.issueId !== current.id) return;
+    if (changed?.project_id && changed.project_id !== current.project_id) return;
+    loadNumberNeighbors(current, { force: true });
 }
 
 /**
  * Render the prev/next arrows + counter strip, or '' when the issue isn't in
  * the nav context list and has no neighbours by number.
  */
-function renderDetailNavArrows({ issueList, currentIndex, prevIssue, nextIssue, inList, byNumber }) {
+function renderDetailNavArrows({ issueList, currentIndex, prevIssue, nextIssue, inList, byNumber, loading }) {
     if (!inList && !byNumber) return '';
     // By number the arrows say where they go, since no list is on show.
-    const label = (which, row) => (byNumber && row ? `${which} issue (${row.identifier})` : `${which} issue`);
+    const label = (which, row) => {
+        if (!byNumber) return `${which} issue`;
+        if (row) return `${which} issue (${row.identifier})`;
+        return loading ? `${which} issue (loading)` : `${which} issue (none within ${NUMBER_NEIGHBOR_WINDOW} numbers)`;
+    };
     const counter = byNumber
         ? '<span class="issue-nav-counter" title="Not opened from a list: the arrows step through this project by issue number">by number</span>'
         : `<span class="issue-nav-counter">${currentIndex + 1} / ${issueList.length}</span>`;
     return `
-                        <div class="issue-nav-arrows">
+                        <div class="issue-nav-arrows"${byNumber && loading ? ' aria-busy="true"' : ''}>
                             <button class="issue-nav-btn" ${prevIssue ? `data-action="${byNumber ? 'navigate-issue-by-number' : 'navigate-issue'}" data-issue-id="${escapeAttr(prevIssue.id)}" data-identifier="${escapeAttr(prevIssue.identifier)}"` : 'disabled'} title="${escapeAttr(label('Previous', prevIssue))}" aria-label="${escapeAttr(label('Previous', prevIssue))}">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
                             </button>
@@ -841,6 +879,11 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false }
         // Any other way in (a list, a link, Back) leaves by-number mode.
         // Back/Forward to an entry stepped to by number keeps that mode,
         // which its history state records.
+        // Neighbours are looked up again on each visit, never carried over
+        // from an earlier one (PR #611 review I1).
+        if (!refresh && numberNeighbors.issueId !== null) {
+            numberNeighbors = { issueId: null, identifier: null, prev: null, next: null };
+        }
         if (!refresh) {
             const backToByNumber = !pushHistory && history.state?.byNumber && history.state.issueId === issueId;
             byNumberIssueId = (steppingByNumber || backToByNumber) ? issueId : null;
@@ -1729,7 +1772,8 @@ function openDocumentLink(event, documentId) {
 }
 
 registerActions({
-    // A by-number arrow (CHT-2206); a modified click opens the link as is.
+    // A by-number arrow (CHT-2206). Modified clicks are ignored, as on
+    // the list arrows (navigate-issue), which are buttons too.
     'navigate-issue-by-number': (event, data) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
         event.preventDefault();

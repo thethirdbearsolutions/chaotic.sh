@@ -146,6 +146,7 @@ import {
     abandonIssueLoad,
     ritualsAwaitingApproval,
     syncDescriptionDraftBadge,
+    refreshNumberNeighbors,
 } from './issue-detail-view.js';
 import { setDescriptionDraft as storeDescriptionDraft } from './storage.js';
 
@@ -1323,7 +1324,7 @@ describe('issue-detail-view', () => {
                     expect(document.querySelector('.issue-nav-counter').textContent).toBe('by number');
                 });
 
-                it('ArrowRight and j open the next issue by number', async () => {
+                it('ArrowRight and k step by number', async () => {
                     api.getIssue.mockResolvedValue(numbered('issue-5', 5));
                     await viewIssue('issue-5');
                     await flush();
@@ -1433,7 +1434,7 @@ describe('issue-detail-view', () => {
                     expect(document.querySelector('.issue-nav-counter').textContent.trim()).toBe('1 / 2');
                 });
 
-                it('a failed lookup leaves the page without arrows', async () => {
+                it('a failed lookup leaves both arrows disabled, saying none were found', async () => {
                     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
                     api.queryIssues.mockRejectedValue(new Error('down'));
                     api.getIssue.mockResolvedValue(numbered('issue-11', 11));
@@ -1441,7 +1442,87 @@ describe('issue-detail-view', () => {
                     await flush();
                     document.querySelectorAll('.issue-nav-arrows .issue-nav-btn')
                         .forEach(b => expect(b.hasAttribute('disabled')).toBe(true));
+                    expect(document.querySelector('.issue-nav-arrows').hasAttribute('aria-busy')).toBe(false);
+                    expect(document.querySelector('.issue-nav-btn').getAttribute('aria-label')).toBe('Previous issue (none within 50 numbers)');
                     err.mockRestore();
+                });
+
+                // PR #611 review M2
+                it('j steps to the next issue by number', async () => {
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.getIssue.mockClear();
+                    api.getIssue.mockResolvedValue(numbered('issue-7', 7));
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+                    await flush();
+                    expect(api.getIssue).toHaveBeenCalledWith('issue-7');
+                });
+
+                it('clicking a by-number arrow opens it; a modified click does nothing', async () => {
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    const next = document.querySelector('[title="Next issue (TEST-7)"]');
+                    expect(next.dataset.action).toBe('navigate-issue-by-number');
+                    const act = detailActions['navigate-issue-by-number'];
+                    api.getIssue.mockClear();
+                    act({ metaKey: true, preventDefault: vi.fn() }, { ...next.dataset });
+                    await flush();
+                    expect(api.getIssue).not.toHaveBeenCalled();
+                    api.getIssue.mockResolvedValue(numbered('issue-7', 7));
+                    act({ preventDefault: vi.fn() }, { ...next.dataset });
+                    await flush();
+                    expect(api.getIssue).toHaveBeenCalledWith('issue-7');
+                });
+
+                it('drops an answer for an issue the user already left', async () => {
+                    const answers = [];
+                    api.queryIssues.mockImplementation(() => new Promise(r => { answers.push(r); }));
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    api.getIssue.mockResolvedValue(numbered('issue-9', 9));
+                    await viewIssue('issue-9');
+                    answers.slice(0, 2).forEach(r => r({ issues: [{ id: 'issue-3', identifier: 'TEST-3', title: 'Three' }] }));
+                    await flush();
+                    expect(document.querySelector('[title="Previous issue (TEST-3)"]')).toBeNull();
+                });
+
+                // PR #611 review I1
+                it('looks the neighbours up again on a later visit, not from the first one', async () => {
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.getIssue.mockResolvedValue(numbered('issue-9', 9));
+                    await viewIssue('issue-9');
+                    await flush();
+                    api.queryIssues.mockClear();
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    expect(api.queryIssues).toHaveBeenCalledTimes(2);
+                });
+
+                it('a create or delete in the project looks them up again; one elsewhere does not', async () => {
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    await flush();
+                    api.queryIssues.mockClear();
+                    refreshNumberNeighbors({ id: 'x', project_id: 'project-2' });
+                    await flush();
+                    expect(api.queryIssues).not.toHaveBeenCalled();
+                    api.queryIssues.mockResolvedValue({ issues: [{ id: 'issue-6', identifier: 'TEST-6', title: 'Six' }] });
+                    refreshNumberNeighbors({ id: 'issue-6', project_id: 'project-1' });
+                    await flush();
+                    expect(api.queryIssues).toHaveBeenCalledTimes(2);
+                    expect(document.querySelector('[title="Next issue (TEST-6)"]')).not.toBeNull();
+                });
+
+                it('marks the strip busy while it loads (PR #611 review M3)', async () => {
+                    api.queryIssues.mockImplementation(() => new Promise(() => {}));
+                    api.getIssue.mockResolvedValue(numbered('issue-5', 5));
+                    await viewIssue('issue-5');
+                    expect(document.querySelector('.issue-nav-arrows').getAttribute('aria-busy')).toBe('true');
                 });
             });
 
