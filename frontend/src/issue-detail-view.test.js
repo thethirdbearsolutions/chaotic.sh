@@ -581,6 +581,15 @@ describe('issue-detail-view', () => {
                 expect(fullLabels.filter(l => partialLabels.includes(l))).toEqual(partialLabels);
             });
 
+            it('keeps a line for the parent link on a sub-issue', async () => {
+                getDetailNavContext.mockReturnValue([{ ...row, parent_id: 'parent-1' }]);
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                viewIssue('issue-1');
+                await Promise.resolve();
+                const content = document.getElementById('issue-detail-content');
+                expect(content.querySelector('.detail-from-row .parent-issue-link .skeleton-line')).not.toBeNull();
+            });
+
             it('opens a new issue at the top, and leaves Back/Forward\'s scroll to the router', async () => {
                 getDetailNavContext.mockReturnValue([row]);
                 const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -1912,6 +1921,37 @@ describe('issue-detail-view', () => {
             const timeline = document.getElementById('comments-section');
             expect(timeline.textContent).toContain('Builder');
             expect(timeline.innerHTML).not.toContain('badge-agent');
+        });
+    });
+
+    // CHT-2205: a link from one issue to another dims the one on screen
+    // and goes to the top before the identifier is even looked up.
+    describe('viewIssueByPath from a link (CHT-2205)', () => {
+        it('dims and scrolls to the top at once, then undims on render', async () => {
+            const issue = { id: 'issue-1', identifier: 'TEST-1', title: 'One', status: 'todo', priority: 'medium', project_id: 'project-1' };
+            api.getIssue.mockResolvedValue(issue);
+            await viewIssue('issue-1');
+            const content = document.getElementById('issue-detail-content');
+            let answer;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise(r => { answer = r; }));
+            const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            const pending = viewIssueByPath('TEST-2', { scrollToTop: true });
+            expect(content.classList.contains('detail-loading')).toBe(true);
+            expect(scrollSpy).toHaveBeenCalledWith(0, 0);
+            api.getIssue.mockResolvedValue({ ...issue, id: 'issue-2', identifier: 'TEST-2' });
+            answer({ id: 'issue-2' });
+            await pending;
+            expect(content.classList.contains('detail-loading')).toBe(false);
+            scrollSpy.mockRestore();
+        });
+
+        it('undims when the identifier is not found', async () => {
+            const issue = { id: 'issue-1', identifier: 'TEST-1', title: 'One', status: 'todo', priority: 'medium', project_id: 'project-1' };
+            api.getIssue.mockResolvedValue(issue);
+            await viewIssue('issue-1');
+            api.getIssueByIdentifier.mockRejectedValueOnce(new Error('404'));
+            await viewIssueByPath('TEST-404', { scrollToTop: true });
+            expect(document.getElementById('issue-detail-content').classList.contains('detail-loading')).toBe(false);
         });
     });
 

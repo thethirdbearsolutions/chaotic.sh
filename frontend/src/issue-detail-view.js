@@ -483,7 +483,13 @@ function setupRelatedAddMenu(signal) {
  * @param {string} identifier - Issue identifier or ID
  * @returns {Promise<boolean>} true if the issue was found and rendered
  */
-export async function viewIssueByPath(identifier) {
+export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) {
+    // A link from one issue to another: dim the one on screen and go to
+    // the top now, not once the identifier has been looked up (CHT-2205).
+    if (scrollToTop) {
+        markDetailLoading(true);
+        window.scrollTo(0, 0);
+    }
     try {
         // Try to fetch by identifier first, then by ID
         let issue;
@@ -496,9 +502,11 @@ export async function viewIssueByPath(identifier) {
             await viewIssue(issue.id, false);
             return true;
         }
+        markDetailLoading(false);
         navigateTo('my-issues', false);
         return false;
     } catch {
+        markDetailLoading(false);
         navigateTo('my-issues', false);
         return false;
     }
@@ -846,6 +854,7 @@ function paintDetailFromRow(row) {
                         <div class="property-row"><span class="property-label sr-only">Assignee</span><span class="property-value">${assignee ? `${renderAvatar(assignee, 'avatar-small')}<span>${escapeHtml(formatAssigneeName(assignee))}</span>` : '<span class="text-muted">Unassigned</span>'}</span></div>
                         <div class="property-row"><span class="property-label sr-only">Priority</span><span class="property-value">${getPriorityIcon(row.priority)}<span>${formatPriority(row.priority)}</span></span></div>
                     </div>
+                    ${row.parent_id ? '<div class="parent-issue-link"><span class="skeleton skeleton-line" style="width: 16em"></span></div>' : ''}
                     <div class="issue-detail-description">
                         <div class="section-header description-edit-row"></div>
                         <div class="description-content">

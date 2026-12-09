@@ -283,14 +283,16 @@ export function handleRoute() {
     if (!getCurrentView()) setCurrentView('my-issues');
 
     let view = 'my-issues';
+    let routed = false;
     if (parts.length === 0 || parts[0] === '') {
         navigateTo('my-issues', false);
-    } else if (onDetailRoute && onDetailRoute(parts)) {
+    } else if (onDetailRoute && (routed = onDetailRoute(parts))) {
         // Detail route handled. The page HTML marks Dashboard active, so on a
         // direct load or reload point the sidebar at the page's own section.
         const section = detailRouteSection[parts[0]];
         if (section) setActiveNav(section);
-        return;
+        // The detail route's load, when it hands one back (CHT-2205).
+        return routed;
     } else {
         // Standard view routing
         view = parts[0];
@@ -358,6 +360,23 @@ function restoreScrollPosition() {
 }
 
 /**
+ * Restore the scroll position once `result` settles when it is a promise
+ * (a detail page still loading), else on the next frame as before. On the
+ * next frame a loading page's position would be clamped to whatever is
+ * still on screen (CHT-2205). Skipped if the address changed meanwhile.
+ */
+function restoreScrollAfter(result) {
+    if (result && typeof result.then === 'function') {
+        const href = window.location.href;
+        result.then(() => {
+            if (window.location.href === href) restoreScrollPosition();
+        }, () => {});
+    } else {
+        restoreScrollPosition();
+    }
+}
+
+/**
  * Initialize the router: sets up the popstate listener for browser back/forward.
  * Call this once during app startup.
  */
@@ -374,25 +393,17 @@ export function initRouter() {
         // Try detail popstate handler first (issues, documents, sprints)
         const handled = e.state && onDetailPopstate ? onDetailPopstate(e.state) : false;
         if (handled) {
-            // A handler that returns its load's promise gets the scroll
-            // back once that page has painted; on the next frame it would
-            // be clamped to the half-loaded page (CHT-2205).
-            if (typeof handled.then === 'function') {
-                const href = window.location.href;
-                handled.then(() => {
-                    if (window.location.href === href) restoreScrollPosition();
-                }, () => {});
-            } else {
-                restoreScrollPosition();
-            }
+            restoreScrollAfter(handled);
             return;
         }
         // Standard view navigation
         if (e.state?.view) {
             navigateTo(e.state.view, false);
+            restoreScrollPosition();
         } else {
-            handleRoute();
+            // An entry with no state (the page's first load, say) routes by
+            // its address; a detail route hands back its load (CHT-2205).
+            restoreScrollAfter(handleRoute());
         }
-        restoreScrollPosition();
     });
 }

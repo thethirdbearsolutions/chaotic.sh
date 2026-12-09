@@ -2209,8 +2209,10 @@ select:focus-visible {
 }
 /* Another issue is loading in place of this one (CHT-2205). */
 #issue-detail-content.detail-loading {
-    opacity: 0.5;
-    transition: opacity 80ms ease-out;
+    opacity: 0.4;
+    /* Delayed: a load that answers within ~60 ms never dims, so a fast
+       step doesn't flash; a slower one fades the old issue out. */
+    transition: opacity 80ms ease-out 60ms;
 }
 
 .skeleton-list-item .skeleton-title {

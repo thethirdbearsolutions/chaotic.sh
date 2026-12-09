@@ -156,8 +156,9 @@ configureRouter({
             return true;
         }
         if (parts[0] === 'issue' && parts[1]) {
-            viewIssueByPath(parts[1]);
-            return true;
+            // The load's promise, so Back/Forward to this entry restore
+            // the scroll once it has painted (CHT-2205).
+            return viewIssueByPath(parts[1]) || true;
         }
         if (parts[0] === 'issues' && parts[1]) {
             // CHT-1182: alias /issues/<id> to canonical /issue/<id> — rewrite
@@ -194,7 +195,7 @@ configureRouter({
         // The promise, so the router restores the scroll once the issue
         // has painted, not onto the page it is replacing (CHT-2205).
         if (state.issueId) return viewIssue(state.issueId, false) || true;
-        if (state.identifier) { viewIssueByPath(state.identifier); return true; }
+        if (state.identifier) return viewIssueByPath(state.identifier) || true;
         if (state.documentId) { viewDocument(state.documentId, false); return true; }
         if (state.sprintId) { viewSprint(state.sprintId, false); return true; }
         if (state.personId) { viewPerson(state.personId, false); return true; }
@@ -214,7 +215,8 @@ configureRouter({
             else setCurrentProject(urlProject);
         }
     },
-    issueNavigate: (identifier) => viewIssueByPath(identifier),
+    // A link to an issue opens it at its top (CHT-2205).
+    issueNavigate: (identifier) => viewIssueByPath(identifier, { scrollToTop: true }),
     epicNavigate: (identifier) => viewEpicByPath(identifier),
 });
 

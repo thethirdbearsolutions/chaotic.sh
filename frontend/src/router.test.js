@@ -789,6 +789,27 @@ describe('router', () => {
             scrollToSpy.mockRestore();
         });
 
+        it('an entry with no state waits for the detail route\'s load too', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            configureRouter({ detailRoute: vi.fn(() => load), detailPopstate: vi.fn(() => false) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-4';
+            window.location.pathname = '/issue/ENG-4';
+            Object.defineProperty(window, 'scrollY', { value: 1400, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 1400);
+            finish(true);
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 1400);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
         it('does not restore when the address changed while it loaded', async () => {
             let finish;
             const load = new Promise((r) => { finish = r; });

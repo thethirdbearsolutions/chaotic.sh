@@ -681,9 +681,15 @@ describe('app.js router configuration', () => {
         expect(routerConfig.detailPopstate({ issueId: 'issue-1' })).toBe(load);
     });
 
+    // CHT-2205: a link to an issue opens it at its top.
+    it('issueNavigate opens the issue at its top', () => {
+        routerConfig.issueNavigate('ENG-3');
+        expect(viewIssueByPath).toHaveBeenCalledWith('ENG-3', { scrollToTop: true });
+    });
+
     it('configures detailPopstate for identifier state', () => {
         const result = routerConfig.detailPopstate({ identifier: 'CHT-456' });
-        expect(result).toBe(true);
+        expect(result).toBeTruthy();
         expect(viewIssueByPath).toHaveBeenCalledWith('CHT-456');
     });
 
