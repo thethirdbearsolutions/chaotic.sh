@@ -195,6 +195,16 @@ describe('rituals-view', () => {
             expect(showModal).toHaveBeenCalled();
         });
 
+        // PR #616 independent review M5: a sprint gate needing a note.
+        it('marks the note required and refuses only spaces when the gate needs one', async () => {
+            await completeGateRitual('r1', 'p1', 'Deploy Check', '', null, true);
+            expect(document.getElementById('gate-note').required).toBe(true);
+            document.getElementById('gate-note').value = '   ';
+            document.getElementById('complete-gate-ritual-form').dispatchEvent(new Event('submit', { cancelable: true }));
+            await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith('This sign-off needs a note.', 'error'));
+            expect(api.completeGateRitual).not.toHaveBeenCalled();
+        });
+
         it('submits completion and clears limbo', async () => {
             getLimboStatus.mockReturnValue({ in_limbo: false });
 
@@ -530,6 +540,40 @@ describe('rituals-view', () => {
                 expect(showToast).toHaveBeenCalledWith('This sign-off needs a note.', 'error');
             });
             expect(api.completeTicketGateRitual).not.toHaveBeenCalled();
+        });
+
+        // PR #616 independent review I2, M2.
+        it('sends one request on a double submit, and the note trimmed', async () => {
+            let finish;
+            api.completeTicketGateRitual.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+            showCompleteTicketRitualModal('r1', 'issue-1', 'Deploy Gate', '', null, true);
+            document.getElementById('ticket-ritual-note').value = '  Deployed  ';
+            const form = document.getElementById('complete-ticket-ritual-form');
+            form.dispatchEvent(new Event('submit', { cancelable: true }));
+            form.dispatchEvent(new Event('submit', { cancelable: true }));
+            await Promise.resolve();
+            expect(api.completeTicketGateRitual).toHaveBeenCalledTimes(1);
+            expect(api.completeTicketGateRitual).toHaveBeenCalledWith('r1', 'issue-1', 'Deployed', null);
+            finish({});
+        });
+
+        it('a note of only spaces is sent as no note when none is required', async () => {
+            showCompleteTicketRitualModal('r1', 'issue-1', 'Deploy Gate');
+            document.getElementById('ticket-ritual-note').value = '   ';
+            document.getElementById('complete-ticket-ritual-form').dispatchEvent(new Event('submit', { cancelable: true }));
+            await vi.waitFor(() => {
+                expect(api.completeTicketGateRitual).toHaveBeenCalledWith('r1', 'issue-1', null, null);
+            });
+        });
+
+        it('on a refusal, re-enables Sign off and calls onFailed', async () => {
+            api.completeTicketGateRitual.mockRejectedValueOnce(new Error('already decided'));
+            const onFailed = vi.fn();
+            showCompleteTicketRitualModal('r1', 'issue-1', 'Deploy Gate', '', vi.fn(), false, onFailed);
+            const form = document.getElementById('complete-ticket-ritual-form');
+            form.dispatchEvent(new Event('submit', { cancelable: true }));
+            await vi.waitFor(() => expect(onFailed).toHaveBeenCalled());
+            expect(form.querySelector('button[type="submit"]').disabled).toBe(false);
         });
 
         it('shows error on API failure', async () => {

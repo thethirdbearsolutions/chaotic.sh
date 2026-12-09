@@ -611,7 +611,7 @@ describe('sprint close rituals (CHT-2032)', () => {
         expect(r.textContent).toContain('Was the demo given?');
         const btn = r.querySelector('[data-action="sign-off-inbox-entry"]');
         press('sign-off-inbox-entry', { ...btn.dataset });
-        expect(completeGateRitual).toHaveBeenCalledWith('sg-1', 'proj-1', 'demo', '', expect.any(Function));
+        expect(completeGateRitual).toHaveBeenCalledWith('sg-1', 'proj-1', 'demo', '', expect.any(Function), expect.any(Boolean));
         await completeGateRitual.mock.calls[0][4]();
         expect(api.archiveInbox).toHaveBeenCalledWith('sprint-2');
     });

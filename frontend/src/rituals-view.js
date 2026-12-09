@@ -129,13 +129,13 @@ export function readArtifactField(artifact) {
  * the sign-off instead of the limbo details dialog: the Inbox signs off
  * from here too (CHT-2032).
  */
-export async function completeGateRitual(ritualId, projectId, ritualName, artifact = '', onCompleted = null) {
+export async function completeGateRitual(ritualId, projectId, ritualName, artifact = '', onCompleted = null, noteRequired = false) {
     document.getElementById('modal-title').textContent = `Sign off: ${ritualName}`;
     document.getElementById('modal-content').innerHTML = `
         <form id="complete-gate-ritual-form">
             <div class="form-group">
-                <label for="gate-note">Note</label>
-                <textarea id="gate-note" placeholder="Describe what was done..."></textarea>
+                <label for="gate-note">Note${noteRequired ? ' (required)' : ''}</label>
+                <textarea id="gate-note" placeholder="Describe what was done..." ${noteRequired ? 'required' : ''}></textarea>
             </div>
             ${renderArtifactField(artifact)}
             <button type="submit" class="btn btn-primary">Sign off</button>
@@ -143,14 +143,20 @@ export async function completeGateRitual(ritualId, projectId, ritualName, artifa
     `;
     // Attach event listener programmatically to avoid XSS via inline handlers (CHT-166)
     document.getElementById('complete-gate-ritual-form').addEventListener('submit', (event) => {
-        handleCompleteGateRitual(event, ritualId, projectId, artifact, onCompleted, ritualName);
+        handleCompleteGateRitual(event, ritualId, projectId, artifact, onCompleted, ritualName, noteRequired);
     });
     showModal();
 }
 
-async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '', onCompleted = null, ritualName = '') {
+async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '', onCompleted = null, ritualName = '', noteRequired = false) {
     event.preventDefault();
-    const note = document.getElementById('gate-note').value;
+    const note = document.getElementById('gate-note').value.trim();
+    // As for a ticket gate (CHT-2203, PR #616 independent review M5).
+    if (noteRequired && !note) {
+        showToast('This sign-off needs a note.', 'error');
+        document.getElementById('gate-note').focus();
+        return false;
+    }
     const bound = readArtifactField(artifact);
     if (bound === undefined) return false;
 
@@ -203,7 +209,7 @@ export function renderTicketRitualActions(ritual, issueId) {
 
     // Not attested - GATE mode requires human completion
     if (ritual.approval_mode === 'gate') {
-        const complete = `<button class="btn btn-small btn-primary" data-action="complete-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-artifact="${artifact}">Complete</button>`;
+        const complete = `<button class="btn btn-small btn-primary" data-action="complete-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-artifact="${artifact}" data-ritual-note-required="${ritual.note_required ? '1' : ''}">Complete</button>`;
         // CHT-1606: a gate request can be sent back too, unless it already
         // was and the requester has not asked again (the server refuses a
         // reject when nobody is waiting on the gate, and says so).
@@ -330,7 +336,7 @@ export async function handleRejectTicketRitual(event, ritualId, issueId, ritualN
     return false;
 }
 
-export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, artifact = '', onCompleted = null, noteRequired = false) {
+export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, artifact = '', onCompleted = null, noteRequired = false, onFailed = null) {
     document.getElementById('modal-title').textContent = `Sign off: ${ritualName}`;
     document.getElementById('modal-content').innerHTML = `
         <form id="complete-ticket-ritual-form">
@@ -344,7 +350,7 @@ export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, art
     `;
     // Attach event listener programmatically to avoid XSS via inline handlers (CHT-166)
     document.getElementById('complete-ticket-ritual-form').addEventListener('submit', (event) => {
-        handleCompleteTicketRitual(event, ritualId, issueId, artifact, onCompleted, noteRequired);
+        handleCompleteTicketRitual(event, ritualId, issueId, artifact, onCompleted, noteRequired, onFailed);
     });
     showModal();
 }
@@ -352,14 +358,15 @@ export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, art
 /**
  * `onCompleted`, when given, replaces the ticket view's reload: the
  * Inbox signs off from here too (CHT-2031) and must not paint ticket
- * detail state behind itself.
+ * detail state behind itself. `onFailed` runs after a refused sign-off,
+ * so the Inbox can show the gate as it now stands.
  */
-async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '', onCompleted = null, noteRequired = false) {
+async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '', onCompleted = null, noteRequired = false, onFailed = null) {
     event.preventDefault();
-    const note = document.getElementById('ticket-ritual-note').value;
+    const note = document.getElementById('ticket-ritual-note').value.trim();
     // The browser's `required` check counts spaces as text, and the server
     // then refuses the note as missing (CHT-2203).
-    if (noteRequired && !note.trim()) {
+    if (noteRequired && !note) {
         showToast('This sign-off needs a note.', 'error');
         document.getElementById('ticket-ritual-note').focus();
         return false;
@@ -367,6 +374,11 @@ async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '
     const bound = readArtifactField(artifact);
     if (bound === undefined) return false;
 
+    // One request at a time: a second click would sign off twice
+    // (PR #616 independent review I2).
+    const submit = event.target?.querySelector?.('button[type="submit"]');
+    if (submit?.disabled) return false;
+    if (submit) submit.disabled = true;
     try {
         await api.completeTicketGateRitual(ritualId, issueId, note || null, bound);
         showToast('Signed off.', 'success');
@@ -374,7 +386,9 @@ async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '
         if (onCompleted) await onCompleted();
         else await loadTicketRituals(issueId);
     } catch (e) {
+        if (submit) submit.disabled = false;
         showApiError('complete ticket ritual', e);
+        if (onFailed) onFailed();
     }
     return false;
 }
@@ -390,7 +404,9 @@ registerActions({
         );
     },
     'complete-ticket-ritual': (_event, data) => {
-        showCompleteTicketRitualModal(data.ritualId, data.issueId, data.ritualName, data.ritualArtifact || '');
+        // Every Sign off button says whether its note is required
+        // (PR #616 independent review I1).
+        showCompleteTicketRitualModal(data.ritualId, data.issueId, data.ritualName, data.ritualArtifact || '', null, data.ritualNoteRequired === '1');
     },
     'attest-ticket-ritual-modal': (_event, data) => {
         showAttestTicketRitualModal(
