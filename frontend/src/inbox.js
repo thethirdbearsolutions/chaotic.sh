@@ -1167,12 +1167,17 @@ function signOffInboxEntry(data) {
         });
         return;
     }
-    if (data.ritualArtifact) {
+    // A ticket gate that needs a note (the default) or an artifact is signed
+    // off in the ticket's dialog, which asks for them (CHT-2203). Without one,
+    // the decision goes straight through.
+    const r = entry ? decidableRitual(entry) : null;
+    const noteRequired = !!r?.note_required;
+    if (data.ritualArtifact || noteRequired) {
         const entryId = data.entryId;
-        showCompleteTicketRitualModal(data.ritualId, data.issueId, data.ritualName, data.ritualArtifact, () => {
+        showCompleteTicketRitualModal(data.ritualId, data.issueId, data.ritualName, data.ritualArtifact || '', () => {
             decisionDetails.delete(entryId);
             archiveInboxEntry(entryId);
-        });
+        }, noteRequired);
         return;
     }
     decideInboxEntry(data.entryId);

@@ -330,13 +330,13 @@ export async function handleRejectTicketRitual(event, ritualId, issueId, ritualN
     return false;
 }
 
-export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, artifact = '', onCompleted = null) {
+export function showCompleteTicketRitualModal(ritualId, issueId, ritualName, artifact = '', onCompleted = null, noteRequired = false) {
     document.getElementById('modal-title').textContent = `Sign off: ${ritualName}`;
     document.getElementById('modal-content').innerHTML = `
         <form id="complete-ticket-ritual-form">
             <div class="form-group">
-                <label for="ticket-ritual-note">Note</label>
-                <textarea id="ticket-ritual-note" placeholder="Describe what was done..."></textarea>
+                <label for="ticket-ritual-note">Note${noteRequired ? ' (required)' : ''}</label>
+                <textarea id="ticket-ritual-note" placeholder="Describe what was done..." ${noteRequired ? 'required' : ''}></textarea>
             </div>
             ${renderArtifactField(artifact)}
             <button type="submit" class="btn btn-primary">Sign off</button>
