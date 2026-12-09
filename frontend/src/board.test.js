@@ -19,6 +19,8 @@ vi.mock('./projects.js', () => ({
     getProjects: vi.fn(() => []),
     formatEstimate: vi.fn((v) => `${v} pts`),
     isOutOfScale: vi.fn((v) => v === 99),
+    projectIdFromUrlParam: vi.fn((v) => v || null),
+    projectUrlParam: vi.fn((id) => id),
 }));
 
 vi.mock('./assignees.js', () => ({
