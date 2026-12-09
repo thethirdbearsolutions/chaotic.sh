@@ -53,9 +53,14 @@ is_fingerprint() {
     echo "$1" | grep -Eq '^[0-9A-F]{2}(:[0-9A-F]{2}){31}$'
 }
 
-# Octal permission bits of a file, on macOS (BSD stat) and Linux (GNU stat).
+# Octal permission bits of a file, on Linux (GNU stat) and macOS (BSD stat).
+# GNU first: BSD stat rejects -c, but GNU stat takes -f as "file system"
+# and reads '%Lp' as a file name, printing file-system details for the
+# real file before failing, so a BSD-first chain returns junk on Linux
+# (CHT-2208).
+# -L reads a symlinked keystore's target, which `chmod 600` then fixes.
 file_mode() {
-    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
+    stat -L -c '%a' "$1" 2>/dev/null || stat -L -f '%Lp' "$1"
 }
 
 # The signing files must not be readable by anyone else.
