@@ -55,8 +55,12 @@ check "and keeps the key it had" cmp -s "$WORK/assetlinks.json" "$WORK/statement
 touch "$WORK/open"
 chmod 644 "$WORK/open"
 check "a file others can read is refused" bash -c "! (ANDROID_RELEASE_LIB=1 source '$SCRIPT'; require_private '$WORK/open' 2>/dev/null)"
+check "and the refusal names the mode alone" bash -c "(ANDROID_RELEASE_LIB=1 source '$SCRIPT'; require_private '$WORK/open') 2>&1 | grep -q '(mode 644)'"
 chmod 600 "$WORK/open"
 check "a private one is accepted" require_private "$WORK/open"
+check "file_mode prints only the permission bits (CHT-2208)" test "$(file_mode "$WORK/open")" = 600
+ln -s "$WORK/open" "$WORK/link"
+check "a symlink is judged by its target" test "$(file_mode "$WORK/link")" = 600
 
 # --new-key, in a throwaway HOME. The password has a backslash, which the
 # properties file must carry doubled.
@@ -66,8 +70,9 @@ check "--new-key succeeds" test $? = 0
 PROPS="$WORK/home/.chaotic/android-signing.properties"
 STORE="$WORK/home/.chaotic/android-release.jks"
 check "it writes the keystore and the properties" test -f "$STORE" -a -f "$PROPS"
-# BSD stat (macOS) first, GNU stat second, as the script's own mode() does.
-check "both private" bash -c "[ \"\$( stat -f %Lp '$PROPS' 2>/dev/null || stat -c %a '$PROPS')\" = 600 ] && [ \"\$( stat -f %Lp '$STORE' 2>/dev/null || stat -c %a '$STORE')\" = 600 ]"
+# Through the script's own file_mode(), so the check can't drift from it
+# (PR #614 review).
+check "both private" test "$(file_mode "$PROPS") $(file_mode "$STORE")" = "600 600"
 check "the properties file doubles the backslash" grep -qxF 'storePassword=correct horse\\battery staple' "$PROPS"
 check "Java reads the password back as typed" python3 -I - "$PROPS" "$PW" <<'EOF'
 import sys
