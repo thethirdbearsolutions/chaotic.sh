@@ -325,7 +325,7 @@ export function handleRoute() {
 
     // Ensure history state is set for this entry (handles initial page load)
     if (!history.state?.view) {
-        history.replaceState({ view }, '', window.location.href);
+        history.replaceState({ ...(history.state || {}), view }, '', window.location.href);
     }
 }
 
@@ -338,7 +338,7 @@ export function saveScrollPosition() {
     // A forward navigation: whatever restore was pending is moot.
     restoringScroll = false;
     restoreGeneration++;
-    recordScrollPosition(window.location.href, window.scrollY);
+    recordScrollPosition(window.scrollY);
 }
 
 /**
@@ -363,8 +363,8 @@ export function navigateToEpicByIdentifier(identifier) {
  * Restore saved scroll position for the current URL after a brief delay
  * to allow the DOM to render.
  */
-function restoreScrollPosition(href = window.location.href, generation = restoreGeneration) {
-    const savedY = scrollPositions.get(href);
+function restoreScrollPosition(keys = scrollKeys(), generation = restoreGeneration) {
+    const savedY = keys.map(k => scrollPositions.get(k)).find(y => y !== undefined);
     if (savedY !== undefined) {
         requestAnimationFrame(() => {
             if (generation !== restoreGeneration) return;
@@ -377,11 +377,37 @@ function restoreScrollPosition(href = window.location.href, generation = restore
     }
 }
 
-/** Keep `y` for `href`, most recent last, at most MAX_SCROLL_POSITIONS. */
-function recordScrollPosition(href, y) {
-    scrollPositions.delete(href);
-    scrollPositions.set(href, y);
-    if (scrollPositions.size > MAX_SCROLL_POSITIONS) {
+let scrollKeySeq = 0;
+
+/**
+ * The keys a position is kept under for the current history entry: the
+ * entry's own key first, then its address. The entry key, kept in its
+ * history state, tells two visits to one address apart, so Back to the
+ * first doesn't get the second's position (PR #612 loop finding). The
+ * address is the fallback for an entry whose state was replaced since.
+ * @param {boolean} [assign] - give the entry a key if it has none
+ */
+function scrollKeys(assign = false) {
+    const href = window.location.href;
+    let key = history.state?.scrollKey;
+    if (!key && assign) {
+        key = `s${Date.now().toString(36)}${++scrollKeySeq}`;
+        try {
+            history.replaceState({ ...(history.state || {}), scrollKey: key }, '', href);
+        } catch {
+            key = null;
+        }
+    }
+    return key ? [`entry:${key}`, href] : [href];
+}
+
+/** Keep `y` for this entry, most recent last, at most MAX_SCROLL_POSITIONS. */
+function recordScrollPosition(y) {
+    for (const k of scrollKeys(true)) {
+        scrollPositions.delete(k);
+        scrollPositions.set(k, y);
+    }
+    while (scrollPositions.size > MAX_SCROLL_POSITIONS) {
         scrollPositions.delete(scrollPositions.keys().next().value);
     }
 }
@@ -394,12 +420,12 @@ function recordScrollPosition(href, y) {
  */
 function restoreScrollAfter(result) {
     const generation = restoreGeneration;
-    // The position saved for the entry's own address, even if the page
-    // rewrites its address while loading (?project=, say).
-    const href = window.location.href;
+    // The position saved for this entry, even if the page rewrites its
+    // address while loading (?project=, say).
+    const keys = scrollKeys();
     if (result && typeof result.then === 'function') {
         const settle = () => {
-            if (generation === restoreGeneration) restoreScrollPosition(href, generation);
+            if (generation === restoreGeneration) restoreScrollPosition(keys, generation);
         };
         result.then(settle, () => {
             if (generation === restoreGeneration) restoringScroll = false;
@@ -409,7 +435,7 @@ function restoreScrollAfter(result) {
             if (generation === restoreGeneration) restoringScroll = false;
         }, RESTORE_TIMEOUT_MS);
     } else {
-        restoreScrollPosition(href, generation);
+        restoreScrollPosition(keys, generation);
     }
 }
 const RESTORE_TIMEOUT_MS = 10000;
@@ -425,7 +451,7 @@ export function initRouter() {
     // saved however the page is left: a link, Back, or Forward. Forward
     // used to leave the old position in place (CHT-2205).
     window.addEventListener('scroll', () => {
-        if (!restoringScroll) recordScrollPosition(window.location.href, window.scrollY);
+        if (!restoringScroll) recordScrollPosition(window.scrollY);
     }, { passive: true });
     window.addEventListener('popstate', (e) => {
         restoringScroll = true;

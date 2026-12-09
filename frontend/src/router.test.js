@@ -862,6 +862,37 @@ describe('router', () => {
             scrollToSpy.mockRestore();
         });
 
+        // PR #612 loop finding: two visits to one address in the history
+        // keep their own positions (keyed by entry, the address as fallback).
+        it('two visits to the same address keep their own positions', async () => {
+            let state = { issueId: 'first' };
+            const stateSpy = vi.spyOn(history, 'state', 'get').mockImplementation(() => state);
+            const replaceSpy = vi.spyOn(history, 'replaceState').mockImplementation((s) => { state = s; });
+            configureRouter({ detailPopstate: vi.fn(() => Promise.resolve('rendered')) });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/issue/ENG-1';
+            Object.defineProperty(window, 'scrollY', { value: 900, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            const firstEntry = state;
+            expect(firstEntry.scrollKey).toBeTruthy();
+            // ...a link away and a link back: a new entry at the same address
+            saveScrollPosition();
+            state = { issueId: 'second' };
+            Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+            window.dispatchEvent(new Event('scroll'));
+            // Back, Back to the first visit
+            state = firstEntry;
+            window.dispatchEvent(new PopStateEvent('popstate', { state: firstEntry }));
+            await Promise.resolve(); await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 900);
+            stateSpy.mockRestore();
+            replaceSpy.mockRestore();
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
         // Loop finding: leaving by Forward didn't save the page's scroll.
         it('saves the scroll as the user scrolls, but not while a Back is being restored', async () => {
             let finish;
