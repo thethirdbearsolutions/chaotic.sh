@@ -87,6 +87,20 @@ describe('command-palette module', () => {
             expect(getFiltered()).toEqual([]);
         });
 
+        // Found in the CHT-2207 loop: hovering re-rendered the list on
+        // every mouseover, replacing the item under the pointer, so a
+        // click never landed on any command.
+        it('hovering the selected item does not redraw the list', () => {
+            setIssueOpener(null);
+            open();
+            const first = document.querySelector('[data-command-index="0"]');
+            first.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            expect(document.querySelector('[data-command-index="0"]')).toBe(first);
+            const second = document.querySelector('[data-command-index="1"]');
+            second.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            expect(getSelectedIndex()).toBe(1);
+        });
+
         it('renders the entry instead of "No commands found"', () => {
             document.body.innerHTML = '<div id="command-results"></div>';
             filter('OPS-12');

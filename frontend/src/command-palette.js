@@ -94,8 +94,12 @@ export function open() {
 
     // Mouseover for hover-to-select (local listener, not global delegation)
     overlay.addEventListener('mouseover', (e) => {
+        // Only when it changes: re-rendering replaces the item under the
+        // pointer, which fires mouseover again, so re-rendering every time
+        // redrew the list each frame and a click never landed (CHT-2207).
         const item = e.target.closest('[data-action="execute-command"]');
-        if (item) selectCommand(Number(item.dataset.commandIndex));
+        const index = item ? Number(item.dataset.commandIndex) : -1;
+        if (item && index !== selectedCommandIndex) selectCommand(index);
     });
 
     render();
