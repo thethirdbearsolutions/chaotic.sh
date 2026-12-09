@@ -20,6 +20,7 @@ import {
     executeCommand,
     handleKeydown,
     setCommands,
+    setIssueOpener,
 } from './command-palette.js';
 
 describe('command-palette module', () => {
@@ -48,6 +49,119 @@ describe('command-palette module', () => {
         // Clean up
         close();
         document.body.innerHTML = '';
+    });
+
+    // CHT-2207: typing an issue key offers to open it, first.
+    describe('opening an issue by key', () => {
+        let opener;
+        beforeEach(() => {
+            opener = vi.fn();
+            setIssueOpener(opener);
+        });
+        afterEach(() => setIssueOpener(null));
+
+        it('offers "Open KEY-N" first for a key, in any case, and opens it', () => {
+            filter('eng-07');
+            const first = getFiltered()[0];
+            expect(first.title).toBe('Open ENG-7');
+            executeCommand(0);
+            expect(opener).toHaveBeenCalledWith('ENG-7');
+        });
+
+        it('keeps the matching commands after it', () => {
+            setCommands([...mockCommands, { id: 'x', title: 'ENG-1 notes', subtitle: '', icon: '', category: 'Docs', action: vi.fn() }]);
+            filter('ENG-1');
+            expect(getFiltered().map(c => c.id)).toEqual(['open-issue', 'x']);
+        });
+
+        it('offers nothing for text that is not a key', () => {
+            for (const q of ['eng', 'eng-', '-7', 'eng 7', 'en g-7', 'home']) {
+                filter(q);
+                expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+            }
+        });
+
+        it('offers nothing when no opener is set', () => {
+            setIssueOpener(null);
+            filter('ENG-7');
+            expect(getFiltered()).toEqual([]);
+        });
+
+        // Found in the CHT-2207 loop: hovering re-rendered the list on
+        // every mouseover, replacing the item under the pointer, so a
+        // click never landed on any command.
+        it('hovering the selected item does not redraw the list', () => {
+            setIssueOpener(null);
+            open();
+            const first = document.querySelector('[data-command-index="0"]');
+            first.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            expect(document.querySelector('[data-command-index="0"]')).toBe(first);
+            const second = document.querySelector('[data-command-index="1"]');
+            second.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            expect(getSelectedIndex()).toBe(1);
+        });
+
+        // PR #615 review I2: a pointer resting over the list (mouseover
+        // from a redraw, no movement) doesn't take the selection.
+        it('a resting pointer does not steal the selection from the keyboard', () => {
+            setCommands([...mockCommands, { id: 'n', title: 'ENG-7 notes', subtitle: '', icon: '', category: 'Docs', action: vi.fn() }]);
+            open();
+            filter('eng-7');
+            const items = document.querySelectorAll('[data-action="execute-command"]');
+            expect(items.length).toBe(2);
+            items[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            expect(getSelectedIndex()).toBe(0);
+            handleKeydown(new KeyboardEvent('keydown', { key: 'Enter' }));
+            expect(opener).toHaveBeenCalledWith('ENG-7');
+        });
+
+        it('offers nothing for a key the viewer has no project for', () => {
+            setIssueOpener(opener, (key) => key === 'ENG');
+            filter('utf-8');
+            expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+            filter('eng-8');
+            expect(getFiltered()[0].title).toBe('Open ENG-8');
+        });
+
+        it('keeps the number as typed, without float rounding, and drops leading zeros', () => {
+            filter('eng-000000123');
+            expect(getFiltered()[0].title).toBe('Open ENG-123');
+            filter('eng-0');
+            expect(getFiltered()[0].title).toBe('Open ENG-0');
+            filter('eng-1234567890');
+            expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+            filter('e-1');
+            expect(getFiltered().some(c => c.id === 'open-issue')).toBe(false);
+        });
+
+        // PR #615 review M5: list positions and the commands they run agree.
+        it('lists matches grouped by category in the order they run', () => {
+            setCommands([
+                { id: 'a', title: 'Alpha go', subtitle: '', icon: '', category: 'Navigation', action: vi.fn() },
+                { id: 'b', title: 'Beta go', subtitle: '', icon: '', category: 'Create', action: vi.fn() },
+                { id: 'c', title: 'Gamma go', subtitle: '', icon: '', category: 'Navigation', action: vi.fn() },
+            ]);
+            document.body.innerHTML = '<div id="command-results"></div>';
+            filter('go');
+            expect(getFiltered().map(c => c.id)).toEqual(['a', 'c', 'b']);
+            const rendered = [...document.querySelectorAll('.command-item-title')].map(e => e.textContent);
+            expect(rendered).toEqual(['Alpha go', 'Gamma go', 'Beta go']);
+        });
+
+        it('escapes command text', () => {
+            setCommands([{ id: 'x', title: '<b>x</b>', subtitle: '&', icon: '', category: '<i>c</i>', action: vi.fn() }]);
+            document.body.innerHTML = '<div id="command-results"></div>';
+            filter('x');
+            expect(document.getElementById('command-results').innerHTML).toContain('&lt;b&gt;x&lt;/b&gt;');
+        });
+
+        it('renders the entry instead of "No commands found"', () => {
+            document.body.innerHTML = '<div id="command-results"></div>';
+            filter('OPS-12');
+            const html = document.getElementById('command-results').innerHTML;
+            expect(html).toContain('Open OPS-12');
+            expect(html).not.toContain('No commands found');
+        });
     });
 
     describe('isOpen', () => {

@@ -6,12 +6,33 @@
  */
 
 import { registerActions } from './event-delegation.js';
+import { escapeHtml } from './utils.js';
 
 // State
 let commandPaletteOpen = false;
 let selectedCommandIndex = 0;
 let filteredCommands = [];
 let commands = [];
+// Opens an issue by its key (KEY-N), and says which project keys exist;
+// app.js points them at the router and the project list.
+let openIssue = null;
+let knowsProjectKey = () => true;
+
+// What an issue key looks like: a project key (2–10 letters or digits, as
+// the server allows), a dash, a number of at most 9 digits (CHT-2207).
+const ISSUE_KEY = /^([a-z0-9]{2,10})-(\d{1,9})$/i;
+
+/**
+ * Set how the palette opens an issue typed as a key (CHT-2207).
+ * @param {((identifier: string) => void)|null} fn
+ * @param {(key: string) => boolean} [knowsKey] - true for a project key
+ *   the viewer has; the entry is offered only for those (PR #615 review),
+ *   so `utf-8` or a mistyped key offers nothing.
+ */
+export function setIssueOpener(fn, knowsKey = () => true) {
+    openIssue = fn;
+    knowsProjectKey = knowsKey;
+}
 
 /**
  * Set the available commands.
@@ -79,10 +100,15 @@ export function open() {
     input.addEventListener('input', (e) => filter(e.target.value));
     input.addEventListener('keydown', handleKeydown);
 
-    // Mouseover for hover-to-select (local listener, not global delegation)
-    overlay.addEventListener('mouseover', (e) => {
+    // Hover-to-select on real mouse movement (local listener, not global
+    // delegation). Not mouseover: re-rendering replaces the item under a
+    // still pointer, which fires mouseover again, so selecting on it redrew
+    // the list every frame (no click ever landed) and let a resting pointer
+    // steal the selection from the keyboard (CHT-2207, PR #615 review).
+    overlay.addEventListener('mousemove', (e) => {
         const item = e.target.closest('[data-action="execute-command"]');
-        if (item) selectCommand(Number(item.dataset.commandIndex));
+        const index = item ? Number(item.dataset.commandIndex) : -1;
+        if (item && index !== selectedCommandIndex) selectCommand(index);
     });
 
     render();
@@ -116,7 +142,26 @@ export function filter(query) {
             cmd.subtitle.toLowerCase().includes(q) ||
             cmd.category.toLowerCase().includes(q)
         );
+        // Typing an issue key offers to open it, first (CHT-2207).
+        const key = q.match(ISSUE_KEY);
+        if (key && openIssue && knowsProjectKey(key[1].toUpperCase())) {
+            // Leading zeros dropped on the string, so no float rounding.
+            const identifier = `${key[1].toUpperCase()}-${key[2].replace(/^0+(?=\d)/, '')}`;
+            filteredCommands.unshift({
+                id: 'open-issue',
+                title: `Open ${identifier}`,
+                subtitle: 'Go to this issue',
+                icon: '🔗',
+                category: 'Issue',
+                action: () => openIssue(identifier),
+            });
+        }
     }
+    // Grouped by category, first seen first, as render() lists them, so a
+    // list position and filteredCommands[index] are the same command.
+    const order = [];
+    for (const cmd of filteredCommands) if (!order.includes(cmd.category)) order.push(cmd.category);
+    filteredCommands = order.flatMap(c => filteredCommands.filter(cmd => cmd.category === c));
     selectedCommandIndex = 0;
     render();
 }
@@ -145,7 +190,7 @@ function render() {
 
     for (const [category, cmds] of Object.entries(grouped)) {
         html += `<div class="command-group">
-            <div class="command-group-title">${category}</div>`;
+            <div class="command-group-title">${escapeHtml(category)}</div>`;
 
         for (const cmd of cmds) {
             const isSelected = globalIndex === selectedCommandIndex;
@@ -156,8 +201,8 @@ function render() {
 >
                     <div class="command-item-icon">${cmd.icon}</div>
                     <div class="command-item-content">
-                        <div class="command-item-title">${cmd.title}</div>
-                        <div class="command-item-subtitle">${cmd.subtitle}</div>
+                        <div class="command-item-title">${escapeHtml(cmd.title)}</div>
+                        <div class="command-item-subtitle">${escapeHtml(cmd.subtitle)}</div>
                     </div>
                     ${cmd.shortcut ? `<div class="command-item-shortcut"><kbd>${cmd.shortcut}</kbd></div>` : ''}
                 </div>
