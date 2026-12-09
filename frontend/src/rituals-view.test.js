@@ -512,6 +512,26 @@ describe('rituals-view', () => {
             });
         });
 
+        it('marks the note required when the ritual needs one (CHT-2203)', () => {
+            showCompleteTicketRitualModal('r1', 'issue-1', 'Deploy Gate', '', null, true);
+            const note = document.getElementById('ticket-ritual-note');
+            expect(note.required).toBe(true);
+            expect(document.querySelector('label[for="ticket-ritual-note"]').textContent).toContain('required');
+        });
+
+        it('refuses a note of only spaces when one is required (CHT-2203)', async () => {
+            showCompleteTicketRitualModal('r1', 'issue-1', 'Deploy Gate', '', null, true);
+
+            document.getElementById('ticket-ritual-note').value = '   ';
+            const form = document.getElementById('complete-ticket-ritual-form');
+            form.dispatchEvent(new Event('submit', { cancelable: true }));
+
+            await vi.waitFor(() => {
+                expect(showToast).toHaveBeenCalledWith('This sign-off needs a note.', 'error');
+            });
+            expect(api.completeTicketGateRitual).not.toHaveBeenCalled();
+        });
+
         it('shows error on API failure', async () => {
             api.completeTicketGateRitual.mockRejectedValue(new Error('Deploy blocked'));
 

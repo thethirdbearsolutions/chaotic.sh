@@ -439,6 +439,20 @@ describe('an open gate row', () => {
         expect(api.archiveInbox).toHaveBeenCalledWith(GATE.id);
     });
 
+    it('a gate that requires a note opens the note dialog instead of signing off at once (CHT-2203)', async () => {
+        const noteRequired = { ...GATE_RITUAL, note_required: true };
+        await openRow(GATE, { pending_rituals: [noteRequired], completed_rituals: [] });
+        press('sign-off-inbox-entry', {
+            entryId: GATE.id, ritualId: 'gate-r', issueId: 'issue-7', ritualName: 'deploy-check', ritualArtifact: '',
+        });
+        const [rid, iid, name, artifact, onCompleted, required] = showCompleteTicketRitualModal.mock.calls[0];
+        expect([rid, iid, name, artifact, required]).toEqual(['gate-r', 'issue-7', 'deploy-check', '', true]);
+        expect(api.completeTicketGateRitual).not.toHaveBeenCalled();
+        // Completing the dialog archives the row.
+        await onCompleted();
+        expect(api.archiveInbox).toHaveBeenCalledWith(GATE.id);
+    });
+
     it('a gate that needs an artifact opens its sign-off dialog', async () => {
         const withArtifact = { ...GATE_RITUAL, artifact: 'url' };
         await openRow(GATE, { pending_rituals: [withArtifact], completed_rituals: [] });
