@@ -103,5 +103,12 @@ def test_arrears_refusal_names_the_arrears_with_the_project_from_the_environment
         assert result.exit_code != 0
         output = " ".join(result.output.split())
         assert f"in project {test_project['key']} is in arrears (2/1 points)" in output, output
-        assert f"chaotic sprint close {sprint['id']} --project {test_project['key']}" in output
+        assert f"chaotic sprint close {sprint['id']}" in output
         assert "Not authorized" not in output and "scoped to one project" not in output
+
+    # The advised close works for the agent itself, and the claim then goes
+    # through (PR #618 review).
+    closed = CliRunner().invoke(chaotic_cli, ["sprint", "close", sprint["id"]])
+    assert closed.exit_code == 0, closed.output
+    started = CliRunner().invoke(chaotic_cli, ["issue", "start", mine["identifier"]])
+    assert started.exit_code == 0, started.output

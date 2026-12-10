@@ -305,21 +305,36 @@ class TestRefusalNamesProject:
     def test_a_failing_current_lookup_keeps_the_arrears_refusal(self, failing):
         """CHT-2144: with CHAOTIC_PROJECT set, reading the current project
         can ask the server, and a refusal there must not replace the
-        arrears refusal being formatted."""
+        arrears refusal being formatted. Either read failing makes the
+        current team and project unknown, so the advice names the sprint
+        by id alone, which closes it wherever it is (PR #618 review)."""
         from cli.client import APIError as ClientAPIError
         with patch("cli.config.get_current_team", return_value="t-cur"), \
              patch("cli.config.get_current_project", return_value="p-cur"), \
              patch(failing, side_effect=ClientAPIError("Not authorized to access this team", status_code=403)):
             msg = Client()._format_error(self.ARREARS)
         assert msg.startswith("Sprint 9 in project OTH is in arrears (4/3 points).")
-        assert "`chaotic sprint close s-9 --project OTH`" in msg
-        assert "Not authorized" not in msg and "use " not in msg
+        assert "Run `chaotic sprint close s-9` to resolve" in msg
+        assert "--project" not in msg  # would resolve OTH in an unknown team
+        assert "with OTH as your current project" in msg
+        assert "Not authorized" not in msg and " use " not in msg
+
+    def test_only_the_project_read_failing_drops_no_team_step_silently(self):
+        """The team read alone succeeding must not turn into advice that
+        assumes the current team holds OTH (PR #618 review, finding 1)."""
+        with patch("cli.config.get_current_team", return_value="t-cur"), \
+             patch("cli.config.get_current_project", side_effect=RuntimeError("lookup failed")):
+            msg = Client()._format_error(self.ARREARS)
+        assert "`chaotic sprint close s-9`" in msg and "--project OTH" not in msg
 
     def test_a_failing_current_lookup_keeps_the_limbo_refusal(self):
         detail = {"pending_rituals": [], "sprint_id": "s-9", "project_id": "p-oth", "project_key": "OTH"}
         with patch("cli.config.get_current_project", side_effect=RuntimeError("lookup failed")):
             msg = Client()._format_error(detail)
-        assert msg == "Sprint in project OTH is in limbo. Run `chaotic ritual pending` to see what to do next."
+        assert msg == (
+            "Sprint in project OTH is in limbo. Run `chaotic ritual pending`, "
+            "with OTH as your current project, to see what to do next."
+        )
 
     def test_old_server_limbo_keeps_old_advice(self):
         msg = self._fmt({"pending_rituals": [], "sprint_id": "s"})

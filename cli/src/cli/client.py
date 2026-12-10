@@ -1,4 +1,5 @@
 """API client for CLI."""
+import logging
 import re
 import sys
 import time
@@ -8,6 +9,8 @@ from urllib.parse import quote, unquote, urlencode
 from cli.config import get_api_url, get_token, get_api_key
 from cli import session_identity
 from cli.principals import principal_label
+
+logger = logging.getLogger(__name__)
 
 
 class APIError(Exception):
@@ -496,9 +499,10 @@ class Client:
         return f"{detail}. It may not exist on this server, or you are not a member.{current} {fix}"
 
     @staticmethod
-    def _switch_hint(detail: dict) -> str:
+    def _switch_hint(detail: dict) -> str | None:
         """The `team use` / `project use` steps that make a refused project
-        current, or "" when it already is.
+        current, "" when it already is, or None when the current team or
+        project could not be read.
 
         Project keys are unique only within a team, and identifier lookups
         span every team the caller belongs to, so a refusal can name a
@@ -508,16 +512,20 @@ class Client:
         from cli.config import get_current_project, get_current_team
 
         # Building an error must never raise its own (CHT-2144). With
-        # CHAOTIC_TEAM or CHAOTIC_PROJECT set, the first read of the
-        # current team or project asks the server, and a project-scoped
-        # session identity is refused that team-wide lookup: its 403
-        # replaced the arrears refusal being formatted. Without the
-        # current team and project, give no switch step; the close names
-        # the project and sprint itself.
-        try:
-            current_team, current_project = get_current_team(), get_current_project()
-        except Exception:
-            return ""
+        # CHAOTIC_PROJECT set, the first read of the current project asks
+        # the server for the current team's projects; with no team set
+        # that is GET /teams/None/projects, refused with a 403 whose
+        # APIError replaced the arrears refusal being formatted. Each read
+        # is tried on its own, and either failing makes the answer
+        # unknown (None), not "already current".
+        current = []
+        for what, read in (("team", get_current_team), ("project", get_current_project)):
+            try:
+                current.append(read())
+            except Exception as exc:
+                logger.debug("No switch hint: reading the current %s failed: %r", what, exc)
+                return None
+        current_team, current_project = current
         steps = []
         team_id = detail.get("team_id")
         if team_id and team_id != current_team:
@@ -547,6 +555,18 @@ class Client:
         sprint_ref = f" {detail['sprint_id']}" if detail.get("sprint_id") else ""
         close = f"`chaotic sprint close{sprint_ref} --project {key}`"
         switch = cls._switch_hint(detail)
+        if switch is None:
+            # The current team and project are unknown, so advise nothing
+            # that resolves in them: a full sprint id closes that sprint
+            # wherever it is (CHT-2144 review).
+            if sprint_ref:
+                close = f"`chaotic sprint close{sprint_ref}`"
+            return (
+                f"{name} in project {key} is in arrears{figures}. "
+                f"Run {close} to resolve: one close starts a fresh sprint. "
+                f"If it enters limbo instead, complete project {key}'s rituals with "
+                f"`chaotic ritual pending`, with {key} as your current project."
+            )
         if "team use" in switch:
             # Another team: --project KEY would resolve in the current team.
             close = f"{switch}, then `chaotic sprint close{sprint_ref}`"
@@ -565,6 +585,11 @@ class Client:
         if not key:
             return "Sprint is in limbo. Run `chaotic ritual pending` to see what to do next."
         switch = cls._switch_hint(detail)
+        if switch is None:
+            return (
+                f"Sprint in project {key} is in limbo. Run `chaotic ritual pending`, "
+                f"with {key} as your current project, to see what to do next."
+            )
         run = f"{switch}, then `chaotic ritual pending`" if switch else "`chaotic ritual pending`"
         return f"Sprint in project {key} is in limbo. Run {run} to see what to do next."
 
