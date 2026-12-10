@@ -159,18 +159,31 @@ export function formatActivityActor(activity) {
 const intentVerb = (v) => (String(v || '').toLowerCase() === 'claim' ? 'start' : 'close');
 
 /**
- * Format activity text for display
- * @param {Object} activity - Activity object
- * @returns {string} Formatted HTML text
+ * An issue's identifier, bold: from the caller's `identifierOf` (the
+ * epic page's tickets, the issue page's parent), else from the issues
+ * this page holds; null when unknown (PR #627 review).
  */
-/** An issue's identifier, bold, when this page holds the issue. */
-function storedIssueRef(id) {
-    const issue = id ? (getStoredIssue(id) || (getIssues() || []).find(i => i.id === id)) : null;
-    return issue?.identifier ? `<strong>${escapeHtml(issue.identifier)}</strong>` : null;
+function issueRef(id, identifierOf) {
+    if (!id) return null;
+    const known = identifierOf?.(id)
+        || getStoredIssue(id)?.identifier
+        || (getIssues() || []).find(i => i.id === id)?.identifier;
+    return known ? `<strong>${escapeHtml(known)}</strong>` : null;
 }
 
-function pointsText(value) {
-    return `${value} point${String(value) === '1' ? '' : 's'}`;
+/** An estimate as the issue's project names it (a size on a t-shirt scale). */
+function estimateText(value, activity) {
+    const projectId = getStoredIssue(activity.issue_id)?.project_id || getCurrentDetailIssue()?.project_id;
+    const number = Number(value);
+    if (Number.isNaN(number)) return String(value);
+    const label = formatEstimate(number, projectId);
+    return label === '1 points' ? '1 point' : label;
+}
+
+/** A stored due date ("2026-12-24 00:00:00+00:00") as its calendar day. */
+function dueDateText(value) {
+    const day = new Date(String(value).replace(' ', 'T'));
+    return Number.isNaN(day.getTime()) ? String(value) : day.toLocaleDateString(undefined, { timeZone: 'UTC' });
 }
 
 /**
@@ -178,13 +191,13 @@ function pointsText(value) {
  * "Renamed to ...", not "Updated parent_id". A field this has no words
  * for reads "Updated <field>", without "_id" and underscores.
  */
-function describeFieldUpdate(activity, fieldLabels) {
+function describeFieldUpdate(activity, fieldLabels, identifierOf) {
     const { field_name: field, old_value: oldValue, new_value: newValue } = activity;
     const has = (v) => v !== null && v !== undefined && v !== '';
     switch (field) {
         case 'parent_id': {
             if (!has(newValue)) return 'Removed from its parent issue';
-            const ref = storedIssueRef(newValue);
+            const ref = issueRef(newValue, identifierOf);
             return ref ? `Moved under ${ref}` : 'Moved under another issue';
         }
         case 'title': {
@@ -193,17 +206,16 @@ function describeFieldUpdate(activity, fieldLabels) {
             return `Renamed to <strong>${escapeHtml(title)}</strong>`;
         }
         case 'description':
-            return has(newValue) ? 'Edited the description' : 'Removed the description';
+            if (!has(newValue)) return 'Removed the description';
+            return has(oldValue) ? 'Edited the description' : 'Added a description';
         case 'estimate':
             if (!has(newValue)) return 'Removed the estimate';
             return has(oldValue)
-                ? `Changed the estimate from <strong>${escapeHtml(pointsText(oldValue))}</strong> to <strong>${escapeHtml(pointsText(newValue))}</strong>`
-                : `Estimated at <strong>${escapeHtml(pointsText(newValue))}</strong>`;
+                ? `Changed the estimate from <strong>${escapeHtml(estimateText(oldValue, activity))}</strong> to <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`
+                : `Estimated at <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`;
         case 'due_date': {
             if (!has(newValue)) return 'Removed the due date';
-            const day = new Date(newValue);
-            const shown = Number.isNaN(day.getTime()) ? newValue : day.toLocaleDateString();
-            return `Set the due date to <strong>${escapeHtml(shown)}</strong>`;
+            return `Set the due date to <strong>${escapeHtml(dueDateText(newValue))}</strong>`;
         }
         default: {
             const label = fieldLabels[field]
@@ -213,7 +225,14 @@ function describeFieldUpdate(activity, fieldLabels) {
     }
 }
 
-export function formatActivityText(activity) {
+/**
+ * Format activity text for display
+ * @param {Object} activity - Activity object
+ * @param {{identifierOf?: function(string): (string|undefined)}} [context]
+ *   what the caller knows: an issue id's identifier (CHT-1754)
+ * @returns {string} Formatted HTML text
+ */
+export function formatActivityText(activity, context = {}) {
     const fieldLabels = {
         'status': 'status',
         'priority': 'priority',
@@ -313,7 +332,7 @@ export function formatActivityText(activity) {
             }
             // Say what changed in words, not the column name (CHT-1754).
             if (activity.field_name) {
-                return describeFieldUpdate(activity, fieldLabels);
+                return describeFieldUpdate(activity, fieldLabels, context.identifierOf);
             }
             return 'Updated issue';
         default: {
@@ -1196,7 +1215,9 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         gateRitualName: gateFocusRitual(ritualStatus, { canAct: canApproveAttestations() })?.name || null,
                         activitiesTruncated: activities.length >= ACTIVITY_PAGE,
                     }, {
-                        formatText: formatActivityText,
+                        formatText: (a) => formatActivityText(a, {
+                            identifierOf: (id) => (id === issue.parent_id ? issue.parent_identifier : undefined),
+                        }),
                         formatActor: formatActivityActor,
                     })}
 
