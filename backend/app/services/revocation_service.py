@@ -149,9 +149,11 @@ class RevocationService:
 
     async def _record(
         self, counts: CascadeCounts, *, target_type, target_id, actor_id, reason, team_id=None, filter=None,
+        always: bool = False,
     ) -> None:
-        """The one event for an action, when it revoked anything."""
-        if counts.total == 0:
+        """The one event for an action, when it revoked anything, or
+        `always` (an action worth recording in itself, CHT-1704)."""
+        if counts.total == 0 and not always:
             return
         await OxydeRevocationEvent.objects.create(
             seq=await revocation_epoch() + 1,
@@ -186,14 +188,16 @@ class RevocationService:
 
     async def revoke_for_principals(
         self, user_ids: Iterable[str], *, actor_id: str | None, reason: str = REASON_PRINCIPAL_DEACTIVATED,
-        as_holder: bool = False,
+        as_holder: bool = False, always_record: bool = False,
     ) -> CascadeCounts:
         """Principals that were just deactivated or retired (or are about
         to be deleted): end every session acting as them, every unredeemed
         code or ticket that would start one, and what every key that signs
         in as them opened or minted. With `as_holder`, also everything they
         answer for (a human about to be deleted). One IDENTITY event per
-        principal."""
+        principal that lost anything, or per principal with
+        `always_record` (a person's deactivation is recorded even when it
+        ended no session, CHT-1704)."""
         require_revoking()
         total = CascadeCounts()
         user_ids = list(dict.fromkeys(user_ids))
@@ -213,6 +217,7 @@ class RevocationService:
             counts += await self._end_keys([k.id for k in keys], actor_id=actor_id, reason=reason)
             await self._record(
                 counts, target_type=RevocationTarget.IDENTITY, target_id=user_id, actor_id=actor_id, reason=reason,
+                always=always_record,
             )
             total += counts
         # Every key that signs in as them is dead with them (the caller

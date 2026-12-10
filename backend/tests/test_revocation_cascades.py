@@ -567,9 +567,20 @@ class TestDeactivatingAPerson:
         from app.services.user_service import UserService
 
         key, _ = await APIKeyService().create(test_user.id, APIKeyCreate(name="laptop"))
-        await UserService().deactivate(test_user)
+        await UserService().deactivate(test_user, actor_id=None)
         await OxydeUser.objects.filter(id=test_user.id).update(is_active=True)
         assert not await _key_active(key.id)
+
+    async def test_recorded_even_when_only_keys_ended(self, test_user, test_user2):
+        """The loop's finding: keys alone end no session or ticket, and the
+        deactivation still leaves its audit row."""
+        from app.services.user_service import UserService
+
+        await APIKeyService().create(test_user.id, APIKeyCreate(name="laptop"))
+        await UserService().deactivate(test_user, actor_id=test_user2.id)
+        [event] = await _events(RevocationTarget.IDENTITY, test_user.id)
+        assert event.actor_id == test_user2.id
+        assert json.loads(event.cascade_counts) == {"holder_sessions": 0, "tokens": 0}
 
     async def test_with_nothing_held_it_still_deactivates(self, test_user2):
         from app.services.user_service import UserService

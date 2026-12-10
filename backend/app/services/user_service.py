@@ -559,14 +559,17 @@ class UserService:
           an agent, is revoked (``is_active`` false), so reactivating the
           account does not bring any of them back: each is minted again;
         * the holder sessions acting as them or answered for by them, and
-          the unredeemed codes and tickets that would start one, end,
-          with one IDENTITY event (``revoke_for_principals``, as_holder);
+          the unredeemed codes and tickets that would start one, end;
+          one IDENTITY event records the deactivation even when nothing
+          else had to end (``revoke_for_principals``, as_holder);
         * what the agent keys they held opened or minted ends, with one
           API_KEY event per key (``revoke_for_keys``).
 
         Agents they own stay active: another member can hold their keys.
-        A web login needs no revoking: it is refused while the account
-        is inactive. Returns the ids of the keys revoked. An agent is
+        A login token (web or `chaotic auth login`) is refused while the
+        account is inactive, but one issued before the deactivation works
+        again after a reactivation until it expires: nothing can revoke a
+        login token yet (a per-user credential epoch, CHT-1624). Returns the ids of the keys revoked. An agent is
         deactivated with ``AgentService`` instead (ValueError here).
         """
         if user.is_agent:
@@ -581,6 +584,7 @@ class UserService:
             revocations = RevocationService()
             await revocations.revoke_for_principals(
                 [user.id], actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED, as_holder=True,
+                always_record=True,
             )
             agent_keys = [k.id for k in held if k.principal_user_id != user.id]
             if agent_keys:
