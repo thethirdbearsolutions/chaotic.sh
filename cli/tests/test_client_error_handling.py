@@ -733,9 +733,13 @@ class TestWriteToTheWebApp:
 
 class TestStatusNamesAWrongUrl:
     def _invoke(self, cli_runner, args):
-        from cli.main import cli
+        from cli.main import cli, client
 
-        with patch("cli.client.httpx.Client") as mock_httpx, \
+        # Other tests replace the shared client's methods with mocks; this
+        # one needs the real ones, down to _request.
+        with patch.object(client, "get_me", Client.get_me.__get__(client)), \
+             patch.object(client, "get_teams", Client.get_teams.__get__(client)), \
+             patch("cli.client.httpx.Client") as mock_httpx, \
              patch("cli.client.get_api_url", return_value="http://127.0.0.1:24267"), \
              patch("cli.client.get_api_key", return_value="test-key"), \
              patch("cli.main.get_current_team", return_value=None), \
