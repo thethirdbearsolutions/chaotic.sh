@@ -13,8 +13,9 @@ and the filter still covers responses sent outside every middleware. In a
 logged request target it redacts
 
 * the value of a credential parameter (``CREDENTIAL_PARAMS``, any case,
-  percent-encoded names included, however many layers, and with an array
-  suffix such as ``[]``), whatever the value looks like: this is
+  percent-encoded names included up to ``_MAX_DECODE`` layers, and with
+  an array suffix such as ``[]``; a name that decodes to ``token=...``
+  is hidden whole), whatever the value looks like: this is
   what hides a login JWT sent as ``/ws?token=``, which the web app did
   until CHT-1603 and a client that still uses the deprecated path does;
 * every secret this server mints, anywhere in the line, by its exact shape
@@ -103,25 +104,50 @@ def _hides_secret(text: str) -> bool:
     return False
 
 
-# What a client can append to a parameter name: an array or object
-# suffix (``code_verifier[]``, ``code_verifier[0]``).
-_NAME_DECORATION = re.compile(r"(\[[^\]]*\])+$")
+# An array or object suffix a client can append to a parameter name
+# (``code_verifier[]``, ``password[0]``, ``x[a][b]``). Matched anchored to
+# the rest of the name after its first ``[``, so the work is linear: an
+# unanchored search for it was quadratic (PR #626 review).
+_ARRAY_SUFFIX = re.compile(r"(?:\[[^\]]*\])*")
+
+
+def _bare_name(name: str) -> str:
+    """``name`` as a credential name would read: trimmed, lower case,
+    cut at an ``=`` it holds (``token%3DSECRET`` decodes to a name that
+    is ``token=SECRET``), without an array suffix."""
+    name = name.split("=", 1)[0].strip()
+    bracket = name.find("[")
+    if bracket >= 0 and _ARRAY_SUFFIX.fullmatch(name, bracket):
+        name = name[:bracket]
+    return name.strip().lower()
+
+
+def _credential_name_layer(name: str) -> str | None:
+    """The first percent-decoded layer of ``name`` (up to
+    ``_MAX_DECODE`` deep, the raw name first) that reads as a credential
+    parameter's name, else None (CHT-1742)."""
+    for _ in range(_MAX_DECODE + 1):
+        if _bare_name(name) in CREDENTIAL_PARAMS:
+            return name
+        decoded = unquote_plus(name)
+        if decoded == name:
+            return None
+        name = decoded
+    return None
 
 
 def _is_credential_name(name: str) -> bool:
-    """A credential parameter's name, however disguised (CHT-1742):
-    percent-decoded up to ``_MAX_DECODE`` layers (``%2563ode_verifier``),
-    any case, without surrounding space or an array suffix
-    (``code_verifier[]``)."""
-    for _ in range(_MAX_DECODE + 1):
-        bare = _NAME_DECORATION.sub("", name.strip()).strip().lower()
-        if bare in CREDENTIAL_PARAMS:
-            return True
-        decoded = unquote_plus(name)
-        if decoded == name:
-            return False
-        name = decoded
-    return False
+    """A credential parameter's name, disguised or not (CHT-1742): any
+    case, surrounding space or array suffix, percent-encoded up to
+    ``_MAX_DECODE`` layers deep (``%2563ode_verifier``)."""
+    return _credential_name_layer(name) is not None
+
+
+def _name_holds_value(name: str) -> bool:
+    """A name that decodes to ``<credential>=<value>``: the value rides
+    in the name (``token%3DSECRET``), so the whole part is hidden."""
+    layer = _credential_name_layer(name)
+    return layer is not None and "=" in layer
 
 
 def redact_query(query: str) -> str:
@@ -133,7 +159,7 @@ def redact_query(query: str) -> str:
             continue
         part = redact_secrets(part)
         name, eq, value = part.partition("=")
-        if _hides_secret(name):
+        if _hides_secret(name) or _name_holds_value(name):
             part = REDACTED
         elif eq and (_is_credential_name(name) or _hides_secret(value)):
             part = f"{name}={REDACTED}"

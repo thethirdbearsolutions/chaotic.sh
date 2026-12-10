@@ -142,6 +142,11 @@ class TestRequestTarget:
     def test_credential_names_any_case_or_encoding(self, name):
         assert redact_request_target(f"/p?{name}=v") == f"/p?{name}={REDACTED}"
 
+    @pytest.mark.parametrize("part", ["token%3DSECRET", "%2574oken%253DSECRET", "code_verifier%5B%5D%3DSECRET"])
+    def test_a_value_hidden_in_the_name_is_hidden_whole(self, part):
+        """PR #626 review, 2: the app reads ``token=SECRET`` as the name."""
+        assert redact_request_target(f"/p?{part}&team_id=t") == f"/p?{REDACTED}&team_id=t"
+
     def test_ws_jwt(self):
         """CHT-1597: the SPA's /ws?token=<login JWT>."""
         assert redact_request_target(f"/ws?token={JWT}&team_id=t1") == f"/ws?token={REDACTED}&team_id=t1"
@@ -219,9 +224,22 @@ class TestScanCap:
         query = unit * ((log_redaction.MAX_SCANNED - len(tail)) // len(unit)) + tail
         assert len(query) <= log_redaction.MAX_SCANNED
         assert redact_request_target("/p?" + query).endswith("k=ck_...abab")
-        # Each name and value is decoded at most _MAX_DECODE times (plus
-        # one decode of each name for the credential check).
-        assert sum(decoded) <= (log_redaction._MAX_DECODE + 1) * len(query)
+        # Each name and value is decoded at most _MAX_DECODE times, plus
+        # up to _MAX_DECODE decodes of each name for the credential check.
+        assert sum(decoded) <= (2 * log_redaction._MAX_DECODE) * len(query)
+
+    @pytest.mark.parametrize("name", [
+        "[]" * 4094 + "x", "[a]" * 2725 + "%252525x", "[]" * 4090 + "%252525x", "x" + "[" * 8000,
+    ])
+    def test_a_crafted_name_costs_linear_time(self, name):
+        """PR #626 review, 1: an unanchored suffix search was quadratic,
+        about a second per crafted request on the event loop."""
+        import time
+
+        query = (name + "=v")[: log_redaction.MAX_SCANNED]
+        started = time.perf_counter()
+        redact_request_target("/p?" + query)
+        assert time.perf_counter() - started < 0.2
 
     def test_a_long_path_is_omitted(self):
         path = "/" + "a" * log_redaction.MAX_SCANNED + f"ck_{HEX}"
