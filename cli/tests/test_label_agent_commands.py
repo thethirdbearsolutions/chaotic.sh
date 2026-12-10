@@ -30,6 +30,24 @@ class TestLabelList:
         assert 'bug' in result.output
         assert 'feature' in result.output
 
+    def test_label_list_shows_every_label_past_the_first_page(self, cli_runner):
+        """CHT-1714: a team with more labels than one API page sees them all."""
+        from cli.main import cli, client
+        from cli.commands.shared import LABEL_PAGE_SIZE
+
+        all_labels = [{"id": f"label-{i:04d}", "name": f"l{i}", "color": "#000"} for i in range(LABEL_PAGE_SIZE + 5)]
+
+        def page(team_id, limit=100, skip=0):
+            return all_labels[skip:skip + limit]
+
+        client.get_labels = MagicMock(side_effect=page)
+        result = cli_runner.invoke(cli, ['label', 'list', '--json'])
+        assert result.exit_code == 0, result.output
+        import json
+        listed = json.loads(result.output)
+        assert [l["id"] for l in listed] == [l["id"] for l in all_labels]  # every one, once, in order
+        assert client.get_labels.call_args_list[1].kwargs["skip"] == LABEL_PAGE_SIZE
+
     def test_label_list_no_labels(self, cli_runner):
         """label list with no labels shows message."""
         from cli.main import cli, client
