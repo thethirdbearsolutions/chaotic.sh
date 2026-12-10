@@ -51,10 +51,15 @@ def fire_and_forget(coro) -> asyncio.Task | None:
     transaction commits, and never if it rolls back (CHT-1673): an email
     about a write must not go out before the write is there, or for one
     that never lands, and its follow-up writes must not race the
-    request's own. It then returns None, there being no task yet.
+    request's own. It then returns None, there being no task yet. A task
+    created inside the transaction does not own it, so a call from one
+    sends at once (no app code does that).
     """
     async def _after_commit() -> None:
         _start(coro)
+
+    # Name the email in a failure log (PR #620 review, finding 10).
+    _after_commit.__qualname__ = f"fire_and_forget({getattr(coro, '__qualname__', coro)!s})"
 
     if transactions.defer(_after_commit, on_drop=coro.close):
         return None
