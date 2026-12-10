@@ -2,10 +2,15 @@
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
+from app.auth.actor import get_current_actor
+from app.auth.credentials import CredentialKind
+from app.services.api_key_service import APIKeyService
 from app.schemas.user import (
+    CredentialSummary,
     EmailChange,
     EmailVerificationConfirm,
     EmailVerificationSent,
+    MeResponse,
     PasswordChange,
     Token,
     UserCreate,
@@ -67,13 +72,27 @@ async def login(user_in: UserLogin):
     return Token(access_token=access_token)
 
 
-@router.get("/me", response_model=UserResponse)
+async def _credential_summary() -> CredentialSummary | None:
+    """The credential this request came with (CHT-1432), from its actor;
+    None outside a request."""
+    actor = get_current_actor()
+    if actor is None:
+        return None
+    if actor.via is CredentialKind.API_KEY:
+        key = await APIKeyService().get_by_id(actor.credential_id) if actor.credential_id else None
+        return CredentialSummary(kind=actor.via.value, id=actor.credential_id, name=key.name if key else None)
+    if actor.via is CredentialKind.OAUTH_ACCESS:
+        return CredentialSummary(kind=actor.via.value, id=actor.holder_session_id)
+    return CredentialSummary(kind=actor.via.value)
+
+
+@router.get("/me", response_model=MeResponse)
 @reads
-async def get_me(current_user: CurrentUser):
-    """Get current user info."""
+async def get_me(current_user: CurrentUser) -> MeResponse:
+    """Get current user info, and the credential this request came with."""
     parent_user_name, registered_by_name = await UserService().related_names(current_user)
 
-    return UserResponse(
+    return MeResponse(
         id=current_user.id,
         email=current_user.email,
         name=current_user.name,
@@ -94,6 +113,7 @@ async def get_me(current_user: CurrentUser):
         can_register=current_user.can_register,
         agent_team_id=current_user.agent_team_id,
         agent_project_id=current_user.agent_project_id,
+        credential=await _credential_summary(),
     )
 
 

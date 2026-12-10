@@ -34,6 +34,22 @@ def _trust_label(connection) -> str:
     return f"{label} · {client['host']}" if client.get("host") else label
 
 
+def _credential_label(credential: dict) -> str:
+    """`auth whoami`'s "Signed in with" line (CHT-1432): an API key by its
+    name and id, a login, or an OAuth connection."""
+    kind = credential.get("kind")
+    if kind == "api_key":
+        name = credential.get("name")
+        key_id = credential.get("id") or ""
+        return f"API key '{name}' ({key_id})" if name else f"API key {key_id}".strip()
+    if kind == "oauth_access":
+        session = credential.get("id")
+        return f"OAuth connection ({session})" if session else "OAuth connection"
+    if kind == "session_jwt":
+        return "login (web or `chaotic auth login`)"
+    return str(kind)
+
+
 def _interactive() -> bool:
     """May verify-email prompt for the code? Only in a terminal."""
     return sys.stdin.isatty() and sys.stdout.isatty()
@@ -150,6 +166,10 @@ def register(cli):
             lines_markup.append(
                 "[dim]Email verified:[/dim] yes" if verified else "[dim]Email verified:[/dim] no"
             )
+        # How this request was signed in (CHT-1432): which key, by name.
+        credential = user.get("credential")
+        if credential:
+            lines_markup.append(f"[dim]Signed in with:[/dim] {escape(_credential_label(credential))}")
         console.print(Panel("\n".join(lines_markup), title="Current User"))
 
     @auth.command("rename")

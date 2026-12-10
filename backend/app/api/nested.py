@@ -57,7 +57,7 @@ does not apply to it.
 """
 from typing import Annotated
 
-from fastapi import APIRouter, status, Header, Query
+from fastapi import APIRouter, status, Query
 
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser
@@ -166,7 +166,6 @@ async def create_project_issue(
     project_id: str,
     issue_in: IssueCreate,
     current_user: CurrentUser,
-    x_chaotic_interactive: Annotated[str | None, Header()] = None,
 ):
     """Create an issue (CHT-1223). Replaces ``POST /issues?project_id=...``.
 
@@ -179,7 +178,6 @@ async def create_project_issue(
         project_id=project_id,
         issue_in=issue_in,
         current_user=current_user,
-        x_chaotic_interactive=x_chaotic_interactive,
     )
 
 

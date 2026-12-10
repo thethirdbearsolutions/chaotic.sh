@@ -27,6 +27,7 @@ import sh.chaotic.api.models.EmailChange
 import sh.chaotic.api.models.EmailVerificationConfirm
 import sh.chaotic.api.models.EmailVerificationSent
 import sh.chaotic.api.models.HTTPValidationError
+import sh.chaotic.api.models.MeResponse
 import sh.chaotic.api.models.PasswordChange
 import sh.chaotic.api.models.Token
 import sh.chaotic.api.models.UserCreate
@@ -151,11 +152,11 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/auth/me
         * Get Me
-        * Get current user info.
-         * @return UserResponse
+        * Get current user info, and the credential this request came with.
+         * @return MeResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun getMeApiAuthMeGet(): HttpResponse<UserResponse> {
+        open suspend fun getMeApiAuthMeGet(): HttpResponse<MeResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 

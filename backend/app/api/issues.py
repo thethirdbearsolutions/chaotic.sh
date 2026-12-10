@@ -2,8 +2,9 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status, Query, Header
+from fastapi import APIRouter, HTTPException, status, Query
 from app.auth.access import reads, writes
+from app.auth.actor import is_human_request as actor_is_human_request
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
@@ -509,7 +510,6 @@ async def create_issue(
     project_id: str,
     issue_in: IssueCreate,
     current_user: CurrentUser,
-    x_chaotic_interactive: Annotated[str | None, Header()] = None,
 ) -> IssueResponse:
     """Create a new issue.
 
@@ -532,18 +532,18 @@ async def create_issue(
     await _validate_parent(current_user, issue_in.parent_id, project_id)
 
     # Ritual/estimate exemption requires BOTH a human account AND an
-    # interactive (TTY) caller (CHT-1302, hybrid gate). The interactive
-    # signal is client-asserted via X-Chaotic-Interactive: best-effort
-    # defense against an agent accidentally authed as a human, not a
-    # guard against a malicious client forging the header.
-    # Who sends "1": the CLI when both stdin+stdout are a TTY, and the web
-    # app unconditionally (a browser is a live human). Callers that omit the
-    # header — the MCP tools (remote /mcp and the stdio adapter, whose stdio
-    # is piped) and any raw API script — are treated as non-interactive and
-    # thus gated. That is intentional: MCP/programmatic traffic is agentic
-    # regardless of whose credentials back it.
-    interactive = x_chaotic_interactive == "1"
-    is_human_request = not current_user.is_agent and interactive
+    # interactive caller (CHT-1302, hybrid gate), read off the request's
+    # actor (CHT-1432; app.auth.actor). The interactive signal is
+    # client-asserted via X-Chaotic-Interactive: best-effort defense
+    # against an agent accidentally authed as a human, not a guard against
+    # a malicious client forging the header. Who sends "1": the CLI when
+    # both stdin+stdout are a TTY, and the web app unconditionally (a
+    # browser is a live human). Callers that omit the header (the MCP
+    # tools, remote /mcp and the stdio adapter, whose stdio is piped, and
+    # any raw API script) are treated as non-interactive and thus gated.
+    # That is intentional: MCP/programmatic traffic is agentic regardless
+    # of whose credentials back it.
+    is_human_request = actor_is_human_request()
 
     # Ritual and constraint checks are now enforced in create() when status
     # is DONE or IN_PROGRESS (CHT-536)
@@ -1241,7 +1241,6 @@ async def update_issue(
     issue_id: str,
     issue_in: IssueUpdate,
     current_user: CurrentUser,
-    x_chaotic_interactive: Annotated[str | None, Header()] = None,
 ) -> IssueUpdateResponse:
     """Update an issue.
 
@@ -1265,13 +1264,8 @@ async def update_issue(
         await _validate_parent(current_user, issue_in.parent_id, issue.project_id, issue_id=issue_id)
 
     # Ritual/estimate exemption requires BOTH a human account AND an
-    # interactive (TTY) caller (CHT-1302, hybrid gate). Human users can use
-    # either JWT or API key auth. The interactive signal is client-asserted
-    # via X-Chaotic-Interactive: best-effort defense against an agent
-    # accidentally authed as a human, not a guard against a malicious
-    # client forging the header.
-    interactive = x_chaotic_interactive == "1"
-    is_human_request = not current_user.is_agent and interactive
+    # interactive caller (CHT-1302, hybrid gate): see create_issue.
+    is_human_request = actor_is_human_request()
 
     try:
         issue = await issue_service.update(issue, issue_in, current_user.id, is_human_request=is_human_request)

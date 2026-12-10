@@ -189,6 +189,26 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CredentialSummary(BaseModel):
+    """The credential a request came with (CHT-1432): what
+    ``GET /auth/me`` says about how the caller is signed in."""
+
+    # api_key, session_jwt (a web or CLI login) or oauth_access.
+    kind: str
+    # An API key's id, or an OAuth access token's holder session; None
+    # for a login.
+    id: str | None = None
+    # An API key's name; None otherwise.
+    name: str | None = None
+
+
+class MeResponse(UserResponse):
+    """``GET /auth/me``: the caller's account, and the credential this
+    request came with (CHT-1432)."""
+
+    credential: CredentialSummary | None = None
+
+
 class UserLookupResponse(UserResponse):
     """``GET /users/{id}``: anyone in the caller's team directory, or the
     caller itself (CHT-1841). The routes that return the caller's own

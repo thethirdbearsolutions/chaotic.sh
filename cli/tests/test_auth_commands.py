@@ -210,6 +210,28 @@ class TestAuthWhoami:
         assert 'Alice' in result.output
         assert 'alice@test.com' in result.output
 
+    @pytest.mark.parametrize("credential,expected", [
+        ({"kind": "api_key", "id": "k-1", "name": "laptop"}, "Signed in with: API key 'laptop' (k-1)"),
+        ({"kind": "api_key", "id": "k-1", "name": None}, "Signed in with: API key k-1"),
+        ({"kind": "session_jwt", "id": None, "name": None}, "Signed in with: login (web or `chaotic auth login`)"),
+        ({"kind": "oauth_access", "id": "hs-1", "name": None}, "Signed in with: OAuth connection (hs-1)"),
+    ])
+    def test_whoami_names_the_credential(self, cli_runner, credential, expected):
+        """CHT-1432: which key (or login) this CLI is signed in with."""
+        from cli.main import cli, client
+
+        client.get_me = MagicMock(return_value={"name": "Alice", "email": "alice@test.com", "credential": credential})
+        result = cli_runner.invoke(cli, ['auth', 'whoami'])
+        assert result.exit_code == 0
+        assert expected in " ".join(result.output.split())
+
+    def test_whoami_without_credential_from_an_older_server(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_me = MagicMock(return_value={"name": "Alice", "email": "alice@test.com"})
+        result = cli_runner.invoke(cli, ['auth', 'whoami'])
+        assert result.exit_code == 0 and "Signed in with" not in result.output
+
     def test_whoami_json(self, cli_runner):
         """auth whoami --json outputs JSON."""
         from cli.main import cli, client

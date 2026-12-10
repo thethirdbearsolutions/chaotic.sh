@@ -62,11 +62,10 @@ import io.ktor.http.ParametersBuilder
         * Create an issue (CHT-1223). Replaces &#x60;&#x60;POST /issues?project_id&#x3D;...&#x60;&#x60;.  This is the exact scenario the taste-pass finding named: creating an issue used to split the entity across a query param (project_id) and the body (everything else). No &#x60;&#x60;GET&#x60;&#x60; route here -- see module docstring; &#x60;&#x60;GET /issues&#x60;&#x60; keeps its original query-param shape.
          * @param projectId  
          * @param issueCreate  
-         * @param xChaoticInteractive  (optional)
          * @return IssueResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun createProjectIssueApiProjectsProjectIdIssuesPost(projectId: kotlin.String, issueCreate: IssueCreate, xChaoticInteractive: kotlin.String? = null): HttpResponse<IssueResponse> {
+        open suspend fun createProjectIssueApiProjectsProjectIdIssuesPost(projectId: kotlin.String, issueCreate: IssueCreate): HttpResponse<IssueResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -75,7 +74,6 @@ import io.ktor.http.ParametersBuilder
             val localVariableQuery = mutableMapOf<String, List<String>>()
 
             val localVariableHeaders = mutableMapOf<String, String>()
-            xChaoticInteractive?.apply { localVariableHeaders["x-chaotic-interactive"] = this.toString() }
 
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.POST,

@@ -70,6 +70,7 @@ from app.auth.credentials import (
     mcp_resolver,
 )
 from app.config import get_settings
+from app.auth.actor import current_actor, set_actor
 from app.mcp_server.context import current_mcp_principal
 from app.oauth.discovery import www_authenticate_challenge
 from app.services.token_service import ALL_SECRET_PREFIXES
@@ -340,9 +341,13 @@ class _AuthWrapperBase:
             return
 
         reset = current_mcp_principal.set(principal)
+        # /mcp has no interactive signal: a tool call is never a person
+        # at a terminal (CHT-1302, CHT-1432).
+        actor_reset = set_actor(principal, interactive=False)
         try:
             await self._app(scope, receive, send)
         finally:
+            current_actor.reset(actor_reset)
             current_mcp_principal.reset(reset)
 
 

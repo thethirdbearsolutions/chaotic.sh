@@ -1011,11 +1011,10 @@ import io.ktor.http.ParametersBuilder
         * Update an issue.  Closing one also reports what that leaves open (CHT-1901, CHT-1884): &#x60;&#x60;parent_prompt&#x60;&#x60; when it was the last open child of an open parent, &#x60;&#x60;open_children&#x60;&#x60; when it still has open children.
          * @param issueId  
          * @param issueUpdate  
-         * @param xChaoticInteractive  (optional)
          * @return IssueUpdateResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun updateIssueApiIssuesIssueIdPatch(issueId: kotlin.String, issueUpdate: IssueUpdate, xChaoticInteractive: kotlin.String? = null): HttpResponse<IssueUpdateResponse> {
+        open suspend fun updateIssueApiIssuesIssueIdPatch(issueId: kotlin.String, issueUpdate: IssueUpdate): HttpResponse<IssueUpdateResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -1024,7 +1023,6 @@ import io.ktor.http.ParametersBuilder
             val localVariableQuery = mutableMapOf<String, List<String>>()
 
             val localVariableHeaders = mutableMapOf<String, String>()
-            xChaoticInteractive?.apply { localVariableHeaders["x-chaotic-interactive"] = this.toString() }
 
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.PATCH,
