@@ -144,9 +144,21 @@ class TestMcpStaysGatedEndToEnd:
 
     @pytest.fixture(autouse=True)
     async def _fresh_mcp(self):
+        """Mount /mcp as test_mcp_endpoint does, then put the middleware
+        stack back as it was: a remount re-adds its middleware outermost,
+        which tests that run later in the same worker check
+        (test_forwarded_proxy)."""
+        from app.main import app
+
         from .test_mcp_endpoint import _remount_mcp
 
+        saved = list(app.user_middleware)
         await _remount_mcp()
+        try:
+            yield
+        finally:
+            app.user_middleware = saved
+            app.middleware_stack = None
 
     async def test_a_person_with_the_header_cannot_close_past_a_ritual_over_mcp(
         self, client, test_user, test_issue, auto_close_ritual,
