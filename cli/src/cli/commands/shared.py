@@ -502,6 +502,9 @@ def resolve_document_id(doc_value: str, team_id: str) -> str:
     raise click.ClickException(f"Document '{doc_value}' not found. Use 'chaotic doc list' to see available documents.")
 
 
+# The labels route takes any `limit` (no server cap), so a page shorter
+# than this is the last one; a cap below it would cut listings short
+# silently (PR #623 review).
 LABEL_PAGE_SIZE = 1000
 
 

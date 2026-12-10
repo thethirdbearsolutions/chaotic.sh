@@ -44,7 +44,9 @@ class TestLabelList:
         result = cli_runner.invoke(cli, ['label', 'list', '--json'])
         assert result.exit_code == 0, result.output
         import json
-        assert len(json.loads(result.output)) == LABEL_PAGE_SIZE + 5
+        listed = json.loads(result.output)
+        assert [l["id"] for l in listed] == [l["id"] for l in all_labels]  # every one, once, in order
+        assert client.get_labels.call_args_list[1].kwargs["skip"] == LABEL_PAGE_SIZE
 
     def test_label_list_no_labels(self, cli_runner):
         """label list with no labels shows message."""
