@@ -329,3 +329,137 @@ class TestShutdownDrain:
         with caplog.at_level(logging.ERROR, logger="app.main"):
             assert await main._drain_at_shutdown(1) is False
         assert "could not drain" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Inside a transaction: after the commit, never on a rollback (CHT-1673)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+class TestFireAndForgetInATransaction:
+    async def test_waits_for_the_commit(self, db):
+        import asyncio
+
+        from app.db.transactions import atomic
+
+        ran = []
+
+        async def _job():
+            ran.append("sent")
+
+        async with atomic():
+            assert fire_and_forget(_job()) is None
+            for _ in range(3):
+                await asyncio.sleep(0)
+            assert ran == []  # not before the write is there
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert ran == ["sent"]
+
+    async def test_never_runs_for_a_rollback(self, db):
+        """Dropped and closed, so it neither runs nor lingers unawaited
+        (asserted on the coroutine itself: a 'never awaited' warning goes
+        to the unraisable hook and would not fail the test, PR #620
+        review)."""
+        import asyncio
+        import inspect
+
+        from app.db.transactions import atomic
+
+        ran = []
+
+        async def _job():
+            ran.append("sent")
+
+        refused, marked = _job(), _job()
+        with pytest.raises(ValueError):
+            async with atomic():
+                fire_and_forget(refused)
+                raise ValueError("refused")
+        async with atomic() as tx:
+            fire_and_forget(marked)
+            tx.set_rollback()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert ran == []
+        assert inspect.getcoroutinestate(refused) == inspect.CORO_CLOSED
+        assert inspect.getcoroutinestate(marked) == inspect.CORO_CLOSED
+
+    async def test_a_failing_commit_closes_it_too(self, db, monkeypatch):
+        """PR #620 review, finding 2: the commit itself raising."""
+        import inspect
+
+        from app.db import transactions
+
+        async def _job():
+            pass
+
+        coro = _job()
+        tx = transactions.atomic()
+
+        async def failing_exit(*args):
+            raise RuntimeError("commit failed")
+
+        await tx.__aenter__()
+        fire_and_forget(coro)
+        real_exit = tx._inner.__aexit__
+        monkeypatch.setattr(tx._inner, "__aexit__", failing_exit)
+        with pytest.raises(RuntimeError):
+            await tx.__aexit__(None, None, None)
+        await real_exit(RuntimeError, RuntimeError("x"), None)  # roll the real transaction back
+        assert inspect.getcoroutinestate(coro) == inspect.CORO_CLOSED
+
+    async def test_a_failed_savepoint_drops_only_its_own(self, db):
+        import asyncio
+
+        from app.db.transactions import atomic
+
+        ran = []
+
+        async def _job(name):
+            ran.append(name)
+
+        async with atomic():
+            fire_and_forget(_job("outer"))
+            with pytest.raises(ValueError):
+                async with atomic():
+                    fire_and_forget(_job("inner"))
+                    raise ValueError("savepoint refused")
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert ran == ["outer"]
+
+
+@pytest.mark.asyncio
+class TestGatePendingEmailOnAKeyedClose:
+    """The ticket's case (PR #620 review, finding 4): a keyed issue PATCH
+    that opens a GATE close runs in one transaction, so its gate-pending
+    email is deferred to the commit; an unkeyed one sends at once."""
+
+    async def _close(self, client, agent_headers, issue, gate_close_ritual, key):
+        from unittest.mock import patch as mock_patch
+
+        from app.db import transactions
+        from app.services import inbox_service
+
+        calls = []
+        real = inbox_service.fire_and_forget
+
+        def spy(coro):
+            calls.append(transactions.active())
+            return real(coro)
+
+        headers = {**agent_headers, **({"Idempotency-Key": key} if key else {})}
+        with mock_patch.object(inbox_service, "fire_and_forget", spy), \
+             mock_patch("app.services.email_service.EmailService.is_configured", return_value=True):
+            resp = await client.patch(f"/api/issues/{issue.id}", json={"status": "done"}, headers=headers)
+        assert resp.status_code == 409, resp.text
+        return calls
+
+    async def test_keyed_waits_for_the_commit(self, client, agent_headers, test_issue, gate_close_ritual):
+        calls = await self._close(client, agent_headers, test_issue, gate_close_ritual, "k-gate")
+        assert calls and all(calls)
+
+    async def test_unkeyed_sends_at_once(self, client, agent_headers, test_issue, gate_close_ritual):
+        calls = await self._close(client, agent_headers, test_issue, gate_close_ritual, None)
+        assert calls and not any(calls)

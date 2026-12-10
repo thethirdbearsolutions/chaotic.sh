@@ -292,7 +292,9 @@ async def _any_devices(user_ids: set[str]) -> bool:
 
 
 def _spawn(coro) -> None:
-    _tasks.add(fire_and_forget(coro))
+    task = fire_and_forget(coro)
+    if task is not None:  # None: deferred to a commit (CHT-1673)
+        _tasks.add(task)
     for task in [t for t in _tasks if t.done()]:
         _tasks.discard(task)
 

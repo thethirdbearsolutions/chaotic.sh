@@ -9,6 +9,8 @@ wrapper that holds what was registered inside it:
 
 * ``on_commit(callback)``: run ``callback()`` once the outermost
   transaction has committed. Outside any transaction it runs at once.
+* ``defer(callback, on_drop)``: ``on_commit`` for code that cannot
+  await; ``on_drop()`` runs if the callback never will (CHT-1673).
 * ``on_commit_collect(key, item, flush)``: gather ``item`` under ``key``
   and, after the commit, call ``flush(items)`` once for the whole
   transaction, so a writer called a hundred times in one transaction
@@ -59,7 +61,8 @@ class _Frame:
 
     def __init__(self) -> None:
         self.task = asyncio.current_task()
-        # ("call", callback, None) or ("item", key, (flush, item)), in order.
+        # ("call", callback, on_drop) or ("item", key, (flush, item)), in
+        # order; on_drop is None unless the callback came through defer().
         self.events: list[tuple[str, Any, Any]] = []
         self.rollback = False
 
@@ -107,14 +110,23 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
                 await self._inner.__aexit__(exc_type, exc, tb)
             finally:
                 if exc_type is not None:
+                    _dropped(frame.events[self._mark:])
                     del frame.events[self._mark:]
             return False
         try:
             await self._inner.__aexit__(exc_type, exc, tb)
+        except BaseException:
+            # The commit or the rollback itself failed: nothing registered
+            # will run (PR #620 review, finding 2).
+            _dropped(frame.events)
+            raise
         finally:
             _frame.reset(self._token)
-        if exc_type is None and not frame.rollback and frame.events:
-            await _dispatch(frame.events)
+        if exc_type is None and not frame.rollback:
+            if frame.events:
+                await _dispatch(frame.events)
+        else:
+            _dropped(frame.events)
         return False
 
     def set_rollback(self, rollback: bool = True) -> None:
@@ -167,7 +179,7 @@ async def _run(events: list[tuple[str, Any, Any]]) -> None:
             batches[first] = (flush, [])
             order.append(("flush", first))
         batches[first][1].append(item)
-    for kind, value in order:
+    for position, (kind, value) in enumerate(order):
         try:
             if kind == "call":
                 await value()
@@ -181,7 +193,39 @@ async def _run(events: list[tuple[str, Any, Any]]) -> None:
             # callbacks after this one are lost, which must not pass
             # silently, nor be swallowed (CHT-1632 review, finding 7).
             logger.exception("on-commit callback %s interrupted; later callbacks dropped", value)
+            # The deferred ones that will now never run are told so
+            # (PR #620 review, finding 5).
+            later = {id(v) for k, v in order[position + 1:] if k == "call"}
+            _dropped([e for e in events if e[0] == "call" and id(e[1]) in later])
             raise
+
+
+def _dropped(events: list[tuple[str, Any, Any]]) -> None:
+    """Run the ``on_drop`` hook (``defer``) of each callback a rollback
+    means will never run."""
+    for kind, _callback, on_drop in events:
+        if kind == "call" and on_drop is not None:
+            try:
+                on_drop()
+            except Exception:
+                logger.exception("on-drop hook %s failed", on_drop)
+
+
+def defer(callback: Callback, on_drop: Callable[[], None] | None = None) -> bool:
+    """``on_commit`` for a caller that cannot await (CHT-1673): inside
+    this module's atomic(), register ``callback`` to run after the
+    commit and return True; ``on_drop()`` runs instead if the
+    transaction rolls back, or its commit fails, or the callbacks are
+    interrupted before reaching it. Outside one, register nothing and
+    return False, so the caller acts now itself. Unlike ``on_commit``,
+    inside Oxyde's plain atomic() it also returns False rather than
+    raising: its caller (fire-and-forget email) acted at once there
+    before, and a send must never fail the write that asked for it."""
+    frame = _current()
+    if frame is None:
+        return False
+    frame.events.append(("call", callback, on_drop))
+    return True
 
 
 def active() -> bool:
