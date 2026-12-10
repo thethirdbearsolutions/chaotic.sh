@@ -127,12 +127,28 @@ def _is_web_page(response) -> bool:
     return head.startswith(b"<!doctype html") or head.startswith(b"<html")
 
 
+def _is_web_app_refusing_a_write(response) -> bool:
+    """The web app's catch-all serves GET only, so a write to a URL
+    without /api gets Starlette's bare 405 with `Allow: GET` rather than
+    the page (CHT-1688 loop). The API never answers a route the CLI
+    calls that way."""
+    if response.status_code != 405:
+        return False
+    headers = getattr(response, "headers", None) or {}
+    try:
+        allow = (headers.get("allow") or "").replace(" ", "").upper()
+        body = response.json()
+    except Exception:
+        return False
+    return allow == "GET" and body == {"detail": "Method Not Allowed"}
+
+
 def _web_page_message(api_url: str, method: str, path: str) -> str:
     """Say the URL is wrong instead of reading a web page as an empty
     answer ("No teams exist", CHT-1688)."""
     base = api_url.rstrip("/")
     message = (
-        f"{base} answered {method} {path.split('?', 1)[0]} with a web page, not the Chaotic API, "
+        f"{base} answered {method} {path.split('?', 1)[0]} as the web app, not the Chaotic API, "
         "so the API URL is probably wrong."
     )
     if not base.endswith("/api"):
@@ -461,7 +477,7 @@ class Client:
                     status_code=response.status_code,
                 )
 
-            if _is_web_page(response):
+            if _is_web_page(response) or _is_web_app_refusing_a_write(response):
                 raise APIError(
                     _web_page_message(api_url, method, path),
                     status_code=response.status_code,

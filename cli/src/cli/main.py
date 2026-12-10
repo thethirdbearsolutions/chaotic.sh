@@ -1440,8 +1440,12 @@ def status():
                     pass
             else:
                 console.print(f"  [green]✓[/green] Logged in as: [bold]{esc(user['name'])}[/bold] ({esc(user['email'])})")
-        except Exception:
+        except Exception as e:
             console.print("  [yellow]![/yellow] Auth token set but unable to verify")
+            # A wrong API URL is the likeliest cause, and `status` is where
+            # a person looks first: say so (CHT-1688).
+            if isinstance(e, APIError) and isinstance(e.detail, dict) and e.detail.get("error_code") == "not_the_api":
+                console.print(f"    [dim]↳ {esc(str(e))}[/dim]")
     else:
         console.print("  [red]✗[/red] Not logged in")
 

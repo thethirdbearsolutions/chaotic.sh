@@ -627,16 +627,16 @@ class TestWebPageIsNotTheApi:
     def test_names_the_url_and_suggests_api(self):
         err = self._request(_HtmlResponse())
         msg = str(err)
-        assert "http://127.0.0.1:24267 answered GET /teams with a web page" in msg
+        assert "http://127.0.0.1:24267 answered GET /teams as the web app" in msg
         assert "http://127.0.0.1:24267/api" in msg
         assert err.detail["error_code"] == "not_the_api"
 
     def test_sniffs_html_without_a_content_type(self):
-        assert "web page" in str(self._request(_HtmlResponse(content_type=None)))
+        assert "as the web app" in str(self._request(_HtmlResponse(content_type=None)))
 
     def test_a_proxy_error_page_on_the_api_url_does_not_suggest_api_again(self):
         msg = str(self._request(_HtmlResponse(status_code=502), url="https://chaotic.example.com/api/"))
-        assert "https://chaotic.example.com/api answered GET /teams with a web page" in msg
+        assert "https://chaotic.example.com/api answered GET /teams as the web app" in msg
         assert "/api/api" not in msg and "usually at" not in msg
 
     def test_json_is_untouched(self, mock_client_request):
@@ -654,4 +654,52 @@ class TestWebPageIsNotTheApi:
             result = cli_runner.invoke(cli, ["team", "list"])
         out = " ".join(result.output.split())
         assert result.exit_code != 0
-        assert "with a web page, not the Chaotic API" in out and "No teams" not in out
+        assert "as the web app, not the Chaotic API" in out and "No teams" not in out
+
+
+class _Bare405:
+    """Starlette's answer to a write on the web app's GET-only catch-all."""
+
+    status_code = 405
+    headers = {"allow": "GET", "content-type": "application/json"}
+    content = b'{"detail":"Method Not Allowed"}'
+    is_success = False
+
+    def json(self):
+        return {"detail": "Method Not Allowed"}
+
+
+class TestWriteToTheWebApp:
+    def test_a_write_gets_the_same_hint(self):
+        with patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value="http://127.0.0.1:24267"), \
+             patch("cli.client.get_api_key", return_value="test-key"):
+            http = _MethodDispatchMock()
+            http.method_response = _Bare405()
+            mock_httpx.return_value.__enter__.return_value = http
+            with pytest.raises(APIError) as exc_info:
+                Client()._request("POST", "/projects/p1/issues", {"title": "x"})
+        assert "answered POST /projects/p1/issues as the web app" in str(exc_info.value)
+        assert "http://127.0.0.1:24267/api" in str(exc_info.value)
+
+    def test_an_api_405_with_more_methods_is_left_alone(self, mock_client_request):
+        response = MockResponse(405, {"detail": "Method Not Allowed"})
+        response.headers = {"allow": "GET, POST"}
+        mock_client_request.method_response = response
+        with pytest.raises(APIError) as exc_info:
+            Client()._request("PUT", "/teams/t1", {})
+        assert str(exc_info.value) == "Method Not Allowed"
+
+
+class TestStatusNamesAWrongUrl:
+    def test_status_shows_the_hint(self, cli_runner, patched_auth):
+        from cli.main import cli, client
+
+        err = APIError("http://x answered GET /auth/me as the web app, not the Chaotic API.",
+                       status_code=200, detail={"error_code": "not_the_api"})
+        with patch.object(client, "get_me", side_effect=err), \
+             patch("cli.main.get_current_team", return_value=None), \
+             patch("cli.main.get_current_project", return_value=None):
+            result = cli_runner.invoke(cli, ["status"])
+        out = " ".join(result.output.split())
+        assert "unable to verify" in out and "as the web app, not the Chaotic API" in out
