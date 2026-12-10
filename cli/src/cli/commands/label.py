@@ -4,7 +4,7 @@ import sys
 import click
 from ..markup import Table, esc
 
-from .shared import _client, console, resolve_content_value
+from .shared import _client, console, fetch_all_labels, resolve_content_value
 
 
 def _main():
@@ -27,7 +27,8 @@ def register(cli):
     def label_list():
         """List labels in current team."""
         m = _main()
-        labels = _client().get_labels(m.get_current_team())
+        # Every label, not the API's first page of 100 (CHT-1714).
+        labels = fetch_all_labels(m.get_current_team())
         if m.is_json_output():
             m.output_json(labels or [])
             return
