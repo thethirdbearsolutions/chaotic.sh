@@ -159,11 +159,80 @@ export function formatActivityActor(activity) {
 const intentVerb = (v) => (String(v || '').toLowerCase() === 'claim' ? 'start' : 'close');
 
 /**
+ * An issue's identifier, bold: from the caller's `identifierOf` (the
+ * epic page's tickets, the issue page's parent), else from the issues
+ * this page holds; null when unknown (PR #627 review).
+ */
+function issueRef(id, identifierOf) {
+    if (!id) return null;
+    const known = identifierOf?.(id)
+        || getStoredIssue(id)?.identifier
+        || (getIssues() || []).find(i => i.id === id)?.identifier;
+    return known ? `<strong>${escapeHtml(known)}</strong>` : null;
+}
+
+/** An estimate as the issue's project names it (a size on a t-shirt scale). */
+function estimateText(value, activity) {
+    const projectId = getStoredIssue(activity.issue_id)?.project_id || getCurrentDetailIssue()?.project_id;
+    const number = Number(value);
+    if (Number.isNaN(number)) return String(value);
+    const label = formatEstimate(number, projectId);
+    return label === '1 points' ? '1 point' : label;
+}
+
+/** A stored due date ("2026-12-24 00:00:00+00:00") as its calendar day. */
+function dueDateText(value) {
+    const day = new Date(String(value).replace(' ', 'T'));
+    return Number.isNaN(day.getTime()) ? String(value) : day.toLocaleDateString(undefined, { timeZone: 'UTC' });
+}
+
+/**
+ * An `updated` activity in words (CHT-1754): "Moved under ENG-19",
+ * "Renamed to ...", not "Updated parent_id". A field this has no words
+ * for reads "Updated <field>", without "_id" and underscores.
+ */
+function describeFieldUpdate(activity, fieldLabels, identifierOf) {
+    const { field_name: field, old_value: oldValue, new_value: newValue } = activity;
+    const has = (v) => v !== null && v !== undefined && v !== '';
+    switch (field) {
+        case 'parent_id': {
+            if (!has(newValue)) return 'Removed from its parent issue';
+            const ref = issueRef(newValue, identifierOf);
+            return ref ? `Moved under ${ref}` : 'Moved under another issue';
+        }
+        case 'title': {
+            if (!has(newValue)) return 'Renamed';
+            const title = newValue.length > 100 ? `${newValue.substring(0, 100)}...` : newValue;
+            return `Renamed to <strong>${escapeHtml(title)}</strong>`;
+        }
+        case 'description':
+            if (!has(newValue)) return 'Removed the description';
+            return has(oldValue) ? 'Edited the description' : 'Added a description';
+        case 'estimate':
+            if (!has(newValue)) return 'Removed the estimate';
+            return has(oldValue)
+                ? `Changed the estimate from <strong>${escapeHtml(estimateText(oldValue, activity))}</strong> to <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`
+                : `Estimated at <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`;
+        case 'due_date': {
+            if (!has(newValue)) return 'Removed the due date';
+            return `Set the due date to <strong>${escapeHtml(dueDateText(newValue))}</strong>`;
+        }
+        default: {
+            const label = fieldLabels[field]
+                || String(field).replace(/_id$/, '').replace(/_/g, ' ').trim();
+            return `Updated ${escapeHtml(label)}`;
+        }
+    }
+}
+
+/**
  * Format activity text for display
  * @param {Object} activity - Activity object
+ * @param {{identifierOf?: function(string): (string|undefined)}} [context]
+ *   what the caller knows: an issue id's identifier (CHT-1754)
  * @returns {string} Formatted HTML text
  */
-export function formatActivityText(activity) {
+export function formatActivityText(activity, context = {}) {
     const fieldLabels = {
         'status': 'status',
         'priority': 'priority',
@@ -261,10 +330,9 @@ export function formatActivityText(activity) {
                     ? `Changed type from <strong>${escapeHtml(formatIssueType(activity.old_value))}</strong> to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`
                     : `Changed type to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`;
             }
-            // Generic update - show field if available
+            // Say what changed in words, not the column name (CHT-1754).
             if (activity.field_name) {
-                const field = fieldLabels[activity.field_name] || escapeHtml(activity.field_name);
-                return `Updated ${field}`;
+                return describeFieldUpdate(activity, fieldLabels, context.identifierOf);
             }
             return 'Updated issue';
         default: {
@@ -1147,7 +1215,9 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         gateRitualName: gateFocusRitual(ritualStatus, { canAct: canApproveAttestations() })?.name || null,
                         activitiesTruncated: activities.length >= ACTIVITY_PAGE,
                     }, {
-                        formatText: formatActivityText,
+                        formatText: (a) => formatActivityText(a, {
+                            identifierOf: (id) => (id === issue.parent_id ? issue.parent_identifier : undefined),
+                        }),
                         formatActor: formatActivityActor,
                     })}
 

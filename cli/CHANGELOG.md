@@ -19,9 +19,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, activity feeds now say what changed in words: "Moved under ENG-19", "Renamed to …", "Changed the estimate from 1 point to 2 points". They used to show raw field names such as "Updated parent_id" (CHT-1754).
+- `chaotic issue update --status` and `chaotic issue start` now say when the project's sprint is over budget, with the `sprint close` command that unblocks it, or waiting on rituals, with `chaotic ritual pending`. With only `CHAOTIC_PROJECT` set (no team), they used to fail with "Not authorized to access this team" (CHT-2144).
 - A self-hosted server's access log now hides credentials sent under a disguised parameter name, such as an encoded name (`%2563ode_verifier`) or one ending in `[]`. It used to log their values (CHT-1742).
 - `chaotic label list` now shows every label in the team. It used to stop at the first 100 without saying so (CHT-1714).
-- An agent whose project's sprint is over budget now hears that from `chaotic issue update --status` and `chaotic issue start`, with the `sprint close` command that fixes it; a sprint waiting on rituals is named the same way. With `CHAOTIC_PROJECT` set and no team, it used to read "Not authorized to access this team" (CHT-2144).
 - In the web app, Sign off on a gate that needs a note, in the Inbox or on the ticket page, now asks for the note first and sends it with the decision. It used to fail with "requires a note" and decide nothing (CHT-2203).
 - In the web app, moving from one issue to another no longer makes the page jump. The issue no longer rearranges itself as it finishes loading, and the page no longer shifts left and right. A newly opened issue starts at the top, and the browser's Back button returns you to where you had scrolled (CHT-2205).
 - Deleting your account, or an agent, now removes its inbox. Entries it caused for others, such as an assignment or a mention, no longer name it as the sender, so the web app stops offering "Reassign back" to an account that is gone. Upgrading also cleans up after earlier deletes (CHT-1540).

@@ -322,7 +322,7 @@ function activityRows(activities, identifiers) {
             <div class="activity-icon" aria-hidden="true">${getActivityIcon(a.activity_type)}</div>
             <div class="activity-content">
                 ${identifiers.get(a.issue_id) ? `<span class="epic-page-tag">${escapeHtml(identifiers.get(a.issue_id))}</span>` : ''}
-                <span class="activity-text">${formatActivityText(a)}</span>
+                <span class="activity-text">${formatActivityText(a, { identifierOf: (id) => identifiers.get(id) })}</span>
                 <span class="activity-actor">by ${escapeHtml(formatActivityActor(a))}</span>
                 <span class="activity-time">${formatTimeAgo(a.created_at)}</span>
             </div>
