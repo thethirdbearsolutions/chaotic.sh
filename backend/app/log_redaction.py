@@ -13,7 +13,8 @@ and the filter still covers responses sent outside every middleware. In a
 logged request target it redacts
 
 * the value of a credential parameter (``CREDENTIAL_PARAMS``, any case,
-  percent-encoded names included), whatever the value looks like: this is
+  percent-encoded names included, however many layers, and with an array
+  suffix such as ``[]``), whatever the value looks like: this is
   what hides a login JWT sent as ``/ws?token=``, which the web app did
   until CHT-1603 and a client that still uses the deprecated path does;
 * every secret this server mints, anywhere in the line, by its exact shape
@@ -102,8 +103,25 @@ def _hides_secret(text: str) -> bool:
     return False
 
 
+# What a client can append to a parameter name: an array or object
+# suffix (``code_verifier[]``, ``code_verifier[0]``).
+_NAME_DECORATION = re.compile(r"(\[[^\]]*\])+$")
+
+
 def _is_credential_name(name: str) -> bool:
-    return unquote_plus(name).strip().lower() in CREDENTIAL_PARAMS
+    """A credential parameter's name, however disguised (CHT-1742):
+    percent-decoded up to ``_MAX_DECODE`` layers (``%2563ode_verifier``),
+    any case, without surrounding space or an array suffix
+    (``code_verifier[]``)."""
+    for _ in range(_MAX_DECODE + 1):
+        bare = _NAME_DECORATION.sub("", name.strip()).strip().lower()
+        if bare in CREDENTIAL_PARAMS:
+            return True
+        decoded = unquote_plus(name)
+        if decoded == name:
+            return False
+        name = decoded
+    return False
 
 
 def redact_query(query: str) -> str:

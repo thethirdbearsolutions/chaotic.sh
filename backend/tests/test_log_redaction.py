@@ -133,7 +133,12 @@ class TestRequestTarget:
     def test_credential_names_whatever_the_value(self, name):
         assert redact_request_target(f"/p?{name}=anything&team_id=t") == f"/p?{name}={REDACTED}&team_id=t"
 
-    @pytest.mark.parametrize("name", ["TOKEN", "Access_Token", "%74oken", "+token"])
+    @pytest.mark.parametrize("name", [
+        "TOKEN", "Access_Token", "%74oken", "+token",
+        # Disguised past one decode or with an array suffix (CHT-1742).
+        "%2563ode_verifier", "%25252563ode_verifier", "code_verifier%5B%5D", "code_verifier[]",
+        "password[0]", "%2570assword%255B%255D", "jwt%5Ba%5D%5Bb%5D",
+    ])
     def test_credential_names_any_case_or_encoding(self, name):
         assert redact_request_target(f"/p?{name}=v") == f"/p?{name}={REDACTED}"
 
@@ -176,6 +181,8 @@ class TestRequestTarget:
             "/api/projects/ck_short?search=ck_123",
             "/p?&&=&x",
             "/plain",
+            # A name that only ends like one, or has text after the suffix.
+            "/p?my_code=1&code[]x=2&notapassword[]=3",
         ],
     )
     def test_left_alone(self, target):
