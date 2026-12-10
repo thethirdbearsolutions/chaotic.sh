@@ -38,20 +38,25 @@ class SprintService:
     async def _get_next_sprint_number(self, project_id: str) -> int:
         """Get the next sprint number for a project.
 
-        Uses MAX of existing sprint numbers extracted from 'Sprint N' names,
-        rather than count, to avoid duplicate names after deletions or gaps.
+        One past the larger of the highest "Sprint N" name and the number
+        of sprints the project has. The highest name alone keeps numbers
+        going after a sprint is deleted; the count keeps them going after
+        the highest one is renamed ("Sprint 202" became "Weather Eye"),
+        which alone would hand out 202 again (CHT-1700). Being past the
+        highest "Sprint N", the new name is never one already taken.
         """
         sprints = await OxydeSprint.objects.filter(project_id=project_id).all()
+        names = {s.name for s in sprints if s.name}
         max_num = 0
-        for s in sprints:
+        for name in names:
             # Extract number from "Sprint N" pattern
-            if s.name and s.name.startswith("Sprint "):
+            if name.startswith("Sprint "):
                 try:
-                    num = int(s.name.split(" ", 1)[1])
+                    num = int(name.split(" ", 1)[1])
                     max_num = max(max_num, num)
                 except (ValueError, IndexError):
                     pass
-        return max_num + 1
+        return max(max_num, len(sprints)) + 1
 
     async def _get_project_default_budget(self, project_id: str) -> int | None:
         """Get the project's default sprint budget."""

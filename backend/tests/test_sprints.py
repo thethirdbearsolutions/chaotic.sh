@@ -1742,3 +1742,33 @@ async def test_an_activation_that_loses_the_race_is_a_409(client, auth_headers, 
     await planned.refresh()
     assert planned.status == SprintStatus.PLANNED
     assert await OxydeSprint.objects.filter(project_id=test_project.id, status=SprintStatus.ACTIVE).count() == 1
+
+
+@pytest.mark.asyncio
+async def test_rotation_never_reuses_a_renamed_sprints_number(db, test_project):
+    """CHT-1700: renaming the highest-numbered sprint ("Sprint 2" became
+    "Weather Eye") used to free its number, so the next rotation named a
+    second "Sprint 2"."""
+    from app.oxyde_models.sprint import OxydeSprint
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    current, planned = await service.ensure_sprints_exist(test_project.id)
+    assert (current.name, planned.name) == ("Sprint 1", "Sprint 2")
+    planned.name = "Weather Eye"
+    await planned.save(update_fields={"name"})
+
+    await service.close_sprint(current)  # Weather Eye becomes active; a new planned one appears
+    names = [s.name for s in await OxydeSprint.objects.filter(project_id=test_project.id).all()]
+    assert sorted(names) == ["Sprint 1", "Sprint 3", "Weather Eye"]
+
+
+@pytest.mark.asyncio
+async def test_next_number_still_skips_past_a_deleted_sprint(db, test_project):
+    from app.oxyde_models.sprint import OxydeSprint
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    for name in ("Sprint 1", "Sprint 5"):
+        await OxydeSprint.objects.create(project_id=test_project.id, name=name, status=SprintStatus.COMPLETED)
+    assert await service._get_next_sprint_number(test_project.id) == 6
