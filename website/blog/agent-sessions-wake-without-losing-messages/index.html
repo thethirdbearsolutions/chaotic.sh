@@ -137,15 +137,16 @@ handling.</p>
       </select></label>
     <button type="button" id="wb-play">Play</button>
   </div>
-  <svg id="wb-svg" viewBox="0 0 720 220" role="img" aria-label="Timeline of the old loop and the new loop"></svg>
+  <div class="wb-scroll"><svg id="wb-svg" viewBox="0 0 720 220" role="img" aria-label="Timeline of the old loop and the new loop"></svg></div>
   <p class="wb-tally" id="wb-tally" aria-live="polite"></p>
   <p class="wb-key">Ticks on the top row are the sender's comments. On each loop's row: a bar is the 15-second handling of one comment, a dot is a wake-up, a red tick is a failed wait, and a square is where the loop stopped.</p>
 </div>
 <style>
-.wake-bench { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 14px 16px; margin: 1.4em 0; font-size: 0.95rem; }
+.wake-bench { border: 1px solid var(--blog-line); border-radius: 10px; padding: 14px 16px; margin: 1.4em 0; font-size: 0.95rem; }
 .wb-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .wb-controls select { max-width: 100%; }
-#wb-svg { width: 100%; height: auto; margin-top: 10px; display: block; }
+.wb-scroll { overflow-x: auto; margin-top: 10px; }
+#wb-svg { width: 100%; min-width: 600px; height: auto; display: block; }
 #wb-svg text { font: 12px ui-sans-serif, system-ui, sans-serif; fill: currentColor; }
 .wb-tally { margin: 8px 0 0; font-weight: 600; }
 .wb-key { margin: 6px 0 0; opacity: 0.75; font-size: 0.85rem; }
@@ -187,7 +188,8 @@ handling.</p>
       else { var all = ['m1', 'm2', 'm3'], miss = all.filter(function (m) { return handled.indexOf(m) < 0; }); notes.push(name + ' handled ' + (handled.join(', ') || 'nothing yet') + (upTo >= T && miss.length ? '; ' + miss.join(', ') + ' never' : '')); }
     });
     if (upTo < T) el('line', { x1: x(upTo), x2: x(upTo), y1: 10, y2: 200, stroke: 'currentColor', 'stroke-opacity': 0.4, 'stroke-dasharray': '3 3' });
-    tally.textContent = notes.join('. ') + '.';
+    var t = notes.join('. ') + '.';
+    if (tally.textContent !== t) tally.textContent = t;
   }
   function play() { cancelAnimationFrame(raf); var start = null; btn.disabled = true;
     function step(ts) { if (start == null) start = ts; var t = (ts - start) / 1000 * 8; draw(t); if (t < T) raf = requestAnimationFrame(step); else { draw(T); btn.disabled = false; } }
