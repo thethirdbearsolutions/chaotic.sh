@@ -4,6 +4,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from app.oxyde_models.user import OxydeUser as User
 from app.auth.access import Access, access_of, authorize
+from app.auth.actor import INTERACTIVE_HEADER, interactive_header, set_actor
 from app.config import get_settings
 from app.auth.credentials import CredentialError, CredentialKind, Principal, classify, rest_resolver
 from app.services.api_key_service import APIKeyService
@@ -124,6 +125,9 @@ async def get_current_user(
     # For a route that needs more than the user: which credential this
     # request came with (CurrentPrincipal).
     request.state.principal = principal
+    # Who is acting, for the code below the route (CHT-1432): reset at
+    # the end of the request by ActorScopeMiddleware.
+    set_actor(principal, interactive=interactive_header(request.headers.get(INTERACTIVE_HEADER)))
     return principal.user
 
 

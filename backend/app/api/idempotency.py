@@ -109,6 +109,7 @@ from fastapi.responses import Response
 from fastapi.routing import APIRoute
 from oxyde import IntegrityError, execute_raw
 
+from app.auth.actor import INTERACTIVE_HEADER
 from app.api.deps import CurrentPrincipal
 from app.db.transactions import atomic
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
@@ -118,8 +119,8 @@ logger = logging.getLogger(__name__)
 
 HEADER = "Idempotency-Key"
 REPLAYED_HEADER = "Idempotent-Replayed"
-# What a resend must also match: it changes what update_issue does.
-INTERACTIVE_HEADER = "X-Chaotic-Interactive"
+# What a resend must also match, INTERACTIVE_HEADER (app.auth.actor):
+# it changes what update_issue does.
 
 # How long an answer is replayed.
 REPLAY_WINDOW = timedelta(hours=24)

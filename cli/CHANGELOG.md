@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic auth whoami` now says what you are signed in with: an API key by its name and id, a password login, the mobile app's sign-in, or an OAuth connection, so you can tell which key a script or agent is using. `GET /api/auth/me` returns it as `credential` (CHT-1432).
 - In the web app's command palette (Ctrl/⌘+K), typing an issue's key, its project key and number such as `eng-7`, now offers "Open ENG-7" as the first entry, so you can jump straight to an issue you know. Clicking a palette entry with the mouse, which did nothing before, now works (CHT-2207).
 - In the web app, an issue you open from a link or by reloading now has previous and next arrows, and the ←/→ and j/k keys work: from ENG-5 they go to ENG-4 and ENG-6, skipping numbers that were deleted (up to 50 in a row). Before, these appeared only when you came from a list (CHT-2206).
 - In the web app, page addresses now name the project by its short key, the prefix of its issue numbers, so you can type `/issues?project=eng` yourself. They used to carry a long internal id. Old links with the id still open, and the address bar then shows the key (CHT-2204).

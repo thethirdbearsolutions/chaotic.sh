@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi import Request
 import os
 
+from app.auth.actor import ActorScopeMiddleware
 from app.config import Settings, get_settings
 from app.oxyde_db import init_oxyde, close_oxyde, bootstrap_if_empty, verify_migrations_current
 from app.api import api_router
@@ -298,6 +299,9 @@ app.add_exception_handler(OAuthHTTPError, oauth_error_handler)
 # /api responses are never cached (CHT-1874); an endpoint that sets its
 # own Cache-Control keeps it.
 app.add_middleware(ApiNoStoreMiddleware)
+
+# Each request's actor (CHT-1432) ends with the request.
+app.add_middleware(ActorScopeMiddleware)
 
 # Compress responses for any client that accepts gzip (CHT-1874), so a
 # self-hosted server is compressed whatever proxy, if any, sits in front.
