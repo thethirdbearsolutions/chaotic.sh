@@ -72,3 +72,36 @@ def test_team_wide_refusals_say_why(lane, args):
     assert result.exit_code != 0
     assert "scoped to one project" in result.output, result.output
     assert "Not authorized to access this team" not in result.output
+
+
+@pytest.mark.parametrize("team_from_env", [False, True])
+def test_arrears_refusal_names_the_arrears_with_the_project_from_the_environment(
+    lane, api_client, test_project, monkeypatch, team_from_env,
+):
+    """CHT-2144: a project-scoped identity with CHAOTIC_PROJECT set,
+    refused a status change because its project's sprint is over budget,
+    is told about the arrears. Formatting the refusal reads the current
+    team and project, and with the variable set that first read asks the
+    server. With no team set it asks for the projects of no team, which
+    is refused, and that 403 ("Not authorized to access this team")
+    replaced the arrears message."""
+    from cli.main import cli as chaotic_cli
+
+    key, team_id, mine, _ = lane
+    sprint = api_client.get_current_sprint(test_project["id"])
+    api_client.update_sprint(sprint["id"], budget=1)
+    for title in ("spend one", "spend two"):
+        api_client.update_issue(api_client.create_issue(test_project["id"], title)["id"], status="done")
+
+    monkeypatch.setenv("CHAOTIC_API_KEY", key)
+    if team_from_env:
+        monkeypatch.setenv("CHAOTIC_TEAM", team_id)
+    monkeypatch.setenv("CHAOTIC_PROJECT", test_project["key"])
+    for args in (["issue", "update", mine["identifier"], "--status", "done"],
+                 ["issue", "start", mine["identifier"]]):
+        result = CliRunner().invoke(chaotic_cli, args)
+        assert result.exit_code != 0
+        output = " ".join(result.output.split())
+        assert f"in project {test_project['key']} is in arrears (2/1 points)" in output, output
+        assert f"chaotic sprint close {sprint['id']} --project {test_project['key']}" in output
+        assert "Not authorized" not in output and "scoped to one project" not in output

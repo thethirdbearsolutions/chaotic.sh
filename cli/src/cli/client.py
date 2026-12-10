@@ -507,11 +507,22 @@ class Client:
         """
         from cli.config import get_current_project, get_current_team
 
+        # Building an error must never raise its own (CHT-2144). With
+        # CHAOTIC_TEAM or CHAOTIC_PROJECT set, the first read of the
+        # current team or project asks the server, and a project-scoped
+        # session identity is refused that team-wide lookup: its 403
+        # replaced the arrears refusal being formatted. Without the
+        # current team and project, give no switch step; the close names
+        # the project and sprint itself.
+        try:
+            current_team, current_project = get_current_team(), get_current_project()
+        except Exception:
+            return ""
         steps = []
         team_id = detail.get("team_id")
-        if team_id and team_id != get_current_team():
+        if team_id and team_id != current_team:
             steps.append(f"`chaotic team use {team_id}`")
-        if detail.get("project_id") != get_current_project():
+        if detail.get("project_id") != current_project:
             steps.append(f"`chaotic project use {detail['project_key']}`")
         return " then ".join(steps)
 

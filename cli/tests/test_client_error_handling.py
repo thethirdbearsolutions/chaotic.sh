@@ -301,6 +301,26 @@ class TestRefusalNamesProject:
         msg = self._fmt(detail, team="t-other", project="p-oth")
         assert msg == "Sprint in project OTH is in limbo. Run `chaotic ritual pending` to see what to do next."
 
+    @pytest.mark.parametrize("failing", ["cli.config.get_current_team", "cli.config.get_current_project"])
+    def test_a_failing_current_lookup_keeps_the_arrears_refusal(self, failing):
+        """CHT-2144: with CHAOTIC_PROJECT set, reading the current project
+        can ask the server, and a refusal there must not replace the
+        arrears refusal being formatted."""
+        from cli.client import APIError as ClientAPIError
+        with patch("cli.config.get_current_team", return_value="t-cur"), \
+             patch("cli.config.get_current_project", return_value="p-cur"), \
+             patch(failing, side_effect=ClientAPIError("Not authorized to access this team", status_code=403)):
+            msg = Client()._format_error(self.ARREARS)
+        assert msg.startswith("Sprint 9 in project OTH is in arrears (4/3 points).")
+        assert "`chaotic sprint close s-9 --project OTH`" in msg
+        assert "Not authorized" not in msg and "use " not in msg
+
+    def test_a_failing_current_lookup_keeps_the_limbo_refusal(self):
+        detail = {"pending_rituals": [], "sprint_id": "s-9", "project_id": "p-oth", "project_key": "OTH"}
+        with patch("cli.config.get_current_project", side_effect=RuntimeError("lookup failed")):
+            msg = Client()._format_error(detail)
+        assert msg == "Sprint in project OTH is in limbo. Run `chaotic ritual pending` to see what to do next."
+
     def test_old_server_limbo_keeps_old_advice(self):
         msg = self._fmt({"pending_rituals": [], "sprint_id": "s"})
         assert msg == "Sprint is in limbo. Run `chaotic ritual pending` to see what to do next."
