@@ -1769,8 +1769,11 @@ async def test_next_number_is_past_a_hand_made_higher_name(db, test_project):
     from app.oxyde_models.sprint import OxydeSprint
     from app.services.sprint_service import SprintService
 
-    for name in ("Sprint 1", "Sprint 5", "Sprint ５", "Sprint 1_000", " Sprint 9"):
+    for name in ("Sprint 1", "Sprint 5", "Sprint ９", "Sprint 1_000"):
         await OxydeSprint.objects.create(project_id=test_project.id, name=name, status=SprintStatus.COMPLETED)
-    # Only "Sprint <ASCII digits>" counts: not a full-width digit, an
-    # underscore or a leading space (PR #622 review).
+    # Only "Sprint <ASCII digits>" counts: not a full-width digit or an
+    # underscore, either of which would give 10 or 1001 (PR #622 review).
     assert await SprintService()._get_next_sprint_number(test_project.id) == 6
+    # Spaces around a name typed by hand don't hide its number (PR #624).
+    await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 7 ", status=SprintStatus.COMPLETED)
+    assert await SprintService()._get_next_sprint_number(test_project.id) == 8

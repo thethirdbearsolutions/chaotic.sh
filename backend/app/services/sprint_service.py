@@ -2,14 +2,13 @@
 
 Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 """
+import re
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.project import OxydeProject
-import re
-
 from app.enums import SprintStatus
 from app.enums import IssueStatus
 from app.schemas.sprint import SprintUpdate
@@ -49,15 +48,18 @@ class SprintService:
         going when the newest sprint is renamed ("Sprint 12" became
         "Launch week"), which the highest name alone would hand out
         again. Being past the highest "Sprint N", the new name is never
-        one already taken. A number can still come back when a hand-made
+        one already taken, for one writer at a time: two concurrent
+        rotations can still pick the same name. A number can still come
+        back when a hand-made
         "Sprint N" ran ahead of the count and the sprint after it is
-        renamed; only a stored number would rule that out (CHT-2221).
+        renamed. A stored number would rule both out (CHT-2221).
         """
         sprints = await OxydeSprint.objects.filter(project_id=project_id).all()
         max_num = 0
         for sprint in sprints:
-            # Only "Sprint <ASCII digits>" counts (PR #622 review).
-            match = _AUTO_NAME.fullmatch(sprint.name or "")
+            # Only "Sprint <ASCII digits>" counts, spaces around it aside
+            # (PR #622 and #624 reviews).
+            match = _AUTO_NAME.fullmatch((sprint.name or "").strip())
             if match:
                 max_num = max(max_num, int(match.group(1)))
         return max(max_num, len(sprints)) + 1
