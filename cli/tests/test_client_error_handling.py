@@ -624,3 +624,175 @@ class TestTicketRitualErrorRendering:
         text = Client()._format_ticket_ritual_error(self._detail("old-style"))
         assert "Pending ritual: old-style" in text
         assert "chaotic ritual attest old-style --ticket CHT-9" in text
+
+
+class _HtmlResponse:
+    """The web app's catch-all page, as the server answers an unknown
+    path outside /api (CHT-1688)."""
+
+    def __init__(self, status_code=200, content_type="text/html; charset=utf-8",
+                 body=b"<!DOCTYPE html>\n<html><head><title>Chaotic</title></head></html>"):
+        self.status_code = status_code
+        self.headers = {"content-type": content_type} if content_type else {}
+        self.content = body
+
+    @property
+    def is_success(self):
+        return 200 <= self.status_code < 300
+
+    def json(self):
+        raise ValueError("not JSON")
+
+
+class TestWebPageIsNotTheApi:
+    """CHT-1688: an API URL without /api gets the web app's page, which
+    the CLI used to read as an empty answer ("No teams exist")."""
+
+    def _request(self, response, url="http://127.0.0.1:24267"):
+        with patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value=url), \
+             patch("cli.client.get_api_key", return_value="test-key"):
+            http = _MethodDispatchMock()
+            http.method_response = response
+            mock_httpx.return_value.__enter__.return_value = http
+            with pytest.raises(APIError) as exc_info:
+                Client()._request("GET", "/teams?limit=1000")
+        return exc_info.value
+
+    def test_names_the_url_and_suggests_api(self):
+        err = self._request(_HtmlResponse())
+        msg = str(err)
+        assert "http://127.0.0.1:24267 answered GET /teams as the web app" in msg
+        assert "http://127.0.0.1:24267/api" in msg
+        assert err.detail["error_code"] == "not_the_api"
+
+    def test_sniffs_html_without_a_content_type(self):
+        assert "as the web app" in str(self._request(_HtmlResponse(content_type=None)))
+
+    def test_a_proxy_error_page_says_proxy_not_wrong_url(self):
+        """PR #621 review, 1: a 502/503/413 HTML page from nginx on a
+        correct URL is not a wrong URL."""
+        for status in (502, 503, 413):
+            msg = str(self._request(_HtmlResponse(status_code=status), url="https://chaotic.example.com/api/"))
+            assert f"with an HTML error page (HTTP {status})" in msg and "proxy or gateway" in msg
+            assert "probably wrong" not in msg and "/api/api" not in msg
+
+    def test_the_web_app_on_an_api_url_suggests_an_older_server(self):
+        """PR #621 review, 2: the catch-all also answers /api paths an
+        older server lacks."""
+        msg = str(self._request(_HtmlResponse(), url="https://chaotic.example.com/api"))
+        assert "older than this CLI" in msg and "usually at" not in msg
+
+    def test_a_redirect_names_where_it_goes(self):
+        response = _HtmlResponse(status_code=301)
+        response.headers["location"] = "https://chaotic.example.com/api/teams"
+        msg = str(self._request(response, url="http://chaotic.example.com/api"))
+        assert "redirect to https://chaotic.example.com/api/teams" in msg
+
+    def test_a_query_in_the_url_is_left_out_of_the_suggestion(self):
+        msg = str(self._request(_HtmlResponse(), url="http://127.0.0.1:24267?x=1"))
+        assert "http://127.0.0.1:24267/api:" in msg and "?x=1" not in msg
+
+    def test_sniffs_past_a_bom_or_comment(self):
+        for body in (b"\xef\xbb\xbf<!DOCTYPE html><html></html>", b"<!-- built --><html></html>"):
+            assert "as the web app" in str(self._request(_HtmlResponse(content_type=None, body=body)))
+
+    def test_a_download_that_is_the_web_page_is_refused(self):
+        """PR #621 review, 3: no Content-Disposition, so not a file."""
+        with patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value="http://127.0.0.1:24267"), \
+             patch("cli.client.get_api_key", return_value="test-key"):
+            http = _MethodDispatchMock()
+            http.method_response = _HtmlResponse()
+            mock_httpx.return_value.__enter__.return_value = http
+            with pytest.raises(APIError) as exc_info:
+                Client()._request("GET", "/attachments/a1/content", raw=True)
+            assert "as the web app" in str(exc_info.value)
+            page = _HtmlResponse()
+            page.headers["content-disposition"] = 'attachment; filename="page.html"'
+            http.method_response = page
+            got = Client()._request("GET", "/attachments/a1/content", raw=True)
+            assert got["content_disposition"].startswith("attachment")
+
+    def test_json_is_untouched(self, mock_client_request):
+        mock_client_request.method_response = MockResponse(200, [{"id": "t1"}])
+        assert Client()._request("GET", "/teams") == [{"id": "t1"}]
+
+    def test_the_team_command_says_so_instead_of_no_teams(self, cli_runner, monkeypatch, patched_auth):
+        from cli.main import cli
+
+        with patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value="http://127.0.0.1:24267"):
+            http = _MethodDispatchMock()
+            http.method_response = _HtmlResponse()
+            mock_httpx.return_value.__enter__.return_value = http
+            result = cli_runner.invoke(cli, ["team", "list"])
+        out = " ".join(result.output.split())
+        assert result.exit_code != 0
+        assert "as the web app, not the Chaotic API" in out and "No teams" not in out
+
+
+class _Bare405:
+    """Starlette's answer to a write on the web app's GET-only catch-all."""
+
+    status_code = 405
+    headers = {"allow": "GET", "content-type": "application/json"}
+    content = b'{"detail":"Method Not Allowed"}'
+    is_success = False
+
+    def json(self):
+        return {"detail": "Method Not Allowed"}
+
+
+class TestWriteToTheWebApp:
+    def test_a_write_gets_the_same_hint(self):
+        with patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value="http://127.0.0.1:24267"), \
+             patch("cli.client.get_api_key", return_value="test-key"):
+            http = _MethodDispatchMock()
+            http.method_response = _Bare405()
+            mock_httpx.return_value.__enter__.return_value = http
+            with pytest.raises(APIError) as exc_info:
+                Client()._request("POST", "/projects/p1/issues", {"title": "x"})
+        assert "answered POST /projects/p1/issues as the web app" in str(exc_info.value)
+        assert "http://127.0.0.1:24267/api" in str(exc_info.value)
+
+    def test_an_api_405_with_more_methods_is_left_alone(self, mock_client_request):
+        response = MockResponse(405, {"detail": "Method Not Allowed"})
+        response.headers = {"allow": "GET, POST"}
+        mock_client_request.method_response = response
+        with pytest.raises(APIError) as exc_info:
+            Client()._request("PUT", "/teams/t1", {})
+        assert str(exc_info.value) == "Method Not Allowed"
+
+
+class TestStatusNamesAWrongUrl:
+    def _invoke(self, cli_runner, args):
+        from cli.main import cli, client
+
+        # Other tests replace the shared client's methods with mocks; this
+        # one needs the real ones, down to _request.
+        with patch.object(client, "get_me", Client.get_me.__get__(client)), \
+             patch.object(client, "get_teams", Client.get_teams.__get__(client)), \
+             patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value="http://127.0.0.1:24267"), \
+             patch("cli.client.get_api_key", return_value="test-key"), \
+             patch("cli.main.get_current_team", return_value=None), \
+             patch("cli.main.get_current_project", return_value=None):
+            http = _MethodDispatchMock()
+            http.method_response = _HtmlResponse()
+            mock_httpx.return_value.__enter__.return_value = http
+            return cli_runner.invoke(cli, args)
+
+    def test_status_shows_the_hint(self, cli_runner, patched_auth):
+        """Through the real _request (PR #621 review, 9)."""
+        out = " ".join(self._invoke(cli_runner, ["status"]).output.split())
+        assert "unable to verify" in out and "as the web app, not the Chaotic API" in out
+
+    def test_json_carries_the_error_code(self, cli_runner, patched_auth):
+        import json as _json
+
+        result = self._invoke(cli_runner, ["team", "list", "--json"])
+        assert result.exit_code != 0
+        body = _json.loads(result.output)
+        assert body["error_code"] == "not_the_api" and "127.0.0.1:24267/api" in body["error"]

@@ -20,6 +20,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- A CLI pointed at the web address instead of the API, for example `CHAOTIC_API_URL=https://chaotic.example.com` without `/api`, now says the URL looks wrong and suggests the `/api` one, and so does `chaotic status`. It used to read the web page as an empty answer and say "No teams exist" (CHT-1688).
 - Renaming the newest sprint no longer frees its number for the next one. Rename "Sprint 12" to "Launch week" and the next sprint is now "Sprint 13", not a second "Sprint 12" (CHT-1700).
 - An agent whose project's sprint is over budget now hears that from `chaotic issue update --status` and `chaotic issue start`, with the `sprint close` command that fixes it; a sprint waiting on rituals is named the same way. With `CHAOTIC_PROJECT` set and no team, it used to read "Not authorized to access this team" (CHT-2144).
 - The email asking an admin to approve a ritual now goes out only after the ticket change that needs it is saved. A change that then failed on the server and was undone no longer sends one (CHT-1673).

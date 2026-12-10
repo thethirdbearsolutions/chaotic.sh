@@ -115,6 +115,70 @@ _NO_ANSWER = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolEr
 _RETRY_ME = {(409, "idempotency_in_flight"), (503, "idempotency_busy")}
 
 
+def _header(response, name: str) -> str:
+    headers = getattr(response, "headers", None) or {}
+    try:
+        return headers.get(name) or ""
+    except AttributeError:
+        return ""
+
+
+def _is_web_page(response) -> bool:
+    """An HTML answer: the web app (its catch-all route answers any
+    unknown path with its page) or a proxy's page, never the API, which
+    answers JSON (CHT-1688)."""
+    if _header(response, "content-type").lower().startswith("text/html"):
+        return True
+    head = (response.content or b"")[:64].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    return head.startswith((b"<!doctype html", b"<html", b"<!--"))
+
+
+def _is_web_app_refusing_a_write(response) -> bool:
+    """The web app's catch-all serves GET only, so a write it catches gets
+    Starlette's bare 405 with `Allow: GET` rather than the page (CHT-1688
+    loop)."""
+    if response.status_code != 405:
+        return False
+    try:
+        allow = _header(response, "allow").replace(" ", "").upper()
+        body = response.json()
+    except Exception:
+        return False
+    return allow == "GET" and body == {"detail": "Method Not Allowed"}
+
+
+def _web_app_message(api_url: str, method: str, path: str, response) -> str:
+    """Say what an HTML answer most likely means instead of reading it as
+    an empty answer ("No teams exist", CHT-1688). The web app answering
+    (2xx, or its GET-only 405) means the URL misses /api, or, when it
+    ends in /api, a server older than this CLI or a proxy routing /api
+    elsewhere. Any other HTML answer is a page from a proxy or gateway in
+    front of the server: a restart, a rate limit, a size limit (PR #621
+    review)."""
+    base = api_url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    route = f"{method} {path.split('?', 1)[0]}"
+    status = response.status_code
+    if 300 <= status < 400 and _header(response, "location"):
+        return (
+            f"{base} answered {route} with a redirect to {_header(response, 'location')}. "
+            "Set CHAOTIC_API_URL (or `chaotic config set-url`) to where it redirects."
+        )
+    if not (200 <= status < 300 or _is_web_app_refusing_a_write(response)):
+        return (
+            f"{base} answered {route} with an HTML error page (HTTP {status}), not the Chaotic API: "
+            "most likely from a proxy or gateway in front of the server. Check the server, or try again shortly."
+        )
+    if base.endswith("/api"):
+        return (
+            f"{base} answered {route} as the web app, not the Chaotic API: the server may be older than "
+            "this CLI and lack that route, or a proxy routes /api somewhere else."
+        )
+    return (
+        f"{base} answered {route} as the web app, not the Chaotic API, so the API URL is probably wrong. "
+        f"The API is usually at {base}/api: set CHAOTIC_API_URL (or `chaotic config set-url`) to that."
+    )
+
+
 def honours_idempotency_key(method: str, path: str) -> bool:
     """Whether the server answers this write once per Idempotency-Key."""
     bare = path.split("?", 1)[0]
@@ -416,6 +480,13 @@ class Client:
             if attempts is not None:
                 response = attempts.settle(response)
 
+            if raw and response.is_success and _is_web_page(response) and not _header(response, "content-disposition"):
+                # The web app's page, not a file: an attachment always comes
+                # with its Content-Disposition (PR #621 review).
+                message = _web_app_message(api_url, method, path, response)
+                raise APIError(message, status_code=response.status_code,
+                               detail={"error_code": "not_the_api", "message": message})
+
             if raw and response.is_success:
                 headers = getattr(response, "headers", None) or {}
                 return {
@@ -434,6 +505,13 @@ class Client:
                 raise APIError(
                     f"Server returned {response.status_code} with no body",
                     status_code=response.status_code,
+                )
+
+            if _is_web_page(response) or _is_web_app_refusing_a_write(response):
+                message = _web_app_message(api_url, method, path, response)
+                raise APIError(
+                    message, status_code=response.status_code,
+                    detail={"error_code": "not_the_api", "message": message},
                 )
 
             try:
