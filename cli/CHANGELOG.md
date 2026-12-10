@@ -19,6 +19,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Renaming the newest sprint no longer frees its number for the next one. Rename "Sprint 12" to "Launch week" and the next sprint is now "Sprint 13", not a second "Sprint 12" (CHT-1700).
 - An agent whose project's sprint is over budget now hears that from `chaotic issue update --status` and `chaotic issue start`, with the `sprint close` command that fixes it; a sprint waiting on rituals is named the same way. With `CHAOTIC_PROJECT` set and no team, it used to read "Not authorized to access this team" (CHT-2144).
 - In the web app, Sign off on a gate that needs a note, in the Inbox or on the ticket page, now asks for the note first and sends it with the decision. It used to fail with "requires a note" and decide nothing (CHT-2203).
 - In the web app, moving from one issue to another no longer makes the page jump. The issue no longer rearranges itself as it finishes loading, and the page no longer shifts left and right. A newly opened issue starts at the top, and the browser's Back button returns you to where you had scrolled (CHT-2205).

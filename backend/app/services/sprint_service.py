@@ -8,6 +8,8 @@ from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.project import OxydeProject
+import re
+
 from app.enums import SprintStatus
 from app.enums import IssueStatus
 from app.schemas.sprint import SprintUpdate
@@ -28,6 +30,10 @@ class SprintAlreadyActiveError(ValueError):
     active one: a project has exactly one (CHT-1242)."""
 
 
+# The name rotation gives a sprint it creates.
+_AUTO_NAME = re.compile(r"Sprint ([0-9]+)")
+
+
 class SprintService:
     """Service for sprint operations."""
 
@@ -38,20 +44,23 @@ class SprintService:
     async def _get_next_sprint_number(self, project_id: str) -> int:
         """Get the next sprint number for a project.
 
-        Uses MAX of existing sprint numbers extracted from 'Sprint N' names,
-        rather than count, to avoid duplicate names after deletions or gaps.
+        One past the larger of the highest "Sprint N" name and the number
+        of sprints the project has (CHT-1700). The count keeps numbers
+        going when the newest sprint is renamed ("Sprint 12" became
+        "Launch week"), which the highest name alone would hand out
+        again. Being past the highest "Sprint N", the new name is never
+        one already taken. A number can still come back when a hand-made
+        "Sprint N" ran ahead of the count and the sprint after it is
+        renamed; only a stored number would rule that out (CHT-2221).
         """
         sprints = await OxydeSprint.objects.filter(project_id=project_id).all()
         max_num = 0
-        for s in sprints:
-            # Extract number from "Sprint N" pattern
-            if s.name and s.name.startswith("Sprint "):
-                try:
-                    num = int(s.name.split(" ", 1)[1])
-                    max_num = max(max_num, num)
-                except (ValueError, IndexError):
-                    pass
-        return max_num + 1
+        for sprint in sprints:
+            # Only "Sprint <ASCII digits>" counts (PR #622 review).
+            match = _AUTO_NAME.fullmatch(sprint.name or "")
+            if match:
+                max_num = max(max_num, int(match.group(1)))
+        return max(max_num, len(sprints)) + 1
 
     async def _get_project_default_budget(self, project_id: str) -> int | None:
         """Get the project's default sprint budget."""
