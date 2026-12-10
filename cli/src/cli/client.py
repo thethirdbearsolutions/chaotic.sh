@@ -112,6 +112,34 @@ _NO_ANSWER = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolEr
 _RETRY_ME = {(409, "idempotency_in_flight"), (503, "idempotency_busy")}
 
 
+def _is_web_page(response) -> bool:
+    """An HTML answer: the web app (its catch-all route answers any
+    unknown path with its page, 200) or a proxy's error page, never the
+    API, which answers JSON (CHT-1688)."""
+    headers = getattr(response, "headers", None) or {}
+    try:
+        content_type = (headers.get("content-type") or "").lower()
+    except AttributeError:
+        content_type = ""
+    if content_type.startswith("text/html"):
+        return True
+    head = (response.content or b"")[:64].lstrip().lower()
+    return head.startswith(b"<!doctype html") or head.startswith(b"<html")
+
+
+def _web_page_message(api_url: str, method: str, path: str) -> str:
+    """Say the URL is wrong instead of reading a web page as an empty
+    answer ("No teams exist", CHT-1688)."""
+    base = api_url.rstrip("/")
+    message = (
+        f"{base} answered {method} {path.split('?', 1)[0]} with a web page, not the Chaotic API, "
+        "so the API URL is probably wrong."
+    )
+    if not base.endswith("/api"):
+        message += f" The API is usually at {base}/api: set CHAOTIC_API_URL (or `chaotic config set-url`) to that."
+    return message
+
+
 def honours_idempotency_key(method: str, path: str) -> bool:
     """Whether the server answers this write once per Idempotency-Key."""
     bare = path.split("?", 1)[0]
@@ -431,6 +459,13 @@ class Client:
                 raise APIError(
                     f"Server returned {response.status_code} with no body",
                     status_code=response.status_code,
+                )
+
+            if _is_web_page(response):
+                raise APIError(
+                    _web_page_message(api_url, method, path),
+                    status_code=response.status_code,
+                    detail={"error_code": "not_the_api", "message": _web_page_message(api_url, method, path)},
                 )
 
             try:

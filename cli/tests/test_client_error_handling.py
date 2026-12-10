@@ -589,3 +589,69 @@ class TestTicketRitualErrorRendering:
         text = Client()._format_ticket_ritual_error(self._detail("old-style"))
         assert "Pending ritual: old-style" in text
         assert "chaotic ritual attest old-style --ticket CHT-9" in text
+
+
+class _HtmlResponse:
+    """The web app's catch-all page, as the server answers an unknown
+    path outside /api (CHT-1688)."""
+
+    def __init__(self, status_code=200, content_type="text/html; charset=utf-8",
+                 body=b"<!DOCTYPE html>\n<html><head><title>Chaotic</title></head></html>"):
+        self.status_code = status_code
+        self.headers = {"content-type": content_type} if content_type else {}
+        self.content = body
+
+    @property
+    def is_success(self):
+        return 200 <= self.status_code < 300
+
+    def json(self):
+        raise ValueError("not JSON")
+
+
+class TestWebPageIsNotTheApi:
+    """CHT-1688: an API URL without /api gets the web app's page, which
+    the CLI used to read as an empty answer ("No teams exist")."""
+
+    def _request(self, response, url="http://127.0.0.1:24267"):
+        with patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value=url), \
+             patch("cli.client.get_api_key", return_value="test-key"):
+            http = _MethodDispatchMock()
+            http.method_response = response
+            mock_httpx.return_value.__enter__.return_value = http
+            with pytest.raises(APIError) as exc_info:
+                Client()._request("GET", "/teams?limit=1000")
+        return exc_info.value
+
+    def test_names_the_url_and_suggests_api(self):
+        err = self._request(_HtmlResponse())
+        msg = str(err)
+        assert "http://127.0.0.1:24267 answered GET /teams with a web page" in msg
+        assert "http://127.0.0.1:24267/api" in msg
+        assert err.detail["error_code"] == "not_the_api"
+
+    def test_sniffs_html_without_a_content_type(self):
+        assert "web page" in str(self._request(_HtmlResponse(content_type=None)))
+
+    def test_a_proxy_error_page_on_the_api_url_does_not_suggest_api_again(self):
+        msg = str(self._request(_HtmlResponse(status_code=502), url="https://chaotic.example.com/api/"))
+        assert "https://chaotic.example.com/api answered GET /teams with a web page" in msg
+        assert "/api/api" not in msg and "usually at" not in msg
+
+    def test_json_is_untouched(self, mock_client_request):
+        mock_client_request.method_response = MockResponse(200, [{"id": "t1"}])
+        assert Client()._request("GET", "/teams") == [{"id": "t1"}]
+
+    def test_the_team_command_says_so_instead_of_no_teams(self, cli_runner, monkeypatch, patched_auth):
+        from cli.main import cli
+
+        with patch("cli.client.httpx.Client") as mock_httpx, \
+             patch("cli.client.get_api_url", return_value="http://127.0.0.1:24267"):
+            http = _MethodDispatchMock()
+            http.method_response = _HtmlResponse()
+            mock_httpx.return_value.__enter__.return_value = http
+            result = cli_runner.invoke(cli, ["team", "list"])
+        out = " ".join(result.output.split())
+        assert result.exit_code != 0
+        assert "with a web page, not the Chaotic API" in out and "No teams" not in out
