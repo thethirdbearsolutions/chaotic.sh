@@ -163,6 +163,56 @@ const intentVerb = (v) => (String(v || '').toLowerCase() === 'claim' ? 'start' :
  * @param {Object} activity - Activity object
  * @returns {string} Formatted HTML text
  */
+/** An issue's identifier, bold, when this page holds the issue. */
+function storedIssueRef(id) {
+    const issue = id ? (getStoredIssue(id) || (getIssues() || []).find(i => i.id === id)) : null;
+    return issue?.identifier ? `<strong>${escapeHtml(issue.identifier)}</strong>` : null;
+}
+
+function pointsText(value) {
+    return `${value} point${String(value) === '1' ? '' : 's'}`;
+}
+
+/**
+ * An `updated` activity in words (CHT-1754): "Moved under ENG-19",
+ * "Renamed to ...", not "Updated parent_id". A field this has no words
+ * for reads "Updated <field>", without "_id" and underscores.
+ */
+function describeFieldUpdate(activity, fieldLabels) {
+    const { field_name: field, old_value: oldValue, new_value: newValue } = activity;
+    const has = (v) => v !== null && v !== undefined && v !== '';
+    switch (field) {
+        case 'parent_id': {
+            if (!has(newValue)) return 'Removed from its parent issue';
+            const ref = storedIssueRef(newValue);
+            return ref ? `Moved under ${ref}` : 'Moved under another issue';
+        }
+        case 'title': {
+            if (!has(newValue)) return 'Renamed';
+            const title = newValue.length > 100 ? `${newValue.substring(0, 100)}...` : newValue;
+            return `Renamed to <strong>${escapeHtml(title)}</strong>`;
+        }
+        case 'description':
+            return has(newValue) ? 'Edited the description' : 'Removed the description';
+        case 'estimate':
+            if (!has(newValue)) return 'Removed the estimate';
+            return has(oldValue)
+                ? `Changed the estimate from <strong>${escapeHtml(pointsText(oldValue))}</strong> to <strong>${escapeHtml(pointsText(newValue))}</strong>`
+                : `Estimated at <strong>${escapeHtml(pointsText(newValue))}</strong>`;
+        case 'due_date': {
+            if (!has(newValue)) return 'Removed the due date';
+            const day = new Date(newValue);
+            const shown = Number.isNaN(day.getTime()) ? newValue : day.toLocaleDateString();
+            return `Set the due date to <strong>${escapeHtml(shown)}</strong>`;
+        }
+        default: {
+            const label = fieldLabels[field]
+                || String(field).replace(/_id$/, '').replace(/_/g, ' ').trim();
+            return `Updated ${escapeHtml(label)}`;
+        }
+    }
+}
+
 export function formatActivityText(activity) {
     const fieldLabels = {
         'status': 'status',
@@ -261,10 +311,9 @@ export function formatActivityText(activity) {
                     ? `Changed type from <strong>${escapeHtml(formatIssueType(activity.old_value))}</strong> to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`
                     : `Changed type to <strong>${escapeHtml(formatIssueType(activity.new_value))}</strong>`;
             }
-            // Generic update - show field if available
+            // Say what changed in words, not the column name (CHT-1754).
             if (activity.field_name) {
-                const field = fieldLabels[activity.field_name] || escapeHtml(activity.field_name);
-                return `Updated ${field}`;
+                return describeFieldUpdate(activity, fieldLabels);
             }
             return 'Updated issue';
         default: {

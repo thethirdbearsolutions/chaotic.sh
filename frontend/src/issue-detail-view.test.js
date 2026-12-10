@@ -112,6 +112,7 @@ vi.mock('./state.js', async (importOriginal) => {
 
 import { setCurrentUser, setCurrentTeam, setCurrentDetailIssue, getCurrentDetailIssue, getCurrentView, getDetailNavContext, setDetailNavContext } from './state.js';
 import { api } from './api.js';
+import { writeQuery, dropQuery } from './issue-store.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate } from './projects.js';
@@ -335,9 +336,34 @@ describe('issue-detail-view', () => {
             expect(result).not.toContain(xss);
         });
 
-        it('formats generic update with field name', () => {
-            const activity = { activity_type: 'updated', field_name: 'title' };
-            expect(formatActivityText(activity)).toContain('Updated title');
+        it('says a rename in words (CHT-1754)', () => {
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'title', new_value: 'New name' }))
+                .toBe('Renamed to <strong>New name</strong>');
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'title' })).toBe('Renamed');
+        });
+
+        it('says a re-parenting in words, never "parent_id" (CHT-1754)', () => {
+            writeQuery('cht-1754', [{ id: 'epic-1', identifier: 'ENG-19', updated_at: '2026-12-10T00:00:00Z' }]);
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'parent_id', new_value: 'epic-1' }))
+                .toBe('Moved under <strong>ENG-19</strong>');
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'parent_id', new_value: 'unknown' }))
+                .toBe('Moved under another issue');
+            expect(formatActivityText({ activity_type: 'updated', field_name: 'parent_id', old_value: 'epic-1', new_value: null }))
+                .toBe('Removed from its parent issue');
+            dropQuery('cht-1754');
+        });
+
+        it('says estimate, description and due date changes in words (CHT-1754)', () => {
+            const say = (field_name, old_value, new_value) =>
+                formatActivityText({ activity_type: 'updated', field_name, old_value, new_value });
+            expect(say('estimate', null, '3')).toBe('Estimated at <strong>3 points</strong>');
+            expect(say('estimate', '1', '2')).toBe('Changed the estimate from <strong>1 point</strong> to <strong>2 points</strong>');
+            expect(say('estimate', '2', null)).toBe('Removed the estimate');
+            expect(say('description', null, 'x')).toBe('Edited the description');
+            expect(say('description', 'x', '')).toBe('Removed the description');
+            expect(say('due_date', null, '2026-12-24T00:00:00')).toMatch(/^Set the due date to <strong>.+<\/strong>$/);
+            expect(say('due_date', '2026-12-24T00:00:00', null)).toBe('Removed the due date');
+            expect(say('some_new_field_id', null, 'x')).toBe('Updated some new field');
         });
 
         it('escapes sprint_name in moved_to_sprint (XSS)', () => {
