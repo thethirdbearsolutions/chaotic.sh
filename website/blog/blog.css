@@ -46,3 +46,6 @@
   .post-toc summary { display: none; }
   .post-toc ol { padding: 0; }
 }
+
+/* Inline code wraps rather than pushing a phone-width page sideways (CHT-1485). */
+.post :not(pre) > code { overflow-wrap: anywhere; }
