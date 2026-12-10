@@ -19,6 +19,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Renaming the newest sprint no longer frees its number for the next one. Rename "Sprint 12" to "Launch week" and the next sprint is now "Sprint 13", not a second "Sprint 12" (CHT-1700).
+- An agent whose project's sprint is over budget now hears that from `chaotic issue update --status` and `chaotic issue start`, with the `sprint close` command that fixes it; a sprint waiting on rituals is named the same way. With `CHAOTIC_PROJECT` set and no team, it used to read "Not authorized to access this team" (CHT-2144).
 - The email asking an admin to approve a ritual now goes out only after the ticket change that needs it is saved. A change that then failed on the server and was undone no longer sends one (CHT-1673).
 - In the web app, activity feeds now say what changed in words: "Moved under ENG-19", "Renamed to …", "Changed the estimate from 1 point to 2 points". They used to show raw field names such as "Updated parent_id" (CHT-1754).
 - `chaotic issue update --status` and `chaotic issue start` now say when the project's sprint is over budget, with the `sprint close` command that unblocks it, or waiting on rituals, with `chaotic ritual pending`. With only `CHAOTIC_PROJECT` set (no team), they used to fail with "Not authorized to access this team" (CHT-2144).

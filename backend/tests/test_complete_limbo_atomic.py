@@ -145,11 +145,13 @@ async def test_missing_planned_sprint_is_created_not_skipped(
     sprints = await _sprints(test_project)
     assert sprints["Limbo"].status == SprintStatus.COMPLETED
     assert sprints["Limbo"].closed_at is not None
-    assert sprints["Sprint 1"].status == SprintStatus.ACTIVE
-    assert sprints["Sprint 1"].budget == expected
-    assert sprints["Sprint 1"].budget_explicit is False
-    assert sprints["Sprint 2"].status == SprintStatus.PLANNED
+    # "Limbo" is the project's first sprint, so the next are numbered 2
+    # and 3: a sprint with its own name still counts (CHT-1700).
+    assert sprints["Sprint 2"].status == SprintStatus.ACTIVE
     assert sprints["Sprint 2"].budget == expected
+    assert sprints["Sprint 2"].budget_explicit is False
+    assert sprints["Sprint 3"].status == SprintStatus.PLANNED
+    assert sprints["Sprint 3"].budget == expected
     assert len(sprints) == 3
 
 

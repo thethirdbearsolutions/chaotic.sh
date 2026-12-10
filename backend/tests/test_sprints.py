@@ -1742,3 +1742,38 @@ async def test_an_activation_that_loses_the_race_is_a_409(client, auth_headers, 
     await planned.refresh()
     assert planned.status == SprintStatus.PLANNED
     assert await OxydeSprint.objects.filter(project_id=test_project.id, status=SprintStatus.ACTIVE).count() == 1
+
+
+@pytest.mark.asyncio
+async def test_rotation_never_reuses_a_renamed_sprints_number(client, auth_headers, db, test_project):
+    """CHT-1700: renaming the newest sprint ("Sprint 2" became "Launch
+    week", through the API as people do) used to free its number, so the
+    next rotation named a second "Sprint 2"."""
+    from app.oxyde_models.sprint import OxydeSprint
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    current, planned = await service.ensure_sprints_exist(test_project.id)
+    assert (current.name, planned.name) == ("Sprint 1", "Sprint 2")
+    renamed = await client.patch(f"/api/sprints/{planned.id}", json={"name": "Launch week"}, headers=auth_headers)
+    assert renamed.status_code == 200, renamed.text
+
+    await service.close_sprint(await OxydeSprint.objects.get(id=current.id))
+    names = [s.name for s in await OxydeSprint.objects.filter(project_id=test_project.id).all()]
+    assert sorted(names) == ["Launch week", "Sprint 1", "Sprint 3"]
+
+
+@pytest.mark.asyncio
+async def test_next_number_is_past_a_hand_made_higher_name(db, test_project):
+    """A gap in the names (here made by hand) is kept, not filled."""
+    from app.oxyde_models.sprint import OxydeSprint
+    from app.services.sprint_service import SprintService
+
+    for name in ("Sprint 1", "Sprint 5", "Sprint ９", "Sprint 1_000"):
+        await OxydeSprint.objects.create(project_id=test_project.id, name=name, status=SprintStatus.COMPLETED)
+    # Only "Sprint <ASCII digits>" counts: not a full-width digit or an
+    # underscore, either of which would give 10 or 1001 (PR #622 review).
+    assert await SprintService()._get_next_sprint_number(test_project.id) == 6
+    # Spaces around a name typed by hand don't hide its number (PR #624).
+    await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 7 ", status=SprintStatus.COMPLETED)
+    assert await SprintService()._get_next_sprint_number(test_project.id) == 8
