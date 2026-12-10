@@ -16,7 +16,9 @@ from app.oauth.ratelimit import SlidingWindowLimiter
 from app.services.email_service import EmailService, fire_and_forget
 from app.services.agent_service import AgentService, describe_counts
 from app.services.credential_events import revoking
-from app.services.revocation_service import REASON_PRINCIPAL_DELETED, RevocationService
+from app.services.revocation_service import (
+    REASON_PRINCIPAL_DEACTIVATED, REASON_PRINCIPAL_DELETED, RevocationService,
+)
 from app.services.team_service import TeamService
 
 # Type alias: callers still see "User" but it's now an Oxyde model
@@ -122,6 +124,19 @@ class SoleOwnerDeletionRefused(Exception):
             f"This account is the only owner of team(s) {', '.join(labels)}. "
             "Transfer ownership (chaotic team transfer-ownership USER) or delete the team "
             "before deleting your account."
+        )
+
+
+class SoleOwnerDeactivationRefused(Exception):
+    """Refused (CHT-1704): deactivating the account would leave a team
+    with no owner who can act as one, as deleting it would (CHT-1865)."""
+
+    def __init__(self, team_ids: list[str], labels: list[str]):
+        self.team_ids = team_ids
+        super().__init__(
+            f"This account is the only owner of team(s) {', '.join(labels)}. "
+            "Transfer ownership (chaotic team transfer-ownership USER) or delete the team "
+            "before deactivating it."
         )
 
 
@@ -545,6 +560,75 @@ class UserService:
             fire_and_forget(email_service.send(user.email, subject, body))
         await user.refresh()
         return user
+
+    async def deactivate(self, user: OxydeUser, *, actor_id: str | None = None) -> list[str]:
+        """Deactivate a person, and revoke what they hold (CHT-1704).
+
+        Sign-in already refuses an inactive person's credentials on every
+        request (CHT-1552); this makes the deactivation stick and leaves
+        the audit row. In one transaction, under the writer lock taken
+        first (CHT-1411):
+
+        * refused with SoleOwnerDeactivationRefused while they are a
+          team's only acting owner, as ``delete`` is (CHT-1865);
+        * every live API key that signs in as them, or that they hold for
+          an agent, is revoked (``is_active`` false), so reactivating the
+          account does not bring any of them back: each is minted again;
+        * the holder sessions acting as them or answered for by them, and
+          the unredeemed codes and tickets that would start one, end;
+          one IDENTITY event records the deactivation even when nothing
+          else had to end (``revoke_for_principals``, as_holder);
+        * the agent keys they held are reported ended too, which closes
+          their sockets and push devices (``revoke_for_keys``; their
+          sessions already ended above, so it writes no event of its own);
+        * session identities they registered are retired, as on delete
+          (CHT-1498).
+
+        Agents they own stay active: another member can hold their keys.
+        A login token (web or ``chaotic auth login``) is refused while
+        the account is inactive, but one issued before the deactivation
+        works again after a reactivation until it expires: nothing can
+        revoke a login token yet (a per-user credential epoch, CHT-1624).
+
+        Returns the ids of the keys revoked; an account already inactive
+        is left alone (``[]``, no event). An agent is deactivated with
+        ``AgentService`` instead (ValueError here).
+        """
+        if user.is_agent:
+            raise ValueError("an agent is deactivated with AgentService, not UserService.deactivate")
+        async with revoking():
+            # First statement: the writer lock, so nothing read below can
+            # change before the writes (CHT-1411), and a second call sees
+            # the first one's result.
+            await execute_raw("UPDATE team_members SET role = role WHERE 0")
+            current = await OxydeUser.objects.get_or_none(id=user.id)
+            if current is None or not current.is_active:
+                if current is not None:
+                    user.is_active = False
+                return []
+            sole = await TeamService().sole_owned_team_ids(user.id)
+            if sole:
+                teams = {t.id: t for t in await OxydeTeam.objects.filter(id__in=sole).all()}
+                raise SoleOwnerDeactivationRefused(sole, [teams[t].key if t in teams else t for t in sole])
+            own = await OxydeAPIKey.objects.filter(principal_user_id=user.id, is_active=True).all()
+            held = await OxydeAPIKey.objects.filter(holder_user_id=user.id, is_active=True).all()
+            key_ids = list(dict.fromkeys(k.id for k in [*own, *held]))
+            if key_ids:
+                await OxydeAPIKey.objects.filter(id__in=key_ids).update(is_active=False)
+            await OxydeUser.objects.filter(id=user.id).update(is_active=False)
+            await AgentService()._retire_identities(
+                user.id, actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED,
+            )
+            revocations = RevocationService()
+            await revocations.revoke_for_principals(
+                [user.id], actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED, as_holder=True,
+                always_record=True,
+            )
+            agent_keys = [k.id for k in held if k.principal_user_id != user.id]
+            if agent_keys:
+                await revocations.revoke_for_keys(agent_keys, actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED)
+        user.is_active = False
+        return key_ids
 
     async def delete(self, user: OxydeUser) -> None:
         """Delete a user, their agents and their memberships and API keys

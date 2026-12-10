@@ -532,3 +532,115 @@ class TestRegistrationAndTeams:
         assert counts.holder_sessions == 2
         [event] = await _events(RevocationTarget.IDENTITY, test_user.id)
         assert event.team_id is None
+
+
+# --- deactivating a person (CHT-1704) ----------------------------------------
+
+
+class TestDeactivatingAPerson:
+    @pytest.fixture(autouse=True)
+    async def _another_owner(self, db, test_team, test_user2):
+        """test_user owns test_team; a second owner lets it be deactivated."""
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.OWNER)
+
+    async def test_revokes_what_they_hold_and_audits_it(self, oauth_on, test_team, test_user):
+        from app.services.revocation_service import REASON_PRINCIPAL_DEACTIVATED
+        from app.services.user_service import UserService
+
+        agent = await make_agent(test_team, test_user)
+        own_key, _ = await APIKeyService().create(test_user.id, APIKeyCreate(name="laptop"))
+        agent_key, _ = await APIKeyService().create(agent.id, APIKeyCreate(name="agent"), holder_user_id=test_user.id)
+        connection = await connector_token(agent, test_team, test_user)
+        ticket = await _ticket(agent, test_team, test_user, agent_key)
+        code = await _code(agent, test_team, test_user)
+        epoch = await revocation_epoch()
+
+        revoked = await UserService().deactivate(test_user)
+
+        assert sorted(revoked) == sorted([own_key.id, agent_key.id])
+        assert not await _key_active(own_key.id) and not await _key_active(agent_key.id)
+        assert (await OxydeUser.objects.get(id=test_user.id)).is_active is False and test_user.is_active is False
+        assert await _revoked(connection) and await _refused(connection)
+        assert await _token_revoked(ticket) and await _token_revoked(code)
+        [event] = await _events(RevocationTarget.IDENTITY, test_user.id)
+        assert event.reason == REASON_PRINCIPAL_DEACTIVATED
+        assert await revocation_epoch() > epoch
+        # The agent itself stays active: another member can hold its keys.
+        assert (await OxydeUser.objects.get(id=agent.id)).is_active is True
+
+    async def test_a_key_another_member_holds_for_their_agent_keeps_working(self, client, test_team, test_user, test_user2):
+        from app.services.user_service import UserService
+
+        agent = await make_agent(test_team, test_user)
+        _key, full = await APIKeyService().create(agent.id, APIKeyCreate(name="bob's"), holder_user_id=test_user2.id)
+        await UserService().deactivate(test_user)
+        resp = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {full}"})
+        assert resp.status_code == 200 and resp.json()["id"] == agent.id
+
+    async def test_reactivating_brings_no_key_back(self, client, test_user):
+        from app.services.user_service import UserService
+
+        key, full = await APIKeyService().create(test_user.id, APIKeyCreate(name="laptop"))
+        await UserService().deactivate(test_user, actor_id=None)
+        await OxydeUser.objects.filter(id=test_user.id).update(is_active=True)
+        assert not await _key_active(key.id)
+        resp = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {full}"})
+        assert resp.status_code == 401
+
+    async def test_recorded_even_when_only_keys_ended(self, test_user, test_user2):
+        """The loop's finding: keys alone end no session or ticket, and the
+        deactivation still leaves its audit row."""
+        from app.services.user_service import UserService
+
+        await APIKeyService().create(test_user.id, APIKeyCreate(name="laptop"))
+        await UserService().deactivate(test_user, actor_id=test_user2.id)
+        [event] = await _events(RevocationTarget.IDENTITY, test_user.id)
+        assert event.actor_id == test_user2.id
+        assert json.loads(event.cascade_counts) == {"holder_sessions": 0, "tokens": 0}
+
+    async def test_a_second_call_does_nothing(self, test_user):
+        from app.services.user_service import UserService
+
+        await UserService().deactivate(test_user)
+        epoch = await revocation_epoch()
+        stale = await OxydeUser.objects.get(id=test_user.id)
+        stale.is_active = True  # a caller holding an old copy
+        assert await UserService().deactivate(stale) == []
+        assert len(await _events(RevocationTarget.IDENTITY, test_user.id)) == 1
+        assert await revocation_epoch() == epoch
+
+    async def test_a_teams_only_owner_is_refused(self, test_team, test_user2):
+        from app.services.user_service import SoleOwnerDeactivationRefused, UserService
+
+        other = await OxydeTeam.objects.create(name="Solo", key="SOLO")
+        await OxydeTeamMember.objects.create(team_id=other.id, user_id=test_user2.id, role=TeamRole.OWNER)
+        key, _ = await APIKeyService().create(test_user2.id, APIKeyCreate(name="k"))
+        with pytest.raises(SoleOwnerDeactivationRefused) as refused:
+            await UserService().deactivate(test_user2)
+        assert refused.value.team_ids == [other.id] and "SOLO" in str(refused.value)
+        assert (await OxydeUser.objects.get(id=test_user2.id)).is_active is True
+        assert await _key_active(key.id)
+
+    async def test_identities_they_registered_are_retired(self, test_team, test_user):
+        from app.services.user_service import UserService
+
+        identity = await OxydeUser.objects.create(
+            email="session@example.com", hashed_password="x", name="Session", is_agent=True,
+            parent_user_id=test_user.id, agent_team_id=test_team.id, registered_by_id=test_user.id,
+        )
+        await UserService().deactivate(test_user)
+        assert (await OxydeUser.objects.get(id=identity.id)).is_active is False
+
+    async def test_with_nothing_held_it_still_deactivates(self, test_user):
+        from app.services.user_service import UserService
+
+        assert await UserService().deactivate(test_user) == []
+        assert (await OxydeUser.objects.get(id=test_user.id)).is_active is False
+
+    async def test_an_agent_is_refused(self, test_team, test_user):
+        from app.services.user_service import UserService
+
+        agent = await make_agent(test_team, test_user)
+        with pytest.raises(ValueError):
+            await UserService().deactivate(agent)
+        assert (await OxydeUser.objects.get(id=agent.id)).is_active is True
