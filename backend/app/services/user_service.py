@@ -16,7 +16,9 @@ from app.oauth.ratelimit import SlidingWindowLimiter
 from app.services.email_service import EmailService, fire_and_forget
 from app.services.agent_service import AgentService, describe_counts
 from app.services.credential_events import revoking
-from app.services.revocation_service import REASON_PRINCIPAL_DELETED, RevocationService
+from app.services.revocation_service import (
+    REASON_PRINCIPAL_DEACTIVATED, REASON_PRINCIPAL_DELETED, RevocationService,
+)
 from app.services.team_service import TeamService
 
 # Type alias: callers still see "User" but it's now an Oxyde model
@@ -545,6 +547,46 @@ class UserService:
             fire_and_forget(email_service.send(user.email, subject, body))
         await user.refresh()
         return user
+
+    async def deactivate(self, user: OxydeUser, *, actor_id: str | None = None) -> list[str]:
+        """Deactivate a person, and revoke what they hold (CHT-1704).
+
+        Sign-in already refuses an inactive person's credentials on every
+        request (CHT-1552); this makes the deactivation stick and leaves
+        the audit row. In one transaction:
+
+        * every live API key that signs in as them, or that they hold for
+          an agent, is revoked (``is_active`` false), so reactivating the
+          account does not bring any of them back: each is minted again;
+        * the holder sessions acting as them or answered for by them, and
+          the unredeemed codes and tickets that would start one, end,
+          with one IDENTITY event (``revoke_for_principals``, as_holder);
+        * what the agent keys they held opened or minted ends, with one
+          API_KEY event per key (``revoke_for_keys``).
+
+        Agents they own stay active: another member can hold their keys.
+        A web login needs no revoking: it is refused while the account
+        is inactive. Returns the ids of the keys revoked. An agent is
+        deactivated with ``AgentService`` instead (ValueError here).
+        """
+        if user.is_agent:
+            raise ValueError("an agent is deactivated with AgentService, not UserService.deactivate")
+        async with revoking():
+            own = await OxydeAPIKey.objects.filter(principal_user_id=user.id, is_active=True).all()
+            held = await OxydeAPIKey.objects.filter(holder_user_id=user.id, is_active=True).all()
+            key_ids = list(dict.fromkeys(k.id for k in [*own, *held]))
+            if key_ids:
+                await OxydeAPIKey.objects.filter(id__in=key_ids).update(is_active=False)
+            await OxydeUser.objects.filter(id=user.id).update(is_active=False)
+            revocations = RevocationService()
+            await revocations.revoke_for_principals(
+                [user.id], actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED, as_holder=True,
+            )
+            agent_keys = [k.id for k in held if k.principal_user_id != user.id]
+            if agent_keys:
+                await revocations.revoke_for_keys(agent_keys, actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED)
+        user.is_active = False
+        return key_ids
 
     async def delete(self, user: OxydeUser) -> None:
         """Delete a user, their agents and their memberships and API keys
