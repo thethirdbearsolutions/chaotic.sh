@@ -329,3 +329,76 @@ class TestShutdownDrain:
         with caplog.at_level(logging.ERROR, logger="app.main"):
             assert await main._drain_at_shutdown(1) is False
         assert "could not drain" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Inside a transaction: after the commit, never on a rollback (CHT-1673)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+class TestFireAndForgetInATransaction:
+    async def test_waits_for_the_commit(self, db):
+        import asyncio
+
+        from app.db.transactions import atomic
+
+        ran = []
+
+        async def _job():
+            ran.append("sent")
+
+        async with atomic():
+            assert fire_and_forget(_job()) is None
+            for _ in range(3):
+                await asyncio.sleep(0)
+            assert ran == []  # not before the write is there
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert ran == ["sent"]
+
+    async def test_never_runs_for_a_rollback(self, db):
+        import asyncio
+        import warnings
+
+        from app.db.transactions import atomic
+
+        ran = []
+
+        async def _job():
+            ran.append("sent")
+
+        with warnings.catch_warnings():
+            # A coroutine left unawaited would warn; the rollback closes it.
+            warnings.simplefilter("error", RuntimeWarning)
+            with pytest.raises(ValueError):
+                async with atomic():
+                    fire_and_forget(_job())
+                    raise ValueError("refused")
+            async with atomic() as tx:
+                fire_and_forget(_job())
+                tx.set_rollback()
+            import gc
+            gc.collect()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert ran == []
+
+    async def test_a_failed_savepoint_drops_only_its_own(self, db):
+        import asyncio
+
+        from app.db.transactions import atomic
+
+        ran = []
+
+        async def _job(name):
+            ran.append(name)
+
+        async with atomic():
+            fire_and_forget(_job("outer"))
+            with pytest.raises(ValueError):
+                async with atomic():
+                    fire_and_forget(_job("inner"))
+                    raise ValueError("savepoint refused")
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert ran == ["outer"]

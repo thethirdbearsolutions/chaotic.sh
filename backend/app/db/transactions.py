@@ -107,14 +107,18 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
                 await self._inner.__aexit__(exc_type, exc, tb)
             finally:
                 if exc_type is not None:
+                    _dropped(frame.events[self._mark:])
                     del frame.events[self._mark:]
             return False
         try:
             await self._inner.__aexit__(exc_type, exc, tb)
         finally:
             _frame.reset(self._token)
-        if exc_type is None and not frame.rollback and frame.events:
-            await _dispatch(frame.events)
+        if exc_type is None and not frame.rollback:
+            if frame.events:
+                await _dispatch(frame.events)
+        else:
+            _dropped(frame.events)
         return False
 
     def set_rollback(self, rollback: bool = True) -> None:
@@ -182,6 +186,30 @@ async def _run(events: list[tuple[str, Any, Any]]) -> None:
             # silently, nor be swallowed (CHT-1632 review, finding 7).
             logger.exception("on-commit callback %s interrupted; later callbacks dropped", value)
             raise
+
+
+def _dropped(events: list[tuple[str, Any, Any]]) -> None:
+    """Run the ``on_drop`` hook (``defer``) of each callback a rollback
+    means will never run."""
+    for kind, _callback, on_drop in events:
+        if kind == "call" and on_drop is not None:
+            try:
+                on_drop()
+            except Exception:
+                logger.exception("on-drop hook %s failed", on_drop)
+
+
+def defer(callback: Callback, on_drop: Callable[[], None] | None = None) -> bool:
+    """``on_commit`` for a caller that cannot await (CHT-1673): inside
+    this module's atomic(), register ``callback`` to run after the
+    commit and return True; ``on_drop()`` runs instead if the
+    transaction rolls back. Outside one, register nothing and return
+    False, so the caller acts now itself."""
+    frame = _current()
+    if frame is None:
+        return False
+    frame.events.append(("call", callback, on_drop))
+    return True
 
 
 def active() -> bool:
