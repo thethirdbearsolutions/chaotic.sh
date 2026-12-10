@@ -42,6 +42,9 @@ def _credential_label(credential: dict) -> str:
         name = credential.get("name")
         key_id = credential.get("id") or ""
         return f"API key '{name}' ({key_id})" if name else f"API key {key_id}".strip()
+    if kind == "app_session":
+        session = credential.get("id")
+        return f"app sign-in ({session})" if session else "app sign-in"
     if kind == "oauth_access":
         session = credential.get("id")
         return f"OAuth connection ({session})" if session else "OAuth connection"

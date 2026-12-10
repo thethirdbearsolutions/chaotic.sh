@@ -11400,6 +11400,12 @@
         "properties": {
           "kind": {
             "type": "string",
+            "enum": [
+              "api_key",
+              "session_jwt",
+              "app_session",
+              "oauth_access"
+            ],
             "title": "Kind"
           },
           "id": {

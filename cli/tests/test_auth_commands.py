@@ -215,6 +215,7 @@ class TestAuthWhoami:
         ({"kind": "api_key", "id": "k-1", "name": None}, "Signed in with: API key k-1"),
         ({"kind": "session_jwt", "id": None, "name": None}, "Signed in with: login (web or `chaotic auth login`)"),
         ({"kind": "oauth_access", "id": "hs-1", "name": None}, "Signed in with: OAuth connection (hs-1)"),
+        ({"kind": "app_session", "id": "hs-2", "name": None}, "Signed in with: app sign-in (hs-2)"),
     ])
     def test_whoami_names_the_credential(self, cli_runner, credential, expected):
         """CHT-1432: which key (or login) this CLI is signed in with."""

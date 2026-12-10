@@ -135,3 +135,59 @@ class TestMeNamesTheCredential:
         from app.api.auth import get_me
 
         assert (await get_me(test_user)).credential is None
+
+
+class TestMcpStaysGatedEndToEnd:
+    """PR #619 review: through the real /mcp mount, the MCP library's task
+    group and InProcessBackend, a person's key sending the interactive
+    header is still gated like an agent (CHT-1302)."""
+
+    @pytest.fixture(autouse=True)
+    async def _fresh_mcp(self):
+        from .test_mcp_endpoint import _remount_mcp
+
+        await _remount_mcp()
+
+    async def test_a_person_with_the_header_cannot_close_past_a_ritual_over_mcp(
+        self, client, test_user, test_issue, auto_close_ritual,
+    ):
+        import json
+
+        from .test_mcp_endpoint import _MCP_HEADERS, _tool_call
+
+        _key, full = await APIKeyService().create(test_user.id, APIKeyCreate(name="mcp"))
+        headers = {**_MCP_HEADERS, "Authorization": f"Bearer {full}", "X-Chaotic-Interactive": "1"}
+        resp = await _tool_call(client, headers, "issue_update", {"identifier": test_issue.identifier, "status": "done"})
+        assert resp.status_code == 200, resp.text
+        payload = json.loads(resp.json()["result"]["content"][0]["text"])
+        assert payload["error"]["error_code"] == "ticket_rituals_pending", payload
+
+        # The same person and header over REST is exempt, as before.
+        rest = await client.patch(
+            f"/api/issues/{test_issue.id}", json={"status": "done"},
+            headers={"Authorization": f"Bearer {full}", "X-Chaotic-Interactive": "1"},
+        )
+        assert rest.status_code == 200, rest.text
+
+
+class TestOAuthCredentialKinds:
+    """A built-in app's sign-in and an OAuth connection read differently
+    (PR #619 review, finding 6)."""
+
+    @pytest.mark.parametrize("via,kind", [("APP", "app_session"), ("OAUTH", "oauth_access")])
+    async def test_summary_kind(self, test_user, via, kind):
+        from app.api.auth import _credential_summary
+        from app.auth.actor import set_actor
+        from app.enums import HolderVia
+
+        holder_via = HolderVia[via]
+        principal = Principal(
+            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+            scopes=frozenset({"chaotic:write"}), holder_session_id="hs-1", holder_via=holder_via,
+        )
+        token = set_actor(principal)
+        try:
+            summary = await _credential_summary()
+        finally:
+            current_actor.reset(token)
+        assert summary.kind == kind and summary.id == "hs-1" and summary.name is None

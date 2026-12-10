@@ -66,8 +66,13 @@ class ActorContext:
 
     @property
     def scope_project_ids(self) -> tuple[str, ...] | None:
-        """The projects the actor is confined to; None: not confined."""
-        project_id = self.effective.agent_project_id if self.effective.is_agent else None
+        """The projects the actor is confined to; None: not confined.
+        A project-scoped agent's project, by the one rule for that
+        (``confined_project_id``). An OAuth session's own project scope
+        is not enforced yet and not reported here (CHT-1575)."""
+        from app.api.deps import confined_project_id  # deps imports this module
+
+        project_id = confined_project_id(self.effective)
         return (project_id,) if project_id else None
 
     @property
@@ -93,7 +98,14 @@ def set_actor(principal: Principal, *, interactive: bool = False) -> contextvars
 
 def get_current_actor() -> ActorContext | None:
     """The actor of the request being served, or None outside one (a
-    test, a script, a background task)."""
+    test, a script, startup).
+
+    A task started while serving a request (a fire-and-forget email, a
+    push delivery) copies the request's context, actor included, and
+    keeps it after the request ends: ActorScopeMiddleware's reset does
+    not reach a copy. Such a task acts for the request that started it
+    and must not take this as the actor of anything later (PR #619
+    review)."""
     return current_actor.get()
 
 

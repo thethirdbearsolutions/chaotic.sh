@@ -45,7 +45,7 @@ import kotlinx.serialization.encoding.Encoder
 data class CredentialSummary (
 
     @SerialName(value = "kind")
-    val kind: kotlin.String,
+    val kind: CredentialSummary.Kind,
 
     @SerialName(value = "id")
     val id: kotlin.String? = null,
@@ -55,6 +55,33 @@ data class CredentialSummary (
 
 ) {
 
+    /**
+     * 
+     *
+     * Values: api_key,session_jwt,app_session,oauth_access,unknown_default_open_api
+     */
+    @Serializable(with = KindSerializer::class)
+    enum class Kind(val value: kotlin.String) {
+        @SerialName(value = "api_key") api_key("api_key"),
+        @SerialName(value = "session_jwt") session_jwt("session_jwt"),
+        @SerialName(value = "app_session") app_session("app_session"),
+        @SerialName(value = "oauth_access") oauth_access("oauth_access"),
+        @SerialName(value = "unknown_default_open_api") unknown_default_open_api("unknown_default_open_api");
+    }
+
+    internal object KindSerializer : KSerializer<Kind> {
+        override val descriptor = kotlin.String.serializer().descriptor
+
+        override fun deserialize(decoder: Decoder): Kind {
+            val value = decoder.decodeSerializableValue(kotlin.String.serializer())
+            return Kind.entries.firstOrNull { it.value == value }
+                ?: Kind.unknown_default_open_api
+        }
+
+        override fun serialize(encoder: Encoder, value: Kind) {
+            encoder.encodeSerializableValue(kotlin.String.serializer(), value.value)
+        }
+    }
 
 }
 

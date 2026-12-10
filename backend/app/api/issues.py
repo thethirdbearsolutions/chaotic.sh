@@ -543,7 +543,9 @@ async def create_issue(
     # any raw API script) are treated as non-interactive and thus gated.
     # That is intentional: MCP/programmatic traffic is agentic regardless
     # of whose credentials back it.
-    is_human_request = actor_is_human_request()
+    # The request's actor is the one this route acts for; the guard on
+    # current_user also holds for an in-process caller (PR #619 review).
+    is_human_request = actor_is_human_request() and not current_user.is_agent
 
     # Ritual and constraint checks are now enforced in create() when status
     # is DONE or IN_PROGRESS (CHT-536)
@@ -1265,7 +1267,9 @@ async def update_issue(
 
     # Ritual/estimate exemption requires BOTH a human account AND an
     # interactive caller (CHT-1302, hybrid gate): see create_issue.
-    is_human_request = actor_is_human_request()
+    # The request's actor is the one this route acts for; the guard on
+    # current_user also holds for an in-process caller (PR #619 review).
+    is_human_request = actor_is_human_request() and not current_user.is_agent
 
     try:
         issue = await issue_service.update(issue, issue_in, current_user.id, is_human_request=is_human_request)

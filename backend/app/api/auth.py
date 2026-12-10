@@ -82,7 +82,8 @@ async def _credential_summary() -> CredentialSummary | None:
         key = await APIKeyService().get_by_id(actor.credential_id) if actor.credential_id else None
         return CredentialSummary(kind=actor.via.value, id=actor.credential_id, name=key.name if key else None)
     if actor.via is CredentialKind.OAUTH_ACCESS:
-        return CredentialSummary(kind=actor.via.value, id=actor.holder_session_id)
+        kind = "app_session" if actor.principal.is_app_session else actor.via.value
+        return CredentialSummary(kind=kind, id=actor.holder_session_id)
     return CredentialSummary(kind=actor.via.value)
 
 
