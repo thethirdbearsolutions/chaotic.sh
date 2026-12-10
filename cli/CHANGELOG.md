@@ -19,7 +19,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- A new sprint no longer gets the number of one you renamed. Renaming "Sprint 202" to "Weather Eye" used to make the next rotation create another "Sprint 202"; it now creates "Sprint 203" (CHT-1700).
+- A new sprint no longer gets the number of one you renamed. Renaming "Sprint 202" to "Weather Eye" used to make the next new sprint another "Sprint 202"; it now creates "Sprint 203" (CHT-1700).
 - In the web app, Sign off on a gate that needs a note, in the Inbox or on the ticket page, now asks for the note first and sends it with the decision. It used to fail with "requires a note" and decide nothing (CHT-2203).
 - In the web app, moving from one issue to another no longer makes the page jump. The issue no longer rearranges itself as it finishes loading, and the page no longer shifts left and right. A newly opened issue starts at the top, and the browser's Back button returns you to where you had scrolled (CHT-2205).
 - Deleting your account, or an agent, now removes its inbox. Entries it caused for others, such as an assignment or a mention, no longer name it as the sender, so the web app stops offering "Reassign back" to an account that is gone. Upgrading also cleans up after earlier deletes (CHT-1540).
