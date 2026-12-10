@@ -28,6 +28,9 @@
 .post figcaption { color: var(--blog-muted); font-size: 0.9rem; margin-top: 6px; }
 .post blockquote { margin: 1.4em 0; padding: 4px 0 4px 18px; border-left: 3px solid var(--blog-accent); color: var(--blog-muted); }
 .post pre { overflow-x: auto; }
+.post table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.post th, .post td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--blog-line); vertical-align: top; }
+.post th { font-weight: 600; }
 
 .post-toc { margin: 0 0 28px; border: 1px solid var(--blog-line); border-radius: 10px; background: var(--blog-surface); font-size: 0.92rem; }
 .post-toc summary { cursor: pointer; padding: 10px 14px; color: var(--blog-muted); font-weight: 600; }
@@ -43,6 +46,3 @@
   .post-toc summary { display: none; }
   .post-toc ol { padding: 0; }
 }
-
-/* Inline code wraps rather than pushing a phone-width page sideways (CHT-1485). */
-.post :not(pre) > code { overflow-wrap: anywhere; }
