@@ -14,7 +14,9 @@ or `[red]` in one restyled the terminal.
   inside it already escaped.
 """
 from rich.markup import escape
+from rich.style import Style
 from rich.table import Table as _RichTable
+from rich.text import Text
 
 
 class Markup(str):
@@ -38,6 +40,27 @@ def _text(value):
 def esc(value) -> str:
     """`value` as text that Rich prints literally inside markup."""
     return escape(str(value))
+
+
+# How Rich's default highlighter shows a URL in plain printed text; a Text
+# is not highlighted, so link_text sets it itself (PR #632 review 1).
+LINK_STYLE = Style(underline=True, color="bright_blue")
+
+
+def link_text(url: str) -> Text:
+    """`url` as a terminal hyperlink to itself, for `console.print`.
+
+    Not `[link={esc(url)}]` markup: escaping protects text, not a tag's
+    parameter, so a `[` in the URL (an IPv6 host) broke the tag and the
+    `[/link]` raised MarkupError (CHT-1596). A URL with a control
+    character (ESC, BEL, ...) is shown with those removed and is not
+    made a link: Rich writes the link target into the terminal's
+    hyperlink escape sequence as is, so one could retitle or restyle the
+    terminal (PR #632 review 6)."""
+    shown = "".join(ch for ch in url if ch.isprintable())
+    if shown != url:
+        return Text(shown, style=LINK_STYLE)
+    return Text(url, style=LINK_STYLE + Style(link=url))
 
 
 class Table(_RichTable):

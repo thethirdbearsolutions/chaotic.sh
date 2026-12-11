@@ -20,7 +20,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- `chaotic init` no longer crashes printing the sign-in link when the server address is an IPv6 address such as `http://[::1]:24267` or the link contains a `]`. The link still opens when clicked (CHT-1596).
+- `chaotic init` no longer crashes printing the sign-in link when the server address is an IPv6 address such as `http://[::1]:24267`, and a `]` in the address no longer cuts the link short. The link still opens when clicked (CHT-1596).
 - A CLI pointed at the web address instead of the API, for example `CHAOTIC_API_URL=https://chaotic.example.com` without `/api`, now says the URL looks wrong and suggests the `/api` one, and so does `chaotic status`. It used to read the web page as an empty answer and say "No teams exist" (CHT-1688).
 - Renaming the newest sprint no longer frees its number for the next one. Rename "Sprint 12" to "Launch week" and the next sprint is now "Sprint 13", not a second "Sprint 12" (CHT-1700).
 - The email asking an admin to approve a ritual now goes out only after the ticket change that needs it is saved. A change that then failed on the server and was undone no longer sends one (CHT-1673).

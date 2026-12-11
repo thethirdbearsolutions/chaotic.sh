@@ -21,8 +21,13 @@ source and fails on:
   (`def f(c): c.print(name)`) is not seen.
 - in_tag: esc()/escape() inside a tag (`[link={esc(url)}]`). Escaping
   makes text literal; it does not keep a `[` or `]` in a tag's parameter
-  from ending the tag, nor `[{esc(x)}]` from being a tag. Build that as
-  `Text(..., style=Style(...))` instead (CHT-1596).
+  from ending the tag, nor `[{esc(x)}]` from being a tag. Build a link
+  with `markup.link_text(url)` instead (CHT-1596). Seen only within one
+  f-string's literal text: a tag built by `+`, or opened by a value
+  (`f"{open_markup}{esc(x)}]"`), is not (PR #632 review 2).
+- Not checked at all: a server string passed as `style=` (to
+  `console.print`, `Text`, `Style.parse`), which can make a link too
+  (`"link https://..."`). Never pass one there.
 - markup_false: esc()/escape() or a `*_markup` value in a
   `console.print(..., markup=False)`, where the tags and backslashes are
   printed as they are.
@@ -71,7 +76,8 @@ STR_METHODS = {"strip", "lstrip", "rstrip"}
 # A numeric format spec (`{size_mb:.1f}`) cannot produce a bracket.
 NUMERIC_SPEC = re.compile(r"^[<>=^]?[+ -]?#?0?\d*,?(\.\d+)?[dfegn%]$")
 # Rich renderables (not markup strings) a variable may hold.
-RENDERABLES = {"Table", "Markdown", "Panel", "Padding", "Text", "Group", "Columns", "Syntax"}
+RENDERABLES = {"Table", "Markdown", "Panel", "Padding", "Text", "Group", "Columns", "Syntax",
+               "link_text"}  # markup.link_text returns a Text
 CONSOLE_METHODS = {"print", "log", "rule", "input"}
 # Rich modules whose markup sinks this guard does not check (rich_module).
 UNCHECKED_MODULES = {"progress", "tree", "live", "status", "prompt"}
@@ -112,14 +118,20 @@ def _contains_markup(node):
 
 def _ends_in_tag(text, in_tag):
     """Whether markup that reads `text` after a state of `in_tag` ends
-    inside an open `[...]` tag. An escaped `\\[` opens nothing."""
-    prev = ""
-    for ch in text:
-        if ch == "[" and prev != "\\":
-            in_tag = True
+    inside an open `[...]` tag. As Rich reads it: `[` opens a tag only
+    when the next character is a lowercase letter, `#`, `/` or `@`, and
+    only after an even number of backslashes (`\\[` is a backslash and
+    a tag; `\[` is an escaped bracket). A `[` at the very end of the
+    literal opens one, since the value that follows decides (PR #632
+    review 2, 3)."""
+    for i, ch in enumerate(text):
+        if ch == "[":
+            slashes = len(text[:i]) - len(text[:i].rstrip("\\"))
+            nxt = text[i + 1:i + 2]
+            if slashes % 2 == 0 and (nxt == "" or nxt.islower() or nxt in "#/@"):
+                in_tag = True
         elif ch == "]":
             in_tag = False
-        prev = ch
     return in_tag
 
 
@@ -436,6 +448,8 @@ def f(name, size_mb, rows, x):
     color_markup = {"done": "green"}.get(x, "white")
     console.print(f"[{color_markup}]{esc(name)}[/{color_markup}]")
     console.print(f"\\\\[{esc(name)}] [b]{esc(name)}[/b]")
+    # Not tags, as Rich reads them (PR #632 review 3).
+    console.print(f"[ {esc(name)} ] [A {esc(name)}] [1/{esc(name)}]")
     a_markup, b = f"[b]{esc(name)}[/b]", name
     err_console.print(a_markup)
     console.print(Group(table, a_markup), Columns([table]), Padding(table, 1))
@@ -527,6 +541,8 @@ BAD["in_tag"] = [
     'console.print(f"[link={esc(name)}]{esc(name)}[/link]")',
     'console.print(f"[{esc(name)}]x[/]")',
     'console.print(f"[bold]a[/bold] [dim {escape(name)}]x[/]")',
+    # Two backslashes are a literal backslash, then a real tag.
+    'console.print(f"\\\\\\\\[link={esc(name)}]x[/link]")',
 ]
 BAD["nested"] += ["console.print(esc(lines_markup))"]
 BAD["markup_false"] += ["console.print(lines_markup, markup=False)"]

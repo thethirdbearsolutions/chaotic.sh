@@ -182,6 +182,20 @@ def test_init_prints_the_auth_url_as_a_link(url):
     out = Console(record=True, width=250, color_system="truecolor", force_terminal=True)
     with patch.object(main.console, "_stdout_console", out):
         main.print_link(url)
-    links = [s.style.link for s in out._record_buffer if s.style and s.style.link]
-    assert links == [url]
+    linked = [s.style for s in out._record_buffer if s.style and s.style.link]
+    assert [style.link for style in linked] == [url]
+    # Styled as Rich highlights a URL in plain text (PR #632 review 1).
+    assert linked[0].underline and linked[0].color.name == "bright_blue"
     assert out.export_text() == f"{url}\n"
+
+
+def test_a_url_with_control_characters_is_not_made_a_link():
+    """PR #632 review 6: Rich writes a link target into the terminal's
+    hyperlink escape sequence as is, so ESC in one could retitle or
+    restyle the terminal. Shown without them, and not as a link."""
+    from cli import main
+    out = Console(record=True, width=250, color_system="truecolor", force_terminal=True)
+    with patch.object(main.console, "_stdout_console", out):
+        main.print_link("https://example.com/\x1b]0;owned\x07x")
+    assert not [s for s in out._record_buffer if s.style and s.style.link]
+    assert out.export_text() == "https://example.com/]0;ownedx\n"

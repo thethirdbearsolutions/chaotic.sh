@@ -12,8 +12,6 @@ import click
 import httpx
 from rich.markup import escape
 from rich.panel import Panel
-from rich.style import Style
-from rich.text import Text
 
 from .config import (
     set_token, get_token, set_api_url, get_api_url, get_web_url,
@@ -34,7 +32,7 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
 )
 from .client import client, APIError
 from .system import system
-from .markup import esc
+from .markup import esc, link_text
 # Re-exported for callers that reach these through cli.main. Not a stable
 # API: CHT-1702 renamed get_status_color and format_ritual_line to their
 # *_markup names here without aliases.
@@ -813,14 +811,9 @@ def cli(ctx, profile, json_output, yes):
             ctx.invoke(status)
 
 
-# Config commands
 def print_link(url: str) -> None:
-    """`url` on a line of its own, as a terminal hyperlink to itself.
-
-    Built as Text, not as `[link=...]` markup: escaping does not protect a
-    tag's parameter, so a `[` in the URL (an IPv6 host) or a `]` broke the
-    tag and the `[/link]` raised MarkupError (CHT-1596)."""
-    console.print(Text(url, style=Style(link=url)), soft_wrap=True)
+    """`url` on a line of its own, as a terminal hyperlink (markup.link_text)."""
+    console.print(link_text(url), soft_wrap=True)
 
 
 # Init command - browser-based setup
