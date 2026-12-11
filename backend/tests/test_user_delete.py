@@ -307,3 +307,29 @@ async def test_a_refused_delete_leaves_every_inbox_alone(client, auth_headers, t
     assert response.status_code == 409, response.text
     assert await OxydeInboxEntry.objects.filter(id=own.id).count() == 1
     assert (await OxydeInboxEntry.objects.get(id=theirs.id)).source_user_id == test_user.id
+
+
+@pytest.mark.asyncio
+async def test_invitations_a_deleted_person_sent_stay_with_no_sender(co_owner, client, auth_headers, test_user, test_team):
+    """CHT-1504: deleting an account used to delete every invitation it had
+    sent, pending ones for other people included. They stay, unsigned, and
+    the team's log no longer says they were cancelled."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.enums import InvitationStatus, TeamActivityAction
+    from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamInvitation
+
+    invitation = await OxydeTeamInvitation.objects.create(
+        team_id=test_team.id, email="bob@example.com", token="cht1504-token", invited_by_id=test_user.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    )
+
+    response = await client.delete("/api/users/me", headers=auth_headers)
+
+    assert response.status_code in (200, 204), response.text
+    survivor = await OxydeTeamInvitation.objects.get(id=invitation.id)
+    assert survivor.invited_by_id is None
+    assert survivor.status == InvitationStatus.PENDING
+    assert await OxydeTeamActivity.objects.filter(
+        team_id=test_team.id, action=TeamActivityAction.INVITATION_CANCELLED,
+    ).count() == 0

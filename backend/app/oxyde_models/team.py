@@ -52,7 +52,7 @@ class OxydeTeamInvitation(Model):
     email: str = Field(db_index=True)
     role: DbEnum(TeamRole) = Field(default=TeamRole.MEMBER)
     token: str = Field(db_unique=True, db_index=True)
-    invited_by: OxydeUser | None = Field(default=None, db_on_delete="CASCADE")
+    invited_by: OxydeUser | None = Field(default=None, db_on_delete="SET NULL")
     status: DbEnum(InvitationStatus) = Field(default=InvitationStatus.PENDING)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     expires_at: DateTimeUTC = Field()

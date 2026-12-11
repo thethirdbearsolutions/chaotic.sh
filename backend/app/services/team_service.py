@@ -417,23 +417,15 @@ class TeamService:
 
     async def record_account_deleted(self, user_id: str) -> None:
         """Log what deleting this account takes from each team (PR #451
-        review 1): MEMBER_REMOVED for each membership, and
-        INVITATION_CANCELLED for each pending invitation they sent (it
-        goes with the account through team_invitations.invited_by's ON
-        DELETE CASCADE). Call it inside the delete's transaction, before
-        the rows go. The actor is the account itself, the only one that
-        can delete it."""
+        review 1): MEMBER_REMOVED for each membership. Invitations they
+        sent are not taken: they outlive the account, with no sender
+        (team_invitations.invited_by is ON DELETE SET NULL, CHT-1504).
+        Call it inside the delete's transaction, before the rows go. The
+        actor is the account itself, the only one that can delete it."""
         for member in await OxydeTeamMember.objects.filter(user_id=user_id).all():
             await self.record_activity(
                 member.team_id, TeamActivityAction.MEMBER_REMOVED, actor_id=user_id,
                 target_user_id=user_id, role=member.role,
-            )
-        for invitation in await OxydeTeamInvitation.objects.filter(
-            invited_by_id=user_id, status=InvitationStatus.PENDING,
-        ).all():
-            await self.record_activity(
-                invitation.team_id, TeamActivityAction.INVITATION_CANCELLED, actor_id=user_id,
-                invitation_id=invitation.id, email=invitation.email, role=invitation.role,
             )
 
     async def create_invitation(
