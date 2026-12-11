@@ -152,6 +152,8 @@ async def _validate_labels(current_user, label_ids: list[str], team_id: str) -> 
     A label of a team the caller is not in counts as missing (CHT-1785)."""
     if not label_ids:
         return
+    # A label named twice is the label once (CHT-1806).
+    label_ids = list(dict.fromkeys(label_ids))
     # One membership check per team, not per label.
     seen_by_team: dict[str, bool] = {}
     labels = []

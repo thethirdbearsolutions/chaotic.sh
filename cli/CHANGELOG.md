@@ -20,6 +20,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Giving the same label twice when creating, editing or batch-editing issues (`chaotic issue create`/`update --label`, the web app, MCP `issue_create`/`issue_update`) now applies it once. It used to fail with "Labels not found: set()", or attach the label twice (CHT-1806).
 - A CLI pointed at the web address instead of the API, for example `CHAOTIC_API_URL=https://chaotic.example.com` without `/api`, now says the URL looks wrong and suggests the `/api` one, and so does `chaotic status`. It used to read the web page as an empty answer and say "No teams exist" (CHT-1688).
 - Renaming the newest sprint no longer frees its number for the next one. Rename "Sprint 12" to "Launch week" and the next sprint is now "Sprint 13", not a second "Sprint 12" (CHT-1700).
 - The email asking an admin to approve a ritual now goes out only after the ticket change that needs it is saved. A change that then failed on the server and was undone no longer sends one (CHT-1673).
