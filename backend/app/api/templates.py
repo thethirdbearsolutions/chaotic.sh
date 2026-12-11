@@ -53,7 +53,7 @@ async def _visible_project_or_404(current_user, project_id: str):
     response_model=TemplateResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("template.manage")
 async def create_template(
     team_id: str,
     template_in: TemplateCreate,
@@ -75,7 +75,7 @@ async def create_template(
     response_model=TemplateResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("template.manage")
 async def create_template_from_project(
     team_id: str,
     snapshot_in: TemplateSnapshotRequest,
@@ -123,7 +123,7 @@ async def get_template(template_id: str, current_user: CurrentUser):
 
 
 @router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("template.manage")
 async def delete_template(template_id: str, current_user: CurrentUser):
     """Delete a template. Projects it was applied to are untouched."""
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
@@ -133,7 +133,7 @@ async def delete_template(template_id: str, current_user: CurrentUser):
 
 
 @router.post("/templates/{template_id}/apply", response_model=TemplateApplyReport)
-@writes
+@writes("project.configure", "ritual.configure")
 async def apply_template(
     template_id: str,
     apply_in: TemplateApplyRequest,

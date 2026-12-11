@@ -125,7 +125,7 @@ async def pending_sprint_ritual_responses(
     return await fill_principals(rows) if fill else rows
 
 
-@writes
+@writes("ritual.configure")
 async def create_ritual(
     project_id: str,
     ritual_in: RitualCreate,
@@ -320,7 +320,7 @@ async def get_issues_with_pending_approvals(
 
 
 @router.post("/force-clear-limbo", response_model=LimboClearedResponse, status_code=status.HTTP_200_OK)
-@writes
+@writes("ritual.override")
 async def force_clear_limbo(
     project_id: str,
     current_user: CurrentUser,
@@ -357,7 +357,7 @@ async def force_clear_limbo(
 
 
 @router.post("/force-clear-ticket-limbo", response_model=TicketLimboClearedResponse, status_code=status.HTTP_200_OK)
-@writes
+@writes("ritual.override")
 async def force_clear_ticket_limbo(
     issue_id: str,
     current_user: CurrentUser,
@@ -509,7 +509,7 @@ async def get_pending_ticket_rituals(
 
 
 @router.post("/{ritual_id}/attest-issue/{issue_id}", response_model=RitualAttestationResponse)
-@writes
+@writes("ritual.attest")
 async def attest_ritual_for_issue(
     ritual_id: str,
     issue_id: str,
@@ -571,7 +571,7 @@ async def attest_ritual_for_issue(
 
 
 @router.post("/{ritual_id}/complete-issue/{issue_id}", response_model=RitualAttestationResponse)
-@writes
+@writes("ritual.approve")
 @idempotent
 async def complete_gate_ritual_for_issue(
     ritual_id: str,
@@ -709,7 +709,7 @@ async def _already_resolved(resolution: str, resolved_by: str | None, resolved_a
 
 
 @router.post("/{ritual_id}/approve-issue/{issue_id}", response_model=RitualAttestationResponse)
-@writes
+@writes("ritual.approve")
 @idempotent
 async def approve_issue_attestation(
     ritual_id: str,
@@ -776,7 +776,7 @@ def _rejection_response(rejection, ritual) -> RitualRejectionResponse:
 
 
 @router.post("/{ritual_id}/reject-issue/{issue_id}", response_model=RitualRejectionResponse)
-@writes
+@writes("ritual.approve")
 @idempotent
 async def reject_issue_attestation(
     ritual_id: str,
@@ -831,7 +831,7 @@ def _group_response(group) -> RitualGroupResponse:
 
 
 @router.post("/groups", response_model=RitualGroupResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("ritual.configure")
 async def create_ritual_group(
     project_id: str,
     group_in: RitualGroupCreate,
@@ -890,7 +890,7 @@ async def get_ritual_group(
 
 
 @router.patch("/groups/{group_id}", response_model=RitualGroupResponse)
-@writes
+@writes("ritual.configure")
 async def update_ritual_group(
     group_id: str,
     group_in: RitualGroupUpdate,
@@ -914,7 +914,7 @@ async def update_ritual_group(
 
 
 @router.delete("/groups/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("ritual.configure")
 async def delete_ritual_group(
     group_id: str,
     current_user: CurrentUser,
@@ -954,7 +954,7 @@ async def get_ritual(
 
 
 @router.patch("/{ritual_id}", response_model=RitualResponse)
-@writes
+@writes("ritual.configure")
 async def update_ritual(
     ritual_id: str,
     ritual_in: RitualUpdate,
@@ -984,7 +984,7 @@ async def update_ritual(
 
 
 @router.delete("/{ritual_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("ritual.configure")
 async def delete_ritual(
     ritual_id: str,
     current_user: CurrentUser,
@@ -1010,7 +1010,7 @@ async def delete_ritual(
 
 
 @router.post("/{ritual_id}/attest", response_model=RitualAttestationResponse)
-@writes
+@writes("ritual.attest")
 async def attest_ritual(
     ritual_id: str,
     attestation_in: RitualAttestationCreate,
@@ -1094,7 +1094,7 @@ async def attest_ritual(
 
 
 @router.post("/{ritual_id}/approve", response_model=RitualAttestationResponse)
-@writes
+@writes("ritual.approve")
 async def approve_attestation(
     ritual_id: str,
     current_user: CurrentUser,
@@ -1160,7 +1160,7 @@ async def approve_attestation(
 
 
 @router.post("/{ritual_id}/complete", response_model=RitualAttestationResponse)
-@writes
+@writes("ritual.approve")
 async def complete_gate_ritual(
     ritual_id: str,
     attestation_in: RitualAttestationCreate,

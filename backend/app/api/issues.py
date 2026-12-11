@@ -505,7 +505,7 @@ async def _ritual_refusal_detail(
     }
 
 
-@writes
+@writes("issue.create", "issue.assign", "label.apply", "sprint.modify")
 async def create_issue(
     project_id: str,
     issue_in: IssueCreate,
@@ -942,7 +942,7 @@ async def search_issues(
 
 
 @router.post("/batch-update", response_model=list[IssueResponse])
-@writes
+@writes("issue.update_fields", "label.apply", "label.remove")
 async def batch_update_issues(
     batch_in: IssueBatchUpdate,
     current_user: CurrentUser,
@@ -1237,7 +1237,7 @@ async def get_issue(issue_id: str, current_user: CurrentUser) -> IssueResponse:
 
 
 @router.patch("/{issue_id}", response_model=IssueUpdateResponse)
-@writes
+@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify")
 @idempotent
 async def update_issue(
     issue_id: str,
@@ -1359,7 +1359,7 @@ async def update_issue(
 
 
 @router.delete("/{issue_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("issue.delete")
 async def delete_issue(issue_id: str, current_user: CurrentUser):
     """Delete an issue."""
     issue_service = IssueService()
@@ -1385,7 +1385,7 @@ async def delete_issue(issue_id: str, current_user: CurrentUser):
 
 
 @router.post("/{issue_id}/move", response_model=IssueMoveResponse)
-@writes
+@writes("issue.move")
 async def move_issue_to_project(
     issue_id: str, body: IssueMoveRequest, current_user: CurrentUser,
 ) -> IssueMoveResponse:
@@ -1407,7 +1407,7 @@ async def move_issue_to_project(
 
 # Labels
 @router.post("/{issue_id}/labels", response_model=IssueResponse)
-@writes
+@writes("label.apply")
 async def add_label_to_issue(
     issue_id: str,
     body: AddLabelRequest,
@@ -1436,7 +1436,7 @@ async def add_label_to_issue(
 
 
 @router.delete("/{issue_id}/labels/{label_id}", response_model=IssueResponse)
-@writes
+@writes("label.remove")
 async def remove_label_from_issue(
     issue_id: str,
     label_id: str,
@@ -1682,7 +1682,7 @@ async def list_sub_issues(
     response_model=IssueCommentCreated,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("comment.create")
 @idempotent
 async def create_comment(
     issue_id: str,
@@ -1755,7 +1755,7 @@ async def list_comments(
 
 
 @router.patch("/{issue_id}/comments/{comment_id}", response_model=IssueCommentResponse)
-@writes
+@writes("comment.edit_own")
 async def update_comment(
     issue_id: str,
     comment_id: str,
@@ -1808,7 +1808,7 @@ async def update_comment(
 @router.delete(
     "/{issue_id}/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT
 )
-@writes
+@writes("comment.delete_own")
 async def delete_comment(
     issue_id: str,
     comment_id: str,
@@ -1848,7 +1848,7 @@ async def delete_comment(
     response_model=IssueRelationResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("issue.relate")
 async def create_relation(
     issue_id: str,
     relation_in: IssueRelationCreate,
@@ -1939,7 +1939,7 @@ async def list_relations(
 @router.delete(
     "/{issue_id}/relations/{relation_id}", status_code=status.HTTP_204_NO_CONTENT
 )
-@writes
+@writes("issue.relate")
 async def delete_relation(
     issue_id: str,
     relation_id: str,

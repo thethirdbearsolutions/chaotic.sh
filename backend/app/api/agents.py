@@ -104,7 +104,7 @@ async def _last_used(agent):
     response_model=AgentCreated,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("agent.manage")
 async def create_team_agent(
     team_id: str,
     agent_in: AgentCreate,
@@ -162,7 +162,7 @@ async def create_team_agent(
     response_model=AgentCreated,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("agent.manage")
 async def create_project_agent(
     project_id: str,
     agent_in: AgentCreate,
@@ -328,7 +328,7 @@ async def _refuse_agent_name(agent: OxydeUser, name: str) -> None:
 
 
 @router.patch("/agents/{agent_id}", response_model=AgentResponse)
-@writes
+@writes("identity.update_profile", "agent.manage")
 async def update_agent(
     agent_id: str,
     agent_in: AgentUpdate,
@@ -407,7 +407,7 @@ async def _picture_response(current_user: OxydeUser, agent: OxydeUser) -> AgentR
 
 
 @router.put("/agents/{agent_id}/avatar", response_model=AgentResponse)
-@writes
+@writes("identity.update_profile", "agent.manage")
 async def upload_agent_avatar(agent_id: str, request: Request, current_user: CurrentUser) -> AgentResponse:
     """Upload an agent's profile picture (CHT-2045): the raw image as the
     request body, with the limits of PUT /users/me/avatar (PNG, JPEG,
@@ -423,7 +423,7 @@ async def upload_agent_avatar(agent_id: str, request: Request, current_user: Cur
 
 
 @router.delete("/agents/{agent_id}/avatar", response_model=AgentResponse)
-@writes
+@writes("identity.update_profile", "agent.manage")
 async def delete_agent_avatar(agent_id: str, current_user: CurrentUser) -> AgentResponse:
     """Remove an agent's uploaded picture (CHT-2045), allowed as for the
     upload. Its avatar_url is cleared if it pointed at the upload; an
@@ -440,7 +440,7 @@ async def delete_agent_avatar(agent_id: str, current_user: CurrentUser) -> Agent
     response_model=APIKeyCreated,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("agent.manage")
 async def create_agent_key(
     agent_id: str,
     current_user: CurrentUser,
@@ -527,7 +527,7 @@ async def list_agent_keys(
 
 
 @router.post("/agents/{agent_id}/deactivate", response_model=AgentResponse)
-@writes
+@writes("agent.manage")
 async def deactivate_agent(
     agent_id: str,
     current_user: CurrentUser,
@@ -542,7 +542,7 @@ async def deactivate_agent(
 
 
 @router.post("/agents/{agent_id}/reactivate", response_model=AgentResponse)
-@writes
+@writes("agent.manage")
 async def reactivate_agent(
     agent_id: str,
     current_user: CurrentUser,
@@ -586,7 +586,7 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
 
 
 @router.delete("/agents/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("agent.manage")
 async def delete_agent(
     agent_id: str,
     current_user: CurrentUser,
