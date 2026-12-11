@@ -695,6 +695,7 @@ class UserService:
             )
             for agent in agents:
                 await agent_service._retire_identities(agent.id)
+                await TeamService().void_privileged_invitations_sent_by(agent.id)  # CHT-1504
                 await OxydeAPIKey.objects.filter(principal_user_id=agent.id).delete()
                 await agent.delete()
             # Each team's log says what the account took with it (CHT-1843).
@@ -704,8 +705,9 @@ class UserService:
             # to the inviting team, expire on their own, and signup never
             # proved the address, so deleting them let anyone sign up as
             # a pending invitee and wipe their invitations on every team
-            # (CHT-1796). Invitations they sent go with the account
-            # through team_invitations.invited_by's ON DELETE CASCADE.
+            # (CHT-1796). Member invitations they sent stay, with no
+            # sender (team_invitations.invited_by is ON DELETE SET NULL,
+            # CHT-1504); record_account_deleted voids admin and owner ones.
             # Their own keys, and the ones they hold for other people's
             # agents (CHT-1537).
             await OxydeAPIKey.objects.filter(principal_user_id=user.id).delete()

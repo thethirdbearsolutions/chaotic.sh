@@ -307,3 +307,90 @@ async def test_a_refused_delete_leaves_every_inbox_alone(client, auth_headers, t
     assert response.status_code == 409, response.text
     assert await OxydeInboxEntry.objects.filter(id=own.id).count() == 1
     assert (await OxydeInboxEntry.objects.get(id=theirs.id)).source_user_id == test_user.id
+
+
+@pytest.mark.asyncio
+async def test_invitations_a_deleted_person_sent_stay_with_no_sender(co_owner, client, auth_headers, test_user, test_team):
+    """CHT-1504: deleting an account used to delete every invitation it had
+    sent, pending ones for other people included. They stay, unsigned, and
+    the team's log no longer says they were cancelled."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.enums import InvitationStatus, TeamActivityAction
+    from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamInvitation
+
+    invitation = await OxydeTeamInvitation.objects.create(
+        team_id=test_team.id, email="bob@example.com", token="cht1504-token", invited_by_id=test_user.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    )
+
+    response = await client.delete("/api/users/me", headers=auth_headers)
+
+    assert response.status_code == 204, response.text
+    survivor = await OxydeTeamInvitation.objects.get(id=invitation.id)
+    assert survivor.invited_by_id is None
+    assert survivor.status == InvitationStatus.PENDING
+    assert await OxydeTeamActivity.objects.filter(
+        team_id=test_team.id, action=TeamActivityAction.INVITATION_CANCELLED,
+    ).count() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["ADMIN", "OWNER"])
+async def test_admin_and_owner_invitations_a_deleted_person_sent_are_voided(
+    co_owner, client, auth_headers, test_user, test_team, role,
+):
+    """PR #631 review I1/I2: an owner invitation with no sender can never be
+    accepted (CHT-1868), and an admin one would grant admin on the word of
+    an account that is gone. Both are voided and logged; the address can be
+    invited again."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.enums import InvitationStatus, TeamActivityAction, TeamRole
+    from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamInvitation
+
+    invitation = await OxydeTeamInvitation.objects.create(
+        team_id=test_team.id, email="eve@example.com", role=TeamRole[role], token=f"cht1504-{role}",
+        invited_by_id=test_user.id, expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    )
+
+    assert (await client.delete("/api/users/me", headers=auth_headers)).status_code == 204
+
+    voided = await OxydeTeamInvitation.objects.get(id=invitation.id)
+    assert (voided.status, voided.invited_by_id) == (InvitationStatus.EXPIRED, None)
+    [logged] = await OxydeTeamActivity.objects.filter(
+        team_id=test_team.id, action=TeamActivityAction.INVITATION_INVALIDATED,
+    ).all()
+    assert logged.invitation_id == invitation.id
+    preview = await client.get(f"/api/teams/invitations/{invitation.token}")
+    assert preview.status_code == 404  # the invite page no longer offers it
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["agent_delete", "owner_delete"])
+async def test_an_agents_admin_invitations_are_voided_when_it_is_deleted(
+    co_owner, client, auth_headers, test_user, test_team, path,
+):
+    """PR #631 re-review: an agent can hold a team role (old data, a hand
+    edit), so it can have sent an admin invitation. Deleting the agent, on
+    its own or with the person who owns it, voids it like a person's."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.enums import InvitationStatus, TeamRole
+    from app.oxyde_models.team import OxydeTeamInvitation
+
+    service = AgentService()
+    agent, _, _ = await service.create(AgentCreate(name="Inviter"), test_user, test_team.id)
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=agent.id, role=TeamRole.ADMIN)
+    invitation = await OxydeTeamInvitation.objects.create(
+        team_id=test_team.id, email="mallory@example.com", role=TeamRole.ADMIN, token=f"cht1504-agent-{path}",
+        invited_by_id=agent.id, expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    )
+
+    if path == "agent_delete":
+        await service.delete(await OxydeUser.objects.get(id=agent.id))
+    else:
+        assert (await client.delete("/api/users/me", headers=auth_headers)).status_code == 204
+
+    voided = await OxydeTeamInvitation.objects.get(id=invitation.id)
+    assert (voided.status, voided.invited_by_id) == (InvitationStatus.EXPIRED, None)

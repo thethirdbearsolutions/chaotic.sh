@@ -438,18 +438,20 @@ class TestAccountDeleteKeepsInvitations:
         # And the real invitee can still open the link.
         assert (await client.get(f"/api/teams/invitations/{tokens[1]}")).status_code == 200
 
-    async def test_an_inviter_deleting_itself_takes_its_sent_invitations_only(
+    async def test_an_inviter_deleting_itself_keeps_every_invitation(
         self, client, test_team, test_user, test_user2, auth_headers2, outbox,
     ):
         """What the comment in UserService.delete relies on: invitations
-        the account *sent* go through invited_by's ON DELETE CASCADE,
-        while ones addressed to it stay."""
+        the account *sent* stay with no sender (invited_by is ON DELETE
+        SET NULL, CHT-1504; they used to cascade away), and ones addressed
+        to it stay too."""
         sent = await _invite(test_team.id, test_user2.id, "newhire@example.com")
         to_them = await _invite(test_team.id, test_user.id, test_user2.email)
 
         assert (await client.delete("/api/users/me", headers=auth_headers2)).status_code == 204
 
-        assert await OxydeTeamInvitation.objects.filter(token=sent).count() == 0
+        kept = await OxydeTeamInvitation.objects.get(token=sent)
+        assert (kept.invited_by_id, kept.status) == (None, InvitationStatus.PENDING)
         assert (await OxydeTeamInvitation.objects.get(token=to_them)).status == InvitationStatus.PENDING
 
 

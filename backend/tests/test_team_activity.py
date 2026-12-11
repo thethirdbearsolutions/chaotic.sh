@@ -276,7 +276,7 @@ class TestAccountDeletion:
     """PR #451 review 1: deleting an account logs what it takes from each
     team, in the delete's transaction."""
 
-    async def test_logs_each_membership_and_each_pending_invitation_sent(
+    async def test_logs_each_membership_and_no_invitation_it_sent(
         self, client, auth_headers, auth_headers2, test_team, test_user, test_user2,
     ):
         from app.enums import InvitationStatus
@@ -305,7 +305,10 @@ class TestAccountDeletion:
         assert [(r["actor_id"], r["target_user_id"], r["role"]) for r in removed] == [
             (test_user2.id, test_user2.id, "admin"),
         ]
-        assert [(r["invitation_id"], r["actor_id"]) for r in cancelled] == [(sent.json()["id"], test_user2.id)]
+        # The invitations they sent outlive the account (CHT-1504), so
+        # none is logged as cancelled.
+        assert cancelled == []
+        assert await OxydeTeamInvitation.objects.filter(id=sent.json()["id"], invited_by_id=None).count() == 1
         assert accepted.id not in {r["invitation_id"] for r in rows}
         other_rows = await OxydeTeamActivity.objects.filter(team_id=other.id).all()
         assert [(r.action, r.target_user_id) for r in other_rows] == [

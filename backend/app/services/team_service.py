@@ -417,22 +417,38 @@ class TeamService:
 
     async def record_account_deleted(self, user_id: str) -> None:
         """Log what deleting this account takes from each team (PR #451
-        review 1): MEMBER_REMOVED for each membership, and
-        INVITATION_CANCELLED for each pending invitation they sent (it
-        goes with the account through team_invitations.invited_by's ON
-        DELETE CASCADE). Call it inside the delete's transaction, before
-        the rows go. The actor is the account itself, the only one that
-        can delete it."""
+        review 1): MEMBER_REMOVED for each membership.
+
+        Member invitations they sent outlive the account, with no sender
+        (team_invitations.invited_by is ON DELETE SET NULL, CHT-1504).
+        Pending admin and owner invitations they sent are voided (status
+        EXPIRED, logged INVITATION_INVALIDATED): an owner one could never
+        be accepted without its sender (CHT-1868), and an admin one would
+        hand out admin on the word of an account that no longer exists,
+        which the cascade used to stop (PR #631 review, I1 and I2).
+
+        Call it inside the delete's transaction, before the rows go. The
+        actor is the account itself, the only one that can delete it."""
         for member in await OxydeTeamMember.objects.filter(user_id=user_id).all():
             await self.record_activity(
                 member.team_id, TeamActivityAction.MEMBER_REMOVED, actor_id=user_id,
                 target_user_id=user_id, role=member.role,
             )
-        for invitation in await OxydeTeamInvitation.objects.filter(
+        await self.void_privileged_invitations_sent_by(user_id)
+
+    async def void_privileged_invitations_sent_by(self, user_id: str) -> None:
+        """Void (EXPIRED, logged INVITATION_INVALIDATED) the pending admin
+        and owner invitations ``user_id`` sent, before that account is
+        deleted: see record_account_deleted. Called for a person's account
+        and for every agent deleted (an agent may hold a team role)."""
+        privileged = await OxydeTeamInvitation.objects.filter(
             invited_by_id=user_id, status=InvitationStatus.PENDING,
-        ).all():
+            role__in=[TeamRole.ADMIN, TeamRole.OWNER],
+        ).all()
+        for invitation in privileged:
+            await OxydeTeamInvitation.objects.filter(id=invitation.id).update(status=InvitationStatus.EXPIRED)
             await self.record_activity(
-                invitation.team_id, TeamActivityAction.INVITATION_CANCELLED, actor_id=user_id,
+                invitation.team_id, TeamActivityAction.INVITATION_INVALIDATED, actor_id=user_id,
                 invitation_id=invitation.id, email=invitation.email, role=invitation.role,
             )
 
