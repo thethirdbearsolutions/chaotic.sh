@@ -434,6 +434,13 @@ class TeamService:
                 member.team_id, TeamActivityAction.MEMBER_REMOVED, actor_id=user_id,
                 target_user_id=user_id, role=member.role,
             )
+        await self.void_privileged_invitations_sent_by(user_id)
+
+    async def void_privileged_invitations_sent_by(self, user_id: str) -> None:
+        """Void (EXPIRED, logged INVITATION_INVALIDATED) the pending admin
+        and owner invitations ``user_id`` sent, before that account is
+        deleted: see record_account_deleted. Called for a person's account
+        and for every agent deleted (an agent may hold a team role)."""
         privileged = await OxydeTeamInvitation.objects.filter(
             invited_by_id=user_id, status=InvitationStatus.PENDING,
             role__in=[TeamRole.ADMIN, TeamRole.OWNER],
