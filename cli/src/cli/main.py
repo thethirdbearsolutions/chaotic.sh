@@ -12,6 +12,8 @@ import click
 import httpx
 from rich.markup import escape
 from rich.panel import Panel
+from rich.style import Style
+from rich.text import Text
 
 from .config import (
     set_token, get_token, set_api_url, get_api_url, get_web_url,
@@ -812,6 +814,15 @@ def cli(ctx, profile, json_output, yes):
 
 
 # Config commands
+def print_link(url: str) -> None:
+    """`url` on a line of its own, as a terminal hyperlink to itself.
+
+    Built as Text, not as `[link=...]` markup: escaping does not protect a
+    tag's parameter, so a `[` in the URL (an IPv6 host) or a `]` broke the
+    tag and the `[/link]` raised MarkupError (CHT-1596)."""
+    console.print(Text(url, style=Style(link=url)), soft_wrap=True)
+
+
 # Init command - browser-based setup
 @cli.command("init")
 @click.option("--url", default=None, help=f"Chaotic server URL (default: http://localhost:{DEFAULT_PORT})")
@@ -913,7 +924,8 @@ def init(url):
 
     console.print(f"\n[bold]Opening browser to authorize Chaotic CLI...[/bold]\n")
     console.print(f"[dim]If browser doesn't open, visit:[/dim]")
-    console.print(f"[link={esc(auth_url)}]{esc(auth_url)}[/link]\n", soft_wrap=True)
+    print_link(auth_url)
+    console.print()
 
     webbrowser.open(auth_url)
 

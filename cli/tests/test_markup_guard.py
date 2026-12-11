@@ -19,6 +19,10 @@ source and fails on:
   renderable built in the same function (`Table(...)`, `Markdown(...)`,
   ...). A console bound under another name with no annotation
   (`def f(c): c.print(name)`) is not seen.
+- in_tag: esc()/escape() inside a tag (`[link={esc(url)}]`). Escaping
+  makes text literal; it does not keep a `[` or `]` in a tag's parameter
+  from ending the tag, nor `[{esc(x)}]` from being a tag. Build that as
+  `Text(..., style=Style(...))` instead (CHT-1596).
 - markup_false: esc()/escape() or a `*_markup` value in a
   `console.print(..., markup=False)`, where the tags and backslashes are
   printed as they are.
@@ -104,6 +108,19 @@ def _contains_markup(node):
         (isinstance(n, ast.Name) and _is_markup_name(n.id)) or (isinstance(n, ast.Call) and _is_markup_name(_call_name(n)))
         for n in ast.walk(node)
     )
+
+
+def _ends_in_tag(text, in_tag):
+    """Whether markup that reads `text` after a state of `in_tag` ends
+    inside an open `[...]` tag. An escaped `\\[` opens nothing."""
+    prev = ""
+    for ch in text:
+        if ch == "[" and prev != "\\":
+            in_tag = True
+        elif ch == "]":
+            in_tag = False
+        prev = ch
+    return in_tag
 
 
 def _targets(node):
@@ -209,8 +226,14 @@ class _Checker:
         if isinstance(node, ast.Constant):
             return
         if isinstance(node, ast.JoinedStr):
+            in_tag = False
             for v in node.values:
                 if not isinstance(v, ast.FormattedValue):
+                    if isinstance(v, ast.Constant):
+                        in_tag = _ends_in_tag(v.value, in_tag)
+                    continue
+                if in_tag and _contains_escaper(v.value):
+                    self._flag("in_tag", v.value, ast.get_source_segment(self.src, v.value))
                     continue
                 spec = v.format_spec
                 if (spec is not None and len(spec.values) == 1 and isinstance(spec.values[0], ast.Constant)
@@ -412,6 +435,7 @@ def f(name, size_mb, rows, x):
     table.add_row(Markup(f"[red]{esc(name)}[/red]"))
     color_markup = {"done": "green"}.get(x, "white")
     console.print(f"[{color_markup}]{esc(name)}[/{color_markup}]")
+    console.print(f"\\\\[{esc(name)}] [b]{esc(name)}[/b]")
     a_markup, b = f"[b]{esc(name)}[/b]", name
     err_console.print(a_markup)
     console.print(Group(table, a_markup), Columns([table]), Padding(table, 1))
@@ -496,6 +520,13 @@ BAD["table_title"] += [
     'table.add_column("A", footer=esc(name))',
     "table.add_column(header=esc(name))",
     "Table(esc(name))",
+]
+# Escaping protects text, not a tag's parameter: a `[` or `]` in the
+# value still ends the tag (CHT-1596), and `[{esc(x)}]` is a tag for x="red".
+BAD["in_tag"] = [
+    'console.print(f"[link={esc(name)}]{esc(name)}[/link]")',
+    'console.print(f"[{esc(name)}]x[/]")',
+    'console.print(f"[bold]a[/bold] [dim {escape(name)}]x[/]")',
 ]
 BAD["nested"] += ["console.print(esc(lines_markup))"]
 BAD["markup_false"] += ["console.print(lines_markup, markup=False)"]
