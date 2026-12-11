@@ -32,7 +32,7 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
 )
 from .client import client, APIError
 from .system import system
-from .markup import esc
+from .markup import esc, link_text
 # Re-exported for callers that reach these through cli.main. Not a stable
 # API: CHT-1702 renamed get_status_color and format_ritual_line to their
 # *_markup names here without aliases.
@@ -811,7 +811,11 @@ def cli(ctx, profile, json_output, yes):
             ctx.invoke(status)
 
 
-# Config commands
+def print_link(url: str) -> None:
+    """`url` on a line of its own, as a terminal hyperlink (markup.link_text)."""
+    console.print(link_text(url), soft_wrap=True)
+
+
 # Init command - browser-based setup
 @cli.command("init")
 @click.option("--url", default=None, help=f"Chaotic server URL (default: http://localhost:{DEFAULT_PORT})")
@@ -913,7 +917,8 @@ def init(url):
 
     console.print(f"\n[bold]Opening browser to authorize Chaotic CLI...[/bold]\n")
     console.print(f"[dim]If browser doesn't open, visit:[/dim]")
-    console.print(f"[link={esc(auth_url)}]{esc(auth_url)}[/link]\n", soft_wrap=True)
+    print_link(auth_url)
+    console.print()
 
     webbrowser.open(auth_url)
 
