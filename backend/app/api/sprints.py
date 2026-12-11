@@ -34,7 +34,7 @@ async def list_sprints(
     return [SprintResponse.model_validate(sprint) for sprint in sprints]
 
 
-@writes
+@writes("sprint.modify")
 async def create_sprint(
     project_id: str,
     current_user: CurrentUser,
@@ -103,7 +103,7 @@ async def get_sprint(sprint_id: str, current_user: CurrentUser) -> SprintRespons
 
 
 @router.patch("/{sprint_id}", response_model=SprintResponse)
-@writes
+@writes("sprint.modify")
 async def update_sprint(
     sprint_id: str,
     sprint_in: SprintUpdate,
@@ -138,7 +138,7 @@ async def update_sprint(
 
 
 @router.post("/{sprint_id}/close", response_model=SprintResponse)
-@writes
+@writes("sprint.modify")
 async def close_sprint(sprint_id: str, current_user: CurrentUser) -> SprintResponse:
     """Close the current sprint.
 

@@ -64,9 +64,14 @@ from typing import Any, Mapping
 
 from app.enums import IssueStatus
 
-# The initial action set (spec §5.4), one per kind of write plus the
-# reads. CHT-1437 turns this into the registry every write route
-# declares against; until then it is the vocabulary rules may name.
+# The action set: spec §5.4's initial set, one per kind of write plus
+# the reads, and the actions CHT-1437 added so that every write the app
+# serves can name what it does (``app.auth.access.writes``). Every write
+# a request can reach declares actions from this tuple, and every
+# non-read action here is declared by at least one write
+# (tests/test_write_actions.py). A new action needs a row in
+# tests/test_access_policy.py's MATRIX, which is where whether each
+# built-in policy grants it is decided.
 ACTIONS: tuple[str, ...] = (
     "issue.read",
     "issue.create",
@@ -93,6 +98,31 @@ ACTIONS: tuple[str, ...] = (
     "identity.register",
     "project.create",
     "project.configure",
+    # Added by CHT-1437. None is granted by read, triage or worker.
+    "issue.move",
+    "label.manage",
+    "doc.delete",
+    "attachment.create",
+    "attachment.delete",
+    "ritual.configure",
+    "ritual.approve",
+    "ritual.override",
+    "project.delete",
+    "team.create",
+    "team.configure",
+    "team.delete",
+    "team.manage_members",
+    "team.join",
+    "template.manage",
+    "agent.manage",
+    "credential.manage",
+    "account.signup",
+    "account.manage",
+    "session.create",
+    "session.end",
+    "client.register",
+    "notification.configure",
+    "inbox.update",
 )
 
 CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in", "max_per_hour")

@@ -49,7 +49,7 @@ router = APIRouter()
 
 
 @router.post("", response_model=TeamResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("team.create")
 async def create_team(team_in: TeamCreate, current_user: CurrentUser, _app_session: NotAppSession):
     """Create a new team."""
     if current_user.is_agent:
@@ -91,7 +91,7 @@ async def get_team(team_id: str, current_user: CurrentUser):
 
 
 @router.patch("/{team_id}", response_model=TeamResponse)
-@writes
+@writes("team.configure")
 async def update_team(
     team_id: str, team_in: TeamUpdate, current_user: CurrentUser
 ):
@@ -111,7 +111,7 @@ async def update_team(
 
 
 @router.delete("/{team_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("team.delete")
 async def delete_team(team_id: str, current_user: CurrentUser):
     """Delete a team."""
     team_service = TeamService()
@@ -248,7 +248,7 @@ async def team_roster(
 
 
 @router.patch("/{team_id}/members/{user_id}", response_model=TeamMemberResponse)
-@writes
+@writes("team.manage_members")
 async def update_member_role(
     team_id: str,
     user_id: str,
@@ -314,7 +314,7 @@ async def update_member_role(
 
 
 @router.delete("/{team_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("team.manage_members")
 async def remove_member(
     team_id: str, user_id: str, current_user: CurrentUser
 ):
@@ -443,7 +443,7 @@ async def _require_owner_candidate(user_id: str) -> None:
 
 
 @router.post("/{team_id}/transfer-ownership", response_model=TeamMemberResponse)
-@writes
+@writes("team.manage_members")
 async def transfer_ownership(
     team_id: str,
     transfer_in: TeamOwnershipTransfer,
@@ -566,7 +566,7 @@ async def list_team_activity(
     response_model=TeamInvitationCreatedResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("team.manage_members")
 async def create_invitation(
     team_id: str,
     invitation_in: TeamInvitationCreate,
@@ -783,7 +783,7 @@ async def preview_invitation(token: str, response: Response) -> InvitationPrevie
 
 
 @router.post("/invitations/{token}/accept", response_model=TeamMemberResponse)
-@writes
+@writes("team.join")
 async def accept_invitation(
     token: str, current_user: CurrentUser, _app_session: NotAppSession, body: InvitationAccept | None = None,
 ):
@@ -886,7 +886,7 @@ async def accept_invitation(
 @router.delete(
     "/{team_id}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT
 )
-@writes
+@writes("team.manage_members")
 async def delete_invitation(
     team_id: str, invitation_id: str, current_user: CurrentUser
 ):
@@ -942,7 +942,7 @@ NOT_WAITING = {
     response_model=InvitationVerificationCodeResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@writes
+@writes("team.manage_members")
 async def issue_invitation_verification_code(
     team_id: str,
     invitation_id: str,

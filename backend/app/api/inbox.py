@@ -329,7 +329,7 @@ async def get_unread_count(current_user: CurrentUser, team_id: str | None = None
 
 
 @router.post("/{entry_id}/read", response_model=InboxEntryResponse)
-@writes
+@writes("inbox.update")
 @idempotent
 async def mark_inbox_read(
     entry_id: str, current_user: CurrentUser, principal: CurrentPrincipal,
@@ -360,7 +360,7 @@ async def mark_inbox_read(
 
 
 @router.post("/{entry_id}/archive", response_model=InboxEntryResponse)
-@writes
+@writes("inbox.update")
 @idempotent
 async def archive_inbox_entry(
     entry_id: str, current_user: CurrentUser, principal: CurrentPrincipal,
@@ -392,7 +392,7 @@ async def archive_inbox_entry(
 
 
 @router.post("/mark-all-read", response_model=MarkAllReadResponse)
-@writes
+@writes("inbox.update")
 async def mark_all_inbox_read(current_user: CurrentUser, team_id: str | None = None) -> MarkAllReadResponse:
     """Mark every unread inbox entry for the current user as read."""
     marked = await InboxService().mark_all_read(current_user.id, team_id=team_id)

@@ -116,7 +116,7 @@ public_router = APIRouter(include_in_schema=False)
     response_model=ClientRegistrationResponse,
     response_model_exclude_none=True,
 )
-@writes
+@writes("client.register")
 async def register_client(request: Request, response: Response) -> ClientRegistrationResponse:
     """RFC 7591 dynamic client registration (CHT-1518, design §2.2).
     Unauthenticated; rate-limited per source IP and capped globally."""
@@ -356,7 +356,7 @@ def _from_grant_error(exc: GrantError) -> OAuthHTTPError:
 
 
 @public_router.post(TOKEN_PATH, response_model=TokenResponse, response_model_exclude_unset=True)
-@writes
+@writes("session.create")
 async def token(request: Request, response: Response) -> TokenResponse:
     """OAuth 2.1 token endpoint (design §2.4): the ``authorization_code``
     grant (PKCE S256, exact redirect_uri, client and RFC 8707 resource
@@ -380,7 +380,7 @@ async def token(request: Request, response: Response) -> TokenResponse:
 
 
 @public_router.post(REVOKE_PATH)
-@writes
+@writes("session.end")
 async def revoke(request: Request) -> Response:
     """RFC 7009 token revocation: revokes the holder session behind an
     access or refresh token issued to the authenticated client. 200 for
@@ -423,7 +423,7 @@ async def get_authorization_request(request_id: str, user: HumanUser) -> Authori
 
 
 @router.post("/requests/{request_id}/approve", response_model=AuthorizationDecision)
-@writes
+@writes("credential.manage")
 async def approve_authorization_request(
     request_id: str, choice: AuthorizationApproval, user: HumanUser, response: Response,
 ) -> AuthorizationDecision:
@@ -441,7 +441,7 @@ async def approve_authorization_request(
 
 
 @router.post("/requests/{request_id}/deny", response_model=AuthorizationDecision)
-@writes
+@writes("credential.manage")
 async def deny_authorization_request(request_id: str, user: HumanUser) -> AuthorizationDecision:
     _consent_enabled()
     try:
@@ -565,7 +565,7 @@ async def list_connections(current_user: Person) -> list[ConnectionResponse]:
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("credential.manage")
 async def revoke_connection(connection_id: str, current_user: Person) -> None:
     """Revoke one of the caller's own OAuth connections: the holder
     session and every token on it, effective on the app's next request.

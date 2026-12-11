@@ -81,7 +81,7 @@ async def _visible_sprint_or_400(current_user, sprint_id: str):
     return sprint
 
 
-@writes
+@writes("doc.create")
 async def create_document(
     team_id: str,
     document_in: DocumentCreate,
@@ -206,7 +206,7 @@ async def get_document(document_id: str, current_user: CurrentUser) -> DocumentR
 
 
 @router.patch("/{document_id}", response_model=DocumentResponse)
-@writes
+@writes("doc.update")
 async def update_document(
     document_id: str,
     document_in: DocumentUpdate,
@@ -271,7 +271,7 @@ async def update_document(
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("doc.delete")
 async def delete_document(document_id: str, current_user: CurrentUser):
     """Delete a document."""
     document_service = DocumentService()
@@ -317,7 +317,7 @@ async def get_document_issues(document_id: str, current_user: CurrentUser) -> li
 
 
 @router.post("/{document_id}/issues/{issue_id}", response_model=DocumentLinkedResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("doc.update", "issue.relate")
 async def link_document_to_issue(
     document_id: str, issue_id: str, current_user: CurrentUser
 ) -> DocumentLinkedResponse:
@@ -343,7 +343,7 @@ async def link_document_to_issue(
 
 
 @router.delete("/{document_id}/issues/{issue_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("doc.update", "issue.relate")
 async def unlink_document_from_issue(
     document_id: str, issue_id: str, current_user: CurrentUser
 ) -> None:
@@ -391,7 +391,7 @@ async def get_document_labels(document_id: str, current_user: CurrentUser):
 
 
 @router.post("/{document_id}/labels/{label_id}", response_model=LabelAddedResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("label.apply")
 async def add_label_to_document(
     document_id: str, label_id: str, current_user: CurrentUser
 ):
@@ -417,7 +417,7 @@ async def add_label_to_document(
 
 
 @router.delete("/{document_id}/labels/{label_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("label.remove")
 async def remove_label_from_document(
     document_id: str, label_id: str, current_user: CurrentUser
 ):
@@ -519,7 +519,7 @@ def build_comment_response(comment, author_name: str | None = None) -> DocumentC
 
 
 @router.post("/{document_id}/comments", response_model=DocumentCommentCreated, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("doc.comment")
 async def create_comment(
     document_id: str,
     comment_in: DocumentCommentCreate,
@@ -566,7 +566,7 @@ async def list_comments(
 
 
 @router.patch("/{document_id}/comments/{comment_id}", response_model=DocumentCommentResponse)
-@writes
+@writes("comment.edit_own")
 async def update_comment(
     document_id: str,
     comment_id: str,
@@ -603,7 +603,7 @@ async def update_comment(
 
 
 @router.delete("/{document_id}/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("comment.delete_own")
 async def delete_comment(
     document_id: str,
     comment_id: str,

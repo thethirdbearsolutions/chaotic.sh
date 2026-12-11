@@ -656,7 +656,7 @@ class TestRegisterOnly:
         reads(fn)
         reads(fn)  # idempotent
         with pytest.raises(TypeError, match="already classified read"):
-            writes(fn)
+            writes("issue.close")(fn)
 
     def test_every_rest_write_route_authenticates_through_get_current_user(self):
         """The REST rule lives in get_current_user, so a write route that

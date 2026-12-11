@@ -10,7 +10,7 @@ from app.services.team_service import TeamService
 router = APIRouter()
 
 
-@writes
+@writes("label.manage")
 async def create_label(
     team_id: str,
     label_in: LabelCreate,
@@ -65,7 +65,7 @@ async def get_label(label_id: str, current_user: CurrentUser) -> LabelResponse:
 
 
 @router.patch("/{label_id}", response_model=LabelResponse)
-@writes
+@writes("label.manage")
 async def update_label(
     label_id: str,
     label_in: LabelUpdate,
@@ -87,7 +87,7 @@ async def update_label(
 
 
 @router.delete("/{label_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("label.manage")
 async def delete_label(label_id: str, current_user: CurrentUser) -> None:
     """Delete a label."""
     # Agents cannot delete labels — check before lookup to avoid info disclosure

@@ -93,7 +93,7 @@ router = APIRouter(route_class=IdempotentRoute)
 
 
 @router.post("/teams/{team_id}/projects", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("project.create")
 async def create_team_project(team_id: str, project_in: ProjectCreate, current_user: CurrentUser):
     """Create a project (CHT-1223). Replaces ``POST /projects?team_id=...``."""
     return await _projects.create_project(team_id=team_id, project_in=project_in, current_user=current_user)
@@ -107,7 +107,7 @@ async def list_team_projects(team_id: str, current_user: CurrentUser, skip: int 
 
 
 @router.post("/teams/{team_id}/labels", response_model=LabelResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("label.manage")
 async def create_team_label(team_id: str, label_in: LabelCreate, current_user: CurrentUser):
     """Create a label (CHT-1223). Replaces ``POST /labels?team_id=...``."""
     return await _labels.create_label(team_id=team_id, label_in=label_in, current_user=current_user)
@@ -121,7 +121,7 @@ async def list_team_labels(team_id: str, current_user: CurrentUser, skip: int = 
 
 
 @router.post("/teams/{team_id}/documents", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("doc.create")
 async def create_team_document(team_id: str, document_in: DocumentCreate, current_user: CurrentUser):
     """Create a document (CHT-1223). Replaces ``POST /documents?team_id=...``."""
     return await _documents.create_document(team_id=team_id, document_in=document_in, current_user=current_user)
@@ -160,7 +160,7 @@ async def list_team_documents(
 
 
 @router.post("/projects/{project_id}/issues", response_model=IssueResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
 @idempotent
 async def create_project_issue(
     project_id: str,
@@ -289,7 +289,7 @@ async def list_team_epics(
 
 
 @router.post("/projects/{project_id}/sprints", response_model=SprintResponse, status_code=status.HTTP_200_OK)
-@writes
+@writes("sprint.modify")
 async def create_project_sprint(
     project_id: str,
     current_user: CurrentUser,
@@ -321,7 +321,7 @@ async def list_project_sprints(
 
 
 @router.post("/projects/{project_id}/rituals", response_model=RitualResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("ritual.configure")
 async def create_project_ritual(project_id: str, ritual_in: RitualCreate, current_user: CurrentUser):
     """Create a ritual (CHT-1223). Replaces ``POST /rituals?project_id=...``."""
     return await _rituals.create_ritual(project_id=project_id, ritual_in=ritual_in, current_user=current_user)

@@ -1472,7 +1472,7 @@ class IssueService:
 
                     # Handle labels via junction table
                     if issue_in.label_ids:
-                        for label_id in issue_in.label_ids:
+                        for label_id in dict.fromkeys(issue_in.label_ids):  # once each (CHT-1806)
                             await OxydeIssueLabel.objects.create(
                                 issue_id=issue.id, label_id=label_id,
                             )
@@ -1884,7 +1884,7 @@ class IssueService:
             # Handle labels via junction table
             if issue_in.label_ids is not None:
                 await OxydeIssueLabel.objects.filter(issue_id=issue.id).delete()
-                for label_id in issue_in.label_ids:
+                for label_id in dict.fromkeys(issue_in.label_ids):  # once each (CHT-1806)
                     await OxydeIssueLabel.objects.create(
                         issue_id=issue.id, label_id=label_id,
                     )
@@ -3315,6 +3315,11 @@ class IssueService:
             # (CHT-1340); this path saves columns without snapshotting.
             raise ValueError("description cannot be batch-updated; use update per issue")
         issue_ids = [iss.id for iss in issues]
+        # A label named twice is the label once (CHT-1806).
+        if add_label_ids:
+            add_label_ids = list(dict.fromkeys(add_label_ids))
+        if label_ids is not None:
+            label_ids = list(dict.fromkeys(label_ids))
 
         # Validate labels
         labels_to_add = []

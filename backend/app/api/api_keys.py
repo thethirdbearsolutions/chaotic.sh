@@ -14,7 +14,7 @@ router = APIRouter()
 
 
 @router.post("", response_model=APIKeyCreated, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("credential.manage")
 async def create_api_key(
     api_key_in: APIKeyCreate,
     current_user: CurrentUser,
@@ -102,7 +102,7 @@ async def list_api_keys(
 
 
 @router.delete("/{api_key_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("credential.manage")
 async def revoke_api_key(
     api_key_id: str,
     current_user: CurrentUser,

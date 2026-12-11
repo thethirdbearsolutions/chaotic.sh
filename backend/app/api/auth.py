@@ -25,7 +25,7 @@ router = APIRouter()
 
 
 @router.post("/signup", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-@writes
+@writes("account.signup")
 async def signup(user_in: UserCreate):
     """Register a new user."""
     user_service = UserService()
@@ -52,7 +52,7 @@ async def signup(user_in: UserCreate):
 
 
 @router.post("/login", response_model=Token)
-@writes
+@writes("session.create")
 async def login(user_in: UserLogin):
     """Login and get access token."""
     user_service = UserService()
@@ -134,7 +134,7 @@ def _require_person(user) -> None:
 
 
 @router.post("/email-verification", response_model=EmailVerificationSent, status_code=status.HTTP_202_ACCEPTED)
-@writes
+@writes("account.manage")
 async def request_email_verification(
     current_user: CurrentUser, _app_session: NotAppSession,
 ) -> EmailVerificationSent:
@@ -158,7 +158,7 @@ async def request_email_verification(
 
 
 @router.post("/email", response_model=UserResponse)
-@writes
+@writes("account.manage")
 async def change_email(
     body: EmailChange, current_user: CurrentUser, _app_session: NotAppSession,
 ) -> UserResponse:
@@ -187,7 +187,7 @@ async def change_email(
 
 
 @router.post("/password", response_model=UserResponse)
-@writes
+@writes("account.manage")
 async def change_password(
     body: PasswordChange, current_user: CurrentUser, _app_session: NotAppSession,
 ) -> UserResponse:
@@ -214,7 +214,7 @@ async def change_password(
 
 
 @router.post("/email-verification/confirm", response_model=UserResponse)
-@writes
+@writes("account.manage")
 async def confirm_email_verification(
     body: EmailVerificationConfirm, current_user: CurrentUser, _app_session: NotAppSession,
 ) -> UserResponse:

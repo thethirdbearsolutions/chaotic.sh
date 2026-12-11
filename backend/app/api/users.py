@@ -37,7 +37,7 @@ async def get_user(user_id: str, current_user: CurrentUser) -> UserLookupRespons
 
 
 @router.patch("/me", response_model=UserResponse)
-@writes
+@writes("identity.update_profile")
 async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session: NotAppSession) -> UserResponse:
     """Update your own name, avatar and profile (bio, pronouns, tagline;
     CHT-1979). Every member may, people and agents alike. An agent's own
@@ -53,7 +53,7 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
 
 
 @router.put("/me/avatar", response_model=UserResponse)
-@writes
+@writes("identity.update_profile")
 async def upload_my_avatar(
     request: Request, current_user: CurrentUser, _app_session: NotAppSession,
 ) -> UserResponse:
@@ -65,7 +65,7 @@ async def upload_my_avatar(
     return await set_my_avatar(current_user, request.stream())
 
 
-@writes
+@writes("identity.update_profile")
 async def set_my_avatar(current_user, chunks: AsyncIterator[bytes]) -> UserResponse:
     """What ``upload_my_avatar`` does with the body, for a caller that has
     the bytes some other way: the in-process MCP server's
@@ -77,7 +77,7 @@ async def set_my_avatar(current_user, chunks: AsyncIterator[bytes]) -> UserRespo
 
 
 @router.delete("/me/avatar", response_model=UserResponse)
-@writes
+@writes("identity.update_profile")
 async def delete_my_avatar(current_user: CurrentUser, _app_session: NotAppSession) -> UserResponse:
     """Remove your uploaded profile picture (CHT-1992). Your avatar_url is
     cleared if it pointed at the upload; an emoji or URL stays."""
@@ -87,7 +87,7 @@ async def delete_my_avatar(current_user: CurrentUser, _app_session: NotAppSessio
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("account.manage")
 async def delete_me(current_user: CurrentUser, _app_session: NotAppSession):
     """Delete the current user and their agents. Refused (409) when the
     user or any of their agents authored anything, or a non-agent row

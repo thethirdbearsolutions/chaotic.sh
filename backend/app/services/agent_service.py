@@ -313,7 +313,10 @@ class AgentService:
         """How many records attribute something to this user (an agent,
         or the human UserService.delete checks with it, CHT-1467): every
         column that would lose the attribution (or, for ritual gate
-        requests, the row) if the user were deleted."""
+        requests, the row) if the user were deleted. Team invitations
+        they sent are deliberately not counted: counting them would make
+        everyone who ever sent one undeletable; member invitations outlive
+        the sender and admin/owner ones are voided (CHT-1504)."""
         return {
             "issues": await OxydeIssue.objects.filter(creator_id=agent_id).count(),
             "issue comments": await OxydeIssueComment.objects.filter(author_id=agent_id).count(),
@@ -368,6 +371,10 @@ class AgentService:
             # Its picture (CHT-1992).
             from app.services.avatar_service import AvatarService
             await AvatarService.forget([agent.id])
+            # An agent holding a team role may have sent admin or owner
+            # invitations; they go with it, as a person's do (CHT-1504).
+            from app.services.team_service import TeamService
+            await TeamService().void_privileged_invitations_sent_by(agent.id)
             await agent.delete()
         self._log_retired(identities, agent.id, None)
         return len(identities)

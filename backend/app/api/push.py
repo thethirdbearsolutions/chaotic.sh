@@ -90,7 +90,7 @@ async def list_push_devices(current_user: Person) -> list[PushDeviceResponse]:
 
 
 @router.put("/devices/{installation_id}", response_model=PushDeviceResponse)
-@writes
+@writes("notification.configure")
 async def register_push_device(
     installation_id: InstallationId,
     body: PushDeviceRegister,
@@ -125,7 +125,7 @@ async def register_push_device(
 
 
 @router.delete("/devices/{installation_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("notification.configure")
 async def delete_push_device(installation_id: InstallationId, current_user: Person) -> None:
     """Stop pushing to this installation. 404 if the caller has no such
     registration."""
@@ -142,7 +142,7 @@ async def get_push_preferences(current_user: Person) -> PushPreferencesResponse:
 
 
 @router.patch("/preferences", response_model=PushPreferencesResponse)
-@writes
+@writes("notification.configure")
 async def update_push_preferences(body: PushPreferencesUpdate, current_user: Person) -> PushPreferencesResponse:
     """Turn the given kinds on or off; the others stay as they are.
     push_device_added cannot be turned off (422 push_kind_required)."""

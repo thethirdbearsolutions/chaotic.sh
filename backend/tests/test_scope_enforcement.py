@@ -46,7 +46,7 @@ async def _a_read():  # pragma: no cover -- never called
     pass
 
 
-@writes
+@writes("issue.update_fields")
 async def _a_write():  # pragma: no cover -- never called
     pass
 
