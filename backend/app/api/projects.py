@@ -64,7 +64,7 @@ async def _validate_default_epic(epic_id: str | None, project_id: str, current_e
         )
 
 
-@writes
+@writes("project.create")
 async def create_project(
     team_id: str,
     project_in: ProjectCreate,
@@ -154,7 +154,7 @@ def _gate_expect(project, project_in: ProjectUpdate) -> dict | None:
 
 
 @router.patch("/{project_id}", response_model=ProjectResponse)
-@writes
+@writes("project.configure")
 async def update_project(
     project_id: str,
     project_in: ProjectUpdate,
@@ -182,7 +182,7 @@ async def update_project(
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("project.delete")
 async def delete_project(project_id: str, current_user: CurrentUser):
     """Delete a project."""
     project_service = ProjectService()

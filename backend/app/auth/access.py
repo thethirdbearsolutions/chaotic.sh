@@ -5,7 +5,8 @@ route's endpoint or as the function an MCP tool calls in-process
 (ADR-0005), is classified once, here, by a decorator:
 
 * ``@reads``: reads. A registrar may call it.
-* ``@writes``: writes. A registrar may not.
+* ``@writes("noun.verb", ...)``: writes, naming the policy actions it
+  can perform (CHT-1437; ``actions_of``). A registrar may not call it.
 * ``@registers``: a write a registrar may call (``POST /agents/register``
   and nothing else).
 
@@ -73,19 +74,90 @@ ALL = _AllScopes()
 ALL_SCOPES: frozenset = frozenset({ALL})
 
 
-def _mark(access: Access):
+_ACTIONS_ATTR = "chaotic_actions"
+
+
+def _mark(access: Access, actions: tuple[str, ...] = ()):
     def decorate(fn):
         existing = getattr(fn, _ATTR, None)
         if existing is not None and existing is not access:
             raise TypeError(f"{fn.__qualname__} is already classified {existing.value}")
+        existing_actions = getattr(fn, _ACTIONS_ATTR, None)
+        if actions and existing_actions is not None and existing_actions != actions:
+            raise TypeError(f"{fn.__qualname__} already declares {list(existing_actions)}")
         setattr(fn, _ATTR, access)
+        if actions:
+            setattr(fn, _ACTIONS_ATTR, actions)
         return fn
     return decorate
 
 
 reads = _mark(Access.READ)
-writes = _mark(Access.WRITE)
-registers = _mark(Access.REGISTER)
+
+
+def writes(*actions: str):
+    """Classify a write and name the policy actions it can perform
+    (CHT-1437): ``@writes("issue.update_fields", "issue.close")``.
+
+    Every name must be in ``app.auth.policy.ACTIONS``, the vocabulary a
+    policy's rules are written in, so a write can never declare an action
+    no policy can grant or refuse; a typo fails at import. A field-bag
+    write (``PATCH /issues/{id}``) lists every action some request to it
+    can perform. Which of them one request performs is CHT-1438's
+    per-field mapping; checking them against the caller's policy is
+    CHT-1439. ``tests/test_write_actions.py`` requires every write a
+    request can reach, by REST or by an MCP tool, to carry this mark.
+    """
+    if len(actions) == 1 and callable(actions[0]):
+        raise TypeError(f"@writes on {actions[0].__qualname__} needs the actions it performs: @writes(\"noun.verb\", ...)")
+    if not actions:
+        raise TypeError("@writes() needs at least one action")
+    from app.auth.policy import ACTIONS
+
+    unknown = [a for a in actions if a not in ACTIONS]
+    if unknown:
+        raise TypeError(f"@writes names actions not in app.auth.policy.ACTIONS: {unknown}")
+    if len(set(actions)) != len(actions):
+        raise TypeError(f"@writes names an action twice: {list(actions)}")
+    return _mark(Access.WRITE, tuple(actions))
+
+
+# ``POST /agents/register`` and nothing else (see the module docstring).
+registers = _mark(Access.REGISTER, ("identity.register",))
+
+
+def actions_of(fn) -> tuple[str, ...]:
+    """The policy actions ``fn`` declares it can perform: those named in
+    its ``@writes(...)``, ``("identity.register",)`` for ``@registers``,
+    and none for a read or an unclassified function."""
+    return getattr(fn, _ACTIONS_ATTR, ())
+
+
+# Write routes the app serves that are not ``APIRoute``s, so no endpoint
+# carries a mark: the MCP transport (a mounted ASGI handler). POST /mcp
+# carries tool calls, and each tool's write is judged by the ``app.api``
+# function its backend method calls, which is marked like any route's
+# endpoint (``mcp_server.backend._translated``); so POST declares no
+# action of its own; ``PER_TOOL`` says so, and is not an empty tuple so
+# that it cannot be read as "declares nothing" (PR #630 review, M4). The
+# session an MCP ``initialize`` opens is transport bookkeeping, not a tool
+# and not a policy action. DELETE /mcp ends the caller's MCP session.
+# tests/test_write_actions.py requires every non-APIRoute write the app
+# serves to be listed here, and nothing else.
+class _PerTool:
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "PER_TOOL"
+
+
+PER_TOOL = _PerTool()
+TRANSPORT_WRITE_ACTIONS: dict[tuple[str, str], "tuple[str, ...] | _PerTool"] = {
+    ("POST", "/mcp"): PER_TOOL,
+    ("POST", "/mcp/{api_key}"): PER_TOOL,
+    ("DELETE", "/mcp"): ("session.end",),
+    ("DELETE", "/mcp/{api_key}"): ("session.end",),
+}
 
 # Reads that write as a side effect, by qualified name -> what they do.
 # Each is unattributed reconciliation, triggered by any reader:

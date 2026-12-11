@@ -107,7 +107,7 @@ async def _responses(attachments) -> list[AttachmentResponse]:
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(_refuse_oversized_body)],
 )
-@writes
+@writes("attachment.create")
 @idempotent
 async def upload_attachment(
     issue_id: str,
@@ -127,7 +127,7 @@ async def upload_attachment(
     return await attach_file(issue_id, current_user, request.stream(), filename=filename, comment_id=comment_id)
 
 
-@writes
+@writes("attachment.create")
 async def attach_file(
     issue_id: str,
     current_user,
@@ -221,7 +221,7 @@ async def download_attachment(
 
 
 @router.delete("/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes
+@writes("attachment.delete")
 async def delete_attachment(attachment_id: str, current_user: CurrentUser) -> None:
     """Delete an attachment: its uploader or a team admin may. Comments
     that link to it then show a broken image."""
