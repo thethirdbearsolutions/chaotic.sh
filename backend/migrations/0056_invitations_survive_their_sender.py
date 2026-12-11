@@ -5,11 +5,10 @@ CASCADE, so deleting a person's account deleted every invitation they
 had sent, including pending ones to other people that their team had
 decided to send. It becomes ON DELETE SET NULL, as every other column
 that records who did something is (CHT-1427, 0019): the invitation
-stays, and its sender reads as a deleted user. An owner invitation
-whose sender is gone cannot be accepted anyway (accepting one checks
-that its sender is still an owner, CHT-1868), so this keeps nothing
-alive that the team could not already undo; an admin cancels any
-invitation they no longer want.
+stays, with no sender (the invite page names none). Deleting an account
+voids the admin and owner invitations it sent first
+(TeamService.record_account_deleted), so only member invitations
+outlive their sender; an admin cancels any they no longer want.
 
 How: the same in-place rewrite of the stored CREATE TABLE text as 0019,
 for the same reason (a table rebuild needs foreign keys off, which is a
@@ -19,7 +18,11 @@ migration does. The column is already nullable; the NOT NULL strip is
 kept for a database whose text carries one. The replay (collect mode)
 records the change as a drop/add of the named foreign key.
 
-Downgrade restores ON DELETE CASCADE the same way.
+Downgrade restores ON DELETE CASCADE the same way, also on a database
+whose foreign key had no ON DELETE clause (a schema from before
+CHT-1006): it ends at CASCADE, not at the clause it never had. It does
+not restore a NOT NULL it removed (the column has none in any schema
+this project has shipped).
 
 Created: 2026-12-11
 """
@@ -311,6 +314,14 @@ def _schema_edit(ctx, action: str) -> None:
             f"WHERE \"from\" = {_quote_literal(column)} AND \"table\" = 'users' "
             f"AND upper(on_delete) <> {_quote_literal(action)}"
         )
+        # ...and that the foreign key is there at all: a rewrite that lost
+        # it would otherwise pass the check above (PR #631 review, M6).
+        ctx.execute(
+            "INSERT INTO _cht1504_verify SELECT "
+            f"{_quote_literal(table + '.' + column + ' present')}, 1 - count(*) "
+            f"FROM pragma_foreign_key_list({_quote_literal(table)}) "
+            f"WHERE \"from\" = {_quote_literal(column)} AND \"table\" = 'users'"
+        )
     ctx.execute(
         "INSERT INTO _cht1504_verify SELECT 'quick_check', count(*) "
         "FROM pragma_quick_check WHERE quick_check <> 'ok'"
@@ -342,7 +353,7 @@ def upgrade(ctx):
 
 
 def downgrade(ctx):
-    """Revert migration (NOT NULL is not restored; see the docstring)."""
+    """Revert migration (see the module docstring)."""
     if _recording(ctx):
         _record(ctx, "CASCADE")
         return

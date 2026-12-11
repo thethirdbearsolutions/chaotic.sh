@@ -704,8 +704,9 @@ class UserService:
             # to the inviting team, expire on their own, and signup never
             # proved the address, so deleting them let anyone sign up as
             # a pending invitee and wipe their invitations on every team
-            # (CHT-1796). Invitations they sent stay, with no sender
-            # (team_invitations.invited_by is ON DELETE SET NULL, CHT-1504).
+            # (CHT-1796). Member invitations they sent stay, with no
+            # sender (team_invitations.invited_by is ON DELETE SET NULL,
+            # CHT-1504); record_account_deleted voids admin and owner ones.
             # Their own keys, and the ones they hold for other people's
             # agents (CHT-1537).
             await OxydeAPIKey.objects.filter(principal_user_id=user.id).delete()

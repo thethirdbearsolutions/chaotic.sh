@@ -326,10 +326,41 @@ async def test_invitations_a_deleted_person_sent_stay_with_no_sender(co_owner, c
 
     response = await client.delete("/api/users/me", headers=auth_headers)
 
-    assert response.status_code in (200, 204), response.text
+    assert response.status_code == 204, response.text
     survivor = await OxydeTeamInvitation.objects.get(id=invitation.id)
     assert survivor.invited_by_id is None
     assert survivor.status == InvitationStatus.PENDING
     assert await OxydeTeamActivity.objects.filter(
         team_id=test_team.id, action=TeamActivityAction.INVITATION_CANCELLED,
     ).count() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["ADMIN", "OWNER"])
+async def test_admin_and_owner_invitations_a_deleted_person_sent_are_voided(
+    co_owner, client, auth_headers, test_user, test_team, role,
+):
+    """PR #631 review I1/I2: an owner invitation with no sender can never be
+    accepted (CHT-1868), and an admin one would grant admin on the word of
+    an account that is gone. Both are voided and logged; the address can be
+    invited again."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.enums import InvitationStatus, TeamActivityAction, TeamRole
+    from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamInvitation
+
+    invitation = await OxydeTeamInvitation.objects.create(
+        team_id=test_team.id, email="eve@example.com", role=TeamRole[role], token=f"cht1504-{role}",
+        invited_by_id=test_user.id, expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    )
+
+    assert (await client.delete("/api/users/me", headers=auth_headers)).status_code == 204
+
+    voided = await OxydeTeamInvitation.objects.get(id=invitation.id)
+    assert (voided.status, voided.invited_by_id) == (InvitationStatus.EXPIRED, None)
+    [logged] = await OxydeTeamActivity.objects.filter(
+        team_id=test_team.id, action=TeamActivityAction.INVITATION_INVALIDATED,
+    ).all()
+    assert logged.invitation_id == invitation.id
+    preview = await client.get(f"/api/teams/invitations/{invitation.token}")
+    assert preview.status_code == 404  # the invite page no longer offers it

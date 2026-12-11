@@ -119,11 +119,68 @@ def test_the_replay_records_set_null():
 
     ctx = MigrationContext(mode="collect")
     _load_migration().upgrade(ctx)
-    added = [op for op in ctx.get_collected_operations() if op["type"] == "add_foreign_key"]
-    assert [(op["table"], op["fk"]["columns"][0], op["fk"]["on_delete"]) for op in added] == [
-        ("team_invitations", "invited_by_id", "SET NULL")
-    ]
+    ops = ctx.get_collected_operations()
+    assert [op["type"] for op in ops] == ["drop_foreign_key", "add_foreign_key"]
+    assert (ops[0]["table"], ops[0]["name"]) == ("team_invitations", "fk_team_invitations_invited_by_id")
+    assert (ops[1]["table"], ops[1]["fk"]["columns"][0], ops[1]["fk"]["on_delete"]) == (
+        "team_invitations", "invited_by_id", "SET NULL",
+    )
 
 
 def test_the_template_schema_is_migrated(schema_template):
     assert _on_delete(schema_template) == "SET NULL"
+
+
+def test_a_database_file_it_cannot_read_is_refused():
+    class _NoConnection:
+        _mode = "execute"
+        dialect = "sqlite"
+        _db_conn = None
+
+        def execute(self, sql):  # pragma: no cover - must not be reached
+            raise AssertionError(sql)
+
+    with pytest.raises(RuntimeError, match="nothing was changed"):
+        _load_migration().upgrade(_NoConnection())
+
+
+@pytest.mark.parametrize("sql", [
+    # 0001's spelling
+    'CREATE TABLE "team_invitations" ("id" TEXT NOT NULL PRIMARY KEY, "invited_by_id" TEXT, '
+    'CONSTRAINT "fk_team_invitations_invited_by_id" FOREIGN KEY ("invited_by_id") REFERENCES "users" ("id") '
+    'ON DELETE CASCADE ON UPDATE CASCADE)',
+    # an older schema: an inline reference with no ON DELETE
+    "CREATE TABLE team_invitations (id VARCHAR NOT NULL, invited_by_id VARCHAR REFERENCES users (id), PRIMARY KEY (id))",
+])
+def test_the_rewrite_sets_null_on_either_spelling(sql):
+    rewritten = _load_migration().rewrite_create_table(sql, "invited_by_id", "SET NULL")
+    assert "ON DELETE SET NULL" in rewritten and "CASCADE ON UPDATE" not in rewritten
+    with closing(sqlite3.connect(":memory:")) as c:
+        c.execute("CREATE TABLE users (id TEXT PRIMARY KEY)")
+        c.execute(rewritten)
+        [fk] = [fk for fk in c.execute("PRAGMA foreign_key_list('team_invitations')") if fk[3] == "invited_by_id"]
+        assert fk[6] == "SET NULL"
+
+
+def test_a_rewrite_that_drops_the_foreign_key_fails_the_transaction(at_0055, monkeypatch):
+    """PR #631 review M6: the check also requires the key to exist."""
+    import re
+
+    module = _load_migration()
+    dropped = []
+
+    def drop_the_key(sql, column, action):
+        rewritten = re.sub(r',\s*FOREIGN KEY \("invited_by_id"\) REFERENCES "users" \("id"\)[^,)]*', "", sql)
+        dropped.append(rewritten != sql)
+        return rewritten
+
+    monkeypatch.setattr(module, "rewrite_create_table", drop_the_key)
+    ctx = _Ctx(at_0055)
+    try:
+        module.upgrade(ctx)
+    finally:
+        ctx.close()
+    assert dropped == [True], "the stand-in rewrite must really drop the key"
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        _run_in_one_transaction(at_0055, ctx.statements)
+    assert _on_delete(at_0055) == "CASCADE"

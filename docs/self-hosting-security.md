@@ -288,6 +288,14 @@ invitee reads, and revoke an invitation that may have leaked
 (`DELETE /api/teams/{team_id}/invitations/{id}`). If you run a
 multi-user server where that is not good enough, configure SMTP.
 
+**When the sender goes.** An invitation is the team's, not its
+sender's: removing the admin who sent it from the team leaves it
+pending, and so does deleting their account for a member invitation
+(CHT-1504). Deleting an account voids the admin and owner invitations it
+sent, and an owner invitation is refused at acceptance unless its sender
+is still an owner (CHT-1868). After removing an admin you no longer
+trust, review the team's pending invitations and revoke what they sent.
+
 **Where the link points.** Invitation links are
 `<APP_BASE_URL>/invite/<token>`. With SMTP they are emailed; without it
 they are shown once to the inviting admin. Ritual-gate emails link to
