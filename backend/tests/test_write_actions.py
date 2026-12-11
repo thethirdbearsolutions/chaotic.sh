@@ -113,24 +113,30 @@ def test_every_transport_write_is_listed_and_nothing_else():
         assert actions is PER_TOOL or (actions and all(a in ACTIONS for a in actions)), key
 
 
-def test_the_route_walk_sees_every_kind_the_guard_checks(monkeypatch):
+def _endpoint_never_called(_):  # pragma: no cover -- never called
+    pass
+
+
+@pytest.mark.parametrize("extra, needle", [
+    ("websocket", "ws-extra"),
+    ("host", "Host"),
+])
+def test_the_route_walk_sees_every_kind_the_guard_checks(monkeypatch, extra, needle):
     """The guard is only as good as the walk: a starlette WebSocketRoute and
-    a Host added to the app must be seen and refused."""
+    a Host added to the app must each be seen and refused, on their own
+    (PR #630 re-review)."""
     from starlette.routing import Host, Router
 
     from app.main import app
 
-    async def endpoint(_):  # pragma: no cover -- never called
-        pass
-
-    monkeypatch.setattr(app.router, "routes", [
-        *app.router.routes,
-        WebSocketRoute("/ws-extra", endpoint),
-        Host("api.example.com", Router([Route("/hidden", endpoint, methods=["POST"])])),
-    ])
+    route = (
+        WebSocketRoute("/ws-extra", _endpoint_never_called) if extra == "websocket"
+        else Host("api.example.com", Router([Route("/hidden", _endpoint_never_called, methods=["POST"])]))
+    )
+    monkeypatch.setattr(app.router, "routes", [*app.router.routes, route])
     with pytest.raises(AssertionError) as refused:
         test_every_transport_write_is_listed_and_nothing_else()
-    assert "Host" in str(refused.value) or "ws-extra" in str(refused.value)
+    assert needle in str(refused.value)
 
 
 def test_every_mcp_write_declares_actions():

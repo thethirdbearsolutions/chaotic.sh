@@ -954,7 +954,7 @@ async def get_ritual(
 
 
 @router.patch("/{ritual_id}", response_model=RitualResponse)
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def update_ritual(
     ritual_id: str,
     ritual_in: RitualUpdate,
@@ -984,7 +984,7 @@ async def update_ritual(
 
 
 @router.delete("/{ritual_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def delete_ritual(
     ritual_id: str,
     current_user: CurrentUser,
