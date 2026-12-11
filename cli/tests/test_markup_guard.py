@@ -117,7 +117,7 @@ def _contains_markup(node):
 
 
 def _ends_in_tag(text, in_tag):
-    """Whether markup that reads `text` after a state of `in_tag` ends
+    r"""Whether markup that reads `text` after a state of `in_tag` ends
     inside an open `[...]` tag. As Rich reads it: `[` opens a tag only
     when the next character is a lowercase letter, `#`, `/` or `@`, and
     only after an even number of backslashes (`\\[` is a backslash and
