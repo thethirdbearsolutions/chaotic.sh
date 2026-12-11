@@ -48,6 +48,7 @@ async def test_create(client, auth_headers, test_project, test_label):
 
     assert response.status_code == 201, response.text
     assert [label["id"] for label in response.json()["labels"]] == [test_label.id]
+    assert await OxydeIssueLabel.objects.filter(issue_id=response.json()["id"]).count() == 1
 
 
 async def test_update(client, auth_headers, test_project, test_user, test_label):

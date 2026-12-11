@@ -340,14 +340,15 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
     )
 
 
-
 def _once_each(names) -> list[str]:
-    """`names` without repeats, compared case-insensitively as label names
-    are; the first spelling is kept, in order."""
+    """`names` without repeats, compared case-insensitively, as this
+    command looks label names up (`label_lookup` is keyed by the lowercased
+    name); the first spelling is kept, in order (CHT-1806)."""
     first: dict[str, str] = {}
     for name in names:
         first.setdefault(name.lower(), name)
     return list(first.values())
+
 
 def register(cli):
     """Register issue commands on the CLI group."""

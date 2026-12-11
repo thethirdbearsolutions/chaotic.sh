@@ -663,6 +663,23 @@ class TestIssueUpdateLabels:
         client.remove_label_from_issue.assert_called_once_with('issue-uuid-123', 'label-1')
         assert 'Removed label: bug' in result.output
 
+    def test_a_label_removed_twice_is_removed_once(self, cli_runner, mock_issue):
+        """CHT-1806: --remove-label bug --remove-label bug, once."""
+        from cli.main import cli, client
+
+        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
+        client.get_labels = MagicMock(return_value=[{"id": "label-1", "name": "bug"}])
+        client.remove_label_from_issue = MagicMock()
+
+        with patch('cli.main.get_current_team', return_value='test-team-123'):
+            result = cli_runner.invoke(cli, [
+                'issue', 'update', 'CHT-100', '--remove-label', 'bug', '--remove-label', 'bug',
+            ])
+
+        assert result.exit_code == 0, result.output
+        client.remove_label_from_issue.assert_called_once_with('issue-uuid-123', 'label-1')
+        assert result.output.count('Removed label: bug') == 1
+
     def test_label_not_found(self, cli_runner, mock_issue):
         """issue update --label nonexistent shows error."""
         from cli.main import cli, client
