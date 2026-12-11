@@ -317,7 +317,7 @@ async def get_document_issues(document_id: str, current_user: CurrentUser) -> li
 
 
 @router.post("/{document_id}/issues/{issue_id}", response_model=DocumentLinkedResponse, status_code=status.HTTP_201_CREATED)
-@writes("doc.update")
+@writes("doc.update", "issue.relate")
 async def link_document_to_issue(
     document_id: str, issue_id: str, current_user: CurrentUser
 ) -> DocumentLinkedResponse:
@@ -343,7 +343,7 @@ async def link_document_to_issue(
 
 
 @router.delete("/{document_id}/issues/{issue_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes("doc.update")
+@writes("doc.update", "issue.relate")
 async def unlink_document_from_issue(
     document_id: str, issue_id: str, current_user: CurrentUser
 ) -> None:

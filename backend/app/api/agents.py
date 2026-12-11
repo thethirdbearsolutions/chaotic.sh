@@ -104,7 +104,7 @@ async def _last_used(agent):
     response_model=AgentCreated,
     status_code=status.HTTP_201_CREATED,
 )
-@writes("agent.manage")
+@writes("agent.manage", "credential.manage")
 async def create_team_agent(
     team_id: str,
     agent_in: AgentCreate,
@@ -162,7 +162,7 @@ async def create_team_agent(
     response_model=AgentCreated,
     status_code=status.HTTP_201_CREATED,
 )
-@writes("agent.manage")
+@writes("agent.manage", "credential.manage")
 async def create_project_agent(
     project_id: str,
     agent_in: AgentCreate,
@@ -440,7 +440,7 @@ async def delete_agent_avatar(agent_id: str, current_user: CurrentUser) -> Agent
     response_model=APIKeyCreated,
     status_code=status.HTTP_201_CREATED,
 )
-@writes("agent.manage")
+@writes("agent.manage", "credential.manage")
 async def create_agent_key(
     agent_id: str,
     current_user: CurrentUser,

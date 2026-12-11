@@ -320,7 +320,7 @@ async def get_issues_with_pending_approvals(
 
 
 @router.post("/force-clear-limbo", response_model=LimboClearedResponse, status_code=status.HTTP_200_OK)
-@writes("ritual.override")
+@writes("ritual.override", "sprint.modify")
 async def force_clear_limbo(
     project_id: str,
     current_user: CurrentUser,
@@ -509,7 +509,7 @@ async def get_pending_ticket_rituals(
 
 
 @router.post("/{ritual_id}/attest-issue/{issue_id}", response_model=RitualAttestationResponse)
-@writes("ritual.attest")
+@writes("ritual.attest", "issue.update_status", "issue.close", "issue.assign", "issue.lease")
 async def attest_ritual_for_issue(
     ritual_id: str,
     issue_id: str,
@@ -571,7 +571,7 @@ async def attest_ritual_for_issue(
 
 
 @router.post("/{ritual_id}/complete-issue/{issue_id}", response_model=RitualAttestationResponse)
-@writes("ritual.approve")
+@writes("ritual.approve", "issue.update_status", "issue.close", "issue.assign", "issue.lease")
 @idempotent
 async def complete_gate_ritual_for_issue(
     ritual_id: str,
@@ -709,7 +709,7 @@ async def _already_resolved(resolution: str, resolved_by: str | None, resolved_a
 
 
 @router.post("/{ritual_id}/approve-issue/{issue_id}", response_model=RitualAttestationResponse)
-@writes("ritual.approve")
+@writes("ritual.approve", "issue.update_status", "issue.close", "issue.assign", "issue.lease")
 @idempotent
 async def approve_issue_attestation(
     ritual_id: str,
@@ -1010,7 +1010,7 @@ async def delete_ritual(
 
 
 @router.post("/{ritual_id}/attest", response_model=RitualAttestationResponse)
-@writes("ritual.attest")
+@writes("ritual.attest", "sprint.modify")
 async def attest_ritual(
     ritual_id: str,
     attestation_in: RitualAttestationCreate,
@@ -1094,7 +1094,7 @@ async def attest_ritual(
 
 
 @router.post("/{ritual_id}/approve", response_model=RitualAttestationResponse)
-@writes("ritual.approve")
+@writes("ritual.approve", "sprint.modify")
 async def approve_attestation(
     ritual_id: str,
     current_user: CurrentUser,
@@ -1160,7 +1160,7 @@ async def approve_attestation(
 
 
 @router.post("/{ritual_id}/complete", response_model=RitualAttestationResponse)
-@writes("ritual.approve")
+@writes("ritual.approve", "sprint.modify")
 async def complete_gate_ritual(
     ritual_id: str,
     attestation_in: RitualAttestationCreate,

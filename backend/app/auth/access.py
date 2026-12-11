@@ -82,6 +82,9 @@ def _mark(access: Access, actions: tuple[str, ...] = ()):
         existing = getattr(fn, _ATTR, None)
         if existing is not None and existing is not access:
             raise TypeError(f"{fn.__qualname__} is already classified {existing.value}")
+        existing_actions = getattr(fn, _ACTIONS_ATTR, None)
+        if actions and existing_actions is not None and existing_actions != actions:
+            raise TypeError(f"{fn.__qualname__} already declares {list(existing_actions)}")
         setattr(fn, _ATTR, access)
         if actions:
             setattr(fn, _ACTIONS_ATTR, actions)
@@ -135,11 +138,21 @@ def actions_of(fn) -> tuple[str, ...]:
 # carries tool calls, and each tool's write is judged by the ``app.api``
 # function its backend method calls, which is marked like any route's
 # endpoint (``mcp_server.backend._translated``); so POST declares no
-# action of its own. DELETE /mcp ends the caller's MCP session.
+# action of its own; ``PER_TOOL`` says so, and is not an empty tuple so
+# that it cannot be read as "declares nothing" (PR #630 review, M4). The
+# session an MCP ``initialize`` opens is transport bookkeeping, not a tool
+# and not a policy action. DELETE /mcp ends the caller's MCP session.
 # tests/test_write_actions.py requires every non-APIRoute write the app
 # serves to be listed here, and nothing else.
-PER_TOOL: tuple[str, ...] = ()
-TRANSPORT_WRITE_ACTIONS: dict[tuple[str, str], tuple[str, ...]] = {
+class _PerTool:
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "PER_TOOL"
+
+
+PER_TOOL = _PerTool()
+TRANSPORT_WRITE_ACTIONS: dict[tuple[str, str], "tuple[str, ...] | _PerTool"] = {
     ("POST", "/mcp"): PER_TOOL,
     ("POST", "/mcp/{api_key}"): PER_TOOL,
     ("DELETE", "/mcp"): ("session.end",),

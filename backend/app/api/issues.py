@@ -505,7 +505,7 @@ async def _ritual_refusal_detail(
     }
 
 
-@writes("issue.create", "issue.assign", "label.apply", "sprint.modify")
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
 async def create_issue(
     project_id: str,
     issue_in: IssueCreate,

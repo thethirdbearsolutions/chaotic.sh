@@ -23,9 +23,9 @@ import pkgutil
 
 import pytest
 from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
-from starlette.routing import Mount
+from starlette.routing import Mount, Route, WebSocketRoute
 
-from app.auth.access import TRANSPORT_WRITE_ACTIONS, Access, access_of, actions_of, writes
+from app.auth.access import PER_TOOL, TRANSPORT_WRITE_ACTIONS, Access, access_of, actions_of, writes
 from app.auth.policy import ACTIONS
 
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -82,7 +82,10 @@ def test_every_rest_write_declares_actions():
 
 
 def test_every_transport_write_is_listed_and_nothing_else():
-    served, unlisted = set(), []
+    """Every route the walk yields is a kind this test knows. A kind it does
+    not know (a ``Host``, a router type added later) fails rather than
+    passing unseen (PR #630 review, I6)."""
+    served, unlisted, unknown = set(), [], []
     for rc in _contexts():
         route = rc.original_route
         if isinstance(route, APIRoute):
@@ -91,19 +94,43 @@ def test_every_transport_write_is_listed_and_nothing_else():
             if ("mount", rc.path) not in NOT_WRITES:
                 unlisted.append(("mount", rc.path))
             continue
-        if isinstance(route, APIWebSocketRoute):
+        if isinstance(route, (APIWebSocketRoute, WebSocketRoute)):
             if ("websocket", rc.path) not in NOT_WRITES:
                 unlisted.append(("websocket", rc.path))
             continue
+        if type(route) is not Route:
+            unknown.append((type(route).__name__, rc.path))
+            continue
         for method in (rc.methods or set()) & WRITE_METHODS:
             served.add((method, rc.path))
+    assert unknown == [], f"route kinds this guard does not know how to check: {unknown}"
     assert unlisted == [], f"mounts or websockets not accounted for in NOT_WRITES: {unlisted}"
     assert served == set(TRANSPORT_WRITE_ACTIONS), (
         f"not listed: {sorted(served - set(TRANSPORT_WRITE_ACTIONS))}; "
         f"listed but not served: {sorted(set(TRANSPORT_WRITE_ACTIONS) - served)}"
     )
     for key, actions in TRANSPORT_WRITE_ACTIONS.items():
-        assert all(a in ACTIONS for a in actions), key
+        assert actions is PER_TOOL or (actions and all(a in ACTIONS for a in actions)), key
+
+
+def test_the_route_walk_sees_every_kind_the_guard_checks(monkeypatch):
+    """The guard is only as good as the walk: a starlette WebSocketRoute and
+    a Host added to the app must be seen and refused."""
+    from starlette.routing import Host, Router
+
+    from app.main import app
+
+    async def endpoint(_):  # pragma: no cover -- never called
+        pass
+
+    monkeypatch.setattr(app.router, "routes", [
+        *app.router.routes,
+        WebSocketRoute("/ws-extra", endpoint),
+        Host("api.example.com", Router([Route("/hidden", endpoint, methods=["POST"])])),
+    ])
+    with pytest.raises(AssertionError) as refused:
+        test_every_transport_write_is_listed_and_nothing_else()
+    assert "Host" in str(refused.value) or "ws-extra" in str(refused.value)
 
 
 def test_every_mcp_write_declares_actions():
@@ -123,24 +150,19 @@ def test_every_mcp_write_declares_actions():
     assert bad == [], f"MCP write methods with no declared actions: {bad}"
 
 
-def test_every_marked_write_declares_actions():
-    missing = sorted(name for name, fn in _api_write_functions().items() if not actions_of(fn))
-    assert missing == []
-
-
 def test_every_write_action_is_declared_by_some_write():
     """PR #613 review C1: actions that no route produced. A policy may name
     only what some write can do, so an action nothing performs is dead
     vocabulary (or a write that forgot to declare it)."""
     declared = {a for fn in _api_write_functions().values() for a in actions_of(fn)}
-    declared |= {a for actions in TRANSPORT_WRITE_ACTIONS.values() for a in actions}
+    declared |= {a for actions in TRANSPORT_WRITE_ACTIONS.values() if actions is not PER_TOOL for a in actions}
     orphans = sorted(a for a in ACTIONS if not a.endswith(".read") and a not in declared)
     assert orphans == [], f"actions in policy.ACTIONS that no write declares: {orphans}"
 
 
-def test_reads_declare_no_actions():
-    """Read actions (``*.read``) are not a write's to declare: a read route is
-    judged by ``@reads``."""
+def test_no_write_declares_a_read_action():
+    """``*.read`` actions belong to reads, which ``@reads`` classifies; a write
+    naming one would be granted by the read policy's ``*.read``."""
     declared = {a for fn in _api_write_functions().values() for a in actions_of(fn)}
     assert not any(a.endswith(".read") for a in declared)
 
@@ -171,6 +193,16 @@ class TestTheMark:
 
         assert access_of(f) is Access.WRITE
         assert actions_of(f) == ("issue.close", "issue.update_status")
+
+    def test_a_second_mark_cannot_change_the_actions(self):
+        """PR #630 review, M3: stacked marks used to overwrite silently."""
+        @writes("issue.close")
+        async def f():  # pragma: no cover
+            pass
+
+        with pytest.raises(TypeError, match="already declares"):
+            writes("issue.delete")(f)
+        writes("issue.close")(f)  # the same mark again is harmless
 
     def test_registers_declares_identity_register(self):
         from app.api.agents import register_agent
