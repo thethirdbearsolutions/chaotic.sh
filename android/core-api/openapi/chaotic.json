@@ -11102,6 +11102,25 @@
         "title": "ChildCounts",
         "description": "An epic's tickets by status: every issue whose nearest epic\nancestor it is, nested sub-issues included."
       },
+      "CommentRecipient": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CommentRecipient",
+        "description": "Someone a comment's @mentions reached when it was posted (CHT-2247)."
+      },
       "CompletedRitualResponse": {
         "properties": {
           "id": {
@@ -13447,6 +13466,13 @@
             "format": "date-time",
             "title": "Updated At"
           },
+          "recipients": {
+            "items": {
+              "$ref": "#/components/schemas/CommentRecipient"
+            },
+            "type": "array",
+            "title": "Recipients"
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -13522,6 +13548,13 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "recipients": {
+            "items": {
+              "$ref": "#/components/schemas/CommentRecipient"
+            },
+            "type": "array",
+            "title": "Recipients"
           }
         },
         "type": "object",

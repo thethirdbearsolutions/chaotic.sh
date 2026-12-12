@@ -172,6 +172,13 @@ class IssueCommentUpdate(BaseModel):
     content: str = Field(min_length=1)
 
 
+class CommentRecipient(BaseModel):
+    """Someone a comment's @mentions reached when it was posted (CHT-2247)."""
+
+    id: str
+    name: str
+
+
 class IssueCommentResponse(HasPrincipals, BaseModel):
     """Schema for comment response."""
 
@@ -186,6 +193,12 @@ class IssueCommentResponse(HasPrincipals, BaseModel):
     content: str
     created_at: DateTimeUTC
     updated_at: DateTimeUTC
+    # Whom its @mentions reached when it was posted, fixed then (CHT-2251):
+    # what `await --for-me` goes by. Empty for a broadcast, and for a
+    # comment older than the record. A deleted recipient is left out, so
+    # a comment addressed only to people since deleted shows [] too,
+    # though `await --for-me` still treats it as addressed.
+    recipients: list[CommentRecipient] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 

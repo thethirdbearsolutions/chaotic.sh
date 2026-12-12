@@ -31,6 +31,7 @@ from app.schemas.issue import (
     IssueCommentUpdate,
     IssueCommentCreated,
     IssueCommentResponse,
+    CommentRecipient,
     IssueActivityResponse,
     IssueActivityFeedResponse,
     IssueDescriptionRevisionListItem,
@@ -1767,6 +1768,7 @@ async def create_comment(
         warnings=warnings,
     )
     await fill_principals(response)
+    await _with_recipients(issue_service, [response])
     # The warnings are the author's alone.
     await broadcast_comment_event(
         project.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
@@ -1779,6 +1781,15 @@ async def create_comment(
 # The most rows one cursor read returns (PR #643 review): that path loads
 # its page by id, one SQL parameter each.
 MAX_COMMENT_CURSOR_PAGE = 1000
+
+
+async def _with_recipients(issue_service: IssueService, responses: list) -> list:
+    """Fill each comment response's `recipients` (CHT-2251): one query
+    per list."""
+    found = await issue_service.comment_recipients([r.id for r in responses])
+    for r in responses:
+        r.recipients = [CommentRecipient(id=i, name=n) for i, n in found.get(r.id, [])]
+    return responses
 
 
 @router.get("/{issue_id}/comments", response_model=list[IssueCommentResponse])
@@ -1834,7 +1845,7 @@ async def list_comments(
         if after is not None and cursor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
     comments = await issue_service.list_comments(issue.id, skip, limit, after=cursor, since=since)
-    return await fill_principals([
+    return await _with_recipients(issue_service, await fill_principals([
         IssueCommentResponse(
             id=c.id,
             issue_id=c.issue_id,
@@ -1845,7 +1856,7 @@ async def list_comments(
             updated_at=ensure_utc(c.updated_at),
         )
         for c in comments
-    ])
+    ]))
 
 
 @router.patch("/{issue_id}/comments/{comment_id}", response_model=IssueCommentResponse)
@@ -1893,6 +1904,7 @@ async def update_comment(
         updated_at=ensure_utc(comment.updated_at),
     )
     await fill_principals(response)
+    await _with_recipients(issue_service, [response])
     project = await project_service.get_by_id(issue.project_id)
     if project:
         await broadcast_comment_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)

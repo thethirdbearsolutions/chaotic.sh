@@ -374,6 +374,15 @@ export class ApiClient {
         return this.request('GET', `/issues/${issueId}/comments`);
     }
 
+    /** A page of an issue's comments, oldest first: by offset, or after a comment (CHT-2251). */
+    async getCommentsPage(issueId, { skip, limit, after } = {}) {
+        const q = new URLSearchParams();
+        if (skip !== undefined) q.set('skip', skip);
+        if (limit !== undefined) q.set('limit', limit);
+        if (after) q.set('after', after);
+        return this.request('GET', `/issues/${issueId}/comments?${q}`);
+    }
+
     async updateComment(issueId, commentId, content) {
         return this.request('PATCH', `/issues/${issueId}/comments/${commentId}`, { content });
     }
@@ -660,6 +669,11 @@ export class ApiClient {
     // Document Comments
     async getDocumentComments(documentId) {
         return this.request('GET', `/documents/${encodeURIComponent(documentId)}/comments`);
+    }
+
+    /** A page of a document's comments, oldest first (CHT-2251). */
+    async getDocumentCommentsPage(documentId, { skip = 0, limit = 100 } = {}) {
+        return this.request('GET', `/documents/${encodeURIComponent(documentId)}/comments?skip=${skip}&limit=${limit}`);
     }
 
     async createDocumentComment(documentId, content) {
