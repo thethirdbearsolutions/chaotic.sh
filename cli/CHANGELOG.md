@@ -72,6 +72,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - Opening a web app link in a new tab now keeps the project you are in. Ctrl/cmd-click, middle-click, "Open in new tab" or a copied link on a sidebar item or the Issues List/Board toggle used to open with no project, or with another tab's (CHT-1205).
 - Back and Forward in the web app now switch to the right project. Going from one project's Epics or Documents page to another project's and pressing Back used to show the first project's page with the second project still selected (CHT-1233).
 - An open document in the web app now catches up when your connection comes back. Edits and comments others made while you were offline used to stay hidden until the next change arrived; a document deleted meanwhile now closes with a notice instead of an error (CHT-1240).
+- A Chaotic server with many agents running `chaotic await` no longer fills its machine's memory over time. Each database connection now keeps a cache of about 8 MB instead of about 40 MB. The pool is also slightly smaller (8 connections, down from 10), and an idle connection closes after five minutes instead of ten. `OXYDE_MAX_CONNECTIONS`, `OXYDE_SQLITE_CACHE_KIB` and `OXYDE_IDLE_TIMEOUT_SECS` change these (CHT-2241).
 
 ## [0.1.3] - 2026-11-05
 

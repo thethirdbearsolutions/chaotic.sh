@@ -209,22 +209,67 @@ def _patch_objects_create_to_apply_default_factory() -> None:
 _patch_objects_create_to_apply_default_factory()
 
 
-async def init_oxyde() -> AsyncDatabase:
-    """Initialize the Oxyde database connection.
+# Pool defaults (CHT-2241). Without settings, oxyde-core opens at most
+# 10 connections (keeping 1), sqlx closes one idle for 10 minutes and
+# recycles each after 30, and every connection gets PRAGMA
+# cache_size=10000 *pages* (~40 MB at SQLite's 4 KB page). Under
+# concurrent full-table reads each pooled connection filled its cache, and
+# the pool sat near 10 x 40 MB: 871 MB on the 1 GB prod droplet
+# (CHT-2239). The cache cap is the fix; the smaller pool and shorter idle
+# time only trim the edges. (Freed cache goes back to the thread's malloc
+# arena, which rarely returns it to the OS, so the cap on the peak is
+# what bounds RSS.)
+DEFAULT_MAX_CONNECTIONS = 8
+DEFAULT_SQLITE_CACHE_KIB = 8000
+DEFAULT_IDLE_TIMEOUT_SECS = 300
 
-    OXYDE_MAX_CONNECTIONS caps the pool (test harnesses pin it to 1 so
-    per-connection PRAGMAs like foreign_keys apply deterministically).
+
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    """An integer setting from the environment, blank meaning the default,
+    refused at startup with its name when outside [low, high] (the bounds
+    also keep it inside what oxyde-core's i32/u32 fields hold)."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise RuntimeError(f"{name} must be an integer, got {raw!r}") from None
+    if not low <= value <= high:
+        raise RuntimeError(f"{name} must be between {low} and {high}, got {value}")
+    return value
+
+
+def pool_settings():
+    """The pool settings init_oxyde connects with, from the environment.
+
+    - OXYDE_MAX_CONNECTIONS caps the pool (default 8; test harnesses pin
+      it to 1 so per-connection PRAGMAs like foreign_keys apply
+      deterministically).
+    - OXYDE_SQLITE_CACHE_KIB is each SQLite connection's page cache in
+      KiB (default 8000, ~8 MB), passed as a negative cache_size so it is
+      a size, not a page count.
+    - OXYDE_IDLE_TIMEOUT_SECS closes a connection idle that long (default
+      300). The last connection is always kept (oxyde's min_connections).
+
+    A pool of 8 can fill with idempotent writers: each holds a connection
+    while it waits for the write lock (busy_timeout 5 s), so 8 at once
+    make other requests wait to acquire one (up to 30 s).
     """
+    from oxyde import PoolSettings
+
+    return PoolSettings(
+        max_connections=_env_int("OXYDE_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS, 1, 1000),
+        idle_timeout=_env_int("OXYDE_IDLE_TIMEOUT_SECS", DEFAULT_IDLE_TIMEOUT_SECS, 1, 7 * 86400),
+        sqlite_cache_size=-_env_int("OXYDE_SQLITE_CACHE_KIB", DEFAULT_SQLITE_CACHE_KIB, 1, 2_000_000),
+    )
+
+
+async def init_oxyde() -> AsyncDatabase:
+    """Initialize the Oxyde database connection with pool_settings()."""
     global _db
     url = _get_oxyde_url()
-    if max_conn := os.environ.get("OXYDE_MAX_CONNECTIONS"):
-        from oxyde import PoolSettings
-        _db = AsyncDatabase(
-            url, overwrite=True,
-            settings=PoolSettings(max_connections=int(max_conn)),
-        )
-    else:
-        _db = AsyncDatabase(url, overwrite=True)
+    _db = AsyncDatabase(url, overwrite=True, settings=pool_settings())
     await _db.connect()
 
     # Import models so they register with Oxyde
