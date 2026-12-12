@@ -519,6 +519,7 @@ SERVICE_CASES = [
     ("in_review", "epic", None, {"status_follows_children": True}),
     ("backlog", "epic-following", None, {"issue_type": "epic", "title": "x"}),
     ("backlog", "epic-following", None, {"status_follows_children": True}),
+    ("backlog", "epic-following", None, {"status": "todo"}),
     ("in_review", "epic", None, {"issue_type": "epic"}),
     ("in_review", "epic", None, {"issue_type": "epic", "title": "x"}),
     ("in_review", "epic", None, {"issue_type": "epic", "status": "in_review"}),
