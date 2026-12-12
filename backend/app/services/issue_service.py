@@ -2034,14 +2034,27 @@ class IssueService:
 
     async def list_team_activities(
         self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None,
+        *, issue_id: str | None = None, since: datetime | None = None,
     ) -> list:
-        """List recent activities for a team, optionally filtered by project."""
+        """List recent activities for a team, newest first.
+
+        Optionally narrowed to a project, to one issue, and to rows
+        created at or after ``since`` (what a `chaotic await` poll asks
+        for, CHT-2244). The (issue_id, created_at) and (created_at)
+        indexes of migration 0057 back each shape.
+        """
         # Raw SQL for multi-join: issue_activities → issues → projects (CHT-1166 tracks ORM migration)
         where = "p.team_id = ?"
         params: list = [team_id]
         if project_id:
             where += " AND i.project_id = ?"
             params.append(project_id)
+        if issue_id:
+            where += " AND ia.issue_id = ?"
+            params.append(issue_id)
+        if since is not None:
+            where += " AND ia.created_at >= ?"
+            params.append(since)
         params.extend([limit, skip])
         rows = await execute_raw(
             "SELECT ia.* FROM issue_activities ia "

@@ -284,6 +284,8 @@ ROUTES = [
     ("GET", "/api/issues/search?q=x&team_id={own_team}&project_id={project}", None, "project"),
     ("GET", "/api/issues/activities?team_id={team}", None, "team"),
     ("GET", "/api/issues/activities?team_id={own_team}&project_id={project}", None, "project"),
+    ("GET", "/api/issues/activities?team_id={own_team}&issue_id={issue}", None, "issue"),
+    ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", None, "document"),
     ("GET", "/api/issues/comments?team_id={team}", None, "team"),
     ("GET", "/api/issues/comments?team_id={own_team}&project_id={project}", None, "project"),
     ("GET", "/api/teams/{own_team}/documents?project_id={project}", None, "project"),
@@ -507,6 +509,12 @@ REFUSED_ALIKE = {
     # from the team id alone, and told why in its own team (CHT-1955).
     ("GET", "/api/teams/{own_team}/documents?sprint_id={sprint}", "sprint"): _alike(
         {"project_agent"}, PROJECT_SCOPED_TEAM_DATA_DETAIL),
+    # The await feed narrowed to one issue or document, without a project:
+    # team-wide, so refused the same (CHT-2244).
+    ("GET", "/api/issues/activities?team_id={own_team}&issue_id={issue}", "issue"): _alike(
+        {"project_agent"}, PROJECT_SCOPED_TEAM_DATA_DETAIL),
+    ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", "document"): _alike(
+        {"project_agent"}, PROJECT_SCOPED_TEAM_DATA_DETAIL),
     # A team-level document says why, since the refusal is about the
     # caller and not the team (CHT-1952).
     ("POST", "/api/teams/{own_team}/documents", "sprint"): _alike({"project_agent"}, _TEAM_LEVEL_DOC_REFUSAL),
@@ -571,6 +579,10 @@ SUCCEED_ALIKE = {
     ("GET", "/api/issues?project_id={own_project}&assignee_id={user}", "user"): 200,
     ("GET", "/api/issues?project_id={own_project}&exclude_assignee_id={user}", "user"): 200,
     ("GET", "/api/issues?project_id={own_project}&parent_id={issue}", "issue"): 200,
+    # The await feed narrowed to one issue or document (CHT-2244): scoped
+    # by the caller's own team, so another team's row matches nothing.
+    ("GET", "/api/issues/activities?team_id={own_team}&issue_id={issue}", "issue"): 200,
+    ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", "document"): 200,
     ("GET", "/api/inbox?team_id={team}", "team"): 200,
     ("GET", "/api/inbox/unread-count?team_id={team}", "team"): 200,
     ("POST", "/api/inbox/mark-all-read?team_id={team}", "team"): 200,

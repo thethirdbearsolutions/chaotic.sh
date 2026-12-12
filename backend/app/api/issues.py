@@ -1,5 +1,6 @@
 """Issue API routes."""
 import logging
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, status, Query
@@ -1028,8 +1029,27 @@ async def list_team_activities(
     skip: int = 0,
     limit: int = 50,
     project_id: str | None = None,
+    issue_id: str | None = None,
+    document_id: str | None = None,
+    since: datetime | None = None,
 ) -> list[IssueActivityFeedResponse]:
-    """List recent activities for a team (issues and documents), optionally filtered by project."""
+    """List recent activities for a team (issues and documents), newest first.
+
+    Optionally narrowed to a project; to one issue (``issue_id``: that
+    issue's activities only) or one document (``document_id``); and to
+    rows created at or after ``since``. `chaotic await issue X` passes
+    the issue and its poll floor, so a poll reads that one issue's new
+    rows instead of the whole project's feed (CHT-2244). A server that
+    predates these filters ignores them, and await still filters
+    client-side.
+    """
+    if issue_id and document_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Pass issue_id or document_id, not both",
+        )
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
     issue_service = IssueService()
     sprint_service = SprintService()
     document_service = DocumentService()
@@ -1053,10 +1073,18 @@ async def list_team_activities(
     # backed by migration 0011's partial index and capped by scan_limit.
     await issue_service.release_expired_leases(team_id=team_id)
 
-    # Fetch both issue and document activities (CHT-639)
-    # Get more than needed so we can merge and sort, then limit
-    issue_activities = await issue_service.list_team_activities(team_id, 0, limit * 2, project_id=project_id)
-    doc_activities = await document_service.list_team_activities(team_id, 0, limit * 2, project_id=project_id)
+    # Fetch both issue and document activities (CHT-639), merge, sort,
+    # then page. Each source must supply its first skip + limit rows: the
+    # page could be drawn entirely from either. (This used to fetch
+    # limit * 2 from each, so pages past that depth came back short or
+    # empty, CHT-2246.) A one-issue or one-document feed reads one side.
+    window = skip + limit
+    issue_activities = [] if document_id else await issue_service.list_team_activities(
+        team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
+    )
+    doc_activities = [] if issue_id else await document_service.list_team_activities(
+        team_id, 0, window, project_id=project_id, document_id=document_id, since=since,
+    )
 
     # Batch lookup sprint names for sprint-related activities
     sprint_ids = set()

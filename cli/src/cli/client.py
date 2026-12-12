@@ -1185,11 +1185,23 @@ class Client:
 
     def get_team_activities(
         self, team_id: str, skip: int = 0, limit: int = 20,
-        project_id: str | None = None,
+        project_id: str | None = None, *,
+        issue_id: str | None = None, document_id: str | None = None,
+        since: str | None = None,
     ) -> list:
+        """The team's activity feed, newest first. `issue_id` /
+        `document_id` narrow it to one entity and `since` (ISO time) to
+        rows at or after it (CHT-2244). A server that predates them
+        ignores them, so callers still filter what comes back."""
         query: dict = {"team_id": team_id, "skip": skip, "limit": limit}
         if project_id is not None:
             query["project_id"] = project_id
+        if issue_id is not None:
+            query["issue_id"] = issue_id
+        if document_id is not None:
+            query["document_id"] = document_id
+        if since is not None:
+            query["since"] = since
         params = urlencode(query)
         return self._request("GET", f"/issues/activities?{params}")
 
