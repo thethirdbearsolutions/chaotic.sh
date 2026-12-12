@@ -2036,6 +2036,7 @@ class IssueService:
     async def list_team_activities(
         self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None,
         *, issue_id: str | None = None, since: datetime | None = None,
+        addressed_to: str | None = None,
     ) -> list:
         """List recent activities for a team, newest first.
 
@@ -2044,6 +2045,11 @@ class IssueService:
         for, CHT-2244). Ordered by (created_at, id), newest first, so equal
         timestamps page deterministically. Backed by the issue_activities
         indexes of CHT-2240.
+
+        ``addressed_to`` keeps only comments that reached that principal
+        or reached nobody (CHT-2248): no recipient rows, or a row older
+        than recipients (comment_id NULL), is a broadcast. Filtered in
+        SQL, so LIMIT/OFFSET page the filtered rows.
         """
         # Raw SQL for multi-join: issue_activities → issues → projects (CHT-1166 tracks ORM migration)
         where = "p.team_id = ?"
@@ -2057,6 +2063,15 @@ class IssueService:
         if since is not None:
             where += " AND ia.created_at >= ?"
             params.append(since)
+        if addressed_to is not None:
+            where += (
+                " AND ia.activity_type = ? AND ("
+                "ia.comment_id IS NULL"
+                " OR NOT EXISTS (SELECT 1 FROM issue_comment_recipients r WHERE r.comment_id = ia.comment_id)"
+                " OR EXISTS (SELECT 1 FROM issue_comment_recipients r"
+                " WHERE r.comment_id = ia.comment_id AND r.user_id = ?))"
+            )
+            params.extend([ActivityType.COMMENTED.name, addressed_to])
         params.extend([limit, skip])
         rows = await execute_raw(
             "SELECT ia.* FROM issue_activities ia "
@@ -2942,7 +2957,8 @@ class IssueService:
         await comment.delete()
 
     async def list_comments(
-        self, issue_id: str, skip: int = 0, limit: int = 100
+        self, issue_id: str, skip: int = 0, limit: int = 100,
+        *, after=None, since: datetime | None = None,
     ) -> list[OxydeIssueComment]:
         """List comments for an issue, oldest first.
 
@@ -2950,10 +2966,39 @@ class IssueService:
         is stable: without it, two comments sharing a timestamp could swap
         places between two OFFSET queries and one of them never arrive
         (CHT-2064).
+
+        ``after`` (a comment of this issue) keeps those strictly after it
+        in that same order, so the last one read is a cursor that neither
+        repeats nor skips a comment posted at the same instant;
+        ``since`` keeps those created at or after a time (CHT-2249).
         """
-        return await OxydeIssueComment.objects.filter(
-            issue_id=issue_id,
-        ).join("author").order_by("created_at", "id").offset(skip).limit(limit).all()
+        query = OxydeIssueComment.objects.filter(issue_id=issue_id)
+        if after is None and since is None:
+            return await query.join("author").order_by("created_at", "id").offset(skip).limit(limit).all()
+        # Raw for the (created_at, id) row comparison, which the ORM has
+        # no lookup for on a text id.
+        where, params = "issue_id = ?", [issue_id]
+        if after is not None:
+            # Against the cursor row's own stored created_at: a bound
+            # datetime need not be formatted as the column is (a whole
+            # second binds without ".000000"), and text comparison
+            # would then never move past it.
+            where += (
+                " AND (created_at, id) > "
+                "(SELECT created_at, id FROM issue_comments WHERE id = ?)"
+            )
+            params.append(after.id)
+        if since is not None:
+            where += " AND created_at >= ?"
+            params.append(since)
+        rows = await execute_raw(
+            f"SELECT id FROM issue_comments WHERE {where} ORDER BY created_at, id LIMIT ? OFFSET ?",
+            [*params, limit, skip],
+        )
+        if not rows:
+            return []
+        ids = [r["id"] for r in rows]
+        return await query.filter(id__in=ids).join("author").order_by("created_at", "id").all()
 
     async def list_sub_issues(
         self, parent_id: str, skip: int = 0, limit: int = 100

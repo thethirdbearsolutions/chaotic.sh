@@ -249,6 +249,8 @@ ROUTES = [
     ("DELETE", "/api/issues/{issue}/comments/{comment}", None, "issue"),
     ("PATCH", "/api/issues/{own_issue}/comments/{comment}", {"content": "x"}, "comment"),
     ("DELETE", "/api/issues/{own_issue}/comments/{comment}", None, "comment"),
+    # A comments cursor (CHT-2249): another team's comment is the missing one's 404.
+    ("GET", "/api/issues/{own_issue}/comments?after={comment}", None, "comment"),
     # Attachments (CHT-1996): by their issue, by their own id, and a
     # comment named beside an issue the caller can see.
     ("GET", "/api/issues/{issue}/attachments", None, "issue"),
