@@ -773,6 +773,20 @@ class TestIssueCommentBody:
         (_, kwargs), = fake.calls_to("update_issue")
         assert kwargs == {"assignee_id": "user-gone"}
 
+    async def test_a_refused_assignment_posts_nothing(self, fake):
+        """CHT-1858: assigned before posting, so a retry after a refused
+        assignment does not post the comment twice."""
+        fake.fail_on["update_issue"] = BackendError(
+            "The assignee changed", 409, {"error_code": "assignee_changed", "message": "The assignee changed"})
+        result = await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
+        assert result["error"]["error_code"] == "assignee_changed"
+        assert fake.calls_to("create_comment") == []
+
+    async def test_assigns_then_posts(self, fake):
+        await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
+        order = [name for name, *_ in fake.calls if name in ("update_issue", "create_comment")]
+        assert order == ["update_issue", "create_comment"]
+
     async def test_assignee_resolved_in_the_issues_project(self, fake):
         await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
         assert fake.calls_to("resolve_assignee") == [(("me", "team-1"), {"project_id": "proj-1", "purpose": "assign"})]

@@ -586,7 +586,7 @@
       }
     },
     "issue_comment": {
-      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\nAn @handle that reached nobody (unknown, or ambiguous: it names\nseveral principals) is reported back in `warnings`, an ambiguous one\nwith the unique handles to use instead (absent otherwise).\n\nWith `attach`, the comment carries `attachments`. If a file is\nrefused, nothing is posted and the files already uploaded are\nremoved again; the error says so.",
+      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\nAn @handle that reached nobody (unknown, or ambiguous: it names\nseveral principals) is reported back in `warnings`, an ambiguous one\nwith the unique handles to use instead (absent otherwise).\n\nWith `attach`, the comment carries `attachments`. If a file is\nrefused, nothing is posted and the files already uploaded are\nremoved again; the error says so.\n\nWith `assign_to`, the issue is assigned first: if that is refused,\nnothing is posted, so the call can simply be retried.",
       "inputSchema": {
         "$defs": {
           "AttachmentInput": {

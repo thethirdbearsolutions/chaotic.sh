@@ -403,3 +403,40 @@ class TestIssueView:
         failed = self._show(cli_runner, client, {"side_effect": _error("Not Found", 404)}, "--json")
         assert json.loads(ok.stdout)["attachments"] == [_row(1)]
         assert json.loads(failed.stdout)["attachments"] is None
+
+
+class TestCommentAssign:
+    """CHT-1858: `issue comment --assign-to` assigns before it posts, so a
+    refused assignment posts nothing and running it again posts once."""
+
+    @pytest.fixture(autouse=True)
+    def _resolver(self, monkeypatch):
+        monkeypatch.setattr("cli.main.resolve_assignee_id", lambda value: f"id-{value}")
+
+    def test_assigns_then_posts(self, cli_runner, client):
+        from cli.main import cli
+
+        order = []
+        client.update_issue = MagicMock(side_effect=lambda *a, **k: order.append("assign") or {})
+        client.create_comment = MagicMock(side_effect=lambda *a, **k: order.append("post") or {"id": "c1"})
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "yours", "--assign-to", "ada"])
+
+        assert result.exit_code == 0, result.output
+        assert order == ["assign", "post"]
+        client.update_issue.assert_called_once_with(ISSUE["id"], assignee_id="id-ada")
+
+    @pytest.mark.parametrize("attach", [False, True])
+    def test_a_refused_assignment_posts_nothing(self, cli_runner, client, files, attach):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=_error("The assignee changed", 409, {"error_code": "assignee_changed"}))
+        args = ["issue", "comment", "CHT-7", "yours", "--assign-to", "ada"]
+        if attach:
+            args += ["--attach", str(files[0])]
+
+        result = cli_runner.invoke(cli, args)
+
+        assert result.exit_code != 0
+        client.create_comment.assert_not_called()
+        client.upload_attachment.assert_not_called()

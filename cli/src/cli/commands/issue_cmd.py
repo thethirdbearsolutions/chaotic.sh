@@ -1278,22 +1278,28 @@ def register(cli):
         With --attach, the files are uploaded first and the comment ends
         with a line linking each one. If a file is refused, nothing is
         posted and the files already uploaded are removed again.
+
+        With --assign, the issue is assigned first: if that is refused,
+        nothing is posted, so the command can simply be run again.
         """
         m = _main()
         body = "\n".join([content, note]) if note else content
         files = [_read_attachment(path) for path in attach_paths]
         iss = _client().get_issue_by_identifier(identifier)
+        # Assign before posting (CHT-1858): a refused assignment leaves no
+        # comment behind for a retry to post twice, and a retry after a
+        # failed post re-sends the same assignee, which changes nothing.
+        if assign_to:
+            assignee_id = m.resolve_assignee_id(assign_to)
+            _client().update_issue(iss["id"], assignee_id=assignee_id)
+            console.print(f"[green]Issue {esc(identifier)} assigned.[/green]")
         if files:
-            return _comment_with_attachments(m, identifier, iss, body, files, assign_to)
+            return _comment_with_attachments(m, identifier, iss, body, files)
         comment = _client().create_comment(iss["id"], body)
         console.print(f"[green]Comment added to {esc(identifier)}.[/green]")
         # @handles that reached nobody (CHT-1735); also in the --json output.
         for warning in comment.get("warnings") or []:
             console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
-        if assign_to:
-            assignee_id = m.resolve_assignee_id(assign_to)
-            _client().update_issue(iss["id"], assignee_id=assignee_id)
-            console.print(f"[green]Issue {esc(identifier)} assigned.[/green]")
         return comment
 
     @issue.command("comment-edit")
@@ -1328,12 +1334,11 @@ def register(cli):
         console.print(f"[green]Comment deleted from {esc(identifier)}.[/green]")
         return {"deleted": True, "id": comment_id, "issue_id": iss["id"], "identifier": identifier}
 
-    def _comment_with_attachments(m, identifier, iss, body, files, assign_to):
+    def _comment_with_attachments(m, identifier, iss, body, files):
         """`issue comment --attach`: upload, then post the comment linking
         each file. A failed upload, or a comment the server refused,
         removes what was uploaded and posts nothing; a comment that got no
         answer keeps them, since it may be there, linking to them."""
-        assignee_id = m.resolve_assignee_id(assign_to) if assign_to else None
         uploaded = []
         for data, name in files:
             try:
@@ -1375,9 +1380,6 @@ def register(cli):
         console.print(f"[green]Comment added to {esc(identifier)} with {esc(len(uploaded))} attachment(s).[/green]")
         for warning in comment.get("warnings") or []:
             console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
-        if assign_to:
-            _client().update_issue(iss["id"], assignee_id=assignee_id)
-            console.print(f"[green]Issue {esc(identifier)} assigned.[/green]")
         return {**comment, "attachments": uploaded}
 
     def _undo_uploads(uploaded) -> str:

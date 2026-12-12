@@ -750,6 +750,9 @@ async def issue_comment(
     With `attach`, the comment carries `attachments`. If a file is
     refused, nothing is posted and the files already uploaded are
     removed again; the error says so.
+
+    With `assign_to`, the issue is assigned first: if that is refused,
+    nothing is posted, so the call can simply be retried.
     """
     iss = await backend.get_issue(identifier)
     # Resolve the assignee before posting, so a name that resolves to
@@ -769,6 +772,11 @@ async def issue_comment(
             except ValueError as e:
                 raise ToolInputError(f"attach: each file is {{path}} or {{content_base64, filename}} ({e}).") from e
         files.append(await _file_bytes(backend, item.path, item.content_base64, item.filename))
+    # Assign before posting (CHT-1858): a refused assignment then leaves
+    # no comment behind for a retry to post twice, and a retry after a
+    # failed post re-sends the same assignee, which changes nothing.
+    if assign_to:
+        await backend.update_issue(iss["id"], assignee_id=assignee_id)
     uploaded: list[dict] = []
     for data, name in files:
         try:
@@ -803,8 +811,6 @@ async def issue_comment(
         comment = {k: v for k, v in comment.items() if k != "warnings"}
     if uploaded:
         comment = {**comment, "attachments": uploaded}
-    if assign_to:
-        await backend.update_issue(iss["id"], assignee_id=assignee_id)
     return comment
 
 
