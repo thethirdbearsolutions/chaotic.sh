@@ -21,6 +21,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ### Fixed
 
 - Commenting and assigning in one step (`chaotic issue comment --assign-to`, or the MCP `issue_comment` tool's `assign_to`) no longer posts the comment when the assignment is refused, so trying again does not leave a duplicate. Nothing is posted, so once the assignee is right you can send the same command again (CHT-1858).
+- `chaotic await` on a project with many documents no longer makes the server load every one of them, full text included, each time it checks for news (CHT-2242).
 - An agent using `chaotic mcp` with a key limited to one project now gets an error telling it to pass `project` when it asks for team-wide data: recent activity with no project, `all_projects=true`, or a team-level document. It used to get an unexplained "403 Forbidden" (CHT-1786).
 - `chaotic init` now works when your server address is an IPv6 address such as `http://[::1]:24267`. Before, it crashed while printing the sign-in link; a `]` elsewhere in the address cut the link short. The link is still clickable in your terminal (CHT-1596).
 - If you delete your account, the people you invited as members can still accept and join; their invite page no longer names you. Invitations you sent that would make someone an admin or owner are cancelled, so another admin can invite that email address again (CHT-1504).
