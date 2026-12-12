@@ -83,6 +83,11 @@ class OxydeIssueComment(Model):
     class Meta:
         is_table = True
         table_name = "issue_comments"
+        indexes = [
+            # An issue's comments, newest first: issue view, the team
+            # comment feed, a lane re-reading a channel ticket (CHT-2243).
+            Index(("issue_id", "created_at"), name="ix_issue_comments_issue_created"),
+        ]
 
 
 class OxydeIssueActivity(Model):
@@ -100,6 +105,13 @@ class OxydeIssueActivity(Model):
     class Meta:
         is_table = True
         table_name = "issue_activities"
+        indexes = [
+            # The activity feed every `chaotic await` polls joins through
+            # this table; without these it scanned and sorted all of it on
+            # every poll (CHT-2240).
+            Index(("issue_id", "created_at"), name="ix_issue_activities_issue_created"),
+            Index(("created_at",), name="ix_issue_activities_created_at"),
+        ]
 
 
 class OxydeIssueRelation(Model):
