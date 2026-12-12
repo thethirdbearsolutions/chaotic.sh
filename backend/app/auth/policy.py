@@ -9,7 +9,7 @@ constraints of all of them must hold. The most restrictive wins.
 
 This module is the model and the evaluator only. Nothing calls it on a
 request path yet: the action registry (CHT-1437), the field-to-action
-mapping (CHT-1438) and ``authorize()`` at every write (CHT-1439) do.
+mapping (CHT-1438, ``app.auth.field_actions``) and ``authorize()`` at every write (CHT-1439) do.
 
 Rules
 -----

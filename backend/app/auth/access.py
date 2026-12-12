@@ -104,7 +104,7 @@ def writes(*actions: str):
     no policy can grant or refuse; a typo fails at import. A field-bag
     write (``PATCH /issues/{id}``) lists every action some request to it
     can perform. Which of them one request performs is CHT-1438's
-    per-field mapping; checking them against the caller's policy is
+    per-field mapping (``app.auth.field_actions``); checking them against the caller's policy is
     CHT-1439. ``tests/test_write_actions.py`` requires every write a
     request can reach, by REST or by an MCP tool, to carry this mark.
     """
