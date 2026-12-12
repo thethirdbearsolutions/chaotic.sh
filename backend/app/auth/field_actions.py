@@ -10,12 +10,26 @@ question about the fields sent and about the row they land on.
 Each function here takes the request body and what the caller knows of
 the subject's current state, and returns the ``Need``s the request has:
 one per action, with the status or labels a ``status_in`` or
-``labels_in`` constraint is judged on. A field sent with the value it
-already has changes nothing and needs nothing, except where the service
-does something anyway (a self-claim that re-sends in_progress renews
-the lease, so it needs ``issue.lease``). The functions mirror the
-service's rules (``IssueService.update`` above all) and must move with
-them; the tests pin each field.
+``labels_in`` constraint is judged on. A field the state carries
+(status, assignee, sprint, labels, issue type) sent with the value it
+already has needs nothing, except where the service acts anyway (a
+self-claim that re-sends in_progress renews the lease, so it needs
+``issue.lease``). The state does not carry the other plain fields
+(title, priority...), so any of those sent counts as a change: a
+read-only caller asking to set a title is refused even when the title
+would not change. The functions mirror the service's rules
+(``IssueService.update`` above all) and must move with them; the tests
+pin each field.
+
+Out of scope on purpose:
+
+* Side effects the server derives rather than the caller asks for: an
+  epic's status following its children (CHT-1901) when a child is
+  created, closed or re-parented. The actor did not ask to change the
+  epic; only the child's own needs are judged.
+* Single-action writes (``POST /issues/{id}/labels`` is ``label.apply``,
+  ``DELETE`` of one ``label.remove``): their ``@writes`` declaration is
+  already the answer, so they need no mapping.
 
 Nothing calls these on a request path yet: ``authorize()`` at every
 write is CHT-1439. It fills in what a ``Need`` leaves to the caller (the
@@ -58,6 +72,10 @@ class Need:
     applies or removes (for ``labels_in``; ids, which the caller resolves
     to names). Both are None when they do not apply."""
 
+    # ``status`` is set on issue.create, issue.update_status and
+    # issue.close when the target status is known. It is None for an
+    # epic told to follow its children (the status is derived by the
+    # server), so a status_in constraint fails closed there.
     action: str
     status: IssueStatus | None = None
     label_ids: frozenset[str] | None = None
@@ -69,8 +87,12 @@ class Need:
 
 @dataclass(frozen=True)
 class IssueState:
-    """What an issue update is judged against: the row as read before
-    the update. ``label_ids`` are the issue's current labels."""
+    """What an issue update is judged against: the row as the service
+    will see it, that is, read before the update and after any lazy
+    lease release the route runs first (``release_lease_if_expired``);
+    an expired but unreleased lease still counts as held, and the
+    service renews or clears it. ``label_ids`` are the issue's current
+    labels."""
 
     status: IssueStatus
     assignee_id: str | None = None
@@ -127,7 +149,9 @@ _UNKNOWN = _Unknown()
 
 def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str | None) -> tuple[Need, ...]:
     """``PATCH /issues/{id}``: what ``update`` does to an issue in ``state``
-    when ``actor_id`` sends it.
+    when ``actor_id`` sends it. ``actor_id`` is None only for a call with
+    no acting principal (the service's ``user_id=None``), which never
+    self-claims.
 
     * status: to done or canceled ``issue.close``, else ``issue.update_status``;
       ``status_follows_children`` on a pinned epic is ``issue.update_status``
@@ -225,7 +249,8 @@ def document_update_actions(update: DocumentUpdate) -> tuple[Need, ...]:
 def comment_update_actions() -> tuple[Need, ...]:
     """``PATCH`` on an issue or document comment: ``comment.edit_own``.
     Only the author may (the route refuses anyone else), so the caller
-    passes ``is_own`` to the evaluator as the author check's answer."""
+    sets ``PolicyContext.is_own`` (``app.auth.policy``) to the author
+    check's answer."""
     return (Need("comment.edit_own"),)
 
 
@@ -266,7 +291,15 @@ def ritual_actions(
     intent's update with ``issue_update_actions``). ``rotates_sprint``:
     the call clears a sprint's limbo, or rechecks it, and so rotates the
     sprint (``sprint.modify``). Only the caller knows either, so a call
-    that triggers nothing needs only its own action."""
+    that triggers nothing needs only its own action.
+
+    Example: an attest that clears the last close ritual of a ticket the
+    actor holds::
+
+        close = issue_update_actions(IssueUpdate(status=IssueStatus.DONE), state, actor_id)
+        ritual_actions("ritual.attest", applies=close)
+        # -> issue.close (status done), issue.lease, ritual.attest
+    """
     if not action.startswith("ritual."):
         raise ValueError(f"{action!r} is not a ritual action")
     needs = [Need(action), *applies]
