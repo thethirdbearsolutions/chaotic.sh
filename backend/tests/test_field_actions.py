@@ -308,10 +308,21 @@ def test_moving_a_document_is_also_judged_on_the_target_project():
     assert document_update_actions(DocumentUpdate(project_id=None), "p") == (
         Need("doc.update"), Need("doc.update", moves_to_project=True, project_id=None))
     assert document_update_actions(DocumentUpdate(project_id="p"), "p") == (Need("doc.update"),)
+    # The route reads "" as team level (PR #634 re-review, N2).
+    assert document_update_actions(DocumentUpdate(project_id=""), None) == (Need("doc.update"),)
+    assert document_update_actions(DocumentUpdate(project_id=""), "p") == (
+        Need("doc.update"), Need("doc.update", moves_to_project=True, project_id=None))
+
+
+def test_a_pinned_epic_resending_its_type_needs_no_status():
+    # PR #634 re-review, N1: the web edit form sends issue_type every save.
+    s = state(status=IssueStatus.IN_REVIEW, issue_type=IssueType.EPIC, status_pinned=True)
+    assert acts(issue_update_actions(IssueUpdate(issue_type=IssueType.EPIC, title="x"), s, ME)) == [
+        "issue.update_fields"]
 
 
 def test_empty_document_update_needs_nothing():
-    assert document_update_actions(DocumentUpdate()) == ()
+    assert document_update_actions(DocumentUpdate(), "p") == ()
 
 
 def test_comment_update_is_edit_own():
@@ -506,6 +517,9 @@ SERVICE_CASES = [
     ("todo", "task", None, {"issue_type": "epic", "status": "in_review"}),
     ("done", "task", None, {"issue_type": "epic"}),
     ("in_review", "epic", None, {"status_follows_children": True}),
+    ("in_review", "epic", None, {"issue_type": "epic"}),
+    ("in_review", "epic", None, {"issue_type": "epic", "title": "x"}),
+    ("in_review", "epic", None, {"issue_type": "epic", "status": "in_review"}),
     ("todo", "task", None, {"status": "done"}),
     ("todo", "task", None, {"status": "todo", "assignee_id": "ME2"}),
     ("todo", "task", "ME2", {"assignee_id": None}),

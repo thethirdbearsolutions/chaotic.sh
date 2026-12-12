@@ -203,17 +203,20 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
     elif "status" in data and data["status"] is not None and data["status"] != state.status:
         needs.append(_status_need(data["status"]))
         status_moves = True
-    # The issue's own status re-derived from its children (CHT-1901): an
-    # epic told to follow them, or an issue made an epic, takes its
-    # derived status at once unless the result is pinned (a status sent
-    # with it pins it) or closed (``derive_epic_status`` leaves both).
-    # Only an epic that already followed has nothing to re-derive. The
+    # The issue's own status re-derived from its children (CHT-1901),
+    # which ``derive_epic_status`` does only for an open, unpinned epic:
+    # a pinned epic told to follow them again, or an issue that becomes
+    # an epic, unless a status sent with it pins the result. An epic that
+    # re-sends its type (the web edit form does on every save) stays as
+    # it is: pinned, or already following (PR #634 re-review, N1). The
     # target status is the server's, so the need carries none and a
-    # status_in constraint fails closed (PR #634 review, C1).
-    rederives = follow or ("issue_type" in data and final_type == IssueType.EPIC)
-    already_following = state.issue_type == IssueType.EPIC and not state.status_pinned
-    if (rederives and not status_moves and not already_following
-            and state.status not in _CLOSED):
+    # status_in constraint fails closed (PR #634 review, C1). This takes
+    # an unpinned epic's stored status to be its derived one; if a
+    # best-effort re-derive after a child change failed, a follow request
+    # can move it unreported until the next re-derive (re-review N3).
+    becomes_epic = "issue_type" in data and final_type == IssueType.EPIC and state.issue_type != IssueType.EPIC
+    rederives = (follow and state.status_pinned) or becomes_epic
+    if rederives and not status_moves and state.status not in _CLOSED:
         needs.append(Need("issue.update_status"))
 
     if "assignee_id" in data and data["assignee_id"] != state.assignee_id:
@@ -236,7 +239,9 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
 
 def issue_create_actions(create: IssueCreate) -> tuple[Need, ...]:
     """``POST /projects/{id}/issues``: ``issue.create`` judged on the
-    status it is created with, plus what the other fields do at once: a
+    status it is created with (never ``issue.update_status``: a create
+    in a status passes no claim or close ritual and takes no lease, so
+    the status is part of the create), plus what the other fields do at once: a
     done or canceled status ``issue.close``, an assignee ``issue.assign``,
     labels ``label.apply``, a sprint ``sprint.modify``."""
     needs = [Need("issue.create", status=create.status)]
@@ -271,7 +276,7 @@ def issue_batch_update_actions(batch: IssueBatchUpdate, state: IssueState) -> tu
     return _ordered(needs)
 
 
-def document_update_actions(update: DocumentUpdate, current_project_id: str | None = None) -> tuple[Need, ...]:
+def document_update_actions(update: DocumentUpdate, current_project_id: str | None) -> tuple[Need, ...]:
     """``PATCH /documents/{id}``: any field sent is ``doc.update``, judged
     on the document's project. A ``project_id`` that moves it adds a
     ``doc.update`` judged on the target (``Need.moves_to_project``).
@@ -281,8 +286,10 @@ def document_update_actions(update: DocumentUpdate, current_project_id: str | No
     if not sent & DOCUMENT_FIELDS:
         return ()
     needs = [Need("doc.update")]
-    if "project_id" in sent and update.project_id != current_project_id:
-        needs.append(Need("doc.update", moves_to_project=True, project_id=update.project_id))
+    # The route reads "" as None (team level), and so does this.
+    target = update.project_id or None
+    if "project_id" in sent and target != (current_project_id or None):
+        needs.append(Need("doc.update", moves_to_project=True, project_id=target))
     return tuple(needs)
 
 
@@ -326,7 +333,9 @@ def claim_transition_actions(
     (unassigned, the requester's, or a lapsed claim) whose requester can
     still be assigned work there (``_can_hold``, which the caller asks),
     the requester is assigned and leased, as their own claim would. Pass
-    the result as ``ritual_actions(..., applies=...)``."""
+    ``requester_id=None`` when the intent row is gone (the service then
+    only moves the ticket). Pass the result as
+    ``ritual_actions(..., applies=...)``."""
     if state.status == IssueStatus.IN_PROGRESS:
         return ()
     lapsed = state.claimed_at is not None
