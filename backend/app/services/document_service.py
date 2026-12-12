@@ -552,15 +552,11 @@ class DocumentService:
     ) -> list[OxydeDocumentActivity]:
         """List document activities for a team, optionally filtered by project."""
         if project_id:
-            # Filter to documents belonging to this project first
-            project_docs = await OxydeDocument.objects.filter(
-                team_id=team_id, project_id=project_id,
-            ).all()
-            doc_ids = [d.id for d in project_docs]
-            if not doc_ids:
-                return []
+            # Scope through the joined document in SQL. This used to load
+            # every document in the project, bodies included, to collect
+            # their ids, on every `await` poll (CHT-2242).
             return await OxydeDocumentActivity.objects.filter(
-                team_id=team_id, document_id__in=doc_ids,
+                team_id=team_id, document__project_id=project_id,
             ).join("user", "document").order_by("-created_at").offset(skip).limit(limit).all()
         return await OxydeDocumentActivity.objects.filter(
             team_id=team_id
