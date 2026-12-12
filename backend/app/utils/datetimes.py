@@ -37,7 +37,7 @@ model hydration (reads, create/save RETURNING rows).
 
 
 def _register_with_oxyde() -> None:
-    """Give a nullable ``DateTimeUTC`` column the datetime lookups (CHT-1782).
+    """Give a nullable ``DateTimeUTC`` column the range lookups (CHT-1782).
 
     Oxyde 0.7 picks a column's lookups (``__gte``, ``__lt``, ...) by an
     exact ``TYPE_REGISTRY`` lookup of its ``python_type``. For a non-null
@@ -45,9 +45,14 @@ def _register_with_oxyde() -> None:
     ``Optional`` but keeps the ``Annotated``, finds nothing, and offers
     only exact/in/isnull, so ``due_date__gte=`` raised ``FieldLookupError``.
     Registering the annotated type with ``datetime``'s descriptor fixes the
-    category. Nothing else reads the entry: IR typing unwraps ``Annotated``
-    before its own lookup, and values are serialized by their runtime type,
-    which is never ``Annotated``.
+    category, so ``__gt/__gte/__lt/__lte/__range/__between`` work. The
+    date-part lookups (``__year``, ``__month``...) still refuse a nullable
+    column: Oxyde's builders for them check ``issubclass(python_type,
+    datetime)``, which an ``Annotated`` alias is not. Nothing here uses
+    them. Nothing else reads the entry: IR typing unwraps ``Annotated``
+    before its own lookup, and values are serialized by their runtime
+    type, which is never ``Annotated``. ``DbEnum`` relies on the same
+    registry (``app.oxyde_models.enums``).
     """
     from oxyde.core.types import TYPE_REGISTRY
 

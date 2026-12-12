@@ -1842,9 +1842,9 @@ class IssueService:
                     # the owner's re-claim writes A -> A and leaves the
                     # value a rival read in place; the assignee alone
                     # would let the rival's stale claim overwrite the
-                    # owner's fresh lease. Raw SQL for the same reason as
-                    # _release_expired_lease: no range lookups on
-                    # DateTimeUTC fields.
+                    # owner's fresh lease. Raw SQL, like
+                    # _release_expired_lease: the check and the write are
+                    # one guarded UPDATE.
                     claimed = await execute_raw(
                         "UPDATE issues SET assignee_id = ? WHERE id = ? AND assignee_id IS ? "
                         "AND (lease_expires_at IS NULL OR lease_expires_at < ?) RETURNING id",
@@ -2502,10 +2502,8 @@ class IssueService:
         keep_owner = issue.assignee_id is None or await self._can_hold(issue.assignee_id, issue.project_id)
 
         async with atomic():
-            # Raw SQL rather than the ORM filter: oxyde doesn't support
-            # range lookups (__lt) on DateTimeUTC (Annotated) fields, and
-            # the expiry comparison must live inside the guarded UPDATE
-            # itself. RETURNING gives us the row count (SQLite >= 3.35,
+            # Raw SQL rather than the ORM filter: the expiry comparison
+            # must live inside the guarded UPDATE itself. RETURNING gives us the row count (SQLite >= 3.35,
             # already required by this codebase's Python floor). The
             # datetime param serializes exactly like the scan query in
             # release_expired_leases, which is proven against stored rows.

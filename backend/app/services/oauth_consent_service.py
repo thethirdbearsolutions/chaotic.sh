@@ -147,7 +147,7 @@ class OAuthConsentService:
         Sweeps expired requests first: anyone can create one, so they
         must not accumulate. Nothing references a request once it has
         expired (a code minted from it names it without a foreign key).
-        Raw SQL: Oxyde has no range lookups on DateTimeUTC fields."""
+        Raw SQL, written before every timestamp took ORM range lookups (CHT-1782); kept as is."""
         await execute_raw("DELETE FROM oauth_authorization_requests WHERE expires_at <= ?", [_now()])
         return await OxydeOAuthAuthorizationRequest.objects.create(
             id=secrets.token_urlsafe(16),  # 128 bits
@@ -262,7 +262,7 @@ class OAuthConsentService:
         owner = None
         if agent.parent_user_id and agent.parent_user_id != viewer.id:
             owner = await OxydeUser.objects.get_or_none(id=agent.parent_user_id)
-        # Raw SQL: no range lookups on DateTimeUTC fields in Oxyde.
+        # Raw SQL, written before every timestamp took ORM range lookups (CHT-1782); kept as is.
         rows = await execute_raw(
             "SELECT COUNT(*) AS n FROM api_keys WHERE principal_user_id = ? AND is_active = 1 "
             "AND (expires_at IS NULL OR expires_at > ?)",

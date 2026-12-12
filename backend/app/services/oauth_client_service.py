@@ -330,9 +330,8 @@ class OAuthClientService:
                 created_at=now,
             )
             if ip_hash is not None:
-                # Raw SQL: Oxyde has no range lookups on DateTimeUTC fields
-                # (see IssueService.release_lease_if_expired). Enums are
-                # stored by name.
+                # Raw SQL, written before every timestamp took ORM range
+                # lookups (CHT-1782); kept as is. Enums are stored by name.
                 rows = await execute_raw(
                     "SELECT COUNT(*) AS n FROM oauth_clients "
                     "WHERE registration = ? AND registered_ip_hash = ? AND created_at >= ?",

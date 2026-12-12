@@ -56,3 +56,40 @@ async def test_range_lookups_on_a_nullable_timestamp(db, test_issue):
     assert await ids(due_date__lt=when) == []
     assert await ids(due_date__gt=when - timedelta(seconds=1)) == [test_issue.id]
     assert await ids(due_date__gt=when) == []
+
+
+@pytest.mark.parametrize("write", ["orm", "raw_sql_param"])
+@pytest.mark.asyncio
+async def test_bounds_with_milliseconds_and_offsets(db, test_issue, write):
+    """Comparison is on the stored text, which is the ORM's own format
+    (``YYYY-MM-DD HH:MM:SS.fff``, UTC); a bound is serialized the same
+    way, so a value written by the ORM, or bound as a datetime parameter
+    in raw SQL (the lease and OAuth paths), compares as an instant. A
+    hand-written string in another format would not (PR #635 review, 3)."""
+    from oxyde import execute_raw
+
+    from app.oxyde_models.issue import OxydeIssue
+
+    stored = datetime(2027, 3, 1, 12, 0, 0, 250000, tzinfo=timezone.utc)
+    if write == "orm":
+        test_issue.due_date = stored
+        await test_issue.save()
+    else:
+        await execute_raw("UPDATE issues SET due_date = ? WHERE id = ?", [stored, test_issue.id])
+
+    async def hit(**lookup):
+        return [i.id for i in await OxydeIssue.objects.filter(**lookup).all()] == [test_issue.id]
+
+    ms = timedelta(milliseconds=1)
+    assert await hit(due_date__gte=stored)
+    assert await hit(due_date__lte=stored)
+    assert not await hit(due_date__lt=stored)
+    assert not await hit(due_date__gt=stored)
+    assert await hit(due_date__gt=stored - ms)
+    assert not await hit(due_date__gte=stored + ms)
+    # The same instant given with another offset.
+    minus5 = timezone(timedelta(hours=-5))
+    assert await hit(due_date__gte=stored.astimezone(minus5))
+    assert await hit(due_date__lte=stored.astimezone(minus5))
+    assert not await hit(due_date__lt=stored.astimezone(minus5))
+    assert await hit(due_date__range=(stored - ms, stored + ms))

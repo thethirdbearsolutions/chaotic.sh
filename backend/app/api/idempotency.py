@@ -365,8 +365,8 @@ async def _release_after_rollback(claim: _Claim) -> None:
 
 async def sweep(now: datetime | None = None) -> None:
     """Clear answers past the replay window, and delete rows past the
-    tombstone's retention (and claims that old). Raw SQL: Oxyde has no
-    range lookup on a DateTimeUTC field."""
+    tombstone's retention (and claims that old). Raw SQL, written before
+    every timestamp took ORM range lookups (CHT-1782); kept as is."""
     now = now or datetime.now(timezone.utc)
     async with atomic():
         await execute_raw(
