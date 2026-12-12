@@ -200,6 +200,11 @@ def _event_matches_scope(event: dict, scope: dict) -> bool:
             return False
     if "document_id" in scope and event.get("document_id") != scope["document_id"]:
         return False
+    if scope.get("for_me") and event.get("activity_type") != "commented":
+        # --for-me waits on comments only. A server that predates it
+        # (CHT-2248) ignores for_me: comments still wake as without it,
+        # and nothing else does.
+        return False
     if "ritual_name" in scope:
         rn = scope["ritual_name"]
         activity_type = event.get("activity_type")
@@ -242,7 +247,7 @@ _EVENT_SCHEMA_KEYS = (
     "user_id", "user_name", "user_email",
     "issue_id", "issue_identifier", "issue_title",
     "document_id", "document_title", "document_icon",
-    "field_name", "old_value", "new_value", "sprint_name",
+    "field_name", "old_value", "new_value", "sprint_name", "comment_id",
 )
 """The README's documented JSON output contract: these keys are always
 present in emitted events (null when not applicable), so
@@ -863,6 +868,9 @@ def _await_event(
     except click.BadParameter as exc:
         _stderr(f"await: {exc.message}")
         raise SystemExit(2) from exc
+    if scope.get("for_me") and type_filter is not None and not type_filter <= {"commented", "doc_commented"}:
+        _stderr("await: --for-me waits on comments only; drop --type (or use --type commented)")
+        raise SystemExit(2)
 
     if include_self:
         exclude_user_id = None
@@ -896,7 +904,7 @@ def _await_event(
     # whole feed every 5 s per waiter was the load behind CHT-2239.
     # _event_matches_scope still checks every row, so a server that
     # ignores these filters gives the same result (CHT-2244).
-    narrow = {k: scope[k] for k in ("issue_id", "document_id") if scope.get(k)}
+    narrow = {k: scope[k] for k in ("issue_id", "document_id", "for_me") if scope.get(k)}
 
     def fetch_page(skip: int, limit: int, since: datetime | None = None) -> list:
         return _client().get_team_activities(
@@ -990,12 +998,24 @@ def register(cli):
 
     @await_.command("issue")
     @click.argument("identifier")
+    @click.option("--for-me", "for_me", is_flag=True,
+                  help="Wake only on comments addressed to you (an @mention that "
+                       "reached you) or to nobody (a broadcast), not on comments "
+                       "@mentioning someone else. For a ticket used as a team "
+                       "channel: address lanes with @handle.")
     @_common_options
-    def await_issue(identifier, type_spec, include_self, timeout_spec, json_output, until_cmd):
+    def await_issue(identifier, for_me, type_spec, include_self, timeout_spec, json_output, until_cmd):
         """Wait on a specific issue.
 
         Example: `chaotic await issue CHT-1334`.
         For any issue in a project, use `chaotic await issues` instead.
+
+        \b
+        On a ticket the team uses as a channel:
+          chaotic await issue CHT-1334 --for-me --json --timeout 1h
+        wakes on a comment @mentioning you, or @mentioning nobody. The
+        JSON carries the comment (comment_id, new_value); catch up on
+        anything else with `chaotic issue comments CHT-1334 --after ID`.
         """
         # Resolve the issue to confirm access + get its project/team.
         try:
@@ -1005,7 +1025,7 @@ def register(cli):
             raise SystemExit(1) from exc
         team_id = issue.get("team_id") or _require_current_team()
         project_id = issue.get("project_id")
-        scope = {"issue_id": issue["id"]}
+        scope = {"issue_id": issue["id"], **({"for_me": True} if for_me else {})}
         _await_event(
             team_id=team_id, project_id=project_id, scope=scope,
             type_spec=type_spec, include_self=include_self,

@@ -327,6 +327,9 @@ class IssueActivityFeedResponse(HasPrincipals, BaseModel):
     old_value: str | None = None
     new_value: str | None = None
     sprint_name: str | None = None  # For moved_to_sprint activities
+    # The comment a `commented` issue activity records (CHT-2248): the
+    # cursor for `issue comments --after`. Its body is new_value.
+    comment_id: str | None = None
     created_at: DateTimeUTC
 
     model_config = ConfigDict(from_attributes=True)

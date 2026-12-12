@@ -677,7 +677,31 @@ class InboxService:
     ) -> list[str]:
         """Parse @handles out of `content`; write a MENTION entry for each
         principal they resolve to (excluding the author). Exactly one of
-        issue/document should be given.
+        issue/document should be given. Returns the author's warnings
+        (see resolve_mentions).
+        """
+        project_id = issue.project_id if issue is not None else document.project_id
+        recipient_ids, warnings = await self.resolve_mentions(
+            content=content, team_id=team_id, author=author, project_id=project_id,
+        )
+        await self.write_mention_entries(
+            recipient_ids=recipient_ids, content=content, team_id=team_id, author=author,
+            issue=issue, document=document,
+        )
+        return warnings
+
+    async def resolve_mentions(
+        self, *, content: str, team_id: str, author, project_id: str | None,
+    ) -> tuple[list[str], list[str]]:
+        """Who the @handles in `content` reach, and the author's warnings.
+        Reads only: an issue comment records the result with itself
+        (CHT-2247) before the entries are written.
+
+        Every principal reached, uncapped, and the author too when they
+        mention themselves: that is who the comment is addressed to, which
+        `await --for-me` goes by (a note to self is not a broadcast). Who
+        is *notified* is narrower: write_mention_entries skips the author
+        and caps the list.
 
         Humans and agents (session identities included) are resolved by
         app.services.mention_handles (CHT-1731): a handle reaches the one
@@ -701,18 +725,16 @@ class InboxService:
         ))
         tokens = [t for t in tokens if t]
         if not tokens:
-            return []
+            return [], []
 
         directory = await MentionDirectory.for_team(team_id)
-        project_id = issue.project_id if issue is not None else document.project_id
         matched: dict[str, None] = {}
         unreached: list[str] = []
         for token in tokens:
             ids = directory.claimants(token)
             reachable = [i for i in ids if directory.can_reach(i, project_id)]
             if len(ids) == 1 and reachable:
-                if reachable[0] != author.id:
-                    matched[reachable[0]] = None
+                matched[reachable[0]] = None
                 continue
             if len(ids) > 1:
                 logger.info("@%s is ambiguous in team %s; nobody was notified", token, team_id)
@@ -726,20 +748,31 @@ class InboxService:
         warnings = unreached[:MAX_MENTION_WARNINGS]
         if len(unreached) > MAX_MENTION_WARNINGS:
             warnings.append(f"{len(unreached) - MAX_MENTION_WARNINGS} more @handles reached nobody.")
-        if len(matched) > MAX_MENTION_RECIPIENTS:
+        others = [i for i in matched if i != author.id]
+        if len(others) > MAX_MENTION_RECIPIENTS:
             # One comment pasting a long `agent list` must not write
             # hundreds of entries, broadcasts and pushes (CHT-1731 review).
             logger.warning(
                 "Comment by %s mentions %d principals; notifying the first %d",
-                author.id, len(matched), MAX_MENTION_RECIPIENTS,
+                author.id, len(others), MAX_MENTION_RECIPIENTS,
             )
             warnings.append(
-                f"This comment mentions {len(matched)} members; only the first "
+                f"This comment mentions {len(others)} members; only the first "
                 f"{MAX_MENTION_RECIPIENTS} were notified."
             )
-        matched_user_ids = list(matched)[:MAX_MENTION_RECIPIENTS]
-        if not matched_user_ids:
-            return warnings
+        return list(matched), warnings
+
+    async def write_mention_entries(
+        self, *, recipient_ids: list[str], content: str, team_id: str, author,
+        issue=None, document=None,
+    ) -> None:
+        """A MENTION inbox entry, broadcast and push for each principal
+        resolve_mentions found, but the author, capped at
+        MAX_MENTION_RECIPIENTS."""
+        recipient_ids = [i for i in recipient_ids if i != author.id][:MAX_MENTION_RECIPIENTS]
+        if not recipient_ids:
+            return
+        project_id = issue.project_id if issue is not None else document.project_id
 
         if issue is not None:
             title = f"{author.name} mentioned you in {issue.identifier}"
@@ -752,7 +785,7 @@ class InboxService:
 
         snippet = (content or "")[:280]
         created = []
-        for user_id in matched_user_ids:
+        for user_id in recipient_ids:
             entry = await OxydeInboxEntry.objects.create(
                 recipient_user_id=user_id,
                 kind=InboxEntryKind.MENTION,
@@ -767,7 +800,6 @@ class InboxService:
             created.append(entry)
             await self._broadcast(team_id, "created", entry)
         await self._push(created, author.id)
-        return warnings
 
     async def resolve_gate_or_review(
         self, *, ritual_id: str, issue_id: str, recipient_user_id: str | None = None,

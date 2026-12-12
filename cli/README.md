@@ -586,12 +586,17 @@ only; do not parse it.
   "document_id": null,
   "document_title": null,
   "document_icon": null,
-  "field_name": null,
+  "field_name": "comment",
   "old_value": null,
-  "new_value": null,
-  "sprint_name": null
+  "new_value": "@ali can you take the blind read?",
+  "sprint_name": null,
+  "comment_id": "cmt_7c1e..."
 }
 ```
+
+On a `commented` event, `new_value` is the comment's text as posted and
+`comment_id` its id (null on other events, and from a server older than
+CHT-2248).
 
 This shape is the CLI-stable contract, enforced by the CLI itself: the
 documented keys are filled in (with `null`) even if the backend omits
@@ -629,6 +634,15 @@ comments or changes status; then the harness resumes its next turn.
 
 ```bash
 chaotic await issue CHT-1334 --type commented,status_changed --timeout 8h
+```
+
+**Lanes sharing a channel ticket.** Each lane wakes only for comments
+@mentioning it or @mentioning nobody, then reads just what is new
+(see "Multi-session teams" in `docs/agents.md`).
+
+```bash
+chaotic await issue CHT-1334 --for-me --timeout 25m --json   # .comment_id, .new_value
+chaotic issue comments CHT-1334 --after <last comment id read> --json
 ```
 
 **Agent waits for a ritual attestation before proceeding.** The literal

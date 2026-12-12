@@ -1737,3 +1737,82 @@ class TestServerSideNarrowing:
         assert calls, "await issues never polled"
         assert "issue_id" not in calls[0] and "document_id" not in calls[0]
         assert calls[0]["since"]
+
+
+class TestForMe:
+    """`await issue X --for-me` (CHT-2248)."""
+
+    def _run(self, monkeypatch, events, extra=()):
+        import click
+        from click.testing import CliRunner
+
+        calls: list[dict] = []
+
+        class Client:
+            def get_issue_by_identifier(self, identifier):
+                return {"id": "iss_1", "team_id": "team_1", "project_id": "proj_1"}
+
+            def get_team_activities(self, **kw):
+                calls.append(kw)
+                return list(events)
+
+        monkeypatch.setattr(await_cmd, "_resolve_principal_id", lambda: "me")
+        monkeypatch.setattr(await_cmd, "_client", lambda: Client())
+
+        @click.group()
+        def root():
+            pass
+
+        await_cmd.register(root)
+        result = CliRunner().invoke(
+            root, ["await", "issue", "CHT-1", "--for-me", "--json", "--timeout", "1s", *extra],
+        )
+        return result, calls
+
+    def test_sends_for_me_and_wakes_with_the_comment(self, monkeypatch):
+        soon = datetime.now(timezone.utc) + timedelta(hours=1)
+        event = _event("e1", soon, activity_type="commented", user_id="lane-2", issue_id="iss_1",
+                       new_value="@me take it", comment_id="cmt_1")
+        result, calls = self._run(monkeypatch, [event])
+        assert result.exit_code == 0, result.output
+        assert calls[0]["for_me"] is True and calls[0]["issue_id"] == "iss_1"
+        out = json.loads(result.output)
+        assert out["comment_id"] == "cmt_1" and out["new_value"] == "@me take it"
+
+    def test_an_older_server_still_wakes_on_comments_only(self, monkeypatch):
+        """A server that ignores for_me sends everything: a status change
+        must not wake a --for-me wait."""
+        soon = datetime.now(timezone.utc) + timedelta(hours=1)
+        status = _event("e2", soon, activity_type="status_changed", user_id="lane-2", issue_id="iss_1")
+        result, _ = self._run(monkeypatch, [status])
+        assert result.exit_code == 124
+
+    def test_a_type_without_comments_is_refused(self, monkeypatch):
+        result, calls = self._run(monkeypatch, [], extra=("--type", "status_changed"))
+        assert result.exit_code == 2 and calls == []
+        assert "--for-me" in result.output
+
+    def test_a_type_mixing_in_other_events_is_refused(self, monkeypatch):
+        result, calls = self._run(monkeypatch, [], extra=("--type", "commented,status_changed"))
+        assert result.exit_code == 2 and calls == []
+
+    def test_commented_alone_is_fine(self, monkeypatch):
+        result, calls = self._run(monkeypatch, [], extra=("--type", "commented"))
+        assert result.exit_code == 124 and calls
+
+    def test_await_issues_has_no_for_me(self):
+        """Across a project nearly every comment reaches nobody, so it
+        would wake on almost anything (PR #643 review)."""
+        import click
+        from click.testing import CliRunner
+
+        @click.group()
+        def root():
+            pass
+
+        await_cmd.register(root)
+        result = CliRunner().invoke(root, ["await", "issues", "--for-me"])
+        assert result.exit_code == 2 and "No such option" in result.output
+
+    def test_events_always_carry_comment_id(self):
+        assert await_cmd._normalize_event({"id": "x"})["comment_id"] is None

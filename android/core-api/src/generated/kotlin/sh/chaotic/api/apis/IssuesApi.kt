@@ -550,14 +550,16 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/issues/{issue_id}/comments
         * List Comments
-        * List comments for an issue.
+        * List comments for an issue, oldest first.  &#x60;&#x60;after&#x60;&#x60; (a comment id of this issue) returns only the comments posted after it, in order: pass the last one read to page forward or to catch up after &#x60;chaotic await&#x60; wakes (CHT-2249). &#x60;&#x60;since&#x60;&#x60; keeps those created at or after a time (ISO 8601). A cursor deleted since it was read starts from about when it was posted (a comment may repeat; none is skipped). With either, &#x60;&#x60;limit&#x60;&#x60; is at most MAX_COMMENT_CURSOR_PAGE. A server that predates them ignores both and returns from the first comment; an &#x60;&#x60;after&#x60;&#x60; naming no comment of this issue, ever, is a 404 here, which is how a client tells the two apart.
          * @param issueId  
          * @param skip  (optional, default to 0)
          * @param limit  (optional, default to 100)
+         * @param after  (optional)
+         * @param since  (optional)
          * @return kotlin.collections.List<IssueCommentResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listCommentsApiIssuesIssueIdCommentsGet(issueId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 100): HttpResponse<kotlin.collections.List<IssueCommentResponse>> {
+        open suspend fun listCommentsApiIssuesIssueIdCommentsGet(issueId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 100, after: kotlin.String? = null, since: kotlin.String? = null): HttpResponse<kotlin.collections.List<IssueCommentResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -567,6 +569,8 @@ import io.ktor.http.ParametersBuilder
             val localVariableQuery = mutableMapOf<String, List<String>>()
             skip?.apply { localVariableQuery["skip"] = listOf("$skip") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
+            after?.apply { localVariableQuery["after"] = listOf("$after") }
+            since?.apply { localVariableQuery["since"] = listOf("$since") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 
@@ -777,7 +781,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/issues/activities
         * List Team Activities
-        * List recent activities for a team (issues and documents), newest first.  Optionally narrowed to a project; to one issue (&#x60;&#x60;issue_id&#x60;&#x60;: that issue&#39;s activities only) or one document (&#x60;&#x60;document_id&#x60;&#x60;); and to rows created at or after &#x60;&#x60;since&#x60;&#x60; (ISO 8601; encode a &#x60;&#x60;+&#x60;&#x60; offset as %2B, or use &#x60;&#x60;Z&#x60;&#x60;). &#x60;chaotic await issue X&#x60; passes the issue and its poll floor, so a poll reads that one issue&#39;s new rows instead of the whole project&#39;s feed (CHT-2244). A server that predates these filters ignores them, and await still filters client-side.
+        * List recent activities for a team (issues and documents), newest first.  Optionally narrowed to a project; to one issue (&#x60;&#x60;issue_id&#x60;&#x60;: that issue&#39;s activities only) or one document (&#x60;&#x60;document_id&#x60;&#x60;); and to rows created at or after &#x60;&#x60;since&#x60;&#x60; (ISO 8601; encode a &#x60;&#x60;+&#x60;&#x60; offset as %2B, or use &#x60;&#x60;Z&#x60;&#x60;). &#x60;chaotic await issue X&#x60; passes the issue and its poll floor, so a poll reads that one issue&#39;s new rows instead of the whole project&#39;s feed (CHT-2244). A server that predates these filters ignores them, and await still filters client-side.  &#x60;&#x60;for_me&#x60;&#x60; keeps only issue comments addressed to the caller or to nobody: an @mention that reached them, or no @mention that reached anyone (a broadcast). It is what &#x60;chaotic await issue X --for-me&#x60; asks for, so a lane on a channel ticket wakes for its own messages and for announcements, not for every other lane&#39;s (CHT-2248). Who a comment reached is what was recorded when it was posted (CHT-2247).
          * @param teamId  
          * @param skip  (optional, default to 0)
          * @param limit  (optional, default to 50)
@@ -785,10 +789,11 @@ import io.ktor.http.ParametersBuilder
          * @param issueId  (optional)
          * @param documentId  (optional)
          * @param since  (optional)
+         * @param forMe  (optional, default to false)
          * @return kotlin.collections.List<IssueActivityFeedResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listTeamActivitiesApiIssuesActivitiesGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, projectId: kotlin.String? = null, issueId: kotlin.String? = null, documentId: kotlin.String? = null, since: kotlin.String? = null): HttpResponse<kotlin.collections.List<IssueActivityFeedResponse>> {
+        open suspend fun listTeamActivitiesApiIssuesActivitiesGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, projectId: kotlin.String? = null, issueId: kotlin.String? = null, documentId: kotlin.String? = null, since: kotlin.String? = null, forMe: kotlin.Boolean? = false): HttpResponse<kotlin.collections.List<IssueActivityFeedResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -803,6 +808,7 @@ import io.ktor.http.ParametersBuilder
             issueId?.apply { localVariableQuery["issue_id"] = listOf("$issueId") }
             documentId?.apply { localVariableQuery["document_id"] = listOf("$documentId") }
             since?.apply { localVariableQuery["since"] = listOf("$since") }
+            forMe?.apply { localVariableQuery["for_me"] = listOf("$forMe") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 

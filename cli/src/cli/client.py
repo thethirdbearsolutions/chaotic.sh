@@ -1169,8 +1169,15 @@ class Client:
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")
 
-    def get_comments(self, issue_id: str, limit: int | None = None, skip: int | None = None) -> list:
-        return self._request("GET", self._with_query(f"/issues/{issue_id}/comments", skip=skip, limit=limit))
+    def get_comments(
+        self, issue_id: str, limit: int | None = None, skip: int | None = None,
+        *, after: str | None = None, since: str | None = None,
+    ) -> list:
+        """An issue's comments, oldest first; `after` (a comment id) and
+        `since` (ISO time) start later (CHT-2249)."""
+        return self._request("GET", self._with_query(
+            f"/issues/{issue_id}/comments", skip=skip, limit=limit, after=after, since=since,
+        ))
 
     def update_comment(self, issue_id: str, comment_id: str, content: str) -> dict:
         return self._request("PATCH", f"/issues/{issue_id}/comments/{comment_id}", {"content": content})
@@ -1187,12 +1194,14 @@ class Client:
         self, team_id: str, skip: int = 0, limit: int = 20,
         project_id: str | None = None, *,
         issue_id: str | None = None, document_id: str | None = None,
-        since: str | None = None,
+        since: str | None = None, for_me: bool = False,
     ) -> list:
         """The team's activity feed, newest first. `issue_id` /
         `document_id` narrow it to one entity and `since` (ISO time) to
-        rows at or after it (CHT-2244). A server that predates them
-        ignores them, so callers still filter what comes back."""
+        rows at or after it (CHT-2244); `for_me` to issue comments
+        addressed to the caller or to nobody (CHT-2248). A server that
+        predates them ignores them, so callers still filter what comes
+        back."""
         query: dict = {"team_id": team_id, "skip": skip, "limit": limit}
         if project_id is not None:
             query["project_id"] = project_id
@@ -1202,6 +1211,8 @@ class Client:
             query["document_id"] = document_id
         if since is not None:
             query["since"] = since
+        if for_me:
+            query["for_me"] = "true"
         params = urlencode(query)
         return self._request("GET", f"/issues/activities?{params}")
 

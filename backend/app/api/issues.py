@@ -1,6 +1,6 @@
 """Issue API routes."""
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, status, Query
@@ -1039,6 +1039,7 @@ async def list_team_activities(
     issue_id: str | None = None,
     document_id: str | None = None,
     since: datetime | None = None,
+    for_me: bool = False,
 ) -> list[IssueActivityFeedResponse]:
     """List recent activities for a team (issues and documents), newest first.
 
@@ -1050,6 +1051,13 @@ async def list_team_activities(
     rows instead of the whole project's feed (CHT-2244). A server that
     predates these filters ignores them, and await still filters
     client-side.
+
+    ``for_me`` keeps only issue comments addressed to the caller or to
+    nobody: an @mention that reached them, or no @mention that reached
+    anyone (a broadcast). It is what `chaotic await issue X --for-me`
+    asks for, so a lane on a channel ticket wakes for its own messages
+    and for announcements, not for every other lane's (CHT-2248). Who a
+    comment reached is what was recorded when it was posted (CHT-2247).
     """
     if issue_id and document_id:
         raise HTTPException(
@@ -1091,8 +1099,9 @@ async def list_team_activities(
     window = skip + limit
     issue_rows = [] if document_id else await issue_service.list_team_activities(
         team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
+        addressed_to=current_user.id if for_me else None,
     )
-    doc_rows = [] if issue_id else await document_service.list_team_activities(
+    doc_rows = [] if issue_id or for_me else await document_service.list_team_activities(
         team_id, 0, window, project_id=project_id, document_id=document_id, since=since,
     )
     merged = [(ensure_utc(a.created_at), a.id, False, a) for a in issue_rows]
@@ -1146,6 +1155,7 @@ async def list_team_activities(
             old_value=a.old_value,
             new_value=a.new_value,
             sprint_name=get_sprint_name(a),
+            comment_id=a.comment_id,
             created_at=ensure_utc(a.created_at),
         )
 
@@ -1766,20 +1776,64 @@ async def create_comment(
     return response
 
 
+# The most rows one cursor read returns (PR #643 review): that path loads
+# its page by id, one SQL parameter each.
+MAX_COMMENT_CURSOR_PAGE = 1000
+
+
 @router.get("/{issue_id}/comments", response_model=list[IssueCommentResponse])
 @reads
 async def list_comments(
     issue_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    # No upper bound: released CLIs page at 1000 (fetch_all_comments).
+    limit: Annotated[int, Query(ge=1)] = 100,
+    after: str | None = None,
+    since: datetime | None = None,
 ) -> list[IssueCommentResponse]:
-    """List comments for an issue."""
+    """List comments for an issue, oldest first.
+
+    ``after`` (a comment id of this issue) returns only the comments
+    posted after it, in order: pass the last one read to page forward or
+    to catch up after `chaotic await` wakes (CHT-2249). ``since`` keeps
+    those created at or after a time (ISO 8601). A cursor deleted since
+    it was read starts from about when it was posted (a comment may
+    repeat; none is skipped). With either, ``limit`` is at most
+    MAX_COMMENT_CURSOR_PAGE. A server that predates them ignores both
+    and returns from the first comment; an ``after`` naming no comment
+    of this issue, ever, is a 404 here, which is how a client tells the
+    two apart.
+    """
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
 
-    comments = await issue_service.list_comments(issue_id, skip, limit)
+    if (after is not None or since is not None) and limit > MAX_COMMENT_CURSOR_PAGE:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"limit: at most {MAX_COMMENT_CURSOR_PAGE} with after or since",
+        )
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    cursor = None
+    if after is not None:
+        cursor = await issue_service.get_comment_by_id(after)
+        if cursor is not None and cursor.issue_id != issue.id:
+            cursor = None
+        elif cursor is None:
+            # A cursor deleted since it was read (PR #643 review): its
+            # history row survives with the id, so start from about when
+            # it was posted. The second of slack may repeat a comment or
+            # two, never skip one; readers dedupe by id.
+            row = await issue_service.get_comment_activity(issue.id, after)
+            if row is not None:
+                bound = ensure_utc(row.created_at) - timedelta(seconds=1)
+                since = bound if since is None else max(since, bound)
+                after = None
+        if after is not None and cursor is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+    comments = await issue_service.list_comments(issue.id, skip, limit, after=cursor, since=since)
     return await fill_principals([
         IssueCommentResponse(
             id=c.id,
