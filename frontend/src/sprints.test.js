@@ -85,6 +85,7 @@ import {
     renderSprints,
     viewSprint,
     viewSprintByPath,
+    heldNote,
     showEditBudgetModal,
     handleUpdateBudget,
     followDefaultBudget,
@@ -471,6 +472,34 @@ describe('renderSprints', () => {
 
 
 describe('viewSprint', () => {
+    // CHT-2256: a claimed ticket shows its lease; an agent's ticket in
+    // progress with none says so; the heading counts the held ones.
+    it('shows each open ticket\'s claim lease', async () => {
+        const soon = new Date(Date.now() + 45 * 60000 + 30000).toISOString();
+        const agent = { id: 'a1', is_agent: true };
+        api.getSprint.mockResolvedValue({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 0, project_id: 'p1' });
+        api.getIssues.mockResolvedValue([
+            { id: 'i1', identifier: 'CHT-1', title: 'Held', status: 'in_progress', lease_expires_at: soon, assignee: agent },
+            { id: 'i2', identifier: 'CHT-2', title: 'Unheld', status: 'in_progress', lease_expires_at: null, assignee: agent },
+            { id: 'i3', identifier: 'CHT-3', title: 'Waiting', status: 'todo' },
+        ]);
+        api.getSprintTransactions.mockResolvedValue([]);
+        api.getDocuments.mockResolvedValue([]);
+
+        await viewSprint('s1');
+
+        const rows = [...document.querySelectorAll('#sprint-detail-view .sprint-issue-row')];
+        expect(rows[0].querySelector('.lease-held').textContent).toBe('45m left');
+        expect(rows[1].querySelector('.lease-unheld')).not.toBeNull();
+        expect(rows[2].querySelector('.lease-chip')).toBeNull();
+        expect(document.querySelector('#sprint-detail-view h3').textContent).toBe('Open Issues (3), 1 held');
+    });
+
+    it('says nothing about held tickets when none are', () => {
+        expect(heldNote([])).toBe('');
+        expect(heldNote([{ status: 'todo' }])).toBe('');
+    });
+
     it('loads sprint details and renders detail view', async () => {
         api.getSprint.mockResolvedValue({
             id: 's1', name: 'Sprint 1', status: 'active',

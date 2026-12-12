@@ -12500,3 +12500,14 @@ a.logbook-run-head:hover .logbook-run-title {
 
 body.theme-light .lease-held { color: #1a7f37; }
 body.theme-light .lease-lapsed { color: #9a6700; }
+
+.sprint-held-note {
+    color: var(--text-muted);
+    font-weight: 400;
+}
+
+@media (max-width: 600px) {
+    /* The title keeps its room; priority, estimate and lease wrap below it. */
+    .sprint-issue-row { flex-wrap: wrap; }
+    .sprint-issue-meta { flex-basis: 100%; flex-wrap: wrap; padding-left: 22px; }
+}
