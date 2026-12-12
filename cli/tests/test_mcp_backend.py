@@ -237,6 +237,23 @@ class TestProjectScopedKey:
             await backend.resolve_team(None)
         assert "team list" not in str(e.value) and "quickstart" not in str(e.value)
 
+    async def test_team_wide_reads_are_refused_in_the_http_mcps_words(self, backend):
+        """CHT-1786: activity_recent without a project, all_projects=true:
+        refused before any request, as on the HTTP /mcp, not by a 403."""
+        with pytest.raises(ToolInputError, match="scoped to a single project, not a team"):
+            await backend.resolve_team(None)
+        # The lookup is the one resolve_project already made, cached.
+        await backend.resolve_project(None, None)
+        assert self.me.call_count == 1
+
+    async def test_a_team_scoped_agent_keeps_team_wide_reads(self, backend):
+        self.me.return_value = {"id": "a-2", "is_agent": True, "agent_team_id": "t-1", "agent_project_id": None}
+        assert await backend.resolve_team(None) == "t-1"
+
+    async def test_a_failed_lookup_leaves_team_wide_reads_to_the_server(self, backend):
+        self.me.side_effect = APIError("boom", status_code=503)
+        assert await backend.resolve_team(None) == "t-1"
+
     async def test_a_failed_safeguard_lookup_keeps_the_no_team_message(self, backend):
         self.teams.return_value = []
         self.me.side_effect = APIError("boom", status_code=503)

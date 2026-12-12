@@ -200,9 +200,9 @@ class RestBackend:
     async def _key_project(self) -> dict | None:
         """The project the configured key is confined to when it is a
         project-scoped agent key (/auth/me: an agent with a project),
-        else None (CHT-1690). Asked only when no project was passed or
-        configured, and once per process, so a set-up profile never
-        pays for it. The lookup and its memo are the CLI's
+        else None (CHT-1690). Asked when no project was passed or
+        configured, and on the first team-wide call (CHT-1786), then kept
+        for the process; a failed lookup is not kept. The lookup and its memo are the CLI's
         (cli.main.key_project), so both say the same of a deleted
         project."""
         return await self._call(_main().key_project)
@@ -244,7 +244,16 @@ class RestBackend:
     async def resolve_team(self, team: str | None) -> str:
         # `team` is the HTTP-only disambiguator (registry.bind drops it
         # here); the profile's team, or the key's only one, is the scope.
-        return await self._require_team()
+        # A team-wide read is refused for a project-scoped key, in the
+        # HTTP /mcp's words, rather than by the server's 403 (CHT-1786).
+        # The team is resolved first, as before; the order only decides
+        # which error a misconfigured CHAOTIC_TEAM gives such a key. The lookup is the cached one
+        # resolve_project uses; a failed one leaves the call to the
+        # server, as before.
+        team_id = await self._require_team()
+        if await self._key_project_or_none():
+            raise ToolInputError(PROJECT_SCOPED_TEAM_WIDE)
+        return team_id
 
     async def resolve_member_team(self, team: str | None) -> str:
         # The profile has one team, a project-scoped key's included; the
