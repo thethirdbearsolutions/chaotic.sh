@@ -195,7 +195,9 @@ class IssueCommentResponse(HasPrincipals, BaseModel):
     updated_at: DateTimeUTC
     # Whom its @mentions reached when it was posted, fixed then (CHT-2251):
     # what `await --for-me` goes by. Empty for a broadcast, and for a
-    # comment older than the record. A deleted recipient is left out.
+    # comment older than the record. A deleted recipient is left out, so
+    # a comment addressed only to people since deleted shows [] too,
+    # though `await --for-me` still treats it as addressed.
     recipients: list[CommentRecipient] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)

@@ -97,7 +97,7 @@ import {
 import { loadMyIssues, loadDashboardActivity, loadSprintStatus, filterMyIssues, getSelectedMyIssueIndex, setSelectedMyIssueIndex } from './dashboard.js';
 import { loadBoard } from './board.js';
 import { viewIssueByPath, viewIssue, abandonIssueLoad } from './issue-detail-view.js';
-import { viewChannel } from './channel-view.js';
+import { viewChannel, abandonChannelLoad } from './channel-view.js';
 import {
     getCurrentView,
     getSelectedIssueIndex,
@@ -142,6 +142,7 @@ configureRouter({
     beforeScrollRestore: appendPendingRows,
     beforeNavigate: () => {
         abandonIssueLoad();
+        abandonChannelLoad();
         clearProjectSettingsState();
         setCurrentDetailIssue(null);
         setCurrentDetailSprints(null);
