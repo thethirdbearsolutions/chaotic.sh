@@ -777,15 +777,18 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/issues/activities
         * List Team Activities
-        * List recent activities for a team (issues and documents), optionally filtered by project.
+        * List recent activities for a team (issues and documents), newest first.  Optionally narrowed to a project; to one issue (&#x60;&#x60;issue_id&#x60;&#x60;: that issue&#39;s activities only) or one document (&#x60;&#x60;document_id&#x60;&#x60;); and to rows created at or after &#x60;&#x60;since&#x60;&#x60; (ISO 8601; encode a &#x60;&#x60;+&#x60;&#x60; offset as %2B, or use &#x60;&#x60;Z&#x60;&#x60;). &#x60;chaotic await issue X&#x60; passes the issue and its poll floor, so a poll reads that one issue&#39;s new rows instead of the whole project&#39;s feed (CHT-2244). A server that predates these filters ignores them, and await still filters client-side.
          * @param teamId  
          * @param skip  (optional, default to 0)
          * @param limit  (optional, default to 50)
          * @param projectId  (optional)
+         * @param issueId  (optional)
+         * @param documentId  (optional)
+         * @param since  (optional)
          * @return kotlin.collections.List<IssueActivityFeedResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listTeamActivitiesApiIssuesActivitiesGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, projectId: kotlin.String? = null): HttpResponse<kotlin.collections.List<IssueActivityFeedResponse>> {
+        open suspend fun listTeamActivitiesApiIssuesActivitiesGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, projectId: kotlin.String? = null, issueId: kotlin.String? = null, documentId: kotlin.String? = null, since: kotlin.String? = null): HttpResponse<kotlin.collections.List<IssueActivityFeedResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -797,6 +800,9 @@ import io.ktor.http.ParametersBuilder
             skip?.apply { localVariableQuery["skip"] = listOf("$skip") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
             projectId?.apply { localVariableQuery["project_id"] = listOf("$projectId") }
+            issueId?.apply { localVariableQuery["issue_id"] = listOf("$issueId") }
+            documentId?.apply { localVariableQuery["document_id"] = listOf("$documentId") }
+            since?.apply { localVariableQuery["since"] = listOf("$since") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 

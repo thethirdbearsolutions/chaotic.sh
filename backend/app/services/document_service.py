@@ -569,7 +569,7 @@ class DocumentService:
             filters["created_at__gte"] = since
         return await OxydeDocumentActivity.objects.filter(
             **filters,
-        ).join("user", "document").order_by("-created_at").offset(skip).limit(limit).all()
+        ).join("user", "document").order_by("-created_at", "-id").offset(skip).limit(limit).all()
 
 
 class _DictObj:

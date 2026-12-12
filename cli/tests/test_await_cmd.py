@@ -1694,3 +1694,46 @@ class TestServerSideNarrowing:
         floor = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
         await_cmd._fetch_new_pages(fetch, floor)
         assert seen == [floor]
+
+    def _run_cmd(self, monkeypatch, argv):
+        import click
+        from click.testing import CliRunner
+
+        calls: list[dict] = []
+
+        class Client:
+            def get_document(self, document_id):
+                return {"id": document_id, "team_id": "team_1", "project_id": "proj_1"}
+
+            def get_team_activities(self, **kw):
+                calls.append(kw)
+                return []
+
+        monkeypatch.setattr(await_cmd, "_resolve_principal_id", lambda: "me")
+        monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
+            "get_current_team": staticmethod(lambda: "team_1"),
+            "get_current_project": staticmethod(lambda: "proj_1"),
+            "key_project": staticmethod(lambda: None),
+        }))
+        monkeypatch.setattr(await_cmd, "_client", lambda: Client())
+
+        @click.group()
+        def root():
+            pass
+
+        await_cmd.register(root)
+        CliRunner().invoke(root, ["await", *argv, "--json", "--timeout", "1s"])
+        return calls
+
+    def test_doc_wait_sends_the_document(self, monkeypatch):
+        calls = self._run_cmd(monkeypatch, ["doc", "doc_1"])
+        assert calls, "await doc never polled"
+        assert calls[0]["document_id"] == "doc_1"
+        assert "issue_id" not in calls[0]
+        assert datetime.fromisoformat(calls[0]["since"]).tzinfo is not None
+
+    def test_project_wait_sends_the_floor_but_no_row(self, monkeypatch):
+        calls = self._run_cmd(monkeypatch, ["issues"])
+        assert calls, "await issues never polled"
+        assert "issue_id" not in calls[0] and "document_id" not in calls[0]
+        assert calls[0]["since"]

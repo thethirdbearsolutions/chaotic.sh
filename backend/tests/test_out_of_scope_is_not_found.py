@@ -286,6 +286,9 @@ ROUTES = [
     ("GET", "/api/issues/activities?team_id={own_team}&project_id={project}", None, "project"),
     ("GET", "/api/issues/activities?team_id={own_team}&issue_id={issue}", None, "issue"),
     ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", None, "document"),
+    ("GET", "/api/issues/activities?team_id={own_team}&project_id={own_project}&issue_id={issue}", None, "issue"),
+    ("GET", "/api/issues/activities?team_id={own_team}&project_id={own_project}&document_id={document}", None,
+     "document"),
     ("GET", "/api/issues/comments?team_id={team}", None, "team"),
     ("GET", "/api/issues/comments?team_id={own_team}&project_id={project}", None, "project"),
     ("GET", "/api/teams/{own_team}/documents?project_id={project}", None, "project"),
@@ -583,6 +586,11 @@ SUCCEED_ALIKE = {
     # by the caller's own team, so another team's row matches nothing.
     ("GET", "/api/issues/activities?team_id={own_team}&issue_id={issue}", "issue"): 200,
     ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", "document"): 200,
+    # ... and beside the caller's own project, as `await issue` / `await
+    # doc` send them, which a project-scoped agent may read.
+    ("GET", "/api/issues/activities?team_id={own_team}&project_id={own_project}&issue_id={issue}", "issue"): 200,
+    ("GET", "/api/issues/activities?team_id={own_team}&project_id={own_project}&document_id={document}",
+     "document"): 200,
     ("GET", "/api/inbox?team_id={team}", "team"): 200,
     ("GET", "/api/inbox/unread-count?team_id={team}", "team"): 200,
     ("POST", "/api/inbox/mark-all-read?team_id={team}", "team"): 200,

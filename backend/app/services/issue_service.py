@@ -2040,8 +2040,9 @@ class IssueService:
 
         Optionally narrowed to a project, to one issue, and to rows
         created at or after ``since`` (what a `chaotic await` poll asks
-        for, CHT-2244). The (issue_id, created_at) and (created_at)
-        indexes of migration 0057 back each shape.
+        for, CHT-2244). Ordered by (created_at, id), newest first, so equal
+        timestamps page deterministically. Backed by the issue_activities
+        indexes of CHT-2240.
         """
         # Raw SQL for multi-join: issue_activities → issues → projects (CHT-1166 tracks ORM migration)
         where = "p.team_id = ?"
@@ -2061,7 +2062,7 @@ class IssueService:
             "JOIN issues i ON ia.issue_id = i.id "
             "JOIN projects p ON i.project_id = p.id "
             f"WHERE {where} "
-            "ORDER BY ia.created_at DESC LIMIT ? OFFSET ?",
+            "ORDER BY ia.created_at DESC, ia.id DESC LIMIT ? OFFSET ?",
             params,
         )
         if not rows:
@@ -2071,7 +2072,7 @@ class IssueService:
         activity_ids = [r["id"] for r in rows]
         activities = await OxydeIssueActivity.objects.filter(
             id__in=activity_ids,
-        ).join("user", "issue").order_by("-created_at").all()
+        ).join("user", "issue").order_by("-created_at", "-id").all()
 
         return activities
 

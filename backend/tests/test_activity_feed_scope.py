@@ -103,3 +103,58 @@ async def test_pages_past_twice_the_limit_are_complete(client, auth_headers, tes
     for skip in range(0, len(whole), 2):
         paged += [r["id"] for r in await _feed(client, auth_headers, test_team.id, skip=skip, limit=2)]
     assert paged == whole
+
+
+@pytest.mark.parametrize("narrow", ["document", "team"])
+@pytest.mark.parametrize("fmt", ["utc_z", "offset"])
+async def test_since_on_the_document_half(client, auth_headers, test_team, test_user, narrow, fmt):
+    """The document half filters `since` through the ORM, not raw SQL."""
+    from oxyde import execute_raw
+
+    doc = await DocumentService().create(DocumentCreate(title="d", content="x"), test_team.id, test_user.id)
+    base = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    for i, seconds in enumerate((0, 10, 20)):
+        stamp = (base + timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M:%S.%f")
+        await execute_raw(
+            "INSERT INTO document_activities (id, document_id, team_id, user_id, activity_type, document_title, created_at) "
+            "VALUES (?, ?, ?, ?, 'UPDATED', 'd', ?)",
+            [f"since-{i}", doc.id, test_team.id, test_user.id, stamp],
+        )
+    pivot = base + timedelta(seconds=10)
+    since = (pivot.strftime("%Y-%m-%dT%H:%M:%SZ") if fmt == "utc_z"
+             else pivot.astimezone(timezone(timedelta(hours=-5))).isoformat().replace("+", "%2B"))
+    params = {"document_id": doc.id} if narrow == "document" else {}
+    got = await _feed(client, auth_headers, test_team.id, since=since, limit=50, **params)
+    ids = [r["id"] for r in got]
+    assert "since-1" in ids and "since-2" in ids  # inclusive at the boundary
+    assert "since-0" not in ids
+
+
+async def test_equal_timestamps_page_once_each(client, auth_headers, test_team, test_project):
+    """Ties are broken by id, so paging one row at a time neither repeats
+    nor skips rows that share a created_at (CHT-2244 review)."""
+    from oxyde import execute_raw
+
+    for i in range(5):
+        await _issue(client, auth_headers, test_project.id, f"T{i}")
+    await execute_raw(
+        "UPDATE issue_activities SET created_at = '2026-12-12 10:00:00.000000' "
+        "WHERE issue_id IN (SELECT id FROM issues WHERE project_id = ?)",
+        [test_project.id],
+    )
+    whole = [r["id"] for r in await _feed(client, auth_headers, test_team.id, limit=100)]
+    paged = []
+    for skip in range(len(whole)):
+        paged += [r["id"] for r in await _feed(client, auth_headers, test_team.id, skip=skip, limit=1)]
+    assert paged == whole
+    assert len(set(paged)) == len(paged)
+    tied = [i for i in whole if i]  # all share one timestamp here
+    assert tied == sorted(tied, reverse=True)
+
+
+@pytest.mark.parametrize("params", [
+    "skip=-1", "limit=0", "limit=201", "skip=5001",
+])
+async def test_paging_is_bounded(client, auth_headers, test_team, params):
+    r = await client.get(f"/api/issues/activities?team_id={test_team.id}&{params}", headers=auth_headers)
+    assert r.status_code == 422

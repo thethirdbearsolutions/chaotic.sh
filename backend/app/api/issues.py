@@ -1021,13 +1021,20 @@ async def batch_update_issues(
 
 
 # Activities
+
+# How deep the activity feed pages (CHT-2244 review): each request reads
+# skip + limit rows from each source, so skip is bounded. `chaotic await`
+# pages at most 10 x 200 rows deep in one poll.
+MAX_FEED_SKIP = 5000
+
+
 @router.get("/activities", response_model=list[IssueActivityFeedResponse])
 @reads
 async def list_team_activities(
     team_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0, le=MAX_FEED_SKIP)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     project_id: str | None = None,
     issue_id: str | None = None,
     document_id: str | None = None,
@@ -1037,7 +1044,8 @@ async def list_team_activities(
 
     Optionally narrowed to a project; to one issue (``issue_id``: that
     issue's activities only) or one document (``document_id``); and to
-    rows created at or after ``since``. `chaotic await issue X` passes
+    rows created at or after ``since`` (ISO 8601; encode a ``+`` offset as
+    %2B, or use ``Z``). `chaotic await issue X` passes
     the issue and its poll floor, so a poll reads that one issue's new
     rows instead of the whole project's feed (CHT-2244). A server that
     predates these filters ignores them, and await still filters
@@ -1078,13 +1086,23 @@ async def list_team_activities(
     # page could be drawn entirely from either. (This used to fetch
     # limit * 2 from each, so pages past that depth came back short or
     # empty, CHT-2246.) A one-issue or one-document feed reads one side.
+    # Rows are ordered by (created_at, id), here and in both sources, so
+    # equal timestamps page deterministically.
     window = skip + limit
-    issue_activities = [] if document_id else await issue_service.list_team_activities(
+    issue_rows = [] if document_id else await issue_service.list_team_activities(
         team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
     )
-    doc_activities = [] if issue_id else await document_service.list_team_activities(
+    doc_rows = [] if issue_id else await document_service.list_team_activities(
         team_id, 0, window, project_id=project_id, document_id=document_id, since=since,
     )
+    merged = [(ensure_utc(a.created_at), a.id, False, a) for a in issue_rows]
+    merged += [(ensure_utc(a.created_at), a.id, True, a) for a in doc_rows]
+    merged.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    page = merged[skip:skip + limit]
+
+    # Everything below is per row of the page only, not the whole window.
+    issue_activities = [a for _, _, is_doc, a in page if not is_doc]
+    doc_activities = [a for _, _, is_doc, a in page if is_doc]
 
     # Batch lookup sprint names for sprint-related activities
     sprint_ids = set()
@@ -1114,9 +1132,8 @@ async def list_team_activities(
     # A session identity's address hides with its external_ref (CHT-1864).
     emails = await shown_emails(current_user, [a.user for a in issue_activities + doc_activities])
 
-    # Convert to response format
-    issue_responses = [
-        IssueActivityFeedResponse(
+    def issue_response(a) -> IssueActivityFeedResponse:
+        return IssueActivityFeedResponse(
             id=a.id,
             issue_id=a.issue_id,
             issue_identifier=a.issue.identifier if a.issue else None,
@@ -1131,11 +1148,9 @@ async def list_team_activities(
             sprint_name=get_sprint_name(a),
             created_at=ensure_utc(a.created_at),
         )
-        for a in issue_activities
-    ]
 
-    doc_responses = [
-        IssueActivityFeedResponse(
+    def doc_response(a) -> IssueActivityFeedResponse:
+        return IssueActivityFeedResponse(
             id=a.id,
             document_id=a.document_id,
             document_title=a.document_title or (a.document and a.document.title),
@@ -1146,15 +1161,10 @@ async def list_team_activities(
             activity_type=_activity_type_value(a.activity_type, DocumentActivityType),
             created_at=ensure_utc(a.created_at),
         )
-        for a in doc_activities
-    ]
 
-    # Merge and sort by created_at descending
-    all_activities = issue_responses + doc_responses
-    all_activities.sort(key=lambda x: x.created_at, reverse=True)
-
-    # Apply pagination
-    return await fill_principals(all_activities[skip:skip + limit])
+    return await fill_principals([
+        doc_response(a) if is_doc else issue_response(a) for _, _, is_doc, a in page
+    ])
 
 
 @router.get("/comments", response_model=list[TeamCommentResponse])
