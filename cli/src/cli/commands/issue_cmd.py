@@ -1301,9 +1301,11 @@ def register(cli):
         try:
             comment = _client().create_comment(iss["id"], body)
         except m.APIError as e:
-            if assign_to:
-                raise _noted(m, e, "The comment was not posted: ", _ASSIGNED) from e
-            raise
+            if not assign_to:
+                raise
+            if _outcome_unknown(e):
+                raise _noted(m, e, "The comment may or may not have been posted: ", _ASSIGNED) from e
+            raise _noted(m, e, "The comment was not posted: ", _ASSIGNED) from e
         console.print(f"[green]Comment added to {esc(identifier)}.[/green]")
         # @handles that reached nobody (CHT-1735); also in the --json output.
         for warning in comment.get("warnings") or []:
@@ -1342,20 +1344,25 @@ def register(cli):
         console.print(f"[green]Comment deleted from {esc(identifier)}.[/green]")
         return {"deleted": True, "id": comment_id, "issue_id": iss["id"], "identifier": identifier}
 
-    _ASSIGNED = "the issue was assigned as asked; running it again re-sends the same assignee"
+    _ASSIGNED = "the issue was assigned as asked; running it again re-sends that assignee"
 
     def _noted(m, e, prefix, note):
         """``e`` as an APIError still, so --json keeps its error_code, with
         ``prefix`` and ``note`` around its message (CHT-1858)."""
         message = f"{prefix}{str(e).rstrip('.')}" + (f" ({note})." if note else ".")
         detail = {**e.detail, "message": message} if isinstance(e.detail, dict) else e.detail
-        return type(e)(message, e.status_code, detail)
+        # Same class (WriteOutcomeUnknown stays one), built without its own
+        # __init__, whose arguments differ (PR #637 re-review, N1).
+        noted = type(e).__new__(type(e))
+        Exception.__init__(noted, message)
+        noted.status_code, noted.detail = e.status_code, detail
+        return noted
 
     def _assign_before_posting(m, identifier, iss, assign_to, assignee_id, uploaded):
         """Assign just before the comment is posted (CHT-1858): a refused
         assignment leaves no comment for a rerun to post twice, and removes
         the files already uploaded for it. A rerun after a failed post
-        re-sends the same assignee, which changes nothing."""
+        re-sends the assignee it was asked for."""
         if not assign_to:
             return
         try:
@@ -1365,6 +1372,13 @@ def register(cli):
             if _outcome_unknown(e):
                 raise _noted(m, e, "The assignment may or may not have been made: ", note) from e
             raise _noted(m, e, "The issue was not assigned: ", note) from e
+        except BaseException:
+            # A connection error, Ctrl-C, anything else: the comment is not
+            # posted, so its files go too (PR #637 re-review, N3).
+            note = _undo_uploads(uploaded) if uploaded else ""
+            click.echo("The assignment was interrupted; the comment was not posted"
+                       + (f" ({note})" if note else "") + ".", err=True)
+            raise
         console.print(f"[green]Issue {esc(identifier)} assigned.[/green]")
 
     def _comment_with_attachments(m, identifier, iss, body, files, assign_to=None, assignee_id=None):
@@ -1408,9 +1422,9 @@ def register(cli):
             if _outcome_unknown(e):
                 kept = ", ".join(f"{a['filename']} ({a['id']})" for a in uploaded)
                 note = "; ".join(filter(None, [f"its files are attached: {kept}", assigned]))
-                raise click.ClickException(f"The comment may or may not have been posted: {e} ({note}).") from e
+                raise _noted(m, e, "The comment may or may not have been posted: ", note) from e
             note = "; ".join(filter(None, [_undo_uploads(uploaded), assigned]))
-            raise click.ClickException(f"The comment was not posted: {e}" + (f" ({note})." if note else "")) from e
+            raise _noted(m, e, "The comment was not posted: ", note) from e
         console.print(f"[green]Comment added to {esc(identifier)} with {esc(len(uploaded))} attachment(s).[/green]")
         for warning in comment.get("warnings") or []:
             console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")

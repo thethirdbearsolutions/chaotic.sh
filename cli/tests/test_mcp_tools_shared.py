@@ -808,6 +808,22 @@ class TestIssueCommentBody:
         order = [n for n, *_ in fake.calls if n in ("upload_attachment", "update_issue", "delete_attachment")]
         assert order == ["upload_attachment", "update_issue", "delete_attachment"]
 
+    async def test_an_unanswered_post_after_assigning_is_not_called_unposted(self, fake):
+        fake.fail_on["create_comment"] = BackendError("No answer", None, {"error_code": "write_outcome_unknown"})
+        result = await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
+        assert result["error"]["message"].startswith("The comment may or may not have been posted: ")
+
+    async def test_a_cancelled_assignment_removes_the_files(self, fake):
+        import base64
+
+        import anyio
+        fake.fail_on["update_issue"] = anyio.get_cancelled_exc_class()()
+        png = base64.b64encode(b"\x89PNG\r\n").decode()
+        with pytest.raises(anyio.get_cancelled_exc_class()):
+            await _tools(fake)["issue_comment"](
+                "CHT-1", "hi", assign_to="me", attach=[{"content_base64": png, "filename": "a.png"}])
+        assert fake.uploaded == [] and fake.calls_to("create_comment") == []
+
     async def test_assigns_then_posts(self, fake):
         await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
         order = [name for name, *_ in fake.calls if name in ("update_issue", "create_comment")]

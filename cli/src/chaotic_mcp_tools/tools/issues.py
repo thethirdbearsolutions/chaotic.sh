@@ -793,9 +793,9 @@ async def issue_comment(
             raise
     # Assign just before posting (CHT-1858): a refused assignment leaves
     # no comment behind for a retry to post twice (its files are removed
-    # again), and a retry after a failed post re-sends the same assignee,
-    # which changes nothing. The new assignee is notified a moment before
-    # the comment exists.
+    # again), and a retry after a failed post re-sends the assignee it was
+    # asked for. The new assignee is notified a moment before the comment
+    # exists.
     assigned = ""
     if assign_to:
         try:
@@ -806,15 +806,23 @@ async def issue_comment(
             if _unanswered(e):
                 raise _with_note(e, "The assignment may or may not have been made: ", note) from e
             raise _with_note(e, "The issue was not assigned: ", note) from e
-        assigned = "the issue was assigned as asked; a retry re-sends the same assignee"
+        except BaseException:
+            # Cancelled mid-request: the comment is not posted, so its files
+            # go too, shielded like the upload loop (PR #637 re-review, N3).
+            with anyio.CancelScope(shield=True):
+                await _remove_uploaded(backend, uploaded)
+            raise
+        assigned = "the issue was assigned as asked; a retry re-sends that assignee"
     body = with_attachment_lines(content, uploaded)
     try:
         comment = await backend.create_comment(iss["id"], body)
     except (BackendError, TransportError) as e:
         if not uploaded:
-            if assigned:
-                raise _with_note(e, "The comment was not posted: ", assigned) from e
-            raise
+            if not assigned:
+                raise
+            if _unanswered(e):
+                raise _with_note(e, "The comment may or may not have been posted: ", assigned) from e
+            raise _with_note(e, "The comment was not posted: ", assigned) from e
         if _unanswered(e):
             # The comment may be there, linking to them: keep them.
             kept = ", ".join(f"{a.get('filename')} ({a.get('id')})" for a in uploaded)
