@@ -1159,6 +1159,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         </button>
                         ${renderDetailNavArrows(nav)}
                         <span class="issue-detail-breadcrumb">${project ? escapeHtml(project.name) : 'Project'} › ${escapeHtml(issue.identifier)}</span>
+                        <a class="issue-chat-link" href="/issue/${encodeURIComponent(issue.identifier)}/chat" data-action="open-channel" data-kind="issue" data-ref="${escapeAttr(issue.identifier)}" title="This ticket's comments as a live chat">Chat</a>
                     </div>
 
                     <h1 class="issue-detail-title">${escapeHtml(issue.title)}</h1>

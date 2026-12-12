@@ -247,3 +247,20 @@ async def test_an_unbounded_plain_read_still_works(client, auth_headers, test_is
     """Released CLIs page at limit=1000 (fetch_all_comments)."""
     r = await client.get(f"/api/issues/{test_issue.id}/comments?limit=1000", headers=auth_headers)
     assert r.status_code == 200
+
+
+# --- CHT-2251: comments carry whom they reached -------------------------------
+
+async def test_comments_name_their_recipients(client, auth_headers, test_issue, lanes):
+    zara, yuri = lanes
+    posted = await _comment(client, auth_headers, test_issue.id, "@zara @yuri over to you")
+    broadcast = await _comment(client, auth_headers, test_issue.id, "everyone: standup")
+    assert {r["id"] for r in posted["recipients"]} == {zara.id, yuri.id}
+    r = await client.get(f"/api/issues/{test_issue.id}/comments", headers=auth_headers)
+    by_id = {c["id"]: c for c in r.json()}
+    assert sorted(x["name"] for x in by_id[posted["id"]]["recipients"]) == sorted([zara.name, yuri.name])
+    assert by_id[broadcast["id"]]["recipients"] == []
+    edited = await client.patch(
+        f"/api/issues/{test_issue.id}/comments/{posted['id']}", json={"content": "now nobody"}, headers=auth_headers,
+    )
+    assert {r["id"] for r in edited.json()["recipients"]} == {zara.id, yuri.id}  # fixed at post time

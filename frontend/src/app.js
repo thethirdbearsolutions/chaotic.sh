@@ -97,6 +97,7 @@ import {
 import { loadMyIssues, loadDashboardActivity, loadSprintStatus, filterMyIssues, getSelectedMyIssueIndex, setSelectedMyIssueIndex } from './dashboard.js';
 import { loadBoard } from './board.js';
 import { viewIssueByPath, viewIssue, abandonIssueLoad } from './issue-detail-view.js';
+import { viewChannel } from './channel-view.js';
 import {
     getCurrentView,
     getSelectedIssueIndex,
@@ -152,6 +153,10 @@ configureRouter({
         syncProjectSwitcher();
     },
     detailRoute: (parts) => {
+        // A ticket's or document's comments as a chat (CHT-2251).
+        if ((parts[0] === 'issue' || parts[0] === 'document') && parts[1] && parts[2] === 'chat') {
+            return viewChannel(parts[0], decodeURIComponent(parts[1]), { push: false }) || true;
+        }
         if (parts[0] === 'epic' && parts[1]) {
             viewEpicByPath(parts[1]);
             return true;
@@ -192,6 +197,7 @@ configureRouter({
         return false;
     },
     detailPopstate: (state) => {
+        if (state.channel) return viewChannel(state.channel.kind, state.channel.ref, { push: false }) || true;
         if (state.epicId) { viewEpic(state.epicId, false); return true; }
         // The promise, so the router restores the scroll once the issue
         // has painted, not onto the page it is replacing (CHT-2205).

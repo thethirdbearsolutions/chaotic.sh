@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.CommentRecipient
 import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
@@ -45,6 +46,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param updatedAt 
  * @param authorName 
  * @param author 
+ * @param recipients 
  * @param warnings 
  */
 @Serializable
@@ -74,6 +76,9 @@ data class IssueCommentCreated (
 
     @SerialName(value = "author")
     val author: PrincipalSummary? = null,
+
+    @SerialName(value = "recipients")
+    val recipients: kotlin.collections.List<CommentRecipient>? = null,
 
     @SerialName(value = "warnings")
     val warnings: kotlin.collections.List<kotlin.String>? = null

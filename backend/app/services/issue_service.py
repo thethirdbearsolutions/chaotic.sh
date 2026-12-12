@@ -2938,6 +2938,24 @@ class IssueService:
             return None, None, None
         return issue, project, author
 
+    async def comment_recipients(self, comment_ids: list[str]) -> dict[str, list[tuple[str, str]]]:
+        """(id, name) of whom each comment reached (CHT-2247), by comment
+        id, in name order; recipients since deleted are left out. In
+        chunks: a comment list has no upper bound."""
+        out: dict[str, list[tuple[str, str]]] = {}
+        for i in range(0, len(comment_ids), 500):
+            chunk = comment_ids[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = await execute_raw(
+                "SELECT r.comment_id, u.id, u.name FROM issue_comment_recipients r"
+                " JOIN users u ON u.id = r.user_id"
+                f" WHERE r.comment_id IN ({marks}) ORDER BY u.name, u.id",
+                chunk,
+            )
+            for row in rows:
+                out.setdefault(row["comment_id"], []).append((row["id"], row["name"]))
+        return out
+
     async def get_comment_activity(self, issue_id: str, comment_id: str) -> OxydeIssueActivity | None:
         """The COMMENTED history row of a comment on this issue, which
         outlives the comment (CHT-2247)."""
