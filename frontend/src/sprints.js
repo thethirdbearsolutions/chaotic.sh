@@ -5,6 +5,7 @@
  * limbo management, and sprint caching.
  */
 
+import { leaseState, leaseChip } from './lease.js';
 import { api } from './api.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getEstimateScaleHint, getProjects } from './projects.js';
@@ -480,7 +481,7 @@ function renderSprintDetail() {
 
         <div class="sprint-detail-sections">
             <div class="sprint-detail-section">
-                <h3>Open Issues (${openIssues.length})</h3>
+                <h3>Open Issues (${openIssues.length})${heldNote(openIssues)}</h3>
                 ${openIssues.length === 0 ? renderEmptyState({
                     icon: EMPTY_ICONS.issues,
                     heading: 'No open issues',
@@ -542,6 +543,12 @@ function renderSprintDetail() {
     `;
 }
 
+/** ", 2 held": how many open tickets have a live claim lease (CHT-2256). */
+export function heldNote(issues, now = Date.now()) {
+    const held = issues.filter(i => leaseState(i, now)?.kind === 'held').length;
+    return held ? `<span class="sprint-held-note">, ${held} held</span>` : '';
+}
+
 function renderSprintIssueRow(issue) {
     // Sanitize values for use in class names (only allow known values)
     const validPriorities = ['urgent', 'high', 'medium', 'low'];
@@ -559,6 +566,7 @@ function renderSprintIssueRow(issue) {
             <span class="sprint-issue-meta">
                 ${safePriority ? `<span class="badge ${priorityClass}">${formatPriority(safePriority)}</span>` : ''}
                 ${issue.estimate != null ? `<span class="badge badge-estimate">${issue.estimate}pt</span>` : ''}
+                ${leaseChip(issue)}
             </span>
         </div>
     `;

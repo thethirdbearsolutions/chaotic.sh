@@ -12500,3 +12500,8 @@ a.logbook-run-head:hover .logbook-run-title {
 
 body.theme-light .lease-held { color: #1a7f37; }
 body.theme-light .lease-lapsed { color: #9a6700; }
+
+.sprint-held-note {
+    color: var(--text-muted);
+    font-weight: 400;
+}
