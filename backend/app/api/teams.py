@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from app.auth.access import reads, writes
-from app.api.deps import CurrentUser, NotAppSession, is_in_team_directory
+from app.api.deps import CurrentUser, NotAppSession, can_read_team_data, is_in_team_directory
 from app.api.visibility import team_hidden, visible_team
 from app.schemas.team import (
     TeamCreate,
@@ -23,12 +23,17 @@ from app.schemas.team import (
     InvitationAccept,
     InvitationCodeAccount,
     InvitationVerificationCodeResponse,
+    PresenceEntry,
+    TeamPresenceResponse,
 )
 from app.config import get_settings
+from app.oxyde_models.issue import OxydeIssue
+from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.services.agent_service import AgentService, is_idle
 from app.services.credential_events import revoking
+from app.services import presence
 from app.services.mention_handles import MentionDirectory
 from app.services.team_service import (
     LastOwnerError, MembershipChanged, NotAnOwnerCandidate, OwnerInvitationRefused, TeamService,
@@ -509,6 +514,54 @@ async def transfer_ownership(
         user_name=candidate and candidate.name,
         user_email=candidate and candidate.email,
     )
+
+
+@router.get("/{team_id}/presence", response_model=TeamPresenceResponse)
+@reads
+async def team_presence(team_id: str, current_user: CurrentUser) -> TeamPresenceResponse:
+    """Where each of the team's agents was last listening (CHT-2252).
+
+    Every `chaotic await` poll an agent makes names the issue, or the
+    project, it is waiting on; the server notes the newest one per
+    principal in its own memory (``app.services.presence``). This reads
+    that note. It is lost on restart, which ``server_started_at`` says.
+
+    Team-wide data like the activity feed it is drawn from: a member, or
+    an agent that is not project-scoped, reads it; anyone else gets the
+    one ``team_hidden()`` 403 (the route never loads the team row).
+    """
+    if not await can_read_team_data(current_user, team_id):
+        raise team_hidden()
+    seen = presence.in_team(team_id)
+    issue_ids = sorted({p.issue_id for p in seen if p.issue_id})
+    project_ids = sorted({p.project_id for p in seen if p.project_id})
+    issues = {
+        i["id"]: i for i in await OxydeIssue.objects.filter(id__in=issue_ids)
+        .values("id", "identifier", "title", "project_id").all()
+    } if issue_ids else {}
+    project_ids = sorted(set(project_ids) | {i["project_id"] for i in issues.values()})
+    projects = {
+        p["id"]: p for p in await OxydeProject.objects.filter(id__in=project_ids, team_id=team_id)
+        .values("id", "key").all()
+    } if project_ids else {}
+    entries = []
+    for p in seen:
+        issue = issues.get(p.issue_id) if p.issue_id else None
+        # An issue moved to another team's project is not this team's to show.
+        if issue and issue["project_id"] not in projects:
+            issue = None
+        project_id = issue["project_id"] if issue else p.project_id
+        project = projects.get(project_id) if project_id else None
+        entries.append(PresenceEntry(
+            user_id=p.user_id,
+            issue_id=issue["id"] if issue else None,
+            issue_identifier=issue["identifier"] if issue else None,
+            issue_title=issue["title"] if issue else None,
+            project_id=project["id"] if project else None,
+            project_key=project["key"] if project else None,
+            seen_at=p.seen_at,
+        ))
+    return TeamPresenceResponse(server_started_at=presence.STARTED_AT, entries=entries)
 
 
 @router.get("/{team_id}/activity", response_model=list[TeamActivityResponse])

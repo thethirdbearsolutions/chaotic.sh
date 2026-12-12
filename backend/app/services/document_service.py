@@ -550,12 +550,14 @@ class DocumentService:
     async def list_team_activities(
         self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None,
         *, document_id: str | None = None, since: datetime | None = None,
+        user_id: str | None = None,
     ) -> list[OxydeDocumentActivity]:
         """List document activities for a team, newest first.
 
-        Optionally narrowed to a project, to one document, and to rows
+        Optionally narrowed to a project, to one document, to rows
         created at or after ``since`` (what a `chaotic await` poll asks
-        for, CHT-2244).
+        for, CHT-2244), and to one principal's rows (``user_id``: an
+        agent's logbook, CHT-2252).
         """
         filters: dict = {"team_id": team_id}
         if project_id:
@@ -567,6 +569,8 @@ class DocumentService:
             filters["document_id"] = document_id
         if since is not None:
             filters["created_at__gte"] = since
+        if user_id:
+            filters["user_id"] = user_id
         return await OxydeDocumentActivity.objects.filter(
             **filters,
         ).join("user", "document").order_by("-created_at", "-id").offset(skip).limit(limit).all()

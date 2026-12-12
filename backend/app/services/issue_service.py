@@ -2036,9 +2036,12 @@ class IssueService:
     async def list_team_activities(
         self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None,
         *, issue_id: str | None = None, since: datetime | None = None,
-        addressed_to: str | None = None,
+        addressed_to: str | None = None, user_id: str | None = None,
     ) -> list:
         """List recent activities for a team, newest first.
+
+        ``user_id`` keeps one principal's rows (an agent's logbook,
+        CHT-2252; backed by ix_issue_activities_user_created).
 
         Optionally narrowed to a project, to one issue, and to rows
         created at or after ``since`` (what a `chaotic await` poll asks
@@ -2064,6 +2067,9 @@ class IssueService:
         if since is not None:
             where += " AND ia.created_at >= ?"
             params.append(since)
+        if user_id:
+            where += " AND ia.user_id = ?"
+            params.append(user_id)
         if addressed_to is not None:
             where += (
                 " AND ia.activity_type = ? AND ("

@@ -1,0 +1,424 @@
+/**
+ * A principal's logbook (CHT-2252): where they are listening now, what
+ * they have open, and everything they said and did across the team,
+ * newest first, in runs by ticket or document.
+ *
+ * It reads like the ticket chat (CHT-2251) and shares its look: the
+ * person's identity colour, message bodies with whom each comment
+ * reached, quiet event lines. Each comment links into its ticket's chat
+ * at that message.
+ *
+ * Presence comes from GET /teams/{id}/presence, which the server keeps
+ * in memory from `chaotic await` polls; it is refreshed while the page
+ * is open. New activity arrives over the websocket's activity events.
+ */
+
+import { api } from './api.js';
+import { escapeHtml, escapeAttr, formatStatus, getStatusIcon, formatTimeAgo } from './utils.js';
+import { renderCommentContent } from './rich-text.js';
+import { subscribe } from './ws.js';
+import { getCurrentTeam } from './state.js';
+import { registerActions } from './event-delegation.js';
+import { formatActivityText } from './issue-detail-view.js';
+import { identityOf, channelPath, viewChannel } from './channel-view.js';
+import { getRoster, viewPerson } from './people.js';
+import { viewDocument } from './documents.js';
+import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.js';
+
+const PAGE = 100;
+const PRESENCE_MS = 15 * 1000;
+// A poll this recent counts as listening now: `chaotic await` polls every
+// few seconds while it waits.
+const LIVE_MS = 60 * 1000;
+const OPEN_STATUSES = ['in_progress', 'in_review', 'todo'];
+
+/** The open logbook: {userId, entry, rows, done, presence, startedAt, open}. */
+let book = null;
+let subscribed = false;
+let loadSeq = 0;
+let presenceTimer = null;
+
+/** The router's beforeNavigate: a logbook still loading paints nothing, and stops polling. */
+export function abandonLogbookLoad() {
+    loadSeq++;
+    stopPresence();
+}
+
+export function logbookPath(userId) {
+    return `/people/${encodeURIComponent(userId)}/logbook`;
+}
+
+function viewEl() {
+    let view = document.getElementById('logbook-view');
+    if (!view) {
+        view = document.createElement('div');
+        view.id = 'logbook-view';
+        view.className = 'view hidden';
+        document.querySelector('.main-content').appendChild(view);
+    }
+    return view;
+}
+
+function isOpen() {
+    const view = document.getElementById('logbook-view');
+    return Boolean(book && view && !view.classList.contains('hidden'));
+}
+
+async function findEntry(teamId, userId) {
+    const cached = (getRoster() || []).find(r => r.user_id === userId);
+    if (cached) return cached;
+    const roster = await api.getTeamRoster(teamId, { includeIdle: true });
+    return (roster || []).find(r => r.user_id === userId) || null;
+}
+
+/** Open someone's logbook. Returns whether it opened. */
+export async function viewLogbook(userId, { push = true } = {}) {
+    if (push) saveScrollPosition();
+    runNavigationCleanup();
+    const seq = ++loadSeq;
+    const stale = () => seq !== loadSeq;
+    const team = getCurrentTeam();
+    if (!team) return false;
+    let entry;
+    let rows;
+    let open;
+    let seen;
+    try {
+        [entry, rows, open, seen] = await Promise.all([
+            findEntry(team.id, userId),
+            api.getTeamActivities(team.id, 0, PAGE, { userId }),
+            api.getTeamIssues(team.id, { assignee_id: userId, status: OPEN_STATUSES, limit: 30 }),
+            api.getTeamPresence(team.id).catch(() => null),
+        ]);
+    } catch {
+        if (stale()) return false;
+        // Nothing to show: the profile says what went wrong better than a blank page.
+        if (!push) history.replaceState({ personId: userId, view: 'people' }, '', `/people/${encodeURIComponent(userId)}`);
+        viewPerson(userId, push);
+        return false;
+    }
+    if (stale()) return false;
+    if (!entry) {
+        if (!push) history.replaceState({ view: 'people' }, '', '/people');
+        navigateTo('people', push);
+        return false;
+    }
+    book = {
+        userId, teamId: team.id, entry, rows: rows || [], done: (rows || []).length < PAGE,
+        open: open || [], presence: findPresence(seen, userId), startedAt: seen?.server_started_at || null,
+    };
+    if (push) history.pushState({ logbook: userId, view: 'people' }, '', logbookPath(userId));
+    if (!subscribed) {
+        subscribed = true;
+        subscribe('activity', onActivity);
+        subscribe('comment', onActivity);
+        subscribe('issue:updated', onActivity);
+        subscribe('connection:reconnected', () => { if (isOpen()) refresh(); });
+    }
+    render();
+    window.scrollTo(0, 0);
+    startPresence();
+    return true;
+}
+
+function findPresence(seen, userId) {
+    return seen?.entries?.find(p => p.user_id === userId) || null;
+}
+
+// ---------------------------------------------------------------------------
+// Presence
+
+function startPresence() {
+    stopPresence();
+    if (!book?.entry?.is_agent) return;
+    presenceTimer = setInterval(async () => {
+        if (!isOpen()) return stopPresence();
+        const open = book;
+        let seen;
+        try { seen = await api.getTeamPresence(open.teamId); } catch { return; }
+        if (book !== open) return;
+        open.presence = findPresence(seen, open.userId);
+        open.startedAt = seen?.server_started_at || open.startedAt;
+        const slot = document.getElementById('logbook-presence');
+        if (slot) slot.outerHTML = presenceHtml();
+    }, PRESENCE_MS);
+}
+
+function stopPresence() {
+    if (presenceTimer) clearInterval(presenceTimer);
+    presenceTimer = null;
+}
+
+/** Where they are listening, for an agent; nothing for a person. */
+export function presenceHtml(now = Date.now()) {
+    if (!book?.entry?.is_agent) return '<span id="logbook-presence"></span>';
+    const p = book.presence;
+    if (!p) {
+        const since = book.startedAt ? ` since the server started ${escapeHtml(formatTimeAgo(book.startedAt))}` : '';
+        return `<span id="logbook-presence" class="logbook-presence logbook-presence-idle">Not seen listening${since}</span>`;
+    }
+    const live = now - new Date(p.seen_at) < LIVE_MS;
+    const where = p.issue_identifier
+        ? `<a href="${escapeAttr(channelPath('issue', p.issue_identifier))}" data-action="logbook-open-chat" data-ref="${escapeAttr(p.issue_identifier)}"><strong>${escapeHtml(p.issue_identifier)}</strong> ${escapeHtml(p.issue_title || '')}</a>`
+        : p.project_key ? `all of <strong>${escapeHtml(p.project_key)}</strong>` : 'a ticket since removed';
+    return `<span id="logbook-presence" class="logbook-presence${live ? ' logbook-presence-live' : ''}">
+        ${live ? 'Listening on' : 'Last listened on'} ${where}
+        <span class="logbook-seen">${escapeHtml(formatTimeAgo(p.seen_at))}</span>
+    </span>`;
+}
+
+// ---------------------------------------------------------------------------
+// The stream
+
+function sameDay(a, b) {
+    return new Date(a).toDateString() === new Date(b).toDateString();
+}
+
+function dayLabel(date) {
+    const d = new Date(date);
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return 'Today';
+    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
+function clock(date) {
+    return new Date(date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+const subjectOf = (row) => (row.document_id ? `d:${row.document_id}` : `i:${row.issue_id}`);
+
+/**
+ * Rows in runs: consecutive rows on the same ticket or document, on the
+ * same day, share one heading. Newest first.
+ */
+export function runs(rows) {
+    const out = [];
+    for (const row of rows) {
+        const last = out[out.length - 1];
+        if (last && last.key === subjectOf(row) && sameDay(last.rows[0].created_at, row.created_at)) {
+            last.rows.push(row);
+        } else {
+            out.push({ key: subjectOf(row), rows: [row] });
+        }
+    }
+    return out;
+}
+
+const DOC_VERBS = {
+    doc_created: 'Created the document',
+    doc_updated: 'Edited the document',
+    doc_deleted: 'Deleted the document',
+    doc_commented: 'Commented on the document',
+};
+
+function chip(r) {
+    return `<span class="chat-chip" data-who="${identityOf(r.id)}">${escapeHtml(r.name)}</span>`;
+}
+
+function time(at) {
+    return `<time class="chat-time" datetime="${escapeAttr(at)}" title="${escapeAttr(new Date(at).toLocaleString())}">${escapeHtml(clock(at))}</time>`;
+}
+
+/** One row: a comment as a message, anything else as an event line. */
+export function rowHtml(row) {
+    if (row.activity_type === 'commented' && row.issue_identifier) {
+        const href = `${channelPath('issue', row.issue_identifier)}${row.comment_id ? `#c-${row.comment_id}` : ''}`;
+        const to = (row.recipients || []).length
+            ? `<span class="chat-to"><span class="chat-to-arrow" aria-label="to">→</span>${row.recipients.map(chip).join('')}</span>`
+            : '';
+        return `
+            <a class="logbook-msg" href="${escapeAttr(href)}" data-action="logbook-open-chat" data-ref="${escapeAttr(row.issue_identifier)}" data-comment-id="${escapeAttr(row.comment_id || '')}">
+                <div class="logbook-msg-head">${time(row.created_at)}${to}</div>
+                <div class="chat-body markdown-body comment-content">${renderCommentContent(row.new_value || '').trim()}</div>
+            </a>`;
+    }
+    const text = row.document_id
+        ? escapeHtml(DOC_VERBS[row.activity_type] || 'Changed the document')
+        : formatActivityText(row);
+    return `
+        <div class="logbook-event">
+            <span class="chat-event-dot" aria-hidden="true"></span>
+            <span class="logbook-event-text">${text}</span>
+            ${time(row.created_at)}
+        </div>`;
+}
+
+function runHeadHtml(run) {
+    const row = run.rows[0];
+    if (row.document_id) {
+        return `
+            <a class="logbook-run-head" href="/document/${encodeURIComponent(row.document_id)}" data-action="logbook-open-doc" data-id="${escapeAttr(row.document_id)}">
+                <span class="logbook-run-icon" aria-hidden="true">${escapeHtml(row.document_icon || '📄')}</span>
+                <span class="logbook-run-title">${escapeHtml(row.document_title || 'Untitled document')}</span>
+            </a>`;
+    }
+    const ref = row.issue_identifier;
+    if (!ref) return '<div class="logbook-run-head"><span class="logbook-run-title">A deleted ticket</span></div>';
+    return `
+        <a class="logbook-run-head" href="${escapeAttr(channelPath('issue', ref))}" data-action="logbook-open-chat" data-ref="${escapeAttr(ref)}">
+            <span class="logbook-run-key">${escapeHtml(ref)}</span>
+            <span class="logbook-run-title">${escapeHtml(row.issue_title || '')}</span>
+        </a>`;
+}
+
+function streamHtml() {
+    if (!book.rows.length) return '<p class="logbook-empty">Nothing yet.</p>';
+    let prevDay = null;
+    const parts = runs(book.rows).map(run => {
+        const day = new Date(run.rows[0].created_at).toDateString();
+        const divider = day !== prevDay
+            ? `<div class="chat-day" role="separator"><span>${escapeHtml(dayLabel(run.rows[0].created_at))}</span></div>`
+            : '';
+        prevDay = day;
+        return `${divider}
+            <section class="logbook-run">
+                ${runHeadHtml(run)}
+                <div class="logbook-run-body">${run.rows.map(rowHtml).join('')}</div>
+            </section>`;
+    });
+    const more = book.done ? '' : '<button type="button" class="logbook-more" data-action="logbook-more">Older</button>';
+    return parts.join('') + more;
+}
+
+function nowHtml() {
+    if (!book.open.length) return '';
+    const rank = (i) => OPEN_STATUSES.indexOf(i.status);
+    const cards = [...book.open].sort((a, b) => rank(a) - rank(b)).map(i => `
+        <a class="logbook-card" href="${escapeAttr(channelPath('issue', i.identifier))}" data-action="logbook-open-chat" data-ref="${escapeAttr(i.identifier)}" title="${escapeAttr(formatStatus(i.status))}">
+            <span class="logbook-card-status">${getStatusIcon(i.status)}</span>
+            <span class="logbook-card-key">${escapeHtml(i.identifier)}</span>
+            <span class="logbook-card-title">${escapeHtml(i.title)}</span>
+        </a>`).join('');
+    return `<div class="logbook-now" aria-label="Open tickets">${cards}</div>`;
+}
+
+function initials(name) {
+    const parts = String(name || '?').trim().split(/\s+/);
+    return ((parts[0]?.[0] || '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+function render() {
+    const view = viewEl();
+    document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+    view.classList.remove('hidden');
+    const e = book.entry;
+    const who = identityOf(book.userId);
+    view.innerHTML = `
+        <div class="logbook" data-who="${who}">
+            <header class="logbook-header">
+                <a class="back-link" href="/people/${encodeURIComponent(book.userId)}" data-action="logbook-back" data-user-id="${escapeAttr(book.userId)}" aria-label="Back to the profile">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+                </a>
+                <span class="chat-avatar chat-avatar-lg" data-who="${who}" aria-hidden="true">${escapeHtml(initials(e.name))}</span>
+                <div class="logbook-heading">
+                    <h2 class="logbook-name">${escapeHtml(e.name)}${e.is_agent ? '<span class="chat-agent">agent</span>' : ''}${e.mention_handle ? `<span class="logbook-handle">@${escapeHtml(e.mention_handle)}</span>` : ''}</h2>
+                    ${presenceHtml()}
+                </div>
+            </header>
+            ${nowHtml()}
+            <div class="logbook-stream" id="logbook-stream">${streamHtml()}</div>
+        </div>`;
+}
+
+function redrawStream() {
+    const stream = document.getElementById('logbook-stream');
+    if (stream) stream.innerHTML = streamHtml();
+}
+
+// ---------------------------------------------------------------------------
+// Live
+
+let refreshing = null;
+
+/**
+ * Something happened in the team. A comment names its author, so only
+ * theirs counts; other events do not say who acted, so any of them
+ * refreshes the newest page, at most every two seconds.
+ */
+function onActivity(data, { entity } = {}) {
+    if (!isOpen()) return;
+    if (entity === 'comment' && data?.author_id !== book.userId) return;
+    if (refreshing) return;
+    refreshing = setTimeout(() => { refreshing = null; refresh(); }, 2000);
+}
+
+async function refresh() {
+    const open = book;
+    let rows;
+    let issues;
+    try {
+        [rows, issues] = await Promise.all([
+            api.getTeamActivities(open.teamId, 0, PAGE, { userId: open.userId }),
+            api.getTeamIssues(open.teamId, { assignee_id: open.userId, status: OPEN_STATUSES, limit: 30 }),
+        ]);
+    } catch {
+        return;
+    }
+    if (book !== open) return;
+    // Keep older pages already loaded below the newest.
+    const fresh = rows || [];
+    const known = new Set(fresh.map(r => r.id));
+    const tail = open.rows.slice(PAGE).filter(r => !known.has(r.id));
+    open.rows = [...fresh, ...tail];
+    open.open = issues || [];
+    const now = document.querySelector('#logbook-view .logbook-now');
+    const html = nowHtml();
+    if (now) now.outerHTML = html || '';
+    else if (html) document.querySelector('#logbook-view .logbook-header')?.insertAdjacentHTML('afterend', html);
+    redrawStream();
+}
+
+async function more() {
+    const open = book;
+    let rows;
+    try {
+        rows = await api.getTeamActivities(open.teamId, open.rows.length, PAGE, { userId: open.userId });
+    } catch {
+        return;
+    }
+    if (book !== open) return;
+    const known = new Set(open.rows.map(r => r.id));
+    open.rows.push(...(rows || []).filter(r => !known.has(r.id)));
+    open.done = (rows || []).length < PAGE;
+    redrawStream();
+}
+
+registerActions({
+    'open-logbook': (event, data) => {
+        event.preventDefault();
+        viewLogbook(data.userId);
+    },
+    'logbook-back': (event, data) => {
+        event.preventDefault();
+        viewPerson(data.userId);
+    },
+    'logbook-open-chat': (event, data) => {
+        event.preventDefault();
+        if (data.commentId) {
+            // The chat scrolls to and marks the message the address names.
+            history.pushState({ channel: { kind: 'issue', ref: data.ref } }, '', `${channelPath('issue', data.ref)}#c-${data.commentId}`);
+            viewChannel('issue', data.ref, { push: false });
+        } else {
+            viewChannel('issue', data.ref);
+        }
+    },
+    'logbook-open-doc': (event, data) => {
+        event.preventDefault();
+        history.pushState({ documentId: data.id }, '', `/document/${encodeURIComponent(data.id)}`);
+        viewDocument(data.id, false);
+    },
+    'logbook-more': () => more(),
+});
+
+/** For tests. */
+export function _resetLogbook() {
+    book = null;
+    stopPresence();
+}
+
+export function _book() {
+    return book;
+}

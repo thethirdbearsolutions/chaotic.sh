@@ -50,6 +50,7 @@ from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
+from app.services import presence
 from app.services.document_service import DocumentService
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_service import (
@@ -1041,8 +1042,17 @@ async def list_team_activities(
     document_id: str | None = None,
     since: datetime | None = None,
     for_me: bool = False,
+    user_id: str | None = None,
 ) -> list[IssueActivityFeedResponse]:
     """List recent activities for a team (issues and documents), newest first.
+
+    ``user_id`` keeps one principal's rows, with whom each of their
+    comments was addressed to (``recipients``): an agent's logbook
+    (CHT-2252). A principal outside the team simply has no rows here.
+
+    A poll (``since``) by an agent names where it is listening: the
+    issue, or else the project. It is noted in this process's memory
+    (``app.services.presence``), never the database (CHT-2252).
 
     Optionally narrowed to a project; to one issue (``issue_id``: that
     issue's activities only) or one document (``document_id``); and to
@@ -1097,13 +1107,17 @@ async def list_team_activities(
     # empty, CHT-2246.) A one-issue or one-document feed reads one side.
     # Rows are ordered by (created_at, id), here and in both sources, so
     # equal timestamps page deterministically.
+    if since is not None and current_user.is_agent and not document_id:
+        presence.record(current_user.id, team_id, issue_id=issue_id, project_id=project_id)
+
     window = skip + limit
     issue_rows = [] if document_id else await issue_service.list_team_activities(
         team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
-        addressed_to=current_user.id if for_me else None,
+        addressed_to=current_user.id if for_me else None, user_id=user_id,
     )
     doc_rows = [] if issue_id or for_me else await document_service.list_team_activities(
         team_id, 0, window, project_id=project_id, document_id=document_id, since=since,
+        user_id=user_id,
     )
     merged = [(ensure_utc(a.created_at), a.id, False, a) for a in issue_rows]
     merged += [(ensure_utc(a.created_at), a.id, True, a) for a in doc_rows]
@@ -1142,6 +1156,11 @@ async def list_team_activities(
     # A session identity's address hides with its external_ref (CHT-1864).
     emails = await shown_emails(current_user, [a.user for a in issue_activities + doc_activities])
 
+    # A logbook shows whom each comment reached; a poll does not ask.
+    reached = await issue_service.comment_recipients(
+        [a.comment_id for a in issue_activities if a.comment_id],
+    ) if user_id else {}
+
     def issue_response(a) -> IssueActivityFeedResponse:
         return IssueActivityFeedResponse(
             id=a.id,
@@ -1157,6 +1176,7 @@ async def list_team_activities(
             new_value=a.new_value,
             sprint_name=get_sprint_name(a),
             comment_id=a.comment_id,
+            recipients=[CommentRecipient(id=rid, name=name) for rid, name in reached.get(a.comment_id, [])],
             created_at=ensure_utc(a.created_at),
         )
 

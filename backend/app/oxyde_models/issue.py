@@ -139,6 +139,8 @@ class OxydeIssueActivity(Model):
             # every poll (CHT-2240).
             Index(("issue_id", "created_at"), name="ix_issue_activities_issue_created"),
             Index(("created_at", "issue_id"), name="ix_issue_activities_created_issue"),
+            # One principal's rows, newest first: an agent's logbook (CHT-2252).
+            Index(("user_id", "created_at"), name="ix_issue_activities_user_created"),
         ]
 
 

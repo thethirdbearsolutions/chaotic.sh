@@ -395,6 +395,7 @@ export function renderPerson(entry, { withIssues = true } = {}) {
         <div class="view-header">
             <a href="/people" class="person-back" data-action="back-to-roster">← Roster</a>
             <div class="view-actions">
+                <a class="btn btn-secondary" href="/people/${encodeURIComponent(entry.user_id)}/logbook" data-action="open-logbook" data-user-id="${id}">Logbook</a>
                 ${editable ? `<button class="btn btn-primary" data-action="edit-profile" data-user-id="${id}">${self ? 'Edit your profile' : 'Edit profile'}</button>` : ''}
             </div>
         </div>

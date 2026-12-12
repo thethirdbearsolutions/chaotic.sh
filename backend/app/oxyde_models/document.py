@@ -63,6 +63,8 @@ class OxydeDocumentActivity(Model):
             # The document half of the activity feed (CHT-2243).
             Index(("team_id", "created_at"), name="ix_document_activities_team_created"),
             Index(("document_id", "created_at"), name="ix_document_activities_document_created"),
+            # One principal's rows, newest first: an agent's logbook (CHT-2252).
+            Index(("user_id", "created_at"), name="ix_document_activities_user_created"),
         ]
 
 
