@@ -34,3 +34,24 @@ Oxyde ORM models. Oxyde 0.7 binds datetimes as typed SQL timestamps, so
 SQLite round-trips them naive; this validator re-attaches UTC on every
 model hydration (reads, create/save RETURNING rows).
 """
+
+
+def _register_with_oxyde() -> None:
+    """Give a nullable ``DateTimeUTC`` column the datetime lookups (CHT-1782).
+
+    Oxyde 0.7 picks a column's lookups (``__gte``, ``__lt``, ...) by an
+    exact ``TYPE_REGISTRY`` lookup of its ``python_type``. For a non-null
+    column that is ``datetime``; for ``DateTimeUTC | None`` it unwraps the
+    ``Optional`` but keeps the ``Annotated``, finds nothing, and offers
+    only exact/in/isnull, so ``due_date__gte=`` raised ``FieldLookupError``.
+    Registering the annotated type with ``datetime``'s descriptor fixes the
+    category. Nothing else reads the entry: IR typing unwraps ``Annotated``
+    before its own lookup, and values are serialized by their runtime type,
+    which is never ``Annotated``.
+    """
+    from oxyde.core.types import TYPE_REGISTRY
+
+    TYPE_REGISTRY.setdefault(DateTimeUTC, TYPE_REGISTRY[datetime])
+
+
+_register_with_oxyde()

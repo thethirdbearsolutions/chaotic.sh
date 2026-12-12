@@ -34,7 +34,6 @@ from functools import reduce
 from typing import get_args
 
 from oxyde import Q, execute_raw
-from oxyde.queries.conditions import Condition
 from pydantic import ValidationError
 
 from app.enums import IssueRelationType, IssueType, SprintStatus
@@ -626,17 +625,11 @@ def _not_in(column: str, values) -> Q:
     return q
 
 
-def _compare(column: str, sql_op: str, value: datetime) -> Q:
-    """``column <op> value`` as an ORM condition with a bound value.
-
-    The ``column__gte=`` lookup cannot be used for the nullable
-    timestamps: Oxyde 0.7 does not unwrap ``Optional[DateTimeUTC]`` (an
-    ``Annotated`` inside an ``Optional``) and so offers those columns
-    only exact/in/isnull. ``Condition`` is the node those lookups build
-    anyway; ``sql_op`` comes from the fixed set below, never from input.
-    """
-    assert sql_op in (">=", "<=", "<")
-    return Q(Condition(column, sql_op, value, column=column).to_ir())
+def _compare(column: str, lookup: str, value: datetime) -> Q:
+    """``column <lookup> value``: ``gte``, ``lte`` or ``lt``. The nullable
+    timestamps take range lookups since CHT-1782 (``app.utils.datetimes``)."""
+    assert lookup in ("gte", "lte", "lt")
+    return Q(**{f"{column}__{lookup}": value})
 
 
 def _null(column: str, is_null: bool) -> Q:
@@ -790,10 +783,10 @@ class _Compiler:
         parts = []
         if op in ("after", "between"):
             lo, _ = _date_bound(vals[0], self.now, upper=False)
-            parts.append(_compare(column, ">=", lo))
+            parts.append(_compare(column, "gte", lo))
         if op in ("before", "between"):
             hi, inclusive = _date_bound(vals[-1], self.now, upper=True)
-            parts.append(_compare(column, "<=" if inclusive else "<", hi))
+            parts.append(_compare(column, "lte" if inclusive else "lt", hi))
         return _all(parts)
 
     # -- value resolution ---------------------------------------------------
