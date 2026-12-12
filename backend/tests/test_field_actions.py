@@ -517,6 +517,8 @@ SERVICE_CASES = [
     ("todo", "task", None, {"issue_type": "epic", "status": "in_review"}),
     ("done", "task", None, {"issue_type": "epic"}),
     ("in_review", "epic", None, {"status_follows_children": True}),
+    ("backlog", "epic-following", None, {"issue_type": "epic", "title": "x"}),
+    ("backlog", "epic-following", None, {"status_follows_children": True}),
     ("in_review", "epic", None, {"issue_type": "epic"}),
     ("in_review", "epic", None, {"issue_type": "epic", "title": "x"}),
     ("in_review", "epic", None, {"issue_type": "epic", "status": "in_review"}),
@@ -540,8 +542,14 @@ async def test_needs_match_what_the_service_changes(
     test_issue.status = IssueStatus(start_status)
     test_issue.issue_type = IssueType(start_type)
     test_issue.assignee_id = ids[start_assignee]
-    # An epic whose status was set by hand is pinned, as the service does.
-    test_issue.status_pinned = start_type == "epic"
+    # An epic whose status was set by hand is pinned, as the service
+    # does; "epic-following" is an epic whose status follows its (no)
+    # children, so its stored status is the derived one, backlog.
+    if start_type == "epic-following":
+        start_type = "epic"
+        test_issue.status_pinned = False
+    else:
+        test_issue.status_pinned = start_type == "epic"
     await test_issue.save()
 
     update = IssueUpdate(**{k: ids.get(v, v) if k in ("assignee_id", "sprint_id") else v for k, v in kwargs.items()})

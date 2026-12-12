@@ -210,10 +210,17 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
     # re-sends its type (the web edit form does on every save) stays as
     # it is: pinned, or already following (PR #634 re-review, N1). The
     # target status is the server's, so the need carries none and a
-    # status_in constraint fails closed (PR #634 review, C1). This takes
-    # an unpinned epic's stored status to be its derived one; if a
-    # best-effort re-derive after a child change failed, a follow request
-    # can move it unreported until the next re-derive (re-review N3).
+    # status_in constraint fails closed (PR #634 review, C1). Two limits,
+    # both because the children are not in the state:
+    # * This takes an unpinned epic's stored status to be its derived
+    #   one. When it is stale (a failed best-effort re-derive, or an
+    #   epic's own lease expiring, which moves it to todo without a
+    #   re-derive: CHT-2236), a follow request or a save that re-sends
+    #   the type moves it unreported until the service fix lands
+    #   (re-review N3, R1).
+    # * The need is reported even when the derived status equals the
+    #   current one (a backlog task made an epic with no open children),
+    #   which fails closed (re-review R2).
     becomes_epic = "issue_type" in data and final_type == IssueType.EPIC and state.issue_type != IssueType.EPIC
     rederives = (follow and state.status_pinned) or becomes_epic
     if rederives and not status_moves and state.status not in _CLOSED:
