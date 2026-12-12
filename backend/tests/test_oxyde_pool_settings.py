@@ -27,11 +27,11 @@ def test_defaults_cap_the_pool_cache_and_idle_time(clean_env):
 def test_environment_overrides(clean_env):
     clean_env.setenv("OXYDE_MAX_CONNECTIONS", "1")
     clean_env.setenv("OXYDE_SQLITE_CACHE_KIB", "2000")
-    clean_env.setenv("OXYDE_IDLE_TIMEOUT_SECS", "0")
+    clean_env.setenv("OXYDE_IDLE_TIMEOUT_SECS", "60")
     settings = pool_settings()
     assert settings.max_connections == 1
     assert settings.sqlite_cache_size == -2000
-    assert settings.idle_timeout is None  # 0 keeps idle connections
+    assert settings.idle_timeout == 60
 
 
 def test_blank_values_fall_back_to_defaults(clean_env):
@@ -45,6 +45,13 @@ def test_blank_values_fall_back_to_defaults(clean_env):
     ("OXYDE_SQLITE_CACHE_KIB", "-5"),
     ("OXYDE_SQLITE_CACHE_KIB", "0"),
     ("OXYDE_IDLE_TIMEOUT_SECS", "-1"),
+    # 0 would be dropped from oxyde's payload, so sqlx's 10-minute default
+    # would apply instead of "never": refused rather than misread.
+    ("OXYDE_IDLE_TIMEOUT_SECS", "0"),
+    # Past oxyde-core's i32 / u32 fields: refused here, by name, rather
+    # than by a PyO3 conversion error inside connect().
+    ("OXYDE_SQLITE_CACHE_KIB", str(2**31)),
+    ("OXYDE_MAX_CONNECTIONS", str(2**32)),
 ])
 def test_bad_values_refuse_to_start(clean_env, name, value):
     clean_env.setenv(name, value)
