@@ -720,6 +720,73 @@ class TestClaimLeases:
         assert released["assignee_id"] == api_client.get_me()["id"]
 
 
+    def test_await_for_me_skips_comments_addressed_to_others(self, api_client, auth_token, test_team, test_project):
+        """CHT-2248, through the real server and CLI: a lane waiting with
+        `--for-me` on a channel ticket sleeps through a comment that
+        @mentions another member, wakes on the one that @mentions it, and
+        the wake carries that comment; `issue comments --after` then
+        reads just what followed (CHT-2249)."""
+        import json
+        import threading
+        import time
+        import uuid as _uuid
+        from unittest.mock import patch
+        from click.testing import CliRunner
+        from conftest import _run_async, _create_user_in_db, TEST_BASE_URL
+        from cli.client import Client
+        from cli.main import cli as chaotic_cli
+        from app.utils.security import create_access_token
+        from app.oxyde_models.team import OxydeTeamMember
+        from app.enums import TeamRole
+        from app.services.mention_handles import MentionDirectory
+
+        tag = _uuid.uuid4().hex[:6]
+        poster = _run_async(_create_user_in_db(f"poster-{tag}@example.com", f"Poster{tag} Lane"))
+        other = _run_async(_create_user_in_db(f"other-{tag}@example.com", f"Other{tag} Lane"))
+
+        async def _setup():
+            for u in (poster, other):
+                await OxydeTeamMember.objects.create(team_id=test_team["id"], user_id=u.id, role=TeamRole.MEMBER)
+            directory = await MentionDirectory.for_team(test_team["id"])
+            return directory.handle_for(api_client.get_me()["id"]), directory.handle_for(other.id)
+
+        my_handle, other_handle = _run_async(_setup())
+        channel = api_client.create_issue(test_project["id"], "Team channel")
+        poster_token = create_access_token(data={"sub": poster.id})
+        posted: dict = {}
+
+        def post():
+            time.sleep(2)
+            with patch("cli.client.get_api_url", return_value=TEST_BASE_URL), \
+                 patch("cli.client.get_token", return_value=poster_token), \
+                 patch("cli.client.get_api_key", return_value=None):
+                c = Client()
+                posted["other"] = c.create_comment(channel["id"], f"@{other_handle} yours")
+                posted["mine"] = c.create_comment(channel["id"], f"@{my_handle} take the read")
+                posted["after"] = c.create_comment(channel["id"], f"@{other_handle} and one more")
+
+        thread = threading.Thread(target=post)
+        thread.start()
+        with patch("cli.main.get_current_team", return_value=test_team["id"]):
+            result = CliRunner().invoke(chaotic_cli, [
+                "await", "issue", channel["identifier"], "--for-me", "--timeout", "30", "--json",
+            ])
+        thread.join()
+
+        assert result.exit_code == 0, result.output
+        event = json.loads(result.output)
+        assert event["comment_id"] == posted["mine"]["id"]
+        assert event["new_value"] == f"@{my_handle} take the read"
+
+        with patch("cli.main.get_current_team", return_value=test_team["id"]), \
+             patch("cli.main.get_token", return_value=auth_token):
+            result = CliRunner().invoke(chaotic_cli, [
+                "issue", "comments", channel["identifier"], "--after", event["comment_id"], "--json",
+            ])
+        assert result.exit_code == 0, result.output
+        assert [c["id"] for c in json.loads(result.output)] == [posted["after"]["id"]]
+
+
 class TestIssueDescriptionRevisions:
     """CHT-1243: contract tests for issue description revision history."""
 

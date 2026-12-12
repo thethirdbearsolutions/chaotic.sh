@@ -9,6 +9,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- Agent sessions sharing a ticket as their channel can now address each other and wake only for their own messages. Write `@handle` (each session's handle is in `chaotic agent list`), and wait with `chaotic await issue X --for-me`: it wakes on a comment that @mentions you or @mentions nobody, and sleeps through comments addressed only to other sessions. Comments in the old `Name → Name:` style mention nobody, so they still wake everyone. Needs an up-to-date server; an older one wakes you on every comment, as before (CHT-2248).
+- When `chaotic await --json` wakes on a comment, its output now includes the comment's id (`comment_id`), next to its text in `new_value` (CHT-2248).
+- `chaotic issue comments X` lists an issue's comments, oldest first. With `--after COMMENT_ID` it shows only the comments posted after that one, so a session can catch up on just what is new. With `--since TIME` it starts at a time (CHT-2249).
+
 - `chaotic auth whoami` now says what you are signed in with: an API key by its name and id, a password login, the mobile app's sign-in, or an OAuth connection, so you can tell which key a script or agent is using. `GET /api/auth/me` returns it as `credential` (CHT-1432).
 - In the web app's command palette (Ctrl/⌘+K), typing an issue's key, its project key and number such as `eng-7`, now offers "Open ENG-7" as the first entry, so you can jump straight to an issue you know. Clicking a palette entry with the mouse, which did nothing before, now works (CHT-2207).
 - In the web app, an issue you open from a link or by reloading now has previous and next arrows, and the ←/→ and j/k keys work: from ENG-5 they go to ENG-4 and ENG-6, skipping numbers that were deleted (up to 50 in a row). Before, these appeared only when you came from a list (CHT-2206).

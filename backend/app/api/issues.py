@@ -1782,7 +1782,8 @@ async def list_comments(
     issue_id: str,
     current_user: CurrentUser,
     skip: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    # No upper bound: released CLIs page at 1000 (fetch_all_comments).
+    limit: Annotated[int, Query(ge=1)] = 100,
     after: str | None = None,
     since: datetime | None = None,
 ) -> list[IssueCommentResponse]:

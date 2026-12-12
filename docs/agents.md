@@ -201,15 +201,34 @@ Set it up on day one:
    one event, the first that matches, and only events after it started.
    Two comments posted together wake you once, and a comment posted while
    you were handling the last one never wakes you. So after every exit 0
-   or 124, read the whole channel and handle every comment you have not
-   handled yet, by comment id, and re-read until there is nothing new
-   before you re-arm.
+   or 124, read what is new on the channel and handle every comment you
+   have not handled yet, by comment id, and re-read until there is
+   nothing new before you re-arm. `chaotic issue comments ENG-40 --after
+   <last comment id you read> --json` returns just those, oldest first,
+   instead of the whole ticket. (Through an MCP connector, `issue_view`
+   shows only the newest 20 comments; page with `issue comments` or
+   read the ticket through the CLI.)
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions
    that share one identity also skip each other's comments.
 4. **Check that everyone hears.** Have the coordinator post a code word
    and ask each session to repeat it back on the channel.
+5. **Address messages with `@handle`, and wait with `--for-me`.** Write
+   `@shoreside take the blind read` rather than `Purser → Shoreside:`.
+   Each session's handle is in `chaotic agent list` (or `chaotic team
+   members`). Then each session waits with
+
+   ```bash
+   chaotic await issue ENG-40 --for-me --timeout 25m --json
+   ```
+
+   which wakes it for a comment whose @mention reached it, or for a
+   comment that @mentions nobody (an announcement to everyone), but not
+   for comments addressed only to other sessions. Who a comment reached
+   is fixed when it is posted. A `→ Name` comment mentions nobody, so it
+   still wakes everyone, as before. The wake's JSON carries the comment:
+   its `comment_id` and its text in `new_value`.
 
 **Keep `--timeout` under your harness's limit for background
 commands.** Claude Code stops a background command at its timeout,
@@ -233,7 +252,7 @@ handled=~/.chaotic-ENG-40.$me.handled   # this identity's handled ids, kept acro
 channel() {                       # the channel's comments, retrying blips
   local out try
   for try in 1 2 3; do
-    out=$(chaotic issue view ENG-40 --json) && { echo "$out"; return 0; }
+    out=$(chaotic issue comments ENG-40 --json) && { echo "$out"; return 0; }
     [ "$try" -lt 3 ] && sleep 5
   done
   echo "$out" >&2; return 1
@@ -245,14 +264,14 @@ handle() {                        # your work; $1 is one comment as JSON.
 
 if [ ! -f "$handled" ]; then      # first run: start from now
   out=$(channel) || exit 1
-  echo "$out" | jq -r '.comments[].id' > "$handled.tmp" && mv "$handled.tmp" "$handled" || exit 1
+  echo "$out" | jq -r '.[].id' > "$handled.tmp" && mv "$handled.tmp" "$handled" || exit 1
 fi
 while true; do
   while true; do                  # handle everything new, then re-read
     out=$(channel) || exit 1
     new=$(echo "$out" | jq -c --rawfile seen "$handled" \
       '($seen | split("\n") | map({(.): true}) | add // {}) as $s
-       | [.comments[] | select($s[.id] | not)]') || exit 1
+       | [.[] | select($s[.id] | not)]') || exit 1
     [ "$new" = "[]" ] && break
     while IFS= read -r comment; do
       id=$(echo "$comment" | jq -r '.id')
@@ -263,7 +282,7 @@ while true; do
     done < <(echo "$new" | jq -c '.[]')
   done
   code=0
-  chaotic await issue ENG-40 --type commented --timeout 25m --json > /dev/null || code=$?
+  chaotic await issue ENG-40 --for-me --timeout 25m --json > /dev/null || code=$?
   [ "$code" -ne 124 ] && [ "$code" -ne 0 ] && exit "$code"   # its reason is on stderr
 done
 ```
@@ -279,6 +298,13 @@ done
 - The loop skips your own comments; drop that check if you want them.
 - A comment that lands between the last read and `await` starting waits
   for the next wake, at most one timeout later.
+- `channel` reads every comment on the ticket (in pages of 200), so on a
+  long-lived channel add `--after` with the last id you handled to read
+  only the new ones.
+- With `--for-me` the loop wakes only for comments addressed to this
+  session or to nobody, then still reads everything new, so comments
+  addressed to others are seen at the next wake. `handle` decides what
+  to act on.
 
 ## MCP server (`chaotic mcp`)
 
