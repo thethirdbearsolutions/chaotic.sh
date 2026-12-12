@@ -540,7 +540,6 @@ async def test_needs_match_what_the_service_changes(
 
     ids = {"ME": test_user.id, "ME2": test_user2.id, "SPRINT": test_sprint.id, None: None}
     test_issue.status = IssueStatus(start_status)
-    test_issue.issue_type = IssueType(start_type)
     test_issue.assignee_id = ids[start_assignee]
     # An epic whose status was set by hand is pinned, as the service
     # does; "epic-following" is an epic whose status follows its (no)
@@ -550,6 +549,7 @@ async def test_needs_match_what_the_service_changes(
         test_issue.status_pinned = False
     else:
         test_issue.status_pinned = start_type == "epic"
+    test_issue.issue_type = IssueType(start_type)
     await test_issue.save()
 
     update = IssueUpdate(**{k: ids.get(v, v) if k in ("assignee_id", "sprint_id") else v for k, v in kwargs.items()})
