@@ -36,6 +36,7 @@ import sh.chaotic.api.models.TeamInvitationCreatedResponse
 import sh.chaotic.api.models.TeamInvitationResponse
 import sh.chaotic.api.models.TeamMemberResponse
 import sh.chaotic.api.models.TeamOwnershipTransfer
+import sh.chaotic.api.models.TeamPresenceResponse
 import sh.chaotic.api.models.TeamResponse
 import sh.chaotic.api.models.TeamRoleUpdate
 import sh.chaotic.api.models.TeamUpdate
@@ -498,6 +499,40 @@ import io.ktor.http.ParametersBuilder
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.DELETE,
             "/api/teams/{team_id}/members/{user_id}".replace("{" + "team_id" + "}", "$teamId").replace("{" + "user_id" + "}", "$userId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * GET /api/teams/{team_id}/presence
+        * Team Presence
+        * Where each of the team&#39;s agents was last listening (CHT-2252).  Every &#x60;chaotic await&#x60; poll an agent makes names the issue, or the project, it is waiting on; the server notes the newest one per principal in its own memory (&#x60;&#x60;app.services.presence&#x60;&#x60;). This reads that note. It is lost on restart, which &#x60;&#x60;server_started_at&#x60;&#x60; says.  Team-wide data like the activity feed it is drawn from: a member, or an agent that is not project-scoped, reads it; anyone else gets the one &#x60;&#x60;team_hidden()&#x60;&#x60; 403 (the route never loads the team row).
+         * @param teamId  
+         * @return TeamPresenceResponse
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun teamPresenceApiTeamsTeamIdPresenceGet(teamId: kotlin.String): HttpResponse<TeamPresenceResponse> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = 
+                    io.ktor.client.utils.EmptyContent
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/api/teams/{team_id}/presence".replace("{" + "team_id" + "}", "$teamId"),
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,

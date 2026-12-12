@@ -264,3 +264,32 @@ class TeamActivityResponse(BaseModel):
     @classmethod
     def coerce_roles(cls, v):
         return _coerce_enum(TeamRole, v)
+
+
+class PresenceEntry(BaseModel):
+    """Where one principal was last polling `chaotic await` (CHT-2252).
+
+    ``kind`` says what was polled: ``issue`` (`await issue X`),
+    ``document`` (`await doc X`), ``project`` (`await issues` in a
+    project, sprint and ritual waits) or ``team`` (a team-wide `await
+    issues`). A deleted issue, document or project leaves its fields null.
+    """
+
+    user_id: str
+    kind: str
+    document_id: str | None = None
+    document_title: str | None = None
+    issue_id: str | None = None
+    issue_identifier: str | None = None
+    issue_title: str | None = None
+    project_id: str | None = None
+    project_key: str | None = None
+    seen_at: DateTimeUTC
+
+
+class TeamPresenceResponse(BaseModel):
+    """Each principal's latest poll since ``server_started_at``: presence
+    is held in the server process's memory, never stored (CHT-2252)."""
+
+    server_started_at: DateTimeUTC
+    entries: list[PresenceEntry] = Field(default_factory=list)

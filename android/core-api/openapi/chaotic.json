@@ -1014,6 +1014,54 @@
         }
       }
     },
+    "/api/teams/{team_id}/presence": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Team Presence",
+        "description": "Where each of the team's agents was last listening (CHT-2252).\n\nEvery `chaotic await` poll an agent makes names the issue, or the\nproject, it is waiting on; the server notes the newest one per\nprincipal in its own memory (``app.services.presence``). This reads\nthat note. It is lost on restart, which ``server_started_at`` says.\n\nTeam-wide data like the activity feed it is drawn from: a member, or\nan agent that is not project-scoped, reads it; anyone else gets the\none ``team_hidden()`` 403 (the route never loads the team row).",
+        "operationId": "team_presence_api_teams__team_id__presence_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Team Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamPresenceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/teams/{team_id}/activity": {
       "get": {
         "tags": [
@@ -2181,7 +2229,7 @@
           "issues"
         ],
         "summary": "List Team Activities",
-        "description": "List recent activities for a team (issues and documents), newest first.\n\nOptionally narrowed to a project; to one issue (``issue_id``: that\nissue's activities only) or one document (``document_id``); and to\nrows created at or after ``since`` (ISO 8601; encode a ``+`` offset as\n%2B, or use ``Z``). `chaotic await issue X` passes\nthe issue and its poll floor, so a poll reads that one issue's new\nrows instead of the whole project's feed (CHT-2244). A server that\npredates these filters ignores them, and await still filters\nclient-side.\n\n``for_me`` keeps only issue comments addressed to the caller or to\nnobody: an @mention that reached them, or no @mention that reached\nanyone (a broadcast). It is what `chaotic await issue X --for-me`\nasks for, so a lane on a channel ticket wakes for its own messages\nand for announcements, not for every other lane's (CHT-2248). Who a\ncomment reached is what was recorded when it was posted (CHT-2247).",
+        "description": "List recent activities for a team (issues and documents), newest first.\n\n``user_id`` keeps one principal's rows, with whom each of their\ncomments was addressed to (``recipients``): an agent's logbook\n(CHT-2252). A principal outside the team simply has no rows here.\n\nA poll (``since``) by an agent names where it is listening: the\nissue, or else the project. It is noted in this process's memory\n(``app.services.presence``), never the database (CHT-2252).\n\nOptionally narrowed to a project; to one issue (``issue_id``: that\nissue's activities only) or one document (``document_id``); and to\nrows created at or after ``since`` (ISO 8601; encode a ``+`` offset as\n%2B, or use ``Z``). `chaotic await issue X` passes\nthe issue and its poll floor, so a poll reads that one issue's new\nrows instead of the whole project's feed (CHT-2244). A server that\npredates these filters ignores them, and await still filters\nclient-side.\n\n``for_me`` keeps only issue comments addressed to the caller or to\nnobody: an @mention that reached them, or no @mention that reached\nanyone (a broadcast). It is what `chaotic await issue X --for-me`\nasks for, so a lane on a channel ticket wakes for its own messages\nand for announcements, not for every other lane's (CHT-2248). Who a\ncomment reached is what was recorded when it was posted (CHT-2247).",
         "operationId": "list_team_activities_api_issues_activities_get",
         "security": [
           {
@@ -2295,6 +2343,22 @@
               "type": "boolean",
               "default": false,
               "title": "For Me"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
             }
           }
         ],
@@ -13189,6 +13253,13 @@
             ],
             "title": "Comment Id"
           },
+          "recipients": {
+            "items": {
+              "$ref": "#/components/schemas/CommentRecipient"
+            },
+            "type": "array",
+            "title": "Recipients"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -15934,6 +16005,108 @@
         ],
         "title": "PendingRitualResponse",
         "description": "Schema for a pending ritual (not yet attested for current sprint)."
+      },
+      "PresenceEntry": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Title"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          },
+          "issue_identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Identifier"
+          },
+          "issue_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Title"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Key"
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Seen At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "kind",
+          "seen_at"
+        ],
+        "title": "PresenceEntry",
+        "description": "Where one principal was last polling `chaotic await` (CHT-2252).\n\n``kind`` says what was polled: ``issue`` (`await issue X`),\n``document`` (`await doc X`), ``project`` (`await issues` in a\nproject, sprint and ritual waits) or ``team`` (a team-wide `await\nissues`). A deleted issue, document or project leaves its fields null."
       },
       "PrincipalSummary": {
         "properties": {
@@ -18999,6 +19172,28 @@
         ],
         "title": "TeamOwnershipTransfer",
         "description": "Body of POST /teams/{team_id}/transfer-ownership (CHT-1848): the\nmember who becomes an owner. The caller, an owner, becomes an admin\nin the same transaction."
+      },
+      "TeamPresenceResponse": {
+        "properties": {
+          "server_started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Server Started At"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PresenceEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "server_started_at"
+        ],
+        "title": "TeamPresenceResponse",
+        "description": "Each principal's latest poll since ``server_started_at``: presence\nis held in the server process's memory, never stored (CHT-2252)."
       },
       "TeamResponse": {
         "properties": {

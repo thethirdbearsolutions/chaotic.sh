@@ -781,7 +781,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/issues/activities
         * List Team Activities
-        * List recent activities for a team (issues and documents), newest first.  Optionally narrowed to a project; to one issue (&#x60;&#x60;issue_id&#x60;&#x60;: that issue&#39;s activities only) or one document (&#x60;&#x60;document_id&#x60;&#x60;); and to rows created at or after &#x60;&#x60;since&#x60;&#x60; (ISO 8601; encode a &#x60;&#x60;+&#x60;&#x60; offset as %2B, or use &#x60;&#x60;Z&#x60;&#x60;). &#x60;chaotic await issue X&#x60; passes the issue and its poll floor, so a poll reads that one issue&#39;s new rows instead of the whole project&#39;s feed (CHT-2244). A server that predates these filters ignores them, and await still filters client-side.  &#x60;&#x60;for_me&#x60;&#x60; keeps only issue comments addressed to the caller or to nobody: an @mention that reached them, or no @mention that reached anyone (a broadcast). It is what &#x60;chaotic await issue X --for-me&#x60; asks for, so a lane on a channel ticket wakes for its own messages and for announcements, not for every other lane&#39;s (CHT-2248). Who a comment reached is what was recorded when it was posted (CHT-2247).
+        * List recent activities for a team (issues and documents), newest first.  &#x60;&#x60;user_id&#x60;&#x60; keeps one principal&#39;s rows, with whom each of their comments was addressed to (&#x60;&#x60;recipients&#x60;&#x60;): an agent&#39;s logbook (CHT-2252). A principal outside the team simply has no rows here.  A poll (&#x60;&#x60;since&#x60;&#x60;) by an agent names where it is listening: the issue, or else the project. It is noted in this process&#39;s memory (&#x60;&#x60;app.services.presence&#x60;&#x60;), never the database (CHT-2252).  Optionally narrowed to a project; to one issue (&#x60;&#x60;issue_id&#x60;&#x60;: that issue&#39;s activities only) or one document (&#x60;&#x60;document_id&#x60;&#x60;); and to rows created at or after &#x60;&#x60;since&#x60;&#x60; (ISO 8601; encode a &#x60;&#x60;+&#x60;&#x60; offset as %2B, or use &#x60;&#x60;Z&#x60;&#x60;). &#x60;chaotic await issue X&#x60; passes the issue and its poll floor, so a poll reads that one issue&#39;s new rows instead of the whole project&#39;s feed (CHT-2244). A server that predates these filters ignores them, and await still filters client-side.  &#x60;&#x60;for_me&#x60;&#x60; keeps only issue comments addressed to the caller or to nobody: an @mention that reached them, or no @mention that reached anyone (a broadcast). It is what &#x60;chaotic await issue X --for-me&#x60; asks for, so a lane on a channel ticket wakes for its own messages and for announcements, not for every other lane&#39;s (CHT-2248). Who a comment reached is what was recorded when it was posted (CHT-2247).
          * @param teamId  
          * @param skip  (optional, default to 0)
          * @param limit  (optional, default to 50)
@@ -790,10 +790,11 @@ import io.ktor.http.ParametersBuilder
          * @param documentId  (optional)
          * @param since  (optional)
          * @param forMe  (optional, default to false)
+         * @param userId  (optional)
          * @return kotlin.collections.List<IssueActivityFeedResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listTeamActivitiesApiIssuesActivitiesGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, projectId: kotlin.String? = null, issueId: kotlin.String? = null, documentId: kotlin.String? = null, since: kotlin.String? = null, forMe: kotlin.Boolean? = false): HttpResponse<kotlin.collections.List<IssueActivityFeedResponse>> {
+        open suspend fun listTeamActivitiesApiIssuesActivitiesGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, projectId: kotlin.String? = null, issueId: kotlin.String? = null, documentId: kotlin.String? = null, since: kotlin.String? = null, forMe: kotlin.Boolean? = false, userId: kotlin.String? = null): HttpResponse<kotlin.collections.List<IssueActivityFeedResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -809,6 +810,7 @@ import io.ktor.http.ParametersBuilder
             documentId?.apply { localVariableQuery["document_id"] = listOf("$documentId") }
             since?.apply { localVariableQuery["since"] = listOf("$since") }
             forMe?.apply { localVariableQuery["for_me"] = listOf("$forMe") }
+            userId?.apply { localVariableQuery["user_id"] = listOf("$userId") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 

@@ -343,6 +343,11 @@ class IssueActivityFeedResponse(HasPrincipals, BaseModel):
     # The comment a `commented` issue activity records (CHT-2248): the
     # cursor for `issue comments --after`. Its body is new_value.
     comment_id: str | None = None
+    # Whom that comment's @mentions reached (CHT-2247). Filled only on a
+    # one-principal feed (``user_id``, an agent's logbook, CHT-2252), so
+    # an `await` poll pays nothing for it; [] elsewhere. On that feed a
+    # comment's new_value is its current text, null once deleted.
+    recipients: list[CommentRecipient] = Field(default_factory=list)
     created_at: DateTimeUTC
 
     model_config = ConfigDict(from_attributes=True)

@@ -5,6 +5,7 @@
 import { getToken, setToken as persistToken } from './storage.js';
 import { clearSnapshot } from './boot-cache.js';
 import { ATTACHMENT_ID_RE } from './attachment-refs.js';
+import { noteServerDate } from './server-clock.js';
 
 const API_BASE = '/api';
 
@@ -53,6 +54,7 @@ export class ApiClient {
         let response;
         try {
             response = await fetch(`${API_BASE}${path}`, options);
+            noteServerDate(response.headers?.get?.('Date'));
         } catch (networkError) {
             // CHT-1224: fetch() itself throwing (offline, DNS failure, CORS,
             // timeout) previously propagated as the browser's raw, generic
@@ -395,10 +397,17 @@ export class ApiClient {
         return this.request('GET', `/issues/${issueId}/activities?skip=${skip}&limit=${limit}`);
     }
 
-    async getTeamActivities(teamId, skip = 0, limit = 20, { projectId } = {}) {
+    async getTeamActivities(teamId, skip = 0, limit = 20, { projectId, userId } = {}) {
         let url = `/issues/activities?team_id=${teamId}&skip=${skip}&limit=${limit}`;
         if (projectId) url += `&project_id=${projectId}`;
+        // One principal's rows: their logbook (CHT-2252).
+        if (userId) url += `&user_id=${encodeURIComponent(userId)}`;
         return this.request('GET', url);
+    }
+
+    /** Where each agent was last polling `chaotic await`, from server memory (CHT-2252). */
+    async getTeamPresence(teamId) {
+        return this.request('GET', `/teams/${teamId}/presence`);
     }
 
     // Epics view (CHT-1902): every epic with its progress, in one read.

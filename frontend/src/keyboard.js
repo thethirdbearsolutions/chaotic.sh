@@ -513,7 +513,7 @@ export function createDocListNavigationHandler(actions) {
  */
 export function isAnyDetailViewActive() {
     // channel-view: a ticket's chat (CHT-2251) is a detail page too.
-    return ['issue-detail-view', 'epic-detail-view', 'document-detail-view', 'sprint-detail-view', 'channel-view'].some((id) => {
+    return ['issue-detail-view', 'epic-detail-view', 'document-detail-view', 'sprint-detail-view', 'channel-view', 'logbook-view'].some((id) => {
         const el = document.getElementById(id);
         return !!el && !el.classList.contains('hidden');
     });

@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.CommentRecipient
 import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
@@ -55,6 +56,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param newValue 
  * @param sprintName 
  * @param commentId 
+ * @param recipients 
  */
 @Serializable
 
@@ -112,7 +114,10 @@ data class IssueActivityFeedResponse (
     val sprintName: kotlin.String? = null,
 
     @SerialName(value = "comment_id")
-    val commentId: kotlin.String? = null
+    val commentId: kotlin.String? = null,
+
+    @SerialName(value = "recipients")
+    val recipients: kotlin.collections.List<CommentRecipient>? = null
 
 ) {
 

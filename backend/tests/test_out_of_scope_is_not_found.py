@@ -288,6 +288,8 @@ ROUTES = [
     ("GET", "/api/issues/activities?team_id={own_team}&project_id={project}", None, "project"),
     ("GET", "/api/issues/activities?team_id={own_team}&issue_id={issue}", None, "issue"),
     ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", None, "document"),
+    # One principal's rows: an agent's logbook (CHT-2252).
+    ("GET", "/api/issues/activities?team_id={own_team}&user_id={user}", None, "user"),
     ("GET", "/api/issues/activities?team_id={own_team}&project_id={own_project}&issue_id={issue}", None, "issue"),
     ("GET", "/api/issues/activities?team_id={own_team}&project_id={own_project}&document_id={document}", None,
      "document"),
@@ -406,6 +408,7 @@ ROUTES = [
     ("POST", "/api/teams/{team}/agents", {"name": "x"}, "team"),
     ("GET", "/api/teams/{team}/members", None, "team"),
     ("GET", "/api/teams/{team}/activity", None, "team"),
+    ("GET", "/api/teams/{team}/presence", None, "team"),
     ("PATCH", "/api/teams/{team}/members/{user}", {"role": "member"}, "team"),
     ("DELETE", "/api/teams/{team}/members/{user}", None, "team"),
     ("GET", "/api/teams/{team}/invitations", None, "team"),
@@ -520,6 +523,8 @@ REFUSED_ALIKE = {
         {"project_agent"}, PROJECT_SCOPED_TEAM_DATA_DETAIL),
     ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", "document"): _alike(
         {"project_agent"}, PROJECT_SCOPED_TEAM_DATA_DETAIL),
+    ("GET", "/api/issues/activities?team_id={own_team}&user_id={user}", "user"): _alike(
+        {"project_agent"}, PROJECT_SCOPED_TEAM_DATA_DETAIL),
     # A team-level document says why, since the refusal is about the
     # caller and not the team (CHT-1952).
     ("POST", "/api/teams/{own_team}/documents", "sprint"): _alike({"project_agent"}, _TEAM_LEVEL_DOC_REFUSAL),
@@ -536,6 +541,7 @@ REFUSED_ALIKE = {
             ("DELETE", "/api/teams/{team}/members/{user}", "Only admins can remove other members"),
             ("GET", "/api/teams/{team}/invitations", "Only admins can view invitations"),
             ("GET", "/api/teams/{team}/activity", "Not authorized to access this team"),
+            ("GET", "/api/teams/{team}/presence", "Not authorized to access this team"),
             ("POST", "/api/teams/{team}/transfer-ownership", "Not authorized to access this team"),
             ("POST", "/api/teams/{team}/invitations", "Only admins can invite members"),
             ("DELETE", "/api/teams/{team}/invitations/{invitation}", "Only admins can delete invitations"),
@@ -588,6 +594,8 @@ SUCCEED_ALIKE = {
     # by the caller's own team, so another team's row matches nothing.
     ("GET", "/api/issues/activities?team_id={own_team}&issue_id={issue}", "issue"): 200,
     ("GET", "/api/issues/activities?team_id={own_team}&document_id={document}", "document"): 200,
+    # A logbook for someone outside the caller's team has no rows (CHT-2252).
+    ("GET", "/api/issues/activities?team_id={own_team}&user_id={user}", "user"): 200,
     # ... and beside the caller's own project, as `await issue` / `await
     # doc` send them, which a project-scoped agent may read.
     ("GET", "/api/issues/activities?team_id={own_team}&project_id={own_project}&issue_id={issue}", "issue"): 200,
