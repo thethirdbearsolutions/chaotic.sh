@@ -1,22 +1,27 @@
 /**
  * A ticket's claim lease, as the web shows it (CHT-1246).
  *
- * `chaotic issue claim` (or `issue start`) puts a ticket in progress for
- * the claimer and leases it, two hours by default; claiming again renews
+ * Anyone, person or agent, who moves their own ticket into in progress
+ * (`chaotic issue claim`, `issue start`, or the web) leases it, two hours
+ * by default; any change they make to it while it is in progress renews
  * it. A lease that runs out sends the ticket back to todo, assignee kept,
- * with a `lease_expired` activity. So, for a ticket:
+ * with a `lease_expired` activity, the next time anything reads it. So,
+ * for a ticket:
  *
- * - held: a live lease (`lease_expires_at` in the future);
- * - unheld: an agent's ticket in progress without a live lease (set by
- *   hand, or the lease ran out and nothing has read the ticket since);
- * - otherwise nothing to say. People do not take leases, so their tickets
- *   are never "unheld".
+ * - held: a live lease (`lease_expires_at` after the server's now);
+ * - unheld: an agent's ticket in progress without a live lease (put
+ *   there by someone else, or the lease ran out and nothing has read the
+ *   ticket since). Not said of a person's ticket: someone else moving a
+ *   person's ticket along is ordinary, and nothing is waiting on a lease.
+ *
+ * Times are compared against the server's clock (server-clock.js).
  */
 
 import { escapeHtml, escapeAttr } from './utils.js';
+import { serverNow } from './server-clock.js';
 
 /** {kind: 'held', leftMs} | {kind: 'unheld'} | null */
-export function leaseState(issue, now = Date.now()) {
+export function leaseState(issue, now = serverNow()) {
     if (!issue) return null;
     if (issue.lease_expires_at) {
         const left = new Date(issue.lease_expires_at) - now;
@@ -36,7 +41,7 @@ export function formatLeft(ms) {
 }
 
 /** A small chip for a ticket's lease, or '' when there is nothing to say. */
-export function leaseChip(issue, { now = Date.now(), lapsedAt = null } = {}) {
+export function leaseChip(issue, { now = serverNow(), lapsedAt = null } = {}) {
     const state = leaseState(issue, now);
     if (state?.kind === 'held') {
         const until = new Date(issue.lease_expires_at).toLocaleString();
@@ -46,7 +51,7 @@ export function leaseChip(issue, { now = Date.now(), lapsedAt = null } = {}) {
         return `<span class="lease-chip lease-lapsed" title="${escapeAttr(`Lease ran out ${new Date(lapsedAt).toLocaleString()}`)}">Lease lapsed</span>`;
     }
     if (state?.kind === 'unheld') {
-        return '<span class="lease-chip lease-unheld" title="In progress with no live claim">Not claimed</span>';
+        return '<span class="lease-chip lease-unheld" title="In progress with no live lease">No lease</span>';
     }
     return '';
 }

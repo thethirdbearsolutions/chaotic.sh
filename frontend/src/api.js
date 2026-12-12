@@ -5,6 +5,7 @@
 import { getToken, setToken as persistToken } from './storage.js';
 import { clearSnapshot } from './boot-cache.js';
 import { ATTACHMENT_ID_RE } from './attachment-refs.js';
+import { noteServerDate } from './server-clock.js';
 
 const API_BASE = '/api';
 
@@ -53,6 +54,7 @@ export class ApiClient {
         let response;
         try {
             response = await fetch(`${API_BASE}${path}`, options);
+            noteServerDate(response.headers?.get?.('Date'));
         } catch (networkError) {
             // CHT-1224: fetch() itself throwing (offline, DNS failure, CORS,
             // timeout) previously propagated as the browser's raw, generic

@@ -39,7 +39,7 @@ import { viewPerson } from './people.js';
 import { viewChannel } from './channel-view.js';
 import { registerActions } from './event-delegation.js';
 import {
-    viewLogbook, runs, rowHtml, presenceHtml, abandonLogbookLoad, logbookPath, refresh, lapsedAt, _resetLogbook, _book,
+    viewLogbook, runs, rowHtml, presenceHtml, abandonLogbookLoad, logbookPath, refresh, lapsedAt, tickLeases, _resetLogbook, _book,
 } from './logbook.js';
 import { saveScrollPosition } from './router.js';
 
@@ -328,5 +328,69 @@ describe('leases on the open tickets', () => {
             { issue_id: 'i', activity_type: 'lease_expired', created_at: at(5) },
         ])).toBeNull();
         expect(lapsedAt({ ...issue, status: 'in_progress' }, [{ issue_id: 'i', activity_type: 'lease_expired' }])).toBeNull();
+    });
+});
+
+describe('lease review fixes (CHT-2256 review)', () => {
+    const soon = (m) => new Date(Date.now() + m * 60000).toISOString();
+    const ada = { id: 'u-a', is_agent: false };
+    const quill = { id: 'u-q', is_agent: true };
+
+    it('a tick changes only the chip, so focus on a card stays', async () => {
+        api.getTeamActivities.mockResolvedValue([]);
+        api.getTeamIssues.mockResolvedValueOnce([
+            { id: 'i1', identifier: 'APP-1', title: 'Build', status: 'in_progress', lease_expires_at: soon(90), assignee: quill },
+        ]);
+        await viewLogbook('u-q', { push: false });
+        const card = document.querySelector('.logbook-card');
+        card.focus();
+        tickLeases(Date.now() + 30 * 60000);
+        expect(document.querySelector('.logbook-card')).toBe(card);
+        expect(document.activeElement).toBe(card);
+        expect(card.querySelector('.lease-held').textContent).toBe('59m left');
+    });
+
+    it('a lease running out while open refreshes, so the reads release it', async () => {
+        api.getTeamActivities.mockResolvedValue([]);
+        api.getTeamIssues.mockResolvedValue([
+            { id: 'i1', identifier: 'APP-1', title: 'Build', status: 'in_progress', lease_expires_at: soon(1), assignee: quill },
+        ]);
+        await viewLogbook('u-q', { push: false });
+        api.getTeamActivities.mockClear();
+        tickLeases(Date.now() + 2 * 60000);
+        expect(api.getTeamActivities).toHaveBeenCalled();
+    });
+
+    it('a person\'s lease ticks too', async () => {
+        vi.useFakeTimers();
+        api.getTeamRoster.mockResolvedValue?.({ members: [{ user_id: 'u-a', name: 'Ada', is_agent: false }], agents: [] });
+        api.getTeamActivities.mockResolvedValue([]);
+        api.getTeamIssues.mockResolvedValue([
+            { id: 'i1', identifier: 'APP-1', title: 'Build', status: 'in_progress', lease_expires_at: soon(90), assignee: ada },
+        ]);
+        await viewLogbook('u-q', { push: false });
+        _book().entry = { ..._book().entry, is_agent: false };
+        abandonLogbookLoad();
+        document.getElementById('logbook-view').classList.remove('hidden');
+        expect(await viewLogbook('u-q', { push: false })).toBe(true);
+        vi.advanceTimersByTime(16000);
+        expect(document.querySelector('.lease-held').textContent).toMatch(/1h 29m left|1h 30m left/);
+        vi.useRealTimers();
+    });
+
+    it('not lapsed when someone has touched the ticket since', () => {
+        const rows = [{ issue_id: 'i', activity_type: 'lease_expired', created_at: at(5) }];
+        expect(lapsedAt({ id: 'i', status: 'todo', updated_at: at(5) }, rows)).toBe(at(5));
+        expect(lapsedAt({ id: 'i', status: 'todo', updated_at: at(9) }, rows)).toBeNull();
+    });
+
+    it('a lapsed ticket sorts by its status, after held ones', async () => {
+        api.getTeamActivities.mockResolvedValue([{ id: 'x', issue_id: 'i2', activity_type: 'lease_expired', created_at: at(5) }]);
+        api.getTeamIssues.mockResolvedValueOnce([
+            { id: 'i2', identifier: 'APP-2', title: 'Lapsed', status: 'todo', assignee: quill },
+            { id: 'i1', identifier: 'APP-1', title: 'Held', status: 'in_progress', lease_expires_at: soon(30), assignee: quill },
+        ]);
+        await viewLogbook('u-q', { push: false });
+        expect([...document.querySelectorAll('.logbook-card-key')].map(e => e.textContent)).toEqual(['APP-1', 'APP-2']);
     });
 });

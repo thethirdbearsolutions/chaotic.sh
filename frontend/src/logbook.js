@@ -25,6 +25,7 @@ import { getRoster, viewPerson } from './people.js';
 import { viewDocument } from './documents.js';
 import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.js';
 import { leaseState, leaseChip } from './lease.js';
+import { serverNow } from './server-clock.js';
 
 const PAGE = 100;
 const PRESENCE_MS = 15 * 1000;
@@ -38,6 +39,7 @@ let book = null;
 let subscribed = false;
 let loadSeq = 0;
 let presenceTimer = null;
+let leaseTimer = null;
 
 // The logbook last shown, kept after leaving it: Back to it repaints
 // what was loaded (older pages too) so the router can restore the
@@ -156,7 +158,7 @@ function findPresence(seen, userId) {
 
 function startPresence() {
     stopPresence();
-    if (!book?.entry?.is_agent) return;
+    if (!book?.entry?.is_agent) return startLeaseTick();
     presenceTimer = setInterval(async () => {
         if (!isOpen()) return stopPresence();
         const open = book;
@@ -167,15 +169,48 @@ function startPresence() {
         open.startedAt = seen?.server_started_at || open.startedAt;
         const slot = document.getElementById('logbook-presence');
         if (slot) slot.outerHTML = presenceHtml();
-        // The time left on each lease moves too.
-        const cards = document.querySelector('#logbook-view .logbook-now');
-        if (cards) cards.outerHTML = nowHtml();
     }, PRESENCE_MS);
+    startLeaseTick();
 }
 
 function stopPresence() {
     if (presenceTimer) clearInterval(presenceTimer);
     presenceTimer = null;
+    if (leaseTimer) clearInterval(leaseTimer);
+    leaseTimer = null;
+}
+
+/**
+ * While any open ticket is held, its time left moves: each tick rewrites
+ * only the chips whose text changed, never the cards, so focus and hover
+ * stay put. A lease that runs out while the page is open refreshes it:
+ * the server releases a lease only when something reads it, and the
+ * refresh's reads are what turn "held" into "Lease lapsed" (CHT-2256
+ * review 2, 3). Runs for people too: they take leases as well.
+ */
+export function tickLeases(now = serverNow()) {
+    if (!isOpen()) return stopPresence();
+    let ran = false;
+    const cards = new Map([...document.querySelectorAll('#logbook-view .logbook-card')].map(c => [c.dataset.issueId, c]));
+    for (const issue of book.open) {
+        const card = cards.get(issue.id);
+        if (!card) continue;
+        const was = card.querySelector('.lease-held') !== null;
+        const html = leaseChip(issue, { now, lapsedAt: lapsedAt(issue, book.rows) });
+        if (was && leaseState(issue, now)?.kind !== 'held') ran = true;
+        const chip = card.querySelector('.lease-chip');
+        if ((chip?.outerHTML || '') === html) continue;
+        if (chip) chip.remove();
+        if (html) card.insertAdjacentHTML('beforeend', html);
+    }
+    if (ran) refresh();
+}
+
+function startLeaseTick() {
+    if (leaseTimer) clearInterval(leaseTimer);
+    leaseTimer = null;
+    if (!book?.open?.some(i => leaseState(i)?.kind === 'held')) return;
+    leaseTimer = setInterval(() => tickLeases(), PRESENCE_MS);
 }
 
 /** Where they are listening, for an agent; nothing for a person. */
@@ -338,19 +373,27 @@ function streamHtml() {
  * When a ticket's lease ran out, if that is the newest thing this
  * principal's loaded rows say about it and it is back in todo: the
  * claim lapsed and nobody has picked it up again.
+ *
+ * The rows are this principal's own, so someone else's change since is
+ * not among them; the ticket's `updated_at` catches it instead (a few
+ * seconds' grace: the release itself touches the ticket).
  */
+const LAPSE_GRACE_MS = 5000;
+
 export function lapsedAt(issue, rows) {
     if (issue.status !== 'todo') return null;
     const newest = rows.find(r => r.issue_id === issue.id);
-    return newest?.activity_type === 'lease_expired' ? newest.created_at : null;
+    if (newest?.activity_type !== 'lease_expired') return null;
+    if (issue.updated_at && new Date(issue.updated_at) - new Date(newest.created_at) > LAPSE_GRACE_MS) return null;
+    return newest.created_at;
 }
 
 /** Open tickets: held leases first, then by status. */
-export function nowHtml(now = Date.now()) {
+export function nowHtml(now = serverNow()) {
     if (!book.open.length) return '';
     const rank = (i) => (leaseState(i, now)?.kind === 'held' ? -1 : OPEN_STATUSES.indexOf(i.status));
     const cards = [...book.open].sort((a, b) => rank(a) - rank(b)).map(i => `
-        <a class="logbook-card" href="${escapeAttr(channelPath('issue', i.identifier))}" data-action="logbook-open-chat" data-ref="${escapeAttr(i.identifier)}" title="${escapeAttr(formatStatus(i.status))}">
+        <a class="logbook-card" data-issue-id="${escapeAttr(i.id)}" href="${escapeAttr(channelPath('issue', i.identifier))}" data-action="logbook-open-chat" data-ref="${escapeAttr(i.identifier)}" title="${escapeAttr(formatStatus(i.status))}">
             <span class="logbook-card-status">${getStatusIcon(i.status)}</span>
             <span class="logbook-card-key">${escapeHtml(i.identifier)}</span>
             <span class="logbook-card-title">${escapeHtml(i.title)}</span>
@@ -433,9 +476,11 @@ export async function refresh() {
     open.open = issues || [];
     const now = document.querySelector('#logbook-view .logbook-now');
     const html = nowHtml();
-    if (now) now.outerHTML = html || '';
-    else if (html) document.querySelector('#logbook-view .logbook-header')?.insertAdjacentHTML('afterend', html);
+    // Unchanged cards are left alone, so focus on one survives a refresh.
+    if (now && now.outerHTML.replace(/\s+/g, ' ') !== html.replace(/\s+/g, ' ')) now.outerHTML = html || '';
+    else if (!now && html) document.querySelector('#logbook-view .logbook-header')?.insertAdjacentHTML('afterend', html);
     redrawStream();
+    startLeaseTick();
 }
 
 async function more() {
