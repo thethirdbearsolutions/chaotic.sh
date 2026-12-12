@@ -110,7 +110,7 @@ class OxydeIssueActivity(Model):
             # this table; without these it scanned and sorted all of it on
             # every poll (CHT-2240).
             Index(("issue_id", "created_at"), name="ix_issue_activities_issue_created"),
-            Index(("created_at",), name="ix_issue_activities_created_at"),
+            Index(("created_at", "issue_id"), name="ix_issue_activities_created_issue"),
         ]
 
 
