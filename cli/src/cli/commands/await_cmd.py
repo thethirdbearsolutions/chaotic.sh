@@ -541,6 +541,16 @@ entries older than the floor can never be re-fetched and are pruned,
 bounding the dedup map for long waits (and for a future --follow)."""
 
 
+def _call_fetch(fetch_page, skip: int, limit: int, floor: datetime) -> list[dict]:
+    """Call `fetch_page`, passing the floor as `since` when it takes one,
+    so the server returns only rows at or after it (CHT-2244). The floor
+    already trails the newest seen event by _REFETCH_OVERLAP, so asking
+    from it keeps that margin."""
+    if getattr(fetch_page, "accepts_since", False):
+        return fetch_page(skip, limit, since=floor)
+    return fetch_page(skip, limit)
+
+
 def _fetch_new_pages(fetch_page, floor: datetime) -> list[dict]:
     """Fetch activity-feed pages (newest first) until every row newer
     than `floor` has been retrieved, a short page signals the end of
@@ -549,7 +559,7 @@ def _fetch_new_pages(fetch_page, floor: datetime) -> list[dict]:
     """
     batch: list[dict] = []
     for page in range(_MAX_PAGES):
-        rows = fetch_page(page * _PAGE_LIMIT, _PAGE_LIMIT)
+        rows = _call_fetch(fetch_page, page * _PAGE_LIMIT, _PAGE_LIMIT, floor)
         batch.extend(rows)
         if len(rows) < _PAGE_LIMIT:
             return batch
@@ -881,10 +891,20 @@ def _await_event(
         timeout_secs = max(0.0, started_deadline - time.time())
     watermark = _now_utc()
 
-    def fetch_page(skip: int, limit: int) -> list:
+    # Let the server narrow the feed to what this wait can wake on: one
+    # issue or document, and rows since the poll's floor. A project's
+    # whole feed every 5 s per waiter was the load behind CHT-2239.
+    # _event_matches_scope still checks every row, so a server that
+    # ignores these filters gives the same result (CHT-2244).
+    narrow = {k: scope[k] for k in ("issue_id", "document_id") if scope.get(k)}
+
+    def fetch_page(skip: int, limit: int, since: datetime | None = None) -> list:
         return _client().get_team_activities(
             team_id=team_id, skip=skip, limit=limit, project_id=project_id,
+            since=since.astimezone(timezone.utc).isoformat() if since is not None else None,
+            **narrow,
         )
+    fetch_page.accepts_since = True
 
     # SIGTERM from a supervisor (systemd, k8s, harness wrapper) should
     # exit cleanly, not hard-kill the process mid-write.

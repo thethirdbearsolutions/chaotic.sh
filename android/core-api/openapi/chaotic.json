@@ -2181,7 +2181,7 @@
           "issues"
         ],
         "summary": "List Team Activities",
-        "description": "List recent activities for a team (issues and documents), optionally filtered by project.",
+        "description": "List recent activities for a team (issues and documents), newest first.\n\nOptionally narrowed to a project; to one issue (``issue_id``: that\nissue's activities only) or one document (``document_id``); and to\nrows created at or after ``since`` (ISO 8601; encode a ``+`` offset as\n%2B, or use ``Z``). `chaotic await issue X` passes\nthe issue and its poll floor, so a poll reads that one issue's new\nrows instead of the whole project's feed (CHT-2244). A server that\npredates these filters ignores them, and await still filters\nclient-side.",
         "operationId": "list_team_activities_api_issues_activities_get",
         "security": [
           {
@@ -2204,6 +2204,8 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 5000,
+              "minimum": 0,
               "default": 0,
               "title": "Skip"
             }
@@ -2214,6 +2216,8 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
               "default": 50,
               "title": "Limit"
             }
@@ -2232,6 +2236,55 @@
                 }
               ],
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "issue_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Issue Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           }
         ],

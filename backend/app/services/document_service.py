@@ -549,18 +549,27 @@ class DocumentService:
 
     async def list_team_activities(
         self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None,
+        *, document_id: str | None = None, since: datetime | None = None,
     ) -> list[OxydeDocumentActivity]:
-        """List document activities for a team, optionally filtered by project."""
+        """List document activities for a team, newest first.
+
+        Optionally narrowed to a project, to one document, and to rows
+        created at or after ``since`` (what a `chaotic await` poll asks
+        for, CHT-2244).
+        """
+        filters: dict = {"team_id": team_id}
         if project_id:
             # Scope through the joined document in SQL. This used to load
             # every document in the project, bodies included, to collect
             # their ids, on every `await` poll (CHT-2242).
-            return await OxydeDocumentActivity.objects.filter(
-                team_id=team_id, document__project_id=project_id,
-            ).join("user", "document").order_by("-created_at").offset(skip).limit(limit).all()
+            filters["document__project_id"] = project_id
+        if document_id:
+            filters["document_id"] = document_id
+        if since is not None:
+            filters["created_at__gte"] = since
         return await OxydeDocumentActivity.objects.filter(
-            team_id=team_id
-        ).join("user", "document").order_by("-created_at").offset(skip).limit(limit).all()
+            **filters,
+        ).join("user", "document").order_by("-created_at", "-id").offset(skip).limit(limit).all()
 
 
 class _DictObj:

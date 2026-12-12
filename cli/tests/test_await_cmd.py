@@ -1611,3 +1611,129 @@ class TestDocScopeForProjectScopedKeys:
         me = {"is_agent": True, "agent_project_id": "p9", "agent_team_id": "team_2"}
         assert self._run(monkeypatch, ["team"], me=me)["project_id"] is None
         assert self._run(monkeypatch, ["docs"], me=me)["project_id"] is None
+
+
+# ---------------------------------------------------------------------------
+# Server-side narrowing (CHT-2244)
+# ---------------------------------------------------------------------------
+
+
+class TestServerSideNarrowing:
+    """`await issue X` asks the server for X's rows since the poll floor,
+    instead of the whole project's feed every 5 s (CHT-2239)."""
+
+    def _run(self, monkeypatch, events):
+        import click
+        from click.testing import CliRunner
+
+        calls: list[dict] = []
+
+        class Client:
+            def get_issue_by_identifier(self, identifier):
+                return {"id": "iss_1", "team_id": "team_1", "project_id": "proj_1"}
+
+            def get_team_activities(self, **kw):
+                calls.append(kw)
+                return list(events)
+
+        monkeypatch.setattr(await_cmd, "_resolve_principal_id", lambda: "me")
+        monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
+            "get_current_team": staticmethod(lambda: "team_1"),
+            "get_current_project": staticmethod(lambda: "proj_1"),
+        }))
+        monkeypatch.setattr(await_cmd, "_client", lambda: Client())
+
+        @click.group()
+        def root():
+            pass
+
+        await_cmd.register(root)
+        result = CliRunner().invoke(root, ["await", "issue", "CHT-1", "--json", "--timeout", "1s"])
+        return result, calls
+
+    def test_issue_wait_sends_the_issue_and_the_floor(self, monkeypatch):
+        soon = datetime.now(timezone.utc) + timedelta(hours=1)
+        event = _event("e1", soon, activity_type="commented", user_id="someone-else", issue_id="iss_1")
+        before = datetime.now(timezone.utc) - timedelta(seconds=5)
+        result, calls = self._run(monkeypatch, [event])
+        assert result.exit_code == 0, result.output
+        kw = calls[0]
+        assert kw["issue_id"] == "iss_1"
+        assert kw["project_id"] == "proj_1"
+        assert "document_id" not in kw
+        since = datetime.fromisoformat(kw["since"])
+        assert since.tzinfo is not None
+        assert before <= since <= datetime.now(timezone.utc)
+
+    def test_a_server_that_ignores_the_filters_still_cannot_wake_it_wrongly(self, monkeypatch):
+        """Another issue's event, as an older server would send it."""
+        soon = datetime.now(timezone.utc) + timedelta(hours=1)
+        other = _event("e2", soon, activity_type="commented", user_id="someone-else", issue_id="iss_2")
+        result, _ = self._run(monkeypatch, [other])
+        assert result.exit_code == 124
+
+    def test_plain_fetchers_are_called_without_since(self):
+        seen = []
+
+        def fetch(skip, limit):
+            seen.append((skip, limit))
+            return []
+
+        floor = datetime.now(timezone.utc)
+        assert await_cmd._fetch_new_pages(fetch, floor) == []
+        assert seen == [(0, await_cmd._PAGE_LIMIT)]
+
+    def test_since_aware_fetchers_get_the_floor(self):
+        seen = []
+
+        def fetch(skip, limit, since=None):
+            seen.append(since)
+            return []
+
+        fetch.accepts_since = True
+        floor = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+        await_cmd._fetch_new_pages(fetch, floor)
+        assert seen == [floor]
+
+    def _run_cmd(self, monkeypatch, argv):
+        import click
+        from click.testing import CliRunner
+
+        calls: list[dict] = []
+
+        class Client:
+            def get_document(self, document_id):
+                return {"id": document_id, "team_id": "team_1", "project_id": "proj_1"}
+
+            def get_team_activities(self, **kw):
+                calls.append(kw)
+                return []
+
+        monkeypatch.setattr(await_cmd, "_resolve_principal_id", lambda: "me")
+        monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
+            "get_current_team": staticmethod(lambda: "team_1"),
+            "get_current_project": staticmethod(lambda: "proj_1"),
+            "key_project": staticmethod(lambda: None),
+        }))
+        monkeypatch.setattr(await_cmd, "_client", lambda: Client())
+
+        @click.group()
+        def root():
+            pass
+
+        await_cmd.register(root)
+        CliRunner().invoke(root, ["await", *argv, "--json", "--timeout", "1s"])
+        return calls
+
+    def test_doc_wait_sends_the_document(self, monkeypatch):
+        calls = self._run_cmd(monkeypatch, ["doc", "doc_1"])
+        assert calls, "await doc never polled"
+        assert calls[0]["document_id"] == "doc_1"
+        assert "issue_id" not in calls[0]
+        assert datetime.fromisoformat(calls[0]["since"]).tzinfo is not None
+
+    def test_project_wait_sends_the_floor_but_no_row(self, monkeypatch):
+        calls = self._run_cmd(monkeypatch, ["issues"])
+        assert calls, "await issues never polled"
+        assert "issue_id" not in calls[0] and "document_id" not in calls[0]
+        assert calls[0]["since"]
