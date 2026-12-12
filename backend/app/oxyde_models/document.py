@@ -59,6 +59,11 @@ class OxydeDocumentActivity(Model):
     class Meta:
         is_table = True
         table_name = "document_activities"
+        indexes = [
+            # The document half of the activity feed (CHT-2243).
+            Index(("team_id", "created_at"), name="ix_document_activities_team_created"),
+            Index(("document_id", "created_at"), name="ix_document_activities_document_created"),
+        ]
 
 
 class OxydeDocumentIssue(Model):
