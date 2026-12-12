@@ -90,6 +90,28 @@ class OxydeIssueComment(Model):
         ]
 
 
+class OxydeIssueCommentRecipient(Model):
+    """Who an issue comment's @mentions reached, resolved once, in the
+    comment's own transaction (CHT-2247). A comment with no rows here
+    mentioned nobody it could reach: a broadcast, to `await --for-me`.
+    The MENTION inbox entries are written from the same resolution."""
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()), db_pk=True)
+    comment: OxydeIssueComment | None = Field(default=None, db_on_delete="CASCADE")
+    # SET NULL, as for every record of who (CHT-1427): a comment whose
+    # only recipient was deleted stays addressed, not a broadcast.
+    user: OxydeUser | None = Field(default=None, db_on_delete="SET NULL")
+
+    class Meta:
+        is_table = True
+        table_name = "issue_comment_recipients"
+        indexes = [
+            # One row per (comment, recipient); also what `--for-me`
+            # probes, by comment then user.
+            Index(("comment_id", "user_id"), unique=True, name="uq_issue_comment_recipient"),
+        ]
+
+
 class OxydeIssueActivity(Model):
     """Activity log for issues."""
 
@@ -100,6 +122,10 @@ class OxydeIssueActivity(Model):
     field_name: str | None = Field(default=None)
     old_value: str | None = Field(default=None)
     new_value: str | None = Field(default=None)
+    # The comment a COMMENTED row records (CHT-2247); None on every other
+    # type and on rows written before it. Not a foreign key: deleting a
+    # comment leaves its history row, as before.
+    comment_id: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Meta:

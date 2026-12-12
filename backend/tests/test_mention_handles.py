@@ -676,15 +676,35 @@ class TestMentionWarnings:
         assert r.json()["warnings"] == []
         assert len(broadcast) == 3 and all("warnings" not in p for p in broadcast)
 
-    async def test_a_failed_fan_out_still_saves_the_comment(
+    async def test_a_failed_resolution_still_saves_the_comment(
         self, db, test_issue, test_user, monkeypatch,
     ):
-        async def boom(self, **kw):
-            raise RuntimeError("inbox down")
+        """It is saved addressed to nobody: a broadcast to `--for-me`
+        waiters, which over-wakes rather than losing the comment."""
+        from app.oxyde_models import OxydeIssueCommentRecipient
 
-        monkeypatch.setattr(InboxService, "notify_mentions", boom)
+        async def boom(self, **kw):
+            raise RuntimeError("directory down")
+
+        monkeypatch.setattr(InboxService, "resolve_mentions", boom)
         warnings: list[str] = []
         comment = await IssueService().create_comment(
             test_issue.id, IssueCommentCreate(content="@nobody"), author_id=test_user.id, warnings=warnings,
         )
         assert comment.content == "@nobody" and warnings == []
+        assert await OxydeIssueCommentRecipient.objects.filter(comment_id=comment.id).count() == 0
+
+    async def test_a_failed_inbox_write_still_saves_the_comment(
+        self, db, test_issue, test_user, monkeypatch,
+    ):
+        async def boom(self, **kw):
+            raise RuntimeError("inbox down")
+
+        monkeypatch.setattr(InboxService, "write_mention_entries", boom)
+        warnings: list[str] = []
+        comment = await IssueService().create_comment(
+            test_issue.id, IssueCommentCreate(content="@nobody"), author_id=test_user.id, warnings=warnings,
+        )
+        assert comment.content == "@nobody"
+        # The resolution itself succeeded, so its warning still reaches the author.
+        assert len(warnings) == 1 and "@nobody" in warnings[0]

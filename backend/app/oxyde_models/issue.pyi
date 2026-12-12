@@ -1770,6 +1770,555 @@ class OxydeIssueCommentManager(QueryManager[OxydeIssueComment]):
         ...
 
 
+class OxydeIssueCommentRecipient(Model):
+    class Meta:
+        is_table: bool
+        table_name: str
+    id: str
+    comment: OxydeIssueComment | None
+    user: OxydeUser | None
+    comment_id: str | None
+    user_id: str | None
+    objects: ClassVar["OxydeIssueCommentRecipientManager"]
+
+
+class OxydeIssueCommentRecipientQuery(Query[OxydeIssueCommentRecipient]):
+    """Type-safe Query for OxydeIssueCommentRecipient model."""
+
+    # Query building methods (sync, return Query)
+
+    def filter(
+        self,
+        *args: Any,
+        comment: OxydeIssueComment | None = None,
+        comment__in: list[OxydeIssueComment] | None = None,
+        comment__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> "OxydeIssueCommentRecipientQuery":
+        """Filter by Q-expressions or field lookups."""
+        ...
+
+    def exclude(
+        self,
+        *args: Any,
+        comment: OxydeIssueComment | None = None,
+        comment__in: list[OxydeIssueComment] | None = None,
+        comment__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> "OxydeIssueCommentRecipientQuery":
+        """Exclude objects matching field lookups."""
+        ...
+
+    def order_by(self, *fields: Literal["comment", "-comment", "comment_id", "-comment_id", "id", "-id", "user", "-user", "user_id", "-user_id"]) -> "OxydeIssueCommentRecipientQuery":  # type: ignore[override]
+        """Order results by fields."""
+        ...
+
+    def limit(self, n: int) -> "OxydeIssueCommentRecipientQuery":
+        """Limit number of results."""
+        ...
+
+    def offset(self, n: int) -> "OxydeIssueCommentRecipientQuery":
+        """Skip first n results."""
+        ...
+
+    def distinct(self, value: bool = True) -> "OxydeIssueCommentRecipientQuery":
+        """Return distinct results."""
+        ...
+
+    def select(self, *fields: Literal["comment", "comment_id", "id", "user", "user_id"]) -> "OxydeIssueCommentRecipientQuery":  # type: ignore[override]
+        """Select specific fields."""
+        ...
+
+    def join(self, *paths: str) -> "OxydeIssueCommentRecipientQuery":
+        """Perform LEFT JOIN for relations."""
+        ...
+
+    def prefetch(self, *paths: str) -> "OxydeIssueCommentRecipientQuery":
+        """Prefetch related objects (separate queries)."""
+        ...
+
+    def for_update(self) -> "OxydeIssueCommentRecipientQuery":
+        """Add FOR UPDATE lock to query."""
+        ...
+
+    def for_share(self) -> "OxydeIssueCommentRecipientQuery":
+        """Add FOR SHARE lock to query."""
+        ...
+
+    def annotate(self, **annotations: Any) -> "OxydeIssueCommentRecipientQuery":
+        """Add computed fields using aggregate functions."""
+        ...
+
+    def group_by(self, *fields: Literal["comment", "comment_id", "id", "user", "user_id"]) -> "OxydeIssueCommentRecipientQuery":  # type: ignore[override]
+        """Add GROUP BY clause."""
+        ...
+
+    def having(self, *q_exprs: Any, **kwargs: Any) -> "OxydeIssueCommentRecipientQuery":
+        """Add HAVING clause for filtering grouped results."""
+        ...
+
+    def values(self, *fields: Literal["comment", "comment_id", "id", "user", "user_id"]) -> "OxydeIssueCommentRecipientQuery":  # type: ignore[override]
+        """Return dicts instead of models."""
+        ...
+
+    def values_list(self, *fields: Literal["comment", "comment_id", "id", "user", "user_id"], flat: bool = False) -> "OxydeIssueCommentRecipientQuery":  # type: ignore[override]
+        """Return tuples/values instead of models."""
+        ...
+
+    # Terminal methods (async, execute query)
+
+    async def all(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> list[OxydeIssueCommentRecipient]:
+        """Execute query and return all results."""
+        ...
+
+    async def first(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeIssueCommentRecipient | None:
+        """Execute query and return first result."""
+        ...
+
+    async def last(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeIssueCommentRecipient | None:
+        """Execute query and return last result."""
+        ...
+
+    async def count(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Count matching objects."""
+        ...
+
+    async def sum(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate sum of field values."""
+        ...
+
+    async def avg(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate average of field values."""
+        ...
+
+    async def max(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get maximum field value."""
+        ...
+
+    async def min(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get minimum field value."""
+        ...
+
+    async def update(  # type: ignore[override]
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        **values: Any,
+    ) -> int:
+        """Update matching objects."""
+        ...
+
+    async def increment(
+        self,
+        field: str,
+        by: int | float = 1,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Atomically increment a field value."""
+        ...
+
+    async def delete(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Delete matching objects."""
+        ...
+
+class OxydeIssueCommentRecipientManager(QueryManager[OxydeIssueCommentRecipient]):
+    """Type-safe Manager for OxydeIssueCommentRecipient model."""
+
+    # Query building methods (sync, return Query)
+
+    def query(self) -> OxydeIssueCommentRecipientQuery:
+        """Return a Query builder for this model."""
+        ...
+
+    def filter(
+        self,
+        *args: Any,
+        comment: OxydeIssueComment | None = None,
+        comment__in: list[OxydeIssueComment] | None = None,
+        comment__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> OxydeIssueCommentRecipientQuery:
+        """Filter by Q-expressions or field lookups."""
+        ...
+
+    def exclude(
+        self,
+        *args: Any,
+        comment: OxydeIssueComment | None = None,
+        comment__in: list[OxydeIssueComment] | None = None,
+        comment__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> OxydeIssueCommentRecipientQuery:
+        """Exclude objects matching field lookups."""
+        ...
+
+    def values(self, *fields: Literal["comment", "comment_id", "id", "user", "user_id"]) -> OxydeIssueCommentRecipientQuery:  # type: ignore[override]
+        """Return dicts instead of models."""
+        ...
+
+    def values_list(self, *fields: Literal["comment", "comment_id", "id", "user", "user_id"], flat: bool = False) -> OxydeIssueCommentRecipientQuery:  # type: ignore[override]
+        """Return tuples/values instead of models."""
+        ...
+
+    def distinct(self, distinct: bool = True) -> OxydeIssueCommentRecipientQuery:
+        """Return distinct results."""
+        ...
+
+    def join(self, *paths: str) -> OxydeIssueCommentRecipientQuery:
+        """Perform LEFT JOIN for relations."""
+        ...
+
+    def prefetch(self, *paths: str) -> OxydeIssueCommentRecipientQuery:
+        """Prefetch related objects (separate queries)."""
+        ...
+
+    def for_update(self) -> OxydeIssueCommentRecipientQuery:
+        """Add FOR UPDATE lock to query."""
+        ...
+
+    def for_share(self) -> OxydeIssueCommentRecipientQuery:
+        """Add FOR SHARE lock to query."""
+        ...
+
+    # Terminal methods (async, execute query)
+
+    async def get(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> OxydeIssueCommentRecipient:
+        """Get single object matching lookups."""
+        ...
+
+    async def get_or_none(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> OxydeIssueCommentRecipient | None:
+        """Get object or None if not found."""
+        ...
+
+    async def get_or_create(
+        self,
+        *,
+        defaults: dict[str, Any] | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> tuple[OxydeIssueCommentRecipient, bool]:
+        """Get object or create if not found. Returns (object, created)."""
+        ...
+
+    async def update_or_create(
+        self,
+        *,
+        defaults: dict[str, Any] | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> tuple[OxydeIssueCommentRecipient, bool]:
+        """Get object, create if missing, or update it when defaults are provided."""
+        ...
+
+    async def all(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        mode: str = "models",
+    ) -> list[OxydeIssueCommentRecipient]:
+        """Get all objects."""
+        ...
+
+    async def first(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeIssueCommentRecipient | None:
+        """Get first object."""
+        ...
+
+    async def last(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeIssueCommentRecipient | None:
+        """Get last object."""
+        ...
+
+    async def count(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Count all objects."""
+        ...
+
+    async def sum(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate sum of field values."""
+        ...
+
+    async def avg(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate average of field values."""
+        ...
+
+    async def max(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get maximum field value."""
+        ...
+
+    async def min(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get minimum field value."""
+        ...
+
+    async def create(  # type: ignore[override]
+        self,
+        *,
+        instance: OxydeIssueCommentRecipient | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+        comment: OxydeIssueComment | None = None,
+        comment_id: str | None = None,
+        id: str | None = None,
+        user: OxydeUser | None = None,
+        user_id: str | None = None,
+    ) -> OxydeIssueCommentRecipient:
+        """Create new object."""
+        ...
+
+    async def bulk_create(  # type: ignore[override]
+        self,
+        objects: list[OxydeIssueCommentRecipient],
+        *,
+        batch_size: int | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> list[OxydeIssueCommentRecipient]:
+        """Bulk create objects."""
+        ...
+
+    async def bulk_update(  # type: ignore[override]
+        self,
+        objects: list[OxydeIssueCommentRecipient],
+        fields: list[str],
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Bulk update objects."""
+        ...
+
+
 class OxydeIssueActivity(Model):
     class Meta:
         is_table: bool
@@ -1781,6 +2330,7 @@ class OxydeIssueActivity(Model):
     field_name: str | None
     old_value: str | None
     new_value: str | None
+    comment_id: str | None
     created_at: datetime
     issue_id: str | None
     user_id: str | None
@@ -1798,6 +2348,16 @@ class OxydeIssueActivityQuery(Query[OxydeIssueActivity]):
         activity_type: ActivityType | None = None,
         activity_type__in: list[ActivityType] | None = None,
         activity_type__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -1886,6 +2446,16 @@ class OxydeIssueActivityQuery(Query[OxydeIssueActivity]):
         activity_type: ActivityType | None = None,
         activity_type__in: list[ActivityType] | None = None,
         activity_type__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -1968,7 +2538,7 @@ class OxydeIssueActivityQuery(Query[OxydeIssueActivity]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["activity_type", "-activity_type", "created_at", "-created_at", "field_name", "-field_name", "id", "-id", "issue", "-issue", "issue_id", "-issue_id", "new_value", "-new_value", "old_value", "-old_value", "user", "-user", "user_id", "-user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["activity_type", "-activity_type", "comment_id", "-comment_id", "created_at", "-created_at", "field_name", "-field_name", "id", "-id", "issue", "-issue", "issue_id", "-issue_id", "new_value", "-new_value", "old_value", "-old_value", "user", "-user", "user_id", "-user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -1984,7 +2554,7 @@ class OxydeIssueActivityQuery(Query[OxydeIssueActivity]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["activity_type", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["activity_type", "comment_id", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -2008,7 +2578,7 @@ class OxydeIssueActivityQuery(Query[OxydeIssueActivity]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["activity_type", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["activity_type", "comment_id", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -2016,11 +2586,11 @@ class OxydeIssueActivityQuery(Query[OxydeIssueActivity]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["activity_type", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["activity_type", "comment_id", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> "OxydeIssueActivityQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["activity_type", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"], flat: bool = False) -> "OxydeIssueActivityQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["activity_type", "comment_id", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"], flat: bool = False) -> "OxydeIssueActivityQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -2147,6 +2717,16 @@ class OxydeIssueActivityManager(QueryManager[OxydeIssueActivity]):
         activity_type: ActivityType | None = None,
         activity_type__in: list[ActivityType] | None = None,
         activity_type__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -2235,6 +2815,16 @@ class OxydeIssueActivityManager(QueryManager[OxydeIssueActivity]):
         activity_type: ActivityType | None = None,
         activity_type__in: list[ActivityType] | None = None,
         activity_type__isnull: bool | None = None,
+        comment_id: str | None = None,
+        comment_id__contains: str | None = None,
+        comment_id__icontains: str | None = None,
+        comment_id__startswith: str | None = None,
+        comment_id__istartswith: str | None = None,
+        comment_id__endswith: str | None = None,
+        comment_id__iendswith: str | None = None,
+        comment_id__iexact: str | None = None,
+        comment_id__in: list[str] | None = None,
+        comment_id__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -2317,11 +2907,11 @@ class OxydeIssueActivityManager(QueryManager[OxydeIssueActivity]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["activity_type", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> OxydeIssueActivityQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["activity_type", "comment_id", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"]) -> OxydeIssueActivityQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["activity_type", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"], flat: bool = False) -> OxydeIssueActivityQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["activity_type", "comment_id", "created_at", "field_name", "id", "issue", "issue_id", "new_value", "old_value", "user", "user_id"], flat: bool = False) -> OxydeIssueActivityQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -2473,6 +3063,7 @@ class OxydeIssueActivityManager(QueryManager[OxydeIssueActivity]):
         client: Any | None = None,
         using: str | None = None,
         activity_type: ActivityType | None = None,
+        comment_id: str | None = None,
         created_at: datetime | None = None,
         field_name: str | None = None,
         id: str | None = None,

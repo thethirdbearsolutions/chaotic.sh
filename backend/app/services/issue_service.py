@@ -20,6 +20,7 @@ from app.utils.markdown import strip_code_spans
 from app.oxyde_models.issue import (
     OxydeIssue,
     OxydeIssueComment,
+    OxydeIssueCommentRecipient,
     OxydeIssueActivity,
     OxydeIssueRelation,
     OxydeIssueLabel,
@@ -2843,53 +2844,82 @@ class IssueService:
         *, warnings: list[str] | None = None,
     ) -> OxydeIssueComment:
         """Create a comment on an issue. `warnings`, when given, receives
-        the author's @mention warnings (CHT-1735, see notify_mentions)."""
+        the author's @mention warnings (CHT-1735, see notify_mentions).
+
+        Who the comment's @mentions reach is resolved once and recorded in
+        the comment's own transaction (OxydeIssueCommentRecipient,
+        CHT-2247), so `await --for-me` never sees the comment before its
+        recipients. The inbox entries are written from that result after
+        commit. A failed resolution records nobody (the comment reads as a
+        broadcast) rather than losing the comment.
+        """
+        from app.services.inbox_service import InboxService
+
+        inbox = InboxService()
+        issue = project = author = None
+        recipient_ids: list[str] = []
+        mention_warnings: list[str] = []
         async with atomic():
             comment = await OxydeIssueComment.objects.create(
                 issue_id=issue_id,
                 author_id=author_id,
                 content=comment_in.content,
             )
+            try:
+                issue, project, author = await self._comment_context(issue_id, author_id)
+                if issue is not None:
+                    recipient_ids, mention_warnings = await inbox.resolve_mentions(
+                        content=comment_in.content, team_id=project.team_id, author=author,
+                        project_id=issue.project_id,
+                    )
+            except Exception:
+                logger.exception(
+                    "Failed to resolve mentions for issue=%s comment=%s", issue_id, comment.id,
+                )
+                issue, recipient_ids, mention_warnings = None, [], []
+            for user_id in recipient_ids:
+                await OxydeIssueCommentRecipient.objects.create(comment_id=comment.id, user_id=user_id)
             await OxydeIssueActivity.objects.create(
                 issue_id=issue_id,
                 user_id=author_id,
                 activity_type=ActivityType.COMMENTED,
                 field_name="comment",
                 new_value=comment_in.content,
+                comment_id=comment.id,
             )
         await comment.refresh()
 
-        try:
-            mention_warnings = await self._notify_comment_mentions(issue_id, comment_in.content, author_id)
-        except Exception:
-            logger.exception(
-                "Failed to write mention inbox entries for issue=%s comment=%s",
-                issue_id, comment.id,
-            )
-        else:
+        if issue is not None:
+            try:
+                await inbox.write_mention_entries(
+                    recipient_ids=recipient_ids, content=comment_in.content,
+                    team_id=project.team_id, author=author, issue=issue,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to write mention inbox entries for issue=%s comment=%s",
+                    issue_id, comment.id,
+                )
             if warnings is not None:
                 warnings.extend(mention_warnings)
 
         return await self.get_comment_by_id(comment.id)
 
-    async def _notify_comment_mentions(self, issue_id: str, content: str, author_id: str) -> list[str]:
-        """CHT-1250: @mention fan-out for an issue comment; returns the
-        author's warnings."""
-        from app.services.inbox_service import InboxService
+    async def _comment_context(self, issue_id: str, author_id: str):
+        """The issue, its project and the author a comment's mentions are
+        resolved against; (None, None, None) when any is gone."""
         from app.services.user_service import UserService
 
         issue = await self.get_by_id(issue_id)
         if issue is None:
-            return []
+            return None, None, None
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
-            return []
+            return None, None, None
         author = await UserService().get_by_id(author_id)
         if author is None:
-            return []
-        return await InboxService().notify_mentions(
-            content=content, team_id=project.team_id, author=author, issue=issue,
-        )
+            return None, None, None
+        return issue, project, author
 
     async def get_comment_by_id(self, comment_id: str) -> OxydeIssueComment | None:
         """Get comment by ID."""

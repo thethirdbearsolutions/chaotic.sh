@@ -677,7 +677,25 @@ class InboxService:
     ) -> list[str]:
         """Parse @handles out of `content`; write a MENTION entry for each
         principal they resolve to (excluding the author). Exactly one of
-        issue/document should be given.
+        issue/document should be given. Returns the author's warnings
+        (see resolve_mentions).
+        """
+        project_id = issue.project_id if issue is not None else document.project_id
+        recipient_ids, warnings = await self.resolve_mentions(
+            content=content, team_id=team_id, author=author, project_id=project_id,
+        )
+        await self.write_mention_entries(
+            recipient_ids=recipient_ids, content=content, team_id=team_id, author=author,
+            issue=issue, document=document,
+        )
+        return warnings
+
+    async def resolve_mentions(
+        self, *, content: str, team_id: str, author, project_id: str | None,
+    ) -> tuple[list[str], list[str]]:
+        """Who the @handles in `content` reach, and the author's warnings.
+        Reads only: an issue comment records the result in its own
+        transaction (CHT-2247) before the entries are written.
 
         Humans and agents (session identities included) are resolved by
         app.services.mention_handles (CHT-1731): a handle reaches the one
@@ -701,10 +719,9 @@ class InboxService:
         ))
         tokens = [t for t in tokens if t]
         if not tokens:
-            return []
+            return [], []
 
         directory = await MentionDirectory.for_team(team_id)
-        project_id = issue.project_id if issue is not None else document.project_id
         matched: dict[str, None] = {}
         unreached: list[str] = []
         for token in tokens:
@@ -737,9 +754,17 @@ class InboxService:
                 f"This comment mentions {len(matched)} members; only the first "
                 f"{MAX_MENTION_RECIPIENTS} were notified."
             )
-        matched_user_ids = list(matched)[:MAX_MENTION_RECIPIENTS]
-        if not matched_user_ids:
-            return warnings
+        return list(matched)[:MAX_MENTION_RECIPIENTS], warnings
+
+    async def write_mention_entries(
+        self, *, recipient_ids: list[str], content: str, team_id: str, author,
+        issue=None, document=None,
+    ) -> None:
+        """A MENTION inbox entry, broadcast and push for each recipient
+        resolve_mentions found."""
+        if not recipient_ids:
+            return
+        project_id = issue.project_id if issue is not None else document.project_id
 
         if issue is not None:
             title = f"{author.name} mentioned you in {issue.identifier}"
@@ -752,7 +777,7 @@ class InboxService:
 
         snippet = (content or "")[:280]
         created = []
-        for user_id in matched_user_ids:
+        for user_id in recipient_ids:
             entry = await OxydeInboxEntry.objects.create(
                 recipient_user_id=user_id,
                 kind=InboxEntryKind.MENTION,
@@ -767,7 +792,6 @@ class InboxService:
             created.append(entry)
             await self._broadcast(team_id, "created", entry)
         await self._push(created, author.id)
-        return warnings
 
     async def resolve_gate_or_review(
         self, *, ritual_id: str, issue_id: str, recipient_user_id: str | None = None,
