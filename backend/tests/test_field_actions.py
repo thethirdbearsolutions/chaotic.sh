@@ -18,6 +18,8 @@ from app.auth.field_actions import (
     Need,
     agent_picture_actions,
     agent_update_actions,
+    claim_transition_actions,
+    close_transition_actions,
     comment_update_actions,
     document_update_actions,
     issue_batch_update_actions,
@@ -94,6 +96,27 @@ def test_status_unchanged_needs_nothing():
 def test_status_follows_children_on_a_pinned_epic_is_update_status():
     s = state(issue_type=IssueType.EPIC, status_pinned=True)
     assert acts(issue_update_actions(IssueUpdate(status_follows_children=True), s, ME)) == ["issue.update_status"]
+
+
+def test_making_an_issue_an_epic_rederives_its_status():
+    # PR #634 review, C1: the service re-derives a new epic's status.
+    s = state(status=IssueStatus.IN_REVIEW)
+    assert issue_update_actions(IssueUpdate(issue_type=IssueType.EPIC), s, ME) == (
+        Need("issue.update_fields"), Need("issue.update_status"))
+    assert issue_update_actions(
+        IssueUpdate(issue_type=IssueType.EPIC, status_follows_children=True), s, ME) == (
+        Need("issue.update_fields"), Need("issue.update_status"))
+
+
+def test_an_epic_with_a_status_sent_is_pinned_not_rederived():
+    s = state(status=IssueStatus.IN_REVIEW)
+    assert issue_update_actions(IssueUpdate(issue_type=IssueType.EPIC, status=IssueStatus.TODO), s, ME) == (
+        Need("issue.update_fields"), Need("issue.update_status", status=IssueStatus.TODO))
+
+
+def test_a_closed_issue_made_an_epic_keeps_its_status():
+    s = state(status=IssueStatus.DONE)
+    assert acts(issue_update_actions(IssueUpdate(issue_type=IssueType.EPIC), s, ME)) == ["issue.update_fields"]
 
 
 def test_status_follows_children_on_an_unpinned_epic_or_a_task_needs_nothing():
@@ -272,10 +295,19 @@ def test_batch_add_labels_applies_only_the_new_ones():
 
 
 @pytest.mark.parametrize("field,value", [
-    ("title", "t"), ("content", "c"), ("icon", "x"), ("project_id", "p"), ("sprint_id", "s"),
+    ("title", "t"), ("content", "c"), ("icon", "x"), ("sprint_id", "s"),
 ])
 def test_document_fields_are_doc_update(field, value):
-    assert acts(document_update_actions(DocumentUpdate(**{field: value}))) == ["doc.update"]
+    assert acts(document_update_actions(DocumentUpdate(**{field: value}), "p")) == ["doc.update"]
+
+
+def test_moving_a_document_is_also_judged_on_the_target_project():
+    # PR #634 review, I2: projects_in must see where the document goes.
+    assert document_update_actions(DocumentUpdate(project_id="q"), "p") == (
+        Need("doc.update"), Need("doc.update", moves_to_project=True, project_id="q"))
+    assert document_update_actions(DocumentUpdate(project_id=None), "p") == (
+        Need("doc.update"), Need("doc.update", moves_to_project=True, project_id=None))
+    assert document_update_actions(DocumentUpdate(project_id="p"), "p") == (Need("doc.update"),)
 
 
 def test_empty_document_update_needs_nothing():
@@ -321,8 +353,37 @@ def test_attest_that_triggers_nothing_is_attest_alone():
 
 
 def test_attest_that_applies_a_close_needs_the_close():
-    close = issue_update_actions(IssueUpdate(status=IssueStatus.DONE), state(), ME)
+    close = close_transition_actions(state(), clearer_id=ME)
     assert acts(ritual_actions("ritual.attest", applies=close)) == ["issue.close", "ritual.attest"]
+
+
+def test_a_cleared_claim_assigns_and_leases_the_requester():
+    # PR #634 review, I1: the approver is not the claimant.
+    needs = claim_transition_actions(state(), requester_id=OTHER, requester_can_hold=True, clearer_id=ME)
+    assert acts(needs) == ["issue.update_status", "issue.assign", "issue.lease"]
+
+
+def test_a_cleared_claim_on_someone_elses_ticket_only_moves_it():
+    s = state(assignee_id="third")
+    needs = claim_transition_actions(s, requester_id=OTHER, requester_can_hold=True, clearer_id=ME)
+    assert acts(needs) == ["issue.update_status"]
+
+
+def test_a_cleared_claim_takes_over_a_lapsed_claim():
+    s = state(assignee_id="third", claimed_at=SOON)
+    needs = claim_transition_actions(s, requester_id=OTHER, requester_can_hold=True, clearer_id=ME)
+    assert acts(needs) == ["issue.update_status", "issue.assign", "issue.lease"]
+
+
+def test_a_cleared_claim_for_a_requester_who_cannot_hold_it_only_moves_it():
+    needs = claim_transition_actions(state(), requester_id=OTHER, requester_can_hold=False, clearer_id=ME)
+    assert acts(needs) == ["issue.update_status"]
+
+
+def test_transitions_on_a_ticket_already_there_need_nothing():
+    assert claim_transition_actions(
+        state(status=IssueStatus.IN_PROGRESS), requester_id=OTHER, requester_can_hold=True, clearer_id=ME) == ()
+    assert close_transition_actions(state(status=IssueStatus.DONE), clearer_id=ME) == ()
 
 
 def test_a_ritual_call_that_clears_limbo_rotates_the_sprint():
@@ -382,7 +443,7 @@ def test_batch_needs_are_declared_by_batch_update_issues():
 
 
 def test_document_comment_and_agent_needs_are_declared():
-    assert set(acts(document_update_actions(DocumentUpdate(title="t")))) <= _declared(
+    assert set(acts(document_update_actions(DocumentUpdate(title="t", project_id="q"), "p"))) <= _declared(
         "app.api.documents.update_document")
     assert set(acts(comment_update_actions())) <= _declared("app.api.issues.update_comment")
     assert set(acts(comment_update_actions())) <= _declared("app.api.documents.update_comment")
@@ -430,3 +491,106 @@ async def test_lease_need_matches_what_the_service_does(
     after = await IssueService().update(test_issue, update, user_id=test_user.id, skip_ritual_check=True)
     lease_changed = after.lease_expires_at != before.lease_expires_at
     assert ("issue.lease" in needs) == lease_changed, (kwargs, needs, before.lease_expires_at, after.lease_expires_at)
+
+
+# --- Against the real service: every field the state carries -----------
+#
+# PR #634 review, I3: a need is reported exactly when the service changes
+# what it covers. Status (update_status/close), assignee (assign), sprint
+# (sprint.modify) and lease (issue.lease) are compared before and after.
+
+SERVICE_CASES = [
+    # (start status, start type, start assignee, update kwargs)
+    ("in_review", "task", None, {"issue_type": "epic"}),
+    ("in_review", "task", None, {"issue_type": "epic", "status_follows_children": True}),
+    ("todo", "task", None, {"issue_type": "epic", "status": "in_review"}),
+    ("done", "task", None, {"issue_type": "epic"}),
+    ("in_review", "epic", None, {"status_follows_children": True}),
+    ("todo", "task", None, {"status": "done"}),
+    ("todo", "task", None, {"status": "todo", "assignee_id": "ME2"}),
+    ("todo", "task", "ME2", {"assignee_id": None}),
+    ("todo", "task", None, {"sprint_id": "SPRINT"}),
+    ("todo", "task", None, {"status": "in_progress", "assignee_id": "ME"}),
+    ("todo", "task", None, {"title": "x", "priority": "high"}),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("start_status,start_type,start_assignee,kwargs", SERVICE_CASES)
+async def test_needs_match_what_the_service_changes(
+    db, test_issue, test_user, test_user2, test_sprint, start_status, start_type, start_assignee, kwargs,
+):
+    from app.services.issue_service import IssueService
+
+    ids = {"ME": test_user.id, "ME2": test_user2.id, "SPRINT": test_sprint.id, None: None}
+    test_issue.status = IssueStatus(start_status)
+    test_issue.issue_type = IssueType(start_type)
+    test_issue.assignee_id = ids[start_assignee]
+    # An epic whose status was set by hand is pinned, as the service does.
+    test_issue.status_pinned = start_type == "epic"
+    await test_issue.save()
+
+    update = IssueUpdate(**{k: ids.get(v, v) if k in ("assignee_id", "sprint_id") else v for k, v in kwargs.items()})
+    before = IssueState.of(test_issue)
+    needs = acts(issue_update_actions(update, before, test_user.id))
+
+    await IssueService().update(test_issue, update, user_id=test_user.id, skip_ritual_check=True)
+    from app.oxyde_models.issue import OxydeIssue
+    after = await OxydeIssue.objects.get(id=test_issue.id)
+
+    changed = {
+        "status": after.status != before.status,
+        "assign": after.assignee_id != before.assignee_id,
+        "sprint": after.sprint_id != before.sprint_id,
+        "lease": after.lease_expires_at != before.lease_expires_at,
+    }
+    reported = {
+        "status": "issue.update_status" in needs or "issue.close" in needs,
+        "assign": "issue.assign" in needs,
+        "sprint": "sprint.modify" in needs,
+        "lease": "issue.lease" in needs,
+    }
+    assert reported == changed, (kwargs, needs, before.status, after.status)
+
+
+# --- Against the real service: a cleared claim intent ------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requester,assignee,claimed", [
+    ("AGENT", None, False),       # unassigned: the requester takes it
+    ("AGENT", "AGENT", False),    # already the requester's
+    ("AGENT", "ME2", False),      # someone else's, never claimed: stays theirs
+    ("AGENT", "ME2", True),       # someone else's lapsed claim: taken over
+    ("ME2", None, False),         # a requester who cannot hold work here
+])
+async def test_claim_transition_needs_match_apply_intent_transition(
+    db, test_issue, test_user, test_user2, agent_user, requester, assignee, claimed,
+):
+    from datetime import datetime, timezone
+
+    from app.enums import LimboType
+    from app.oxyde_models.issue import OxydeIssue, OxydeTicketLimbo
+    from app.services.issue_service import IssueService
+
+    ids = {"ME2": test_user2.id, "AGENT": agent_user.id, None: None}
+    test_issue.status = IssueStatus.TODO
+    test_issue.assignee_id = ids[assignee]
+    test_issue.claimed_at = datetime.now(timezone.utc) if claimed else None
+    await test_issue.save()
+    service = IssueService()
+    can_hold = await service._can_hold(ids[requester], test_issue.project_id)
+    assert can_hold == (requester == "AGENT")
+    intent = await OxydeTicketLimbo.objects.create(
+        issue_id=test_issue.id, limbo_type=LimboType.CLAIM, requested_by_id=ids[requester],
+    )
+    before = IssueState.of(test_issue)
+    needs = acts(claim_transition_actions(
+        before, requester_id=ids[requester], requester_can_hold=can_hold, clearer_id=test_user.id))
+
+    await service.apply_intent_transition(test_issue.id, LimboType.CLAIM, test_user.id, intent_id=intent.id)
+    after = await OxydeIssue.objects.get(id=test_issue.id)
+
+    assert after.status == IssueStatus.IN_PROGRESS and "issue.update_status" in needs
+    assert ("issue.assign" in needs) == (after.assignee_id != before.assignee_id), needs
+    assert ("issue.lease" in needs) == (after.lease_expires_at != before.lease_expires_at), needs

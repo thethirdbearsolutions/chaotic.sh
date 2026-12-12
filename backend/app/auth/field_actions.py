@@ -27,9 +27,19 @@ Out of scope on purpose:
   epic's status following its children (CHT-1901) when a child is
   created, closed or re-parented. The actor did not ask to change the
   epic; only the child's own needs are judged.
+* Parents the server fills in: the project's default epic on create,
+  and on a non-human close under ``require_epic_on_close`` (CHT-1900).
+  The caller did not send that ``parent_id``.
 * Single-action writes (``POST /issues/{id}/labels`` is ``label.apply``,
   ``DELETE`` of one ``label.remove``): their ``@writes`` declaration is
   already the answer, so they need no mapping.
+
+Constraint context: a ``Need`` carries a status only where a status is
+being set, labels only on ``label.apply``/``label.remove``, and a project
+only when a document moves. A constraint judged on a need that carries
+none of what it reads fails closed: ``status_in`` on ``issue.assign``, or
+``labels_in`` on ``issue.create``, never passes. Rejecting such rules
+when a policy is written belongs with ``authorize()`` (CHT-1439).
 
 Nothing calls these on a request path yet: ``authorize()`` at every
 write is CHT-1439. It fills in what a ``Need`` leaves to the caller (the
@@ -79,6 +89,12 @@ class Need:
     action: str
     status: IssueStatus | None = None
     label_ids: frozenset[str] | None = None
+    # A document moved to another project (or, with project_id None, to
+    # team level): ``projects_in`` is judged on this target as well as
+    # on the subject's own project, so a policy confined to project A
+    # cannot move a document out of it (PR #634 review, I2).
+    moves_to_project: bool = False
+    project_id: str | None = None
 
     def __post_init__(self):
         if self.action not in ACTIONS:
@@ -87,12 +103,13 @@ class Need:
 
 @dataclass(frozen=True)
 class IssueState:
-    """What an issue update is judged against: the row as the service
-    will see it, that is, read before the update and after any lazy
-    lease release the route runs first (``release_lease_if_expired``);
-    an expired but unreleased lease still counts as held, and the
-    service renews or clears it. ``label_ids`` are the issue's current
-    labels."""
+    """What an issue update is judged against: the row as the route
+    reads it before the update. ``PATCH /issues/{id}`` does not release
+    an expired lease first (only reads do), so an expired lease still
+    set on the row counts here as it does in ``IssueService.update``,
+    which renews or clears it. ``claimed_at`` is the claim marker
+    (CHT-1672); a cleared claim intent reads it. ``label_ids`` are the
+    issue's current labels."""
 
     status: IssueStatus
     assignee_id: str | None = None
@@ -101,6 +118,7 @@ class IssueState:
     lease_expires_at: datetime | None = None
     issue_type: IssueType = IssueType.TASK
     status_pinned: bool = False
+    claimed_at: datetime | None = None
 
     @classmethod
     def of(cls, issue, label_ids: Iterable[str] = ()) -> "IssueState":
@@ -113,6 +131,7 @@ class IssueState:
             lease_expires_at=issue.lease_expires_at,
             issue_type=issue.issue_type,
             status_pinned=bool(issue.status_pinned),
+            claimed_at=issue.claimed_at,
         )
 
 
@@ -153,9 +172,10 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
     no acting principal (the service's ``user_id=None``), which never
     self-claims.
 
-    * status: to done or canceled ``issue.close``, else ``issue.update_status``;
-      ``status_follows_children`` on a pinned epic is ``issue.update_status``
-      (the status is re-derived at once).
+    * status: to done or canceled ``issue.close``, else ``issue.update_status``.
+      ``status_follows_children`` on a pinned epic, or making an open issue
+      an epic, is ``issue.update_status`` with no status: the server
+      re-derives it from the children at once.
     * assignee_id ``issue.assign``; sprint_id ``sprint.modify``.
     * label_ids replace the set: ``label.apply`` for those added,
       ``label.remove`` for those dropped.
@@ -177,12 +197,24 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
 
     final_type = data["issue_type"] if "issue_type" in data else state.issue_type
     follow = bool(update.status_follows_children) and final_type == IssueType.EPIC
+    status_moves = False
     if follow:
         data.pop("status", None)
-        if state.status_pinned:
-            needs.append(Need("issue.update_status"))
     elif "status" in data and data["status"] is not None and data["status"] != state.status:
         needs.append(_status_need(data["status"]))
+        status_moves = True
+    # The issue's own status re-derived from its children (CHT-1901): an
+    # epic told to follow them, or an issue made an epic, takes its
+    # derived status at once unless the result is pinned (a status sent
+    # with it pins it) or closed (``derive_epic_status`` leaves both).
+    # Only an epic that already followed has nothing to re-derive. The
+    # target status is the server's, so the need carries none and a
+    # status_in constraint fails closed (PR #634 review, C1).
+    rederives = follow or ("issue_type" in data and final_type == IssueType.EPIC)
+    already_following = state.issue_type == IssueType.EPIC and not state.status_pinned
+    if (rederives and not status_moves and not already_following
+            and state.status not in _CLOSED):
+        needs.append(Need("issue.update_status"))
 
     if "assignee_id" in data and data["assignee_id"] != state.assignee_id:
         needs.append(Need("issue.assign"))
@@ -239,11 +271,19 @@ def issue_batch_update_actions(batch: IssueBatchUpdate, state: IssueState) -> tu
     return _ordered(needs)
 
 
-def document_update_actions(update: DocumentUpdate) -> tuple[Need, ...]:
-    """``PATCH /documents/{id}``: any field sent is ``doc.update``. Moving
-    a document to a project or a sprint changes the document, not the
-    sprint, so it is not ``sprint.modify``."""
-    return (Need("doc.update"),) if update.model_fields_set & DOCUMENT_FIELDS else ()
+def document_update_actions(update: DocumentUpdate, current_project_id: str | None = None) -> tuple[Need, ...]:
+    """``PATCH /documents/{id}``: any field sent is ``doc.update``, judged
+    on the document's project. A ``project_id`` that moves it adds a
+    ``doc.update`` judged on the target (``Need.moves_to_project``).
+    Linking a sprint changes the document, not the sprint, so it is not
+    ``sprint.modify``."""
+    sent = update.model_fields_set
+    if not sent & DOCUMENT_FIELDS:
+        return ()
+    needs = [Need("doc.update")]
+    if "project_id" in sent and update.project_id != current_project_id:
+        needs.append(Need("doc.update", moves_to_project=True, project_id=update.project_id))
+    return tuple(needs)
 
 
 def comment_update_actions() -> tuple[Need, ...]:
@@ -277,6 +317,33 @@ def agent_picture_actions(*, actor_id: str, agent_id: str) -> tuple[Need, ...]:
     return (Need("identity.update_profile" if actor_id == agent_id else "agent.manage"),)
 
 
+def claim_transition_actions(
+    state: IssueState, *, requester_id: str | None, requester_can_hold: bool, clearer_id: str | None,
+) -> tuple[Need, ...]:
+    """What a cleared claim intent does when the last ritual on it is
+    attested or approved (``IssueService.apply_intent_transition``):
+    the ticket moves to in_progress, and on a ticket nobody else holds
+    (unassigned, the requester's, or a lapsed claim) whose requester can
+    still be assigned work there (``_can_hold``, which the caller asks),
+    the requester is assigned and leased, as their own claim would. Pass
+    the result as ``ritual_actions(..., applies=...)``."""
+    if state.status == IssueStatus.IN_PROGRESS:
+        return ()
+    lapsed = state.claimed_at is not None
+    update, actor = IssueUpdate(status=IssueStatus.IN_PROGRESS), clearer_id
+    if requester_id and (state.assignee_id in (None, requester_id) or lapsed) and requester_can_hold:
+        update, actor = IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=requester_id), requester_id
+    return issue_update_actions(update, state, actor)
+
+
+def close_transition_actions(state: IssueState, *, clearer_id: str | None) -> tuple[Need, ...]:
+    """What a cleared close intent does: the ticket moves to done
+    (``issue.close``), and a live lease is cleared."""
+    if state.status == IssueStatus.DONE:
+        return ()
+    return issue_update_actions(IssueUpdate(status=IssueStatus.DONE), state, clearer_id)
+
+
 def ritual_actions(
     action: str,
     *,
@@ -287,8 +354,8 @@ def ritual_actions(
     ``ritual.configure``, ``ritual.override``) and what it will trigger.
 
     ``applies``: the needs of the claim or close this call applies when
-    it clears the ticket's last pending ritual (the caller maps the
-    intent's update with ``issue_update_actions``). ``rotates_sprint``:
+    it clears the ticket's last pending ritual (``claim_transition_actions``
+    or ``close_transition_actions``). ``rotates_sprint``:
     the call clears a sprint's limbo, or rechecks it, and so rotates the
     sprint (``sprint.modify``). Only the caller knows either, so a call
     that triggers nothing needs only its own action.
@@ -296,7 +363,7 @@ def ritual_actions(
     Example: an attest that clears the last close ritual of a ticket the
     actor holds::
 
-        close = issue_update_actions(IssueUpdate(status=IssueStatus.DONE), state, actor_id)
+        close = close_transition_actions(state, clearer_id=actor_id)
         ritual_actions("ritual.attest", applies=close)
         # -> issue.close (status done), issue.lease, ritual.attest
     """
