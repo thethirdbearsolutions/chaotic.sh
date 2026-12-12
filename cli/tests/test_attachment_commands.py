@@ -403,3 +403,197 @@ class TestIssueView:
         failed = self._show(cli_runner, client, {"side_effect": _error("Not Found", 404)}, "--json")
         assert json.loads(ok.stdout)["attachments"] == [_row(1)]
         assert json.loads(failed.stdout)["attachments"] is None
+
+
+class TestCommentAssign:
+    """CHT-1858: `issue comment --assign-to` assigns before it posts, so a
+    refused assignment posts nothing and running it again posts once."""
+
+    @pytest.fixture(autouse=True)
+    def _resolver(self, monkeypatch):
+        monkeypatch.setattr("cli.main.resolve_assignee_id", lambda value: f"id-{value}")
+
+    def test_assigns_then_posts(self, cli_runner, client):
+        from cli.main import cli
+
+        order = []
+        client.update_issue = MagicMock(side_effect=lambda *a, **k: order.append("assign") or {})
+        client.create_comment = MagicMock(side_effect=lambda *a, **k: order.append("post") or {"id": "c1"})
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "yours", "--assign-to", "ada"])
+
+        assert result.exit_code == 0, result.output
+        assert order == ["assign", "post"]
+        client.update_issue.assert_called_once_with(ISSUE["id"], assignee_id="id-ada")
+
+    def test_a_refused_assignment_posts_nothing_and_keeps_the_error_code(self, cli_runner, client):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=_error(
+            "The assignee changed", 409, {"error_code": "assignee_changed", "message": "The assignee changed"}))
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "yours", "--assign-to", "ada", "--json"])
+
+        assert result.exit_code != 0
+        out = " ".join(result.output.split())
+        assert "The issue was not assigned" in out and "the comment was not posted" in out
+        assert "assignee_changed" in out
+        client.create_comment.assert_not_called()
+
+    def test_with_files_uploads_then_assigns_then_posts(self, cli_runner, client, files):
+        from cli.main import cli
+
+        order = []
+        uploads = iter([_row(1)])
+        client.upload_attachment = MagicMock(side_effect=lambda *a, **k: order.append("upload") or next(uploads))
+        client.update_issue = MagicMock(side_effect=lambda *a, **k: order.append("assign") or {})
+        client.create_comment = MagicMock(side_effect=lambda *a, **k: order.append("post") or {"id": "c1"})
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada", "--attach", str(files[0])])
+
+        assert result.exit_code == 0, result.output
+        assert order == ["upload", "assign", "post"]
+
+    def test_a_refused_assignment_removes_the_files(self, cli_runner, client, files):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=_error("Assignee is not a member", 400))
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada", "--attach", str(files[0])])
+
+        assert result.exit_code != 0
+        out = " ".join(result.output.split())
+        assert "the comment was not posted" in out and "removed again" in out
+        client.delete_attachment.assert_called_once_with("att-1")
+        client.create_comment.assert_not_called()
+
+    def test_an_unknown_outcome_on_the_assignment_says_so(self, cli_runner, client):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=_error("No answer", None, {"error_code": "write_outcome_unknown"}))
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada"])
+
+        assert result.exit_code != 0
+        out = " ".join(result.output.split())
+        assert "The assignment may or may not have been made" in out
+        assert "was not assigned" not in out
+        client.create_comment.assert_not_called()
+
+    def test_a_failed_post_after_assigning_says_the_issue_was_assigned(self, cli_runner, client):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(return_value={})
+        client.create_comment = MagicMock(side_effect=_error("Content is empty", 422))
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada"])
+
+        assert result.exit_code != 0
+        out = " ".join(result.output.split())
+        assert "The comment was not posted" in out
+        assert "the issue was assigned as asked" in out
+
+    def test_an_unknown_assignee_says_nothing_was_posted(self, cli_runner, client, monkeypatch):
+        import click
+
+        from cli.main import cli
+
+        def refuse(value):
+            raise click.ClickException("Assignee not found")
+
+        monkeypatch.setattr("cli.main.resolve_assignee_id", refuse)
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "yours", "--assign-to", "nobody"])
+
+        assert result.exit_code != 0
+        assert "Assignee not found (nothing was assigned or posted)" in result.output
+        client.create_comment.assert_not_called()
+
+
+class TestCommentAssignNoAnswer:
+    """PR #637 re-reviews: a timeout (a stand-in with WriteOutcomeUnknown's
+    constructor, since cli.client is mocked here) on the assignment and on
+    the post; an interrupted assignment removes the files already
+    uploaded; a network error on the post with files is reported cleanly."""
+
+    @pytest.fixture(autouse=True)
+    def _resolver(self, monkeypatch):
+        monkeypatch.setattr("cli.main.resolve_assignee_id", lambda value: f"id-{value}")
+
+    def _timeout(self, path):
+        # cli.client is mocked in this suite, so this stands in for
+        # WriteOutcomeUnknown with its exact constructor: (method, path,
+        # cause), not (message, status_code, detail). _noted must not call it.
+        from cli.main import APIError
+
+        class NoAnswer(APIError):
+            def __init__(self, method, path, cause):
+                message = f"No answer from the server for {method} {path.split('?', 1)[0]} ({cause})."
+                super().__init__(message)
+                self.status_code = None
+                self.detail = {"error_code": "write_outcome_unknown", "message": message}
+
+        return NoAnswer("PATCH", path, "ReadTimeout")
+
+    @pytest.mark.parametrize("json_flag", [False, True])
+    def test_a_timeout_on_the_assignment(self, cli_runner, client, json_flag):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=self._timeout("/issues/issue-1"))
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada"]
+                                   + (["--json"] if json_flag else []))
+
+        assert result.exit_code != 0 and "Traceback" not in result.output
+        out = " ".join(result.output.split())
+        assert "The assignment may or may not have been made" in out
+        if json_flag:
+            assert "write_outcome_unknown" in out
+        client.create_comment.assert_not_called()
+
+    def test_a_timeout_on_the_post_after_assigning(self, cli_runner, client):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(return_value={})
+        client.create_comment = MagicMock(side_effect=self._timeout("/issues/issue-1/comments"))
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada", "--json"])
+
+        out = " ".join(result.output.split())
+        assert result.exit_code != 0
+        assert "The comment may or may not have been posted" in out and "was not posted" not in out
+        assert "write_outcome_unknown" in out
+
+    def test_an_interrupted_assignment_removes_the_files(self, cli_runner, client, files):
+        import httpx
+
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=httpx.ConnectError("refused"))
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada", "--attach", str(files[0])])
+
+        assert result.exit_code != 0
+        client.delete_attachment.assert_called_once_with("att-1")
+        client.create_comment.assert_not_called()
+
+    def test_a_refused_post_with_files_keeps_the_error_code(self, cli_runner, client, files):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(return_value={})
+        client.create_comment = MagicMock(side_effect=_error("Arrears", 409, {"error_code": "sprint_in_arrears", "message": "Arrears"}))
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada",
+                                         "--attach", str(files[0]), "--json"])
+
+        out = " ".join(result.output.split())
+        assert result.exit_code != 0 and "sprint_in_arrears" in out
+        assert "the issue was assigned as asked" in out
+
+    def test_a_network_error_on_the_post_with_files(self, cli_runner, client, files):
+        import httpx
+
+        from cli.main import cli
+
+        client.create_comment = MagicMock(side_effect=httpx.ConnectError("refused"))
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--attach", str(files[0])])
+
+        out = " ".join(result.output.split())
+        assert result.exit_code != 0 and "Traceback" not in out
+        assert "The comment was not posted" in out and "removed again" in out
+        client.delete_attachment.assert_called_once_with("att-1")

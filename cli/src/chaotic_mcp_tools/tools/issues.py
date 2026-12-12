@@ -750,6 +750,11 @@ async def issue_comment(
     With `attach`, the comment carries `attachments`. If a file is
     refused, nothing is posted and the files already uploaded are
     removed again; the error says so.
+
+    With `assign_to`, the issue is assigned just before the comment is
+    posted: if the assignment is refused, nothing is posted (and any
+    files are removed again), so the call can be retried without a
+    duplicate comment.
     """
     iss = await backend.get_issue(identifier)
     # Resolve the assignee before posting, so a name that resolves to
@@ -786,25 +791,51 @@ async def issue_comment(
             with anyio.CancelScope(shield=True):
                 await _remove_uploaded(backend, uploaded)
             raise
+    # Assign just before posting (CHT-1858): a refused assignment leaves
+    # no comment behind for a retry to post twice (its files are removed
+    # again), and a retry after a failed post re-sends the assignee it was
+    # asked for. The new assignee is notified a moment before the comment
+    # exists.
+    assigned = ""
+    if assign_to:
+        try:
+            await backend.update_issue(iss["id"], assignee_id=assignee_id)
+        except (BackendError, TransportError) as e:
+            removed, left = await _remove_uploaded(backend, uploaded)
+            note = "; ".join(filter(None, ["the comment was not posted", removal_note(removed, left)]))
+            if _unanswered(e):
+                raise _with_note(e, "The assignment may or may not have been made: ", note) from e
+            raise _with_note(e, "The issue was not assigned: ", note) from e
+        except BaseException:
+            # Cancelled mid-request: the comment is not posted, so its files
+            # go too, shielded like the upload loop (PR #637 re-review, N3).
+            with anyio.CancelScope(shield=True):
+                await _remove_uploaded(backend, uploaded)
+            raise
+        assigned = "the issue was assigned as asked; a retry re-sends that assignee"
     body = with_attachment_lines(content, uploaded)
     try:
         comment = await backend.create_comment(iss["id"], body)
     except (BackendError, TransportError) as e:
         if not uploaded:
-            raise
+            if not assigned:
+                raise
+            if _unanswered(e):
+                raise _with_note(e, "The comment may or may not have been posted: ", assigned) from e
+            raise _with_note(e, "The comment was not posted: ", assigned) from e
         if _unanswered(e):
             # The comment may be there, linking to them: keep them.
             kept = ", ".join(f"{a.get('filename')} ({a.get('id')})" for a in uploaded)
-            raise _with_note(e, "The comment may or may not have been posted: ", f"its files are attached: {kept}") from e
+            note = "; ".join(filter(None, [f"its files are attached: {kept}", assigned]))
+            raise _with_note(e, "The comment may or may not have been posted: ", note) from e
         # The server answered: the comment is not there.
         removed, left = await _remove_uploaded(backend, uploaded)
-        raise _with_note(e, "The comment was not posted: ", removal_note(removed, left)) from e
+        note = "; ".join(filter(None, [removal_note(removed, left), assigned]))
+        raise _with_note(e, "The comment was not posted: ", note) from e
     if "warnings" in comment and not comment["warnings"]:
         comment = {k: v for k, v in comment.items() if k != "warnings"}
     if uploaded:
         comment = {**comment, "attachments": uploaded}
-    if assign_to:
-        await backend.update_issue(iss["id"], assignee_id=assignee_id)
     return comment
 
 
