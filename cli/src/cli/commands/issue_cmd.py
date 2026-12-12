@@ -1376,7 +1376,7 @@ def register(cli):
             # A connection error, Ctrl-C, anything else: the comment is not
             # posted, so its files go too (PR #637 re-review, N3).
             note = _undo_uploads(uploaded) if uploaded else ""
-            click.echo("The assignment was interrupted; the comment was not posted"
+            click.echo("The assignment did not complete; the comment was not posted"
                        + (f" ({note})" if note else "") + ".", err=True)
             raise
         console.print(f"[green]Issue {esc(identifier)} assigned.[/green]")
@@ -1424,6 +1424,9 @@ def register(cli):
                 note = "; ".join(filter(None, [f"its files are attached: {kept}", assigned]))
                 raise _noted(m, e, "The comment may or may not have been posted: ", note) from e
             note = "; ".join(filter(None, [_undo_uploads(uploaded), assigned]))
+            if not isinstance(e, m.APIError):
+                # A network error (httpx) has no code or detail to keep.
+                raise click.ClickException(f"The comment was not posted: {e}" + (f" ({note})." if note else ".")) from e
             raise _noted(m, e, "The comment was not posted: ", note) from e
         console.print(f"[green]Comment added to {esc(identifier)} with {esc(len(uploaded))} attachment(s).[/green]")
         for warning in comment.get("warnings") or []:

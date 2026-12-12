@@ -510,9 +510,10 @@ class TestCommentAssign:
 
 
 class TestCommentAssignNoAnswer:
-    """PR #637 re-review: the real WriteOutcomeUnknown (a timeout), not a
-    stand-in, on the assignment and on the post; and an interrupted
-    assignment removes the files already uploaded."""
+    """PR #637 re-reviews: a timeout (a stand-in with WriteOutcomeUnknown's
+    constructor, since cli.client is mocked here) on the assignment and on
+    the post; an interrupted assignment removes the files already
+    uploaded; a network error on the post with files is reported cleanly."""
 
     @pytest.fixture(autouse=True)
     def _resolver(self, monkeypatch):
@@ -583,3 +584,16 @@ class TestCommentAssignNoAnswer:
         out = " ".join(result.output.split())
         assert result.exit_code != 0 and "sprint_in_arrears" in out
         assert "the issue was assigned as asked" in out
+
+    def test_a_network_error_on_the_post_with_files(self, cli_runner, client, files):
+        import httpx
+
+        from cli.main import cli
+
+        client.create_comment = MagicMock(side_effect=httpx.ConnectError("refused"))
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--attach", str(files[0])])
+
+        out = " ".join(result.output.split())
+        assert result.exit_code != 0 and "Traceback" not in out
+        assert "The comment was not posted" in out and "removed again" in out
+        client.delete_attachment.assert_called_once_with("att-1")
