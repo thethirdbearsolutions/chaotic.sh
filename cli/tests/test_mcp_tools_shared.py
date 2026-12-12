@@ -780,6 +780,8 @@ class TestIssueCommentBody:
             "The assignee changed", 409, {"error_code": "assignee_changed", "message": "The assignee changed"})
         result = await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
         assert result["error"]["error_code"] == "assignee_changed"
+        assert result["error"]["message"].startswith("The issue was not assigned: ")
+        assert "the comment was not posted" in result["error"]["message"]
         assert fake.calls_to("create_comment") == []
 
     async def test_assigns_then_posts(self, fake):

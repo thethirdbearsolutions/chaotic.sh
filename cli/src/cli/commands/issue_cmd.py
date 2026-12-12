@@ -1279,7 +1279,7 @@ def register(cli):
         with a line linking each one. If a file is refused, nothing is
         posted and the files already uploaded are removed again.
 
-        With --assign, the issue is assigned first: if that is refused,
+        With --assign-to, the issue is assigned first: if that is refused,
         nothing is posted, so the command can simply be run again.
         """
         m = _main()
@@ -1290,8 +1290,12 @@ def register(cli):
         # comment behind for a retry to post twice, and a retry after a
         # failed post re-sends the same assignee, which changes nothing.
         if assign_to:
-            assignee_id = m.resolve_assignee_id(assign_to)
-            _client().update_issue(iss["id"], assignee_id=assignee_id)
+            try:
+                assignee_id = m.resolve_assignee_id(assign_to)
+                _client().update_issue(iss["id"], assignee_id=assignee_id)
+            except (m.APIError, click.ClickException) as e:
+                message = e.format_message() if isinstance(e, click.ClickException) else str(e)
+                raise click.ClickException(f"{message} (the issue was not assigned and the comment was not posted).") from e
             console.print(f"[green]Issue {esc(identifier)} assigned.[/green]")
         if files:
             return _comment_with_attachments(m, identifier, iss, body, files)

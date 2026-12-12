@@ -776,7 +776,12 @@ async def issue_comment(
     # no comment behind for a retry to post twice, and a retry after a
     # failed post re-sends the same assignee, which changes nothing.
     if assign_to:
-        await backend.update_issue(iss["id"], assignee_id=assignee_id)
+        try:
+            await backend.update_issue(iss["id"], assignee_id=assignee_id)
+        except (BackendError, TransportError) as e:
+            if _unanswered(e):
+                raise _with_note(e, "The assignment may or may not have been made: ", "the comment was not posted") from e
+            raise _with_note(e, "The issue was not assigned: ", "the comment was not posted") from e
     uploaded: list[dict] = []
     for data, name in files:
         try:

@@ -438,5 +438,21 @@ class TestCommentAssign:
         result = cli_runner.invoke(cli, args)
 
         assert result.exit_code != 0
+        assert "the comment was not posted" in result.output
         client.create_comment.assert_not_called()
         client.upload_attachment.assert_not_called()
+
+    def test_an_unknown_assignee_says_nothing_was_posted(self, cli_runner, client, monkeypatch):
+        import click
+
+        from cli.main import cli
+
+        def refuse(value):
+            raise click.ClickException("Assignee not found")
+
+        monkeypatch.setattr("cli.main.resolve_assignee_id", refuse)
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "yours", "--assign-to", "nobody"])
+
+        assert result.exit_code != 0
+        assert "Assignee not found (the issue was not assigned and the comment was not posted)" in result.output
+        client.create_comment.assert_not_called()
