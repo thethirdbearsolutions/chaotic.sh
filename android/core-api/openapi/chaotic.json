@@ -3187,7 +3187,7 @@
           "issues"
         ],
         "summary": "List Comments",
-        "description": "List comments for an issue, oldest first.\n\n``after`` (a comment id of this issue) returns only the comments\nposted after it, in order: pass the last one read to page forward or\nto catch up after `chaotic await` wakes (CHT-2249). ``since`` keeps\nthose created at or after a time (ISO 8601). A server that predates\nthem ignores both and returns from the first comment.",
+        "description": "List comments for an issue, oldest first.\n\n``after`` (a comment id of this issue) returns only the comments\nposted after it, in order: pass the last one read to page forward or\nto catch up after `chaotic await` wakes (CHT-2249). ``since`` keeps\nthose created at or after a time (ISO 8601). A cursor deleted since\nit was read starts from about when it was posted (a comment may\nrepeat; none is skipped). With either, ``limit`` is at most\nMAX_COMMENT_CURSOR_PAGE. A server that predates them ignores both\nand returns from the first comment; an ``after`` naming no comment\nof this issue, ever, is a 404 here, which is how a client tells the\ntwo apart.",
         "operationId": "list_comments_api_issues__issue_id__comments_get",
         "security": [
           {

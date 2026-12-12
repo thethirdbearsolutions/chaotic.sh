@@ -2048,7 +2048,8 @@ class IssueService:
 
         ``addressed_to`` keeps only comments that reached that principal
         or reached nobody (CHT-2248): no recipient rows, or a row older
-        than recipients (comment_id NULL), is a broadcast. Filtered in
+        than recipients (comment_id NULL), is a broadcast. A deleted
+        comment is neither (its recipients went with it). Filtered in
         SQL, so LIMIT/OFFSET page the filtered rows.
         """
         # Raw SQL for multi-join: issue_activities → issues → projects (CHT-1166 tracks ORM migration)
@@ -2067,7 +2068,8 @@ class IssueService:
             where += (
                 " AND ia.activity_type = ? AND ("
                 "ia.comment_id IS NULL"
-                " OR NOT EXISTS (SELECT 1 FROM issue_comment_recipients r WHERE r.comment_id = ia.comment_id)"
+                " OR (NOT EXISTS (SELECT 1 FROM issue_comment_recipients r WHERE r.comment_id = ia.comment_id)"
+                " AND EXISTS (SELECT 1 FROM issue_comments c WHERE c.id = ia.comment_id))"
                 " OR EXISTS (SELECT 1 FROM issue_comment_recipients r"
                 " WHERE r.comment_id = ia.comment_id AND r.user_id = ?))"
             )
@@ -2861,37 +2863,37 @@ class IssueService:
         """Create a comment on an issue. `warnings`, when given, receives
         the author's @mention warnings (CHT-1735, see notify_mentions).
 
-        Who the comment's @mentions reach is resolved once and recorded in
-        the comment's own transaction (OxydeIssueCommentRecipient,
-        CHT-2247), so `await --for-me` never sees the comment before its
-        recipients. The inbox entries are written from that result after
+        Who the comment's @mentions reach is resolved once, just before,
+        and recorded in the comment's own transaction
+        (OxydeIssueCommentRecipient, CHT-2247), so `await --for-me` never
+        sees the comment before its recipients. The inbox entries are written from that result after
         commit. A failed resolution records nobody (the comment reads as a
         broadcast) rather than losing the comment.
         """
         from app.services.inbox_service import InboxService
 
         inbox = InboxService()
-        issue = project = author = None
+        # Resolved before the transaction: it only reads, and inside it
+        # every other writer would wait on the directory queries behind
+        # SQLite's write lock (PR #643 review).
         recipient_ids: list[str] = []
         mention_warnings: list[str] = []
+        try:
+            issue, project, author = await self._comment_context(issue_id, author_id)
+            if issue is not None:
+                recipient_ids, mention_warnings = await inbox.resolve_mentions(
+                    content=comment_in.content, team_id=project.team_id, author=author,
+                    project_id=issue.project_id,
+                )
+        except Exception:
+            logger.exception("Failed to resolve mentions for issue=%s", issue_id)
+            issue, recipient_ids, mention_warnings = None, [], []
         async with atomic():
             comment = await OxydeIssueComment.objects.create(
                 issue_id=issue_id,
                 author_id=author_id,
                 content=comment_in.content,
             )
-            try:
-                issue, project, author = await self._comment_context(issue_id, author_id)
-                if issue is not None:
-                    recipient_ids, mention_warnings = await inbox.resolve_mentions(
-                        content=comment_in.content, team_id=project.team_id, author=author,
-                        project_id=issue.project_id,
-                    )
-            except Exception:
-                logger.exception(
-                    "Failed to resolve mentions for issue=%s comment=%s", issue_id, comment.id,
-                )
-                issue, recipient_ids, mention_warnings = None, [], []
             for user_id in recipient_ids:
                 await OxydeIssueCommentRecipient.objects.create(comment_id=comment.id, user_id=user_id)
             await OxydeIssueActivity.objects.create(
@@ -2935,6 +2937,11 @@ class IssueService:
         if author is None:
             return None, None, None
         return issue, project, author
+
+    async def get_comment_activity(self, issue_id: str, comment_id: str) -> OxydeIssueActivity | None:
+        """The COMMENTED history row of a comment on this issue, which
+        outlives the comment (CHT-2247)."""
+        return await OxydeIssueActivity.objects.filter(issue_id=issue_id, comment_id=comment_id).first()
 
     async def get_comment_by_id(self, comment_id: str) -> OxydeIssueComment | None:
         """Get comment by ID."""

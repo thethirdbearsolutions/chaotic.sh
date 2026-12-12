@@ -550,7 +550,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/issues/{issue_id}/comments
         * List Comments
-        * List comments for an issue, oldest first.  &#x60;&#x60;after&#x60;&#x60; (a comment id of this issue) returns only the comments posted after it, in order: pass the last one read to page forward or to catch up after &#x60;chaotic await&#x60; wakes (CHT-2249). &#x60;&#x60;since&#x60;&#x60; keeps those created at or after a time (ISO 8601). A server that predates them ignores both and returns from the first comment.
+        * List comments for an issue, oldest first.  &#x60;&#x60;after&#x60;&#x60; (a comment id of this issue) returns only the comments posted after it, in order: pass the last one read to page forward or to catch up after &#x60;chaotic await&#x60; wakes (CHT-2249). &#x60;&#x60;since&#x60;&#x60; keeps those created at or after a time (ISO 8601). A cursor deleted since it was read starts from about when it was posted (a comment may repeat; none is skipped). With either, &#x60;&#x60;limit&#x60;&#x60; is at most MAX_COMMENT_CURSOR_PAGE. A server that predates them ignores both and returns from the first comment; an &#x60;&#x60;after&#x60;&#x60; naming no comment of this issue, ever, is a 404 here, which is how a client tells the two apart.
          * @param issueId  
          * @param skip  (optional, default to 0)
          * @param limit  (optional, default to 100)

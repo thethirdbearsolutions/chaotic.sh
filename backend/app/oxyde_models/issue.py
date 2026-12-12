@@ -109,6 +109,8 @@ class OxydeIssueCommentRecipient(Model):
             # One row per (comment, recipient); also what `--for-me`
             # probes, by comment then user.
             Index(("comment_id", "user_id"), unique=True, name="uq_issue_comment_recipient"),
+            # Deleting a user sets their rows NULL; this finds them.
+            Index(("user_id",), name="ix_issue_comment_recipients_user_id"),
         ]
 
 

@@ -1,6 +1,6 @@
 """Issue API routes."""
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, status, Query
@@ -1776,6 +1776,11 @@ async def create_comment(
     return response
 
 
+# The most rows one cursor read returns (PR #643 review): that path loads
+# its page by id, one SQL parameter each.
+MAX_COMMENT_CURSOR_PAGE = 1000
+
+
 @router.get("/{issue_id}/comments", response_model=list[IssueCommentResponse])
 @reads
 async def list_comments(
@@ -1792,20 +1797,42 @@ async def list_comments(
     ``after`` (a comment id of this issue) returns only the comments
     posted after it, in order: pass the last one read to page forward or
     to catch up after `chaotic await` wakes (CHT-2249). ``since`` keeps
-    those created at or after a time (ISO 8601). A server that predates
-    them ignores both and returns from the first comment.
+    those created at or after a time (ISO 8601). A cursor deleted since
+    it was read starts from about when it was posted (a comment may
+    repeat; none is skipped). With either, ``limit`` is at most
+    MAX_COMMENT_CURSOR_PAGE. A server that predates them ignores both
+    and returns from the first comment; an ``after`` naming no comment
+    of this issue, ever, is a 404 here, which is how a client tells the
+    two apart.
     """
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
 
+    if (after is not None or since is not None) and limit > MAX_COMMENT_CURSOR_PAGE:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"limit: at most {MAX_COMMENT_CURSOR_PAGE} with after or since",
+        )
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
     cursor = None
     if after is not None:
         cursor = await issue_service.get_comment_by_id(after)
-        if cursor is None or cursor.issue_id != issue.id:
+        if cursor is not None and cursor.issue_id != issue.id:
+            cursor = None
+        elif cursor is None:
+            # A cursor deleted since it was read (PR #643 review): its
+            # history row survives with the id, so start from about when
+            # it was posted. The second of slack may repeat a comment or
+            # two, never skip one; readers dedupe by id.
+            row = await issue_service.get_comment_activity(issue.id, after)
+            if row is not None:
+                bound = ensure_utc(row.created_at) - timedelta(seconds=1)
+                since = bound if since is None else max(since, bound)
+                after = None
+        if after is not None and cursor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-    if since is not None and since.tzinfo is None:
-        since = since.replace(tzinfo=timezone.utc)
     comments = await issue_service.list_comments(issue.id, skip, limit, after=cursor, since=since)
     return await fill_principals([
         IssueCommentResponse(

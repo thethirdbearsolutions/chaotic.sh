@@ -1792,5 +1792,27 @@ class TestForMe:
         assert result.exit_code == 2 and calls == []
         assert "--for-me" in result.output
 
+    def test_a_type_mixing_in_other_events_is_refused(self, monkeypatch):
+        result, calls = self._run(monkeypatch, [], extra=("--type", "commented,status_changed"))
+        assert result.exit_code == 2 and calls == []
+
+    def test_commented_alone_is_fine(self, monkeypatch):
+        result, calls = self._run(monkeypatch, [], extra=("--type", "commented"))
+        assert result.exit_code == 124 and calls
+
+    def test_await_issues_has_no_for_me(self):
+        """Across a project nearly every comment reaches nobody, so it
+        would wake on almost anything (PR #643 review)."""
+        import click
+        from click.testing import CliRunner
+
+        @click.group()
+        def root():
+            pass
+
+        await_cmd.register(root)
+        result = CliRunner().invoke(root, ["await", "issues", "--for-me"])
+        assert result.exit_code == 2 and "No such option" in result.output
+
     def test_events_always_carry_comment_id(self):
         assert await_cmd._normalize_event({"id": "x"})["comment_id"] is None

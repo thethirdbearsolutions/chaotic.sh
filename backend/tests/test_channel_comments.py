@@ -179,3 +179,71 @@ async def test_since_keeps_comments_at_or_after_it(client, auth_headers, test_is
         )
     r = await _comments(client, auth_headers, test_issue.id, since="2026-12-12T10:00:00Z")
     assert [c["content"] for c in r.json()] == ["c1", "c2"]
+
+
+# --- PR #643 review -----------------------------------------------------------
+
+async def test_every_mention_is_recorded_though_notifications_are_capped(
+    client, auth_headers, test_issue, lanes, monkeypatch,
+):
+    """Lanes past MAX_MENTION_RECIPIENTS are still addressed (their
+    --for-me wait wakes); only the inbox entries are capped."""
+    from app.enums import InboxEntryKind
+    from app.oxyde_models.inbox import OxydeInboxEntry
+    from app.services import inbox_service
+
+    monkeypatch.setattr(inbox_service, "MAX_MENTION_RECIPIENTS", 1)
+    zara, yuri = lanes
+    c = await _comment(client, auth_headers, test_issue.id, "@zara @yuri both of you")
+    rows = await OxydeIssueCommentRecipient.objects.filter(comment_id=c["id"]).all()
+    assert {r.user_id for r in rows} == {zara.id, yuri.id}
+    entries = await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.MENTION, issue_id=test_issue.id).all()
+    assert len(entries) == 1
+    assert any("only the first 1" in w for w in c["warnings"])
+
+
+async def test_a_note_to_self_is_not_a_broadcast(client, auth_headers, test_team, test_issue, test_user, lanes):
+    from app.services.mention_handles import MentionDirectory
+
+    zara, _ = lanes
+    me = (await MentionDirectory.for_team(test_team.id)).handle_for(test_user.id)
+    c = await _comment(client, auth_headers, test_issue.id, f"@{me} remember the index")
+    rows = await OxydeIssueCommentRecipient.objects.filter(comment_id=c["id"]).all()
+    assert [r.user_id for r in rows] == [test_user.id]
+    got = await _feed(client, _headers(zara), test_team.id, issue_id=test_issue.id, for_me="true")
+    assert c["id"] not in {r["comment_id"] for r in got}
+
+
+async def test_a_deleted_comment_wakes_nobody(client, auth_headers, test_team, test_issue, lanes):
+    zara, _ = lanes
+    c = await _comment(client, auth_headers, test_issue.id, "everyone: oops")
+    r = await client.delete(f"/api/issues/{test_issue.id}/comments/{c['id']}", headers=auth_headers)
+    assert r.status_code == 204
+    got = await _feed(client, _headers(zara), test_team.id, issue_id=test_issue.id, for_me="true")
+    assert c["id"] not in {r["comment_id"] for r in got}
+
+
+async def test_a_deleted_cursor_resumes_from_about_its_time(client, auth_headers, test_issue):
+    from oxyde import execute_raw
+
+    ids = [(await _comment(client, auth_headers, test_issue.id, f"c{i}"))["id"] for i in range(3)]
+    for i, cid in enumerate(ids):
+        stamp = f"2026-12-12 10:00:{i * 10:02d}.000000"
+        await execute_raw("UPDATE issue_comments SET created_at = ? WHERE id = ?", [stamp, cid])
+        await execute_raw("UPDATE issue_activities SET created_at = ? WHERE comment_id = ?", [stamp, cid])
+    await client.delete(f"/api/issues/{test_issue.id}/comments/{ids[1]}", headers=auth_headers)
+    r = await _comments(client, auth_headers, test_issue.id, after=ids[1])
+    assert r.status_code == 200, r.text
+    assert [c["id"] for c in r.json()] == [ids[2]]
+
+
+@pytest.mark.parametrize("params", ["since=2026-12-12T00:00:00Z&limit=1001", "after=x&limit=1001"])
+async def test_a_cursor_read_is_bounded(client, auth_headers, test_issue, params):
+    r = await client.get(f"/api/issues/{test_issue.id}/comments?{params}", headers=auth_headers)
+    assert r.status_code == 422
+
+
+async def test_an_unbounded_plain_read_still_works(client, auth_headers, test_issue):
+    """Released CLIs page at limit=1000 (fetch_all_comments)."""
+    r = await client.get(f"/api/issues/{test_issue.id}/comments?limit=1000", headers=auth_headers)
+    assert r.status_code == 200

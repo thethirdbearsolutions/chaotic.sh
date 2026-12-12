@@ -353,22 +353,45 @@ def _once_each(names) -> list[str]:
 _COMMENT_PAGE = 200
 
 
+_CURSOR_PROBE_ID = "00000000-0000-0000-0000-000000000000"
+
+
+def _server_reads_after_a_cursor(issue_id: str) -> bool:
+    """Whether the server honours `after`/`since` on an issue's comments
+    (CHT-2249). One that does answers an `after` naming no comment with a
+    404; one that predates it ignores the parameter and answers 200."""
+    try:
+        _client().get_comments(issue_id, limit=1, after=_CURSOR_PROBE_ID)
+    except _main().APIError as exc:
+        if getattr(exc, "status_code", None) == 404:
+            return True
+        raise
+    return False
+
+
 def _comments_after(issue_id: str, *, after=None, since=None, limit=None) -> list:
-    """An issue's comments after a cursor, oldest first, paged to the end
-    (or `limit`). A server that honours `after` (CHT-2249) never returns
-    the cursor comment itself; one that predates it starts from the
-    first comment, so finding the cursor in a page means it was ignored,
-    and that is an error rather than a wrong answer."""
+    """An issue's comments, oldest first, after a cursor and/or from a
+    time, paged to the end (or `limit`).
+
+    With neither, it pages by offset as `issue show` does, which every
+    server supports. With either, it first checks that the server
+    honours them: an older one would ignore them and answer from the
+    first comment, which is an error here rather than a wrong answer
+    (PR #643 review)."""
+    if after is None and since is None:
+        comments = fetch_all_comments(issue_id)
+        return comments if limit is None else comments[:limit]
+    if not _server_reads_after_a_cursor(issue_id):
+        raise click.ClickException(
+            "This Chaotic server cannot list comments after a given one or from a time "
+            "(--after/--since); upgrade the server, or read them all with "
+            "`chaotic issue comments` without those options."
+        )
     out: list = []
     cursor = after
     while limit is None or len(out) < limit:
         want = _COMMENT_PAGE if limit is None else min(_COMMENT_PAGE, limit - len(out))
         page = _client().get_comments(issue_id, limit=want, after=cursor, since=since) or []
-        if cursor is not None and any(c.get("id") == cursor for c in page):
-            raise click.ClickException(
-                "This Chaotic server does not support reading comments after a given one "
-                "(--after); upgrade the server, or read them all with `chaotic issue view`."
-            )
         out.extend(page)
         if len(page) < want:
             break

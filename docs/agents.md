@@ -205,9 +205,11 @@ Set it up on day one:
    have not handled yet, by comment id, and re-read until there is
    nothing new before you re-arm. `chaotic issue comments ENG-40 --after
    <last comment id you read> --json` returns just those, oldest first,
-   instead of the whole ticket. (Through an MCP connector, `issue_view`
-   shows only the newest 20 comments; page with `issue comments` or
-   read the ticket through the CLI.)
+   instead of the whole ticket. If that comment was deleted meanwhile,
+   it starts from about when it was posted, so a comment or two may
+   repeat; skip ids you have handled. (An MCP connector's `issue_view`
+   shows only the newest 20 comments; use the CLI's `chaotic issue
+   comments` to read more.)
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions
@@ -224,11 +226,18 @@ Set it up on day one:
    ```
 
    which wakes it for a comment whose @mention reached it, or for a
-   comment that @mentions nobody (an announcement to everyone), but not
-   for comments addressed only to other sessions. Who a comment reached
-   is fixed when it is posted. A `→ Name` comment mentions nobody, so it
-   still wakes everyone, as before. The wake's JSON carries the comment:
-   its `comment_id` and its text in `new_value`.
+   comment whose @mentions reached nobody (an announcement to everyone),
+   but not for comments addressed only to other sessions. Some details:
+
+   - A `→ Name` comment mentions nobody, so it still wakes everyone, as
+     before. So does an @handle that reaches nobody: a typo, or one
+     several sessions share (the author is warned when they post).
+   - A note where the author mentions only themselves is addressed to
+     them, not a broadcast.
+   - Who a comment reached is fixed when it is posted. Editing a comment
+     to add an `@handle` wakes nobody: post a new comment instead.
+   - The wake's JSON carries the comment: its `comment_id` and its text
+     in `new_value`.
 
 **Keep `--timeout` under your harness's limit for background
 commands.** Claude Code stops a background command at its timeout,

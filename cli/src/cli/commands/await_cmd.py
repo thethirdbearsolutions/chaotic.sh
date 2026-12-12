@@ -868,8 +868,8 @@ def _await_event(
     except click.BadParameter as exc:
         _stderr(f"await: {exc.message}")
         raise SystemExit(2) from exc
-    if scope.get("for_me") and type_filter is not None and "commented" not in type_filter:
-        _stderr("await: --for-me waits on comments; drop --type or include `commented`")
+    if scope.get("for_me") and type_filter is not None and not type_filter <= {"commented", "doc_commented"}:
+        _stderr("await: --for-me waits on comments only; drop --type (or use --type commented)")
         raise SystemExit(2)
 
     if include_self:
@@ -1036,13 +1036,8 @@ def register(cli):
     @await_.command("issues")
     @click.option("--project", "project_override", default=None,
                   help="Project key to scope to (defaults to current project).")
-    @click.option("--for-me", "for_me", is_flag=True,
-                  help="Wake only on comments addressed to you (an @mention that "
-                       "reached you) or to nobody (a broadcast), not on comments "
-                       "@mentioning someone else. For a ticket used as a team "
-                       "channel: address lanes with @handle.")
     @_common_options
-    def await_issues(project_override, for_me, type_spec, include_self,
+    def await_issues(project_override, type_spec, include_self,
                      timeout_spec, json_output, until_cmd):
         """Wait on any issue in the (current or specified) project.
 
@@ -1054,7 +1049,7 @@ def register(cli):
             if project_override else _require_current_project()
         )
         _await_event(
-            team_id=team_id, project_id=project_id, scope={"for_me": True} if for_me else {},
+            team_id=team_id, project_id=project_id, scope={},
             type_spec=type_spec, include_self=include_self,
             timeout_spec=timeout_spec, json_output=json_output,
             until_cmd=until_cmd,
