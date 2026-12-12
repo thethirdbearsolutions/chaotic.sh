@@ -12286,7 +12286,7 @@ body.theme-light #logbook-view {
 
 .logbook-card {
     display: grid;
-    grid-template-columns: auto auto 1fr;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px;
     padding: 10px 12px;
@@ -12466,3 +12466,37 @@ a.logbook-run-head:hover .logbook-run-title {
 @media (prefers-reduced-motion: reduce) {
     .logbook-presence-live::before { animation: none; }
 }
+
+/* ============================================================================
+   LEASE: a ticket's claim lease (CHT-1246), on the logbook's cards and the
+   sprint view's rows
+   ============================================================================ */
+
+.lease-chip {
+    flex-shrink: 0;
+    padding: 0 7px;
+    border-radius: var(--radius-pill);
+    font-size: var(--font-xs);
+    font-weight: 600;
+    line-height: 18px;
+    white-space: nowrap;
+}
+
+.lease-held {
+    background: rgba(63, 185, 80, 0.14);
+    color: #3fb950;
+}
+
+.lease-lapsed {
+    background: rgba(210, 153, 34, 0.16);
+    color: #d29922;
+}
+
+.lease-unheld {
+    border: 1px dashed var(--border-color);
+    color: var(--text-muted);
+    line-height: 16px;
+}
+
+body.theme-light .lease-held { color: #1a7f37; }
+body.theme-light .lease-lapsed { color: #9a6700; }

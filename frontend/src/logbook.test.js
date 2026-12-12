@@ -39,7 +39,7 @@ import { viewPerson } from './people.js';
 import { viewChannel } from './channel-view.js';
 import { registerActions } from './event-delegation.js';
 import {
-    viewLogbook, runs, rowHtml, presenceHtml, abandonLogbookLoad, logbookPath, refresh, _resetLogbook, _book,
+    viewLogbook, runs, rowHtml, presenceHtml, abandonLogbookLoad, logbookPath, refresh, lapsedAt, _resetLogbook, _book,
 } from './logbook.js';
 import { saveScrollPosition } from './router.js';
 
@@ -290,5 +290,43 @@ describe('PR #645 review fixes', () => {
         api.getTeamPresence.mockResolvedValueOnce(seen({ kind: 'issue' }));
         await viewLogbook('u-q', { push: false });
         expect(document.getElementById('logbook-presence').textContent).toContain('a ticket since deleted');
+    });
+});
+
+describe('leases on the open tickets', () => {
+    const soon = (m) => new Date(Date.now() + m * 60000).toISOString();
+    const quill = { id: 'u-q', is_agent: true };
+
+    it('a held ticket comes first, with its time left', async () => {
+        api.getTeamActivities.mockResolvedValue([]);
+        api.getTeamIssues.mockResolvedValueOnce([
+            { id: 'i1', identifier: 'APP-1', title: 'Review', status: 'in_review', assignee: quill },
+            { id: 'i2', identifier: 'APP-2', title: 'Build', status: 'in_progress', lease_expires_at: soon(90), assignee: quill },
+        ]);
+        await viewLogbook('u-q', { push: false });
+        const cards = [...document.querySelectorAll('.logbook-card')];
+        expect(cards[0].textContent).toContain('APP-2');
+        expect(cards[0].querySelector('.lease-held').textContent).toMatch(/1h 29m left|1h 30m left/);
+    });
+
+    it('a ticket the lease ran out on is lapsed', async () => {
+        const rows = [
+            { id: 'x', issue_id: 'i3', activity_type: 'lease_expired', created_at: at(5) },
+            { id: 'y', issue_id: 'i3', activity_type: 'status_changed', created_at: at(1) },
+        ];
+        api.getTeamActivities.mockResolvedValue(rows);
+        api.getTeamIssues.mockResolvedValueOnce([{ id: 'i3', identifier: 'APP-3', title: 'Lapsed', status: 'todo', assignee: quill }]);
+        await viewLogbook('u-q', { push: false });
+        expect(document.querySelector('.logbook-card .lease-lapsed')).not.toBeNull();
+    });
+
+    it('lapsedAt: only when the newest thing about it is the lease running out, and it is back in todo', () => {
+        const issue = { id: 'i', status: 'todo' };
+        expect(lapsedAt(issue, [{ issue_id: 'i', activity_type: 'lease_expired', created_at: at(5) }])).toBe(at(5));
+        expect(lapsedAt(issue, [
+            { issue_id: 'i', activity_type: 'commented', created_at: at(6) },
+            { issue_id: 'i', activity_type: 'lease_expired', created_at: at(5) },
+        ])).toBeNull();
+        expect(lapsedAt({ ...issue, status: 'in_progress' }, [{ issue_id: 'i', activity_type: 'lease_expired' }])).toBeNull();
     });
 });

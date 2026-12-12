@@ -24,6 +24,7 @@ import { identityOf, channelPath, viewChannel } from './channel-view.js';
 import { getRoster, viewPerson } from './people.js';
 import { viewDocument } from './documents.js';
 import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.js';
+import { leaseState, leaseChip } from './lease.js';
 
 const PAGE = 100;
 const PRESENCE_MS = 15 * 1000;
@@ -166,6 +167,9 @@ function startPresence() {
         open.startedAt = seen?.server_started_at || open.startedAt;
         const slot = document.getElementById('logbook-presence');
         if (slot) slot.outerHTML = presenceHtml();
+        // The time left on each lease moves too.
+        const cards = document.querySelector('#logbook-view .logbook-now');
+        if (cards) cards.outerHTML = nowHtml();
     }, PRESENCE_MS);
 }
 
@@ -330,14 +334,27 @@ function streamHtml() {
     return parts.join('') + more;
 }
 
-function nowHtml() {
+/**
+ * When a ticket's lease ran out, if that is the newest thing this
+ * principal's loaded rows say about it and it is back in todo: the
+ * claim lapsed and nobody has picked it up again.
+ */
+export function lapsedAt(issue, rows) {
+    if (issue.status !== 'todo') return null;
+    const newest = rows.find(r => r.issue_id === issue.id);
+    return newest?.activity_type === 'lease_expired' ? newest.created_at : null;
+}
+
+/** Open tickets: held leases first, then by status. */
+export function nowHtml(now = Date.now()) {
     if (!book.open.length) return '';
-    const rank = (i) => OPEN_STATUSES.indexOf(i.status);
+    const rank = (i) => (leaseState(i, now)?.kind === 'held' ? -1 : OPEN_STATUSES.indexOf(i.status));
     const cards = [...book.open].sort((a, b) => rank(a) - rank(b)).map(i => `
         <a class="logbook-card" href="${escapeAttr(channelPath('issue', i.identifier))}" data-action="logbook-open-chat" data-ref="${escapeAttr(i.identifier)}" title="${escapeAttr(formatStatus(i.status))}">
             <span class="logbook-card-status">${getStatusIcon(i.status)}</span>
             <span class="logbook-card-key">${escapeHtml(i.identifier)}</span>
             <span class="logbook-card-title">${escapeHtml(i.title)}</span>
+            ${leaseChip(i, { now, lapsedAt: lapsedAt(i, book.rows) })}
         </a>`).join('');
     return `<div class="logbook-now" aria-label="Open tickets">${cards}</div>`;
 }
