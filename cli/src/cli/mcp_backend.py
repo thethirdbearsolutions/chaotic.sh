@@ -244,11 +244,10 @@ class RestBackend:
     async def resolve_team(self, team: str | None) -> str:
         # `team` is the HTTP-only disambiguator (registry.bind drops it
         # here); the profile's team, or the key's only one, is the scope.
-        # The team first: with session identity on, a person registrar
-        # needs it before the session key that answers /auth/me can exist
-        # (see _require_team). Then a team-wide read is refused for a
-        # project-scoped key, in the HTTP /mcp's words, rather than by
-        # the server's 403 (CHT-1786). The lookup is the cached one
+        # A team-wide read is refused for a project-scoped key, in the
+        # HTTP /mcp's words, rather than by the server's 403 (CHT-1786).
+        # The team is resolved first, as before; the order only decides
+        # which error a misconfigured CHAOTIC_TEAM gives such a key. The lookup is the cached one
         # resolve_project uses; a failed one leaves the call to the
         # server, as before.
         team_id = await self._require_team()
