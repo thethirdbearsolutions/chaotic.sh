@@ -784,6 +784,30 @@ class TestIssueCommentBody:
         assert "the comment was not posted" in result["error"]["message"]
         assert fake.calls_to("create_comment") == []
 
+    async def test_an_unknown_outcome_on_the_assignment_says_so(self, fake):
+        fake.fail_on["update_issue"] = BackendError("No answer", None, {"error_code": "write_outcome_unknown"})
+        result = await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
+        assert result["error"]["message"].startswith("The assignment may or may not have been made: ")
+        assert fake.calls_to("create_comment") == []
+
+    async def test_a_failed_post_after_assigning_says_the_issue_was_assigned(self, fake):
+        fake.fail_on["create_comment"] = BackendError("Content is empty", 422, {"message": "Content is empty"})
+        result = await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
+        assert result["error"]["message"].startswith("The comment was not posted: ")
+        assert "the issue was assigned as asked" in result["error"]["message"]
+
+    async def test_a_refused_assignment_removes_the_files(self, fake):
+        import base64
+        fake.fail_on["update_issue"] = BackendError("Not a member", 400, {"message": "Not a member"})
+        png = base64.b64encode(b"\x89PNG\r\n").decode()
+        result = await _tools(fake)["issue_comment"](
+            "CHT-1", "hi", assign_to="me", attach=[{"content_base64": png, "filename": "a.png"}])
+        assert "The issue was not assigned" in result["error"]["message"]
+        assert "removed again" in result["error"]["message"]
+        assert fake.uploaded == [] and fake.calls_to("create_comment") == []
+        order = [n for n, *_ in fake.calls if n in ("upload_attachment", "update_issue", "delete_attachment")]
+        assert order == ["upload_attachment", "update_issue", "delete_attachment"]
+
     async def test_assigns_then_posts(self, fake):
         await _tools(fake)["issue_comment"]("CHT-1", "hi", assign_to="me")
         order = [name for name, *_ in fake.calls if name in ("update_issue", "create_comment")]

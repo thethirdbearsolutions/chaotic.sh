@@ -751,8 +751,10 @@ async def issue_comment(
     refused, nothing is posted and the files already uploaded are
     removed again; the error says so.
 
-    With `assign_to`, the issue is assigned first: if that is refused,
-    nothing is posted, so the call can simply be retried.
+    With `assign_to`, the issue is assigned just before the comment is
+    posted: if the assignment is refused, nothing is posted (and any
+    files are removed again), so the call can be retried without a
+    duplicate comment.
     """
     iss = await backend.get_issue(identifier)
     # Resolve the assignee before posting, so a name that resolves to
@@ -772,16 +774,6 @@ async def issue_comment(
             except ValueError as e:
                 raise ToolInputError(f"attach: each file is {{path}} or {{content_base64, filename}} ({e}).") from e
         files.append(await _file_bytes(backend, item.path, item.content_base64, item.filename))
-    # Assign before posting (CHT-1858): a refused assignment then leaves
-    # no comment behind for a retry to post twice, and a retry after a
-    # failed post re-sends the same assignee, which changes nothing.
-    if assign_to:
-        try:
-            await backend.update_issue(iss["id"], assignee_id=assignee_id)
-        except (BackendError, TransportError) as e:
-            if _unanswered(e):
-                raise _with_note(e, "The assignment may or may not have been made: ", "the comment was not posted") from e
-            raise _with_note(e, "The issue was not assigned: ", "the comment was not posted") from e
     uploaded: list[dict] = []
     for data, name in files:
         try:
@@ -799,19 +791,39 @@ async def issue_comment(
             with anyio.CancelScope(shield=True):
                 await _remove_uploaded(backend, uploaded)
             raise
+    # Assign just before posting (CHT-1858): a refused assignment leaves
+    # no comment behind for a retry to post twice (its files are removed
+    # again), and a retry after a failed post re-sends the same assignee,
+    # which changes nothing. The new assignee is notified a moment before
+    # the comment exists.
+    assigned = ""
+    if assign_to:
+        try:
+            await backend.update_issue(iss["id"], assignee_id=assignee_id)
+        except (BackendError, TransportError) as e:
+            removed, left = await _remove_uploaded(backend, uploaded)
+            note = "; ".join(filter(None, ["the comment was not posted", removal_note(removed, left)]))
+            if _unanswered(e):
+                raise _with_note(e, "The assignment may or may not have been made: ", note) from e
+            raise _with_note(e, "The issue was not assigned: ", note) from e
+        assigned = "the issue was assigned as asked; a retry re-sends the same assignee"
     body = with_attachment_lines(content, uploaded)
     try:
         comment = await backend.create_comment(iss["id"], body)
     except (BackendError, TransportError) as e:
         if not uploaded:
+            if assigned:
+                raise _with_note(e, "The comment was not posted: ", assigned) from e
             raise
         if _unanswered(e):
             # The comment may be there, linking to them: keep them.
             kept = ", ".join(f"{a.get('filename')} ({a.get('id')})" for a in uploaded)
-            raise _with_note(e, "The comment may or may not have been posted: ", f"its files are attached: {kept}") from e
+            note = "; ".join(filter(None, [f"its files are attached: {kept}", assigned]))
+            raise _with_note(e, "The comment may or may not have been posted: ", note) from e
         # The server answered: the comment is not there.
         removed, left = await _remove_uploaded(backend, uploaded)
-        raise _with_note(e, "The comment was not posted: ", removal_note(removed, left)) from e
+        note = "; ".join(filter(None, [removal_note(removed, left), assigned]))
+        raise _with_note(e, "The comment was not posted: ", note) from e
     if "warnings" in comment and not comment["warnings"]:
         comment = {k: v for k, v in comment.items() if k != "warnings"}
     if uploaded:

@@ -426,21 +426,72 @@ class TestCommentAssign:
         assert order == ["assign", "post"]
         client.update_issue.assert_called_once_with(ISSUE["id"], assignee_id="id-ada")
 
-    @pytest.mark.parametrize("attach", [False, True])
-    def test_a_refused_assignment_posts_nothing(self, cli_runner, client, files, attach):
+    def test_a_refused_assignment_posts_nothing_and_keeps_the_error_code(self, cli_runner, client):
         from cli.main import cli
 
-        client.update_issue = MagicMock(side_effect=_error("The assignee changed", 409, {"error_code": "assignee_changed"}))
-        args = ["issue", "comment", "CHT-7", "yours", "--assign-to", "ada"]
-        if attach:
-            args += ["--attach", str(files[0])]
+        client.update_issue = MagicMock(side_effect=_error(
+            "The assignee changed", 409, {"error_code": "assignee_changed", "message": "The assignee changed"}))
 
-        result = cli_runner.invoke(cli, args)
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "yours", "--assign-to", "ada", "--json"])
 
         assert result.exit_code != 0
-        assert "the comment was not posted" in result.output
+        out = " ".join(result.output.split())
+        assert "The issue was not assigned" in out and "the comment was not posted" in out
+        assert "assignee_changed" in out
         client.create_comment.assert_not_called()
-        client.upload_attachment.assert_not_called()
+
+    def test_with_files_uploads_then_assigns_then_posts(self, cli_runner, client, files):
+        from cli.main import cli
+
+        order = []
+        uploads = iter([_row(1)])
+        client.upload_attachment = MagicMock(side_effect=lambda *a, **k: order.append("upload") or next(uploads))
+        client.update_issue = MagicMock(side_effect=lambda *a, **k: order.append("assign") or {})
+        client.create_comment = MagicMock(side_effect=lambda *a, **k: order.append("post") or {"id": "c1"})
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada", "--attach", str(files[0])])
+
+        assert result.exit_code == 0, result.output
+        assert order == ["upload", "assign", "post"]
+
+    def test_a_refused_assignment_removes_the_files(self, cli_runner, client, files):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=_error("Assignee is not a member", 400))
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada", "--attach", str(files[0])])
+
+        assert result.exit_code != 0
+        out = " ".join(result.output.split())
+        assert "the comment was not posted" in out and "removed again" in out
+        client.delete_attachment.assert_called_once_with("att-1")
+        client.create_comment.assert_not_called()
+
+    def test_an_unknown_outcome_on_the_assignment_says_so(self, cli_runner, client):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(side_effect=_error("No answer", None, {"error_code": "write_outcome_unknown"}))
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada"])
+
+        assert result.exit_code != 0
+        out = " ".join(result.output.split())
+        assert "The assignment may or may not have been made" in out
+        assert "was not assigned" not in out
+        client.create_comment.assert_not_called()
+
+    def test_a_failed_post_after_assigning_says_the_issue_was_assigned(self, cli_runner, client):
+        from cli.main import cli
+
+        client.update_issue = MagicMock(return_value={})
+        client.create_comment = MagicMock(side_effect=_error("Content is empty", 422))
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "x", "--assign-to", "ada"])
+
+        assert result.exit_code != 0
+        out = " ".join(result.output.split())
+        assert "The comment was not posted" in out
+        assert "the issue was assigned as asked" in out
 
     def test_an_unknown_assignee_says_nothing_was_posted(self, cli_runner, client, monkeypatch):
         import click
@@ -454,5 +505,5 @@ class TestCommentAssign:
         result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "yours", "--assign-to", "nobody"])
 
         assert result.exit_code != 0
-        assert "Assignee not found (the issue was not assigned and the comment was not posted)" in result.output
+        assert "Assignee not found (nothing was assigned or posted)" in result.output
         client.create_comment.assert_not_called()
