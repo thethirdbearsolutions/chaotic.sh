@@ -12505,3 +12505,9 @@ body.theme-light .lease-lapsed { color: #9a6700; }
     color: var(--text-muted);
     font-weight: 400;
 }
+
+@media (max-width: 600px) {
+    /* The title keeps its room; priority, estimate and lease wrap below it. */
+    .sprint-issue-row { flex-wrap: wrap; }
+    .sprint-issue-meta { flex-basis: 100%; flex-wrap: wrap; padding-left: 22px; }
+}

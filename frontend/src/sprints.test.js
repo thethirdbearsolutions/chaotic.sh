@@ -85,6 +85,7 @@ import {
     renderSprints,
     viewSprint,
     viewSprintByPath,
+    heldNote,
     showEditBudgetModal,
     handleUpdateBudget,
     followDefaultBudget,
@@ -492,6 +493,11 @@ describe('viewSprint', () => {
         expect(rows[1].querySelector('.lease-unheld')).not.toBeNull();
         expect(rows[2].querySelector('.lease-chip')).toBeNull();
         expect(document.querySelector('#sprint-detail-view h3').textContent).toBe('Open Issues (3), 1 held');
+    });
+
+    it('says nothing about held tickets when none are', () => {
+        expect(heldNote([])).toBe('');
+        expect(heldNote([{ status: 'todo' }])).toBe('');
     });
 
     it('loads sprint details and renders detail view', async () => {

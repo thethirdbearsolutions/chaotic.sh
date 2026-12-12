@@ -6,6 +6,7 @@
  */
 
 import { leaseState, leaseChip } from './lease.js';
+import { serverNow } from './server-clock.js';
 import { api } from './api.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getEstimateScaleHint, getProjects } from './projects.js';
@@ -543,8 +544,11 @@ function renderSprintDetail() {
     `;
 }
 
-/** ", 2 held": how many open tickets have a live claim lease (CHT-2256). */
-export function heldNote(issues, now = Date.now()) {
+/**
+ * ", 2 held": how many open tickets have a live claim lease (CHT-2256).
+ * Like the chips, as of when the sprint was loaded: the view does not tick.
+ */
+export function heldNote(issues, now = serverNow()) {
     const held = issues.filter(i => leaseState(i, now)?.kind === 'held').length;
     return held ? `<span class="sprint-held-note">, ${held} held</span>` : '';
 }
