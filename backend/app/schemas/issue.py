@@ -345,7 +345,8 @@ class IssueActivityFeedResponse(HasPrincipals, BaseModel):
     comment_id: str | None = None
     # Whom that comment's @mentions reached (CHT-2247). Filled only on a
     # one-principal feed (``user_id``, an agent's logbook, CHT-2252), so
-    # an `await` poll pays nothing for it; [] elsewhere.
+    # an `await` poll pays nothing for it; [] elsewhere. On that feed a
+    # comment's new_value is its current text, null once deleted.
     recipients: list[CommentRecipient] = Field(default_factory=list)
     created_at: DateTimeUTC
 

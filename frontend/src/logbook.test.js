@@ -39,8 +39,9 @@ import { viewPerson } from './people.js';
 import { viewChannel } from './channel-view.js';
 import { registerActions } from './event-delegation.js';
 import {
-    viewLogbook, runs, rowHtml, presenceHtml, abandonLogbookLoad, logbookPath, _resetLogbook, _book,
+    viewLogbook, runs, rowHtml, presenceHtml, abandonLogbookLoad, logbookPath, refresh, _resetLogbook, _book,
 } from './logbook.js';
+import { saveScrollPosition } from './router.js';
 
 const actions = registerActions.mock.calls[0][0];
 const at = (min) => new Date(Date.UTC(2026, 11, 12, 15, min)).toISOString();
@@ -164,8 +165,13 @@ describe('live', () => {
         vi.useRealTimers();
     });
 
-    it('ignores someone else\'s comment', async () => {
-        handlers.comment({ author_id: 'u-other' }, { entity: 'comment' });
+    it('listens for documents too', () => {
+        expect(Object.keys(handlers)).toEqual(expect.arrayContaining(['activity', 'comment', 'issue:updated', 'document']));
+    });
+
+    it('does not refresh once the reader has left', async () => {
+        handlers.activity({ issue_id: 'x' }, { entity: 'activity' });
+        abandonLogbookLoad();
         await vi.advanceTimersByTimeAsync(2500);
         expect(api.getTeamActivities).not.toHaveBeenCalled();
     });
@@ -194,5 +200,95 @@ describe('presenceHtml', () => {
 
     it('logbookPath names the person', () => {
         expect(logbookPath('u q')).toBe('/people/u%20q/logbook');
+    });
+});
+
+describe('PR #645 review fixes', () => {
+    const page = (n, from = 0) => Array.from({ length: n }, (_, i) => comment(`r${from + i}`, 'APP-1', 59, { created_at: new Date(Date.UTC(2026, 11, 12, 15, 0, 0, 0) - (from + i) * 1000).toISOString() }));
+
+    it('a refresh after Older keeps every loaded row', async () => {
+        api.getTeamActivities.mockResolvedValueOnce(page(100)).mockResolvedValueOnce(page(100, 100));
+        await viewLogbook('u-q', { push: false });
+        await actions['logbook-more']();
+        const newer = [comment('n1', 'APP-1', 59, { created_at: '2026-12-12T16:00:00.000Z' })];
+        api.getTeamActivities.mockResolvedValueOnce([...newer, ...page(99)]);
+        await refresh();
+        expect(_book().rows).toHaveLength(201);
+        expect(_book().rows[0].id).toBe('n1');
+    });
+
+    it('a refresh after a short first page keeps the oldest rows', async () => {
+        api.getTeamActivities.mockResolvedValueOnce(page(99));
+        await viewLogbook('u-q', { push: false });
+        const newer = Array.from({ length: 5 }, (_, i) => comment(`n${i}`, 'APP-1', 0, { created_at: `2026-12-12T16:00:0${i}.000Z` }));
+        api.getTeamActivities.mockResolvedValueOnce([...newer, ...page(95)]);
+        await refresh();
+        expect(_book().rows).toHaveLength(104);
+    });
+
+    it('a refresh shows a comment as it is now', async () => {
+        api.getTeamActivities.mockResolvedValueOnce([comment('a', 'APP-1', 2)]);
+        await viewLogbook('u-q', { push: false });
+        api.getTeamActivities.mockResolvedValueOnce([comment('a', 'APP-1', 2, { new_value: 'edited' })]);
+        await refresh();
+        expect(document.querySelector('.logbook-msg').textContent).toContain('edited');
+    });
+
+    it('a comment is not one big link, so its own links stay intact', () => {
+        const html = rowHtml(comment('a', 'APP-1', 0, { new_value: 'see [the doc](https://example.com)' }));
+        const box = document.createElement('div');
+        box.innerHTML = html;
+        expect(box.querySelector('.logbook-msg').tagName).toBe('DIV');
+        expect(box.querySelector('.logbook-msg-link').getAttribute('href')).toBe('/issue/APP-1/chat#c-c-a');
+        expect(box.querySelector('.chat-body a').getAttribute('href')).toBe('https://example.com');
+    });
+
+    it('a deleted comment is a line, not its old text', () => {
+        const html = rowHtml(comment('a', 'APP-1', 0, { new_value: null }));
+        expect(html).toContain('Deleted a comment');
+        expect(html).not.toContain('logbook-msg');
+    });
+
+    it('Older stops being offered when the feed refuses to page further', async () => {
+        api.getTeamActivities.mockResolvedValueOnce(page(100)).mockRejectedValueOnce(new Error('422'));
+        await viewLogbook('u-q', { push: false });
+        await actions['logbook-more']();
+        expect(document.querySelector('.logbook-more')).toBeNull();
+    });
+
+    it('opening a comment remembers the reader\'s place first', async () => {
+        api.getTeamActivities.mockResolvedValue([comment('a', 'APP-1', 2)]);
+        await viewLogbook('u-q', { push: false });
+        actions['logbook-open-chat']({ preventDefault() {} }, { ref: 'APP-1', commentId: 'c-a' });
+        expect(saveScrollPosition).toHaveBeenCalled();
+    });
+
+    it('Back to the logbook just left repaints what was loaded, without scrolling', async () => {
+        api.getTeamActivities.mockResolvedValueOnce(page(100)).mockResolvedValueOnce(page(100, 100));
+        await viewLogbook('u-q', { push: true });
+        await actions['logbook-more']();
+        abandonLogbookLoad();
+        document.getElementById('logbook-view').classList.add('hidden');
+        window.scrollTo.mockClear();
+        api.getTeamActivities.mockResolvedValue(page(100));
+        expect(await viewLogbook('u-q', { push: false })).toBe(true);
+        expect(document.querySelectorAll('.logbook-msg').length).toBe(200);
+        expect(window.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('names each kind of wait', async () => {
+        const seen = (entry) => ({ server_started_at: at(0), entries: [{ user_id: 'u-q', seen_at: new Date().toISOString(), ...entry }] });
+        api.getTeamActivities.mockResolvedValue([]);
+        api.getTeamPresence.mockResolvedValueOnce(seen({ kind: 'team' }));
+        await viewLogbook('u-q', { push: false });
+        expect(document.getElementById('logbook-presence').textContent).toContain('the whole team');
+        _resetLogbook();
+        api.getTeamPresence.mockResolvedValueOnce(seen({ kind: 'document', document_id: 'd1', document_title: 'Plan' }));
+        await viewLogbook('u-q', { push: false });
+        expect(document.getElementById('logbook-presence').textContent).toContain('Plan');
+        _resetLogbook();
+        api.getTeamPresence.mockResolvedValueOnce(seen({ kind: 'issue' }));
+        await viewLogbook('u-q', { push: false });
+        expect(document.getElementById('logbook-presence').textContent).toContain('a ticket since deleted');
     });
 });

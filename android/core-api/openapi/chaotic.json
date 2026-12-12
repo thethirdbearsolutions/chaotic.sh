@@ -16012,6 +16012,32 @@
             "type": "string",
             "title": "User Id"
           },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Title"
+          },
           "issue_id": {
             "anyOf": [
               {
@@ -16076,10 +16102,11 @@
         "type": "object",
         "required": [
           "user_id",
+          "kind",
           "seen_at"
         ],
         "title": "PresenceEntry",
-        "description": "Where one principal was last polling `chaotic await` (CHT-2252).\n\n``issue_*`` is set for `await issue X`; for `await issues` only\n``project_*`` is. A deleted issue or project leaves its fields null."
+        "description": "Where one principal was last polling `chaotic await` (CHT-2252).\n\n``kind`` says what was polled: ``issue`` (`await issue X`),\n``document`` (`await doc X`), ``project`` (`await issues` in a\nproject, sprint and ritual waits) or ``team`` (a team-wide `await\nissues`). A deleted issue, document or project leaves its fields null."
       },
       "PrincipalSummary": {
         "properties": {

@@ -213,7 +213,8 @@ configureRouter({
         if (state.identifier) return viewIssueByPath(state.identifier) || true;
         if (state.documentId) { viewDocument(state.documentId, false); return true; }
         if (state.sprintId) { viewSprint(state.sprintId, false); return true; }
-        if (state.logbook) { viewLogbook(state.logbook, { push: false }); return true; }
+        // The promise: the router restores the scroll once it has painted (CHT-2205).
+        if (state.logbook) return viewLogbook(state.logbook, { push: false }) || true;
         if (state.personId) { viewPerson(state.personId, false); return true; }
         if (state.settingsProjectId) {
             viewProjectSettings(state.settingsProjectId, { tab: state.tab, replace: true });

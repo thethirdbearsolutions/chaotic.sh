@@ -142,3 +142,103 @@ async def test_presence_is_refused_to_a_project_scoped_agent(client, test_team, 
     )
     r = await client.get(f"/api/teams/{test_team.id}/presence", headers=_headers(agent))
     assert r.status_code == 403
+
+
+# --- PR #645 review -----------------------------------------------------------
+
+async def _presence(client, headers, team_id):
+    r = await client.get(f"/api/teams/{team_id}/presence", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["entries"]
+
+
+async def test_the_logbook_shows_a_comment_as_it_is_now(client, auth_headers, agent_headers, agent_user, test_team, test_issue):
+    edited = (await client.post(
+        f"/api/issues/{test_issue.id}/comments", json={"content": "first draft"}, headers=agent_headers,
+    )).json()
+    gone = (await client.post(
+        f"/api/issues/{test_issue.id}/comments", json={"content": "a secret"}, headers=agent_headers,
+    )).json()
+    r = await client.patch(
+        f"/api/issues/{test_issue.id}/comments/{edited['id']}", json={"content": "final"}, headers=agent_headers,
+    )
+    assert r.status_code == 200, r.text
+    r = await client.delete(f"/api/issues/{test_issue.id}/comments/{gone['id']}", headers=agent_headers)
+    assert r.status_code in (200, 204), r.text
+
+    rows = {row["comment_id"]: row for row in await _feed(client, auth_headers, test_team.id, user_id=agent_user.id)
+            if row["activity_type"] == "commented"}
+    assert rows[edited["id"]]["new_value"] == "final"
+    assert rows[gone["id"]]["new_value"] is None
+
+
+async def test_user_id_pages_across_issue_and_document_rows(client, auth_headers, agent_headers, agent_user, test_team, test_issue):
+    for n in range(3):
+        await client.post(f"/api/issues/{test_issue.id}/comments", json={"content": f"c{n}"}, headers=agent_headers)
+        await client.post(
+            f"/api/teams/{test_team.id}/documents", json={"title": f"d{n}", "content": "x", "icon": "📓"},
+            headers=agent_headers,
+        )
+    everything = await _feed(client, auth_headers, test_team.id, user_id=agent_user.id)
+    paged = []
+    for skip in range(0, len(everything), 2):
+        paged += await _feed(client, auth_headers, test_team.id, user_id=agent_user.id, skip=skip, limit=2)
+    assert [row["id"] for row in paged] == [row["id"] for row in everything]
+    assert any(row.get("document_id") for row in paged) and any(row.get("issue_id") for row in paged)
+
+
+async def test_a_refused_poll_records_nothing(client, auth_headers, test_team, test_issue, db):
+    from app.oxyde_models.project import OxydeProject
+
+    other = await OxydeProject.objects.create(team_id=test_team.id, name="Other", key="OTP")
+    agent = await OxydeUser.objects.create(
+        email="pagent@agent.local", hashed_password="", name="PAgent",
+        is_agent=True, agent_project_id=other.id, agent_team_id=test_team.id,
+    )
+    since = await _since()
+    # Team-wide (issue without project) is refused to a project-scoped agent.
+    r = await client.get(
+        f"/api/issues/activities?team_id={test_team.id}&issue_id={test_issue.id}&since={since}", headers=_headers(agent),
+    )
+    assert r.status_code == 403
+    assert await _presence(client, auth_headers, test_team.id) == []
+
+
+async def test_a_project_scoped_agents_poll_records_its_project(client, auth_headers, test_team, test_project, db):
+    agent = await OxydeUser.objects.create(
+        email="pagent@agent.local", hashed_password="", name="PAgent",
+        is_agent=True, agent_project_id=test_project.id, agent_team_id=test_team.id,
+    )
+    await _feed(client, _headers(agent), test_team.id, project_id=test_project.id, since=await _since())
+    [entry] = await _presence(client, auth_headers, test_team.id)
+    assert (entry["kind"], entry["project_key"]) == ("project", test_project.key)
+
+
+async def test_a_document_poll_names_the_document(client, auth_headers, agent_headers, test_team):
+    doc = (await client.post(
+        f"/api/teams/{test_team.id}/documents", json={"title": "Plan", "content": "x", "icon": "📓"}, headers=agent_headers,
+    )).json()
+    await _feed(client, agent_headers, test_team.id, document_id=doc["id"], since=await _since())
+    [entry] = await _presence(client, auth_headers, test_team.id)
+    assert (entry["kind"], entry["document_title"]) == ("document", "Plan")
+
+
+async def test_a_team_wide_poll_is_kind_team(client, auth_headers, agent_headers, test_team):
+    await _feed(client, agent_headers, test_team.id, since=await _since())
+    [entry] = await _presence(client, auth_headers, test_team.id)
+    assert entry["kind"] == "team" and entry["issue_id"] is None and entry["project_id"] is None
+
+
+async def test_a_deactivated_agent_is_not_listening(client, auth_headers, agent_headers, agent_user, test_team):
+    await _feed(client, agent_headers, test_team.id, since=await _since())
+    await OxydeUser.objects.filter(id=agent_user.id).update(is_active=False)
+    assert await _presence(client, auth_headers, test_team.id) == []
+
+
+async def test_presence_keeps_at_most_limit_principals(monkeypatch):
+    monkeypatch.setattr(presence, "LIMIT", 3)
+    for n in range(5):
+        presence.record(f"u{n}", "t", issue_id=None, project_id=None)
+    presence.record("u2", "t", issue_id=None, project_id=None)  # a fresh poll moves it to the back
+    presence.record("u5", "t", issue_id=None, project_id=None)
+    assert sorted(p.user_id for p in presence.in_team("t")) == ["u2", "u4", "u5"]

@@ -34,10 +34,13 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * Where one principal was last polling `chaotic await` (CHT-2252).  ``issue_*`` is set for `await issue X`; for `await issues` only ``project_*`` is. A deleted issue or project leaves its fields null.
+ * Where one principal was last polling `chaotic await` (CHT-2252).  ``kind`` says what was polled: ``issue`` (`await issue X`), ``document`` (`await doc X`), ``project`` (`await issues` in a project, sprint and ritual waits) or ``team`` (a team-wide `await issues`). A deleted issue, document or project leaves its fields null.
  *
  * @param userId 
+ * @param kind 
  * @param seenAt 
+ * @param documentId 
+ * @param documentTitle 
  * @param issueId 
  * @param issueIdentifier 
  * @param issueTitle 
@@ -51,8 +54,17 @@ data class PresenceEntry (
     @SerialName(value = "user_id")
     val userId: kotlin.String,
 
+    @SerialName(value = "kind")
+    val kind: kotlin.String,
+
     @SerialName(value = "seen_at")
     val seenAt: kotlin.String,
+
+    @SerialName(value = "document_id")
+    val documentId: kotlin.String? = null,
+
+    @SerialName(value = "document_title")
+    val documentTitle: kotlin.String? = null,
 
     @SerialName(value = "issue_id")
     val issueId: kotlin.String? = null,

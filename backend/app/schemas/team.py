@@ -269,11 +269,16 @@ class TeamActivityResponse(BaseModel):
 class PresenceEntry(BaseModel):
     """Where one principal was last polling `chaotic await` (CHT-2252).
 
-    ``issue_*`` is set for `await issue X`; for `await issues` only
-    ``project_*`` is. A deleted issue or project leaves its fields null.
+    ``kind`` says what was polled: ``issue`` (`await issue X`),
+    ``document`` (`await doc X`), ``project`` (`await issues` in a
+    project, sprint and ritual waits) or ``team`` (a team-wide `await
+    issues`). A deleted issue, document or project leaves its fields null.
     """
 
     user_id: str
+    kind: str
+    document_id: str | None = None
+    document_title: str | None = None
     issue_id: str | None = None
     issue_identifier: str | None = None
     issue_title: str | None = None

@@ -47,7 +47,7 @@ from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
 from app.oxyde_models.document import OxydeDocument
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment
 from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.services import presence
@@ -1107,8 +1107,11 @@ async def list_team_activities(
     # empty, CHT-2246.) A one-issue or one-document feed reads one side.
     # Rows are ordered by (created_at, id), here and in both sources, so
     # equal timestamps page deterministically.
-    if since is not None and current_user.is_agent and not document_id:
-        presence.record(current_user.id, team_id, issue_id=issue_id, project_id=project_id)
+    # After the access checks above: a refused poll records nothing.
+    if since is not None and current_user.is_agent:
+        presence.record(
+            current_user.id, team_id, issue_id=issue_id, project_id=project_id, document_id=document_id,
+        )
 
     window = skip + limit
     issue_rows = [] if document_id else await issue_service.list_team_activities(
@@ -1156,10 +1159,20 @@ async def list_team_activities(
     # A session identity's address hides with its external_ref (CHT-1864).
     emails = await shown_emails(current_user, [a.user for a in issue_activities + doc_activities])
 
-    # A logbook shows whom each comment reached; a poll does not ask.
-    reached = await issue_service.comment_recipients(
-        [a.comment_id for a in issue_activities if a.comment_id],
-    ) if user_id else {}
+    # A logbook shows whom each comment reached, and the comment as it is
+    # now: the activity row keeps the text as first posted, edits and
+    # deletes notwithstanding (PR #645 review 5). A poll asks for neither.
+    comment_ids = [a.comment_id for a in issue_activities if a.comment_id] if user_id else []
+    reached = await issue_service.comment_recipients(comment_ids) if comment_ids else {}
+    live = {
+        c["id"]: c["content"] for c in await OxydeIssueComment.objects.filter(id__in=comment_ids)
+        .values("id", "content").all()
+    } if comment_ids else {}
+
+    def body(a):
+        if not (user_id and a.comment_id):
+            return a.new_value
+        return live.get(a.comment_id)  # None: the comment was deleted
 
     def issue_response(a) -> IssueActivityFeedResponse:
         return IssueActivityFeedResponse(
@@ -1173,7 +1186,7 @@ async def list_team_activities(
             activity_type=_activity_type_value(a.activity_type, ActivityType),
             field_name=a.field_name,
             old_value=a.old_value,
-            new_value=a.new_value,
+            new_value=body(a),
             sprint_name=get_sprint_name(a),
             comment_id=a.comment_id,
             recipients=[CommentRecipient(id=rid, name=name) for rid, name in reached.get(a.comment_id, [])],

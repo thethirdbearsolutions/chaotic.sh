@@ -27,6 +27,7 @@ from app.schemas.team import (
     TeamPresenceResponse,
 )
 from app.config import get_settings
+from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.team import OxydeTeamMember
@@ -533,6 +534,19 @@ async def team_presence(team_id: str, current_user: CurrentUser) -> TeamPresence
     if not await can_read_team_data(current_user, team_id):
         raise team_hidden()
     seen = presence.in_team(team_id)
+    # Only the team's agents as they are now: one deactivated, deleted or
+    # moved since its poll is not listening here (PR #645 review 7).
+    current = {
+        u["id"] for u in await OxydeUser.objects.filter(
+            id__in=sorted({p.user_id for p in seen}), is_agent=True, is_active=True, agent_team_id=team_id,
+        ).values("id").all()
+    } if seen else set()
+    seen = [p for p in seen if p.user_id in current]
+    document_ids = sorted({p.document_id for p in seen if p.document_id})
+    documents = {
+        d["id"]: d for d in await OxydeDocument.objects.filter(id__in=document_ids, team_id=team_id)
+        .values("id", "title").all()
+    } if document_ids else {}
     issue_ids = sorted({p.issue_id for p in seen if p.issue_id})
     project_ids = sorted({p.project_id for p in seen if p.project_id})
     issues = {
@@ -552,8 +566,14 @@ async def team_presence(team_id: str, current_user: CurrentUser) -> TeamPresence
             issue = None
         project_id = issue["project_id"] if issue else p.project_id
         project = projects.get(project_id) if project_id else None
+        document = documents.get(p.document_id) if p.document_id else None
+        kind = ("issue" if p.issue_id else "document" if p.document_id
+                else "project" if p.project_id else "team")
         entries.append(PresenceEntry(
             user_id=p.user_id,
+            kind=kind,
+            document_id=document["id"] if document else None,
+            document_title=document["title"] if document else None,
             issue_id=issue["id"] if issue else None,
             issue_identifier=issue["identifier"] if issue else None,
             issue_title=issue["title"] if issue else None,

@@ -38,10 +38,18 @@ let subscribed = false;
 let loadSeq = 0;
 let presenceTimer = null;
 
-/** The router's beforeNavigate: a logbook still loading paints nothing, and stops polling. */
+// The logbook last shown, kept after leaving it: Back to it repaints
+// what was loaded (older pages too) so the router can restore the
+// reader's place, then refreshes (PR #645 review 3).
+let lastBook = null;
+
+/** The router's beforeNavigate: a logbook still loading paints nothing; stop polling and refreshing. */
 export function abandonLogbookLoad() {
     loadSeq++;
+    refreshSeq++;
     stopPresence();
+    if (refreshing) clearTimeout(refreshing);
+    refreshing = null;
 }
 
 export function logbookPath(userId) {
@@ -79,6 +87,15 @@ export async function viewLogbook(userId, { push = true } = {}) {
     const stale = () => seq !== loadSeq;
     const team = getCurrentTeam();
     if (!team) return false;
+    if (!push && lastBook && lastBook.userId === userId && lastBook.teamId === team.id) {
+        // Back or Forward to the logbook just left: as it was, then fresh.
+        book = lastBook;
+        ensureSubscribed();
+        render();
+        startPresence();
+        refresh();
+        return true;
+    }
     let entry;
     let rows;
     let open;
@@ -107,18 +124,26 @@ export async function viewLogbook(userId, { push = true } = {}) {
         userId, teamId: team.id, entry, rows: rows || [], done: (rows || []).length < PAGE,
         open: open || [], presence: findPresence(seen, userId), startedAt: seen?.server_started_at || null,
     };
+    lastBook = book;
     if (push) history.pushState({ logbook: userId, view: 'people' }, '', logbookPath(userId));
-    if (!subscribed) {
-        subscribed = true;
-        subscribe('activity', onActivity);
-        subscribe('comment', onActivity);
-        subscribe('issue:updated', onActivity);
-        subscribe('connection:reconnected', () => { if (isOpen()) refresh(); });
-    }
+    ensureSubscribed();
     render();
-    window.scrollTo(0, 0);
+    // A click opens it at the top; Back/Forward leaves the scroll to the router.
+    if (push) window.scrollTo(0, 0);
     startPresence();
     return true;
+}
+
+/**
+ * Live updates. Events do not say who acted (an `activity` event carries
+ * only its issue, and every comment sends one), so any of them refreshes
+ * the newest page, at most every two seconds (PR #645 review 4).
+ */
+function ensureSubscribed() {
+    if (subscribed) return;
+    subscribed = true;
+    for (const pattern of ['activity', 'comment', 'issue:updated', 'document']) subscribe(pattern, onActivity);
+    subscribe('connection:reconnected', () => { if (isOpen()) refresh(); });
 }
 
 function findPresence(seen, userId) {
@@ -158,9 +183,18 @@ export function presenceHtml(now = Date.now()) {
         return `<span id="logbook-presence" class="logbook-presence logbook-presence-idle">Not seen listening${since}</span>`;
     }
     const live = now - new Date(p.seen_at) < LIVE_MS;
-    const where = p.issue_identifier
-        ? `<a href="${escapeAttr(channelPath('issue', p.issue_identifier))}" data-action="logbook-open-chat" data-ref="${escapeAttr(p.issue_identifier)}"><strong>${escapeHtml(p.issue_identifier)}</strong> ${escapeHtml(p.issue_title || '')}</a>`
-        : p.project_key ? `all of <strong>${escapeHtml(p.project_key)}</strong>` : 'a ticket since removed';
+    let where;
+    if (p.issue_identifier) {
+        where = `<a href="${escapeAttr(channelPath('issue', p.issue_identifier))}" data-action="logbook-open-chat" data-ref="${escapeAttr(p.issue_identifier)}"><strong>${escapeHtml(p.issue_identifier)}</strong> ${escapeHtml(p.issue_title || '')}</a>`;
+    } else if (p.document_title) {
+        where = `<a href="/document/${encodeURIComponent(p.document_id)}" data-action="logbook-open-doc" data-id="${escapeAttr(p.document_id)}"><strong>${escapeHtml(p.document_title)}</strong></a>`;
+    } else if (p.kind === 'project' && p.project_key) {
+        where = `<strong>${escapeHtml(p.project_key)}</strong>`;
+    } else if (p.kind === 'team') {
+        where = 'the whole team';
+    } else {
+        where = p.kind === 'document' ? 'a document since deleted' : 'a ticket since deleted';
+    }
     return `<span id="logbook-presence" class="logbook-presence${live ? ' logbook-presence-live' : ''}">
         ${live ? 'Listening on' : 'Last listened on'} ${where}
         <span class="logbook-seen">${escapeHtml(formatTimeAgo(p.seen_at))}</span>
@@ -224,16 +258,29 @@ function time(at) {
 
 /** One row: a comment as a message, anything else as an event line. */
 export function rowHtml(row) {
-    if (row.activity_type === 'commented' && row.issue_identifier) {
+    // A comment since deleted (its body null on this feed) is only a line.
+    if (row.activity_type === 'commented' && row.issue_identifier && row.new_value != null) {
         const href = `${channelPath('issue', row.issue_identifier)}${row.comment_id ? `#c-${row.comment_id}` : ''}`;
         const to = (row.recipients || []).length
             ? `<span class="chat-to"><span class="chat-to-arrow" aria-label="to">→</span>${row.recipients.map(chip).join('')}</span>`
             : '';
+        // Not one big link: the body has links of its own (PR #645 review 2).
+        // The time opens the message in its chat.
         return `
-            <a class="logbook-msg" href="${escapeAttr(href)}" data-action="logbook-open-chat" data-ref="${escapeAttr(row.issue_identifier)}" data-comment-id="${escapeAttr(row.comment_id || '')}">
-                <div class="logbook-msg-head">${time(row.created_at)}${to}</div>
-                <div class="chat-body markdown-body comment-content">${renderCommentContent(row.new_value || '').trim()}</div>
-            </a>`;
+            <div class="logbook-msg">
+                <div class="logbook-msg-head">
+                    <a class="logbook-msg-link" href="${escapeAttr(href)}" data-action="logbook-open-chat" data-ref="${escapeAttr(row.issue_identifier)}" data-comment-id="${escapeAttr(row.comment_id || '')}" title="Open in the chat">${time(row.created_at)}</a>${to}
+                </div>
+                <div class="chat-body markdown-body comment-content">${renderCommentContent(row.new_value).trim()}</div>
+            </div>`;
+    }
+    if (row.activity_type === 'commented' && !row.document_id) {
+        return `
+        <div class="logbook-event">
+            <span class="chat-event-dot" aria-hidden="true"></span>
+            <span class="logbook-event-text">Deleted a comment</span>
+            ${time(row.created_at)}
+        </div>`;
     }
     const text = row.document_id
         ? escapeHtml(DOC_VERBS[row.activity_type] || 'Changed the document')
@@ -332,21 +379,26 @@ function redrawStream() {
 // Live
 
 let refreshing = null;
+let refreshSeq = 0;
 
-/**
- * Something happened in the team. A comment names its author, so only
- * theirs counts; other events do not say who acted, so any of them
- * refreshes the newest page, at most every two seconds.
- */
-function onActivity(data, { entity } = {}) {
-    if (!isOpen()) return;
-    if (entity === 'comment' && data?.author_id !== book.userId) return;
-    if (refreshing) return;
+function onActivity() {
+    if (!isOpen() || refreshing) return;
     refreshing = setTimeout(() => { refreshing = null; refresh(); }, 2000);
 }
 
-async function refresh() {
+const newestFirst = (a, b) => (a.created_at > b.created_at ? -1 : a.created_at < b.created_at ? 1
+    : a.id > b.id ? -1 : a.id < b.id ? 1 : 0);
+
+/**
+ * The newest page again, merged into everything loaded (fresh rows win:
+ * a comment may have been edited or deleted), so no row already shown
+ * drops out (PR #645 review 1). `more()` pages on from the merged
+ * length, which moves by the same number of new rows as the server's.
+ */
+export async function refresh() {
+    if (!isOpen()) return;
     const open = book;
+    const seq = ++refreshSeq;
     let rows;
     let issues;
     try {
@@ -357,12 +409,10 @@ async function refresh() {
     } catch {
         return;
     }
-    if (book !== open) return;
-    // Keep older pages already loaded below the newest.
-    const fresh = rows || [];
-    const known = new Set(fresh.map(r => r.id));
-    const tail = open.rows.slice(PAGE).filter(r => !known.has(r.id));
-    open.rows = [...fresh, ...tail];
+    if (book !== open || seq !== refreshSeq || !isOpen()) return;
+    const byId = new Map(open.rows.map(r => [r.id, r]));
+    for (const r of rows || []) byId.set(r.id, r);
+    open.rows = [...byId.values()].sort(newestFirst);
     open.open = issues || [];
     const now = document.querySelector('#logbook-view .logbook-now');
     const html = nowHtml();
@@ -377,6 +427,11 @@ async function more() {
     try {
         rows = await api.getTeamActivities(open.teamId, open.rows.length, PAGE, { userId: open.userId });
     } catch {
+        // Past the feed's deepest page (or a failure): stop offering more
+        // rather than leave a button that does nothing (PR #645 review 9).
+        if (book !== open) return;
+        open.done = true;
+        redrawStream();
         return;
     }
     if (book !== open) return;
@@ -398,6 +453,7 @@ registerActions({
     'logbook-open-chat': (event, data) => {
         event.preventDefault();
         if (data.commentId) {
+            saveScrollPosition();
             // The chat scrolls to and marks the message the address names.
             history.pushState({ channel: { kind: 'issue', ref: data.ref } }, '', `${channelPath('issue', data.ref)}#c-${data.commentId}`);
             viewChannel('issue', data.ref, { push: false });
@@ -407,6 +463,7 @@ registerActions({
     },
     'logbook-open-doc': (event, data) => {
         event.preventDefault();
+        saveScrollPosition();
         history.pushState({ documentId: data.id }, '', `/document/${encodeURIComponent(data.id)}`);
         viewDocument(data.id, false);
     },
@@ -416,7 +473,8 @@ registerActions({
 /** For tests. */
 export function _resetLogbook() {
     book = null;
-    stopPresence();
+    lastBook = null;
+    abandonLogbookLoad();
 }
 
 export function _book() {
