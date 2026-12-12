@@ -1194,14 +1194,15 @@ class Client:
         self, team_id: str, skip: int = 0, limit: int = 20,
         project_id: str | None = None, *,
         issue_id: str | None = None, document_id: str | None = None,
-        since: str | None = None, for_me: bool = False,
+        since: str | None = None, for_me: bool = False, user_id: str | None = None,
     ) -> list:
         """The team's activity feed, newest first. `issue_id` /
         `document_id` narrow it to one entity and `since` (ISO time) to
         rows at or after it (CHT-2244); `for_me` to issue comments
-        addressed to the caller or to nobody (CHT-2248). A server that
-        predates them ignores them, so callers still filter what comes
-        back."""
+        addressed to the caller or to nobody (CHT-2248); `user_id` to one
+        principal's rows, each comment with its `recipients` (CHT-2252).
+        A server that predates them ignores them, so callers still
+        filter what comes back."""
         query: dict = {"team_id": team_id, "skip": skip, "limit": limit}
         if project_id is not None:
             query["project_id"] = project_id
@@ -1213,8 +1214,15 @@ class Client:
             query["since"] = since
         if for_me:
             query["for_me"] = "true"
+        if user_id is not None:
+            query["user_id"] = user_id
         params = urlencode(query)
         return self._request("GET", f"/issues/activities?{params}")
+
+    def get_team_presence(self, team_id: str) -> dict:
+        """Where each of the team's agents last polled `chaotic await`, and
+        since when the server has been noting it (CHT-2252)."""
+        return self._request("GET", f"/teams/{team_id}/presence")
 
     # Comments (team-wide)
     def get_team_comments(

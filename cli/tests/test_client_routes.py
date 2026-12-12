@@ -60,6 +60,13 @@ class TestPaginationIsSent:
         Client().get_team_activity("t1", skip=5, limit=2, action="member_removed")
         assert _call(sent)[:2] == ("GET", "/teams/t1/activity?skip=5&limit=2&action=member_removed")
 
+    def test_one_principals_activity_and_the_teams_presence(self, sent):
+        # An agent's logbook (CHT-2252).
+        Client().get_team_activities("t1", skip=0, limit=5, user_id="u1")
+        assert _call(sent)[:2] == ("GET", "/issues/activities?team_id=t1&skip=0&limit=5&user_id=u1")
+        Client().get_team_presence("t1")
+        assert _call(sent)[:2] == ("GET", "/teams/t1/presence")
+
     def test_ritual_groups_keep_project_id_with_pagination(self, sent):
         Client().get_ritual_groups("p1", skip=5, limit=2)
         assert _call(sent)[:2] == ("GET", "/rituals/groups?project_id=p1&skip=5&limit=2")
