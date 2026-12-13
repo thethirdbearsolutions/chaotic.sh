@@ -10,7 +10,7 @@ import sys
 import click
 from ..markup import Table, esc
 
-from .shared import _client, console
+from .shared import _client, console, page_hint
 
 
 def _main():
@@ -45,15 +45,20 @@ def _print_inbox_table(items):
     console.print(table)
 
 
-def _list_inbox(unread, limit, skip):
+def _list_inbox(unread, limit, skip, before=None):
     m = _main()
     items = _client().get_inbox(
-        m.get_current_team(), unread=unread, skip=skip, limit=limit,
+        m.get_current_team(), unread=unread, skip=skip, limit=limit, before=before,
     )
+    flags = (["--unread"] if unread else []) + (["--limit", str(limit)] if limit != 50 else [])
+    hint = page_hint("chaotic inbox", flags, items or [], limit, before)
     if m.is_json_output():
         m.output_json(items or [])
         return
     _print_inbox_table(items or [])
+    if hint:
+        # The full id: the table shortens it (CHT-1861).
+        console.print(f"[dim]There may be older entries: {esc(hint)}[/dim]")
 
 
 def register(cli):
@@ -63,29 +68,33 @@ def register(cli):
     @click.option("--unread", is_flag=True, help="Show only unread entries")
     @click.option("--limit", "-n", type=int, default=50, help="Max entries to show")
     @click.option("--skip", type=int, default=0, help="Entries to skip (pagination)")
+    @click.option("--before", default=None, metavar="ID",
+                  help="Only entries older than this one: pass the last entry's id to see the next page.")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
     @click.pass_context
-    def inbox(ctx, unread, limit, skip):
+    def inbox(ctx, unread, limit, skip, before):
         """Inbox: gates awaiting you, mentions, assignments, review requests.
 
         Bare `chaotic inbox` lists entries (same as `chaotic inbox list`).
         """
         if ctx.invoked_subcommand is not None:
             return
-        _list_inbox(unread, limit, skip)
+        _list_inbox(unread, limit, skip, before)
 
     @inbox.command("list")
     @click.option("--unread", is_flag=True, help="Show only unread entries")
     @click.option("--limit", "-n", type=int, default=50, help="Max entries to show")
     @click.option("--skip", type=int, default=0, help="Entries to skip (pagination)")
+    @click.option("--before", default=None, metavar="ID",
+                  help="Only entries older than this one: pass the last entry's id to see the next page.")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
-    def inbox_list(unread, limit, skip):
+    def inbox_list(unread, limit, skip, before):
         """List inbox entries, newest first."""
-        _list_inbox(unread, limit, skip)
+        _list_inbox(unread, limit, skip, before)
 
     @inbox.command("mark-read")
     @click.argument("entry_id")

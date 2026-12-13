@@ -417,6 +417,51 @@ class TestFailedMigrationRollsBack:
         assert "Upgraded to" not in out
         m["rebuild_frontend"].assert_not_called()
 
+    # The backend's error for a migration that ran but lost its record
+    # (backend/app/oxyde_fixes/atomic_migration_record.py, CHT-1473).
+    _UNRECORDED = (
+        "Migration failed:\n❌ Error applying migrations: Migration 0030_x was applied but is not recorded "
+        "in oxyde_migrations; no later migration was run. Applied and recorded in this run: 0029_y "
+        "(`oxyde showmigrations` lists them all). Check the schema against it, and once it checks out, "
+        "record it with: cd /srv/chaotic/backend && DATABASE_URL=sqlite:////data/chaotic.db "
+        "uv run --frozen oxyde migrate 0030_x --fake (CHT-1473)."
+    )
+
+    def test_a_lost_migration_record_says_the_backup_undoes_it_not_to_record_it(self, tmp_path):
+        """The rollback restores the backup, so recording the migration by
+        hand would record one the restored database never ran (PR #652
+        re-review, R1)."""
+        result, _, _ = self._with_backup(tmp_path, run_migrations=_migrate_fails(message=self._UNRECORDED))
+
+        assert result.exit_code == 1
+        out = _flat(result.output)
+        assert "Migration 0030_x was applied but is not recorded" in out
+        assert "--fake" not in out and "DATABASE_URL=sqlite:////data" not in out
+        assert "restores the database backup taken before this upgrade" in out
+        assert "do not record it by hand" in out
+        # Said before the rollback, whose own lines say whether the restore happened.
+        assert out.index("do not record it by hand") < out.index("Rolling back")
+
+    def test_without_a_backup_a_lost_migration_record_keeps_the_command(self, tmp_path):
+        (tmp_path / "chaotic.db").write_bytes(b"")
+        result, m = _upgrade(
+            run_migrations=_migrate_fails(message=self._UNRECORDED),
+            DATABASE_PATH=dict(new=tmp_path / "chaotic.db"),
+        )
+
+        assert result.exit_code == 1
+        out = _flat(result.output)
+        assert "uv run --frozen oxyde migrate 0030_x --fake (CHT-1473)" in out
+        assert "No database backup was taken" in out
+        assert "restores the database backup taken before this upgrade" not in out
+
+    def test_the_record_advice_is_removed_for_a_fake_run_too(self):
+        message = self._UNRECORDED.replace(
+            "Check the schema against it, and once it checks out, record it with", "Record it again with",
+        )
+        assert system._without_record_advice(message).endswith("lists them all). (CHT-1473).")
+        assert system._without_record_advice(self._UNRECORDED).endswith("lists them all). (CHT-1473).")
+
     def test_backup_is_not_restored_under_a_process_still_on_the_port(self, tmp_path):
         """_roll_back's guard applies here too (CHT-1363)."""
         result, m, backup = self._with_backup(

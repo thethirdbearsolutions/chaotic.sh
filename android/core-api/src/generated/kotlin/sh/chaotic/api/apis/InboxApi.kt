@@ -118,17 +118,18 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/inbox
         * List Inbox
-        * List the current user&#39;s inbox entries, newest first.
+        * List the current user&#39;s inbox entries, newest first.  Paged with &#x60;&#x60;before&#x60;&#x60; (the last entry&#39;s id) or &#x60;&#x60;skip&#x60;&#x60;/&#x60;&#x60;limit&#x60;&#x60;. A &#x60;&#x60;before&#x60;&#x60; that names no entry of the caller&#39;s is a 404; the entry itself may since have been read, archived or settled.
          * @param teamId  (optional)
          * @param unread  (optional, default to false)
          * @param kind Only entries of these kinds (repeat the parameter for several). (optional)
          * @param includeArchived Also list archived decision entries (reviews, gates, sprint rituals) that are still waiting: a decision archived before it was made stays reachable (CHT-2032). Other archived kinds stay out. (optional, default to false)
          * @param skip  (optional, default to 0)
          * @param limit  (optional, default to 50)
+         * @param before The id of one of your inbox entries: only the entries after it, newest first. Pass the last entry of a page to get the next one; unlike skip, it repeats no entry when new ones arrive between the two reads (CHT-1861). (optional)
          * @return kotlin.collections.List<InboxEntryResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listInboxApiInboxGet(teamId: kotlin.String? = null, unread: kotlin.Boolean? = false, kind: kotlin.collections.List<InboxEntryKind>? = null, includeArchived: kotlin.Boolean? = false, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50): HttpResponse<kotlin.collections.List<InboxEntryResponse>> {
+        open suspend fun listInboxApiInboxGet(teamId: kotlin.String? = null, unread: kotlin.Boolean? = false, kind: kotlin.collections.List<InboxEntryKind>? = null, includeArchived: kotlin.Boolean? = false, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, before: kotlin.String? = null): HttpResponse<kotlin.collections.List<InboxEntryResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -142,6 +143,7 @@ import io.ktor.http.ParametersBuilder
             includeArchived?.apply { localVariableQuery["include_archived"] = listOf("$includeArchived") }
             skip?.apply { localVariableQuery["skip"] = listOf("$skip") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
+            before?.apply { localVariableQuery["before"] = listOf("$before") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 

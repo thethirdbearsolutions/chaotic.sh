@@ -1,6 +1,7 @@
 """Document API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.api.paging import LimitParam, SkipParam
 from app.api.deps import (
     CurrentUser, accessible_project_ids, can_read_team_data,
 )
@@ -152,8 +153,8 @@ async def list_documents(
     project_id: str | None = None,
     sprint_id: str | None = None,
     search: str | None = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[DocumentResponse]:
     """List documents for a team.
 
@@ -445,8 +446,8 @@ def _revision_author_name(rev) -> str | None:
 async def list_document_revisions(
     document_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[DocumentRevisionListItem]:
     """List revision history for a document, newest first."""
     limit = min(limit, 10000)
@@ -552,8 +553,8 @@ async def create_comment(
 async def list_comments(
     document_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[DocumentCommentResponse]:
     """List comments for a document."""
     document_service = DocumentService()

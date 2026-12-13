@@ -10,7 +10,7 @@ import hashlib
 import json
 import shlex
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from click.testing import CliRunner
@@ -340,7 +340,7 @@ class TestActivitySource:
         assert result.exit_code == system.AUDIT_CLEAN
         assert json.loads(result.stdout)["coverage"] == "complete"
         text = " ".join(run("--db", str(db.path)).output.split())
-        assert "covers them all" in text and "No membership outlived a removal" in text
+        assert "records every removal the server made since" in text and "No membership outlived a removal" in text
 
     def test_an_older_membership_still_needs_the_log(self, db):
         db.activity_log()
@@ -445,6 +445,159 @@ class TestActivityLogGaps:
         (finding,) = system.audit_removed_members(db.path)["findings"]
         (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
         assert "team_activities" not in step
+
+    def test_a_recipe_whose_delete_found_nothing_logs_no_removal(self, db):
+        """CHT-1862: the promotion took but the leftover was gone by then
+        (ended meanwhile): the role change is logged, no removal is."""
+        db.activity_log()
+        db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
+        db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
+        db.conn.execute("DELETE FROM team_members WHERE id = 'm-own'")
+        db.conn.commit()
+        db.conn.executescript(shlex.split(step)[2])
+        assert db.conn.execute(
+            "SELECT action, target_user_id FROM team_activities WHERE id != 'a1'"
+        ).fetchall() == [("ROLE_CHANGED", "u6")]
+
+
+class TestMatchingOlderRecords:
+    """CHT-1862: which revocation events and log lines are an activity
+    row's own removal, and so are not listed again."""
+
+    def test_a_rejoin_between_two_close_removals_keeps_the_second(self, db):
+        """Removed (logged), let back in and removed again within seconds
+        by a server not yet writing the log: the second removal's event
+        is after the join, the row before it, so they are two removals."""
+        db.activity_log()
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        db.member("m-back", "t1", "u1", "2026-10-16 12:00:02")
+        db.event("e2", "t1", "u1", "2026-10-16 12:00:04")
+        (finding,) = system.audit_removed_members(db.path)["findings"]
+        assert [(r["source"], r["revocation_event_id"], r["ordering"]) for r in finding["removals"]] == [
+            ("revocation_event", "e2", "removed_after_joined"),
+        ]
+
+    def test_a_row_accounts_for_one_event_only(self, db):
+        db.activity_log()
+        db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        db.event("e1", "t1", "u1", "2026-10-16 12:00:00.100000")
+        db.event("e2", "t1", "u1", "2026-10-16 12:00:03")
+        (finding,) = system.audit_removed_members(db.path)["findings"]
+        assert [r["activity_id"] or r["revocation_event_id"] for r in finding["removals"]] == ["a1", "e2"]
+
+    def test_a_slow_request_is_listed_once(self, db):
+        """The log line is written when the request answers, which can be
+        well over 5 s after its row when the revocation hooks are slow."""
+        db.activity_log()
+        db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        log = "\n".join([
+            f"2026-10-16T12:00:20+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # a1's, 20 s on
+            f"2026-10-16T12:00:30+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # a second line: not a1's
+            f"2026-10-16T12:05:00+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # too late to be a1's
+            f"2026-10-16T11:59:50+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # before a1 was written
+        ])
+        report = json.loads(run("--db", str(db.path), "--log", "-", "--json", input=log).stdout)
+        (finding,) = report["findings"]
+        assert [r["activity_id"] or r["removed_at"] for r in finding["removals"]] == [
+            "a1", "2026-10-16T12:00:30+0000", "2026-10-16T12:05:00+0000", "2026-10-16T11:59:50+0000",
+        ]
+
+    def _audit(self, db, *lines):
+        log = "\n".join(f"{at} host uv[1]: {ACCESS('t1', 'u1')}" for at in lines)
+        return json.loads(run("--db", str(db.path), "--log", "-", "--json", input=log).stdout)
+
+    def _listed(self, report):
+        return [(r["source"], r["activity_id"] or r["revocation_event_id"] or r["removed_at"], r["ordering"])
+                for f in report["findings"] for r in f["removals"]]
+
+    def test_a_removals_late_line_after_a_rejoin_is_the_removals(self, db):
+        """PR #655 review I1: the line is written up to a minute after the
+        removal, so one after a quick rejoin is the earlier removal's own,
+        and no finding is made against the new membership."""
+        db.activity_log()
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00.200000")
+        db.member("m-back", "t1", "u1", "2026-10-16 12:00:05")
+        assert self._audit(db, "2026-10-16T12:00:12+0000")["findings"] == []
+        assert self._audit(db, "2026-10-16T12:00:04+0000")["findings"] == []
+
+    def test_an_unmatched_line_that_may_predate_the_join_is_order_unknown(self, db):
+        """Its removal may be from before the join: listed to check by
+        hand, never as a leftover. On main this was a firm leftover."""
+        db.activity_log()
+        db.member("m-back", "t1", "u1", "2026-10-16 12:00:05")
+        report = self._audit(db, "2026-10-16T12:00:12+0000")
+        assert self._listed(report) == [("request_log", "2026-10-16T12:00:12+0000", "unknown")]
+        log = f"2026-10-16T12:00:12+0000 host uv[1]: {ACCESS('t1', 'u1')}"
+        text = " ".join(run("--db", str(db.path), "--log", "-", input=log).output.split())
+        assert "order unknown" in text and "check by hand" in text
+        # A minute and more after the join it is a leftover again.
+        assert self._listed(self._audit(db, "2026-10-16T12:01:05.500000+0000")) == [
+            ("request_log", "2026-10-16T12:01:05.500000+0000", "removed_after_joined"),
+        ]
+
+    def test_mixed_precision_lines_match_as_many_rows_as_can_be(self, db):
+        """Review M1: a whole-second line's window ends a second later
+        than its time; taken by start, it took the row the precise line
+        needed, and one line was listed again."""
+        db.activity_log()
+        db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00.200000")
+        db.activity("a2", "t1", "u1", "2026-10-16 12:00:00.800000")
+        report = self._audit(db, "2026-10-16T12:00:00+0000", "2026-10-16T12:00:00.500000+0000")
+        assert [r[1] for r in self._listed(report)] == ["a1", "a2"]
+
+    def test_a_line_is_never_a_later_rows(self, db):
+        """Review M2: a 204 line is written after its row; it reads
+        earlier only by its time's rounding (a whole second)."""
+        db.activity_log()
+        db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:01")
+        db.activity("a2", "t1", "u1", "2026-10-16 13:00:00.500000")
+        report = self._audit(
+            db,
+            "2026-10-16T12:00:00+0000",            # covers 12:00:00 to 12:00:01: a1's
+            "2026-10-16T13:00:00.400000+0000",     # 0.1 s before a2: not a2's
+        )
+        assert [r[1] for r in self._listed(report)] == ["a1", "a2", "2026-10-16T13:00:00.400000+0000"]
+        report = self._audit(db, "2026-10-16T11:59:59+0000")  # ends 12:00:00, before a1
+        assert [r[1] for r in self._listed(report)] == ["a1", "a2", "2026-10-16T11:59:59+0000"]
+
+    def test_window_edges(self, db):
+        """Review M3: a line exactly a minute after its row, an event
+        exactly 5 s from it, match; a microsecond more does not."""
+        db.activity_log()
+        db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        db.activity("a2", "t1", "u1", "2026-10-16 14:00:00")
+        db.event("e-edge", "t1", "u1", "2026-10-16 11:59:55")
+        db.event("e-past", "t1", "u1", "2026-10-16 14:00:05.000001")
+        report = self._audit(db, "2026-10-16T12:01:00.000000+0000", "2026-10-16T14:01:00.000001+0000")
+        assert [r[1] for r in self._listed(report)] == [
+            "a1", "a2", "e-past", "2026-10-16T14:01:00.000001+0000",
+        ]
+
+    def test_two_events_for_two_rows_across_a_join(self, db):
+        """Review M3: an event before the join is the row before it's, the
+        one after the row after it's, though each is within 5 s of both."""
+        db.activity_log()
+        db.activity("a1", "t1", "u1", "2026-10-16 11:59:58")
+        db.event("e1", "t1", "u1", "2026-10-16 11:59:59")
+        db.member("m-back", "t1", "u1", "2026-10-16 12:00:00")
+        db.event("e2", "t1", "u1", "2026-10-16 12:00:02")
+        db.activity("a2", "t1", "u1", "2026-10-16 12:00:03")
+        (finding,) = system.audit_removed_members(db.path)["findings"]
+        assert [r["activity_id"] or r["revocation_event_id"] for r in finding["removals"]] == ["a2"]
+        t = datetime(2026, 10, 16, 12)
+        s = timedelta(seconds=1)
+        records = [(t - 6 * s, t + 4 * s, t - s, t - s), (t - 3 * s, t + 7 * s, t + 2 * s, t + 2 * s)]
+        assert system._matched(records, [t - 2 * s, t + 3 * s], t) == {0, 1}
+        # Without the row after the join, the event after it stays listed.
+        assert system._matched(records, [t - 2 * s], t) == {0}
 
 
 class TestLogSource:

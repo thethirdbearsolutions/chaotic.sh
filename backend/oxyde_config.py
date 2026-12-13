@@ -1,6 +1,27 @@
 """Oxyde ORM configuration."""
 import os
 
+# `oxyde migrate` imports this module and nothing else of Chaotic's, so
+# this is where it gets Chaotic's fixes to Oxyde's migration machinery
+# (app/oxyde_fixes, applied by importing `app`). Migrating without them
+# is not safe, so a failure stops the command here with the real error.
+# Oxyde's load_config() catches every Exception from this module and
+# reports "No oxyde_config.py found"; SystemExit is not an Exception, so
+# it gets through and `oxyde` exits 1.
+try:
+    import app  # noqa: F401
+except Exception:
+    import sys
+    import traceback
+
+    traceback.print_exc()
+    print(
+        "oxyde_config.py: could not apply Chaotic's fixes to Oxyde (backend/app/oxyde_fixes), "
+        "so no migration was run. The error is above (CHT-1420, CHT-1473).",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
 # List of Python modules containing OxydeModel classes
 MODELS = ["app.oxyde_models"]
 

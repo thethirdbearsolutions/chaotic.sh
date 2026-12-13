@@ -22,7 +22,7 @@ import re
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from oxyde import IntegrityError, Q, execute_raw
+from oxyde import IntegrityError, execute_raw
 
 from app.db.transactions import atomic, on_commit, on_commit_collect
 from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueType, TeamRole
@@ -1115,34 +1115,66 @@ class InboxService:
         self, user_id: str, *, team_id: str | None = None,
         unread_only: bool = False, kinds: list[InboxEntryKind] | None = None,
         include_archived: bool = False, skip: int = 0, limit: int = 50,
+        before: OxydeInboxEntry | None = None,
     ) -> list[OxydeInboxEntry]:
-        query = OxydeInboxEntry.objects.filter(
-            recipient_user_id=user_id,
-            team_id__in=await self.current_team_ids(user_id),
+        """The user's open entries, newest first, ``id`` breaking ties.
+
+        ``before`` (an entry of this user) keeps the entries strictly
+        after it in that order: the last entry of a page is the cursor
+        for the next, which repeats none when entries arrive between the
+        two reads, as an offset does (CHT-1861).
+        """
+        team_ids = await self.current_team_ids(user_id)
+        if team_id:
+            team_ids = [t for t in team_ids if t == team_id]
+        if not team_ids:
+            return []
+        # Raw for the (created_at, id) row comparison, which the ORM has
+        # no lookup for on a text id; one query for both paths so the
+        # filters cannot drift apart. Enum members bind as their stored
+        # names here (CLAUDE.md).
+        where = [
+            "recipient_user_id = ?",
+            f"team_id IN ({', '.join('?' for _ in team_ids)})",
             # Settled elsewhere (a review approved on the ticket, a gate
             # signed off): nothing is waiting any more, so it leaves too
             # (CHT-2031). Sync still sends it, as a tombstone.
-            resolved_at=None,
-        )
+            "resolved_at IS NULL",
+        ]
+        params: list = [user_id, *team_ids]
         if not include_archived:
             # CHT-1316: archived entries leave the inbox.
-            query = query.filter(archived_at=None)
+            where.append("archived_at IS NULL")
         else:
             # With include_archived, the decisions still waiting come back
             # (CHT-2032): the resolved filter above already drops the
             # settled ones. Other kinds never settle, so they stay out.
-            query = query.filter(
-                Q(archived_at__isnull=True) | Q(kind__in=[k.name for k in self._DECISION_KINDS])
+            where.append(
+                f"(archived_at IS NULL OR kind IN ({', '.join('?' for _ in self._DECISION_KINDS)}))"
             )
-        if team_id:
-            query = query.filter(team_id=team_id)
+            params += [k.name for k in self._DECISION_KINDS]
         if unread_only:
-            query = query.filter(read_at=None)
+            where.append("read_at IS NULL")
         if kinds:
-            # Members, not strings: DbEnum registers each enum class with
-            # Oxyde, so a member filters by its stored name (CHT-1398).
-            query = query.filter(kind__in=list(kinds))
-        return await query.order_by("-created_at").offset(skip).limit(limit).all()
+            where.append(f"kind IN ({', '.join('?' for _ in kinds)})")
+            params += [InboxEntryKind(k).name for k in kinds]
+        if before is not None:
+            # The cursor row's own values, bound: a row deleted since the
+            # route loaded it still marks the place (PR #654 review M2).
+            # Its created_at was read from the column and binds back as
+            # the same text, so the text comparison is in time order.
+            where.append("(created_at, id) < (?, ?)")
+            params += [before.created_at, before.id]
+        rows = await execute_raw(
+            f"SELECT id FROM inbox_entries WHERE {' AND '.join(where)} "
+            "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            [*params, limit, skip],
+        )
+        if not rows:
+            return []
+        ids = [r["id"] for r in rows]
+        by_id = {e.id: e for e in await OxydeInboxEntry.objects.filter(id__in=ids).all()}
+        return [by_id[i] for i in ids if i in by_id]
 
     async def sync_for_user(
         self, user_id: str, *, since: tuple[datetime, str] | None, limit: int,
