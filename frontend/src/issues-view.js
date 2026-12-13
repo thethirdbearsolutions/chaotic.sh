@@ -87,6 +87,7 @@ export {
     getFilterCategoryCount,
     getTotalFilterCount,
     syncFiltersToUrl,
+    syncFiltersToUrlOnEntry,
     FILTER_CATEGORIES,
     CLOSED_STATUSES,
     updateStatusFilterLabel,

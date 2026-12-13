@@ -87,7 +87,8 @@ vi.mock('./issues-view.js', () => ({
     clearPriorityFilter: vi.fn(),
     clearLabelFilter: vi.fn(),
     updateLabelFilterLabel: vi.fn(),
-    populateLabelFilter: vi.fn().mockResolvedValue(),
+    populateLabelFilter: vi.fn().mockResolvedValue(true),
+    syncFiltersToUrlOnEntry: vi.fn(),
     loadFiltersFromUrl: vi.fn(),
     toggleFilterMenu: vi.fn(),
     toggleDisplayMenu: vi.fn(),
@@ -257,7 +258,7 @@ vi.mock('./utils.js', () => ({
 // Import mocked modules so we can assert on them
 import { loadInbox, applyInboxKindFromUrl } from './inbox.js';
 import { loadMyIssues, loadDashboardActivity, loadSprintStatus } from './dashboard.js';
-import { initFilterBar, loadIssues, loadFiltersFromUrl, populateLabelFilter, updateSprintFilter, showCachedIssuesOrSkeleton, getSelectedLabels, getExcludedLabels } from './issues-view.js';
+import { initFilterBar, loadIssues, loadFiltersFromUrl, populateLabelFilter, updateSprintFilter, showCachedIssuesOrSkeleton, getSelectedLabels, getExcludedLabels, syncFiltersToUrlOnEntry } from './issues-view.js';
 import { loadApiKeys } from './api-keys.js';
 import { loadAgents } from './agents.js';
 import { viewIssueByPath, viewIssue } from './issue-detail-view.js';
@@ -431,6 +432,79 @@ describe('app.js view registrations', () => {
             registeredViews['issues']();
             await Promise.resolve();
             expect(loadIssues).not.toHaveBeenCalled();
+        });
+    });
+
+    // CHT-1784: in-app navigation reaches /issues as ?project=... alone;
+    // once the label and sprint options are in, the address gets the rest.
+    describe('issues view: the address gets every filter once the options load', () => {
+        let original;
+        beforeEach(() => {
+            original = window.location.href;
+            getCurrentView.mockReturnValue('issues');
+            syncFiltersToUrlOnEntry.mockClear();
+        });
+        afterEach(() => {
+            history.replaceState(null, '', original);
+            getCurrentView.mockReset();
+        });
+
+        it('writes after the labels and sprints load, not before', async () => {
+            history.replaceState(null, '', '/issues?project=p1&sprint=s1');
+            let releaseLabels;
+            let releaseSprints;
+            populateLabelFilter.mockReturnValueOnce(new Promise((r) => { releaseLabels = r; }));
+            updateSprintFilter.mockReturnValueOnce(new Promise((r) => { releaseSprints = r; }));
+            loadIssues.mockClear();
+            registeredViews['issues']();
+            releaseSprints();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(syncFiltersToUrlOnEntry).not.toHaveBeenCalled();
+            releaseLabels(true);
+            await vi.waitFor(() => expect(syncFiltersToUrlOnEntry).toHaveBeenCalledTimes(1));
+            expect(syncFiltersToUrlOnEntry).toHaveBeenCalledWith({ labelsLoaded: true, urlSprint: 's1' });
+            // Before the issues load, which key their cache by the address.
+            await vi.waitFor(() => expect(loadIssues).toHaveBeenCalledTimes(1));
+            expect(syncFiltersToUrlOnEntry.mock.invocationCallOrder[0])
+                .toBeLessThan(loadIssues.mock.invocationCallOrder[0]);
+        });
+
+        it.each([
+            ['reports it', () => Promise.resolve(false)],
+            ['throws', () => Promise.reject(new Error('labels down'))],
+        ])('says the labels did not load when their load %s', async (_name, result) => {
+            history.replaceState(null, '', '/issues?project=p1');
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            populateLabelFilter.mockReturnValueOnce(result());
+            registeredViews['issues']();
+            await vi.waitFor(() => expect(syncFiltersToUrlOnEntry).toHaveBeenCalledTimes(1));
+            expect(syncFiltersToUrlOnEntry).toHaveBeenCalledWith({ labelsLoaded: false, urlSprint: null });
+            errorSpy.mockRestore();
+        });
+
+        it('does not write once the user has moved to another view', async () => {
+            let releaseLabels;
+            populateLabelFilter.mockReturnValueOnce(new Promise((r) => { releaseLabels = r; }));
+            registeredViews['issues']();
+            getCurrentView.mockReturnValue('board');
+            releaseLabels(true);
+            await new Promise((r) => setTimeout(r, 0));
+            expect(syncFiltersToUrlOnEntry).not.toHaveBeenCalled();
+        });
+
+        it('does not write for an entry a later one has replaced', async () => {
+            let releaseFirst;
+            populateLabelFilter.mockReturnValueOnce(new Promise((r) => { releaseFirst = r; }));
+            registeredViews['issues']();
+            let releaseSecond;
+            populateLabelFilter.mockReturnValueOnce(new Promise((r) => { releaseSecond = r; }));
+            registeredViews['issues']();
+            releaseFirst(true);
+            await new Promise((r) => setTimeout(r, 0));
+            expect(syncFiltersToUrlOnEntry).not.toHaveBeenCalled();
+            releaseSecond(true);
+            await vi.waitFor(() => expect(syncFiltersToUrlOnEntry).toHaveBeenCalledTimes(1));
         });
     });
 

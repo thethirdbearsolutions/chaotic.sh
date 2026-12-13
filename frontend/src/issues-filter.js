@@ -174,6 +174,29 @@ export function syncFiltersToUrl() {
 }
 
 /**
+ * Write the filters back into the address once the Issues view has loaded
+ * its label and sprint options (CHT-1784). In-app navigation reaches /issues
+ * as `?project=...` alone while the controls still hold the other filters,
+ * so without this a reload or a copied link lost them. It waits for the
+ * options because the label and sprint filters are read from them; it
+ * replaces the history entry rather than adding one.
+ *
+ * Leaves the address alone, and says so with false, when the page has left
+ * the list (an issue opened, another view) or when an option load failed:
+ * the label options did not load, or the address's sprint did not survive
+ * the sprint options' reload. Writing then would drop that filter.
+ * @param {{labelsLoaded: boolean, urlSprint?: string|null}} options
+ * @returns {boolean} whether the address was written
+ */
+export function syncFiltersToUrlOnEntry({ labelsLoaded, urlSprint = null }) {
+    if (window.location.pathname !== '/issues') return false;
+    if (!labelsLoaded) return false;
+    if (urlSprint && document.getElementById('sprint-filter')?.value !== urlSprint) return false;
+    syncFiltersToUrl();
+    return true;
+}
+
+/**
  * Restore filter state from URL or localStorage.
  * @param {Function} setSuppressProjectSubscriber - callback to set the suppress flag
  */
@@ -374,15 +397,23 @@ export function updateExcludeLabelFilterLabel() {
 // Label Filter Population
 // ========================================
 
+/**
+ * Fill the label and exclude-label dropdowns with the team's labels.
+ * Labels that were checked stay checked if the team still has them: in-app
+ * navigation reaches /issues without `label=` in the address, and the
+ * dropdowns are what still hold the user's choice (CHT-1784).
+ * @returns {Promise<boolean>} whether the options were loaded; on false the
+ *   dropdowns are left as they were.
+ */
 export async function populateLabelFilter() {
-    if (!getCurrentTeam()) return;
+    if (!getCurrentTeam()) return false;
 
     let labels;
     try {
         labels = await api.getLabels(getCurrentTeam().id);
     } catch (e) {
         console.error('Failed to load labels for filter:', e);
-        return;
+        return false;
     }
 
     _renderLabelFilterDropdown(
@@ -390,16 +421,21 @@ export async function populateLabelFilter() {
         labels,
         'update-label-filter',
         'clear-label-filter',
+        getSelectedLabels(),
     );
     _renderLabelFilterDropdown(
         'exclude-label-filter-dropdown',
         labels,
         'update-exclude-label-filter',
         'clear-exclude-label-filter',
+        getExcludedLabels(),
     );
+    updateLabelFilterLabel();
+    updateExcludeLabelFilterLabel();
+    return true;
 }
 
-function _renderLabelFilterDropdown(dropdownId, labels, updateAction, clearAction) {
+function _renderLabelFilterDropdown(dropdownId, labels, updateAction, clearAction, checkedIds = []) {
     const dropdown = document.getElementById(dropdownId);
     if (!dropdown) return;
 
@@ -418,6 +454,7 @@ function _renderLabelFilterDropdown(dropdownId, labels, updateAction, clearActio
                     <span class="label-name">${escapeHtml(lbl.name)}</span>
                 </span>
             `;
+            option.querySelector('input').checked = checkedIds.includes(String(lbl.id));
             optionsContainer.appendChild(option);
         });
     }

@@ -27,6 +27,7 @@ import {
     updateLabelFilterLabel,
     updateExcludeLabelFilterLabel,
     populateLabelFilter,
+    syncFiltersToUrlOnEntry,
     loadFiltersFromUrl,
     toggleFilterMenu,
     toggleDisplayMenu,
@@ -237,6 +238,10 @@ configureRouter({
     epicNavigate: (identifier) => viewEpicByPath(identifier),
 });
 
+// Counts entries to the Issues view, so an entry's late option load can
+// tell it has been superseded (CHT-1784).
+let issuesViewEntry = 0;
+
 registerViews({
     'my-issues': () => {
         loadSprintStatus();
@@ -275,7 +280,7 @@ registerViews({
             || !!document.getElementById('sprint-filter')?.value
             || getSelectedLabels().length > 0 || getExcludedLabels().length > 0;
         if (!needsOptions) loadIssues();
-        const labelsReady = populateLabelFilter().then(() => {
+        const labelsReady = populateLabelFilter().then((loaded) => {
             // Re-apply label filter from URL after options are loaded
             if (labelIds.length > 0) {
                 const dropdown = document.getElementById('label-filter-dropdown');
@@ -297,6 +302,7 @@ registerViews({
                     updateExcludeLabelFilterLabel();
                 }
             }
+            return loaded;
         });
         // Update sprint filter based on selected project
         const sprintsReady = updateSprintFilter().then(() => {
@@ -306,13 +312,22 @@ registerViews({
                 if (sprintFilter) sprintFilter.value = urlSprint;
             }
         });
+        // Once the options are in, the address gets every filter the
+        // controls hold, not just the ?project= the router kept, so a reload
+        // or a copied link keeps them (CHT-1784). Not after a later entry
+        // or a move to another view: it would write a stale list's filters.
+        const entry = ++issuesViewEntry;
+        const optionsReady = Promise.allSettled([labelsReady, sprintsReady]).then(([labels, sprints]) => {
+            if (labels.status === 'rejected') console.error('Failed to populate label filter:', labels.reason);
+            if (sprints.status === 'rejected') console.error('Failed to update sprint filter:', sprints.reason);
+            if (entry !== issuesViewEntry || getCurrentView() !== 'issues') return;
+            syncFiltersToUrlOnEntry({
+                labelsLoaded: labels.status === 'fulfilled' && labels.value === true,
+                urlSprint,
+            });
+        });
         // A failed option load still loads the issues (review I2).
-        if (needsOptions) {
-            Promise.allSettled([labelsReady, sprintsReady]).then(() => loadIssues());
-        } else {
-            labelsReady.catch((e) => console.error('Failed to populate label filter:', e));
-            sprintsReady.catch((e) => console.error('Failed to update sprint filter:', e));
-        }
+        if (needsOptions) optionsReady.then(() => loadIssues());
     },
     'query': () => {
         loadQueryView();
