@@ -139,6 +139,13 @@ class TestTeamAgents:
 class TestEmailVerification:
     """CHT-1790."""
 
+    def test_signup_sends_a_code_only_when_given(self, sent):
+        """CHT-1793."""
+        Client().signup("Ada", "ada@x.com", "pw")
+        assert _call(sent) == ("POST", "/auth/signup", {"name": "Ada", "email": "ada@x.com", "password": "pw"})
+        Client().signup("Ada", "ada@x.com", "pw", "123456")
+        assert _call(sent)[2]["verification_code"] == "123456"
+
     def test_request(self, sent):
         Client().request_email_verification()
         assert _call(sent)[:2] == ("POST", "/auth/email-verification")
