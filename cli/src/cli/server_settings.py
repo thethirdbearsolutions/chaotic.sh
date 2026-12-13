@@ -71,7 +71,8 @@ KNOWN: dict[str, Setting] = {
     "PUSH_DEVICE_SILENT_DAYS": Setting(
         "days", "7",
         "Days a phone may leave push notifications unanswered (it was signed out offline, or cannot reach "
-        "this server) before its push registration is removed; opening the app registers it again. 0: never."),
+        "this server) before the server stops sending to it; it resumes once the app reaches the server. "
+        "0: never."),
     "VAPID_PRIVATE_KEY": Setting(
         "vapid", "",
         "Web Push signing key: a P-256 private key, 32 bytes base64url. Empty: derived from SECRET_KEY.",

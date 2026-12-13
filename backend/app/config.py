@@ -164,11 +164,12 @@ class Settings(BaseSettings):
     # addresses (SSRF). True also accepts loopback, private and link-local
     # hosts: for a self-host whose ntfy runs on the same machine or LAN.
     push_allow_private_endpoints: bool = False
-    # An app session's device is deleted when deliveries the push service
-    # accepted go this many days without the app reaching this server
-    # (CHT-1664). Every push makes a signed-in app sync, so only an app
-    # that cannot (signed out offline, uninstalled, or cut off from this
-    # server) stays silent; opening the app registers it again. 0: never.
+    # Nothing more is sent to an app session's device once deliveries the
+    # push service accepted go this many days without the app reaching
+    # this server (CHT-1664). Every push makes a signed-in app sync, so
+    # only an app that cannot (signed out offline, uninstalled, or cut off
+    # from this server) stays silent; the device stays listed, and sending
+    # resumes once the app uses its session again. 0: never.
     push_device_silent_days: int = Field(7, ge=0, le=3650)
 
     # Email (SMTP) -- CHT-1251. Empty smtp_host means "unconfigured": the

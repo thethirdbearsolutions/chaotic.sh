@@ -938,11 +938,11 @@ URL) if set, else `APP_BASE_URL` when it is https. Some push services
 refuse requests without one.
 
 A device goes away when you remove it in Settings, when the API key or
-app session it was registered with is revoked, when its account is
-deleted, or when its app stops answering (below). It also stops getting notifications (Settings shows it as
+app session it was registered with is revoked, or when its account is
+deleted. It also stops getting notifications (Settings shows it as
 paused) once the credential it was last registered with expires, a web
 or CLI login included, or once the VAPID key changes, until the app
-registers it again. Each new device, and each new endpoint for an
+registers it again; and while its app leaves them unanswered (below). Each new device, and each new endpoint for an
 existing one, puts a "New device" entry in the person's inbox, so a
 device registered with a stolen login does not go unnoticed. That
 notice is always pushed to the person's devices: its preference cannot
@@ -1001,17 +1001,26 @@ gone. The messages are unreadable (sign-out deletes the subscription
 keys), but their timing and size would still reach the push service. So
 the server watches for an answer instead (CHT-1664): a signed-in app
 syncs its inbox on every push it receives, which uses its app session.
-A device registered with an app session whose deliveries the push
-service accepted have gone unanswered for `PUSH_DEVICE_SILENT_DAYS`
-(default 7; 0 turns this off) is deleted: no sync, no refresh of the
-session and no new registration since the first of them. Until then the
-server keeps posting, so after an offline sign-out that is how long
-the push service still sees traffic for the old device, rather than
-until the session lapses (up to 30 days unused). A phone that is
-switched off, or can reach the push service but not this server (a
-server only on your LAN or VPN), for that long goes the same way; the
-app registers again the next time it is opened (which puts a "New
-device" entry in your inbox). Days with nothing to send count for
-nothing: the wait starts at the first message the app does not answer.
-Devices registered with an API key or a web login have no such signal
-and are not affected.
+The first delivery the push service accepts for a device registered
+with an app session starts a clock. Any later sign of the app answers
+it and stops the clock: a use or a refresh of the session, or a new
+registration. So does one up to 5 minutes *before* the delivery, since
+the server records session use with up to a minute and a half of lag.
+Once a delivery has gone unanswered for `PUSH_DEVICE_SILENT_DAYS`
+(default 7; 0 turns this off), the server sends that device nothing
+more. Until then it keeps posting, so after an offline sign-out that is
+how long the push service still sees traffic for the old device, rather
+than until the session lapses (up to 30 days unused). Days with nothing
+to send count for nothing: the clock starts at the first message the
+app does not answer, and a sign of the app shortly before that message
+(the 5 minutes above) can push the start to the message after it.
+
+The device is not deleted. Settings still lists it, as active, and it
+goes away with its session as before. A phone that was only switched
+off, or could reach the push service but not this server (a server only
+on your LAN or VPN), for that long picks up again by itself: the next
+time the app uses its session (opening it, or a background sync), the
+server sends to it again, and opening the app registers it again as
+the same device, not a new one. The server logs a warning once per
+server process when it stops sending to a device. Devices registered
+with an API key or a web login have no such signal and are not affected.

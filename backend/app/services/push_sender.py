@@ -33,8 +33,8 @@ registered with has not expired, and it subscribed under the current
 VAPID key), its user is active, and the credential it was registered
 with still passes the rules the credential resolver applies to it, and
 an app-session device's app has not gone silent: deliveries the push
-service accepted unanswered for ``PUSH_DEVICE_SILENT_DAYS`` delete it
-(``_gone_silent``, CHT-1664).
+service accepted unanswered for ``PUSH_DEVICE_SILENT_DAYS`` pause it
+until the app is seen again (``_gone_silent``, CHT-1664).
 Revoking a key or session deletes its devices, but after commit and best
 effort, so a row can outlive its credential for a while (CHT-1627); this
 check is what keeps that row from getting anything.
@@ -451,7 +451,8 @@ async def _live_session(device: OxydePushDevice, now: datetime) -> OxydeHolderSe
 
 async def _gone_silent(device: OxydePushDevice, session: OxydeHolderSession, now: datetime) -> bool:
     """Whether the app behind an app-session device has stopped answering
-    (CHT-1664), in which case the device is deleted.
+    (CHT-1664), in which case nothing is sent to the device (it is
+    paused; the row stays).
 
     A signed-in app syncs on every push it receives, which uses its
     session. One signed out without reaching the server (offline) has
@@ -459,28 +460,48 @@ async def _gone_silent(device: OxydePushDevice, session: OxydeHolderSession, now
     accepts a POST to any topic) never answers 404 or 410, so without
     this the server would post to it until the session lapsed.
     ``unanswered_since`` is the first accepted delivery since the app was
-    last seen (``send`` sets it); seeing the app after it (a
-    registration, or a use or refresh of its session, give or take
-    ``ANSWER_SLACK``, which covers the token validation cache and the
-    throttled last-used write) clears it. Still unanswered after
-    ``PUSH_DEVICE_SILENT_DAYS`` (0: never), the device is deleted: an app
-    that was only cut off registers again when it is next opened."""
+    last seen (``send`` sets it). Activity after it, or up to
+    ``ANSWER_SLACK`` before it (the token validation cache and the
+    throttled last-used write lag), answers it: a registration
+    (``updated_at``), or a use or refresh of the session. That clears the
+    mark here, which is also how a paused device resumes: the next time
+    its app uses its session, the next message goes out. Unanswered for
+    ``PUSH_DEVICE_SILENT_DAYS`` (0: never), the device is paused. The row
+    goes when its session lapses or is revoked (``_live_session``), and a
+    registration of the same installation updates it, so coming back is
+    not a new device."""
     since = device.unanswered_since
     if since is None:
         return False
     seen = max(t for t in (device.updated_at, session.last_used_at, session.last_refreshed_at) if t is not None)
-    rows = OxydePushDevice.objects.filter(id=device.id, unanswered_since=since)
     if seen >= since - ANSWER_SLACK:
-        await rows.update(unanswered_since=None)
+        await OxydePushDevice.objects.filter(id=device.id, unanswered_since=since).update(unanswered_since=None)
+        device.unanswered_since = None  # send() marks the next delivery in its own write
         return False
     days = get_settings().push_device_silent_days
     if not days or now - since < timedelta(days=days):
         return False
-    # Conditional on the mark: a registration since this read cleared it.
-    if not await rows.delete():
-        return False
-    logger.warning("Push device %s: deliveries unanswered since %s; deleted it", device.id, since.isoformat())
+    _log_pause_once(device.id, since)
     return True
+
+
+# Pauses already logged, by device: the mark each was logged for. Per
+# process, so a pause is logged once per server process, not per skipped
+# message. Bounded: cleared when it grows past _PAUSE_LOG_MAX.
+_paused_logged: dict[str, datetime] = {}
+_PAUSE_LOG_MAX = 10_000
+
+
+def _log_pause_once(device_id: str, since: datetime) -> None:
+    if _paused_logged.get(device_id) == since:
+        return
+    if len(_paused_logged) >= _PAUSE_LOG_MAX:
+        _paused_logged.clear()
+    _paused_logged[device_id] = since
+    logger.warning(
+        "Push device %s: deliveries unanswered since %s; not sending to it until its app is seen again",
+        device_id, since.isoformat(),
+    )
 
 
 async def _key_live(device: OxydePushDevice) -> bool:
@@ -636,11 +657,13 @@ async def send(device: OxydePushDevice, message: _Message) -> str:
     try:
         if outcome == "sent":
             now = _now()
-            await rows.update(last_success_at=now, failure_count=0)
-            # The first delivery the app has yet to answer (_gone_silent).
-            await OxydePushDevice.objects.filter(
-                id=device.id, endpoint=device.endpoint, unanswered_since__isnull=True,
-            ).update(unanswered_since=now)
+            fields = dict(last_success_at=now, failure_count=0)
+            if device.holder_session_id is not None and device.unanswered_since is None:
+                # The first delivery the app has yet to answer (_gone_silent),
+                # in the same write; one already marked keeps its mark. Only
+                # an app session can answer, so only its device is marked.
+                fields["unanswered_since"] = now
+            await rows.update(**fields)
         elif outcome == "gone":
             await rows.delete()
         else:
