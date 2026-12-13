@@ -87,20 +87,14 @@ vi.mock('./issues-view.js', () => ({
     clearPriorityFilter: vi.fn(),
     clearLabelFilter: vi.fn(),
     updateLabelFilterLabel: vi.fn(),
-    populateLabelFilter: vi.fn().mockResolvedValue(),
-    loadFiltersFromUrl: vi.fn(),
     toggleFilterMenu: vi.fn(),
     toggleDisplayMenu: vi.fn(),
     closeAllFilterMenus: vi.fn(),
-    initFilterBar: vi.fn(),
-    updateSprintFilter: vi.fn().mockResolvedValue(),
     loadIssues: vi.fn(),
+    enterIssuesView: vi.fn(),
     debounceSearch: vi.fn(),
     filterIssues: vi.fn(),
     updateGroupBy: vi.fn(),
-    showCachedIssuesOrSkeleton: vi.fn(),
-    getSelectedLabels: vi.fn(() => []),
-    getExcludedLabels: vi.fn(() => []),
 }));
 vi.mock('./inbox.js', () => ({
     loadInbox: vi.fn(),
@@ -257,7 +251,7 @@ vi.mock('./utils.js', () => ({
 // Import mocked modules so we can assert on them
 import { loadInbox, applyInboxKindFromUrl } from './inbox.js';
 import { loadMyIssues, loadDashboardActivity, loadSprintStatus } from './dashboard.js';
-import { initFilterBar, loadIssues, loadFiltersFromUrl, populateLabelFilter, updateSprintFilter, showCachedIssuesOrSkeleton, getSelectedLabels, getExcludedLabels } from './issues-view.js';
+import { loadIssues, enterIssuesView } from './issues-view.js';
 import { loadApiKeys } from './api-keys.js';
 import { loadAgents } from './agents.js';
 import { viewIssueByPath, viewIssue } from './issue-detail-view.js';
@@ -348,108 +342,11 @@ describe('app.js view registrations', () => {
         expect(loadDashboardActivity).toHaveBeenCalled();
     });
 
-    it('issues view initializes filter bar and loads issues', async () => {
+    // The entry itself is tested against the real filter modules in
+    // issues-url-sync.test.js (CHT-1784).
+    it('issues view enters through enterIssuesView', () => {
         registeredViews['issues']();
-        expect(loadFiltersFromUrl).toHaveBeenCalled();
-        expect(initFilterBar).toHaveBeenCalled();
-        await vi.waitFor(() => expect(loadIssues).toHaveBeenCalled());
-    });
-
-    // CHT-1971: the issues waited on the sprint options, a round trip on
-    // every entry to the view, though the request only needs them for a
-    // sprint or label filter.
-    describe('issues view: when loadIssues waits for the filter options', () => {
-        let original;
-        beforeEach(() => {
-            original = window.location.href;
-            document.body.insertAdjacentHTML('beforeend', '<select id="sprint-filter"><option value="">All</option><option value="s1">S1</option></select>');
-        });
-        afterEach(() => {
-            history.replaceState(null, '', original);
-            document.getElementById('sprint-filter')?.remove();
-        });
-
-        it('loads at once with no sprint or label filter', () => {
-            history.replaceState(null, '', '/issues?status=todo');
-            populateLabelFilter.mockReturnValueOnce(new Promise(() => {}));
-            updateSprintFilter.mockReturnValueOnce(new Promise(() => {}));
-            loadIssues.mockClear();
-            registeredViews['issues']();
-            expect(loadIssues).toHaveBeenCalledTimes(1);
-        });
-
-        it.each([
-            ['a sprint in the address', '/issues?sprint=s1'],
-            ['a label in the address', '/issues?label=l1'],
-            ['an excluded label in the address', '/issues?exclude_label=l1'],
-        ])('waits for the options with %s', async (_name, url) => {
-            history.replaceState(null, '', url);
-            let releaseLabels;
-            let releaseSprints;
-            populateLabelFilter.mockReturnValueOnce(new Promise((r) => { releaseLabels = r; }));
-            updateSprintFilter.mockReturnValueOnce(new Promise((r) => { releaseSprints = r; }));
-            loadIssues.mockClear();
-            registeredViews['issues']();
-            expect(loadIssues).not.toHaveBeenCalled();
-            releaseSprints();
-            await Promise.resolve();
-            await Promise.resolve();
-            expect(loadIssues).not.toHaveBeenCalled();
-            releaseLabels();
-            await vi.waitFor(() => expect(loadIssues).toHaveBeenCalledTimes(1));
-        });
-
-        // PR #506 review I1: Back from Board keeps a label-free query
-        // string while the dropdown still has labels checked.
-        it.each([
-            ['a checked label', () => getSelectedLabels.mockReturnValueOnce(['l1'])],
-            ['a checked excluded label', () => getExcludedLabels.mockReturnValueOnce(['l1'])],
-        ])('waits for the options with %s and none in the address', async (_name, check) => {
-            history.replaceState(null, '', '/issues?project=p1');
-            check();
-            populateLabelFilter.mockReturnValueOnce(new Promise(() => {}));
-            loadIssues.mockClear();
-            registeredViews['issues']();
-            await Promise.resolve();
-            expect(loadIssues).not.toHaveBeenCalled();
-        });
-
-        // PR #506 review I2: a failed option load must not strand the list.
-        it('still loads the issues when an option load fails', async () => {
-            history.replaceState(null, '', '/issues?label=l1');
-            populateLabelFilter.mockReturnValueOnce(Promise.reject(new Error('labels down')));
-            loadIssues.mockClear();
-            registeredViews['issues']();
-            await vi.waitFor(() => expect(loadIssues).toHaveBeenCalledTimes(1));
-        });
-
-        it('waits for the options when a sprint is already picked', async () => {
-            history.replaceState(null, '', '/issues');
-            document.getElementById('sprint-filter').value = 's1';
-            updateSprintFilter.mockReturnValueOnce(new Promise(() => {}));
-            loadIssues.mockClear();
-            registeredViews['issues']();
-            await Promise.resolve();
-            expect(loadIssues).not.toHaveBeenCalled();
-        });
-    });
-
-    // CHT-1211 item 8: the previous project/view's rows used to stay in
-    // #issues-list until populateLabelFilter()/updateSprintFilter()
-    // resolved. They are replaced synchronously on view entry, with the
-    // cached rows for this view or the skeleton (CHT-1894), and after the
-    // URL filters are read, since those pick the cached rows.
-    it('clears stale issue rows synchronously, before label/sprint filters resolve', () => {
-        // Never-resolving promises prove the skeleton call isn't waiting on
-        // these — if it were, this assertion would never see it happen.
-        populateLabelFilter.mockReturnValueOnce(new Promise(() => {}));
-        updateSprintFilter.mockReturnValueOnce(new Promise(() => {}));
-
-        registeredViews['issues']();
-
-        expect(showCachedIssuesOrSkeleton).toHaveBeenCalled();
-        expect(loadFiltersFromUrl.mock.invocationCallOrder[0])
-            .toBeLessThan(showCachedIssuesOrSkeleton.mock.invocationCallOrder[0]);
+        expect(enterIssuesView).toHaveBeenCalledTimes(1);
     });
 
     // CHT-1973: entering these views paints the last result first; their
