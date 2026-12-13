@@ -11,9 +11,9 @@ Fixed here by replacing `apply_migrations` with a port of Oxyde's own
 (by swapping the code of Oxyde's function object, so every reference to
 it, however early it was imported, runs the port) that appends the INSERT into `oxyde_migrations` to the migration's
 statements, so they run, and commit or roll back, in one transaction.
-After the run every migration it reports as applied is read back from
-`oxyde_migrations`, and one that is missing raises, so `oxyde migrate`
-exits non-zero instead of printing "Applied". `--fake` writes only the
+After each migration its record is read back from `oxyde_migrations`,
+and a missing one stops the run with an error that says how to record
+it, so `oxyde migrate` exits non-zero instead of printing "Applied". `--fake` writes only the
 record, a single statement, as before.
 
 SQLite only, the one dialect Chaotic runs on: on any other dialect
@@ -127,19 +127,29 @@ async def apply_migrations(
                 for op in ctx_collect.get_collected_operations():
                     schema_state.apply_operation(op)
 
+            # Read the record back before going on, so a missing one
+            # stops the run at that migration (see _unrecorded).
+            if migration_name not in await _executor.get_applied_migrations(db_alias):
+                raise RuntimeError(_unrecorded(migration_name))
             applied_migrations.append(migration_name)
             applied_set.add(migration_name)
     finally:
         await _executor._release_migration_lock(db_conn, dialect, lock_tx_id)
 
-    recorded = set(await _executor.get_applied_migrations(db_alias))
-    unrecorded = [name for name in applied_migrations if name not in recorded]
-    if unrecorded:
-        raise RuntimeError(
-            f"Applied but not recorded in {MIGRATIONS_TABLE}: {unrecorded}. "
-            "Check the schema against these migrations before running `oxyde migrate` again (CHT-1473)."
-        )
     return applied_migrations
+
+
+def _unrecorded(name: str) -> str:
+    """The error for a migration that ran but is not in oxyde_migrations.
+    The run stops there, so it is the last migration that ran and every
+    one before it is recorded: `oxyde migrate <name> --fake` then records
+    exactly this one. (With a recorded migration after it, that command
+    would roll the later one back instead; stopping here prevents that.)"""
+    return (
+        f"Migration {name} was applied but is not recorded in {MIGRATIONS_TABLE}; "
+        "no later migration was run. Check the schema against it, and once it checks out, "
+        f"record it with `oxyde migrate {name} --fake` (CHT-1473)."
+    )
 
 
 _HOOK = "_chaotic_cht1473_apply_migrations"

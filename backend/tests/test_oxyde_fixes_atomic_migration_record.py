@@ -191,10 +191,14 @@ def test_fake_records_without_running(chain):
 
 
 def test_oxyde_migrate_fails_loudly_when_a_record_is_missing(chain, tmp_path):
-    """Any path that still loses a record: the CLI exits non-zero and
-    never prints "Applied"."""
+    """Any path that still loses a record: the CLI exits non-zero, never
+    prints "Applied", stops at that migration, and the command its error
+    names records it, after which the rest of the chain applies."""
     path, write = chain
     migrations = write(VANISH)
+    (migrations / "0003_gadgets.py").write_text(
+        'depends_on = "0002_widgets"\n\ndef upgrade(ctx):\n    ctx.execute("CREATE TABLE gadgets (id INTEGER)")\n'
+    )
     project = tmp_path / "project"
     project.mkdir()
     (project / "oxyde_config.py").write_text(
@@ -203,10 +207,31 @@ def test_oxyde_migrate_fails_loudly_when_a_record_is_missing(chain, tmp_path):
         f'DATABASES = {{"default": "sqlite:///{path}"}}\n'
     )
     oxyde_cli = Path(sys.executable).parent / "oxyde"
-    result = subprocess.run(
-        [str(oxyde_cli), "migrate"], cwd=project, capture_output=True, text=True, timeout=300,
-        stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": str(BACKEND)},
-    )
+
+    def oxyde_migrate(*args):
+        return subprocess.run(
+            [str(oxyde_cli), "migrate", *args], cwd=project, capture_output=True, text=True, timeout=300,
+            stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": str(BACKEND)},
+        )
+
+    result = oxyde_migrate()
     assert result.returncode != 0, result.stdout
-    assert "Applied but not recorded" in result.stdout and "0002_widgets" in result.stdout
-    assert "Applied 2" not in result.stdout and "Applied 1" not in result.stdout
+    assert "Migration 0002_widgets was applied but is not recorded" in result.stdout
+    assert "record it with `oxyde migrate 0002_widgets --fake`" in result.stdout
+    assert "Applied" not in result.stdout
+    with closing(sqlite3.connect(path)) as c:
+        assert c.execute("SELECT 1 FROM sqlite_master WHERE name = 'gadgets'").fetchone() is None
+        c.execute("DROP TRIGGER lose_the_record")  # whatever lost the record is gone
+        c.commit()
+
+    faked = oxyde_migrate("0002_widgets", "--fake")
+    assert faked.returncode == 0, faked.stdout + faked.stderr
+    assert _state(path) == {"recorded": ["0001_trap", "0002_widgets"], "widgets": True}
+
+    rest = oxyde_migrate()
+    assert rest.returncode == 0, rest.stdout + rest.stderr
+    with closing(sqlite3.connect(path)) as c:
+        assert [r[0] for r in c.execute("SELECT name FROM oxyde_migrations ORDER BY id")] == [
+            "0001_trap", "0002_widgets", "0003_gadgets",
+        ]
+        assert c.execute("SELECT 1 FROM sqlite_master WHERE name = 'gadgets'").fetchone() is not None
