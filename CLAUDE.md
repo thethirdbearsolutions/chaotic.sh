@@ -371,12 +371,19 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
   expressions, triggers and table options. The migration fails with a
   `CHT-1420` error and rolls back unless the only difference is what
   the operation changes on the altered column (its type, NOT NULL,
-  default or single-column UNIQUE). It is also refused, before any SQL
-  runs, when another table (or the table itself) has a foreign key to
-  the table, when an earlier operation or raw `ctx.execute` in the same
-  migration touched the table (Oxyde would rebuild from the state
-  before it: split the migration), and for a composite primary key
-  (Oxyde cannot express one). Not compared: CHECK constraint names. In
+  default or single-column UNIQUE). It is also refused, and rolled
+  back, when another table (or the table itself) has a foreign key to
+  the table, or the table uses AUTOINCREMENT (a rebuild resets
+  `sqlite_sequence`); that check runs inside the rebuild, after the
+  rows are copied to the new table, so on a large table the copy runs
+  first. Refused before any SQL runs: an alter after an earlier
+  operation in the same migration that touched the table, or after raw
+  `ctx.execute` SQL that names it anywhere (string literals included)
+  or touches `sqlite_master`/`sqlite_schema`/`writable_schema` (Oxyde
+  would rebuild from the state before it; split the migration, e.g. a
+  backfill UPDATE in one and the NOT NULL alter in the next), and a
+  composite primary key (Oxyde cannot express one). Not compared:
+  CHECK constraint names. In
   practice most tables with foreign keys are refused today, because
   0017 left most foreign keys out of the record: a no-op alter is
   refused on 27 of the 44 tables a chain-built database has (the sweep
@@ -404,7 +411,9 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
   type conversion, a NOT NULL on a column that holds NULLs) on a
   referenced table has no safe path in a migration yet.
 - `oxyde sqlmigrate` cannot render a state-only migration (it has no
-  SQL); review those by reading them.
+  SQL), nor any `alter_column` (it exits 1 with `missing field
+  'old_field'`); review those by reading them. What an alter runs is
+  the patched rebuild above, so try it on a copy of a real database.
 
 ### How a database comes to exist
 
@@ -415,6 +424,6 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
 ### Important Notes
 
 - **Always backup before migrations**: `chaotic system backup` (WAL-safe: it snapshots through SQLite's online backup API, so it is consistent even against a running server). A bare `cp chaotic.db` is not — committed rows can still be in `chaotic.db-wal`; if you must copy by hand, use `sqlite3 chaotic.db ".backup chaotic.backup.db"` (CHT-1207).
-- Review generated migrations with `oxyde sqlmigrate <name>` before applying
+- Review generated migrations with `oxyde sqlmigrate <name>` before applying (not possible for a state-only migration or an `alter_column`: see above)
 - Check migration status with `oxyde showmigrations`
 - When pointing Oxyde at a non-default DB (e.g. the production data dir), export `DATABASE_URL` first — `oxyde_config.py` honors it.

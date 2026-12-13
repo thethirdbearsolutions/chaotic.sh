@@ -335,8 +335,23 @@ def test_a_self_referencing_table_is_refused(tmp_path):
             tmp_path, 'ctx.alter_column("notes", "title", nullable=False)', record=record,
             notes_sql=NOTES_SQL[:-1] + ", FOREIGN KEY (rank) REFERENCES notes (id) ON DELETE CASCADE)",
         ),
-        "would fire the ON DELETE",
+        "would fire the ON DELETE", "(from itself)",
     )
+
+
+def test_an_autoincrement_table_is_refused(tmp_path):
+    """A rebuild resets sqlite_sequence, so ids would be reused (PR #651
+    re-review, R2)."""
+    record = dict(NOTES, fields=[dict(NOTES["fields"][0], auto_increment=True), *NOTES["fields"][1:]])
+    output = _refused(
+        _project(
+            tmp_path, 'ctx.alter_column("notes", "title", nullable=False)', record=record,
+            notes_sql=NOTES_SQL.replace("id INTEGER PRIMARY KEY,", "id INTEGER PRIMARY KEY AUTOINCREMENT,"),
+            extra=["INSERT INTO notes (id, title) VALUES (100, 'high')", "DELETE FROM notes WHERE id = 100"],
+        ),
+        "uses AUTOINCREMENT",
+    )
+    assert "_new_" not in output
 
 
 # Each: how the database's notes differs from the record, and what the
@@ -391,13 +406,21 @@ def test_what_the_database_has_beyond_the_record_is_refused_not_changed(tmp_path
     'ctx.execute("UPDATE notes SET body = title")',
     'ctx.execute("UPDATE notes SET rank = 1")',
     'ctx.create_index("notes", {"name": "ix_notes_rank", "fields": ["rank"], "unique": False, "method": None})',
-], ids=["second alter", "add column", "raw sql", "create index"])
+    # PR #651 re-review, R1: the table is named only in a string literal,
+    # and the edit is invisible to the comparison (no schema reload), so
+    # unrefused the rebuild silently restored ON DELETE CASCADE.
+    'ctx.execute("PRAGMA writable_schema = ON")\n'
+    'ctx.execute("UPDATE sqlite_master SET sql = replace(sql, \'ON DELETE CASCADE\', \'ON DELETE SET NULL\') '
+    'WHERE type = \'table\' AND name = \'notes\'")\n'
+    'ctx.execute("PRAGMA writable_schema = OFF")',
+    'ctx.execute("UPDATE owners SET name = name WHERE name IN (SELECT name FROM sqlite_schema)")',
+], ids=["second alter", "add column", "raw sql", "create index", "writable_schema edit", "schema table"])
 def test_an_alter_after_another_change_to_the_table_in_one_migration_is_refused(tmp_path, earlier):
     """Oxyde rebuilds from the record as it was before the migration, so
     the rebuild would undo the earlier change (C2 in the PR review)."""
     _refused(
         _project(tmp_path, earlier + '\nctx.alter_column("notes", "title", nullable=False)'),
-        "comes after another change to notes in the same migration", "Split it",
+        "comes after another change to notes", "Split the migration",
     )
 
 

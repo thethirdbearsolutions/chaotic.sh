@@ -28,8 +28,14 @@ this wrong in ways that range from a failed migration to lost data:
    table earlier in the same migration is undone by the rebuild, which
    starts from the record as it stood before the migration. Refused at
    upgrade() time, before any SQL runs: split such a migration in two.
+   Raw SQL counts when it names the table anywhere, string literals
+   included, and SQL that mentions sqlite_master/sqlite_schema or
+   writable_schema counts as touching every table (a writable_schema
+   edit the comparison below cannot see until the schema is reloaded).
 6. A composite primary key makes Oxyde emit two PRIMARY KEY clauses,
    which SQLite rejects. Refused with a message saying so.
+7. A rebuild of an AUTOINCREMENT table resets its `sqlite_sequence` row,
+   so ids already handed out could be handed out again. Refused.
 
 The comparison. Just before the DROP, inside the migration's transaction,
 the table's complete definition is read from the database; after the
@@ -373,12 +379,24 @@ class _Probe(str):
                 "AND (SELECT foreign_keys FROM pragma_foreign_keys) = 1"
             )
             if referencing:
-                names = sorted({r["name"] for r in referencing})
+                # The rebuild's own copy (_new_<table>) references the table
+                # only when the table references itself.
+                names = sorted({
+                    "itself" if r["name"].lower() == f"_new_{self.table}".lower() else r["name"]
+                    for r in referencing
+                })
                 raise RuntimeError(
                     f"CHT-1420: a generated column alter on {self.table} would fire the ON DELETE of every "
                     f"foreign key that points at it (from {', '.join(names)}); {_HOW_REFERENCED}"
                 )
-            snapshots[self.table] = await read_definition(query, self.table)
+            definition = await read_definition(query, self.table)
+            if any(v.get("autoincrement") for k, v in definition.items() if k[0] == "column"):
+                raise RuntimeError(
+                    f"CHT-1420: {self.table} uses AUTOINCREMENT, and a rebuild resets its sqlite_sequence "
+                    "high-water mark, so ids it has already handed out could be reused; "
+                    f"hand-write this migration; {_SEE}"
+                )
+            snapshots[self.table] = definition
             return
         before = snapshots.pop(self.table)
         after = await read_definition(query, self.table)
@@ -460,11 +478,13 @@ def _execute_operation(self: MigrationContext, op: dict[str, Any]) -> None:
         _touched(self).update(_tables_of(op))
         return _original_execute_operation(self, op)
     table = op["table"]
-    if table.lower() in _touched(self):
+    if table.lower() in _touched(self) or _EVERY_TABLE in _touched(self):
         raise RuntimeError(
-            f"CHT-1420: a generated column alter on {table} comes after another change to {table} in the "
-            "same migration, and Oxyde would rebuild the table from the state before that change, undoing it. "
-            f"Split it: put each alter of {table} in a migration of its own, after the one that changes it; {_SEE}"
+            f"CHT-1420: a generated column alter on {table} comes after another change to {table} (or raw SQL "
+            "that may change it, such as a schema edit) in the same migration, and Oxyde would rebuild the "
+            "table from the state before that change, undoing it. Split the migration: put the earlier change "
+            "(a backfill such as an UPDATE before a NOT NULL, a schema edit, another alter) in one migration "
+            f"and this alter in the next; {_SEE}"
         )
     _touched(self).add(table.lower())
     if sum(1 for f in op["table_fields"] if f.get("primary_key")) > 1:
@@ -479,10 +499,31 @@ def _execute_operation(self: MigrationContext, op: dict[str, Any]) -> None:
         self._execute_raw_sql(sql)
 
 
+_EVERY_TABLE = "*"
+_SCHEMA_WORDS = {"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema", "writable_schema"}
+
+
+def names_in(sql: str) -> set[str]:
+    """Every word the SQL names, including inside string literals (a
+    `writable_schema` edit names its table only as `'notes'`), case-folded.
+    `_EVERY_TABLE` if it touches the schema itself, which can change any
+    table without naming it."""
+    words: set[str] = set()
+    for tok in tokens(sql):
+        if tok[:1] == "'":
+            words.update(t for t in tokens(tok[1:-1].replace("''", "'")) if t[:1].isalpha() or t[:1] == "_")
+        elif tok[:1].isalpha() or tok[:1] == "_":
+            words.add(tok)
+    if words & _SCHEMA_WORDS:
+        words.add(_EVERY_TABLE)
+    return words
+
+
 def _execute(self: MigrationContext, sql: str) -> None:
-    """Oxyde's ctx.execute, noting the tables the SQL names (C2 above)."""
+    """Oxyde's ctx.execute, noting the tables the SQL may touch (point 5
+    above). Over-counts on purpose: a word equal to a table name counts."""
     if self._mode == "execute":
-        _touched(self).update(t for t in tokens(sql) if t[:1].isalpha() or t[:1] == "_")
+        _touched(self).update(names_in(sql))
     return _original_execute(self, sql)
 
 
