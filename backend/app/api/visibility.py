@@ -15,6 +15,14 @@ who *can* see the row but may not do the action (a non-admin deleting a
 project, editing someone else's comment): to get one, check visibility
 with a loader first and the permission second, never the other way round.
 
+A loader keyed by something guessable (an issue identifier) must also do
+the same database work for both cases, or the time it takes is the oracle
+(CHT-1805): it confines the lookup to the caller's scope in SQL
+(``app.api.deps.project_access_sql``) rather than checking access after
+fetching the row. ``tests/test_lookup_cost_uniform.py`` pins that by the
+statements each lookup sends. An id is not guessable, so the id-keyed
+loaders fetch first and check second.
+
 What "see" means per row is the matching read rule in ``app.api.deps``:
 
 * issue, sprint, project, ritual, ritual group: ``check_user_project_access``
@@ -40,6 +48,7 @@ from app.api.deps import (
     check_user_project_access,
     can_read_team_data,
     is_project_scoped_agent,
+    project_access_sql,
 )
 
 
@@ -204,10 +213,18 @@ async def visible_issue(user, issue_id: str | None, detail: str = "Issue not fou
 
 async def visible_issue_by_identifier(user, identifier: str):
     """``(issue, project)`` for an identifier such as ``PRJ-123``, or the
-    "Issue not found" 404 (CHT-809 already did this for this one route)."""
+    "Issue not found" 404 (CHT-809 already did this for this one route).
+
+    An identifier is guessable, so the lookup is confined to the
+    caller's projects in SQL (``project_access_sql``): a missing issue
+    and one out of scope cost the same one query before the 404, and
+    timing tells them apart no more than the answer does (CHT-1805).
+    The access check after it only runs for a row already in scope."""
     from app.services.issue_service import IssueService
 
-    issue = await IssueService().get_by_identifier(identifier)
+    service = IssueService()
+    issue_id = await service.find_id_by_identifier_in_scope(identifier, *project_access_sql(user))
+    issue = await service.get_by_id(issue_id) if issue_id else None
     project = await _project_of(issue)
     if issue is None or not await can_see_project(user, project):
         raise not_found("Issue not found")

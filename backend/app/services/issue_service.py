@@ -1530,6 +1530,28 @@ class IssueService:
                 return None
         return issue
 
+    async def find_id_by_identifier_in_scope(
+        self, identifier: str, scope_clause: str, scope_params: list,
+    ) -> str | None:
+        """The id of the issue ``identifier`` names, current or old
+        (CHT-2106), among issues whose project (aliased ``p``) meets
+        ``scope_clause``; a current identifier wins over an old one.
+
+        One query, whether the issue is missing or outside the scope, so
+        neither the answer nor the work done tells a caller that an
+        identifier exists where it cannot look (CHT-1805)."""
+        ident = identifier.upper()
+        rows = await execute_raw(
+            "SELECT i.id AS id, 0 AS via FROM issues i JOIN projects p ON i.project_id = p.id "
+            f"WHERE i.identifier = ? AND {scope_clause} "
+            "UNION ALL "
+            "SELECT i.id AS id, 1 AS via FROM issue_aliases a JOIN issues i ON a.issue_id = i.id "
+            f"JOIN projects p ON i.project_id = p.id WHERE a.identifier = ? AND {scope_clause} "
+            "ORDER BY via LIMIT 1",
+            [ident, *scope_params, ident, *scope_params],
+        )
+        return rows[0]["id"] if rows else None
+
     async def _get_by_current_identifier(self, identifier: str, team_id: str | None) -> OxydeIssue | None:
         if team_id is not None:
             # Team-scoped lookup via raw SQL join

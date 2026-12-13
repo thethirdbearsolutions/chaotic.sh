@@ -328,6 +328,27 @@ async def check_user_project_access(user: User, project) -> bool:
     return member is not None
 
 
+def project_access_sql(user: User, project_alias: str = "p") -> tuple[str, list]:
+    """``check_user_project_access`` as a SQL condition on the
+    ``projects`` row aliased ``project_alias``: ``(clause, params)``.
+
+    For a lookup by a guessable key (an issue identifier) that must
+    cost the same whether the row is missing or out of scope
+    (CHT-1805): put this in the lookup's WHERE, and an invisible row is
+    never fetched, so no access check runs after it that a missing row
+    would skip. The two must agree; change them together. Every branch
+    is the same single condition, whatever the user's standing, and an
+    agent with no project or team (retired, CHT-1844) binds NULL, which
+    matches nothing.
+    """
+    p = project_alias
+    if user.is_agent:
+        if user.agent_project_id:
+            return f"{p}.id = ?", [user.agent_project_id]
+        return f"{p}.team_id = ?", [user.agent_team_id or None]
+    return f"{p}.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.user_id = ?)", [user.id]
+
+
 async def get_auth_method(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
 ) -> str:
