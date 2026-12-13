@@ -754,6 +754,15 @@ class TestNames:
         assert first.status_code == 201 and first.json()["agent"]["name"] == "Claude Code · main · 4f2a9c"
         renamed = await _register(client, key, name="Renamed by hand")
         assert renamed.json()["agent"]["name"] == "Renamed by hand"
+        # A new first word dates its claim on it from now (CHT-1740).
+        agent = await OxydeUser.objects.get(id=renamed.json()["agent"]["id"])
+        assert agent.first_word_changed_at is not None
+        # Keeping the first word does not move the date (review M5).
+        await _register(client, key, name="Renamed again by hand")
+        again = await OxydeUser.objects.get(id=agent.id)
+        assert again.name == "Renamed again by hand"
+        assert again.first_word_changed_at == agent.first_word_changed_at
+        await _register(client, key, name="Renamed by hand")
         again = await _register(client, key, default_name="Claude Code · other-branch · 4f2a9c")
         assert again.status_code == 200 and again.json()["agent"]["name"] == "Renamed by hand"
 

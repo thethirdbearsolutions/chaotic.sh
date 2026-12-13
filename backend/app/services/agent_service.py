@@ -292,6 +292,11 @@ class AgentService:
             update_data["kind"] = AgentKind.SERVICE if update_data["can_register"] else AgentKind.ASSISTANT
         if not update_data:
             return await OxydeUser.objects.join("parent_user").filter(id=agent.id).first()
+        if "name" in update_data:
+            from app.services.mention_handles import stamp_first_word_change
+            # When @handles a first word gives come from (CHT-1740).
+            if stamp_first_word_change(agent, update_data["name"]):
+                update_data["first_word_changed_at"] = agent.first_word_changed_at
         for field, value in update_data.items():
             setattr(agent, field, value)
         if "avatar_url" in update_data:

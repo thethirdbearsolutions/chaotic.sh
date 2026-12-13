@@ -788,8 +788,12 @@ class Client:
         return "\n".join(lines)
 
     # Auth
-    def signup(self, name: str, email: str, password: str) -> dict:
-        return self._request("POST", "/auth/signup", {"name": name, "email": email, "password": password})
+    def signup(self, name: str, email: str, password: str, code: str | None = None) -> dict:
+        body = {"name": name, "email": email, "password": password}
+        if code:
+            # The code mailed to an address another account holds (CHT-1793).
+            body["verification_code"] = code
+        return self._request("POST", "/auth/signup", body)
 
     def login(self, email: str, password: str) -> dict:
         return self._request("POST", "/auth/login", {"email": email, "password": password})

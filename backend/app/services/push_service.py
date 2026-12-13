@@ -368,6 +368,8 @@ class PushService:
             credential_id=credential_id,
             credential_expires_at=credential_expires_at,
             vapid_key_id=vapid.key_id(),
+            # The app is here: nothing sent so far is unanswered (CHT-1664).
+            unanswered_since=None,
         )
         try:
             async with atomic():

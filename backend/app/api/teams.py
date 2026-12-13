@@ -221,6 +221,7 @@ async def team_roster(
     directory = MentionDirectory(
         [m.user for m in members if m.user] + directory_agents,
         frozenset(i for i in idle_ids if i in own),
+        team_agents,  # deactivated ones too: they date a word's claim (CHT-1740)
     )
     roles = {m.user_id: m for m in members}
 

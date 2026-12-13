@@ -678,24 +678,30 @@ export function updateFilterCountBadge() {
 // Sprint Filter & Budget Bar
 // ========================================
 
+/**
+ * Rebuild the sprint filter's options for the current project, keeping its
+ * selection when the project still has that sprint.
+ * @returns {Promise<boolean>} false when the sprints could not be fetched:
+ *   the options then hold only "All Sprints" and "No Sprint" (CHT-1784).
+ */
 export async function updateSprintFilter() {
     const sprintFilter = document.getElementById('sprint-filter');
-    if (!sprintFilter) return;
+    if (!sprintFilter) return true;
 
     const projectId = getCurrentProject();
-    const currentSelection = sprintFilter.value;
 
     if (!projectId) {
         sprintFilter.innerHTML = '<option value="">All Sprints</option>';
         sprintFilter.value = '';
         updateSprintBudgetBar(null);
-        return;
+        return true;
     }
 
     let options = `
         <option value="">All Sprints</option>
         <option value="no_sprint">No Sprint</option>
     `;
+    let loaded = false;
 
     try {
         const sprints = await api.getSprints(projectId);
@@ -711,10 +717,14 @@ export async function updateSprintFilter() {
             const statusLabel = s.status === 'active' ? ' (Active)' : s.status === 'completed' ? ' (Done)' : '';
             options += `<option value="${s.id}">${escapeHtml(s.name)}${statusLabel}</option>`;
         });
+        loaded = true;
     } catch (e) {
         console.error('Failed to load sprints:', e);
     }
 
+    // Read after the fetch, not before: a sprint picked while it was in
+    // flight is the one to keep (CHT-1784 review I2).
+    const currentSelection = sprintFilter.value;
     sprintFilter.innerHTML = options;
 
     if (currentSelection) {
@@ -723,6 +733,7 @@ export async function updateSprintFilter() {
             sprintFilter.value = currentSelection;
         }
     }
+    return loaded;
 }
 
 export function updateSprintBudgetBar(activeSprint) {
