@@ -409,6 +409,11 @@ class UserService:
     async def update(self, user: OxydeUser, user_in: UserUpdate) -> OxydeUser:
         """Update a user."""
         update_data = user_in.model_dump(exclude_unset=True)
+        if "name" in update_data:
+            from app.services.mention_handles import stamp_first_word_change
+            # When @handles a first word gives come from (CHT-1740).
+            if stamp_first_word_change(user, update_data["name"]):
+                update_data["first_word_changed_at"] = user.first_word_changed_at
         for field, value in update_data.items():
             setattr(user, field, value)
         user.updated_at = datetime.now(timezone.utc)
