@@ -561,23 +561,51 @@ class InboxService:
         await self._push([entry], actor.id)
 
     async def notify_handle_changed(
-        self, *, recipient_user_id: str, team_id: str, project_id: str | None,
-        actor_id: str, title: str, body: str,
+        self, *, recipient_user_id: str, team_id: str, project_id: str | None, handle_user_id: str,
+        source_user_id: str | None, title: str, body: str,
     ) -> None:
-        """Someone's rename or team join moved an agent's @handle
-        (CHT-1778): tell the agent, or its owner, which handle reaches it
-        now. Written by ``handle_changes.HandleWatch``."""
+        """A rename or a team join moved ``handle_user_id``'s @handle
+        (CHT-1778): tell the recipient (the agent, its owner, or a
+        newcomer about their own) which handle reaches it now. Written by
+        ``handle_changes.HandleWatch``.
+
+        Coalesced: while the recipient has an unread notice about the same
+        principal's handle in the team, that one is rewritten to the latest
+        state and moved to now, so renaming back and forth leaves one entry,
+        not a pair per rename. Only a new entry is pushed."""
+        now = datetime.now(timezone.utc)
+        entry = await OxydeInboxEntry.objects.filter(
+            recipient_user_id=recipient_user_id, team_id=team_id, kind=InboxEntryKind.AGENT_STATUS,
+            handle_user_id=handle_user_id, read_at=None, archived_at=None, resolved_at=None,
+        ).order_by("-created_at").first()
+        if entry is not None:
+            entry.title, entry.body, entry.source_user_id = title, body, source_user_id
+            entry.project_id, entry.created_at, entry.updated_at = project_id, now, now
+            await entry.save(update_fields={
+                "title", "body", "source_user_id", "project_id", "created_at", "updated_at",
+            })
+            await self._broadcast(team_id, "created", entry)
+            return
         entry = await OxydeInboxEntry.objects.create(
             recipient_user_id=recipient_user_id,
             kind=InboxEntryKind.AGENT_STATUS,
             team_id=team_id,
             project_id=project_id,
-            source_user_id=actor_id,
+            source_user_id=source_user_id,
+            handle_user_id=handle_user_id,
             title=title,
             body=body,
         )
         await self._broadcast(team_id, "created", entry)
-        await self._push([entry], actor_id)
+        await self._push([entry], source_user_id)
+
+    async def settle_handle_notices(self, *, team_id: str, handle_user_id: str) -> int:
+        """The handle an earlier notice reported lost reaches its principal
+        again, or it moved on without losing one (CHT-1778): settle the
+        notices about it in the team, so none says a stale handle."""
+        return await self._resolve({
+            "team_id": team_id, "kind": InboxEntryKind.AGENT_STATUS, "handle_user_id": handle_user_id,
+        })
 
     async def notify_agent_keys_released(
         self, *, recipient_user_id: str, agent, actor, removed, revoked: int, new_owner,

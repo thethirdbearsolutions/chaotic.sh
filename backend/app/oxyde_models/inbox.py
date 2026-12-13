@@ -33,6 +33,13 @@ class OxydeInboxEntry(Model):
     document_id: str | None = Field(default=None)
     ritual_id: str | None = Field(default=None)
     source_user_id: str | None = Field(default=None)  # who triggered this (mentioner, assigner, requester)
+    # The principal whose @handle this entry is about (CHT-1778): set
+    # only on a notice that a rename or a team join moved an @handle (an
+    # agent's, or a newcomer's own), null on every other entry. A client
+    # words such a notice by it rather than by the kind's generic verb,
+    # and a later move of the same handle updates the recipient's unread
+    # notice instead of adding another.
+    handle_user_id: str | None = Field(default=None)
     title: str = Field()
     body: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))

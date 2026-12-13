@@ -182,6 +182,7 @@ async def _build_responses(
             source_user_id=entry.source_user_id if source_user else None,
             source_user_name=source_user.name if source_user else None,
             source_user=source_user,
+            handle_user_id=entry.handle_user_id,
             title=entry.title,
             body=entry.body,
             created_at=entry.created_at,

@@ -980,7 +980,9 @@ silent (CHT-1778): the rename's response (`chaotic auth profile --name`,
 carries `warnings` naming each agent whose handle moved, and the handle
 that reaches it now, and says so when your own short handle reaches
 someone else. The agent and its owner get an inbox entry saying the same,
-on a team join too.
+on a team join too, and so does a newcomer whose name collides. A later
+move of the same handle rewrites an unread entry instead of adding one,
+and renaming away again settles it.
 
 The author is told when an @handle reached nobody: the comment create
 response (`POST /api/issues/{id}/comments`, `/api/documents/{id}/comments`,

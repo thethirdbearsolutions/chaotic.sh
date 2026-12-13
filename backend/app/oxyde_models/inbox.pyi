@@ -30,6 +30,7 @@ class OxydeInboxEntry(Model):
     document_id: str | None
     ritual_id: str | None
     source_user_id: str | None
+    handle_user_id: str | None
     title: str
     body: str | None
     created_at: datetime
@@ -87,6 +88,16 @@ class OxydeInboxEntryQuery(Query[OxydeInboxEntry]):
         document_id__iexact: str | None = None,
         document_id__in: list[str] | None = None,
         document_id__isnull: bool | None = None,
+        handle_user_id: str | None = None,
+        handle_user_id__contains: str | None = None,
+        handle_user_id__icontains: str | None = None,
+        handle_user_id__startswith: str | None = None,
+        handle_user_id__istartswith: str | None = None,
+        handle_user_id__endswith: str | None = None,
+        handle_user_id__iendswith: str | None = None,
+        handle_user_id__iexact: str | None = None,
+        handle_user_id__in: list[str] | None = None,
+        handle_user_id__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -230,6 +241,16 @@ class OxydeInboxEntryQuery(Query[OxydeInboxEntry]):
         document_id__iexact: str | None = None,
         document_id__in: list[str] | None = None,
         document_id__isnull: bool | None = None,
+        handle_user_id: str | None = None,
+        handle_user_id__contains: str | None = None,
+        handle_user_id__icontains: str | None = None,
+        handle_user_id__startswith: str | None = None,
+        handle_user_id__istartswith: str | None = None,
+        handle_user_id__endswith: str | None = None,
+        handle_user_id__iendswith: str | None = None,
+        handle_user_id__iexact: str | None = None,
+        handle_user_id__in: list[str] | None = None,
+        handle_user_id__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -335,7 +356,7 @@ class OxydeInboxEntryQuery(Query[OxydeInboxEntry]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["archived_at", "-archived_at", "body", "-body", "created_at", "-created_at", "document_id", "-document_id", "id", "-id", "issue_id", "-issue_id", "kind", "-kind", "project_id", "-project_id", "read_at", "-read_at", "recipient_user_id", "-recipient_user_id", "resolved_at", "-resolved_at", "ritual_id", "-ritual_id", "source_user_id", "-source_user_id", "team_id", "-team_id", "title", "-title", "updated_at", "-updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["archived_at", "-archived_at", "body", "-body", "created_at", "-created_at", "document_id", "-document_id", "handle_user_id", "-handle_user_id", "id", "-id", "issue_id", "-issue_id", "kind", "-kind", "project_id", "-project_id", "read_at", "-read_at", "recipient_user_id", "-recipient_user_id", "resolved_at", "-resolved_at", "ritual_id", "-ritual_id", "source_user_id", "-source_user_id", "team_id", "-team_id", "title", "-title", "updated_at", "-updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -351,7 +372,7 @@ class OxydeInboxEntryQuery(Query[OxydeInboxEntry]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "handle_user_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -375,7 +396,7 @@ class OxydeInboxEntryQuery(Query[OxydeInboxEntry]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "handle_user_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -383,11 +404,11 @@ class OxydeInboxEntryQuery(Query[OxydeInboxEntry]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "handle_user_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> "OxydeInboxEntryQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"], flat: bool = False) -> "OxydeInboxEntryQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "handle_user_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"], flat: bool = False) -> "OxydeInboxEntryQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -546,6 +567,16 @@ class OxydeInboxEntryManager(QueryManager[OxydeInboxEntry]):
         document_id__iexact: str | None = None,
         document_id__in: list[str] | None = None,
         document_id__isnull: bool | None = None,
+        handle_user_id: str | None = None,
+        handle_user_id__contains: str | None = None,
+        handle_user_id__icontains: str | None = None,
+        handle_user_id__startswith: str | None = None,
+        handle_user_id__istartswith: str | None = None,
+        handle_user_id__endswith: str | None = None,
+        handle_user_id__iendswith: str | None = None,
+        handle_user_id__iexact: str | None = None,
+        handle_user_id__in: list[str] | None = None,
+        handle_user_id__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -689,6 +720,16 @@ class OxydeInboxEntryManager(QueryManager[OxydeInboxEntry]):
         document_id__iexact: str | None = None,
         document_id__in: list[str] | None = None,
         document_id__isnull: bool | None = None,
+        handle_user_id: str | None = None,
+        handle_user_id__contains: str | None = None,
+        handle_user_id__icontains: str | None = None,
+        handle_user_id__startswith: str | None = None,
+        handle_user_id__istartswith: str | None = None,
+        handle_user_id__endswith: str | None = None,
+        handle_user_id__iendswith: str | None = None,
+        handle_user_id__iexact: str | None = None,
+        handle_user_id__in: list[str] | None = None,
+        handle_user_id__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -794,11 +835,11 @@ class OxydeInboxEntryManager(QueryManager[OxydeInboxEntry]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> OxydeInboxEntryQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "handle_user_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"]) -> OxydeInboxEntryQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"], flat: bool = False) -> OxydeInboxEntryQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["archived_at", "body", "created_at", "document_id", "handle_user_id", "id", "issue_id", "kind", "project_id", "read_at", "recipient_user_id", "resolved_at", "ritual_id", "source_user_id", "team_id", "title", "updated_at"], flat: bool = False) -> OxydeInboxEntryQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -953,6 +994,7 @@ class OxydeInboxEntryManager(QueryManager[OxydeInboxEntry]):
         body: str | None = None,
         created_at: datetime | None = None,
         document_id: str | None = None,
+        handle_user_id: str | None = None,
         id: str | None = None,
         issue_id: str | None = None,
         kind: InboxEntryKind | None = None,

@@ -24,9 +24,9 @@ import { navigateTo, saveScrollPosition, setActiveNav, navigateToIssueByIdentifi
 import { renderDescriptionContent } from './rich-text.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { updateUserInfo } from './auth.js';
-import { isCurrentUserAdmin, getMembers, loadTeamInvitations, loadTeamMembers, clearTeamInvitations } from './teams.js';
+import { isCurrentUserAdmin, getMembers, loadTeamInvitations, loadTeamMembers, loadTeamMembersQuiet, clearTeamInvitations } from './teams.js';
 import { renderAgentSections, loadAgentCredentials, revokeAgentKey, canManageAgent, agentScope, agentFor, isRegistrar } from './agent-profile.js';
-import { getAgents } from './agents.js';
+import { getAgents, loadAgents } from './agents.js';
 import { revokeConnection } from './connected-apps.js';
 
 // The server's caps (app.schemas.user.PROFILE_LIMITS); the server enforces
@@ -652,6 +652,30 @@ function closeProfileForm() {
     closeModal();
 }
 
+/**
+ * After a rename: the roster, the member and agent lists (which the
+ * @mention autocomplete and the assignee pickers read) fetched again,
+ * since a new name can move anyone's @handle (CHT-1778). Returns the
+ * fresh roster, or null when it could not be fetched or the team
+ * changed meanwhile; the save itself has already succeeded.
+ */
+export async function refreshHandles() {
+    const teamId = getCurrentTeam()?.id;
+    if (!teamId) return null;
+    loadTeamMembersQuiet();
+    loadAgents(teamId);
+    try {
+        const fetched = await fetchRoster(teamId, showIdle);
+        if (getCurrentTeam()?.id !== teamId || !Array.isArray(fetched)) return null;
+        roster = fetched;
+        rosterTeamId = teamId;
+        return fetched;
+    } catch (e) {
+        console.error('Failed to refresh the roster:', e);
+        return null;
+    }
+}
+
 export async function handleSaveProfile(event) {
     event.preventDefault();
     const userId = editingId;
@@ -681,8 +705,13 @@ export async function handleSaveProfile(event) {
         showToast('Profile saved', 'success');
         // A new name that moved an @handle, the saver's or an agent's (CHT-1778).
         showMentionWarnings(saved);
+        // A new name moves handles, the renamed one's and maybe others':
+        // refetch them rather than show the old ones until a reload (CHT-1778).
+        const handles = 'name' in payload ? await refreshHandles() : null;
+        const fresh = handles?.find(r => r.user_id === userId);
+        const shown = { ...opened, ...changes, ...(fresh ? { mention_handle: fresh.mention_handle } : {}) };
         // Same page, same person: keep their issue list and the scroll.
-        if (showingProfileOf(userId)) rerenderProfile({ ...opened, ...changes });
+        if (showingProfileOf(userId)) rerenderProfile(shown);
         else renderPeople();
     } catch (e) {
         showApiError('save the profile', e);

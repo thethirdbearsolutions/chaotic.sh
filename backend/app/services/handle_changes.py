@@ -15,10 +15,18 @@ itself, so whatever the rules say a handle is, this reports. It finds:
 - each agent (other than the one renamed) whose old advertised handle no
   longer reaches it. Whoever made the change gets a warning in the
   response, and the agent and its owner get an inbox entry
-  (``AGENT_STATUS``), unless they made it themselves;
+  (``AGENT_STATUS`` with ``handle_user_id``), unless they made it
+  themselves. An agent whose handle moved without losing the old one
+  (someone renamed away again) has its earlier notices settled;
 - the renamed principal itself, when its handle changed and it is not
   its most readable candidate: the warning says who that candidate
-  reaches instead and which handle reaches the renamed one.
+  reaches instead and which handle reaches the renamed one;
+- on a team join, the newcomer gets an inbox entry of their own when
+  their name collides: which handle reaches them, and whose they took.
+
+Names collide here by construction, so the text names the renamed
+principal by its previous name too ("Bob (now named Claude MCP)") and
+adds the handle to any name two principals share.
 """
 from __future__ import annotations
 
@@ -42,34 +50,55 @@ async def _snapshot(team_id: str) -> _Snapshot:
     return _Snapshot(directory, {u.id: u for u in users if u is not None})
 
 
-def _who(user_id: str, users: dict, you: str | None) -> str:
-    """How a principal is named in a notice: "you" for the reader, else
-    its name, an agent's as "the agent <name>"."""
-    if you is not None and user_id == you:
-        return "you"
-    user = users.get(user_id)
-    if user is None:
-        return "someone"
-    return f"the agent {user.name}" if user.is_agent else user.name
-
-
 def _join(names: list[str]) -> str:
     if len(names) <= 2:
         return " and ".join(names)
     return ", ".join(names[:-1]) + f" and {names[-1]}"
 
 
-def _names_now(after: _Snapshot, token: str, you: str | None) -> str:
-    """What `token` reaches after the write, as a clause."""
-    claim = after.directory.claimants(token)
-    # The reader first, then by name, so the text is stable.
-    ordered = sorted(claim, key=lambda i: (i != you, _who(i, after.users, you)))
-    names = [_who(i, after.users, you) for i in ordered]
-    if len(names) == 1:
-        return f"it now reaches {names[0]}"
-    if names:
-        return f"it now names {_join(names)}, so it reaches no one"
-    return "it now reaches no one"
+class _Namer:
+    """How a principal is named in a notice read by `you` (None: a third
+    party). "you" for the reader; the renamed principal by its previous
+    name and its new one; an agent as "the agent <name>"; and, when
+    another principal goes by the same words, with its handle."""
+
+    def __init__(self, after: _Snapshot, *, you: str | None, renamed_id: str | None = None,
+                 old_name: str | None = None) -> None:
+        self._after = after
+        self._you = you
+        self._renamed_id = renamed_id
+        self._old_name = old_name
+
+    def _base(self, user) -> str:
+        if user.id == self._renamed_id and self._old_name and self._old_name != user.name:
+            name = f"{self._old_name} (now named {user.name})"
+        else:
+            name = user.name
+        return f"the agent {name}" if user.is_agent else name
+
+    def __call__(self, user_id: str) -> str:
+        if self._you is not None and user_id == self._you:
+            return "you"
+        user = self._after.users.get(user_id)
+        if user is None:
+            return "someone"
+        base = self._base(user)
+        shared = any(
+            other.id != user_id and self._base(other).casefold() == base.casefold()
+            for other in self._after.users.values()
+        )
+        handle = self._after.directory.handle_for(user_id)
+        return f"{base} (@{handle})" if shared and handle else base
+
+    def now_names(self, token: str) -> str:
+        """What `token` reaches after the write, as a clause."""
+        claim = self._after.directory.claimants(token)
+        names = sorted((self(i) for i in claim), key=lambda n: (n != "you", n.casefold()))
+        if len(names) == 1:
+            return f"it now reaches {names[0]}"
+        if names:
+            return f"it now names {_join(names)}, so it reaches no one"
+        return "it now reaches no one"
 
 
 @dataclass(frozen=True)
@@ -120,33 +149,47 @@ class HandleWatch:
             return []
 
     async def _finish(self, *, subject, actor, old_name: str | None, new_name: str | None) -> list[str]:
+        from app.services.inbox_service import InboxService
+
+        inbox = InboxService()
+        joined = new_name is None
         warnings: list[str] = []
-        changes: list[tuple[AgentHandleChange, _Snapshot]] = []
         for team in self._teams:
             before = self._before[team.id]
             after = await _snapshot(team.id)
+            namer = _Namer(after, you=actor.id, renamed_id=subject.id, old_name=old_name)
+            changes: list[AgentHandleChange] = []
             for user_id, user in after.users.items():
                 if not user.is_agent or user_id == subject.id:
                     continue
                 old = before.directory.handle_for(user_id)
                 new = after.directory.handle_for(user_id)
-                if old is None or new is None or old == new or after.directory.resolve(old) == user_id:
+                if old is None or new is None or old == new:
                     continue
-                change = AgentHandleChange(team, user, old, new)
-                changes.append((change, after))
-                warnings.append(
-                    f"In team {team.key}, @{old} no longer reaches the agent {user.name}: "
-                    f"{_names_now(after, old, actor.id)}. The agent is now reached as @{new}."
-                )
-            own = self._own_warning(team, before, after, subject, actor)
+                if after.directory.resolve(old) == user_id:
+                    # It moved without losing the old handle (someone
+                    # renamed away again): an earlier notice is stale.
+                    await inbox.settle_handle_notices(team_id=team.id, handle_user_id=user_id)
+                    continue
+                changes.append(AgentHandleChange(team, user, old, new))
+            team_warnings = [
+                f"@{c.before} no longer reaches {namer(c.agent.id)}: {namer.now_names(c.before)}. "
+                f"The agent is now reached as @{c.after}."
+                for c in changes
+            ]
+            own = self._own_warning(before, after, subject, namer)
             if own:
-                warnings.append(own)
-        for change, after in changes:
-            await self._notify(change, after, subject=subject, actor=actor, old_name=old_name, new_name=new_name)
+                team_warnings.append(own)
+            warnings += [f"In team {team.key}, {w}" for w in team_warnings]
+            for change in changes:
+                await self._notify(inbox, change, after, subject=subject, actor=actor,
+                                   old_name=old_name, new_name=new_name)
+            if joined and team_warnings:
+                await self._notify_newcomer(inbox, team, after, subject, team_warnings)
         return warnings
 
     @staticmethod
-    def _own_warning(team, before: _Snapshot, after: _Snapshot, subject, actor) -> str | None:
+    def _own_warning(before: _Snapshot, after: _Snapshot, subject, namer: _Namer) -> str | None:
         """The subject's handle moved and is not its most readable
         candidate: say who that candidate reaches instead."""
         new = after.directory.handle_for(subject.id)
@@ -156,22 +199,17 @@ class HandleWatch:
         if before.directory.handle_for(subject.id) == new:
             return None
         first = named[0]
-        you = subject.id == actor.id
-        reached = "you are" if you else f"{_who(subject.id, after.users, None)} is"
-        what = _names_now(after, first, actor.id).removeprefix("it now ")
+        target = namer(subject.id)
+        reached = "you are" if target == "you" else f"{target} is"
+        what = namer.now_names(first).removeprefix("it now ")
         if after.directory.resolve(first) is not None:
-            target = "you" if you else _who(subject.id, after.users, None)
             what = f"{what}, not {target}"
-        return f"In team {team.key}, @{first} {what}; {reached} reached as @{new}."
+        return f"@{first} {what}; {reached} reached as @{new}."
 
-    async def _notify(
-        self, change: AgentHandleChange, after: _Snapshot, *, subject, actor, old_name, new_name,
-    ) -> None:
+    async def _notify(self, inbox, change: AgentHandleChange, after: _Snapshot, *, subject, actor,
+                      old_name, new_name) -> None:
         """An inbox entry for the agent and its owner, each unless they
         made the change, and only while they are in its team."""
-        from app.services.inbox_service import InboxService
-
-        inbox = InboxService()
         agent = change.agent
         if new_name is None:
             cause = f"{subject.name} joined the team"
@@ -179,24 +217,34 @@ class HandleWatch:
             cause = f'{old_name} renamed themselves "{new_name}"'
         else:
             cause = f'{actor.name} renamed the agent {old_name} "{new_name}"'
-        what = _names_now(after, change.before, None)
         for recipient_id in dict.fromkeys((agent.id, agent.parent_user_id)):
             if not recipient_id or recipient_id == actor.id:
                 continue
             if change.team.id not in await inbox.current_team_ids(recipient_id):
                 continue
+            namer = _Namer(after, you=recipient_id, renamed_id=subject.id, old_name=old_name)
+            what = namer.now_names(change.before)
             if recipient_id == agent.id:
                 title = f"Your @handle in {change.team.key} is now @{change.after}"
-                whom = "you"
+                tail = f"no longer reaches you: {what}. You are now reached as @{change.after}."
             else:
                 title = f"Your agent {agent.name} is now @{change.after} in {change.team.key}"
-                whom = "it"
+                tail = f"no longer reaches it: {what}. Mention it as @{change.after}."
             await inbox.notify_handle_changed(
-                recipient_user_id=recipient_id, team_id=change.team.id,
-                project_id=agent.agent_project_id, actor_id=actor.id, title=title,
-                body=(
-                    f"{cause}, so @{change.before} no longer reaches {whom}: {what}. "
-                    + (f"You are now reached as @{change.after}." if whom == "you"
-                       else f"Mention it as @{change.after}.")
-                ),
+                recipient_user_id=recipient_id, team_id=change.team.id, project_id=agent.agent_project_id,
+                handle_user_id=agent.id, source_user_id=actor.id, title=title,
+                body=f"{cause}, so @{change.before} {tail}",
             )
+
+    @staticmethod
+    async def _notify_newcomer(inbox, team, after: _Snapshot, subject, lines: list[str]) -> None:
+        """A newcomer whose name collides in the team they joined: which
+        handle reaches them, and whose handle they took."""
+        handle = after.directory.handle_for(subject.id)
+        if handle is None:
+            return
+        await inbox.notify_handle_changed(
+            recipient_user_id=subject.id, team_id=team.id, project_id=None, handle_user_id=subject.id,
+            source_user_id=None, title=f"Your @handle in {team.key} is @{handle}",
+            body=f"Your name collides with a teammate's handle in {team.key}. " + " ".join(lines),
+        )

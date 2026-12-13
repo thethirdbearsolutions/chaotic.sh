@@ -12985,6 +12985,17 @@
               }
             ]
           },
+          "handle_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle User Id"
+          },
           "title": {
             "type": "string",
             "title": "Title"

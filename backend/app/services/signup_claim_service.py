@@ -108,6 +108,7 @@ from app.utils.email_address import fold_email
 NON_FK_REFERENCES: tuple[tuple[str, str], ...] = (
     ("inbox_entries", "recipient_user_id"),
     ("inbox_entries", "source_user_id"),
+    ("inbox_entries", "handle_user_id"),  # whose @handle a notice is about (CHT-1778)
     ("team_activities", "actor_id"),
     ("team_activities", "target_user_id"),
     ("user_avatars", "user_id"),
