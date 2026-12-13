@@ -94,6 +94,21 @@ class TestInboxList:
         assert kwargs.get('limit') == 10
         assert kwargs.get('skip') == 5
 
+    def test_before_is_passed_and_a_full_page_points_to_the_next(self, cli_runner):
+        """CHT-1861: the hint names the last entry's full id, which the
+        table shortens; a short page has no hint."""
+        from cli.main import cli, client
+
+        client.get_inbox = MagicMock(return_value=[_ENTRY])
+        result = cli_runner.invoke(cli, ['inbox', '--before', 'entry-newer', '--limit', '1'])
+        assert result.exit_code == 0, result.output
+        assert client.get_inbox.call_args.kwargs["before"] == "entry-newer"
+        assert "--before entry-uuid-123456" in " ".join(result.output.split())
+
+        result = cli_runner.invoke(cli, ['inbox', 'list', '--limit', '2'])
+        assert "--before" not in result.output
+        assert client.get_inbox.call_args.kwargs["before"] is None
+
     def test_list_requires_team(self, cli_runner):
         from unittest.mock import patch
         from cli.main import cli

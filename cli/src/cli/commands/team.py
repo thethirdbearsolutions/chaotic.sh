@@ -673,10 +673,12 @@ def register(cli):
                   help="How many entries to show.")
     @click.option("--skip", default=0, show_default=True, type=click.IntRange(min=0),
                   help="Skip this many of the newest entries first.")
+    @click.option("--before", default=None, metavar="ID",
+                  help="Only entries older than this one: pass the last entry's id to see the next page.")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
-    def team_activity(action, limit, skip):
+    def team_activity(action, limit, skip, before):
         """Show the team's administrative log, newest first (admins only).
 
         Members added, removed (or leaving) and given another role,
@@ -686,7 +688,9 @@ def register(cli):
         did it, to whom, and when (CHT-1843). Recorded since the server version that added it;
         `chaotic system audit removed-members` reads it too."""
         m = _main()
-        rows = _client().get_team_activity(m.get_current_team(), skip=skip, limit=limit, action=action)
+        rows = _client().get_team_activity(
+            m.get_current_team(), skip=skip, limit=limit, action=action, before=before,
+        )
         if m.is_json_output():
             m.output_json(rows)
             return
@@ -715,8 +719,9 @@ def register(cli):
                 ", ".join(details),
             )
         console.print(table)
-        if len(rows) == limit:
-            console.print(f"[dim]There may be older entries: --skip {esc(skip + limit)}[/dim]")
+        if len(rows) == limit and rows[-1].get("id"):
+            # A cursor, not --skip: it repeats no entry logged meanwhile (CHT-1861).
+            console.print(f"[dim]There may be older entries: --before {esc(rows[-1]['id'])}[/dim]")
 
     @team.command("cancel-invite")
     @click.argument("invitation_id")
