@@ -42,6 +42,7 @@ class OxydePushDevice(Model):
     updated_at: datetime
     last_success_at: datetime | None
     failure_count: int
+    unanswered_since: datetime | None
     user_id: str | None
     holder_session_id: str | None
     credential_id: str | None
@@ -182,6 +183,9 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         transport: PushTransport | None = None,
         transport__in: list[PushTransport] | None = None,
         transport__isnull: bool | None = None,
+        unanswered_since: datetime | None = None,
+        unanswered_since__in: list[datetime] | None = None,
+        unanswered_since__isnull: bool | None = None,
         updated_at: datetime | None = None,
         updated_at__gt: datetime | None = None,
         updated_at__gte: datetime | None = None,
@@ -350,6 +354,9 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         transport: PushTransport | None = None,
         transport__in: list[PushTransport] | None = None,
         transport__isnull: bool | None = None,
+        unanswered_since: datetime | None = None,
+        unanswered_since__in: list[datetime] | None = None,
+        unanswered_since__isnull: bool | None = None,
         updated_at: datetime | None = None,
         updated_at__gt: datetime | None = None,
         updated_at__gte: datetime | None = None,
@@ -389,7 +396,7 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["auth", "-auth", "created_at", "-created_at", "credential", "-credential", "credential_expires_at", "-credential_expires_at", "credential_id", "-credential_id", "endpoint", "-endpoint", "failure_count", "-failure_count", "holder_session", "-holder_session", "holder_session_id", "-holder_session_id", "id", "-id", "installation_id", "-installation_id", "label", "-label", "last_success_at", "-last_success_at", "p256dh", "-p256dh", "platform", "-platform", "transport", "-transport", "updated_at", "-updated_at", "user", "-user", "user_id", "-user_id", "vapid_key_id", "-vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["auth", "-auth", "created_at", "-created_at", "credential", "-credential", "credential_expires_at", "-credential_expires_at", "credential_id", "-credential_id", "endpoint", "-endpoint", "failure_count", "-failure_count", "holder_session", "-holder_session", "holder_session_id", "-holder_session_id", "id", "-id", "installation_id", "-installation_id", "label", "-label", "last_success_at", "-last_success_at", "p256dh", "-p256dh", "platform", "-platform", "transport", "-transport", "unanswered_since", "-unanswered_since", "updated_at", "-updated_at", "user", "-user", "user_id", "-user_id", "vapid_key_id", "-vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -405,7 +412,7 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "updated_at", "user", "user_id", "vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "unanswered_since", "updated_at", "user", "user_id", "vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -429,7 +436,7 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "updated_at", "user", "user_id", "vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "unanswered_since", "updated_at", "user", "user_id", "vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -437,11 +444,11 @@ class OxydePushDeviceQuery(Query[OxydePushDevice]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "updated_at", "user", "user_id", "vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "unanswered_since", "updated_at", "user", "user_id", "vapid_key_id"]) -> "OxydePushDeviceQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "updated_at", "user", "user_id", "vapid_key_id"], flat: bool = False) -> "OxydePushDeviceQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "unanswered_since", "updated_at", "user", "user_id", "vapid_key_id"], flat: bool = False) -> "OxydePushDeviceQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -691,6 +698,9 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         transport: PushTransport | None = None,
         transport__in: list[PushTransport] | None = None,
         transport__isnull: bool | None = None,
+        unanswered_since: datetime | None = None,
+        unanswered_since__in: list[datetime] | None = None,
+        unanswered_since__isnull: bool | None = None,
         updated_at: datetime | None = None,
         updated_at__gt: datetime | None = None,
         updated_at__gte: datetime | None = None,
@@ -859,6 +869,9 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         transport: PushTransport | None = None,
         transport__in: list[PushTransport] | None = None,
         transport__isnull: bool | None = None,
+        unanswered_since: datetime | None = None,
+        unanswered_since__in: list[datetime] | None = None,
+        unanswered_since__isnull: bool | None = None,
         updated_at: datetime | None = None,
         updated_at__gt: datetime | None = None,
         updated_at__gte: datetime | None = None,
@@ -898,11 +911,11 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "updated_at", "user", "user_id", "vapid_key_id"]) -> OxydePushDeviceQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "unanswered_since", "updated_at", "user", "user_id", "vapid_key_id"]) -> OxydePushDeviceQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "updated_at", "user", "user_id", "vapid_key_id"], flat: bool = False) -> OxydePushDeviceQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["auth", "created_at", "credential", "credential_expires_at", "credential_id", "endpoint", "failure_count", "holder_session", "holder_session_id", "id", "installation_id", "label", "last_success_at", "p256dh", "platform", "transport", "unanswered_since", "updated_at", "user", "user_id", "vapid_key_id"], flat: bool = False) -> OxydePushDeviceQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -1069,6 +1082,7 @@ class OxydePushDeviceManager(QueryManager[OxydePushDevice]):
         p256dh: str | None = None,
         platform: str | None = None,
         transport: PushTransport | None = None,
+        unanswered_since: datetime | None = None,
         updated_at: datetime | None = None,
         user: OxydeUser | None = None,
         user_id: str | None = None,

@@ -167,7 +167,9 @@ export function syncFiltersToUrl() {
 
     const queryString = params.toString();
     const newUrl = queryString ? `/issues?${queryString}` : '/issues';
-    history.replaceState({ view: 'issues' }, '', newUrl);
+    // Keep the rest of the entry's state: the router's scroll key lives
+    // there (PR #612), and this runs on every entry to the view (CHT-1784).
+    history.replaceState({ ...(history.state || {}), view: 'issues' }, '', newUrl);
 
     // Also persist for cross-session recall (CHT-1042)
     setIssueFilters(getCurrentTeam()?.id, queryString);
@@ -188,7 +190,7 @@ export function loadFiltersFromUrl(setSuppressProjectSubscriber) {
         if (saved) {
             params = new URLSearchParams(saved);
             const newUrl = `/issues?${params.toString()}`;
-            history.replaceState({ view: 'issues' }, '', newUrl);
+            history.replaceState({ ...(history.state || {}), view: 'issues' }, '', newUrl);
         }
     }
 
@@ -374,15 +376,23 @@ export function updateExcludeLabelFilterLabel() {
 // Label Filter Population
 // ========================================
 
+/**
+ * Fill the label and exclude-label dropdowns with the team's labels.
+ * Labels that were checked stay checked if the team still has them: in-app
+ * navigation reaches /issues without `label=` in the address, and the
+ * dropdowns are what still hold the user's choice (CHT-1784).
+ * @returns {Promise<boolean>} whether the options were loaded; on false the
+ *   dropdowns are left as they were.
+ */
 export async function populateLabelFilter() {
-    if (!getCurrentTeam()) return;
+    if (!getCurrentTeam()) return false;
 
     let labels;
     try {
         labels = await api.getLabels(getCurrentTeam().id);
     } catch (e) {
         console.error('Failed to load labels for filter:', e);
-        return;
+        return false;
     }
 
     _renderLabelFilterDropdown(
@@ -390,16 +400,21 @@ export async function populateLabelFilter() {
         labels,
         'update-label-filter',
         'clear-label-filter',
+        getSelectedLabels(),
     );
     _renderLabelFilterDropdown(
         'exclude-label-filter-dropdown',
         labels,
         'update-exclude-label-filter',
         'clear-exclude-label-filter',
+        getExcludedLabels(),
     );
+    updateLabelFilterLabel();
+    updateExcludeLabelFilterLabel();
+    return true;
 }
 
-function _renderLabelFilterDropdown(dropdownId, labels, updateAction, clearAction) {
+function _renderLabelFilterDropdown(dropdownId, labels, updateAction, clearAction, checkedIds = []) {
     const dropdown = document.getElementById(dropdownId);
     if (!dropdown) return;
 
@@ -418,6 +433,7 @@ function _renderLabelFilterDropdown(dropdownId, labels, updateAction, clearActio
                     <span class="label-name">${escapeHtml(lbl.name)}</span>
                 </span>
             `;
+            option.querySelector('input').checked = checkedIds.includes(String(lbl.id));
             optionsContainer.appendChild(option);
         });
     }
