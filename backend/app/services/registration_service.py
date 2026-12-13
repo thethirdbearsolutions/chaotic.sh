@@ -60,7 +60,7 @@ from app.schemas.agent import AgentRegister
 from app.schemas.api_key import APIKeyCreate
 from app.services.api_key_service import APIKeyService
 from app.services.credential_events import revoking
-from app.services.mention_handles import SESSION_NAME_SEP
+from app.services.mention_handles import SESSION_NAME_SEP, stamp_first_word_change
 from app.services.revocation_service import RevocationService
 from app.utils.datetimes import ensure_utc
 
@@ -237,9 +237,13 @@ class RegistrationService:
             else:
                 agent = existing
                 if name != agent.name:
+                    fields = {"name", "updated_at"}
+                    # When @handles a first word gives come from (CHT-1740).
+                    if stamp_first_word_change(agent, name):
+                        fields.add("first_word_changed_at")
                     agent.name = name
                     agent.updated_at = datetime.now(timezone.utc)
-                    await agent.save(update_fields={"name", "updated_at"})
+                    await agent.save(update_fields=fields)
                 old_keys = await OxydeAPIKey.objects.filter(
                     principal_user_id=agent.id, is_active=True,
                 ).all()

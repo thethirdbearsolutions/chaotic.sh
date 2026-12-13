@@ -33,6 +33,15 @@ Who a token names:
   only "Claude …" agents share the word. Any other overlap between a
   person and an agent (a person renamed "claude-mcp", an agent named
   "Ethan") names both, so neither takes the other's handle.
+- People come first only with a claim older than every agent's
+  (CHT-1740): a person's first word counts from their last rename that
+  changed it (``users.first_word_changed_at``; never renamed: from the
+  start), an agent's from that or its creation. A person who renames
+  themselves "Claude Evil" beside an agent "Claude MCP" does not count
+  for ``@claude``, which stays the agent's (or stays ambiguous among the
+  agents); they are reached as ``@claude-evil``. A rename is silent and
+  needs no one's say, so it may not take a short handle people already
+  type for an agent; joining a team takes an invitation.
 
 A token reaches a principal only when it names exactly one. An ambiguous
 token (``@claude`` in a team of Claude sessions) reaches nobody; it never
@@ -43,9 +52,9 @@ first candidate that names only it, so the handle the web autocomplete,
 An idle session identity (CHT-1501) keeps its own handles but claims no
 weak word: a pile of old sessions must not make ``@claude`` ambiguous.
 
-Handles are derived from names and ids, so nothing is stored; a rename
-changes the handle, as a person's has always changed with their name
-(the id handle aside).
+Handles are derived from names and ids; all that is stored is when a
+first word last changed. A rename changes the handle, as a person's has
+always changed with their name (the id handle aside).
 """
 from __future__ import annotations
 
@@ -170,6 +179,42 @@ def named_candidates(user) -> tuple[tuple[str, bool], ...]:
     return tuple(strongest.items())
 
 
+def first_word_handles(user) -> frozenset[str]:
+    """The weak candidates of a principal: the handles its first word
+    gives it, which another principal may share (see named_candidates)."""
+    return frozenset(h for h, weak in named_candidates(user) if weak)
+
+
+def stamp_first_word_change(user, new_name: str | None) -> bool:
+    """Before `user` is renamed to `new_name`: set
+    ``user.first_word_changed_at`` to now when the rename changes the
+    handles its first word claims (CHT-1740), and say whether it did.
+    The caller saves the field with the name."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    if new_name is None or new_name == user.name:
+        return False
+    renamed = SimpleNamespace(
+        is_agent=user.is_agent, kind=user.kind, name=new_name, email=user.email,
+    )
+    if first_word_handles(renamed) == first_word_handles(user):
+        return False
+    user.first_word_changed_at = datetime.now(timezone.utc)
+    return True
+
+
+def first_word_since(user):
+    """Since when `user` has claimed its first word (CHT-1740): its last
+    rename that changed it, else, for an agent, its creation. None for a
+    person with no such rename: they count as having held their first
+    word before any agent."""
+    changed = getattr(user, "first_word_changed_at", None)
+    if changed is not None or not user.is_agent:
+        return changed
+    return getattr(user, "created_at", None)
+
+
 def id_handle(user, *, long: bool = False) -> str:
     """``<first word>.<8 hex of the id>`` (all 32 with `long`)."""
     word = _first_word(user)[2] or ("agent" if user.is_agent else "user")
@@ -200,6 +245,7 @@ class MentionDirectory:
         self._people: dict[str, Mentionable] = {}
         self._named: dict[str, tuple[str, ...]] = {}
         self._claims: dict[str, dict[str, bool]] = {}  # handle -> {user id: weak}
+        self._since: dict[str, object] = {}  # user id -> first_word_since
         by_hex8: dict[str, list] = {}
         for user in users:
             if user is None or user.id in self._people:
@@ -210,6 +256,7 @@ class MentionDirectory:
                 user_id=user.id, is_agent=bool(user.is_agent),
                 agent_project_id=user.agent_project_id if user.is_agent else None,
             )
+            self._since[user.id] = first_word_since(user)
             idle = user.id in idle_ids
             named = [(h, weak) for h, weak in named_candidates(user) if not (idle and weak)]
             self._named[user.id] = tuple(h for h, _ in named)
@@ -246,8 +293,24 @@ class MentionDirectory:
         if all(claims.values()):
             people = {i for i in claims if not self._people[i].is_agent}
             if people:
-                return people
+                agents = set(claims) - people
+                earlier = {i for i in people if self._predates_agents(i, agents)}
+                return earlier or agents
         return set(claims)
+
+    def _predates_agents(self, person_id: str, agent_ids: set[str]) -> bool:
+        """Whether a person's claim on a first word is older than every
+        agent's that shares it (CHT-1740). A person never renamed always
+        is; an agent with no known date is treated as the oldest."""
+        since = self._since[person_id]
+        if since is None:
+            return True
+        agent_since = [self._since[i] for i in agent_ids]
+        if not agent_since:
+            return True
+        if any(s is None for s in agent_since):
+            return False
+        return since < min(agent_since)
 
     def _token_claimants(self, token: str) -> set[str]:
         """`_claimants` of a typed token, lowercased and without trailing
