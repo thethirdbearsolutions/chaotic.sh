@@ -89,6 +89,8 @@ vi.mock('./issues-view.js', () => ({
     updateLabelFilterLabel: vi.fn(),
     populateLabelFilter: vi.fn().mockResolvedValue(true),
     syncFiltersToUrlOnEntry: vi.fn(),
+    updateFilterChips: vi.fn(),
+    updateFilterCountBadge: vi.fn(),
     loadFiltersFromUrl: vi.fn(),
     toggleFilterMenu: vi.fn(),
     toggleDisplayMenu: vi.fn(),
@@ -258,7 +260,7 @@ vi.mock('./utils.js', () => ({
 // Import mocked modules so we can assert on them
 import { loadInbox, applyInboxKindFromUrl } from './inbox.js';
 import { loadMyIssues, loadDashboardActivity, loadSprintStatus } from './dashboard.js';
-import { initFilterBar, loadIssues, loadFiltersFromUrl, populateLabelFilter, updateSprintFilter, showCachedIssuesOrSkeleton, getSelectedLabels, getExcludedLabels, syncFiltersToUrlOnEntry } from './issues-view.js';
+import { initFilterBar, loadIssues, loadFiltersFromUrl, populateLabelFilter, updateSprintFilter, showCachedIssuesOrSkeleton, getSelectedLabels, getExcludedLabels, syncFiltersToUrlOnEntry, updateFilterChips, updateFilterCountBadge } from './issues-view.js';
 import { loadApiKeys } from './api-keys.js';
 import { loadAgents } from './agents.js';
 import { viewIssueByPath, viewIssue } from './issue-detail-view.js';
@@ -443,6 +445,8 @@ describe('app.js view registrations', () => {
             original = window.location.href;
             getCurrentView.mockReturnValue('issues');
             syncFiltersToUrlOnEntry.mockClear();
+            updateFilterChips.mockClear();
+            updateFilterCountBadge.mockClear();
         });
         afterEach(() => {
             history.replaceState(null, '', original);
@@ -464,6 +468,11 @@ describe('app.js view registrations', () => {
             releaseLabels(true);
             await vi.waitFor(() => expect(syncFiltersToUrlOnEntry).toHaveBeenCalledTimes(1));
             expect(syncFiltersToUrlOnEntry).toHaveBeenCalledWith({ labelsLoaded: true, urlSprint: 's1' });
+            // Label chips need the label names, so they are redrawn now.
+            expect(updateFilterChips).toHaveBeenCalled();
+            expect(updateFilterCountBadge).toHaveBeenCalled();
+            expect(updateFilterChips.mock.invocationCallOrder.at(-1))
+                .toBeLessThan(syncFiltersToUrlOnEntry.mock.invocationCallOrder[0]);
             // Before the issues load, which key their cache by the address.
             await vi.waitFor(() => expect(loadIssues).toHaveBeenCalledTimes(1));
             expect(syncFiltersToUrlOnEntry.mock.invocationCallOrder[0])

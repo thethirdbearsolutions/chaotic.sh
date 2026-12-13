@@ -28,6 +28,8 @@ import {
     updateExcludeLabelFilterLabel,
     populateLabelFilter,
     syncFiltersToUrlOnEntry,
+    updateFilterChips,
+    updateFilterCountBadge,
     loadFiltersFromUrl,
     toggleFilterMenu,
     toggleDisplayMenu,
@@ -321,6 +323,11 @@ registerViews({
             if (labels.status === 'rejected') console.error('Failed to populate label filter:', labels.reason);
             if (sprints.status === 'rejected') console.error('Failed to update sprint filter:', sprints.reason);
             if (entry !== issuesViewEntry || getCurrentView() !== 'issues') return;
+            // The chips and the Filter count were drawn before the label
+            // options existed, so label filters read from the address had
+            // no chip: redraw them now the names are known (CHT-1784).
+            updateFilterChips();
+            updateFilterCountBadge();
             syncFiltersToUrlOnEntry({
                 labelsLoaded: labels.status === 'fulfilled' && labels.value === true,
                 urlSprint,
