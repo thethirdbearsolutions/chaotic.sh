@@ -60,6 +60,10 @@ class TestPaginationIsSent:
         Client().get_team_activity("t1", skip=5, limit=2, action="member_removed")
         assert _call(sent)[:2] == ("GET", "/teams/t1/activity?skip=5&limit=2&action=member_removed")
 
+    def test_team_activity_sends_its_cursor(self, sent):
+        Client().get_team_activity("t1", limit=2, before="a1")  # CHT-1861
+        assert _call(sent)[:2] == ("GET", "/teams/t1/activity?limit=2&before=a1")
+
     def test_one_principals_activity_and_the_teams_presence(self, sent):
         # An agent's logbook (CHT-2252).
         Client().get_team_activities("t1", skip=0, limit=5, user_id="u1")
@@ -207,6 +211,10 @@ class TestInboxKindFilter:
         """CHT-2032: archived entries still waiting, on request."""
         Client().get_inbox(None, include_archived=True)
         assert _call(sent)[:2] == ("GET", "/inbox?skip=0&limit=50&include_archived=true")
+
+    def test_before_is_sent(self, sent):
+        Client().get_inbox(None, before="e1")  # CHT-1861
+        assert _call(sent)[:2] == ("GET", "/inbox?skip=0&limit=50&before=e1")
 
     def test_no_kind_sends_none(self, sent):
         Client().get_inbox(None, unread=True)

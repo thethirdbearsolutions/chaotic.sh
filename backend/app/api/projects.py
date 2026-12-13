@@ -1,6 +1,7 @@
 """Project API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.api.paging import LimitParam, SkipParam
 from app.api.deps import (
     CurrentUser, is_in_team_directory, can_read_team_data,
     is_eligible_project_member, is_project_scoped_agent,
@@ -101,8 +102,8 @@ async def create_project(
 async def list_projects(
     team_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[ProjectResponse]:
     """List projects for a team.
 

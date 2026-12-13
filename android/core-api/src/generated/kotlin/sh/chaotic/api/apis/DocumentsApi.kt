@@ -366,8 +366,8 @@ import io.ktor.http.ParametersBuilder
         * List Comments
         * List comments for a document.
          * @param documentId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<DocumentCommentResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -404,8 +404,8 @@ import io.ktor.http.ParametersBuilder
         * List Document Revisions
         * List revision history for a document, newest first.
          * @param documentId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<DocumentRevisionListItem>
         */
             @Suppress("UNCHECKED_CAST")

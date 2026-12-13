@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from datetime import datetime, timedelta, timezone
 
 from app.auth.access import Access, is_registrar, reads, scopes_permit, writes
+from app.api.paging import MAX_PAGE_NUMBER
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import CurrentPrincipal, CurrentUser
 from app.enums import ApprovalMode, InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
@@ -220,13 +221,30 @@ async def list_inbox(
                     "that are still waiting: a decision archived before it was made stays "
                     "reachable (CHT-2032). Other archived kinds stay out.",
     )] = False,
-    skip: Annotated[int, Query(ge=0)] = 0,
+    skip: Annotated[int, Query(ge=0, le=MAX_PAGE_NUMBER)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    before: Annotated[str | None, Query(
+        description="The id of one of your inbox entries: only the entries after it, newest "
+                    "first. Pass the last entry of a page to get the next one; unlike skip, it "
+                    "repeats no entry when new ones arrive between the two reads (CHT-1861).",
+    )] = None,
 ) -> list[InboxEntryResponse]:
-    """List the current user's inbox entries, newest first."""
-    entries = await InboxService().list_for_user(
+    """List the current user's inbox entries, newest first.
+
+    Paged with ``before`` (the last entry's id) or ``skip``/``limit``. A
+    ``before`` that names no entry of the caller's is a 404; the entry
+    itself may since have been read, archived or settled.
+    """
+    inbox_service = InboxService()
+    cursor = None
+    if before is not None:
+        cursor = await inbox_service.get_by_id(before)
+        # Someone else's entry answers exactly like a missing one (CHT-1785).
+        if cursor is None or cursor.recipient_user_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inbox entry not found")
+    entries = await inbox_service.list_for_user(
         current_user.id, team_id=team_id, unread_only=unread, kinds=kind,
-        include_archived=include_archived, skip=skip, limit=limit,
+        include_archived=include_archived, skip=skip, limit=limit, before=cursor,
     )
     return await _build_responses(
         entries, current_user, may_write=_may_write(principal), decide_archived=include_archived,

@@ -690,3 +690,22 @@ def _report_close_followups(result) -> None:
     warning = result.get("open_children")
     if warning:
         click.echo(click.style(f"Warning: {warning.get('message', '')}", fg="yellow"), err=True)
+
+
+def page_hint(command: str, flags: list[str], rows: list, limit: int, before: str | None) -> str | None:
+    """The next-page hint for a newest-first list paged by ``--before``
+    (CHT-1861): None when the page was short. ``flags`` are the filters
+    the user passed, carried forward so the next page is of the same
+    list. Raises ClickException when the server ignored ``before``: one
+    older than it returns the newest entries again, so the page holds the
+    cursor itself, and following the hint would loop; ``--skip`` works
+    on every server."""
+    if before is not None and any(row.get("id") == before for row in rows):
+        raise click.ClickException(
+            "This server predates --before: it listed the newest entries again. Page with --skip "
+            f"instead, counting the entries already seen: {' '.join([command, *flags, '--skip', str(limit)])}"
+        )
+    if len(rows) < limit or not rows or not rows[-1].get("id"):
+        return None
+    return " ".join([command, *flags, "--before", rows[-1]["id"]])
+

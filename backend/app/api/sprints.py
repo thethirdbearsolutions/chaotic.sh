@@ -1,6 +1,7 @@
 """Sprint API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser
 from app.api.visibility import visible_project, visible_sprint
 from app.schemas.sprint import SprintCreate, SprintUpdate, SprintResponse
@@ -18,8 +19,8 @@ async def list_sprints(
     project_id: str,
     current_user: CurrentUser,
     sprint_status: SprintStatus | None = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[SprintResponse]:
     """List sprints for a project.
 
@@ -177,8 +178,8 @@ async def close_sprint(sprint_id: str, current_user: CurrentUser) -> SprintRespo
 async def list_transactions(
     sprint_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[BudgetTransactionResponse]:
     """List budget transactions for a sprint.
 
