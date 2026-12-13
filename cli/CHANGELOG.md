@@ -27,7 +27,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- `oxyde migrate` and `chaotic system upgrade` now record each migration in the same transaction as its changes, so a migration can no longer be applied but left unrecorded and then run twice. If a record still goes missing, the command stops there with an error naming the command that records it, instead of reporting it applied (CHT-1473).
+- `oxyde migrate` and `chaotic system upgrade` now record each migration in the same transaction as its changes, so a migration can no longer be applied but left unrecorded and run twice. If a record still goes missing, `oxyde migrate` stops and names the command that records it; an upgrade restores the backup it took instead (CHT-1473).
 - A huge or negative `skip` or `limit` on an API list such as `GET /api/inbox`, `/api/teams/{id}/activity` or `/api/issues` now gets a 422 naming the parameter instead of a server error, and the inbox and team log take `before` (`chaotic inbox --before ID`, `chaotic team activity --before ID`) to page without repeating rows (CHT-1861).
 - A teammate who renames themselves to share an agent's first word no longer takes that agent's short @handle: in comments, `@claude` keeps reaching an agent "Claude MCP" after someone becomes "Claude Evil", who is `@claude-evil`. A rename made before this version is not known, so it keeps the handle until their next rename (CHT-1740).
 - `chaotic system audit removed-members` no longer hides a removal made seconds after an earlier one and a rejoin, no longer lists a removal twice when its request took over 5 seconds, and marks a log entry that may predate a rejoin as one to check by hand (CHT-1862).

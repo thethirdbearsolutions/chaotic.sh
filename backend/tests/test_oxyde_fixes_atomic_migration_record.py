@@ -11,6 +11,7 @@ Oxyde upgrade that changes either is noticed.
 """
 import hashlib
 import importlib
+import os
 import shlex
 import shutil
 import sqlite3
@@ -25,6 +26,7 @@ from oxyde.migrations import executor
 
 from app.oxyde_fixes import atomic_migration_record
 
+from . import oxyde_cli
 from .oxyde_cli import run_oxyde
 from .test_parent_user_fk_migration import _SETTLE_AND_EXIT
 
@@ -206,6 +208,59 @@ def test_a_lost_record_on_a_fake_run_does_not_say_sql_ran(chain):
     assert "Applied and recorded in this run: 0001_trap" in result.stderr
 
 
+_UV_SHIM = """#!/bin/sh
+# Stands in for `uv run --frozen oxyde ...` only; anything else fails.
+if [ "$1" != run ] || [ "$2" != --frozen ] || [ "$3" != oxyde ]; then
+    echo "unexpected: uv $*" >&2
+    exit 97
+fi
+shift 3
+exec {python} {entry} "$@"
+"""
+
+
+def _run_printed(command: str, tmp_path: Path) -> subprocess.CompletedProcess:
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "oxyde_entry.py").write_text(oxyde_cli._ENTRY)
+    uv = shim / "uv"
+    uv.write_text(_UV_SHIM.format(python=shlex.quote(sys.executable), entry=shlex.quote(str(shim / "oxyde_entry.py"))))
+    uv.chmod(0o755)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    env["PATH"] = f"{shim}{os.pathsep}{env.get('PATH', '')}"
+    return subprocess.run(
+        ["bash", "-c", command], cwd=elsewhere, env=env, capture_output=True, text=True, timeout=300,
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def test_no_fake_command_when_a_later_migration_is_already_recorded(chain):
+    """With a migration after the unrecorded one already recorded (out of
+    order, as two merged branches can leave it), `oxyde migrate X --fake`
+    would roll that record back (CHT-2263): the message must not offer it
+    (PR #652 re-review, R3)."""
+    path, write = chain
+    migrations = write(VANISH)
+    (migrations / "0003_gadgets.py").write_text(
+        'depends_on = "0001_trap"\n\ndef upgrade(ctx):\n    ctx.execute("CREATE TABLE gadgets (id INTEGER)")\n'
+    )
+    held = migrations / "0002_widgets.py"
+    held.rename(held.with_suffix(".hold"))
+    first = _migrate(path, migrations)
+    assert first.returncode == 0, first.stderr
+    held.with_suffix(".hold").rename(held)
+
+    result = _migrate(path, migrations)
+
+    assert result.returncode != 0
+    assert "Migration 0002_widgets was applied but is not recorded" in result.stderr
+    assert "already recorded (0003_gadgets)" in result.stderr
+    assert "(CHT-2263)" in result.stderr and "oxyde showmigrations" in result.stderr
+    assert "record it with:" not in result.stderr and "DATABASE_URL=" not in result.stderr
+
+
 def test_oxyde_migrate_fails_loudly_when_a_record_is_missing(chain, tmp_path):
     """Any path that still loses a record: `oxyde migrate`, with the real
     oxyde_config.py, exits non-zero, never prints "Applied", stops at that
@@ -235,11 +290,14 @@ def test_oxyde_migrate_fails_loudly_when_a_record_is_missing(chain, tmp_path):
         c.execute("DROP TRIGGER lose_the_record")  # whatever lost the record is gone
         c.commit()
 
-    # The command as given: its directory and database, then `oxyde migrate ... --fake`.
-    words = shlex.split(command)
-    directory, url = Path(words[1]), words[3].removeprefix("DATABASE_URL=sqlite:///")
-    faked = run_oxyde(directory, *words[-3:], database=Path(url))
+    # The printed text itself, through a shell from elsewhere, without
+    # DATABASE_URL: only `uv run --frozen oxyde` is stood in for, by a
+    # `uv` on PATH that runs the oxyde CLI (PR #652 re-review, R2).
+    printed = result.stdout.split("record it with: ", 1)[1].split(" (CHT-1473)", 1)[0]
+    assert printed == command
+    faked = _run_printed(printed, tmp_path)
     assert faked.returncode == 0, faked.stdout + faked.stderr
+    assert "Applied 1 migration" in faked.stdout
     assert _state(path) == {"recorded": ["0001_trap", "0002_widgets"], "widgets": True}
 
     rest = run_oxyde(tmp_path, "migrate", database=path)

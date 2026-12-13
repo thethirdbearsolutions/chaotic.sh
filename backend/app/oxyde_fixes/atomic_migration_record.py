@@ -40,6 +40,7 @@ import types
 
 from oxyde.db.registry import get_connection as _get_connection
 from oxyde.migrations import executor as _executor
+from oxyde.migrations import tracker as _tracker
 from oxyde.migrations.tracker import MIGRATIONS_TABLE
 
 # The function object every caller holds. `oxyde migrate` binds it
@@ -88,6 +89,7 @@ def ported_sources() -> dict[str, str]:
         "tracker.ensure_migrations_table": tracker.ensure_migrations_table,
         "tracker.get_applied_migrations": tracker.get_applied_migrations,
         "tracker.get_pending_migrations": tracker.get_pending_migrations,
+        "tracker.get_migration_files": tracker.get_migration_files,
         "tracker.record_migration": tracker.record_migration,
         "MigrationContext._execute_raw_sql": context.MigrationContext._execute_raw_sql,
         "MigrationContext._execute_collected_sql": context.MigrationContext._execute_collected_sql,
@@ -106,6 +108,7 @@ PORTED_FROM = {
     'tracker.ensure_migrations_table': '1a9e8a8e8e8c2764f4cf60ccffb47cf116a7bb6d7b4933393298d00d2704b85e',
     'tracker.get_applied_migrations': '31ca5f774f94231d3511c4470fec525ce417abc58c345fa4923b1398770289be',
     'tracker.get_pending_migrations': '7630ddcfa20ae73c1469738c1da139874cf8a64d2e0ee579a5841978975ae48c',
+    'tracker.get_migration_files': 'c8384dc705e45377add33974367ec8bcb690b5574b56a0496eaf39e3e85905f7',
     'tracker.record_migration': 'e85b33f0c3d3b3a19fb0a8e52fd5d81c86207a105256d966b14a681a40009a2e',
     'MigrationContext._execute_raw_sql': 'f4c9b50b1aefb4f5078d0b93565b44ec6b0c5fca197895953c56b6344a978278',
     'MigrationContext._execute_collected_sql': 'b9626c4609b776eaca655a2bc1b441c3041b73e40b92993e4541df3e15ddc78a',
@@ -186,8 +189,11 @@ async def apply_migrations(
 
             # Read the record back before going on, so a missing one
             # stops the run at that migration (see _unrecorded).
-            if migration_name not in await _executor.get_applied_migrations(db_alias):
-                raise RuntimeError(_unrecorded(migration_name, applied_migrations, db_conn.url, fake))
+            recorded = await _executor.get_applied_migrations(db_alias)
+            if migration_name not in recorded:
+                files = [p.stem for p in _tracker.get_migration_files(migrations_dir)]
+                later = [n for n in files[files.index(migration_name) + 1:] if n in recorded]
+                raise RuntimeError(_unrecorded(migration_name, applied_migrations, later, db_conn.url, fake))
             applied_migrations.append(migration_name)
             applied_set.add(migration_name)
     finally:
@@ -196,30 +202,38 @@ async def apply_migrations(
     return applied_migrations
 
 
-def _unrecorded(name: str, applied: list[str], url: str, fake: bool) -> str:
+def _unrecorded(name: str, applied: list[str], later: list[str], url: str, fake: bool) -> str:
     """The error for a migration that ran (or was faked) but is not in
-    oxyde_migrations. The run stops there, so it is the last migration
-    that ran and every one before it is recorded: `oxyde migrate <name>
-    --fake` then records exactly this one. (With a recorded migration
-    after it, that command would roll the later one back instead;
-    stopping here prevents that.) The command names the database and the
-    directory: run anywhere else, oxyde_config.py falls back to
-    backend/chaotic.db, and an installed server's is elsewhere."""
+    oxyde_migrations. The run stops there, so nothing after it ran in this
+    run. `oxyde migrate <name> --fake` records exactly this one only if
+    no migration after it in file order is recorded already (recorded
+    earlier, out of order, e.g. from two merged branches): with one, the
+    CLI takes <name> as a target behind the current position and rolls
+    the later record back instead (CHT-2263), so then the command is not
+    given. It names the database and the directory: run anywhere else,
+    oxyde_config.py falls back to backend/chaotic.db, and an installed
+    server's database is elsewhere."""
+    done = ", ".join(applied) if applied else "none"
+    if fake:
+        what = f"Migration {name} was marked applied (--fake, no SQL ran) but its record is missing from {MIGRATIONS_TABLE}"
+    else:
+        what = f"Migration {name} was applied but is not recorded in {MIGRATIONS_TABLE}"
+    head = (
+        f"{what}; no later migration was run. Applied and recorded in this run: {done} "
+        "(`oxyde showmigrations` lists them all)."
+    )
+    if later:
+        return (
+            f"{head} A migration after it is already recorded ({', '.join(later)}), so do not use "
+            f"`oxyde migrate {name} --fake`: it would remove that record instead (CHT-2263). Check the "
+            f"state with `oxyde showmigrations` and record {name} by hand (CHT-1473)."
+        )
     command = (
         f"cd {shlex.quote(os.getcwd())} && DATABASE_URL={shlex.quote(url)} "
         f"uv run --frozen oxyde migrate {shlex.quote(name)} --fake"
     )
-    done = ", ".join(applied) if applied else "none"
-    if fake:
-        what = f"Migration {name} was marked applied (--fake, no SQL ran) but its record is missing from {MIGRATIONS_TABLE}"
-        then = "Record it again with"
-    else:
-        what = f"Migration {name} was applied but is not recorded in {MIGRATIONS_TABLE}"
-        then = "Check the schema against it, and once it checks out, record it with"
-    return (
-        f"{what}; no later migration was run. Applied and recorded in this run: {done} "
-        f"(`oxyde showmigrations` lists them all). {then}: {command} (CHT-1473)."
-    )
+    then = "Record it again with" if fake else "Check the schema against it, and once it checks out, record it with"
+    return f"{head} {then}: {command} (CHT-1473)."
 
 
 _HOOK = "_chaotic_cht1473_apply_migrations"
