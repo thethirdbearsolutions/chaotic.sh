@@ -279,6 +279,10 @@ def test_a_table_other_tables_point_at_is_refused_not_emptied(chain):
     _write_chain(migrations, "owners", "name")
 
     notes, owners = _refused(path, migrations, "would fire the ON DELETE")
+    # The refusal says how to do it instead, and where that is written down.
+    again = _migrate(path, migrations).stderr
+    assert "PRAGMA writable_schema as migrations 0019, 0020 and 0056 do" in again
+    assert "see the Database section of CLAUDE.md" in again
 
     assert len(notes["rows"]) == 3 and len(owners["rows"]) == 2
     assert notes["applied"] == ["0001_tables"]
@@ -332,6 +336,7 @@ def test_what_the_record_lacks_is_refused_not_dropped(chain, notes, message):
     _write_chain(migrations, "notes", "title", notes=notes)
 
     after, _ = _refused(path, migrations, message)
+    assert "first record what the table has in the migration state" in _migrate(path, migrations).stderr
 
     assert after["applied"] == ["0001_tables"]
     assert len(after["rows"]) == 3

@@ -72,18 +72,29 @@ def _with_record_constraints(op: dict[str, Any], schema_state: Any) -> dict[str,
     return op
 
 
+_SEE = "see the Database section of CLAUDE.md"
+_HOW_REFERENCED = (
+    "hand-write it without a rebuild, editing the stored CREATE TABLE text under PRAGMA writable_schema "
+    f"as migrations 0019, 0020 and 0056 do; {_SEE}"
+)
+_HOW_UNRECORDED = f"hand-write this migration, or first record what the table has in the migration state; {_SEE}"
+
+
 def _guard_table(table: str) -> str:
-    def constraint(what: str, message: str) -> str:
-        name = f"CHT-1420: a generated column alter on {table} would {message}; hand-write this migration"
+    """The temp table whose CHECKs fail the rebuild. Each constraint's
+    name is the error the person running `oxyde migrate` sees."""
+
+    def constraint(what: str, problem: str, how: str) -> str:
+        name = f"CHT-1420: a generated column alter on {table} would {problem}; {how}"
         return f"CONSTRAINT {_ident(name)} CHECK (what <> {_literal(what)} OR n = 0)"
 
     return (
         f"CREATE TEMP TABLE {_GUARD} (what TEXT NOT NULL, n INTEGER NOT NULL, "
         + ", ".join([
-            constraint("referenced", "fire the ON DELETE of every foreign key that points at it"),
-            constraint("foreign_keys", "drop a foreign key the record does not hold"),
-            constraint("indexes", "drop or change an index the record does not hold"),
-            constraint("checks", "drop a CHECK constraint the record does not hold"),
+            constraint("referenced", "fire the ON DELETE of every foreign key that points at it", _HOW_REFERENCED),
+            constraint("foreign_keys", "drop a foreign key the record does not hold", _HOW_UNRECORDED),
+            constraint("indexes", "drop or change an index the record does not hold", _HOW_UNRECORDED),
+            constraint("checks", "drop a CHECK constraint the record does not hold", _HOW_UNRECORDED),
         ])
         + ")"
     )

@@ -357,7 +357,9 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
 - An index a migration creates by hand must also be declared in the
   model's `Meta.indexes` with the same name. On SQLite a generated
   column alter rebuilds the table from the *record's* indexes, so an
-  index missing from the record vanishes from production.
+  index missing from the record would vanish from production (it is now
+  refused at migrate time instead, CHT-1420, which still blocks the
+  migration).
 - On SQLite `makemigrations` is usable for `create_table`,
   `add_column` and `create_index`. A generated `alter_column` (a table
   rebuild on SQLite) is usable on a table that no table, itself
@@ -368,8 +370,28 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
   at migrate time with a `CHT-1420` CHECK error and rolls back: the
   DROP inside it would fire every incoming ON DELETE (foreign keys stay
   on inside the transaction), or the record lacks something the table
-  has (0017 left most foreign keys out of it). Hand-write those, and
-  every foreign-key change: Oxyde cannot ADD/DROP a FOREIGN KEY there.
+  has (0017 left most foreign keys out of it). `makemigrations` does
+  not warn about any of this: the refusal comes only when the
+  migration is applied, so apply a generated alter to a copy of a real
+  database before you merge it. Hand-write those, and every
+  foreign-key change: Oxyde cannot ADD/DROP a FOREIGN KEY there.
+- **Changing a table other tables reference** (the refusal above). Do
+  not rebuild it: `PRAGMA foreign_keys = OFF` is a no-op inside the
+  migration's transaction, and `PRAGMA defer_foreign_keys` defers only
+  the violation checks, not the ON DELETE actions, so the DROP still
+  cascades. Edit the table's stored CREATE TABLE text in place under
+  `PRAGMA writable_schema`, as 0019, 0020 and 0056 do: read the current
+  text before the transaction, rewrite only the column's definition,
+  guard each UPDATE of `sqlite_schema` on the exact text it was computed
+  from, then fail the transaction through a CHECK-constrained temp
+  table unless the result is what you meant and `PRAGMA quick_check`
+  is clean, and record the change for the replay in a `collect`-mode
+  branch. Copy their helpers, do not import them. This is safe only for
+  changes that leave the stored rows valid as they are (SQLite's
+  "otheralter" procedure: a foreign key or its ON DELETE, removing a
+  CHECK or NOT NULL, a default); a change that must rewrite rows (a type conversion, a NOT
+  NULL on a column that holds NULLs) on a referenced table has no safe
+  path in a migration yet.
 - `oxyde sqlmigrate` cannot render a state-only migration (it has no
   SQL); review those by reading them.
 
