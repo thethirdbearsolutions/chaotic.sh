@@ -27,18 +27,24 @@ replaced, so both cases do the same things in the same order and give
 the same answers (PR #648 review, I1 and I3):
 
 * The rate limit is checked first, before anything about the holder is
-  read, so a 429 costs the same whoever holds the address.
-* Every mail, and every agent's no-mail, makes a row; only a code's row
-  is armed. The full replaceability check (``holds_anything``, every
-  probe, whatever the first finds) runs for every row made.
-* A code sent back spends one of the five tries of the address's newest
-  row, armed or not, and every failure is the same 400
-  ``invalid_verification_code``. Five tries kill that row; the next mail
-  makes a fresh one. There is no daily cap per address, so a stranger
-  cannot lock the owner out for a day (review, I2): at most five mails
-  an hour and five tries each bound guessing to 25 an hour against a
-  million codes. (A stranger can still kill the newest code with five
-  wrong tries; the owner then asks for another mail.)
+  read and before any row is written, so a 429 costs the same whoever
+  holds the address and leaves nothing behind (re-review, R4).
+* Every mail, and every agent's no-mail, makes a row and then sets its
+  ``armed`` (true only for a code that went out), so every path makes
+  the same writes (re-review, R3). The full replaceability check
+  (``holds_anything``, every probe, whatever the first finds) runs for
+  every row made.
+* A code sent back is checked against the address's newest row, armed or
+  not, and every failure is the same 400 ``invalid_verification_code``.
+  Checking writes nothing.
+
+The code is twelve characters of Crockford's base32 (about 60 bits,
+shown ``XXXX-XXXX-XXXX``, read ignoring case, spaces and dashes), not
+the six digits of a verification code: whoever sends wrong codes here
+is by construction not the mailbox owner, so guessing must be hopeless
+without any cap on tries. There is none, so wrong codes cannot use up
+or kill the owner's code, and nobody can lock the owner out (PR #648
+re-review, R1 and R2).
 
 The answer to the signup is 400 ``email_registered_mailed``, so it says
 no more than "Email already registered" did: only the mailbox learns
@@ -54,9 +60,9 @@ the verification rate limits and failure cap
 signups cannot spend the holding account's verification budget or the
 other way round. Their own limits are per address: one mail a minute,
 five an hour. A code is bound to the holding account's id (``user_id``)
-and lives fifteen minutes with five tries; a mail that carries no code
-is recorded as an unarmed row, so it counts against the same limits and
-takes tries the same way.
+and lives fifteen minutes; only the newest mail's code works. A mail
+that carries no code is recorded as an unarmed row, so it counts
+against the same limits and supersedes an older code the same way.
 
 Races: the code is spent (``used_at``) under SQLite's writer lock in the
 same transaction that re-reads the holding account, checks it is still
@@ -70,9 +76,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import secrets
 from typing import NoReturn
 
-from oxyde import F, execute_raw
+from oxyde import execute_raw
 
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
 from app.oxyde_models.user import OxydeUser
@@ -83,15 +90,12 @@ from app.services.email_verification_service import (
     FAILURE_WINDOW,
     HOURLY_LIMIT,
     HOURLY_WINDOW,
-    INVALID_CODE_MESSAGE,
-    MAX_ATTEMPTS,
     RESEND_INTERVAL,
     VerificationRefused,
     _key,
     _now,
     _rate_limited,
     _seconds_until,
-    new_code,
 )
 from app.utils.datetimes import ensure_utc
 from app.utils.email_address import fold_email
@@ -140,8 +144,34 @@ def hash_claim_email(email: str) -> str:
 
 
 def hash_claim_code(holder_id: str, code: str) -> str:
-    """HMAC of a claim ``code``, bound to the account it would replace."""
-    return hmac.new(_key(), f"signup-claim-code:{holder_id}:{code}".encode(), hashlib.sha256).hexdigest()
+    """HMAC of a claim ``code`` (normalised), bound to the account it
+    would replace."""
+    normal = normalise_claim_code(code)
+    return hmac.new(_key(), f"signup-claim-code:{holder_id}:{normal}".encode(), hashlib.sha256).hexdigest()
+
+
+# Crockford's base32: no I, L, O or U, so nothing reads as another
+# character. Twelve of them are 60 bits: past guessing at any rate the
+# mail limits allow, so a claim code needs no cap on tries.
+CLAIM_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+CLAIM_CODE_LENGTH = 12
+_CLAIM_LOOKALIKES = str.maketrans({"O": "0", "I": "1", "L": "1"})
+INVALID_CLAIM_CODE_MESSAGE = (
+    "That code is wrong or has expired, or a newer email replaced it. Check the latest email."
+)
+
+
+def new_claim_code() -> str:
+    """A fresh claim code, shown in groups of four: ``XXXX-XXXX-XXXX``."""
+    raw = "".join(secrets.choice(CLAIM_ALPHABET) for _ in range(CLAIM_CODE_LENGTH))
+    return "-".join(raw[i:i + 4] for i in range(0, CLAIM_CODE_LENGTH, 4))
+
+
+def normalise_claim_code(code: str) -> str:
+    """A claim code as typed, compared ignoring case, spaces and dashes;
+    O, I and L read as 0, 1 and 1, as Crockford's base32 has it."""
+    kept = "".join(ch for ch in code.upper() if ch not in " -\t")
+    return kept.translate(_CLAIM_LOOKALIKES)
 
 
 def render_claim_email(code: str) -> tuple[str, str]:
@@ -152,7 +182,7 @@ def render_claim_email(code: str) -> tuple[str, str]:
         "Someone is creating a Chaotic account with this email address. An earlier\n"
         "account already uses it, but it never verified the address and holds nothing.\n"
         "\n"
-        f"Your verification code is: {code}\n"
+        f"Your sign-up code is: {code}\n"
         "\n"
         "Enter it when you sign up again (`chaotic auth signup --code`, or the sign-up\n"
         "page) to take the address: the earlier account is deleted and the new one is\n"
@@ -241,68 +271,70 @@ class SignupClaimService:
         carries a code only when ``holders`` is one replaceable account;
         an agent is not mailed. Raises 429 over the limits (checked
         before anything else) and 502 when the send failed."""
+        from app.db.transactions import atomic
+
         holder = holders[0]
         now = _now()
         email_hash = hash_claim_email(email)
         codes = OxydeEmailVerificationCode.objects
-        await codes.filter(created_at__lte=now - FAILURE_WINDOW).delete()
+        code = new_claim_code()
 
-        # As request_code: insert (unarmed) first, then count, so two
-        # racing requests cannot both be sent.
-        code = new_code()
-        row = await codes.create(
-            email_hash=email_hash,
-            user_id=holder.id,
-            code_hash=hash_claim_code(holder.id, code),
-            armed=False,
-            expires_at=now + CODE_TTL,
-            attempts=0,
-            created_at=now,
-        )
-        recent = await codes.filter(
-            email_hash=email_hash, created_at__gt=now - HOURLY_WINDOW,
-        ).order_by("created_at").all()
-        others = [r for r in recent if r.id != row.id]
-        refusal = None
-        if others and ensure_utc(others[-1].created_at) > now - RESEND_INTERVAL:
-            retry = _seconds_until(ensure_utc(others[-1].created_at) + RESEND_INTERVAL, now)
-            refusal = _rate_limited(
-                f"An email was sent to this address less than a minute ago. Wait {retry} s before trying again.",
-                retry,
+        # The limit is checked before the row is written, under the
+        # writer lock (taken first, CHT-1411), so two racing requests
+        # cannot both pass and a refused one leaves no row behind
+        # (PR #648 re-review, R4). The mail is sent after the commit.
+        async with atomic():
+            await execute_raw("UPDATE team_members SET role = role WHERE 0")
+            await codes.filter(created_at__lte=now - FAILURE_WINDOW).delete()
+            recent = await codes.filter(
+                email_hash=email_hash, created_at__gt=now - HOURLY_WINDOW,
+            ).order_by("created_at").all()
+            if recent and ensure_utc(recent[-1].created_at) > now - RESEND_INTERVAL:
+                retry = _seconds_until(ensure_utc(recent[-1].created_at) + RESEND_INTERVAL, now)
+                raise _rate_limited(
+                    f"An email was sent to this address less than a minute ago. Wait {retry} s before trying again.",
+                    retry,
+                )
+            if len(recent) >= HOURLY_LIMIT:
+                retry = _seconds_until(ensure_utc(recent[-HOURLY_LIMIT].created_at) + HOURLY_WINDOW, now)
+                raise _rate_limited(
+                    f"Too many emails sent to this address in the last hour ({HOURLY_LIMIT} at most). "
+                    f"Try again in {(retry + 59) // 60} min.", retry,
+                )
+            row = await codes.create(
+                email_hash=email_hash,
+                user_id=holder.id,
+                code_hash=hash_claim_code(holder.id, code),
+                armed=False,
+                expires_at=now + CODE_TTL,
+                attempts=0,
+                created_at=now,
             )
-        elif len(others) >= HOURLY_LIMIT:
-            retry = _seconds_until(ensure_utc(others[-HOURLY_LIMIT].created_at) + HOURLY_WINDOW, now)
-            refusal = _rate_limited(
-                f"Too many emails sent to this address in the last hour ({HOURLY_LIMIT} at most). "
-                f"Try again in {(retry + 59) // 60} min.", retry,
-            )
-        if refusal is not None:
-            await codes.filter(id=row.id).delete()
-            raise refusal
 
         # Only now, and always in full (module docstring).
         replaceable = await is_replaceable(holder) and len(holders) == 1
-        if holder.is_agent:
-            raise registered_mailed()
-        subject, body = render_claim_email(code) if replaceable else render_registered_notice()
-        if not await self.email.send(holder.email, subject, body):
+        sent = True
+        if not holder.is_agent:
+            subject, body = render_claim_email(code) if replaceable else render_registered_notice()
+            sent = await self.email.send(holder.email, subject, body)
+        # The same write on every path (re-review, R3): armed only for a
+        # code that went out.
+        await codes.filter(id=row.id).update(armed=replaceable and sent)
+        if not sent:
             raise VerificationRefused(
                 502, "email_send_failed",
                 "The email to this address could not be sent: the server's mail relay failed. "
                 "Try again later, or ask the server's operator to check its SMTP settings.",
             )
-        if replaceable:
-            await codes.filter(id=row.id).update(armed=True)
         raise registered_mailed()
 
     async def claim(self, user_in: UserCreate, holders: list[OxydeUser]) -> OxydeUser:
         """Redeem ``user_in.verification_code``: replace the one holding
         account with a new, verified one and return it.
 
-        400 ``invalid_verification_code`` for a wrong, expired, used-up or
+        400 ``invalid_verification_code`` for a wrong, expired, used or
         superseded code, and for any code when the newest mail carried
-        none: it spends a try of the address's newest row either way
-        (module docstring).
+        none. A wrong code changes nothing (module docstring).
         409 ``address_not_releasable`` when the code is right but the
         holding account has since verified or gained data. EmailTakenError
         when another account took the address meanwhile."""
@@ -310,23 +342,21 @@ class SignupClaimService:
         from app.services.revocation_service import REASON_PRINCIPAL_DELETED, RevocationService
         from app.services.user_service import UserService
 
-        invalid = VerificationRefused(400, "invalid_verification_code", INVALID_CODE_MESSAGE)
-        code = (user_in.verification_code or "").strip()
+        invalid = VerificationRefused(400, "invalid_verification_code", INVALID_CLAIM_CODE_MESSAGE)
+        code = normalise_claim_code(user_in.verification_code or "")
         now = _now()
         email_hash = hash_claim_email(user_in.email)
         codes = OxydeEmailVerificationCode.objects
 
         holder = holders[0]
-        # The newest row, armed or not, so a holder that was mailed no
-        # code loses tries exactly as one that was.
+        # Only the newest mail's code works, and checking one writes
+        # nothing: there are no tries to spend, so wrong codes cannot
+        # kill the owner's (re-review, R1).
         latest = await codes.filter(email_hash=email_hash).order_by("-created_at").first()
         if latest is None or latest.used_at is not None or ensure_utc(latest.expires_at) <= now:
             raise invalid
-        spent = await codes.filter(
-            id=latest.id, attempts__lt=MAX_ATTEMPTS, used_at__isnull=True, expires_at__gt=now,
-        ).update(attempts=F("attempts") + 1)
         matches = hmac.compare_digest(latest.code_hash, hash_claim_code(holder.id, code))
-        if not (spent and matches and latest.armed and latest.user_id == holder.id and len(holders) == 1):
+        if not (matches and latest.armed and latest.user_id == holder.id and len(holders) == 1):
             raise invalid
 
         # The mailbox is proved. Everything from here is one transaction

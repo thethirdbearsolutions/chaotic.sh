@@ -241,24 +241,29 @@ Otherwise the mail says to sign in or ask an admin to release the
 address. The answer is the same either way, so it says no more than
 "Email already registered" did; only the mailbox learns which it was.
 Both cases also do the same work: the rate limit is checked first,
-every mail runs the whole replaceability check, and a code sent back
-spends a try on the address's newest mail whether or not it carried a
-code, with the same 400 `invalid_verification_code` for every failure.
+under the writer lock and before any row is written (a 429 leaves
+nothing behind), every mail runs the whole replaceability check and the
+same writes, and a code sent back is checked against the address's
+newest mail whether or not it carried a code, with the same 400
+`invalid_verification_code` for every failure.
 Sending the same signup again with `verification_code` set to the code
 deletes the holding account and creates the new one, already verified,
 in one transaction under the writer lock, which re-checks that the
 account is still replaceable and still at that address and spends the
 code (two claimants: the second finds it used). If the account verified
 or gained data after the mail went out, the right code gets 409
-`address_not_releasable` and the account stays. A code lasts 15
-minutes and allows five tries, and only the newest mail's code works;
-an address gets one mail a minute and five an hour (429 with
-`Retry-After`), counted separately from verification codes, so signups
-cannot spend the holding account's verification limits. There is no
-daily cap on wrong codes, so a stranger cannot lock the owner out for a
-day; guessing is bounded at 25 tries an hour against a million codes.
-A stranger can kill the newest code with five wrong tries, and the owner
-then asks for another mail. A verified account is never replaced. **Without
+`address_not_releasable` and the account stays. The code is not six
+digits like a verification code: whoever sends wrong codes here is, by
+construction, not the mailbox owner, so it is twelve characters of
+Crockford's base32 (about 60 bits, shown `XXXX-XXXX-XXXX`, read
+ignoring case, spaces and dashes). Guessing that is hopeless at any
+rate, so there is no cap on tries: a wrong code is a 400 that changes
+nothing, and nobody can use up or kill the owner's code. A code lasts
+15 minutes and only the newest mail's code works; an address gets one
+mail a minute and five an hour (429 with `Retry-After`), counted
+separately from verification codes, so signups cannot spend the
+holding account's verification limits. A verified account is never
+replaced. **Without
 SMTP** nothing can prove the mailbox: signup answers "Email already
 registered" and nothing is replaced. Releasing an address that cannot
 be replaced this way is the operator's job, and there is no command

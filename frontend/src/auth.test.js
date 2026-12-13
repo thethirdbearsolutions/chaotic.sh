@@ -476,6 +476,18 @@ describe('signup for an address another account holds (CHT-1793)', () => {
   });
 });
 
+describe('the sign-up code field (CHT-1793)', () => {
+  it('takes a twelve-character code with letters, not digits only', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const html = readFileSync(resolve(__dirname, '..', 'templates/index.html'), 'utf8');
+    const field = html.match(/<input[^>]*id="signup-code"[^>]*>/)[0];
+    expect(field).not.toContain('inputmode="numeric"');
+    expect(field).toContain('placeholder="XXXX-XXXX-XXXX"');
+    expect(Number(field.match(/maxlength="(\d+)"/)[1])).toBeGreaterThanOrEqual(14);
+  });
+});
+
 describe('logout', () => {
   beforeEach(() => {
     document.getElementById('auth-screen').classList.add('hidden');

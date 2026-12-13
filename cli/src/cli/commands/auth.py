@@ -81,6 +81,51 @@ def _interactive() -> bool:
     return sys.stdin.isatty()
 
 
+def _signup_password(ctx, param, value):
+    """``--password`` for signup: asked for twice in a terminal when left
+    out, and missing (click's usual error) anywhere else, so a script
+    never waits on stdin."""
+    if value is not None:
+        return value
+    if not _interactive():
+        raise click.MissingParameter(ctx=ctx, param=param)
+    return click.prompt("Password", hide_input=True, confirmation_prompt=True)
+
+
+def _error_code(error) -> str | None:
+    detail = getattr(error, "detail", None)
+    return detail.get("error_code") if isinstance(detail, dict) else None
+
+
+def _error_message(error) -> str:
+    detail = getattr(error, "detail", None)
+    return (detail.get("message") if isinstance(detail, dict) else None) or str(error)
+
+
+CODE_PROMPTS = 3
+
+
+def signup_with_prompted_code(signup, api_error, warn, prompt_text="Code from the email") -> bool:
+    """Ask for the code a held address was mailed (CHT-1793) and sign up
+    with it: ``signup(code)``. A wrong code asks again, up to
+    ``CODE_PROMPTS`` times in all. Returns True once signed up, False when
+    the person leaves it empty or runs out of tries; any other error
+    is raised."""
+    for _ in range(CODE_PROMPTS):
+        entered = click.prompt(f"{prompt_text} (leave empty to stop)", default="", show_default=False).strip()
+        if not entered:
+            return False
+        try:
+            signup(entered)
+            return True
+        except api_error as e:
+            if _error_code(e) != "invalid_verification_code":
+                raise
+            warn(_error_message(e))
+    return False
+
+
+
 def _main():
     """Late-bind to cli.main for test mock compatibility."""
     return sys.modules['cli.main']
@@ -97,11 +142,14 @@ def register(cli):
     @auth.command("signup")
     @click.option("--name", required=True)
     @click.option("--email", required=True)
-    @click.option("--password", prompt=True, hide_input=True, help="Asked for when left out.")
+    @click.option(
+        "--password", default=None, callback=_signup_password,
+        help="Asked for, twice, when left out in a terminal.",
+    )
     @click.option(
         "--code", default=None,
-        help="The code emailed to an address another account holds: takes the address "
-             "from that account if it never verified it and holds nothing.",
+        help="The code emailed to an address another account holds (XXXX-XXXX-XXXX): takes "
+             "the address from that account if it never verified it and holds nothing.",
     )
     @_main().handle_error
     def auth_signup(name, email, password, code):
@@ -116,21 +164,18 @@ def register(cli):
         try:
             _client().signup(name, email, password, code)
         except m.APIError as e:
-            detail = getattr(e, "detail", None)
-            if not (isinstance(detail, dict) and detail.get("error_code") == "email_registered_mailed"):
+            if _error_code(e) != "email_registered_mailed":
                 raise
-            console.print(f"[yellow]{escape(detail.get('message') or str(e))}[/yellow]")
-            entered = ""
-            if _interactive():
-                entered = click.prompt("Code from the email (leave empty to stop)", default="",
-                                       show_default=False).strip()
-            if not entered:
+            console.print(f"[yellow]{escape(_error_message(e))}[/yellow]")
+            if not (_interactive() and signup_with_prompted_code(
+                lambda entered: _client().signup(name, email, password, entered), m.APIError,
+                lambda text: console.print(f"[yellow]{escape(text)}[/yellow]"),
+            )):
                 # Never the password on the command line: --password is
                 # asked for when left out.
                 console.print(f"[dim]With the code: chaotic auth signup --name {escape(_quote(name))} "
                               f"--email {escape(_quote(email))} --code CODE[/dim]")
                 raise SystemExit(1)
-            _client().signup(name, email, password, entered)
         result = _client().login(email, password)
         m.set_token(result["access_token"])
         console.print("[green]Account created and logged in![/green]")

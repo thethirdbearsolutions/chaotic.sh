@@ -1022,7 +1022,7 @@ def _run_quickstart_wizard():
         else:
             name = sanitized_prompt("  Your name")
             email = sanitized_prompt("  Email")
-            password = click.prompt("  Password", hide_input=True)
+            password = click.prompt("  Password", hide_input=True, confirmation_prompt=True)
             try:
                 try:
                     client.signup(name, email, password)
@@ -1033,12 +1033,14 @@ def _run_quickstart_wizard():
                     # CHT-1793: the address was emailed. A code in it
                     # takes the address; ask for it here, with the
                     # password already typed.
+                    from .commands.auth import signup_with_prompted_code
                     console.print(f"  [yellow]{esc(detail.get('message') or str(e))}[/yellow]")
-                    code = click.prompt("  Code from the email (leave empty to stop)", default="",
-                                        show_default=False).strip()
-                    if not code:
+                    if not signup_with_prompted_code(
+                        lambda code: client.signup(name, email, password, code), APIError,
+                        lambda text: console.print(f"  [yellow]{esc(text)}[/yellow]"),
+                        prompt_text="  Code from the email",
+                    ):
                         raise SystemExit(1)
-                    client.signup(name, email, password, code)
                 result = client.login(email, password)
                 set_token(result["access_token"])
                 console.print(f"  [green]✓ Account created and signed in![/green]")

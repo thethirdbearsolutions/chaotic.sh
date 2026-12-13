@@ -69,6 +69,11 @@ class TestSecretFormat:
             "and a POST body, never a URL or a header, and short-lived and attempt-capped; "
             "a mint_secret prefix would make it untypeable"
         ),
+        ("app/services/signup_claim_service.py", "choice"): (
+            "twelve-character sign-up claim code (CHT-1793): a secret, but only ever in an email "
+            "and a POST body, never a URL or a header, and short-lived; typed by hand, so a "
+            "mint_secret prefix would make it untypeable"
+        ),
         ("app/services/push_sender.py", "urandom"): "RFC 8188 per-message salt for Web Push encryption, sent in clear",
     }
     _TOKEN_CALLS = {"token_hex", "token_urlsafe", "token_bytes", "urandom", "uuid4", "randbits", "SystemRandom"}
