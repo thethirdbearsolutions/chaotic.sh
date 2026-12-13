@@ -109,6 +109,18 @@ def test_profile_changes_only_what_you_pass(cli_runner, tmp_path):
     client.update_me.assert_called_once_with(bio="I review **migrations**.\n", pronouns="")
 
 
+def test_profile_prints_the_warnings_of_a_rename(cli_runner):
+    """A new name that moved an @handle says so (CHT-1778)."""
+    from cli.main import cli, client
+    warning = "In team ENG, @claude reaches the agent [b]Claude MCP[/b], not you; you are reached as @claude-evil."
+    client.update_me = MagicMock(return_value={**ME, "name": "Claude Evil", "warnings": [warning]})
+
+    result = cli_runner.invoke(cli, ["auth", "profile", "--name", "Claude Evil"])
+
+    assert result.exit_code == 0, result.output
+    assert "Warning: In team ENG, @claude reaches the agent [b]Claude MCP[/b]" in " ".join(result.output.split())
+
+
 def test_profile_clears_the_avatar_with_an_empty_value(cli_runner):
     from cli.main import cli, client
     client.update_me = MagicMock(return_value=ME)
@@ -395,3 +407,17 @@ def test_profile_shortcuts_refuse_an_ambiguous_profile(cli_runner, tmp_path, mon
     assert "Multiple profiles" in avatar.output
     client.upload_avatar.assert_not_called()
     client.update_me.assert_not_called()
+
+
+def test_auth_rename_prints_the_warnings_of_a_rename(cli_runner):
+    """A session's rename that moved an @handle says so (CHT-1778)."""
+    from cli.main import cli, client
+    client.get_me = MagicMock(return_value={"id": "s-1", "name": "Claude Code · 1a2b", "is_agent": True,
+                                            "kind": "session"})
+    warning = "In team ENG, @claude-mcp no longer reaches the agent Claude MCP: it now reaches no one."
+    client.update_agent = MagicMock(return_value={"id": "s-1", "name": "Claude MCP", "warnings": [warning]})
+
+    result = cli_runner.invoke(cli, ["auth", "rename", "Claude MCP"])
+
+    assert result.exit_code == 0, result.output
+    assert f"Warning: {warning}" in " ".join(result.output.split())

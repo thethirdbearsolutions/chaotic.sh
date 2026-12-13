@@ -1476,7 +1476,7 @@
       }
     },
     "profile_update": {
-      "description": "Write your own profile: the identity teammates see on the roster.\n\nYours to write, person or agent. Only the fields you pass change;\npass an empty string to clear one. A picture is uploaded with\nphoto_path or photo_base64, or removed with remove_photo. Returns\nyour updated profile.",
+      "description": "Write your own profile: the identity teammates see on the roster.\n\nYours to write, person or agent. Only the fields you pass change;\npass an empty string to clear one. A picture is uploaded with\nphoto_path or photo_base64, or removed with remove_photo. Returns\nyour updated profile, with `warnings` when a new name moved an\n@handle in your team: an agent's, or your own.",
       "inputSchema": {
         "properties": {
           "avatar_url": {

@@ -12,7 +12,7 @@ from app.enums import AgentKind
 from app.oxyde_models.user import OxydeUser
 from app.schemas.user import IDENTITY_FIELDS
 from app.schemas.agent import (
-    AgentCreate, AgentRegister, AgentRegistered, AgentUpdate, AgentResponse, AgentCreated,
+    AgentCreate, AgentRegister, AgentRegistered, AgentUpdate, AgentUpdated, AgentResponse, AgentCreated,
 )
 from app.enums import TeamRole
 from app.services.registration_service import (
@@ -327,14 +327,14 @@ async def _refuse_agent_name(agent: OxydeUser, name: str) -> None:
         )
 
 
-@router.patch("/agents/{agent_id}", response_model=AgentResponse)
+@router.patch("/agents/{agent_id}", response_model=AgentUpdated)
 @writes("identity.update_profile", "agent.manage")
 async def update_agent(
     agent_id: str,
     agent_in: AgentUpdate,
     current_user: CurrentUser,
     principal: CurrentPrincipal,
-):
+) -> AgentUpdated:
     """Update an agent's identity (name, avatar, profile) or make it a
     registrar (`can_register`, CHT-1498). Allowed to its creator while in
     the agent's team and to that team's admins. A built-in app's session
@@ -344,7 +344,14 @@ async def update_agent(
     Every agent may also change its own identity, and nothing else
     (CHT-1918, CHT-1979): its name, avatar, bio, pronouns and tagline are
     its own to write. Its own name is held to ``check_own_agent_name``.
-    It still may not change any other agent."""
+    It still may not change any other agent.
+
+    `warnings` says when the new name moved an @handle in the agent's
+    team (CHT-1778): another agent's, which now falls back to another
+    handle (its owner and that agent get an inbox entry too), or this
+    one's, when its most readable handle reaches someone else."""
+    from app.services.handle_changes import HandleWatch
+
     if agent_in.can_register is not None:
         check_not_app_session(principal)
     agent_service = AgentService()
@@ -374,11 +381,19 @@ async def update_agent(
     elif agent_in.name is not None and agent_in.name != agent.name:
         await _refuse_member_name(agent.agent_team_id, agent_in.name)
 
+    old_name = agent.name
+    renamed = agent_in.name is not None and agent_in.name != old_name
+    watch = await HandleWatch.for_user(agent) if renamed else None
     agent = await agent_service.update(agent, agent_in)
+    warnings = (
+        await watch.finish(subject=agent, actor=current_user, old_name=old_name, new_name=agent.name)
+        if watch else []
+    )
 
-    return agent_response(
+    response = agent_response(
         agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
     )
+    return AgentUpdated(**response.model_dump(), warnings=warnings)
 
 
 async def _picture_target(current_user: OxydeUser, agent_id: str) -> OxydeUser:

@@ -17,7 +17,7 @@
 
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, renderAvatar, UPLOADED_AVATAR_RE } from './utils.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { getCurrentTeam, getCurrentUser, setCurrentUser, setCurrentView } from './state.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo, saveScrollPosition, setActiveNav, navigateToIssueByIdentifier, runNavigationCleanup } from './router.js';
@@ -679,6 +679,8 @@ export async function handleSaveProfile(event) {
         }
         if (token === formToken) closeProfileForm();
         showToast('Profile saved', 'success');
+        // A new name that moved an @handle, the saver's or an agent's (CHT-1778).
+        showMentionWarnings(saved);
         // Same page, same person: keep their issue list and the scroll.
         if (showingProfileOf(userId)) rerenderProfile({ ...opened, ...changes });
         else renderPeople();

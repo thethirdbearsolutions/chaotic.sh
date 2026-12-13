@@ -31,6 +31,7 @@ import sh.chaotic.api.models.AgentRegister
 import sh.chaotic.api.models.AgentRegistered
 import sh.chaotic.api.models.AgentResponse
 import sh.chaotic.api.models.AgentUpdate
+import sh.chaotic.api.models.AgentUpdated
 import sh.chaotic.api.models.HTTPValidationError
 
 import sh.chaotic.api.infrastructure.*
@@ -426,13 +427,13 @@ import io.ktor.http.ParametersBuilder
         /**
         * PATCH /api/agents/{agent_id}
         * Update Agent
-        * Update an agent&#39;s identity (name, avatar, profile) or make it a registrar (&#x60;can_register&#x60;, CHT-1498). Allowed to its creator while in the agent&#39;s team and to that team&#39;s admins. A built-in app&#39;s session may rename, but not change &#x60;can_register&#x60; (CHT-1602): a registrar mints keys, a capability that would outlive the session.  Every agent may also change its own identity, and nothing else (CHT-1918, CHT-1979): its name, avatar, bio, pronouns and tagline are its own to write. Its own name is held to &#x60;&#x60;check_own_agent_name&#x60;&#x60;. It still may not change any other agent.
+        * Update an agent&#39;s identity (name, avatar, profile) or make it a registrar (&#x60;can_register&#x60;, CHT-1498). Allowed to its creator while in the agent&#39;s team and to that team&#39;s admins. A built-in app&#39;s session may rename, but not change &#x60;can_register&#x60; (CHT-1602): a registrar mints keys, a capability that would outlive the session.  Every agent may also change its own identity, and nothing else (CHT-1918, CHT-1979): its name, avatar, bio, pronouns and tagline are its own to write. Its own name is held to &#x60;&#x60;check_own_agent_name&#x60;&#x60;. It still may not change any other agent.  &#x60;warnings&#x60; says when the new name moved an @handle in the agent&#39;s team (CHT-1778): another agent&#39;s, which now falls back to another handle (its owner and that agent get an inbox entry too), or this one&#39;s, when its most readable handle reaches someone else.
          * @param agentId  
          * @param agentUpdate  
-         * @return AgentResponse
+         * @return AgentUpdated
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun updateAgentApiAgentsAgentIdPatch(agentId: kotlin.String, agentUpdate: AgentUpdate): HttpResponse<AgentResponse> {
+        open suspend fun updateAgentApiAgentsAgentIdPatch(agentId: kotlin.String, agentUpdate: AgentUpdate): HttpResponse<AgentUpdated> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 

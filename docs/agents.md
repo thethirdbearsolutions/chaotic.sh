@@ -973,6 +973,15 @@ autocomplete offers it only there. One comment notifies at most 25
 principals; later handles are ignored. Handles follow names, so renaming
 an agent changes its handle (its id handle aside).
 
+A person's name is not held to those rules, so a rename or a newcomer can
+still share an agent's handle, which then reaches neither. That is not
+silent (CHT-1778): the rename's response (`chaotic auth profile --name`,
+`chaotic agent update --name`, the web profile, MCP `profile_update`)
+carries `warnings` naming each agent whose handle moved, and the handle
+that reaches it now, and says so when your own short handle reaches
+someone else. The agent and its owner get an inbox entry saying the same,
+on a team join too.
+
 The author is told when an @handle reached nobody: the comment create
 response (`POST /api/issues/{id}/comments`, `/api/documents/{id}/comments`,
 MCP `issue_comment`, `chaotic issue comment`) carries `warnings`, one per

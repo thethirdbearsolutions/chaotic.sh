@@ -205,6 +205,15 @@ class CredentialSummary(BaseModel):
     name: str | None = None
 
 
+class ProfileUpdated(UserResponse):
+    """``PATCH /users/me``: your account after the change, with
+    `warnings` when a new name moved an @handle in one of your teams
+    (CHT-1778): an agent's, or your own most readable one. Empty
+    otherwise."""
+
+    warnings: list[str] = Field(default_factory=list)
+
+
 class MeResponse(UserResponse):
     """``GET /auth/me``: the caller's account, and the credential this
     request came with (CHT-1432)."""

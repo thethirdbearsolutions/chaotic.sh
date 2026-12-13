@@ -79,6 +79,14 @@ class AgentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AgentUpdated(AgentResponse):
+    """``PATCH /agents/{id}``: the agent after the change, with `warnings`
+    when a new name moved an @handle in its team (CHT-1778): another
+    agent's, or this one's most readable one. Empty otherwise."""
+
+    warnings: list[str] = Field(default_factory=list)
+
+
 class AgentCreated(BaseModel):
     """Schema for newly created agent (includes API key, shown only once)."""
 

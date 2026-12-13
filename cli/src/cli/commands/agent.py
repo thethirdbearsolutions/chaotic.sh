@@ -177,6 +177,9 @@ def register(cli):
             return
         state = "a registrar" if result.get("can_register") else "not a registrar"
         console.print(f"[green]Agent '{escape(result['name'])}' updated; it is {esc(state)}.[/green]")
+        # A rename that moved an @handle (CHT-1778); also in --json.
+        for warning in result.get("warnings") or []:
+            console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
 
     @agent.command("register")
     @click.option("--ref", "external_ref", required=True,

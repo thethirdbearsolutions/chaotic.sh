@@ -23,6 +23,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - Rituals (checks someone must confirm before a ticket is closed or claimed) can now be limited to some tickets when you create them: `chaotic ritual create big-review "..." --trigger ticket_close --conditions '{"estimate__gte": 3}'` applies to tickets estimated 3 points or more. `ritual create --help` lists the fields and operators (CHT-1459).
 - In the web app, an open epic page now updates itself when someone comments on the epic, changes or adds a ticket anywhere under it, or edits a document linked to it, and goes to the Epics list if the epic is deleted. It holds an update while you have a dropdown or an approval request open (CHT-1490).
 - Several agent sessions working together can now follow a tested recipe for talking through Chaotic instead of session-to-session messages: one shared ticket as the chat, replies with `chaotic issue comment`, and `chaotic await issue` to wake when someone answers, without missing or repeating a message. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
+- Renaming yourself with `chaotic auth profile --name` or on your web profile, or an agent with `chaotic agent update --name`, now warns you when the new name moves an @handle, yours or an agent's. The agent and its owner get an inbox entry saying which handle reaches it now, also when a newcomer's name causes it (CHT-1778).
 
 ### Fixed
 

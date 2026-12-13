@@ -255,8 +255,9 @@ export function showToast(message, type = 'success') {
  * notice. All of one comment's warnings go in ONE warning toast, a line
  * each, so a comment with many bad handles cannot stack toasts off-screen.
  * Server text goes through showToast, which sets textContent, so it is
- * never parsed as HTML.
- * @param {Object|null|undefined} created - The comment-create response
+ * never parsed as HTML. A profile save's `warnings` (a new name that moved
+ * an @handle, CHT-1778) are shown the same way.
+ * @param {Object|null|undefined} created - The comment-create or profile-save response
  * @returns {number} How many warnings were shown
  */
 export function showMentionWarnings(created) {

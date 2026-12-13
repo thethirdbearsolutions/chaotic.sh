@@ -17,7 +17,7 @@ import {
   resetPeople,
 } from './people.js';
 import { api } from './api.js';
-import { showToast, showApiError, closeModal } from './ui.js';
+import { showToast, showApiError, closeModal, showMentionWarnings } from './ui.js';
 import { navigateTo, runNavigationCleanup } from './router.js';
 import { updateUserInfo } from './auth.js';
 
@@ -42,6 +42,7 @@ vi.mock('./ui.js', () => ({
   showModal: vi.fn(),
   closeModal: vi.fn(),
   showToast: vi.fn(),
+  showMentionWarnings: vi.fn(),
 }));
 
 vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn() }));
@@ -356,6 +357,22 @@ describe('editing a profile', () => {
     expect(updateUserInfo).toHaveBeenCalled();
     expect(closeModal).toHaveBeenCalled();
     expect(getRoster().find(r => r.user_id === 'u-ada').tagline).toBe('Builder');
+  });
+
+  it('shows the warnings a rename that moved an @handle comes back with (CHT-1778)', async () => {
+    await loadPeople();
+    await showEditProfileModal('u-ada');
+    document.getElementById('profile-name').value = 'Claude MCP';
+    const saved = {
+      id: 'u-ada', name: 'Claude MCP', avatar_url: null, pronouns: 'she/her', tagline: 'Founder', bio: 'x',
+      warnings: ['In team ENG, @claude reaches the agent Claude MCP, not you; you are reached as @claude.1a2b3c4d.'],
+    };
+    api.updateMe.mockResolvedValue(saved);
+
+    await handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+
+    expect(showToast).toHaveBeenCalledWith('Profile saved', 'success');
+    expect(showMentionWarnings).toHaveBeenCalledWith(saved);
   });
 
   it('saves an agent you own through its own route', async () => {

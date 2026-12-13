@@ -383,6 +383,11 @@ class MentionDirectory:
                 return handle
         return self._id_handle[user_id]
 
+    def named_handles(self, user_id: str) -> tuple[str, ...]:
+        """The name-derived candidates of `user_id`, most preferred first
+        (empty when the user is not mentionable in this team)."""
+        return self._named.get(user_id, ())
+
     def resolve(self, token: str) -> str | None:
         """The one principal `token` names, or None when it names nobody
         or more than one."""

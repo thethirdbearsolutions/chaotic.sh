@@ -560,6 +560,25 @@ class InboxService:
         await self._broadcast(agent.agent_team_id, "created", entry)
         await self._push([entry], actor.id)
 
+    async def notify_handle_changed(
+        self, *, recipient_user_id: str, team_id: str, project_id: str | None,
+        actor_id: str, title: str, body: str,
+    ) -> None:
+        """Someone's rename or team join moved an agent's @handle
+        (CHT-1778): tell the agent, or its owner, which handle reaches it
+        now. Written by ``handle_changes.HandleWatch``."""
+        entry = await OxydeInboxEntry.objects.create(
+            recipient_user_id=recipient_user_id,
+            kind=InboxEntryKind.AGENT_STATUS,
+            team_id=team_id,
+            project_id=project_id,
+            source_user_id=actor_id,
+            title=title,
+            body=body,
+        )
+        await self._broadcast(team_id, "created", entry)
+        await self._push([entry], actor_id)
+
     async def notify_agent_keys_released(
         self, *, recipient_user_id: str, agent, actor, removed, revoked: int, new_owner,
     ) -> None:

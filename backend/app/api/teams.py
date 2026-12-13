@@ -882,6 +882,9 @@ async def accept_invitation(
     when its sender is no longer an owner of the team; that refusal
     also voids it (CHT-1868), so the link then gets the 404 and the
     address can be invited again.
+
+    A join that moves an agent's @handle (the newcomer's name shares
+    it) writes an inbox entry to the agent and its owner (CHT-1778).
     """
     team_service = TeamService()
     invitation = await team_service.get_valid_invitation_by_token(token)
@@ -939,6 +942,10 @@ async def accept_invitation(
             headers=INVITATION_HEADERS,
         )
 
+    from app.services.handle_changes import HandleWatch
+
+    # Joining can move an agent's @handle; its owner is told (CHT-1778).
+    watch = await HandleWatch.start([await team_service.get_by_id(invitation.team_id)])
     try:
         member = await team_service.accept_invitation(invitation, current_user)
     except OwnerInvitationRefused as refused:
@@ -948,6 +955,7 @@ async def accept_invitation(
     if member is None:
         # Accepted, declined or revoked by someone else meanwhile.
         raise _invitation_gone()
+    await watch.finish(subject=current_user, actor=current_user)
     return TeamMemberResponse(
         id=member.id,
         user_id=member.user_id,
