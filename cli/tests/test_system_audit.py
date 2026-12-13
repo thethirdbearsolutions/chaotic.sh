@@ -446,6 +446,85 @@ class TestActivityLogGaps:
         (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
         assert "team_activities" not in step
 
+    def test_a_recipe_whose_delete_found_nothing_logs_no_removal(self, db):
+        """CHT-1862: the promotion took but the leftover was gone by then
+        (ended meanwhile): the role change is logged, no removal is."""
+        db.activity_log()
+        db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
+        db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
+        db.conn.execute("DELETE FROM team_members WHERE id = 'm-own'")
+        db.conn.commit()
+        db.conn.executescript(shlex.split(step)[2])
+        assert db.conn.execute(
+            "SELECT action, target_user_id FROM team_activities WHERE id != 'a1'"
+        ).fetchall() == [("ROLE_CHANGED", "u6")]
+
+
+class TestMatchingOlderRecords:
+    """CHT-1862: which revocation events and log lines are an activity
+    row's own removal, and so are not listed again."""
+
+    def test_a_rejoin_between_two_close_removals_keeps_the_second(self, db):
+        """Removed (logged), let back in and removed again within seconds
+        by a server not yet writing the log: the second removal's event
+        is after the join, the row before it, so they are two removals."""
+        db.activity_log()
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        db.member("m-back", "t1", "u1", "2026-10-16 12:00:02")
+        db.event("e2", "t1", "u1", "2026-10-16 12:00:04")
+        (finding,) = system.audit_removed_members(db.path)["findings"]
+        assert [(r["source"], r["revocation_event_id"], r["ordering"]) for r in finding["removals"]] == [
+            ("revocation_event", "e2", "removed_after_joined"),
+        ]
+
+    def test_a_row_accounts_for_one_event_only(self, db):
+        db.activity_log()
+        db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        db.event("e1", "t1", "u1", "2026-10-16 12:00:00.100000")
+        db.event("e2", "t1", "u1", "2026-10-16 12:00:03")
+        (finding,) = system.audit_removed_members(db.path)["findings"]
+        assert [r["activity_id"] or r["revocation_event_id"] for r in finding["removals"]] == ["a1", "e2"]
+
+    def test_a_slow_request_is_listed_once(self, db):
+        """The log line is written when the request answers, which can be
+        well over 5 s after its row when the revocation hooks are slow."""
+        db.activity_log()
+        db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        log = "\n".join([
+            f"2026-10-16T12:00:20+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # a1's, 20 s on
+            f"2026-10-16T12:00:30+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # a second line: not a1's
+            f"2026-10-16T12:05:00+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # too late to be a1's
+            f"2026-10-16T11:59:50+0000 host uv[1]: {ACCESS('t1', 'u1')}",   # before a1 was written
+        ])
+        report = json.loads(run("--db", str(db.path), "--log", "-", "--json", input=log).stdout)
+        (finding,) = report["findings"]
+        assert [r["activity_id"] or r["removed_at"] for r in finding["removals"]] == [
+            "a1", "2026-10-16T12:00:30+0000", "2026-10-16T12:05:00+0000", "2026-10-16T11:59:50+0000",
+        ]
+
+    def test_a_log_line_across_the_join_is_not_the_rows(self, db):
+        db.activity_log()
+        db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
+        db.member("m-back", "t1", "u1", "2026-10-16 12:00:02")
+        log = f"2026-10-16T12:00:04+0000 host uv[1]: {ACCESS('t1', 'u1')}"
+        report = json.loads(run("--db", str(db.path), "--log", "-", "--json", input=log).stdout)
+        (finding,) = report["findings"]
+        assert [(r["source"], r["ordering"]) for r in finding["removals"]] == [
+            ("request_log", "removed_after_joined"),
+        ]
+
+    def test_a_record_in_the_joins_own_second_is_never_matched(self):
+        joined = datetime(2026, 10, 16, 12, 0, 0, 500000)
+        at, until = datetime(2026, 10, 16, 12, 0, 0), datetime(2026, 10, 16, 12, 0, 1)
+        assert system._matched([(at, until)], [at], joined, 5, 60) == set()
+        assert system._matched([(at, until)], [at], None, 5, 60) == {0}
+        assert system._matched([(None, None)], [at], None, 5, 60) == set()
+
 
 class TestLogSource:
     def test_log_removals_are_reported_with_unknown_order(self, db, tmp_path):

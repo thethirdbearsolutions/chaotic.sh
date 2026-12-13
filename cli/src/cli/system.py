@@ -4758,10 +4758,17 @@ _ACTIVITY_REMOVALS_SQL = (
     "ORDER BY tm.team_id, tm.user_id, ta.created_at"
 )
 _ACTIVITY_MIGRATION = "0038_team_activities"
-# A revocation event or log line this close to an activity row for the
-# same team and user is the same removal: all are written by one request
-# (the log line when it answers).
+# How an older record of a removal is told to be an activity row's own
+# (_matched): the revocation event is written in the activity row's
+# transaction, so within this many seconds of it either way.
 _SAME_REMOVAL_SECONDS = 5
+# The request log line is written when the request answers, after the
+# commit, and the request first waits for its revocation hooks (up to
+# credential_events.DISPATCH_TIMEOUT_SECONDS, 15 s): so up to this many
+# seconds after the row (and _SAME_REMOVAL_SECONDS before it, for a
+# whole-second time). A request slower still lists its removal twice,
+# which only over-reports (CHT-1862).
+_LOG_LINE_LAG_SECONDS = 60
 
 # Before that, a removal was recorded only as the revocation_events row
 # RevocationService.revoke_for_member writes in the same transaction
@@ -4867,6 +4874,48 @@ def _ordering(joined: datetime | None, at: datetime | None, until: datetime | No
     if until <= joined:
         return None
     return "removed_after_joined" if at > joined else "unknown"
+
+
+def _side(joined: datetime | None, at: datetime, until: datetime) -> int:
+    """Which side of a membership's join time a record at [at, until]
+    is on: -1 before, 1 after, 0 when it cannot be told. With no join
+    time every record is on one side."""
+    if joined is None:
+        return 1
+    if until <= joined:
+        return -1
+    return 1 if at > joined else 0
+
+
+def _matched(records, logged, joined: datetime | None, early: float, late: float) -> set[int]:
+    """Which of `records` ((at, until) pairs) are removals the activity
+    log already has (CHT-1862). An activity time in `logged` accounts for
+    one record at most, written from `early` seconds before it to `late`
+    after it, on the same side of the membership's join time `joined`:
+    a removal, a rejoin and a second removal close together are two
+    removals, and the first one's row never hides the second's record.
+    A record with no time, or one at the join time, is never matched,
+    and stays listed. Returns the indexes of the matched records.
+
+    Records are taken in time order, each with the earliest activity
+    time still free that fits it: every window is as long, so this
+    matches as many as can be."""
+    free = sorted(logged)
+    matched = set()
+    timed = sorted((r[0], i) for i, r in enumerate(records) if r[0] is not None)
+    for at, i in timed:
+        until = records[i][1]
+        side = _side(joined, at, until)
+        if side == 0:
+            continue
+        for k, logged_at in enumerate(free):
+            if until < logged_at - timedelta(seconds=early):
+                break
+            if at <= logged_at + timedelta(seconds=late) and _side(joined, logged_at, logged_at) == side:
+                matched.add(i)
+                del free[k]
+                break
+    return matched
 
 
 def _remedy(finding: dict, db_path: Path, logged: bool = False, other_owner: bool = False,
@@ -4975,10 +5024,12 @@ def audit_removed_members(db_path: Path, logged_removals=None) -> dict:
     * `logged_removals` (a list from `removals_in_log`), the server's
       request log.
 
-    A revocation event or a timed log line within a few seconds of an
-    activity row for the same team and user is that row's removal and is
-    not listed again; every other one is, whenever it happened, so the
-    window above is still covered by the older sources.
+    A revocation event or a timed log line written close to an activity
+    row for the same team and user, on the same side of the membership's
+    join time, is that row's removal and is not listed again; each row
+    accounts for one of each at most (`_matched`). Every other one is
+    listed, whenever it happened, so the window above is still covered
+    by the older sources.
 
     `coverage` is "complete" when every membership row was created after
     the activity log began, so every removal that could concern it was
@@ -5057,15 +5108,6 @@ def audit_removed_members(db_path: Path, logged_removals=None) -> dict:
         if (at := _parse_stored_datetime(row["removed_at"])) is not None:
             activity_at.setdefault((row["team_id"], row["user_id"]), []).append(at)
 
-    def in_activity_log(team_id: str, user_id: str, at: datetime | None) -> bool:
-        """Whether a removal from an older source at `at` is one the
-        activity log has: a row for the same pair within a few seconds.
-        One with no time is never matched, and stays listed."""
-        return at is not None and any(
-            abs((at - logged).total_seconds()) <= _SAME_REMOVAL_SECONDS
-            for logged in activity_at.get((team_id, user_id), ())
-        )
-
     # The oldest recorded removal, by time (stored text of mixed legacy
     # forms does not sort as time does).
     parsed_times = [(t, text) for text in event_times if (t := _parse_stored_datetime(text)) is not None]
@@ -5094,26 +5136,43 @@ def audit_removed_members(db_path: Path, logged_removals=None) -> dict:
                 "removed_at": row["removed_at"],
                 "ordering": ordering,
             })
+    events_by_member: dict[str, list] = {}
     for row in rows:
-        removed = _parse_stored_datetime(row["removed_at"])
-        if in_activity_log(row["team_id"], row["user_id"], removed):
-            continue  # the activity log has it
-        ordering = _ordering(_parse_stored_datetime(row["joined_at"]), removed, removed)
-        if ordering is not None:
-            finding_for(row)["removals"].append({
-                "source": "revocation_event",
-                "activity_id": None,
-                "revocation_event_id": row["event_id"],
-                "removed_at": row["removed_at"],
-                "ordering": ordering,
-            })
+        events_by_member.setdefault(row["member_id"], []).append(row)
+    for member_rows in events_by_member.values():
+        joined = _parse_stored_datetime(member_rows[0]["joined_at"])
+        times = [_parse_stored_datetime(row["removed_at"]) for row in member_rows]
+        in_log = _matched(
+            [(t, t) for t in times],
+            activity_at.get((member_rows[0]["team_id"], member_rows[0]["user_id"]), ()),
+            joined, _SAME_REMOVAL_SECONDS, _SAME_REMOVAL_SECONDS,
+        )
+        for i, row in enumerate(member_rows):
+            if i in in_log:
+                continue  # the activity log has it
+            ordering = _ordering(joined, times[i], times[i])
+            if ordering is not None:
+                finding_for(row)["removals"].append({
+                    "source": "revocation_event",
+                    "activity_id": None,
+                    "revocation_event_id": row["event_id"],
+                    "removed_at": row["removed_at"],
+                    "ordering": ordering,
+                })
     by_pair: dict[tuple[str, str], list[LoggedRemoval]] = {}
     for removal in logged_removals or ():
-        if not in_activity_log(removal.team_id, removal.user_id, removal.at):
-            by_pair.setdefault((removal.team_id, removal.user_id), []).append(removal)
+        by_pair.setdefault((removal.team_id, removal.user_id), []).append(removal)
     for row in members:
         joined = _parse_stored_datetime(row["joined_at"])
-        for removal in by_pair.get((row["team_id"], row["user_id"]), ()):
+        pair = (row["team_id"], row["user_id"])
+        removals = by_pair.get(pair, [])
+        in_log = _matched(
+            [(r.at, r.until) for r in removals], activity_at.get(pair, ()),
+            joined, _SAME_REMOVAL_SECONDS, _LOG_LINE_LAG_SECONDS,
+        )
+        for i, removal in enumerate(removals):
+            if i in in_log:
+                continue  # the activity log has it
             ordering = _ordering(joined, removal.at, removal.until)
             if ordering is not None:
                 finding_for(row)["removals"].append({
