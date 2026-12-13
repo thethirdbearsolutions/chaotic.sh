@@ -401,9 +401,26 @@ describe('editing a profile', () => {
     await handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
 
     expect(api.getTeamRoster).toHaveBeenCalled();
-    expect(mockLoadMembersQuiet).toHaveBeenCalled();
-    expect(mockLoadAgents).toHaveBeenCalled();
+    expect(mockLoadMembersQuiet).toHaveBeenCalledWith({ silent: true });
+    expect(mockLoadAgents).toHaveBeenCalledWith('team-1', { silent: true });
     expect(getRoster().find(r => r.user_id === 'a-piper').mention_handle).toBe('claude');
+  });
+
+  it('drops a refreshed roster when the team changed meanwhile (CHT-1778)', async () => {
+    await loadPeople();
+    await showEditProfileModal('u-ada');
+    let answer;
+    api.getTeamRoster.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    document.getElementById('profile-name').value = 'Claude MCP';
+    api.updateMe.mockResolvedValue({ id: 'u-ada', name: 'Claude MCP', warnings: [] });
+    const saving = handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+    await new Promise((r) => setTimeout(r, 0));
+    setCurrentTeam({ id: 'team-2', name: 'Other' });
+    answer([{ ...PIPER, user_id: 'a-elsewhere', mention_handle: 'elsewhere' }]);
+    await saving;
+
+    expect(getRoster().some(r => r.user_id === 'a-elsewhere')).toBe(false);
+    expect(showApiError).not.toHaveBeenCalled();
   });
 
   it('saves an agent you own through its own route', async () => {

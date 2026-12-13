@@ -431,6 +431,12 @@ describe('loadTeamMembersQuiet', () => {
     expect(api.getTeamMembers).not.toHaveBeenCalled();
   });
 
+  it('only logs a failure when silent (CHT-1778)', async () => {
+    api.getTeamMembers.mockRejectedValue(new Error('Network error'));
+    await loadTeamMembersQuiet({ silent: true });
+    expect(showApiError).not.toHaveBeenCalled();
+  });
+
   it('fetches members and updates assignees', async () => {
     const members = [{ id: 'user-1', user_name: 'Test User' }];
     api.getTeamMembers.mockResolvedValue(members);

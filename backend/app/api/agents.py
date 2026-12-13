@@ -350,7 +350,8 @@ async def update_agent(
     team (CHT-1778): another agent's, which now falls back to another
     handle (its owner and that agent get an inbox entry too), or this
     one's, when its most readable handle reaches someone else."""
-    from app.services.handle_changes import HandleWatch
+    from app.db.transactions import atomic
+    from app.services.handle_changes import HandleWatch, take_writer_lock
 
     if agent_in.can_register is not None:
         check_not_app_session(principal)
@@ -383,12 +384,17 @@ async def update_agent(
 
     old_name = agent.name
     renamed = agent_in.name is not None and agent_in.name != old_name
-    watch = await HandleWatch.for_user(agent) if renamed else None
-    agent = await agent_service.update(agent, agent_in)
-    warnings = (
-        await watch.finish(subject=agent, actor=current_user, old_name=old_name, new_name=agent.name)
-        if watch else []
-    )
+    warnings: list[str] = []
+    if renamed:
+        # The writer lock first, so no other write lands between the
+        # snapshots and is reported as this rename's doing (CHT-1778).
+        async with atomic():
+            await take_writer_lock()
+            watch = await HandleWatch.for_user(agent)
+            agent = await agent_service.update(agent, agent_in)
+            warnings = await watch.finish(subject=agent, actor=current_user, old_name=old_name, new_name=agent.name)
+    else:
+        agent = await agent_service.update(agent, agent_in)
 
     response = agent_response(
         agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
@@ -592,6 +598,12 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Agent not found",
         )
+    if not active:
+        from app.services.handle_changes import sweep_team
+
+        # A retired agent's handle notices are settled, and so are those
+        # its handles were holding open (CHT-1778).
+        await sweep_team(agent.agent_team_id)
 
     response = agent_response(
         agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
@@ -622,6 +634,10 @@ async def delete_agent(
         await agent_service.delete(agent)
     except AgentHasAuthoredContentError as refused:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(refused)) from refused
+    from app.services.handle_changes import sweep_team
+
+    # As for a deactivation (CHT-1778).
+    await sweep_team(agent.agent_team_id)
 
 
 @router.post(

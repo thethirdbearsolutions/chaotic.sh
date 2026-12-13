@@ -35,11 +35,19 @@ class OxydeInboxEntry(Model):
     source_user_id: str | None = Field(default=None)  # who triggered this (mentioner, assigner, requester)
     # The principal whose @handle this entry is about (CHT-1778): set
     # only on a notice that a rename or a team join moved an @handle (an
-    # agent's, or a newcomer's own), null on every other entry. A client
-    # words such a notice by it rather than by the kind's generic verb,
-    # and a later move of the same handle updates the recipient's unread
-    # notice instead of adding another.
+    # agent's, a person's, or a newcomer's own), null on every other
+    # entry. A client words such a notice by it rather than by the kind's
+    # generic verb. A recipient has at most one open notice per principal
+    # and team; every later change in the team rewrites or settles it
+    # (``handle_changes``).
     handle_user_id: str | None = Field(default=None)
+    # The handle the notice is about: the one people typed for that
+    # principal before it stopped reaching it (or, for a principal whose
+    # own new name collides, the handle its name would give it). The
+    # notice is settled once this handle reaches the principal again.
+    # Null on a newcomer's notice about handles they took, which settles
+    # only when they leave or rename.
+    handle_was: str | None = Field(default=None)
     title: str = Field()
     body: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -99,4 +107,15 @@ class OxydeInboxEntry(Model):
                 unique=True,
                 where="kind = 'CHILDREN_CLOSED' AND resolved_at IS NULL",
             ),
+            # One open @handle notice per recipient, team and principal
+            # (CHT-1778): two writers racing past the service's lookup
+            # would otherwise both add one.
+            Index(
+                ("recipient_user_id", "team_id", "handle_user_id"),
+                name="inbox_entries_open_handle_notice_uq",
+                unique=True,
+                where="handle_user_id IS NOT NULL AND resolved_at IS NULL AND archived_at IS NULL",
+            ),
+            # Every watched change reads a team's open @handle notices.
+            Index(("team_id", "handle_user_id"), name="inbox_entries_team_handle_idx"),
         ]

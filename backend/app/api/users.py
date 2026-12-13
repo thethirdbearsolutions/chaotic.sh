@@ -48,7 +48,8 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
     in (CHT-1778): an agent's, which now falls back to another handle
     (its owner and the agent get an inbox entry too), or your own, when
     your most readable handle reaches someone else."""
-    from app.services.handle_changes import HandleWatch
+    from app.db.transactions import atomic
+    from app.services.handle_changes import HandleWatch, take_writer_lock
 
     if current_user.is_agent and user_in.name is not None:
         from app.api.agents import check_own_agent_name
@@ -56,12 +57,17 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
         user_in.name = await check_own_agent_name(current_user, user_in.name)
     old_name = current_user.name
     renamed = user_in.name is not None and user_in.name != old_name
-    watch = await HandleWatch.for_user(current_user) if renamed else None
     user_service = UserService()
-    user = await user_service.update(current_user, user_in)
-    warnings = (
-        await watch.finish(subject=user, actor=user, old_name=old_name, new_name=user.name) if watch else []
-    )
+    if not renamed:
+        user = await user_service.update(current_user, user_in)
+        return ProfileUpdated(**UserResponse.model_validate(user).model_dump())
+    # The writer lock first, so no other write lands between the
+    # snapshots and is reported as this rename's doing (CHT-1778).
+    async with atomic():
+        await take_writer_lock()
+        watch = await HandleWatch.for_user(current_user)
+        user = await user_service.update(current_user, user_in)
+        warnings = await watch.finish(subject=user, actor=user, old_name=old_name, new_name=user.name)
     return ProfileUpdated(**UserResponse.model_validate(user).model_dump(), warnings=warnings)
 
 

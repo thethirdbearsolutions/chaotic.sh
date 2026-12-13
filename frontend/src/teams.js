@@ -220,8 +220,11 @@ export function toggleUserDropdown() {
 
 /**
  * Load team members quietly (no UI feedback)
+ * @param {Object} [options]
+ * @param {boolean} [options.silent] - On failure only log: a background
+ *   refresh after a save that succeeded (CHT-1778) shows no error toast.
  */
-export async function loadTeamMembersQuiet() {
+export async function loadTeamMembersQuiet({ silent = false } = {}) {
   const teamId = getCurrentTeam()?.id;
   if (!teamId) return;
   try {
@@ -235,7 +238,7 @@ export async function loadTeamMembersQuiet() {
     // CHT-1224: console.error-only silently broke the assignee picker
     // app-wide until the next team switch, with zero user-visible signal.
     console.error('Failed to load team members:', e);
-    showApiError('load team members', e);
+    if (!silent) showApiError('load team members', e);
   }
 }
 

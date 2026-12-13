@@ -662,18 +662,20 @@ function closeProfileForm() {
 export async function refreshHandles() {
     const teamId = getCurrentTeam()?.id;
     if (!teamId) return null;
-    loadTeamMembersQuiet();
-    loadAgents(teamId);
-    try {
-        const fetched = await fetchRoster(teamId, showIdle);
-        if (getCurrentTeam()?.id !== teamId || !Array.isArray(fetched)) return null;
-        roster = fetched;
-        rosterTeamId = teamId;
-        return fetched;
-    } catch (e) {
-        console.error('Failed to refresh the roster:', e);
-        return null;
-    }
+    // Each load drops a response for a team switched away from, and none
+    // shows an error toast: the save itself succeeded.
+    const [fetched] = await Promise.all([
+        fetchRoster(teamId, showIdle).catch((e) => {
+            console.error('Failed to refresh the roster:', e);
+            return null;
+        }),
+        loadTeamMembersQuiet({ silent: true }),
+        loadAgents(teamId, { silent: true }),
+    ]);
+    if (getCurrentTeam()?.id !== teamId || !Array.isArray(fetched)) return null;
+    roster = fetched;
+    rosterTeamId = teamId;
+    return fetched;
 }
 
 export async function handleSaveProfile(event) {

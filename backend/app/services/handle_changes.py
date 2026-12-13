@@ -10,19 +10,39 @@ since an ambiguous token reaches nobody, but silent until this.
 ``HandleWatch`` snapshots the advertised handles of the teams a write
 touches, before it, and compares them with the same teams after it. It
 asks the ``MentionDirectory`` both times and never applies the rules
-itself, so whatever the rules say a handle is, this reports. It finds:
+itself. The routes take SQLite's writer lock first and run the snapshot,
+the write and ``finish`` in that one transaction, so no other write
+lands between the two snapshots and is blamed on this one.
 
-- each agent (other than the one renamed) whose old advertised handle no
-  longer reaches it. Whoever made the change gets a warning in the
-  response, and the agent and its owner get an inbox entry
-  (``AGENT_STATUS`` with ``handle_user_id``), unless they made it
-  themselves. An agent whose handle moved without losing the old one
-  (someone renamed away again) has its earlier notices settled;
-- the renamed principal itself, when its handle changed and it is not
-  its most readable candidate: the warning says who that candidate
-  reaches instead and which handle reaches the renamed one;
-- on a team join, the newcomer gets an inbox entry of their own when
-  their name collides: which handle reaches them, and whose they took.
+What it reports:
+
+- **Lost handles.** Each principal other than the one renamed or joining
+  (agent or person) whose old advertised handle no longer reaches it.
+  Whoever made the change gets a warning in the response. The principal
+  gets an inbox entry, and so does an agent's owner, unless they made
+  the change themselves.
+- **The renamed or joining principal's own handle**, when it is not its
+  most readable candidate: the warning says who that candidate reaches
+  instead. The principal and an agent's owner get an entry too, unless
+  they made the change; a newcomer always does, since a join's response
+  carries no warnings. A newcomer who took someone's handle without
+  losing their own is told so in an entry of their own.
+
+Every notice is an ``AGENT_STATUS`` entry with ``handle_user_id`` (whose
+handle) and ``handle_was`` (the handle it is about). A recipient has at
+most one open notice per principal and team, and it is never left
+wrong: every watched change recomputes each open notice in the team from
+the directory as it now stands. It is settled once ``handle_was``
+reaches its principal again, when the principal is renamed (the old
+handle went with its old name), deactivated, deleted or removed, or when
+the recipient left the team; otherwise it is rewritten to say the
+handle that reaches the principal now (``InboxService.
+write_handle_notice``). Deactivating or deleting an agent and removing a
+member settle the team's notices too (``sweep_team``).
+
+Not watched, so they move handles silently (docs/agents.md lists them):
+creating, reactivating or registering an agent, and a session identity
+going idle or active.
 
 Names collide here by construction, so the text names the renamed
 principal by its previous name too ("Bob (now named Claude MCP)") and
@@ -31,11 +51,20 @@ adds the handle to any name two principals share.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from oxyde import execute_raw
 
 from app.services.mention_handles import MentionDirectory, team_agents_ever, team_principals
 
 logger = logging.getLogger(__name__)
+
+
+async def take_writer_lock() -> None:
+    """SQLite's writer lock, as the first statement of the transaction a
+    watched write runs in (the idiom other writers use, CHT-1411): a
+    concurrent rename waits rather than landing between our snapshots."""
+    await execute_raw("UPDATE inbox_entries SET title = title WHERE 0")
 
 
 @dataclass(frozen=True)
@@ -91,7 +120,7 @@ class _Namer:
         return f"{base} (@{handle})" if shared and handle else base
 
     def now_names(self, token: str) -> str:
-        """What `token` reaches after the write, as a clause."""
+        """What `token` reaches now, as a clause."""
         claim = self._after.directory.claimants(token)
         names = sorted((self(i) for i in claim), key=lambda n: (n != "you", n.casefold()))
         if len(names) == 1:
@@ -101,15 +130,99 @@ class _Namer:
         return "it now reaches no one"
 
 
-@dataclass(frozen=True)
-class AgentHandleChange:
-    """An agent's advertised handle moved, and its old one no longer
-    reaches it."""
+def _recipients(user) -> tuple[str, ...]:
+    """Who hears about `user`'s handle: itself, and an agent's owner."""
+    owner = getattr(user, "parent_user_id", None) if user.is_agent else None
+    return tuple(dict.fromkeys(i for i in (user.id, owner) if i))
 
-    team: object
-    agent: object
-    before: str
-    after: str
+
+@dataclass
+class _Plan:
+    """What one team's change means: warnings for the actor, notices to
+    settle, notices to write."""
+
+    warnings: list[str] = field(default_factory=list)
+    resolve: list = field(default_factory=list)
+    write: list[dict] = field(default_factory=list)
+
+
+class _Team:
+    """One team, after a change: works out the plan."""
+
+    def __init__(self, team, after: _Snapshot, open_notices: list, *, renamed_id: str | None,
+                 old_name: str | None, cause: str | None, source_id: str | None) -> None:
+        self.team = team
+        self.after = after
+        self.open = open_notices
+        self.renamed_id = renamed_id
+        self.old_name = old_name
+        self.cause = cause
+        self.source_id = source_id
+
+    def namer(self, you: str | None) -> _Namer:
+        return _Namer(self.after, you=you, renamed_id=self.renamed_id, old_name=self.old_name)
+
+    def notice(self, plan: _Plan, *, subject, recipient_id: str, handle_was: str | None, existing=None,
+               state: str | None = None) -> None:
+        now = self.after.directory.handle_for(subject.id)
+        key = self.team.key
+        own = recipient_id == subject.id
+        if state is None:
+            what = self.namer(recipient_id).now_names(handle_was)
+            if own:
+                state = f"@{handle_was} does not reach you: {what}. You are reached as @{now}."
+            else:
+                state = f"@{handle_was} does not reach it: {what}. Mention it as @{now}."
+        title = (
+            f"Your @handle in {key} is now @{now}" if own
+            else f"Your agent {subject.name} is now @{now} in {key}"
+        )
+        plan.write.append(dict(
+            existing=existing, recipient_user_id=recipient_id, team_id=self.team.id,
+            project_id=getattr(subject, "agent_project_id", None) if subject.is_agent else None,
+            handle_user_id=subject.id, handle_was=handle_was, source_user_id=self.source_id,
+            title=title, state=state, cause=self.cause,
+        ))
+
+    def recompute(self, plan: _Plan) -> set[tuple[str, str]]:
+        """Settle or rewrite each open notice from the directory as it
+        now stands; the (recipient, principal) pairs left open."""
+        kept: set[tuple[str, str]] = set()
+        directory = self.after.directory
+        for entry in self.open:
+            subject = self.after.users.get(entry.handle_user_id)
+            gone = subject is None or directory.handle_for(subject.id) is None
+            if (
+                gone or entry.handle_user_id == self.renamed_id
+                or entry.recipient_user_id not in self.after.users
+                or (entry.handle_was is not None and directory.resolve(entry.handle_was) == subject.id)
+            ):
+                plan.resolve.append(entry)
+                continue
+            kept.add((entry.recipient_user_id, entry.handle_user_id))
+            if entry.handle_was is not None:
+                self.notice(plan, subject=subject, recipient_id=entry.recipient_user_id,
+                            handle_was=entry.handle_was, existing=entry)
+        return kept
+
+
+async def _apply(plan: _Plan) -> None:
+    """Write a plan: each notice on its own, in a savepoint, so one that
+    fails is logged and costs only itself."""
+    from app.db.transactions import atomic
+    from app.services.inbox_service import InboxService
+
+    inbox = InboxService()
+    try:
+        await inbox.resolve_handle_notices([e.id for e in plan.resolve])
+    except Exception:
+        logger.exception("Could not settle @handle notices")
+    for notice in plan.write:
+        try:
+            async with atomic():
+                await inbox.write_handle_notice(**notice)
+        except Exception:
+            logger.exception("Could not write an @handle notice to user=%s", notice["recipient_user_id"])
 
 
 class HandleWatch:
@@ -122,71 +235,114 @@ class HandleWatch:
 
     @classmethod
     async def start(cls, teams: list) -> "HandleWatch":
-        teams = [t for t in teams if t is not None]
-        return cls(teams, {t.id: await _snapshot(t.id) for t in teams})
+        """Never raises: a failure is logged, and the write goes ahead
+        with a watch that reports nothing."""
+        try:
+            teams = [t for t in teams if t is not None]
+            return cls(teams, {t.id: await _snapshot(t.id) for t in teams})
+        except Exception:
+            logger.exception("Could not snapshot @handles; this write sends no notices")
+            return cls([], {})
 
     @classmethod
     async def for_user(cls, user) -> "HandleWatch":
         """Every team `user` is in: a person's memberships, an agent's team."""
         from app.services.team_service import TeamService
 
-        return await cls.start(await TeamService().get_user_teams(user.id))
+        try:
+            teams = await TeamService().get_user_teams(user.id)
+        except Exception:
+            logger.exception("Could not list the teams of user=%s; this write sends no notices", user.id)
+            teams = []
+        return await cls.start(teams)
 
     async def finish(
         self, *, subject, actor, old_name: str | None = None, new_name: str | None = None,
     ) -> list[str]:
-        """Compare with the teams now; write the inbox entries and return
-        the warnings for `actor`. `subject`: who was renamed or joined.
+        """Compare with the teams now; return the warnings for `actor`
+        and write the notices. `subject`: who was renamed or joined.
         `old_name`, `new_name`: its names before and after a rename; both
         None for a team join.
 
-        Never raises: the write it reports on is done, so a failure here
-        is logged and costs only the notices."""
-        try:
-            return await self._finish(subject=subject, actor=actor, old_name=old_name, new_name=new_name)
-        except Exception:
-            logger.exception("Could not report @handle changes for user=%s", subject.id)
-            return []
-
-    async def _finish(self, *, subject, actor, old_name: str | None, new_name: str | None) -> list[str]:
-        from app.services.inbox_service import InboxService
-
-        inbox = InboxService()
+        Never raises: the write it reports on is done. Every warning is
+        worked out before any notice is written, so a notice that fails
+        to write costs only itself; a team whose snapshot fails is
+        skipped."""
         joined = new_name is None
+        if joined:
+            cause = f"{subject.name} joined the team."
+        elif subject.id == actor.id:
+            cause = f'{old_name} renamed themselves "{new_name}".'
+        else:
+            what = "the agent " if subject.is_agent else ""
+            cause = f'{actor.name} renamed {what}{old_name} "{new_name}".'
         warnings: list[str] = []
+        plans: list[_Plan] = []
         for team in self._teams:
-            before = self._before[team.id]
-            after = await _snapshot(team.id)
-            namer = _Namer(after, you=actor.id, renamed_id=subject.id, old_name=old_name)
-            changes: list[AgentHandleChange] = []
-            for user_id, user in after.users.items():
-                if not user.is_agent or user_id == subject.id:
-                    continue
-                old = before.directory.handle_for(user_id)
-                new = after.directory.handle_for(user_id)
-                if old is None or new is None or old == new:
-                    continue
-                if after.directory.resolve(old) == user_id:
-                    # It moved without losing the old handle (someone
-                    # renamed away again): an earlier notice is stale.
-                    await inbox.settle_handle_notices(team_id=team.id, handle_user_id=user_id)
-                    continue
-                changes.append(AgentHandleChange(team, user, old, new))
-            team_warnings = [
-                f"@{c.before} no longer reaches {namer(c.agent.id)}: {namer.now_names(c.before)}. "
-                f"The agent is now reached as @{c.after}."
-                for c in changes
-            ]
-            own = self._own_warning(before, after, subject, namer)
-            if own:
-                team_warnings.append(own)
-            warnings += [f"In team {team.key}, {w}" for w in team_warnings]
-            for change in changes:
-                await self._notify(inbox, change, after, subject=subject, actor=actor,
-                                   old_name=old_name, new_name=new_name)
-            if joined and team_warnings:
-                await self._notify_newcomer(inbox, team, after, subject, team_warnings)
+            try:
+                from app.services.inbox_service import InboxService
+
+                after = await _snapshot(team.id)
+                open_notices = await InboxService().open_handle_notices(team.id)
+                view = _Team(team, after, open_notices, renamed_id=None if joined else subject.id,
+                             old_name=old_name, cause=cause, source_id=None if joined else actor.id)
+                plan = self._plan(view, self._before[team.id], subject=subject, actor=actor, joined=joined)
+            except Exception:
+                logger.exception("Could not report @handle changes in team=%s", team.id)
+                continue
+            warnings += [f"In team {team.key}, {w}" for w in plan.warnings]
+            plans.append(plan)
+        for plan in plans:
+            await _apply(plan)
         return warnings
+
+    @classmethod
+    def _plan(cls, view: _Team, before: _Snapshot, *, subject, actor, joined: bool) -> _Plan:
+        plan = _Plan()
+        after = view.after
+        kept = view.recompute(plan)
+        actor_namer = view.namer(actor.id)
+        losses: list[str] = []
+        for user_id, user in after.users.items():
+            if user_id == subject.id:
+                continue
+            old = before.directory.handle_for(user_id)
+            new = after.directory.handle_for(user_id)
+            if old is None or new is None or old == new or after.directory.resolve(old) == user_id:
+                continue
+            reached = "The agent is" if user.is_agent else "They are"
+            if user_id == actor.id:
+                reached = "You are"
+            plan.warnings.append(
+                f"@{old} no longer reaches {actor_namer(user_id)}: {actor_namer.now_names(old)}. "
+                f"{reached} now reached as @{new}."
+            )
+            newcomer_namer = view.namer(subject.id)
+            losses.append(
+                f"@{old} no longer reaches {newcomer_namer(user_id)}: {newcomer_namer.now_names(old)}."
+            )
+            for recipient_id in _recipients(user):
+                if recipient_id == actor.id or recipient_id not in after.users or (recipient_id, user_id) in kept:
+                    continue
+                view.notice(plan, subject=user, recipient_id=recipient_id, handle_was=old)
+        own = cls._own_warning(before, after, subject, actor_namer)
+        if own:
+            plan.warnings.append(own)
+            first = after.directory.named_handles(subject.id)[0]
+            for recipient_id in _recipients(subject):
+                if (recipient_id == actor.id and not joined) or recipient_id not in after.users:
+                    continue
+                view.notice(plan, subject=subject, recipient_id=recipient_id, handle_was=first)
+        elif joined and losses and subject.id in after.users:
+            handle = after.directory.handle_for(subject.id)
+            view.notice(
+                plan, subject=subject, recipient_id=subject.id, handle_was=None,
+                state=(
+                    f"Your name collides with a teammate's handle in {view.team.key}; you are reached as "
+                    f"@{handle}. " + " ".join(losses)
+                ),
+            )
+        return plan
 
     @staticmethod
     def _own_warning(before: _Snapshot, after: _Snapshot, subject, namer: _Namer) -> str | None:
@@ -206,45 +362,25 @@ class HandleWatch:
             what = f"{what}, not {target}"
         return f"@{first} {what}; {reached} reached as @{new}."
 
-    async def _notify(self, inbox, change: AgentHandleChange, after: _Snapshot, *, subject, actor,
-                      old_name, new_name) -> None:
-        """An inbox entry for the agent and its owner, each unless they
-        made the change, and only while they are in its team."""
-        agent = change.agent
-        if new_name is None:
-            cause = f"{subject.name} joined the team"
-        elif subject.id == actor.id:
-            cause = f'{old_name} renamed themselves "{new_name}"'
-        else:
-            cause = f'{actor.name} renamed the agent {old_name} "{new_name}"'
-        for recipient_id in dict.fromkeys((agent.id, agent.parent_user_id)):
-            if not recipient_id or recipient_id == actor.id:
-                continue
-            if change.team.id not in await inbox.current_team_ids(recipient_id):
-                continue
-            namer = _Namer(after, you=recipient_id, renamed_id=subject.id, old_name=old_name)
-            what = namer.now_names(change.before)
-            if recipient_id == agent.id:
-                title = f"Your @handle in {change.team.key} is now @{change.after}"
-                tail = f"no longer reaches you: {what}. You are now reached as @{change.after}."
-            else:
-                title = f"Your agent {agent.name} is now @{change.after} in {change.team.key}"
-                tail = f"no longer reaches it: {what}. Mention it as @{change.after}."
-            await inbox.notify_handle_changed(
-                recipient_user_id=recipient_id, team_id=change.team.id, project_id=agent.agent_project_id,
-                handle_user_id=agent.id, source_user_id=actor.id, title=title,
-                body=f"{cause}, so @{change.before} {tail}",
-            )
 
-    @staticmethod
-    async def _notify_newcomer(inbox, team, after: _Snapshot, subject, lines: list[str]) -> None:
-        """A newcomer whose name collides in the team they joined: which
-        handle reaches them, and whose handle they took."""
-        handle = after.directory.handle_for(subject.id)
-        if handle is None:
+async def sweep_team(team_id: str) -> None:
+    """Settle or rewrite a team's open @handle notices after a change
+    that is not itself watched but can only free handles: an agent
+    deactivated or deleted, a member removed (CHT-1778). Never raises."""
+    from app.services.inbox_service import InboxService
+    from app.services.team_service import TeamService
+
+    try:
+        open_notices = await InboxService().open_handle_notices(team_id)
+        if not open_notices:
             return
-        await inbox.notify_handle_changed(
-            recipient_user_id=subject.id, team_id=team.id, project_id=None, handle_user_id=subject.id,
-            source_user_id=None, title=f"Your @handle in {team.key} is @{handle}",
-            body=f"Your name collides with a teammate's handle in {team.key}. " + " ".join(lines),
-        )
+        team = await TeamService().get_by_id(team_id)
+        if team is None:
+            return
+        view = _Team(team, await _snapshot(team_id), open_notices, renamed_id=None, old_name=None,
+                     cause=None, source_id=None)
+        plan = _Plan()
+        view.recompute(plan)
+        await _apply(plan)
+    except Exception:
+        logger.exception("Could not settle the @handle notices of team=%s", team_id)

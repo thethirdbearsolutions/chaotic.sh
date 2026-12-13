@@ -392,6 +392,10 @@ async def remove_member(
             team_id, user_id, new_owner_id, actor_id=current_user.id,
         )
 
+    from app.services.handle_changes import sweep_team
+
+    # Their leaving frees handles and ends notices about them (CHT-1778).
+    await sweep_team(team_id)
     if released:
         removed = await UserService().get_by_id(user_id)
         new_owner = await UserService().get_by_id(new_owner_id) if new_owner_id else None
@@ -898,8 +902,9 @@ async def accept_invitation(
     also voids it (CHT-1868), so the link then gets the 404 and the
     address can be invited again.
 
-    A join that moves an agent's @handle (the newcomer's name shares
-    it) writes an inbox entry to the agent and its owner (CHT-1778).
+    A join that moves an @handle (the newcomer's name shares it) writes
+    an inbox entry to whoever lost it (an agent's owner too), and to the
+    newcomer (CHT-1778).
     """
     team_service = TeamService()
     invitation = await team_service.get_valid_invitation_by_token(token)
@@ -957,20 +962,29 @@ async def accept_invitation(
             headers=INVITATION_HEADERS,
         )
 
-    from app.services.handle_changes import HandleWatch
+    from app.db.transactions import atomic
+    from app.services.handle_changes import HandleWatch, take_writer_lock
 
-    # Joining can move an agent's @handle; its owner is told (CHT-1778).
-    watch = await HandleWatch.start([await team_service.get_by_id(invitation.team_id)])
-    try:
-        member = await team_service.accept_invitation(invitation, current_user)
-    except OwnerInvitationRefused as refused:
+    # Joining can move @handles; whoever loses one is told (CHT-1778).
+    # The writer lock first, so the snapshots bracket this join alone.
+    refused = None
+    async with atomic():
+        await take_writer_lock()
+        watch = await HandleWatch.start([await team_service.get_by_id(invitation.team_id)])
+        try:
+            member = await team_service.accept_invitation(invitation, current_user)
+        except OwnerInvitationRefused as e:
+            # Caught inside: the invitation it voided must commit.
+            refused, member = e, None
+        if member is not None:
+            await watch.finish(subject=current_user, actor=current_user)
+    if refused is not None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=refused.message, headers=INVITATION_HEADERS,
         ) from None
     if member is None:
         # Accepted, declined or revoked by someone else meanwhile.
         raise _invitation_gone()
-    await watch.finish(subject=current_user, actor=current_user)
     return TeamMemberResponse(
         id=member.id,
         user_id=member.user_id,

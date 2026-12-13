@@ -216,6 +216,24 @@ describe('loadAgents', () => {
     const list = document.getElementById('agents-list');
     expect(list.innerHTML).toContain('TestBot');
   });
+
+  it('drops a response for a team switched away from (CHT-1778)', async () => {
+    let answer;
+    api.getTeamAgents.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const loading = loadAgents('team-1');
+    setCurrentTeam({ id: 'team-2' });
+    answer([{ id: 'agent-1', name: 'OldTeamBot', parent_user_id: 'me' }]);
+    await loading;
+    expect(mockBuildAssignees).not.toHaveBeenCalled();
+  });
+
+  it('only logs a failure when silent (CHT-1778)', async () => {
+    api.getTeamAgents.mockRejectedValue(new Error('Network error'));
+    await loadAgents('team-1', { silent: true });
+    expect(showApiError).not.toHaveBeenCalled();
+    await loadAgents('team-1');
+    expect(showApiError).toHaveBeenCalledWith('load agents', expect.anything());
+  });
 });
 
 // Settings' "Your agents" (CHT-2044): links into each profile, no actions.
