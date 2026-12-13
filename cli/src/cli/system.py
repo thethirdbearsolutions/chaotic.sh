@@ -2291,6 +2291,23 @@ def run_migrations(
         return False, f"Migration failed:\n{_command_output(e)}"
 
 
+# How the backend's migration fix (backend/app/oxyde_fixes/
+# atomic_migration_record.py) ends the error for a migration that ran but
+# lost its record, and the recovery command it gives (CHT-1473).
+_UNRECORDED_MIGRATION = "(CHT-1473)"
+_RECORD_ADVICE = re.compile(
+    r" (?:Check the schema against it, and once it checks out, record it with|Record it again with): "
+    r".*? --fake (\(CHT-1473\)\.)",
+    re.DOTALL,
+)
+
+
+def _without_record_advice(message: str) -> str:
+    """The migration error without its `oxyde migrate X --fake` command,
+    for when the upgrade restores the database backup (see upgrade)."""
+    return _RECORD_ADVICE.sub(r" \1", message)
+
+
 def _reinstall_cli_tracked(progress: dict, low_priority: bool = False) -> tuple[bool, str]:
     """reinstall_cli(), recording in `progress` how far it got (see
     run_migrations) and printing the PATH warning once it verified."""
@@ -4095,8 +4112,20 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     except OSError as e:
         success, message = False, f"Could not run a command: {e}"
     if not success:
+        unrecorded = _UNRECORDED_MIGRATION in message
+        if unrecorded and backup_path is not None:
+            # The rollback below restores the backup, which undoes the
+            # migration as well, so its "record it with --fake" advice
+            # would record a migration the restored database never ran.
+            message = _without_record_advice(message)
         # escape(): the message carries the command's own output.
         console.print(f"[red]{escape(message)}[/red]")
+        if unrecorded and backup_path is not None:
+            console.print(
+                "The rollback below restores the database backup taken before this upgrade, which undoes "
+                "that migration too, so do not record it by hand. If the restore succeeds, fix the cause "
+                "and run the upgrade again; it applies the migration afresh."
+            )
         # CHT-1477: a migration run that failed partway can leave the
         # database between schemas (each migration is transactional, a run
         # of several is not), and neither the new code nor the old one
