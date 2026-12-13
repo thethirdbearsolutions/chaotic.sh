@@ -35,7 +35,8 @@ chaotic auth login --email you@example.com --password "a strong password"
 If another account already uses your address and the server sends email, signup
 emails the address instead. When that account never verified the address and
 holds nothing (no team, issues, keys or anything else), the email has a code:
-run the same `auth signup` again with `--code 123456` to take the address. The
+enter it when `auth signup` asks (or run it again with `--code 123456`; leave
+out `--password` and it asks for that too) to take the address. The
 old account is deleted and yours starts verified. Otherwise the email says to
 sign in, or to ask the server's admin to release the address. Without email on
 the server, signup refuses a taken address as before.

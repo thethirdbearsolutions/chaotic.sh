@@ -74,7 +74,40 @@ class TestAuthSignup:
         assert result.exit_code == 1
         assert 'sent an email' in result.output
         assert '--code' in result.output
+        # Never the password on a printed command line (PR #648 review, M5).
+        assert '--password' not in result.output
+        assert 'secret123' not in result.output
         client.login.assert_not_called()
+
+    def test_a_held_address_asks_for_the_code_in_a_terminal(self, cli_runner):
+        """CHT-1793: interactive, the command asks for the code and retries."""
+        import cli.commands.auth as auth_module
+        from cli.main import cli, client
+        from cli.main import APIError
+
+        message = "An account already uses this email address. We have sent an email to it."
+        held = _api_error(APIError, message, 400, {"error_code": "email_registered_mailed", "message": message})
+        client.signup = MagicMock(side_effect=[held, {"id": "u1"}])
+        client.login = MagicMock(return_value={"access_token": "new-token"})
+        with patch.object(auth_module, '_interactive', return_value=True), patch('cli.main.set_token'):
+            result = cli_runner.invoke(cli, [
+                'auth', 'signup', '--name', 'Ada', '--email', 'ada@test.com', '--password', 'secret123',
+            ], input="123456\n")
+        assert result.exit_code == 0, result.output
+        assert client.signup.call_args_list[-1].args == ('Ada', 'ada@test.com', 'secret123', '123456')
+        client.login.assert_called_once_with('ada@test.com', 'secret123')
+
+    def test_the_password_is_asked_for_when_left_out(self, cli_runner):
+        from cli.main import cli, client
+
+        client.signup = MagicMock()
+        client.login = MagicMock(return_value={"access_token": "new-token"})
+        with patch('cli.main.set_token'):
+            result = cli_runner.invoke(cli, [
+                'auth', 'signup', '--name', 'Ada', '--email', 'ada@test.com', '--code', '123456',
+            ], input="secret123\nsecret123\n")
+        assert result.exit_code == 0, result.output
+        client.signup.assert_called_once_with('Ada', 'ada@test.com', 'secret123', '123456')
 
     def test_other_signup_errors_are_reported(self, cli_runner):
         from cli.main import cli, client
@@ -87,26 +120,46 @@ class TestAuthSignup:
         assert result.exit_code == 1
         assert 'Email already registered' in result.output
 
-    def test_quickstart_says_to_use_the_code(self):
-        """CHT-1793: quickstart's signup step, for a held address."""
+    def _quickstart_signup(self, prompts):
+        """Run quickstart's account step only: signing in (set_token)
+        stops the wizard, so no later step runs or writes config."""
         import cli.main as m
 
+        class SignedIn(BaseException):
+            pass
+
         message = "An account already uses this email address. We have sent an email to it."
-        m.client.signup = MagicMock(side_effect=_api_error(
-            m.APIError, message, 400, {"error_code": "email_registered_mailed", "message": message},
-        ))
-        m.client.login = MagicMock()
+        held = _api_error(m.APIError, message, 400, {"error_code": "email_registered_mailed", "message": message})
+        m.client.signup = MagicMock(side_effect=[held, {"id": "u1"}])
+        m.client.login = MagicMock(return_value={"access_token": "t"})
         with patch.object(m, 'get_token', return_value=None), \
              patch.object(m, 'get_api_key', return_value=None), \
+             patch.object(m, 'set_token', side_effect=SignedIn), \
              patch.object(m.click, 'confirm', return_value=False), \
              patch.object(m, 'sanitized_prompt', side_effect=['Ada', 'ada@test.com']), \
-             patch.object(m.click, 'prompt', return_value='secret123'), \
+             patch.object(m.click, 'prompt', side_effect=prompts), \
              patch.object(m, 'console') as console:
-            with pytest.raises(SystemExit):
+            try:
                 m._run_quickstart_wizard()
+            except SystemExit as stop:
+                return m, console, stop
+            except SignedIn:
+                pass
+        return m, console, None
+
+    def test_quickstart_asks_for_the_code(self):
+        """CHT-1793 (PR #648 review, M5): quickstart's signup step asks for
+        the mailed code and signs up with it, with the password typed."""
+        m, console, _stop = self._quickstart_signup(['secret123', '123456'])
         printed = " ".join(str(call) for call in console.print.call_args_list)
         assert 'sent an email' in printed
-        assert '--code' in printed
+        assert m.client.signup.call_args_list[-1].args == ('Ada', 'ada@test.com', 'secret123', '123456')
+        m.client.login.assert_called_once_with('ada@test.com', 'secret123')
+
+    def test_quickstart_stops_without_a_code(self):
+        m, _console, stop = self._quickstart_signup(['secret123', ''])
+        assert stop is not None and stop.code == 1
+        assert m.client.signup.call_count == 1
         m.client.login.assert_not_called()
 
 

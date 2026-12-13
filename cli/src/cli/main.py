@@ -1024,19 +1024,25 @@ def _run_quickstart_wizard():
             email = sanitized_prompt("  Email")
             password = click.prompt("  Password", hide_input=True)
             try:
-                client.signup(name, email, password)
+                try:
+                    client.signup(name, email, password)
+                except APIError as e:
+                    detail = getattr(e, "detail", None)
+                    if not (isinstance(detail, dict) and detail.get("error_code") == "email_registered_mailed"):
+                        raise
+                    # CHT-1793: the address was emailed. A code in it
+                    # takes the address; ask for it here, with the
+                    # password already typed.
+                    console.print(f"  [yellow]{esc(detail.get('message') or str(e))}[/yellow]")
+                    code = click.prompt("  Code from the email (leave empty to stop)", default="",
+                                        show_default=False).strip()
+                    if not code:
+                        raise SystemExit(1)
+                    client.signup(name, email, password, code)
                 result = client.login(email, password)
                 set_token(result["access_token"])
                 console.print(f"  [green]✓ Account created and signed in![/green]")
             except APIError as e:
-                detail = getattr(e, "detail", None)
-                if isinstance(detail, dict) and detail.get("error_code") == "email_registered_mailed":
-                    # CHT-1793: the address was emailed; a code in it
-                    # takes the address with `auth signup --code`.
-                    console.print(f"  [yellow]{esc(detail.get('message') or str(e))}[/yellow]")
-                    console.print("  [dim]With the code: chaotic auth signup --name ... --email ... "
-                                  "--password ... --code CODE, then run quickstart again.[/dim]")
-                    raise SystemExit(1)
                 if "already" in str(e).lower():
                     console.print(f"  [yellow]That email is already registered.[/yellow]")
                     console.print("  [dim]Run quickstart again and choose 'Already have an account'.[/dim]")

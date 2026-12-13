@@ -70,6 +70,17 @@ def _local_time(iso: str) -> str:
     return moment.astimezone().strftime("%H:%M")
 
 
+def _quote(value: str) -> str:
+    """``value`` as one shell word, for a command printed to copy."""
+    import shlex
+    return shlex.quote(value)
+
+
+def _interactive() -> bool:
+    """Whether a person is at the terminal to answer a prompt."""
+    return sys.stdin.isatty()
+
+
 def _main():
     """Late-bind to cli.main for test mock compatibility."""
     return sys.modules['cli.main']
@@ -86,7 +97,7 @@ def register(cli):
     @auth.command("signup")
     @click.option("--name", required=True)
     @click.option("--email", required=True)
-    @click.option("--password", required=True)
+    @click.option("--password", prompt=True, hide_input=True, help="Asked for when left out.")
     @click.option(
         "--code", default=None,
         help="The code emailed to an address another account holds: takes the address "
@@ -98,8 +109,8 @@ def register(cli):
 
         If another account already uses the address, the server emails it
         (CHT-1793). When that account never verified the address and holds
-        nothing, the email has a code: run this again with --code to take
-        the address (that account is deleted).
+        nothing, the email has a code: enter it when asked, or run this
+        again with --code, to take the address (that account is deleted).
         """
         m = _main()
         try:
@@ -109,9 +120,17 @@ def register(cli):
             if not (isinstance(detail, dict) and detail.get("error_code") == "email_registered_mailed"):
                 raise
             console.print(f"[yellow]{escape(detail.get('message') or str(e))}[/yellow]")
-            console.print("[dim]With the code: chaotic auth signup --name ... --email ... "
-                          "--password ... --code CODE[/dim]")
-            raise SystemExit(1)
+            entered = ""
+            if _interactive():
+                entered = click.prompt("Code from the email (leave empty to stop)", default="",
+                                       show_default=False).strip()
+            if not entered:
+                # Never the password on the command line: --password is
+                # asked for when left out.
+                console.print(f"[dim]With the code: chaotic auth signup --name {escape(_quote(name))} "
+                              f"--email {escape(_quote(email))} --code CODE[/dim]")
+                raise SystemExit(1)
+            _client().signup(name, email, password, entered)
         result = _client().login(email, password)
         m.set_token(result["access_token"])
         console.print("[green]Account created and logged in![/green]")

@@ -117,6 +117,9 @@ class TestReclaim:
 
     async def test_a_case_variant_takes_the_address_as_typed(self, client, test_user, outbox):
         await _signup(client, email="Test@Example.com")
+        # Mailed to the holder's stored address, not the typed one
+        # (PR #648 review, M1).
+        assert outbox.sent[-1][0] == "test@example.com"
         response = await _signup(client, code=outbox.last_code(), email="Test@Example.com")
         assert response.status_code == 201, response.text
         assert response.json()["email"] == "Test@example.com"
@@ -130,40 +133,50 @@ class TestReclaim:
         assert again.json()["detail"]["error_code"] == "invalid_verification_code"
         assert (await _login(client, "test@example.com", "newpassword123")).status_code == 200
 
-    async def test_a_racing_second_claim_finds_the_code_spent(self, client, test_user, outbox):
-        """Two claimants past the code check at once: the writer lock
-        orders them, and the second finds the code used."""
+    async def test_two_concurrent_claims_with_one_code_make_one_account(self, client, test_user, outbox):
+        """Two claimants send the right code at once (PR #648 review, M3):
+        exactly one account is made, and the other claim is refused."""
+        import asyncio
+        await _signup(client)
+        code = outbox.last_code()
+        first, second = await asyncio.gather(
+            _signup(client, code=code),
+            _signup(client, code=code, password="otherpassword1", name="Other"),
+        )
+        statuses = sorted([first.status_code, second.status_code])
+        assert statuses == [201, 400], (first.text, second.text)
+        loser = first if first.status_code == 400 else second
+        assert loser.json()["detail"]["error_code"] in ("invalid_verification_code", "email_registered_mailed")
+        users = await OxydeUser.objects.all()
+        assert len(users) == 1
+        assert users[0].email_verified_at is not None
+        assert users[0].id != test_user.id
+
+    async def test_a_code_spent_between_the_check_and_the_lock_is_refused(
+        self, client, test_user, outbox, monkeypatch,
+    ):
+        """The in-transaction spend is what orders two claimants: one
+        whose code was spent after its check but before it took the lock
+        finds it used."""
         from app.schemas.user import UserCreate
         await _signup(client)
         code = outbox.last_code()
-        holders = [await OxydeUser.objects.get(id=test_user.id)]
-        service = scs.SignupClaimService()
-        made = await service.claim(UserCreate(**NEW, verification_code=code), holders)
-        assert made.email_verified_at is not None
-        # The second one read the holder before the first committed.
-        await OxydeEmailVerificationCode.objects.filter(email_hash=scs.hash_claim_email(NEW["email"])).update(
-            used_at=None,
-        )
-        rows = await _claim_rows()
-        # Its spend of the code lands after the first's: simulate by
-        # marking it used between the check and the transaction.
+        [row] = await _claim_rows()
         original = scs.execute_raw
 
-        async def mark_used_first(sql, params=None):
+        async def spend_first(sql, params=None):
             if sql.startswith("UPDATE team_members"):
-                await OxydeEmailVerificationCode.objects.filter(id=rows[-1].id).update(
+                await OxydeEmailVerificationCode.objects.filter(id=row.id).update(
                     used_at=datetime.now(timezone.utc),
                 )
             return await original(sql, params) if params is not None else await original(sql)
 
-        scs.execute_raw = mark_used_first
-        try:
-            with pytest.raises(scs.VerificationRefused) as refused:
-                await service.claim(UserCreate(**{**NEW, "password": "otherpassword1"}, verification_code=code), holders)
-        finally:
-            scs.execute_raw = original
+        monkeypatch.setattr(scs, "execute_raw", spend_first)
+        holders = [await OxydeUser.objects.get(id=test_user.id)]
+        with pytest.raises(scs.VerificationRefused) as refused:
+            await scs.SignupClaimService().claim(UserCreate(**NEW, verification_code=code), holders)
         assert refused.value.error_code == "invalid_verification_code"
-        assert await OxydeUser.objects.count() == 1
+        assert await OxydeUser.objects.get_or_none(id=test_user.id) is not None
 
     async def test_a_wrong_code_is_refused_and_spends_a_try(self, client, test_user, outbox):
         await _signup(client)
@@ -197,18 +210,28 @@ class TestReclaim:
         assert response.json()["detail"]["error_code"] == "invalid_verification_code"
         assert outbox.sent == []
 
-    async def test_the_daily_failure_cap_refuses_even_the_right_code(self, client, test_user, outbox):
-        for _ in range(3):
+    async def test_a_stranger_cannot_lock_the_owner_out(self, client, test_user, outbox):
+        """No daily cap (PR #648 review, I2): after many wrong codes over
+        several mails, the next mail's code still works."""
+        for _ in range(4):
             await _signup(client)
             right = outbox.last_code()
             wrong = "000000" if right != "000000" else "111111"
             for _ in range(5):
                 await _signup(client, code=wrong)
             await _age_claim_rows(timedelta(minutes=20))
-        # Fifteen failures: no new mail, and no code works.
-        response = await _signup(client)
-        assert response.status_code == 429
-        assert response.json()["detail"]["error_code"] == "email_verification_rate_limited"
+        assert (await _signup(client)).status_code == 400
+        assert (await _signup(client, code=outbox.last_code())).status_code == 201
+
+    async def test_a_new_mail_supersedes_the_older_code(self, client, test_user, outbox):
+        await _signup(client)
+        old = outbox.last_code()
+        await _age_claim_rows(timedelta(minutes=2))
+        await _signup(client)
+        new = outbox.last_code()
+        if old != new:
+            assert (await _signup(client, code=old)).status_code == 400
+        assert (await _signup(client, code=new)).status_code == 201
 
     async def test_the_holding_accounts_own_code_cannot_claim(self, client, test_user, auth_headers, outbox):
         """A verification code mailed for the holding account is not a claim code."""
@@ -328,26 +351,53 @@ class TestReplaceable:
         assert ("issues", "creator_id") in refs
         assert ("users", "parent_user_id") in refs
 
-    async def test_every_user_like_column_is_decided(self, db, tmp_path):
-        """A new column that names a user must be a foreign key to users
-        (found automatically), in NON_FK_REFERENCES, or listed here as not
-        a user. Otherwise an account could hold rows the check misses."""
+    async def test_every_id_column_without_a_foreign_key_is_decided(self, db):
+        """Every column that looks like a reference (``*_id``, ``*_ids``,
+        ``*_by``, ``*_to``) and has no foreign key must be classified:
+        in NON_FK_REFERENCES (it names a user) or listed here (it does
+        not). A new one fails here until someone decides (PR #648 review,
+        M2). Columns with a foreign key are decided by the schema."""
         not_users = {
-            ("holder_sessions", "superseded_by_id"),  # a session
+            ("auth_tokens", "scope_project_ids"),
+            ("auth_tokens", "auth_request_id"),
+            ("auth_tokens", "replaces_id"),
             ("email_verification_codes", "user_id"),  # the address's history (module docstring)
+            ("email_verification_codes", "invitation_id"),
+            ("email_verification_codes", "team_id"),
+            ("holder_sessions", "grant_id"),
+            ("holder_sessions", "scope_project_ids"),
+            ("holder_sessions", "superseded_by_id"),  # a session
+            ("inbox_entries", "team_id"),
+            ("inbox_entries", "project_id"),
+            ("inbox_entries", "issue_id"),
+            ("inbox_entries", "document_id"),
+            ("inbox_entries", "ritual_id"),
+            ("issue_activities", "comment_id"),
+            ("issue_aliases", "project_id"),
+            ("projects", "default_epic_id"),
+            ("push_devices", "installation_id"),
+            ("push_devices", "vapid_key_id"),
+            ("ritual_groups", "last_selected_ritual_id"),
+            ("team_activities", "team_id"),
+            ("team_activities", "invitation_id"),
         }
-        rows = await execute_raw(
+        columns = await execute_raw(
             "SELECT m.name AS tbl, p.name AS col FROM sqlite_master m JOIN pragma_table_info(m.name) p "
-            "WHERE m.type = 'table'", [],
+            "WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'", [],
         )
-        user_like = re.compile(r"(user_id|_by_id|_by|^actor_id|^author_id|^creator_id|^uploader_id|^target_id"
-                               r"|^assignee_id|^lead_id)$")
-        refs = set(await scs.user_references()) | scs.IGNORED_FK_REFERENCES
-        missing = [
-            (row["tbl"], row["col"]) for row in rows
-            if user_like.search(row["col"]) and (row["tbl"], row["col"]) not in refs | not_users
-        ]
-        assert missing == []
+        keyed = await execute_raw(
+            "SELECT m.name AS tbl, p.\"from\" AS col FROM sqlite_master m "
+            "JOIN pragma_foreign_key_list(m.name) p WHERE m.type = 'table'", [],
+        )
+        with_fk = {(row["tbl"], row["col"]) for row in keyed}
+        reference = re.compile(r"(_id|_ids|_by|_to)$")
+        undecided = sorted(
+            (row["tbl"], row["col"]) for row in columns
+            if reference.search(row["col"])
+            and (row["tbl"], row["col"]) not in with_fk
+            and (row["tbl"], row["col"]) not in set(scs.NON_FK_REFERENCES) | not_users
+        )
+        assert undecided == []
 
 
 class TestLimits:
@@ -389,3 +439,108 @@ class TestLimits:
         response = await _signup(client, email="pair@example.com", code="123456")
         assert response.json()["detail"]["error_code"] == "invalid_verification_code"
 
+
+async def _make_holder(kind: str, email: str) -> OxydeUser:
+    """A holder at ``email``: replaceable, or one of the kinds that is not."""
+    user = await OxydeUser.objects.create(
+        email=email, hashed_password=get_password_hash("password123"), name=kind,
+    )
+    if kind == "verified":
+        await OxydeUser.objects.filter(id=user.id).update(email_verified_at=datetime.now(timezone.utc))
+    elif kind == "with_key":
+        from app.schemas.api_key import APIKeyCreate
+        from app.services.api_key_service import APIKeyService
+        await APIKeyService().create(user.id, APIKeyCreate(name="k"))
+    return await OxydeUser.objects.get(id=user.id)
+
+
+async def _probe(client, email: str) -> list[tuple[int, object]]:
+    """What a stranger sees: a mail, wrong codes to exhaustion, a code
+    after that, an immediate second mail (429), and the next mail."""
+    seen = []
+
+    def note(response):
+        seen.append((response.status_code, response.json()["detail"]))
+
+    body = {"email": email, "password": "password123", "name": "Probe"}
+    note(await client.post(SIGNUP, json=body))
+    for _ in range(6):
+        note(await client.post(SIGNUP, json={**body, "verification_code": "000000x"}))
+    note(await client.post(SIGNUP, json=body))
+    rows = await _claim_rows(email)
+    for row in rows:
+        await OxydeEmailVerificationCode.objects.filter(id=row.id).update(
+            created_at=row.created_at - timedelta(minutes=2), expires_at=row.expires_at - timedelta(minutes=2),
+        )
+    note(await client.post(SIGNUP, json=body))
+    note(await client.post(SIGNUP, json={**body, "verification_code": "000000x"}))
+    return seen
+
+
+class TestNothingTellsTheCasesApart:
+    """PR #648 review, I1 and I3: a replaceable holder and one that is not
+    give the same answers, and cost the same queries."""
+
+    @pytest.mark.parametrize("kind", ["verified", "with_key", "agent"])
+    async def test_the_same_answers_throughout(self, client, db, outbox, kind):
+        await _make_holder("replaceable", "empty@example.com")
+        if kind == "agent":
+            from app.oxyde_models.team import OxydeTeam
+            team = await OxydeTeam.objects.create(name="T", key="ENG")
+            await OxydeUser.objects.create(
+                email="held@example.com", hashed_password="x", name="Bot", is_agent=True, agent_team_id=team.id,
+            )
+        else:
+            await _make_holder(kind, "held@example.com")
+        replaceable = await _probe(client, "empty@example.com")
+        other = await _probe(client, "held@example.com")
+        assert replaceable == other
+
+    async def test_the_same_answers_listed(self, client, db, outbox):
+        """The probe's answers, spelled out once."""
+        await _make_holder("replaceable", "empty@example.com")
+        seen = await _probe(client, "empty@example.com")
+        codes = [detail["error_code"] for _, detail in seen]
+        assert codes == (
+            ["email_registered_mailed"] + ["invalid_verification_code"] * 6
+            + ["email_verification_rate_limited", "email_registered_mailed", "invalid_verification_code"]
+        )
+
+    async def test_an_agent_is_never_mailed(self, client, db, outbox):
+        from app.oxyde_models.team import OxydeTeam
+        team = await OxydeTeam.objects.create(name="T", key="OPS")
+        await OxydeUser.objects.create(
+            email="bot@example.com", hashed_password="x", name="Bot", is_agent=True, agent_team_id=team.id,
+        )
+        response = await _signup(client, email="bot@example.com")
+        assert response.status_code == 400
+        assert response.json()["detail"]["error_code"] == "email_registered_mailed"
+        assert outbox.sent == []
+
+    @pytest.mark.parametrize("kind", ["verified", "with_key"])
+    async def test_the_same_queries(self, client, db, outbox, monkeypatch, kind):
+        """The replaceability probes run in full for every mail, and not
+        at all for a 429, whoever holds the address."""
+        await _make_holder("replaceable", "empty@example.com")
+        await _make_holder(kind, "held@example.com")
+        calls: list[str] = []
+        original = scs.execute_raw
+
+        async def counting(sql, params=None):
+            calls.append(sql)
+            return await original(sql, params) if params is not None else await original(sql)
+
+        monkeypatch.setattr(scs, "execute_raw", counting)
+        counts = {}
+        for email in ("empty@example.com", "held@example.com"):
+            calls.clear()
+            await _signup(client, email=email)
+            mailed = len(calls)
+            calls.clear()
+            limited = await _signup(client, email=email)
+            assert limited.status_code == 429
+            counts[email] = (mailed, len(calls))
+        assert counts["empty@example.com"] == counts["held@example.com"]
+        mailed, limited = counts["empty@example.com"]
+        assert mailed == len(await scs.user_references()) + 1
+        assert limited == 0
