@@ -17,7 +17,9 @@ from app.schemas.user import (
     UserLogin,
     UserResponse,
 )
+from app.services.email_service import EmailService
 from app.services.email_verification_service import EmailVerificationService, VerificationRefused
+from app.services.signup_claim_service import SignupClaimService
 from app.services.user_service import EmailChangeRefused, EmailTakenError, PasswordChangeRefused, UserService
 from app.utils.security import WEB_LOGIN, WEB_LOGIN_CLAIM, create_access_token
 
@@ -26,8 +28,23 @@ router = APIRouter()
 
 @router.post("/signup", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 @writes("account.signup")
-async def signup(user_in: UserCreate):
-    """Register a new user."""
+async def signup(user_in: UserCreate) -> UserResponse:
+    """Register a new user.
+
+    An address another account holds, ignoring case, gets 400 "Email
+    already registered" on a server without SMTP. With SMTP (CHT-1793),
+    it gets 400 ``email_registered_mailed`` and the address is mailed:
+    when the holding account never verified it and holds nothing, the
+    mail has a code, and the same signup sent again with it as
+    ``verification_code`` deletes that account and returns the new one,
+    already verified. Otherwise the mail says to sign in or ask an admin
+    to release the address. The answer is the same either way. A wrong
+    or expired code is 400 ``invalid_verification_code``; 409
+    ``address_not_releasable`` when the holding account verified or
+    gained data after the code was mailed; 429
+    ``email_verification_rate_limited`` (Retry-After) past one mail a
+    minute or five an hour to the address; 502 ``email_send_failed``.
+    """
     user_service = UserService()
 
     # Ignoring case (CHT-1790): addresses differing only in case would
@@ -35,20 +52,25 @@ async def signup(user_in: UserCreate):
     # The database enforces it too (users.email_folded is unique, CHT-1804):
     # of two signups racing for one address, the second fails its INSERT
     # and gets the same answer here.
-    if await user_service.find_by_email_ignoring_case(user_in.email):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email already registered",
-        )
-
+    holders = await user_service.find_by_email_ignoring_case(user_in.email)
     try:
-        user = await user_service.create(user_in)
+        if not holders:
+            user = await user_service.create(user_in)
+        elif not EmailService().is_configured():
+            # Nothing can prove the mailbox, so nothing is replaced.
+            raise EmailTakenError(user_in.email)
+        elif user_in.verification_code is None:
+            await SignupClaimService().answer_taken(user_in.email, holders)
+        else:
+            user = await SignupClaimService().claim(user_in, holders)
+    except VerificationRefused as refused:
+        raise _refusal(refused) from refused
     except EmailTakenError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered",
         ) from None
-    return user
+    return UserResponse.model_validate(user)
 
 
 @router.post("/login", response_model=Token)

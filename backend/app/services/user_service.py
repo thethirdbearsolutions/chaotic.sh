@@ -302,8 +302,9 @@ class UserService:
         # Oxyde uses a global connection registry, no session injection needed.
         pass
 
-    async def create(self, user_in: UserCreate) -> OxydeUser:
-        """Create a new user.
+    async def create(self, user_in: UserCreate, *, verified_at: datetime | None = None) -> OxydeUser:
+        """Create a new user; ``verified_at`` marks the address verified
+        (a signup that proved the mailbox, CHT-1793).
 
         EmailTakenError if an account already has this address, ignoring
         case: `users.email_folded` is unique (migration 0034, CHT-1804),
@@ -320,6 +321,7 @@ class UserService:
                 email_folded=fold_email(user_in.email),
                 hashed_password=get_password_hash(user_in.password),
                 name=user_in.name,
+                email_verified_at=verified_at,
                 created_at=now,
                 updated_at=now,
             )

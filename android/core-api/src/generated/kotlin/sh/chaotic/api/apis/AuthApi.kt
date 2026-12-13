@@ -251,7 +251,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/auth/signup
         * Signup
-        * Register a new user.
+        * Register a new user.  An address another account holds, ignoring case, gets 400 \&quot;Email already registered\&quot; on a server without SMTP. With SMTP (CHT-1793), it gets 400 &#x60;&#x60;email_registered_mailed&#x60;&#x60; and the address is mailed: when the holding account never verified it and holds nothing, the mail has a code, and the same signup sent again with it as &#x60;&#x60;verification_code&#x60;&#x60; deletes that account and returns the new one, already verified. Otherwise the mail says to sign in or ask an admin to release the address. The answer is the same either way. A wrong or expired code is 400 &#x60;&#x60;invalid_verification_code&#x60;&#x60;; 409 &#x60;&#x60;address_not_releasable&#x60;&#x60; when the holding account verified or gained data after the code was mailed; 429 &#x60;&#x60;email_verification_rate_limited&#x60;&#x60; (Retry-After) past one mail a minute or five an hour to the address; 502 &#x60;&#x60;email_send_failed&#x60;&#x60;.
          * @param userCreate  
          * @return UserResponse
         */

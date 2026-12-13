@@ -61,6 +61,11 @@
                             <label for="signup-password">Password</label>
                             <input type="password" id="signup-password" minlength="8" required>
                         </div>
+                        <div class="form-group hidden" id="signup-code-group">
+                            <p class="form-hint" id="signup-code-hint" role="status"></p>
+                            <label for="signup-code">Code from the email</label>
+                            <input type="text" id="signup-code" inputmode="numeric" autocomplete="one-time-code" maxlength="32">
+                        </div>
                         <button type="submit" class="btn btn-primary">Create Account</button>
                     </form>
                     <p class="auth-switch">Already have an account? <a href="#">Sign in</a></p>

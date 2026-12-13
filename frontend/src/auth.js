@@ -85,6 +85,29 @@ export async function handleLogin(event) {
 }
 
 /**
+ * Show or hide the signup form's code field (CHT-1793). The server
+ * answers `email_registered_mailed` to a signup for an address another
+ * account holds, after mailing that address: the mail has a code when
+ * the account can be replaced, and the same signup sent again with it
+ * takes the address. `message` is the server's explanation.
+ * @param {string|null} message - shown above the field; null hides it
+ */
+export function showSignupCode(message) {
+  const group = document.getElementById('signup-code-group');
+  const hint = document.getElementById('signup-code-hint');
+  const input = document.getElementById('signup-code');
+  if (!group) return;
+  if (message === null) {
+    group.classList.add('hidden');
+    if (input) input.value = '';
+    return;
+  }
+  if (hint) hint.textContent = message;
+  group.classList.remove('hidden');
+  if (input) input.focus();
+}
+
+/**
  * Handle signup form submission
  * @param {Event} event - Form submit event
  */
@@ -93,16 +116,29 @@ export async function handleSignup(event) {
   const name = document.getElementById('signup-name').value;
   const email = document.getElementById('signup-email').value;
   const password = document.getElementById('signup-password').value;
+  const codeGroup = document.getElementById('signup-code-group');
+  const code = codeGroup && !codeGroup.classList.contains('hidden')
+    ? document.getElementById('signup-code')?.value.trim()
+    : '';
 
   try {
-    await api.signup(name, email, password);
+    if (code) {
+      await api.signup(name, email, password, code);
+    } else {
+      await api.signup(name, email, password);
+    }
     await api.login(email, password);
     setCurrentUser(await api.getMe());
+    showSignupCode(null);
     // Call app's initApp for full initialization
     await initApp();
     showToast('Account created successfully!', 'success');
   } catch (e) {
-    showApiError('sign up', e);
+    if (e?.detail?.error_code === 'email_registered_mailed') {
+      showSignupCode(e.message);
+    } else {
+      showApiError('sign up', e);
+    }
   }
   return false;
 }
@@ -191,6 +227,11 @@ export function initAuth() {
   const signupFormEl = signupForm?.querySelector('form');
   if (signupFormEl) {
     signupFormEl.addEventListener('submit', (e) => handleSignup(e));
+  }
+  // A code is for the address it was mailed to (CHT-1793).
+  const signupEmail = document.getElementById('signup-email');
+  if (signupEmail) {
+    signupEmail.addEventListener('input', () => showSignupCode(null));
   }
 
   // "Sign up" / "Sign in" toggle links

@@ -226,6 +226,35 @@ only logged. At startup the server logs whether this gate is active
 existed before this change start unverified; existing team members are
 not affected, only accepting a new invitation is.
 
+**Taking back a squatted address (CHT-1793).** Since signup takes any
+address on trust, anyone can register someone else's address first.
+With SMTP configured, a signup for an address an account already holds
+(ignoring case) answers 400 `email_registered_mailed` and emails the
+address. The mail carries a code only when the holding account is
+replaceable: a person's, active, not a superuser, never verified, and
+referred to by no other row (no team membership, issue, comment,
+document, attachment, API key, agent, session or grant, push device,
+picture, inbox entry or team log row; every foreign key to `users` is
+checked, found from the schema, plus a list of columns without one).
+Otherwise the mail says to sign in or ask an admin to release the
+address. The answer is the same either way, so it says no more than
+"Email already registered" did; only the mailbox learns which it was.
+Sending the same signup again with `verification_code` set to the code
+deletes the holding account and creates the new one, already verified,
+in one transaction under the writer lock, which re-checks that the
+account is still replaceable and still at that address and spends the
+code (two claimants: the second finds it used). If the account verified
+or gained data after the mail went out, the right code gets 409
+`address_not_releasable` and the account stays. These codes have the
+same rules as verification codes (15 minutes, five tries, one mail a
+minute and five an hour per address, at most 15 failed codes a day),
+counted separately, so signups cannot spend the holding account's
+verification limits. A verified account is never replaced. **Without
+SMTP** nothing can prove the mailbox: signup answers "Email already
+registered" and nothing is replaced. Releasing an address that cannot
+be replaced this way is the operator's job, and there is no command
+for it yet.
+
 **When SMTP is configured but failing**, the verification email fails
 as well, and an invitee holding a link they were given by hand still
 cannot accept it (CHT-1828). A team admin can then get a code for that

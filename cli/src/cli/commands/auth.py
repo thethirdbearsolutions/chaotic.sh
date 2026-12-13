@@ -87,11 +87,31 @@ def register(cli):
     @click.option("--name", required=True)
     @click.option("--email", required=True)
     @click.option("--password", required=True)
+    @click.option(
+        "--code", default=None,
+        help="The code emailed to an address another account holds: takes the address "
+             "from that account if it never verified it and holds nothing.",
+    )
     @_main().handle_error
-    def auth_signup(name, email, password):
-        """Create a new account."""
+    def auth_signup(name, email, password, code):
+        """Create a new account.
+
+        If another account already uses the address, the server emails it
+        (CHT-1793). When that account never verified the address and holds
+        nothing, the email has a code: run this again with --code to take
+        the address (that account is deleted).
+        """
         m = _main()
-        _client().signup(name, email, password)
+        try:
+            _client().signup(name, email, password, code)
+        except m.APIError as e:
+            detail = getattr(e, "detail", None)
+            if not (isinstance(detail, dict) and detail.get("error_code") == "email_registered_mailed"):
+                raise
+            console.print(f"[yellow]{escape(detail.get('message') or str(e))}[/yellow]")
+            console.print("[dim]With the code: chaotic auth signup --name ... --email ... "
+                          "--password ... --code CODE[/dim]")
+            raise SystemExit(1)
         result = _client().login(email, password)
         m.set_token(result["access_token"])
         console.print("[green]Account created and logged in![/green]")

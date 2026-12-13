@@ -47,6 +47,10 @@ document.body.innerHTML = `
   <input id="signup-name" type="text">
   <input id="signup-email" type="email">
   <input id="signup-password" type="password">
+  <div id="signup-code-group" class="hidden">
+    <p id="signup-code-hint"></p>
+    <input id="signup-code" type="text">
+  </div>
   <div id="user-name"></div>
   <div id="user-avatar"></div>
 `;
@@ -58,6 +62,7 @@ import {
   showSignup,
   handleLogin,
   handleSignup,
+  showSignupCode,
   logout,
   updateUserInfo,
   isImageAvatar,
@@ -408,6 +413,66 @@ describe('handleSignup', () => {
 
     const result = await handleSignup(event);
     expect(result).toBe(false);
+  });
+});
+
+describe('signup for an address another account holds (CHT-1793)', () => {
+  const mailed = () => {
+    const error = new Error('An account already uses this email address. We have sent an email to it.');
+    error.status = 400;
+    error.detail = { error_code: 'email_registered_mailed', message: error.message };
+    return error;
+  };
+
+  beforeEach(() => {
+    document.getElementById('signup-name').value = 'Ada';
+    document.getElementById('signup-email').value = 'ada@example.com';
+    document.getElementById('signup-password').value = 'password123';
+    showSignupCode(null);
+    vi.clearAllMocks();
+    api.login.mockResolvedValue({ access_token: 'token123' });
+    api.getMe.mockResolvedValue({ id: 2, name: 'Ada' });
+  });
+
+  it('shows the code field with the server message instead of an error', async () => {
+    api.signup.mockRejectedValue(mailed());
+    await handleSignup({ preventDefault: vi.fn() });
+    expect(showApiError).not.toHaveBeenCalled();
+    expect(document.getElementById('signup-code-group').classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('signup-code-hint').textContent).toContain('sent an email');
+    expect(api.login).not.toHaveBeenCalled();
+  });
+
+  it('sends the code with the next submit, then signs in', async () => {
+    api.signup.mockRejectedValueOnce(mailed());
+    await handleSignup({ preventDefault: vi.fn() });
+    document.getElementById('signup-code').value = ' 123456 ';
+    api.signup.mockResolvedValueOnce({ id: 2 });
+    await handleSignup({ preventDefault: vi.fn() });
+    expect(api.signup).toHaveBeenLastCalledWith('Ada', 'ada@example.com', 'password123', '123456');
+    expect(api.login).toHaveBeenCalledWith('ada@example.com', 'password123');
+    expect(document.getElementById('signup-code-group').classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('signup-code').value).toBe('');
+  });
+
+  it('shows a wrong code as an error and keeps the field', async () => {
+    api.signup.mockRejectedValueOnce(mailed());
+    await handleSignup({ preventDefault: vi.fn() });
+    document.getElementById('signup-code').value = '000000';
+    const wrong = new Error('That code is wrong');
+    wrong.status = 400;
+    wrong.detail = { error_code: 'invalid_verification_code', message: wrong.message };
+    api.signup.mockRejectedValueOnce(wrong);
+    await handleSignup({ preventDefault: vi.fn() });
+    expect(showApiError).toHaveBeenCalledWith('sign up', wrong);
+    expect(document.getElementById('signup-code-group').classList.contains('hidden')).toBe(false);
+  });
+
+  it('does not send a code from a hidden field', async () => {
+    document.getElementById('signup-code').value = '123456';
+    api.signup.mockResolvedValue({ id: 2 });
+    await handleSignup({ preventDefault: vi.fn() });
+    expect(api.signup).toHaveBeenCalledWith('Ada', 'ada@example.com', 'password123');
   });
 });
 
