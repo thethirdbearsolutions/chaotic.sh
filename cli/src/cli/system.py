@@ -4764,10 +4764,14 @@ _ACTIVITY_MIGRATION = "0038_team_activities"
 _SAME_REMOVAL_SECONDS = 5
 # The request log line is written when the request answers, after the
 # commit, and the request first waits for its revocation hooks (up to
-# credential_events.DISPATCH_TIMEOUT_SECONDS, 15 s): so up to this many
-# seconds after the row (and _SAME_REMOVAL_SECONDS before it, for a
-# whole-second time). A request slower still lists its removal twice,
-# which only over-reports (CHT-1862).
+# credential_events.DISPATCH_TIMEOUT_SECONDS, 15 s): so the removal a
+# 204 line records happened from this many seconds before the line to
+# the line itself (to the end of its second, for a whole-second time;
+# never after it). A line whose span crosses a membership's join cannot
+# say which side the removal was on, so unmatched it is reported as
+# order unknown, never as a leftover (CHT-1862). A request slower still
+# lists its removal a second time, with that same caution when it
+# crosses a join.
 _LOG_LINE_LAG_SECONDS = 60
 
 # Before that, a removal was recorded only as the revocation_events row
@@ -4877,9 +4881,11 @@ def _ordering(joined: datetime | None, at: datetime | None, until: datetime | No
 
 
 def _side(joined: datetime | None, at: datetime, until: datetime) -> int:
-    """Which side of a membership's join time a record at [at, until]
-    is on: -1 before, 1 after, 0 when it cannot be told. With no join
-    time every record is on one side."""
+    """Which side of a membership's join time a removal that happened
+    somewhere in [at, until] is on: -1 before (or at) it, 1 after it, 0
+    when the span crosses it. With no join time everything is on one
+    side. A revocation event is one instant, so it is never 0; only a
+    request log line's span (see _log_span) can be."""
     if joined is None:
         return 1
     if until <= joined:
@@ -4887,31 +4893,40 @@ def _side(joined: datetime | None, at: datetime, until: datetime) -> int:
     return 1 if at > joined else 0
 
 
-def _matched(records, logged, joined: datetime | None, early: float, late: float) -> set[int]:
-    """Which of `records` ((at, until) pairs) are removals the activity
-    log already has (CHT-1862). An activity time in `logged` accounts for
-    one record at most, written from `early` seconds before it to `late`
-    after it, on the same side of the membership's join time `joined`:
-    a removal, a rejoin and a second removal close together are two
-    removals, and the first one's row never hides the second's record.
-    A record with no time, or one at the join time, is never matched,
-    and stays listed. Returns the indexes of the matched records.
+def _log_span(removal: "LoggedRemoval") -> tuple[datetime | None, datetime | None]:
+    """When the removal a timed 204 log line records may have happened:
+    up to _LOG_LINE_LAG_SECONDS before the line, and no later than it."""
+    if removal.at is None:
+        return None, None
+    return removal.at - timedelta(seconds=_LOG_LINE_LAG_SECONDS), removal.until
 
-    Records are taken in time order, each with the earliest activity
-    time still free that fits it: every window is as long, so this
-    matches as many as can be."""
+
+def _matched(records, logged, joined: datetime | None) -> set[int]:
+    """Which of `records` are removals the activity log already has
+    (CHT-1862). A record is (lo, hi, span_at, span_until): it can be the
+    removal of an activity row written at a time in [lo, hi], and the
+    removal it records happened in [span_at, span_until] (`_side`). Each
+    activity time in `logged` accounts for one record at most, and only
+    one on its side of the membership's join time `joined`, so a removal,
+    a rejoin and a second removal close together stay two removals. A
+    record whose span crosses the join (a log line, see _log_span) may
+    be either side's. A record with no time is never matched. Returns
+    the indexes of the matched records.
+
+    Records are taken by the end of their window, each with the earliest
+    free activity time inside it: the greedy that matches as many as
+    can be, whatever the windows' lengths."""
     free = sorted(logged)
     matched = set()
-    timed = sorted((r[0], i) for i, r in enumerate(records) if r[0] is not None)
-    for at, i in timed:
-        until = records[i][1]
-        side = _side(joined, at, until)
-        if side == 0:
-            continue
+    timed = sorted(
+        (r[1], r[0], i) for i, r in enumerate(records) if r[0] is not None and r[1] is not None
+    )
+    for hi, lo, i in timed:
+        side = _side(joined, records[i][2], records[i][3])
         for k, logged_at in enumerate(free):
-            if until < logged_at - timedelta(seconds=early):
+            if logged_at > hi:
                 break
-            if at <= logged_at + timedelta(seconds=late) and _side(joined, logged_at, logged_at) == side:
+            if logged_at >= lo and (side == 0 or _side(joined, logged_at, logged_at) == side):
                 matched.add(i)
                 del free[k]
                 break
@@ -5042,7 +5057,9 @@ def audit_removed_members(db_path: Path, logged_removals=None) -> dict:
     one row per team since), so an older database needs the log.
 
     A removal with a time is compared with the row's joined_at, and a row
-    created after it (the user was let back in) is not reported. A
+    created after it (the user was let back in) is not reported. A timed
+    log line stands for a removal up to _LOG_LINE_LAG_SECONDS before it,
+    so one whose span crosses the join is reported "unknown". A
     removal with no time, or a timestamp that does not parse, is reported
     with ordering "unknown": a leftover, or a later rejoin; check by hand.
 
@@ -5142,10 +5159,11 @@ def audit_removed_members(db_path: Path, logged_removals=None) -> dict:
     for member_rows in events_by_member.values():
         joined = _parse_stored_datetime(member_rows[0]["joined_at"])
         times = [_parse_stored_datetime(row["removed_at"]) for row in member_rows]
+        window = timedelta(seconds=_SAME_REMOVAL_SECONDS)
         in_log = _matched(
-            [(t, t) for t in times],
+            [(t and t - window, t and t + window, t, t) for t in times],
             activity_at.get((member_rows[0]["team_id"], member_rows[0]["user_id"]), ()),
-            joined, _SAME_REMOVAL_SECONDS, _SAME_REMOVAL_SECONDS,
+            joined,
         )
         for i, row in enumerate(member_rows):
             if i in in_log:
@@ -5166,14 +5184,14 @@ def audit_removed_members(db_path: Path, logged_removals=None) -> dict:
         joined = _parse_stored_datetime(row["joined_at"])
         pair = (row["team_id"], row["user_id"])
         removals = by_pair.get(pair, [])
-        in_log = _matched(
-            [(r.at, r.until) for r in removals], activity_at.get(pair, ()),
-            joined, _SAME_REMOVAL_SECONDS, _LOG_LINE_LAG_SECONDS,
-        )
+        spans = [_log_span(r) for r in removals]
+        in_log = _matched([(*span, *span) for span in spans], activity_at.get(pair, ()), joined)
         for i, removal in enumerate(removals):
             if i in in_log:
                 continue  # the activity log has it
-            ordering = _ordering(joined, removal.at, removal.until)
+            # By the span, not the line's own time: a line after the
+            # join may record a removal from before it (CHT-1862).
+            ordering = _ordering(joined, *spans[i])
             if ordering is not None:
                 finding_for(row)["removals"].append({
                     "source": "request_log",
@@ -5304,7 +5322,8 @@ def system_audit_removed_members(db_path, log_file, as_json):
     else:
         console.print(f"Revocation events record member removals that ended a connection since {esc(since)}.")
     if report["coverage"] == "complete":
-        console.print("Every membership is newer than the activity log, so it covers them all.")
+        console.print("Every membership is newer than the activity log, which records every removal "
+                      "the server made since; any other record of a removal is listed below to check.")
     elif partial:
         console.print("[yellow]Before the team activity log, the database covers only removals that ended "
                       "a connection, code or ticket, so this check is partial for older memberships. "
