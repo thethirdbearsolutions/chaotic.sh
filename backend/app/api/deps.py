@@ -335,8 +335,12 @@ def project_access_sql(user: User, project_alias: str = "p") -> tuple[str, list]
     For a lookup by a guessable key (an issue identifier) that must
     cost the same whether the row is missing or out of scope
     (CHT-1805): put this in the lookup's WHERE, and an invisible row is
-    never fetched, so no access check runs after it that a missing row
-    would skip. The two must agree; change them together. Every branch
+    never handed back, so no access check runs after it that a missing
+    row would skip. Whether the work inside the statement is also the
+    same depends on how the lookup drives it (see
+    ``app.services.issue_service.identifier_lookup_sql``). The two must
+    agree; change them together (``tests/test_lookup_cost_uniform.py``
+    checks they do for every kind of caller). Every branch
     is the same single condition, whatever the user's standing, and an
     agent with no project or team (retired, CHT-1844) binds NULL, which
     matches nothing.

@@ -19,9 +19,12 @@ A loader keyed by something guessable (an issue identifier) must also do
 the same database work for both cases, or the time it takes is the oracle
 (CHT-1805): it confines the lookup to the caller's scope in SQL
 (``app.api.deps.project_access_sql``) rather than checking access after
-fetching the row. ``tests/test_lookup_cost_uniform.py`` pins that by the
-statements each lookup sends. An id is not guessable, so the id-keyed
-loaders fetch first and check second.
+fetching the row. ``tests/test_lookup_cost_uniform.py`` pins the
+statements each lookup sends and, for a current issue identifier, the
+SQLite VM steps inside the statement; an old identifier left by a move
+still costs a few steps more when it exists out of scope
+(``app.services.issue_service.identifier_lookup_sql``). An id is not
+guessable, so the id-keyed loaders fetch first and check second.
 
 What "see" means per row is the matching read rule in ``app.api.deps``:
 
@@ -217,9 +220,11 @@ async def visible_issue_by_identifier(user, identifier: str):
 
     An identifier is guessable, so the lookup is confined to the
     caller's projects in SQL (``project_access_sql``): a missing issue
-    and one out of scope cost the same one query before the 404, and
-    timing tells them apart no more than the answer does (CHT-1805).
-    The access check after it only runs for a row already in scope."""
+    and one out of scope send the same one statement before the 404
+    (CHT-1805), and for a current identifier that statement takes the
+    same steps too; ``identifier_lookup_sql`` says what is left for an
+    old one. The access check after it only runs for a row already in
+    scope."""
     from app.services.issue_service import IssueService
 
     service = IssueService()

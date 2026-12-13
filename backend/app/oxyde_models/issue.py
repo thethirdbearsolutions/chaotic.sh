@@ -65,6 +65,10 @@ class OxydeIssue(Model):
             # epic progress, sub-issue lists) and sprint issue lists
             # filtered with no index until CHT-1935.
             Index(("project_id",), name="ix_issues_project_id"),
+            # An identifier lookup walks the caller's projects and seeks
+            # each one here, so an identifier out of scope misses exactly
+            # as a missing one does (CHT-1805).
+            Index(("project_id", "identifier"), name="ix_issues_project_identifier"),
             Index(("parent_id",), name="ix_issues_parent_id"),
             Index(("sprint_id",), name="ix_issues_sprint_id"),
         ]

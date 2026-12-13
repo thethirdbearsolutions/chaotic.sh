@@ -43,29 +43,28 @@ async def other_team(db, test_user):
     return {"team": team, "project": project, "issue": issue}
 
 
-class TestGetByIdentifierTeamScoping:
-    """Tests for IssueService.get_by_identifier() with team_id filter."""
+class TestFindByIdentifierTeamScoping:
+    """IssueService.find_id_by_identifier_in_scope() with a team scope."""
 
     @pytest.mark.asyncio
-    async def test_get_by_identifier_with_team_id(
+    async def test_find_by_identifier_with_team_id(
         self, db, test_issue, test_team
     ):
         """Verifies team-scoped lookup returns same-team issues."""
         service = IssueService()
-        result = await service.get_by_identifier(
-            test_issue.identifier, team_id=test_team.id
+        result = await service.find_id_by_identifier_in_scope(
+            test_issue.identifier, "p.team_id = ?", [test_team.id]
         )
-        assert result is not None
-        assert result.id == test_issue.id
+        assert result == test_issue.id
 
     @pytest.mark.asyncio
-    async def test_get_by_identifier_with_wrong_team_id(
+    async def test_find_by_identifier_with_wrong_team_id(
         self, db, test_issue, other_team
     ):
         """Verifies cross-team lookup returns None."""
         service = IssueService()
-        result = await service.get_by_identifier(
-            test_issue.identifier, team_id=other_team["team"].id
+        result = await service.find_id_by_identifier_in_scope(
+            test_issue.identifier, "p.team_id = ?", [other_team["team"].id]
         )
         assert result is None
 
