@@ -21,7 +21,7 @@ downgrade drops the column.
 Created: 2026-12-13 05:52:12
 """
 
-depends_on = "0059_index_activity_by_user"
+depends_on = "0060_push_device_unanswered_since"
 
 
 def upgrade(ctx):

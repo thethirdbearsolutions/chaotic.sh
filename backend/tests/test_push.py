@@ -146,6 +146,17 @@ class TestRegister:
         assert again.status_code == 200
         assert again.json()["failure_count"] == 2
 
+    async def test_registering_again_answers_what_was_sent(self, client, test_user, auth_headers):
+        """The app is here: nothing sent before counts as unanswered (CHT-1664)."""
+        body = _body()
+        first = (await client.put(f"/api/push/devices/{INSTALL}", json=body, headers=auth_headers)).json()
+        await OxydePushDevice.objects.filter(id=first["id"]).update(
+            unanswered_since=datetime.now(timezone.utc) - timedelta(days=3),
+        )
+        again = await client.put(f"/api/push/devices/{INSTALL}", json=body, headers=auth_headers)
+        assert again.status_code == 200
+        assert (await OxydePushDevice.objects.get(id=first["id"])).unanswered_since is None
+
     async def test_devices_are_per_person(self, client, test_user, test_user2, auth_headers, auth_headers2):
         mine = await client.put(f"/api/push/devices/{INSTALL}", json=_body(), headers=auth_headers)
         theirs = await client.put(

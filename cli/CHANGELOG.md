@@ -27,6 +27,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ### Fixed
 
 - A teammate who renames themselves to share an agent's first word no longer takes that agent's short @handle: in comments, `@claude` keeps reaching an agent "Claude MCP" after someone becomes "Claude Evil", who is `@claude-evil`. A rename made before this version is not known, so it keeps the handle until their next rename (CHT-1740).
+- A phone signed out of the Android app while offline no longer keeps being sent push notifications until its session runs out: the server stops sending to it after a week of notifications the app never picks up, while Settings still lists it (CHT-1664).
+- On the web Issues page, your filters, labels included, now stay in the address bar after you go to another view and come back, so a reload or a copied link no longer drops them (CHT-1784).
 - `chaotic await` is much lighter on the server: the activity feed it checks every few seconds no longer reads the whole activity history each time. Comment lists and document activity are faster to read too (CHT-2240, CHT-2243).
 - Commenting and assigning in one step (`chaotic issue comment --assign-to`, or the MCP `issue_comment` tool's `assign_to`) no longer posts the comment when the assignment is refused, so trying again does not leave a duplicate. Nothing is posted, so once the assignee is right you can send the same command again (CHT-1858).
 - `chaotic await` on a project with many documents no longer makes the server load every one of them, full text included, each time it checks for news (CHT-2242).

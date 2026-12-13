@@ -18,6 +18,11 @@ hook, `app.services.credential_events`, CHT-1625; a startup sweep catches
 a process that died in between), so a signed-out or revoked phone stops
 getting notifications at once. A device registered with a
 web-login JWT names neither; it goes when that JWT expires (below).
+An app session's device is also paused (nothing is sent to it) once
+deliveries the push service accepted have gone unanswered by the app for
+PUSH_DEVICE_SILENT_DAYS (`unanswered_since`, CHT-1664): an app signed out
+without reaching the server never syncs again. It resumes when the app
+uses its session again.
 
 Each registration rebinds the device to the credential it came with
 (the newest credential wins), and records that credential's expiry: a
@@ -85,6 +90,13 @@ class OxydePushDevice(Model):
     # accepted, and failures since then.
     last_success_at: DateTimeUTC | None = Field(default=None)
     failure_count: int = Field(default=0)
+    # The first delivery the push service accepted since the app last
+    # reached this server (CHT-1664, migration 0060): set on a delivery
+    # when unset, cleared when the app is seen after it (a registration,
+    # or a use of its session). An app that is signed out never comes
+    # back after one, and nothing more is sent to the device
+    # PUSH_DEVICE_SILENT_DAYS after it (app.services.push_sender).
+    unanswered_since: DateTimeUTC | None = Field(default=None)
 
     class Meta:
         is_table = True

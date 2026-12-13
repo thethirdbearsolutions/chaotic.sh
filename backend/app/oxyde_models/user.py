@@ -41,8 +41,8 @@ class OxydeUser(Model):
     # email and its login, and the oldest account holds the address.
     email_folded: str | None = Field(default=None)
     # When a rename last changed the first word of the name (CHT-1740,
-    # migration 0060): the short @handle a person and an agent can share.
-    # NULL: not since the account was made (or since 0060, which could
+    # migration 0061): the short @handle a person and an agent can share.
+    # NULL: not since the account was made (or since 0061, which could
     # not know of older renames). A person only comes first on a shared
     # first word (``@claude``) when this is NULL or earlier than every
     # agent's claim on it, so a rename cannot take an agent's short
