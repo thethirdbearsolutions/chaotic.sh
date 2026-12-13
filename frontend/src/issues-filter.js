@@ -167,33 +167,12 @@ export function syncFiltersToUrl() {
 
     const queryString = params.toString();
     const newUrl = queryString ? `/issues?${queryString}` : '/issues';
-    history.replaceState({ view: 'issues' }, '', newUrl);
+    // Keep the rest of the entry's state: the router's scroll key lives
+    // there (PR #612), and this runs on every entry to the view (CHT-1784).
+    history.replaceState({ ...(history.state || {}), view: 'issues' }, '', newUrl);
 
     // Also persist for cross-session recall (CHT-1042)
     setIssueFilters(getCurrentTeam()?.id, queryString);
-}
-
-/**
- * Write the filters back into the address once the Issues view has loaded
- * its label and sprint options (CHT-1784). In-app navigation reaches /issues
- * as `?project=...` alone while the controls still hold the other filters,
- * so without this a reload or a copied link lost them. It waits for the
- * options because the label and sprint filters are read from them; it
- * replaces the history entry rather than adding one.
- *
- * Leaves the address alone, and says so with false, when the page has left
- * the list (an issue opened, another view) or when an option load failed:
- * the label options did not load, or the address's sprint did not survive
- * the sprint options' reload. Writing then would drop that filter.
- * @param {{labelsLoaded: boolean, urlSprint?: string|null}} options
- * @returns {boolean} whether the address was written
- */
-export function syncFiltersToUrlOnEntry({ labelsLoaded, urlSprint = null }) {
-    if (window.location.pathname !== '/issues') return false;
-    if (!labelsLoaded) return false;
-    if (urlSprint && document.getElementById('sprint-filter')?.value !== urlSprint) return false;
-    syncFiltersToUrl();
-    return true;
 }
 
 /**
@@ -211,7 +190,7 @@ export function loadFiltersFromUrl(setSuppressProjectSubscriber) {
         if (saved) {
             params = new URLSearchParams(saved);
             const newUrl = `/issues?${params.toString()}`;
-            history.replaceState({ view: 'issues' }, '', newUrl);
+            history.replaceState({ ...(history.state || {}), view: 'issues' }, '', newUrl);
         }
     }
 

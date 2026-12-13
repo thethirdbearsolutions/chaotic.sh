@@ -30,6 +30,7 @@ import { withEditsInFlight } from './inline-dropdown.js';
 import { showApiError } from './ui.js';
 import { registerActions } from './event-delegation.js';
 import { OPEN_STATUSES } from './constants.js';
+import { getIssueFilters } from './storage.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import {
     queryKey,
@@ -87,7 +88,6 @@ export {
     getFilterCategoryCount,
     getTotalFilterCount,
     syncFiltersToUrl,
-    syncFiltersToUrlOnEntry,
     FILTER_CATEGORIES,
     CLOSED_STATUSES,
     updateStatusFilterLabel,
@@ -665,6 +665,154 @@ export async function updateGroupBy() {
 export function initFilterBar() {
     updateFilterChips();
     updateFilterCountBadge();
+}
+
+// ========================================
+// Entering the view
+// ========================================
+
+// Counts entries to the Issues view, so an entry whose option loads land
+// late can tell a later one has replaced it (CHT-1784).
+let issuesViewEntry = 0;
+
+function sameIds(a, b) {
+    return a.length === b.length && a.every(id => b.includes(id));
+}
+
+/**
+ * Whether the user changed a label dropdown's checks since `atEntry` was
+ * read. populateLabelFilter() keeps the checks across its rebuild but
+ * drops labels the team no longer has, so those are left out of the
+ * comparison.
+ */
+function labelChecksChanged(dropdownId, atEntry, current) {
+    const listed = new Set([...(document.getElementById(dropdownId)
+        ?.querySelectorAll('input[type="checkbox"]') || [])].map(cb => cb.value));
+    return !sameIds(atEntry.filter(id => listed.has(id)), current);
+}
+
+function checkLabels(dropdownId, ids) {
+    const dropdown = document.getElementById(dropdownId);
+    dropdown?.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.checked = ids.includes(cb.value);
+    });
+}
+
+/**
+ * Enter the Issues view: apply the address's filters, paint at once, load
+ * the label and sprint options beside the issues, and then write every
+ * filter the controls hold back into the address (CHT-1784).
+ *
+ * In-app navigation reaches /issues as `?project=...` alone while the
+ * controls still hold the other filters; the write is what keeps a reload
+ * or a copied link from losing them. It replaces the history entry, and
+ * waits for the options because the label and sprint filters are read from
+ * them. It is skipped, leaving the address and the saved filters as they
+ * were, when:
+ * - a later entry replaced this one, the view changed, or the team or
+ *   project changed meanwhile (then the issues are not loaded either: the
+ *   newer entry, or the project switch, loads them);
+ * - the page is no longer /issues (an issue was opened);
+ * - the label options did not load;
+ * - the sprint options did not load while a sprint filter was in play;
+ * - a sprint or assignee in the address could not be selected and the user
+ *   has not changed that control since (its options are not loaded yet:
+ *   the assignees on a boot-cache paint, say).
+ *
+ * Once the options are in, labels and a sprint from the address are
+ * selected again (they had no options to select before), but only in a
+ * control the user has not changed since entry.
+ */
+export function enterIssuesView() {
+    loadFiltersFromUrl();
+    // Replace the previous project/view's rows synchronously, before the
+    // async label/sprint filter population below (CHT-1211 item 8):
+    // with the rows this view showed last time when the store has them,
+    // so Back and switching views paint at once (CHT-1894), else the
+    // skeleton. loadIssues() below refreshes them.
+    showCachedIssuesOrSkeleton();
+    initFilterBar();
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const labelIds = urlParams.getAll('label');
+    const excludeLabelIds = urlParams.getAll('exclude_label');
+    const urlSprint = urlParams.get('sprint');
+    const urlAssignee = urlParams.get('assignee');
+    const sprintValue = () => document.getElementById('sprint-filter')?.value || '';
+    const assigneeValue = () => document.getElementById('assignee-filter')?.value || '';
+    // What the controls hold now, to tell later whether the user changed
+    // one while the options loaded (CHT-1784 review I2).
+    const entryLabels = getSelectedLabels();
+    const entryExcluded = getExcludedLabels();
+    const entrySprint = sprintValue();
+    const entryAssignee = assigneeValue();
+    const teamId = getCurrentTeam()?.id;
+    const projectId = getCurrentProject();
+    const entry = ++issuesViewEntry;
+    const stillCurrent = () => entry === issuesViewEntry
+        && getCurrentView() === 'issues'
+        && getCurrentTeam()?.id === teamId
+        && getCurrentProject() === projectId;
+
+    // The issues wait for the options only when the address filters by a
+    // label or a sprint, or one is already picked: the request is built
+    // from those options then. Otherwise the wait was a round trip on
+    // every entry to the view, boot included (CHT-1971). Checked labels
+    // count even with none in the address: in-app navigation keeps only
+    // ?project= (PR #506 review I1).
+    const needsOptions = labelIds.length > 0 || excludeLabelIds.length > 0 || !!urlSprint
+        || !!entrySprint || entryLabels.length > 0 || entryExcluded.length > 0;
+    if (!needsOptions) loadIssues();
+
+    const labelsReady = populateLabelFilter().then((loaded) => {
+        if (!stillCurrent()) return loaded;
+        if (labelIds.length > 0
+            && !labelChecksChanged('label-filter-dropdown', entryLabels, getSelectedLabels())) {
+            checkLabels('label-filter-dropdown', labelIds);
+            updateLabelFilterLabel();
+        }
+        if (excludeLabelIds.length > 0
+            && !labelChecksChanged('exclude-label-filter-dropdown', entryExcluded, getExcludedLabels())) {
+            checkLabels('exclude-label-filter-dropdown', excludeLabelIds);
+            updateExcludeLabelFilterLabel();
+        }
+        return loaded;
+    });
+    const sprintsReady = updateSprintFilter().then((loaded) => {
+        if (stillCurrent() && urlSprint && sprintValue() === entrySprint) {
+            const sprintFilter = document.getElementById('sprint-filter');
+            if (sprintFilter) sprintFilter.value = urlSprint;
+        }
+        return loaded;
+    });
+
+    // A failed option load still loads the issues (PR #506 review I2).
+    return Promise.allSettled([labelsReady, sprintsReady]).then(([labels, sprints]) => {
+        if (labels.status === 'rejected') console.error('Failed to populate label filter:', labels.reason);
+        if (sprints.status === 'rejected') console.error('Failed to update sprint filter:', sprints.reason);
+        if (!stillCurrent()) return;
+        // The chips and the Filter count were drawn before the label
+        // options existed, so label filters read from the address had no
+        // chip: redraw them now the names are known.
+        updateFilterChips();
+        updateFilterCountBadge();
+
+        const labelsLoaded = labels.status === 'fulfilled' && labels.value === true;
+        const sprintsLoaded = sprints.status === 'fulfilled' && sprints.value === true;
+        const savedSprint = new URLSearchParams(getIssueFilters(teamId) || '').get('sprint');
+        const sprintInPlay = !!(urlSprint || entrySprint || savedSprint);
+        const sprintUnselectable = !!urlSprint && sprintValue() !== urlSprint && sprintValue() === entrySprint;
+        const assigneeUnselectable = !!urlAssignee && assigneeValue() !== urlAssignee
+            && assigneeValue() === entryAssignee;
+        if (window.location.pathname === '/issues'
+            && labelsLoaded
+            && (sprintsLoaded || !sprintInPlay)
+            && !sprintUnselectable
+            && !assigneeUnselectable) {
+            syncFiltersToUrl();
+        }
+        if (needsOptions) loadIssues();
+    });
 }
 
 // ========================================
