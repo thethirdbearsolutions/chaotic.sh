@@ -33,7 +33,7 @@ SETTINGS_KEY = "settings"  # in server.json
 
 @dataclass(frozen=True)
 class Setting:
-    kind: str  # bool | url | proxies | origins | port | vapid | keyids | date | text
+    kind: str  # bool | url | proxies | origins | port | days | vapid | keyids | date | text
     default: str  # the server's default, for display only
     help: str
     secret: bool = False
@@ -68,6 +68,10 @@ KNOWN: dict[str, Setting] = {
     "PUSH_ALLOW_PRIVATE_ENDPOINTS": Setting(
         "bool", "false",
         "Accept push endpoints on loopback, private and link-local hosts (an ntfy on this machine or LAN)."),
+    "PUSH_DEVICE_SILENT_DAYS": Setting(
+        "days", "7",
+        "Days a phone may leave push notifications unanswered (it was signed out offline, or cannot reach "
+        "this server) before its push registration is removed; opening the app registers it again. 0: never."),
     "VAPID_PRIVATE_KEY": Setting(
         "vapid", "",
         "Web Push signing key: a P-256 private key, 32 bytes base64url. Empty: derived from SECRET_KEY.",
@@ -94,6 +98,7 @@ _TRUE = frozenset({"true", "1", "yes", "on"})
 _FALSE = frozenset({"false", "0", "no", "off"})
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+MAX_DAYS = 3650  # the server's bound (app.config)
 
 
 def _encodable(value: str) -> bool:
@@ -368,6 +373,11 @@ def normalize(name: str, value: str) -> tuple[str, str | None]:
         if not (digits.isascii() and digits.isdigit()) or not 1 <= int(digits) <= 65535:
             return value, f"{name} must be a port number (1-65535), not {shown}"
         value = str(int(value.strip()))
+    elif kind == "days":
+        digits = value.strip()
+        if not (digits.isascii() and digits.isdigit()) or not 0 <= int(digits) <= MAX_DAYS:
+            return value, f"{name} must be a whole number of days (0-{MAX_DAYS}), not {shown}"
+        value = str(int(digits))
     if not _encodable(value):
         return value, f"{name}: the value is not valid UTF-8 text"
     if _UNSAFE.search(value):

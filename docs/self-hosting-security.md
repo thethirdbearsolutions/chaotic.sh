@@ -396,7 +396,8 @@ then `chaotic system start`); `set` says so. The names it knows are
 `OAUTH_ENABLED`, `APP_BASE_URL`, `FORWARDED_ALLOW_IPS`,
 `MCP_CAPABILITY_URL_ENABLED`, `OAUTH_DCR_ENABLED`, `CORS_ORIGINS`,
 `SMTP_HOST`/`PORT`/`USER`/`PASSWORD`/`FROM`, `PUSH_ALLOW_PRIVATE_ENDPOINTS`,
-`VAPID_PRIVATE_KEY` (see "Push notifications" below), and
+`PUSH_DEVICE_SILENT_DAYS`, `VAPID_PRIVATE_KEY` (see "Push notifications"
+below), and
 `MCP_LEGACY_SHARED_KEY_IDS`/`MCP_LEGACY_RETIRE_DATE` (see "Retiring a
 shared MCP identity" below). Each value is checked by the
 rules the server applies (for `APP_BASE_URL`, only values its OAuth
@@ -937,8 +938,8 @@ URL) if set, else `APP_BASE_URL` when it is https. Some push services
 refuse requests without one.
 
 A device goes away when you remove it in Settings, when the API key or
-app session it was registered with is revoked, or when its account is
-deleted. It also stops getting notifications (Settings shows it as
+app session it was registered with is revoked, when its account is
+deleted, or when its app stops answering (below). It also stops getting notifications (Settings shows it as
 paused) once the credential it was last registered with expires, a web
 or CLI login included, or once the VAPID key changes, until the app
 registers it again. Each new device, and each new endpoint for an
@@ -991,7 +992,26 @@ can withdraw a notification that is still current (the entry stays in
 the inbox). It can also hand the app an endpoint of its own choosing,
 which only stops push for that phone. These are properties of Web Push,
 not of Chaotic, and the reason a notification carries no more than a
-kind, an issue identifier and a title. A sign-out that cannot reach the
-server leaves the device registered there until the session lapses;
-the server keeps posting messages the phone can no longer decrypt,
-since sign-out deletes the subscription keys.
+kind, an issue identifier and a title.
+
+A sign-out that cannot reach the server cannot delete the device there,
+and a push service such as ntfy accepts posts to its topic whether or
+not anyone still listens, so the server never hears that the device is
+gone. The messages are unreadable (sign-out deletes the subscription
+keys), but their timing and size would still reach the push service. So
+the server watches for an answer instead (CHT-1664): a signed-in app
+syncs its inbox on every push it receives, which uses its app session.
+A device registered with an app session whose deliveries the push
+service accepted have gone unanswered for `PUSH_DEVICE_SILENT_DAYS`
+(default 7; 0 turns this off) is deleted: no sync, no refresh of the
+session and no new registration since the first of them. Until then the
+server keeps posting, so after an offline sign-out that is how long
+the push service still sees traffic for the old device, rather than
+until the session lapses (up to 30 days unused). A phone that is
+switched off, or can reach the push service but not this server (a
+server only on your LAN or VPN), for that long goes the same way; the
+app registers again the next time it is opened (which puts a "New
+device" entry in your inbox). Days with nothing to send count for
+nothing: the wait starts at the first message the app does not answer.
+Devices registered with an API key or a web login have no such signal
+and are not affected.

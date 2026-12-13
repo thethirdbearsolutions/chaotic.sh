@@ -849,6 +849,128 @@ class TestLiveDevicesOnly:
         await self._nothing_sent(push, test_user, test_user2, test_issue, test_project)
 
 
+class TestSilentApps:
+    """An app signed out without reaching the server never syncs again,
+    and ntfy accepts posts to its topic regardless, so its device is
+    deleted once deliveries go unanswered for PUSH_DEVICE_SILENT_DAYS
+    (CHT-1664). A signed-in app syncs on every push, which uses its
+    session; that, or a registration, answers them."""
+
+    async def _app_device(self, test_team, test_user, *, last_seen: datetime | None, unanswered: datetime | None):
+        from app.enums import HolderVia
+        from app.oxyde_models.oauth import OxydeHolderSession
+
+        now = datetime.now(timezone.utc)
+        session = await OxydeHolderSession.objects.create(
+            team_id=test_team.id, principal_user_id=test_user.id, holder_user_id=test_user.id,
+            via=HolderVia.APP, resource="https://chaotic.example",
+            idle_expires_at=now + timedelta(days=30), absolute_expires_at=now + timedelta(days=90),
+            last_used_at=last_seen, last_refreshed_at=last_seen,
+        )
+        long_ago = now - timedelta(days=60)
+        return await _device(
+            test_user, Phone(), holder_session_id=session.id, created_at=long_ago, updated_at=long_ago,
+            unanswered_since=unanswered,
+        ), session
+
+    async def _unanswered(self, device):
+        return (await OxydePushDevice.objects.get(id=device.id)).unanswered_since
+
+    async def test_a_delivery_is_marked_unanswered_once(
+        self, push, test_team, test_user, test_user2, test_issue, test_project,
+    ):
+        device, _ = await self._app_device(test_team, test_user, last_seen=None, unanswered=None)
+        before = datetime.now(timezone.utc)
+        await _assign(test_issue, test_project, test_user, test_user2)
+        first = await self._unanswered(device)
+        assert first is not None and first >= before - timedelta(seconds=1)
+        await _assign(test_issue, test_project, test_user, test_user2)
+        assert await self._unanswered(device) == first  # the first one is what counts
+        assert len(push.requests) == 2
+
+    async def test_signed_out_app_is_deleted(
+        self, push, caplog, test_team, test_user, test_user2, test_issue, test_project,
+    ):
+        now = datetime.now(timezone.utc)
+        device, _ = await self._app_device(
+            test_team, test_user, last_seen=now - timedelta(days=9), unanswered=now - timedelta(days=8),
+        )
+        with caplog.at_level("INFO", logger="app.services.push_sender"):
+            await _assign(test_issue, test_project, test_user, test_user2)
+        assert push.requests == []
+        assert await OxydePushDevice.objects.filter(id=device.id).count() == 0
+        assert "unanswered since" in caplog.text
+
+    async def test_inside_the_window_it_is_still_sent(
+        self, push, test_team, test_user, test_user2, test_issue, test_project,
+    ):
+        now = datetime.now(timezone.utc)
+        since = now - timedelta(days=6)
+        device, _ = await self._app_device(test_team, test_user, last_seen=now - timedelta(days=7), unanswered=since)
+        await _assign(test_issue, test_project, test_user, test_user2)
+        assert len(push.requests) == 1
+        assert await self._unanswered(device) == since
+
+    @pytest.mark.parametrize("seen_after", [timedelta(hours=1), -timedelta(minutes=2)])
+    async def test_the_app_syncing_answers(
+        self, seen_after, push, test_team, test_user, test_user2, test_issue, test_project,
+    ):
+        """Seen after the delivery, or just before it (a sync on a token
+        still in the validation cache): answered, and the next delivery
+        starts a new mark."""
+        now = datetime.now(timezone.utc)
+        since = now - timedelta(days=8)
+        device, _ = await self._app_device(test_team, test_user, last_seen=since + seen_after, unanswered=since)
+        await _assign(test_issue, test_project, test_user, test_user2)
+        assert len(push.requests) == 1
+        assert await self._unanswered(device) > now - timedelta(seconds=5)
+
+    async def test_registering_again_answers(self, push, test_team, test_user, test_user2, test_issue, test_project):
+        now = datetime.now(timezone.utc)
+        since = now - timedelta(days=8)
+        device, _ = await self._app_device(test_team, test_user, last_seen=None, unanswered=since)
+        await OxydePushDevice.objects.filter(id=device.id).update(updated_at=since + timedelta(minutes=1))
+        await _assign(test_issue, test_project, test_user, test_user2)
+        assert len(push.requests) == 1
+
+    async def test_zero_days_never_deletes(
+        self, push, monkeypatch, test_team, test_user, test_user2, test_issue, test_project,
+    ):
+        monkeypatch.setattr(get_settings(), "push_device_silent_days", 0)
+        now = datetime.now(timezone.utc)
+        device, _ = await self._app_device(test_team, test_user, last_seen=None, unanswered=now - timedelta(days=400))
+        await _assign(test_issue, test_project, test_user, test_user2)
+        assert len(push.requests) == 1
+        assert await OxydePushDevice.objects.filter(id=device.id).count() == 1
+
+    async def test_the_setting_sets_the_window(
+        self, push, monkeypatch, test_team, test_user, test_user2, test_issue, test_project,
+    ):
+        monkeypatch.setattr(get_settings(), "push_device_silent_days", 2)
+        now = datetime.now(timezone.utc)
+        device, _ = await self._app_device(test_team, test_user, last_seen=None, unanswered=now - timedelta(days=3))
+        await _assign(test_issue, test_project, test_user, test_user2)
+        assert push.requests == []
+        assert await OxydePushDevice.objects.filter(id=device.id).count() == 0
+
+    async def test_a_key_device_is_left_alone(self, push, test_user, test_user2, test_issue, test_project):
+        """Only an app session shows the app syncing; a device registered
+        with an API key or a web login has no such signal."""
+        key, _ = await APIKeyService().create(test_user.id, APIKeyCreate(name="phone"))
+        long_ago = datetime.now(timezone.utc) - timedelta(days=60)
+        device = await _device(
+            test_user, Phone(), credential_id=key.id, updated_at=long_ago, unanswered_since=long_ago,
+        )
+        await _assign(test_issue, test_project, test_user, test_user2)
+        assert len(push.requests) == 1
+        assert await OxydePushDevice.objects.filter(id=device.id).count() == 1
+
+    def test_the_default_is_a_week(self):
+        from app.config import Settings
+
+        assert Settings.model_fields["push_device_silent_days"].default == 7
+
+
 class TestEndpointPolicyAtSendTime:
     async def test_private_endpoint_after_the_setting_is_off(
         self, push, test_user, test_user2, test_issue, test_project,

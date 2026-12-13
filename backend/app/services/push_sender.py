@@ -31,7 +31,10 @@ At send time a device must still be live (``live_devices``): its
 ``push_service.device_status`` is ``active`` (the credential it was
 registered with has not expired, and it subscribed under the current
 VAPID key), its user is active, and the credential it was registered
-with still passes the rules the credential resolver applies to it.
+with still passes the rules the credential resolver applies to it, and
+an app-session device's app has not gone silent: deliveries the push
+service accepted unanswered for ``PUSH_DEVICE_SILENT_DAYS`` delete it
+(``_gone_silent``, CHT-1664).
 Revoking a key or session deletes its devices, but after commit and best
 effort, so a row can outlive its credential for a while (CHT-1627); this
 check is what keeps that row from getting anything.
@@ -73,7 +76,7 @@ import struct
 import time
 import weakref
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from urllib.parse import urlsplit
@@ -109,6 +112,11 @@ CONNECT_TIMEOUT_SECONDS = 3.0
 RETRY_DELAYS_SECONDS = (2.0, 8.0)
 # A push service that asks for a longer wait is not retried.
 MAX_RETRY_AFTER_SECONDS = 30.0
+# How much earlier than a delivery the app may have been seen and still
+# count as answering it (_gone_silent): a sync right after a push can
+# ride a token validated up to VALIDATION_CACHE_SECONDS before, whose
+# last-used time is written at most once a minute.
+ANSWER_SLACK = timedelta(minutes=5)
 # How long the push service keeps a message for a device that is offline.
 # The app syncs its inbox when it comes back, so a day is plenty.
 TTL_SECONDS = 24 * 3600
@@ -414,12 +422,13 @@ async def _deliver_resolved(items: list[tuple[str, str, str]]) -> None:
 # --- devices -----------------------------------------------------------------
 
 
-async def _session_live(device: OxydePushDevice, now: datetime) -> bool:
-    """The holder session a device was registered with still passes what
-    the credential resolver checks of one (``_verify_oauth_access``):
-    unrevoked and inside its lifetime, its holder active and still in its
-    team, a key that claimed it still live, and it acts as the device's
-    own person (a device is registered by the person it belongs to)."""
+async def _live_session(device: OxydePushDevice, now: datetime) -> OxydeHolderSession | None:
+    """The holder session a device was registered with, if it still
+    passes what the credential resolver checks of one
+    (``_verify_oauth_access``): unrevoked and inside its lifetime, its
+    holder active and still in its team, a key that claimed it still
+    live, and it acts as the device's own person (a device is registered
+    by the person it belongs to)."""
     from app.services.api_key_service import APIKeyService
     from app.services.team_service import TeamService
 
@@ -429,13 +438,49 @@ async def _session_live(device: OxydePushDevice, now: datetime) -> bool:
         or session.idle_expires_at <= now or session.absolute_expires_at <= now
         or session.principal_user_id != device.user_id
     ):
-        return False
+        return None
     holder = await OxydeUser.objects.get_or_none(id=session.holder_user_id)
     if holder is None or not holder.is_active:
-        return False
+        return None
     if session.team_id and await TeamService().get_member(session.team_id, holder.id) is None:
+        return None
+    if session.credential_id is not None and not await APIKeyService().is_live(session.credential_id):
+        return None
+    return session
+
+
+async def _gone_silent(device: OxydePushDevice, session: OxydeHolderSession, now: datetime) -> bool:
+    """Whether the app behind an app-session device has stopped answering
+    (CHT-1664), in which case the device is deleted.
+
+    A signed-in app syncs on every push it receives, which uses its
+    session. One signed out without reaching the server (offline) has
+    deleted its keys and never syncs again, yet the push service (ntfy
+    accepts a POST to any topic) never answers 404 or 410, so without
+    this the server would post to it until the session lapsed.
+    ``unanswered_since`` is the first accepted delivery since the app was
+    last seen (``send`` sets it); seeing the app after it (a
+    registration, or a use or refresh of its session, give or take
+    ``ANSWER_SLACK``, which covers the token validation cache and the
+    throttled last-used write) clears it. Still unanswered after
+    ``PUSH_DEVICE_SILENT_DAYS`` (0: never), the device is deleted: an app
+    that was only cut off registers again when it is next opened."""
+    since = device.unanswered_since
+    if since is None:
         return False
-    return session.credential_id is None or await APIKeyService().is_live(session.credential_id)
+    seen = max(t for t in (device.updated_at, session.last_used_at, session.last_refreshed_at) if t is not None)
+    rows = OxydePushDevice.objects.filter(id=device.id, unanswered_since=since)
+    if seen >= since - ANSWER_SLACK:
+        await rows.update(unanswered_since=None)
+        return False
+    days = get_settings().push_device_silent_days
+    if not days or now - since < timedelta(days=days):
+        return False
+    # Conditional on the mark: a registration since this read cleared it.
+    if not await rows.delete():
+        return False
+    logger.info("Push device %s: deliveries unanswered since %s; deleted it", device.id, since.isoformat())
+    return True
 
 
 async def _key_live(device: OxydePushDevice) -> bool:
@@ -459,8 +504,10 @@ async def live_devices(user_id: str, *, now: datetime | None = None) -> list[Oxy
     for device in await OxydePushDevice.objects.filter(user_id=user_id).all():
         if push_service.device_status(device, now=now, current_key_id=current_key) != "active":
             continue
-        if device.holder_session_id is not None and not await _session_live(device, now):
-            continue
+        if device.holder_session_id is not None:
+            session = await _live_session(device, now)
+            if session is None or await _gone_silent(device, session, now):
+                continue
         if device.credential_id is not None and not await _key_live(device):
             continue
         live.append(device)
@@ -588,7 +635,12 @@ async def send(device: OxydePushDevice, message: _Message) -> str:
     rows = OxydePushDevice.objects.filter(id=device.id, endpoint=device.endpoint)
     try:
         if outcome == "sent":
-            await rows.update(last_success_at=_now(), failure_count=0)
+            now = _now()
+            await rows.update(last_success_at=now, failure_count=0)
+            # The first delivery the app has yet to answer (_gone_silent).
+            await OxydePushDevice.objects.filter(
+                id=device.id, endpoint=device.endpoint, unanswered_since__isnull=True,
+            ).update(unanswered_since=now)
         elif outcome == "gone":
             await rows.delete()
         else:
