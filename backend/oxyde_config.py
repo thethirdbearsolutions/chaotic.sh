@@ -1,6 +1,11 @@
 """Oxyde ORM configuration."""
 import os
 
+# `oxyde migrate` imports this module and nothing else of Chaotic's, so
+# this is where it gets Chaotic's fixes to Oxyde's migration machinery
+# (app/oxyde_fixes, applied by importing `app`).
+import app  # noqa: F401
+
 # List of Python modules containing OxydeModel classes
 MODELS = ["app.oxyde_models"]
 

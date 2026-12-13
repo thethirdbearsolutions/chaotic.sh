@@ -359,11 +359,17 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
   column alter rebuilds the table from the *record's* indexes, so an
   index missing from the record vanishes from production.
 - On SQLite `makemigrations` is usable for `create_table`,
-  `add_column` and `create_index`. Column alters and foreign-key
-  changes stay hand-written: Oxyde cannot ADD/DROP a FOREIGN KEY there,
-  and its table rebuild recreates indexes before the rename (an Oxyde
-  bug, ticketed)
-  and drops every foreign key on the table.
+  `add_column` and `create_index`. A generated `alter_column` (a table
+  rebuild on SQLite) is usable on a table that no table, itself
+  included, has a foreign key to, and whose foreign keys, indexes and
+  CHECKs in the database are all in the record: `app/oxyde_fixes/`
+  recreates the indexes after the rename and carries the record's
+  foreign keys and checks through (CHT-1420). Any other rebuild fails
+  at migrate time with a `CHT-1420` CHECK error and rolls back: the
+  DROP inside it would fire every incoming ON DELETE (foreign keys stay
+  on inside the transaction), or the record lacks something the table
+  has (0017 left most foreign keys out of it). Hand-write those, and
+  every foreign-key change: Oxyde cannot ADD/DROP a FOREIGN KEY there.
 - `oxyde sqlmigrate` cannot render a state-only migration (it has no
   SQL); review those by reading them.
 
