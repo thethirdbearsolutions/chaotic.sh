@@ -60,6 +60,10 @@ class TestPaginationIsSent:
         Client().get_team_activity("t1", skip=5, limit=2, action="member_removed")
         assert _call(sent)[:2] == ("GET", "/teams/t1/activity?skip=5&limit=2&action=member_removed")
 
+    def test_team_activity_sends_its_cursor(self, sent):
+        Client().get_team_activity("t1", limit=2, before="a1")  # CHT-1861
+        assert _call(sent)[:2] == ("GET", "/teams/t1/activity?limit=2&before=a1")
+
     def test_one_principals_activity_and_the_teams_presence(self, sent):
         # An agent's logbook (CHT-2252).
         Client().get_team_activities("t1", skip=0, limit=5, user_id="u1")
@@ -139,6 +143,13 @@ class TestTeamAgents:
 class TestEmailVerification:
     """CHT-1790."""
 
+    def test_signup_sends_a_code_only_when_given(self, sent):
+        """CHT-1793."""
+        Client().signup("Ada", "ada@x.com", "pw")
+        assert _call(sent) == ("POST", "/auth/signup", {"name": "Ada", "email": "ada@x.com", "password": "pw"})
+        Client().signup("Ada", "ada@x.com", "pw", "123456")
+        assert _call(sent)[2]["verification_code"] == "123456"
+
     def test_request(self, sent):
         Client().request_email_verification()
         assert _call(sent)[:2] == ("POST", "/auth/email-verification")
@@ -200,6 +211,10 @@ class TestInboxKindFilter:
         """CHT-2032: archived entries still waiting, on request."""
         Client().get_inbox(None, include_archived=True)
         assert _call(sent)[:2] == ("GET", "/inbox?skip=0&limit=50&include_archived=true")
+
+    def test_before_is_sent(self, sent):
+        Client().get_inbox(None, before="e1")  # CHT-1861
+        assert _call(sent)[:2] == ("GET", "/inbox?skip=0&limit=50&before=e1")
 
     def test_no_kind_sends_none(self, sent):
         Client().get_inbox(None, unread=True)

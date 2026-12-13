@@ -226,6 +226,49 @@ only logged. At startup the server logs whether this gate is active
 existed before this change start unverified; existing team members are
 not affected, only accepting a new invitation is.
 
+**Taking back a squatted address (CHT-1793).** Since signup takes any
+address on trust, anyone can register someone else's address first.
+With SMTP configured, a signup for an address an account already holds
+(ignoring case) answers 400 `email_registered_mailed` and emails the
+holding account's stored address (never the one typed; an agent's is
+not mailed at all). The mail carries a code only when the holding account is
+replaceable: a person's, active, not a superuser, never verified, and
+referred to by no other row (no team membership, issue, comment,
+document, attachment, API key, agent, session or grant, push device,
+picture, inbox entry or team log row; every foreign key to `users` is
+checked, found from the schema, plus a list of columns without one).
+Otherwise the mail says to sign in or ask an admin to release the
+address. The answer is the same either way, so it says no more than
+"Email already registered" did; only the mailbox learns which it was.
+Both cases also do the same work: the rate limit is checked first,
+under the writer lock and before any row is written (a 429 leaves
+nothing behind), every mail runs the whole replaceability check and the
+same writes, and a code sent back is checked against the address's
+newest mail whether or not it carried a code, with the same 400
+`invalid_verification_code` for every failure.
+Sending the same signup again with `verification_code` set to the code
+deletes the holding account and creates the new one, already verified,
+in one transaction under the writer lock, which re-checks that the
+account is still replaceable and still at that address and spends the
+code (two claimants: the second finds it used). If the account verified
+or gained data after the mail went out, the right code gets 409
+`address_not_releasable` and the account stays. The code is not six
+digits like a verification code: whoever sends wrong codes here is, by
+construction, not the mailbox owner, so it is twelve characters of
+Crockford's base32 (about 60 bits, shown `XXXX-XXXX-XXXX`, read
+ignoring case, spaces and dashes). Guessing that is hopeless at any
+rate, so there is no cap on tries: a wrong code is a 400 that changes
+nothing, and nobody can use up or kill the owner's code. A code lasts
+15 minutes and only the newest mail's code works; an address gets one
+mail a minute and five an hour (429 with `Retry-After`), counted
+separately from verification codes, so signups cannot spend the
+holding account's verification limits. A verified account is never
+replaced. **Without
+SMTP** nothing can prove the mailbox: signup answers "Email already
+registered" and nothing is replaced. Releasing an address that cannot
+be replaced this way is the operator's job, and there is no command
+for it yet.
+
 **When SMTP is configured but failing**, the verification email fails
 as well, and an invitee holding a link they were given by hand still
 cannot accept it (CHT-1828). A team admin can then get a code for that
@@ -396,7 +439,8 @@ then `chaotic system start`); `set` says so. The names it knows are
 `OAUTH_ENABLED`, `APP_BASE_URL`, `FORWARDED_ALLOW_IPS`,
 `MCP_CAPABILITY_URL_ENABLED`, `OAUTH_DCR_ENABLED`, `CORS_ORIGINS`,
 `SMTP_HOST`/`PORT`/`USER`/`PASSWORD`/`FROM`, `PUSH_ALLOW_PRIVATE_ENDPOINTS`,
-`VAPID_PRIVATE_KEY` (see "Push notifications" below), and
+`PUSH_DEVICE_SILENT_DAYS`, `VAPID_PRIVATE_KEY` (see "Push notifications"
+below), and
 `MCP_LEGACY_SHARED_KEY_IDS`/`MCP_LEGACY_RETIRE_DATE` (see "Retiring a
 shared MCP identity" below). Each value is checked by the
 rules the server applies (for `APP_BASE_URL`, only values its OAuth
@@ -941,7 +985,7 @@ app session it was registered with is revoked, or when its account is
 deleted. It also stops getting notifications (Settings shows it as
 paused) once the credential it was last registered with expires, a web
 or CLI login included, or once the VAPID key changes, until the app
-registers it again. Each new device, and each new endpoint for an
+registers it again; and while its app leaves them unanswered (below). Each new device, and each new endpoint for an
 existing one, puts a "New device" entry in the person's inbox, so a
 device registered with a stolen login does not go unnoticed. That
 notice is always pushed to the person's devices: its preference cannot
@@ -991,7 +1035,35 @@ can withdraw a notification that is still current (the entry stays in
 the inbox). It can also hand the app an endpoint of its own choosing,
 which only stops push for that phone. These are properties of Web Push,
 not of Chaotic, and the reason a notification carries no more than a
-kind, an issue identifier and a title. A sign-out that cannot reach the
-server leaves the device registered there until the session lapses;
-the server keeps posting messages the phone can no longer decrypt,
-since sign-out deletes the subscription keys.
+kind, an issue identifier and a title.
+
+A sign-out that cannot reach the server cannot delete the device there,
+and a push service such as ntfy accepts posts to its topic whether or
+not anyone still listens, so the server never hears that the device is
+gone. The messages are unreadable (sign-out deletes the subscription
+keys), but their timing and size would still reach the push service. So
+the server watches for an answer instead (CHT-1664): a signed-in app
+syncs its inbox on every push it receives, which uses its app session.
+The first delivery the push service accepts for a device registered
+with an app session starts a clock. Any later sign of the app answers
+it and stops the clock: a use or a refresh of the session, or a new
+registration. So does one up to 5 minutes *before* the delivery, since
+the server records session use with up to a minute and a half of lag.
+Once a delivery has gone unanswered for `PUSH_DEVICE_SILENT_DAYS`
+(default 7; 0 turns this off), the server sends that device nothing
+more. Until then it keeps posting, so after an offline sign-out that is
+how long the push service still sees traffic for the old device, rather
+than until the session lapses (up to 30 days unused). Days with nothing
+to send count for nothing: the clock starts at the first message the
+app does not answer, and a sign of the app shortly before that message
+(the 5 minutes above) can push the start to the message after it.
+
+The device is not deleted. Settings still lists it, as active, and it
+goes away with its session as before. A phone that was only switched
+off, or could reach the push service but not this server (a server only
+on your LAN or VPN), for that long picks up again by itself: the next
+time the app uses its session (opening it, or a background sync), the
+server sends to it again, and opening the app registers it again as
+the same device, not a new one. The server logs a warning once per
+server process when it stops sending to a device. Devices registered
+with an API key or a web login have no such signal and are not affected.

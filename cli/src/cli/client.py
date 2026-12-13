@@ -788,8 +788,12 @@ class Client:
         return "\n".join(lines)
 
     # Auth
-    def signup(self, name: str, email: str, password: str) -> dict:
-        return self._request("POST", "/auth/signup", {"name": name, "email": email, "password": password})
+    def signup(self, name: str, email: str, password: str, code: str | None = None) -> dict:
+        body = {"name": name, "email": email, "password": password}
+        if code:
+            # The code mailed to an address another account holds (CHT-1793).
+            body["verification_code"] = code
+        return self._request("POST", "/auth/signup", body)
 
     def login(self, email: str, password: str) -> dict:
         return self._request("POST", "/auth/login", {"email": email, "password": password})
@@ -891,9 +895,13 @@ class Client:
 
     def get_team_activity(
         self, team_id: str, skip: int | None = None, limit: int | None = None, action: str | None = None,
+        before: str | None = None,
     ) -> list:
+        """The team's log, newest first; ``before`` (a row id) lists only the rows after it (CHT-1861)."""
         return self._request(
-            "GET", self._with_query(f"/teams/{team_id}/activity", skip=skip, limit=limit, action=action),
+            "GET", self._with_query(
+                f"/teams/{team_id}/activity", skip=skip, limit=limit, action=action, before=before,
+            ),
         )
 
     # Invitations
@@ -1557,11 +1565,12 @@ class Client:
     # Inbox (CHT-1250)
     def get_inbox(
         self, team_id: str | None, unread: bool = False, skip: int = 0, limit: int = 50,
-        kind: list[str] | None = None, include_archived: bool = False,
+        kind: list[str] | None = None, include_archived: bool = False, before: str | None = None,
     ) -> list:
         """List the current user's inbox entries (every team when team_id is
         None), optionally only those of the given kinds (CHT-2031), and
-        with include_archived the archived ones still waiting (CHT-2032)."""
+        with include_archived the archived ones still waiting (CHT-2032).
+        ``before`` (an entry id) lists only the entries after it (CHT-1861)."""
         params: dict = {"skip": skip, "limit": limit}
         if team_id is not None:
             params["team_id"] = team_id
@@ -1571,6 +1580,8 @@ class Client:
             params["kind"] = list(kind)
         if include_archived:
             params["include_archived"] = "true"
+        if before is not None:
+            params["before"] = before
         query = urlencode(params, doseq=True)
         return self._request("GET", f"/inbox?{query}")
 

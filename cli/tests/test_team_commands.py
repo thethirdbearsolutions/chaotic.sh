@@ -252,8 +252,10 @@ class TestTeamActivity:
         for text in ("role", "->", "removed", "u-gone",
                      "new@example.com", "inv-1", "Alice", "Bob"):
             assert text in out, text
-        assert client.get_team_activity.call_args.kwargs == {"skip": 0, "limit": 50, "action": None}
-        assert "--skip" not in out  # fewer rows than the limit: nothing older to page to
+        assert client.get_team_activity.call_args.kwargs == {
+            "skip": 0, "limit": 50, "action": None, "before": None,
+        }
+        assert "--before" not in out  # fewer rows than the limit: nothing older to page to
 
     def test_passes_the_filter_and_paging_and_points_to_the_next_page(self, cli_runner):
         from cli.main import cli, client
@@ -262,8 +264,45 @@ class TestTeamActivity:
         result = cli_runner.invoke(cli, ['team', 'activity', '--action', 'member_removed',
                                          '--limit', '2', '--skip', '4'])
         assert result.exit_code == 0, result.output
-        assert client.get_team_activity.call_args.kwargs == {"skip": 4, "limit": 2, "action": "member_removed"}
-        assert "--skip 6" in result.output
+        assert client.get_team_activity.call_args.kwargs == {
+            "skip": 4, "limit": 2, "action": "member_removed", "before": None,
+        }
+        assert "--before a1" in result.output  # the last row's id (CHT-1861)
+
+    def test_before_pages_from_a_row(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_team_activity = MagicMock(return_value=ACTIVITY[2:])
+        result = cli_runner.invoke(cli, ['team', 'activity', '--before', 'a1', '--limit', '1'])
+        assert result.exit_code == 0, result.output
+        assert client.get_team_activity.call_args.kwargs["before"] == "a1"
+        assert "--before a0" in result.output
+
+    def test_the_hint_carries_the_filters(self, cli_runner):
+        """PR #654 review M1: the next page is of the same list."""
+        from cli.main import cli, client
+
+        client.get_team_activity = MagicMock(return_value=ACTIVITY[:2])
+        result = cli_runner.invoke(cli, ['team', 'activity', '--action', 'member_removed', '--limit', '2'])
+        assert "chaotic team activity --action member_removed --limit 2 --before a1" in " ".join(
+            result.output.split())
+
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_a_server_that_ignores_before_says_to_use_skip(self, cli_runner, as_json):
+        """PR #654 review I1: an older server returns the newest entries
+        again, the cursor among them; following the hint would loop."""
+        from cli.main import cli, client
+
+        client.get_team_activity = MagicMock(return_value=ACTIVITY[:2])
+        args = ['team', 'activity', '--limit', '2', '--before', 'a1'] + (['--json'] if as_json else [])
+        result = cli_runner.invoke(cli, args)
+        assert result.exit_code == 1
+        out = " ".join(result.output.split())
+        assert "predates --before" in out
+        assert "chaotic team activity --limit 2 --skip 2" in out
+        assert "There may be older entries" not in out
+        if as_json:
+            assert "predates --before" in json.loads(result.output)["error"]
 
     def test_rejects_an_unknown_action(self, cli_runner):
         from cli.main import cli, client

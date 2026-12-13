@@ -81,8 +81,8 @@ import io.ktor.http.ParametersBuilder
         * GET /api/api-keys
         * List Api Keys
         * List all API keys for the current user: the ones they hold. For an agent, every key that signs in as it (CHT-1508).
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 1000)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 1000)
          * @return kotlin.collections.List<APIKeyResponse>
         */
             @Suppress("UNCHECKED_CAST")

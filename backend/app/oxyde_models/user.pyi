@@ -34,6 +34,7 @@ class OxydeUser(Model):
     updated_at: datetime
     email_verified_at: datetime | None
     email_folded: str | None
+    first_word_changed_at: datetime | None
     is_agent: bool
     parent_user: OxydeUser | None
     agent_team_id: str | None
@@ -145,6 +146,9 @@ class OxydeUserQuery(Query[OxydeUser]):
         external_ref__iexact: str | None = None,
         external_ref__in: list[str] | None = None,
         external_ref__isnull: bool | None = None,
+        first_word_changed_at: datetime | None = None,
+        first_word_changed_at__in: list[datetime] | None = None,
+        first_word_changed_at__isnull: bool | None = None,
         hashed_password: str | None = None,
         hashed_password__contains: str | None = None,
         hashed_password__icontains: str | None = None,
@@ -337,6 +341,9 @@ class OxydeUserQuery(Query[OxydeUser]):
         external_ref__iexact: str | None = None,
         external_ref__in: list[str] | None = None,
         external_ref__isnull: bool | None = None,
+        first_word_changed_at: datetime | None = None,
+        first_word_changed_at__in: list[datetime] | None = None,
+        first_word_changed_at__isnull: bool | None = None,
         hashed_password: str | None = None,
         hashed_password__contains: str | None = None,
         hashed_password__icontains: str | None = None,
@@ -438,7 +445,7 @@ class OxydeUserQuery(Query[OxydeUser]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["agent_project_id", "-agent_project_id", "agent_team_id", "-agent_team_id", "avatar_url", "-avatar_url", "bio", "-bio", "can_register", "-can_register", "created_at", "-created_at", "email", "-email", "email_folded", "-email_folded", "email_verified_at", "-email_verified_at", "external_ref", "-external_ref", "hashed_password", "-hashed_password", "id", "-id", "is_active", "-is_active", "is_agent", "-is_agent", "is_superuser", "-is_superuser", "kind", "-kind", "name", "-name", "parent_user", "-parent_user", "parent_user_id", "-parent_user_id", "pronouns", "-pronouns", "registered_by_id", "-registered_by_id", "tagline", "-tagline", "updated_at", "-updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["agent_project_id", "-agent_project_id", "agent_team_id", "-agent_team_id", "avatar_url", "-avatar_url", "bio", "-bio", "can_register", "-can_register", "created_at", "-created_at", "email", "-email", "email_folded", "-email_folded", "email_verified_at", "-email_verified_at", "external_ref", "-external_ref", "first_word_changed_at", "-first_word_changed_at", "hashed_password", "-hashed_password", "id", "-id", "is_active", "-is_active", "is_agent", "-is_agent", "is_superuser", "-is_superuser", "kind", "-kind", "name", "-name", "parent_user", "-parent_user", "parent_user_id", "-parent_user_id", "pronouns", "-pronouns", "registered_by_id", "-registered_by_id", "tagline", "-tagline", "updated_at", "-updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -454,7 +461,7 @@ class OxydeUserQuery(Query[OxydeUser]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "first_word_changed_at", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -478,7 +485,7 @@ class OxydeUserQuery(Query[OxydeUser]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "first_word_changed_at", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -486,11 +493,11 @@ class OxydeUserQuery(Query[OxydeUser]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "first_word_changed_at", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> "OxydeUserQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"], flat: bool = False) -> "OxydeUserQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "first_word_changed_at", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"], flat: bool = False) -> "OxydeUserQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -702,6 +709,9 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         external_ref__iexact: str | None = None,
         external_ref__in: list[str] | None = None,
         external_ref__isnull: bool | None = None,
+        first_word_changed_at: datetime | None = None,
+        first_word_changed_at__in: list[datetime] | None = None,
+        first_word_changed_at__isnull: bool | None = None,
         hashed_password: str | None = None,
         hashed_password__contains: str | None = None,
         hashed_password__icontains: str | None = None,
@@ -894,6 +904,9 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         external_ref__iexact: str | None = None,
         external_ref__in: list[str] | None = None,
         external_ref__isnull: bool | None = None,
+        first_word_changed_at: datetime | None = None,
+        first_word_changed_at__in: list[datetime] | None = None,
+        first_word_changed_at__isnull: bool | None = None,
         hashed_password: str | None = None,
         hashed_password__contains: str | None = None,
         hashed_password__icontains: str | None = None,
@@ -995,11 +1008,11 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> OxydeUserQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "first_word_changed_at", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"]) -> OxydeUserQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"], flat: bool = False) -> OxydeUserQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["agent_project_id", "agent_team_id", "avatar_url", "bio", "can_register", "created_at", "email", "email_folded", "email_verified_at", "external_ref", "first_word_changed_at", "hashed_password", "id", "is_active", "is_agent", "is_superuser", "kind", "name", "parent_user", "parent_user_id", "pronouns", "registered_by_id", "tagline", "updated_at"], flat: bool = False) -> OxydeUserQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -1160,6 +1173,7 @@ class OxydeUserManager(QueryManager[OxydeUser]):
         email_folded: str | None = None,
         email_verified_at: datetime | None = None,
         external_ref: str | None = None,
+        first_word_changed_at: datetime | None = None,
         hashed_password: str | None = None,
         id: str | None = None,
         is_active: bool | None = None,

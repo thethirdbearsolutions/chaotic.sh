@@ -940,6 +940,21 @@ without letting anyone take another's handle:
   and `@claude` still reaches a person named Claude. Any other overlap
   between a person and an agent (a person renamed `claude-mcp`, an agent
   named "Ethan") reaches nobody, so neither can take the other's handle.
+  People come first only if they had the word before the agents did: a
+  person who renames themselves "Claude Evil" beside an agent "Claude
+  MCP" does not take `@claude`, which keeps reaching the agent; they are
+  `@claude-evil`. A person counts from their last rename that changed
+  their first word (never renamed: from the start). The agents count
+  from the earliest of the team's agents on the word, deactivated ones
+  included, so deleting and recreating an agent, or reconnecting a
+  connector, does not hand the word over. A person never loses their
+  first word to an agent or session they own or registered. A person
+  who renamed in late does not count beside one who did not either:
+  with "Claude Shannon", a renamed "Claude Evil" and an agent "Claude
+  MCP", `@claude` reaches Claude Shannon alone and warns nobody. A
+  rename made before this rule shipped (CHT-1740) was not recorded, so
+  such a person keeps the short handle until they next change their
+  first word.
 - An idle session identity (keys unused for 7 days) is still reached by
   its own handle but claims no shared first word, so old sessions do not
   make `@claude` ambiguous. A deactivated agent is not mentionable.

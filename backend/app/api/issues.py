@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, status, Query
 from app.auth.access import reads, writes
 from app.auth.actor import is_human_request as actor_is_human_request
+from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
@@ -625,7 +626,7 @@ async def list_ready_issues(
     team_id: str | None = None,
     mine: bool = False,
     include_assigned: bool = False,
-    limit: int = 50,
+    limit: LimitParam = 50,
 ) -> list[IssueResponse]:
     """What can I start right now (CHT-1245) -- the agent's first
     shell-out. Not directly routed here: canonical routes are the
@@ -690,8 +691,8 @@ async def query_issues(
     where: str | None = None,
     filter_json: str | None = None,
     order: str | None = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> IssueQueryResponse:
     """Run an issue query (CHT-1718). Not routed here: the routes are
     ``GET /projects/{project_id}/issues/query`` and
@@ -766,8 +767,8 @@ async def list_issues(
     sort_by: Annotated[str | None, Query(pattern="^(created|updated|priority|status|title|estimate|random)$")] = None,
     order: Annotated[str | None, Query(pattern="^(asc|desc)$")] = None,
     fields: Annotated[str | None, Query(pattern="^(full|list)$")] = None,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ) -> list[IssueResponse]:
     """List issues with filters. Pass multiple status/priority/label values to filter by multiple values.
 
@@ -922,8 +923,8 @@ async def search_issues(
     current_user: CurrentUser,
     project_id: str | None = None,
     issue_status: IssueStatus | None = None,
-    skip: int = 0,
-    limit: int = 50,
+    skip: SkipParam = 0,
+    limit: LimitParam = 50,
 ):
     """Search issues by title, description, or identifier.
 
@@ -1217,7 +1218,7 @@ async def list_team_comments(
     team_id: str,
     current_user: CurrentUser,
     project_id: str | None = None,
-    skip: Annotated[int, Query(ge=0)] = 0,
+    skip: Annotated[int, Query(ge=0, le=MAX_PAGE_NUMBER)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[TeamCommentResponse]:
     """List recent comments for a team (both issue and document comments).
@@ -1553,7 +1554,7 @@ async def remove_label_from_issue(
 async def get_epic_overview(
     issue_id: str,
     current_user: CurrentUser,
-    activity_skip: Annotated[int, Query(ge=0)] = 0,
+    activity_skip: Annotated[int, Query(ge=0, le=MAX_PAGE_NUMBER)] = 0,
     activity_limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> EpicOverviewResponse:
     """The epic-wide picture for its page (CHT-2097): every ticket under
@@ -1608,8 +1609,8 @@ async def get_epic_overview(
 async def list_activities(
     issue_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 50,
+    skip: SkipParam = 0,
+    limit: LimitParam = 50,
 ):
     """List activities for an issue."""
     issue_service = IssueService()
@@ -1690,8 +1691,8 @@ async def _get_issue_checked(issue_id: str, current_user) -> "Issue":
 async def list_description_revisions(
     issue_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[IssueDescriptionRevisionListItem]:
     """List description revisions for an issue, newest first."""
     limit = min(limit, 10000)
@@ -1748,8 +1749,8 @@ async def get_description_revision(
 async def list_sub_issues(
     issue_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[IssueResponse]:
     """List sub-issues for an issue."""
     issue_service = IssueService()
@@ -1830,9 +1831,10 @@ async def _with_recipients(issue_service: IssueService, responses: list) -> list
 async def list_comments(
     issue_id: str,
     current_user: CurrentUser,
-    skip: Annotated[int, Query(ge=0)] = 0,
-    # No upper bound: released CLIs page at 1000 (fetch_all_comments).
-    limit: Annotated[int, Query(ge=1)] = 100,
+    skip: Annotated[int, Query(ge=0, le=MAX_PAGE_NUMBER)] = 0,
+    # No page-size cap: released CLIs page at 1000 (fetch_all_comments).
+    # MAX_PAGE_NUMBER only keeps it inside a SQL integer (CHT-1861).
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_NUMBER)] = 100,
     after: str | None = None,
     since: datetime | None = None,
 ) -> list[IssueCommentResponse]:
@@ -2061,8 +2063,8 @@ async def create_relation(
 async def list_relations(
     issue_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ) -> list[IssueRelationResponse]:
     """List all relations for an issue."""
     issue_service = IssueService()

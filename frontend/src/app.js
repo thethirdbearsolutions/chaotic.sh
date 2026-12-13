@@ -24,22 +24,14 @@ import {
     clearPriorityFilter,
     clearLabelFilter,
     clearExcludeLabelFilter,
-    updateLabelFilterLabel,
-    updateExcludeLabelFilterLabel,
-    populateLabelFilter,
-    loadFiltersFromUrl,
     toggleFilterMenu,
     toggleDisplayMenu,
     closeAllFilterMenus,
-    initFilterBar,
-    updateSprintFilter,
     loadIssues,
+    enterIssuesView,
     debounceSearch,
     filterIssues,
     updateGroupBy,
-    showCachedIssuesOrSkeleton,
-    getSelectedLabels,
-    getExcludedLabels,
 } from './issues-view.js';
 import { loadQueryView, setQueryScope } from './query-view.js';
 import { loadInbox, toggleInboxEntryElementExpand, collapseInboxExpand, archiveInboxEntryElement, applyInboxKindFromUrl } from './inbox.js';
@@ -249,70 +241,7 @@ registerViews({
         loadInbox({ focusFirst: true });
     },
     'issues': () => {
-        // Load filters from URL if present
-        loadFiltersFromUrl();
-        // Replace the previous project/view's rows synchronously, before the
-        // async label/sprint filter population below (CHT-1211 item 8):
-        // with the rows this view showed last time when the store has them,
-        // so Back and switching views paint at once (CHT-1894), else the
-        // skeleton. loadIssues() below refreshes them.
-        showCachedIssuesOrSkeleton();
-        // Initialize filter bar chips and badge
-        initFilterBar();
-        // The label and sprint options load beside the issues. The issues
-        // wait for them only when the address filters by a label or a
-        // sprint, or a sprint is already picked: the request is built from
-        // those options then. Otherwise the wait was a round trip on every
-        // entry to the view, boot included (CHT-1971).
-        const urlParams = new URLSearchParams(window.location.search);
-        const labelIds = urlParams.getAll('label');
-        const excludeLabelIds = urlParams.getAll('exclude_label');
-        const urlSprint = urlParams.get('sprint');
-        // Checked labels count even with none in the address: Back from
-        // Board keeps this view's query string, and the dropdown keeps its
-        // checks until populateLabelFilter() rebuilds it (PR #506 review I1).
-        const needsOptions = labelIds.length > 0 || excludeLabelIds.length > 0 || !!urlSprint
-            || !!document.getElementById('sprint-filter')?.value
-            || getSelectedLabels().length > 0 || getExcludedLabels().length > 0;
-        if (!needsOptions) loadIssues();
-        const labelsReady = populateLabelFilter().then(() => {
-            // Re-apply label filter from URL after options are loaded
-            if (labelIds.length > 0) {
-                const dropdown = document.getElementById('label-filter-dropdown');
-                if (dropdown) {
-                    const checkboxes = dropdown.querySelectorAll('input[type="checkbox"]');
-                    checkboxes.forEach(cb => {
-                        cb.checked = labelIds.includes(cb.value);
-                    });
-                    updateLabelFilterLabel();
-                }
-            }
-            if (excludeLabelIds.length > 0) {
-                const dropdown = document.getElementById('exclude-label-filter-dropdown');
-                if (dropdown) {
-                    const checkboxes = dropdown.querySelectorAll('input[type="checkbox"]');
-                    checkboxes.forEach(cb => {
-                        cb.checked = excludeLabelIds.includes(cb.value);
-                    });
-                    updateExcludeLabelFilterLabel();
-                }
-            }
-        });
-        // Update sprint filter based on selected project
-        const sprintsReady = updateSprintFilter().then(() => {
-            // Re-apply sprint filter from URL after options are loaded
-            if (urlSprint) {
-                const sprintFilter = document.getElementById('sprint-filter');
-                if (sprintFilter) sprintFilter.value = urlSprint;
-            }
-        });
-        // A failed option load still loads the issues (review I2).
-        if (needsOptions) {
-            Promise.allSettled([labelsReady, sprintsReady]).then(() => loadIssues());
-        } else {
-            labelsReady.catch((e) => console.error('Failed to populate label filter:', e));
-            sprintsReady.catch((e) => console.error('Failed to update sprint filter:', e));
-        }
+        enterIssuesView();
     },
     'query': () => {
         loadQueryView();

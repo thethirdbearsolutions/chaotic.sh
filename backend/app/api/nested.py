@@ -60,6 +60,7 @@ from typing import Annotated
 from fastapi import APIRouter, status, Query
 
 from app.auth.access import reads, writes
+from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.schemas.project import ProjectCreate, ProjectResponse
@@ -101,7 +102,7 @@ async def create_team_project(team_id: str, project_in: ProjectCreate, current_u
 
 @router.get("/teams/{team_id}/projects", response_model=list[ProjectResponse])
 @reads
-async def list_team_projects(team_id: str, current_user: CurrentUser, skip: int = 0, limit: int = 100):
+async def list_team_projects(team_id: str, current_user: CurrentUser, skip: SkipParam = 0, limit: LimitParam = 100):
     """List a team's projects (CHT-1223). Replaces ``GET /projects?team_id=...``."""
     return await _projects.list_projects(team_id=team_id, current_user=current_user, skip=skip, limit=limit)
 
@@ -115,7 +116,7 @@ async def create_team_label(team_id: str, label_in: LabelCreate, current_user: C
 
 @router.get("/teams/{team_id}/labels", response_model=list[LabelResponse])
 @reads
-async def list_team_labels(team_id: str, current_user: CurrentUser, skip: int = 0, limit: int = 100):
+async def list_team_labels(team_id: str, current_user: CurrentUser, skip: SkipParam = 0, limit: LimitParam = 100):
     """List a team's labels (CHT-1223). Replaces ``GET /labels?team_id=...``."""
     return await _labels.list_labels(team_id=team_id, current_user=current_user, skip=skip, limit=limit)
 
@@ -135,8 +136,8 @@ async def list_team_documents(
     project_id: str | None = None,
     sprint_id: str | None = None,
     search: str | None = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ):
     """List a team's documents (CHT-1223). Replaces ``GET /documents?team_id=...``.
 
@@ -188,7 +189,7 @@ async def list_project_ready_issues(
     current_user: CurrentUser,
     mine: bool = False,
     include_assigned: bool = False,
-    limit: int = 50,
+    limit: LimitParam = 50,
 ):
     """What can I start right now, project-scoped (CHT-1245). New
     endpoint, path-nested from the start per CHT-1223's convention --
@@ -206,7 +207,7 @@ async def list_team_ready_issues(
     current_user: CurrentUser,
     mine: bool = False,
     include_assigned: bool = False,
-    limit: int = 50,
+    limit: LimitParam = 50,
 ):
     """What can I start right now, team-wide -- ``--all-projects`` (CHT-1245)."""
     return await _issues.list_ready_issues(
@@ -223,7 +224,6 @@ _FilterParam = Annotated[
     str | None, Query(alias="filter", max_length=issue_query.MAX_FILTER_JSON_LENGTH),
 ]
 _OrderParam = Annotated[str | None, Query(max_length=issue_query.MAX_ORDER_LENGTH)]
-_SkipParam = Annotated[int, Query(ge=0)]
 _LimitParam = Annotated[int, Query(ge=1, le=1000)]
 
 
@@ -235,7 +235,7 @@ async def query_project_issues(
     where: _WhereParam = None,
     filter_json: _FilterParam = None,
     order: _OrderParam = None,
-    skip: _SkipParam = 0,
+    skip: SkipParam = 0,
     limit: _LimitParam = 100,
 ) -> IssueQueryResponse:
     """Run an issue query in one project (CHT-1718; docs/issue-query.md)."""
@@ -253,7 +253,7 @@ async def query_team_issues(
     where: _WhereParam = None,
     filter_json: _FilterParam = None,
     order: _OrderParam = None,
-    skip: _SkipParam = 0,
+    skip: SkipParam = 0,
     limit: _LimitParam = 100,
 ) -> IssueQueryResponse:
     """Run an issue query across every project of a team (CHT-1718)."""
@@ -305,8 +305,8 @@ async def list_project_sprints(
     project_id: str,
     current_user: CurrentUser,
     sprint_status: SprintStatus | None = None,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ):
     """List a project's sprints (CHT-1223). Replaces ``GET /sprints?project_id=...``.
 
@@ -333,8 +333,8 @@ async def list_project_rituals(
     project_id: str,
     current_user: CurrentUser,
     include_inactive: bool = False,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ):
     """List a project's rituals (CHT-1223). Replaces ``GET /rituals?project_id=...``."""
     return await _rituals.list_rituals(

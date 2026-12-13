@@ -303,7 +303,7 @@ import io.ktor.http.ParametersBuilder
          * @param projectId  
          * @param mine  (optional, default to false)
          * @param includeAssigned  (optional, default to false)
-         * @param limit  (optional, default to 50)
+         * @param limit The most rows to return. (optional, default to 50)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -342,8 +342,8 @@ import io.ktor.http.ParametersBuilder
         * List a project&#39;s rituals (CHT-1223). Replaces &#x60;&#x60;GET /rituals?project_id&#x3D;...&#x60;&#x60;.
          * @param projectId  
          * @param includeInactive  (optional, default to false)
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 1000)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 1000)
          * @return kotlin.collections.List<RitualResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -382,8 +382,8 @@ import io.ktor.http.ParametersBuilder
         * List a project&#39;s sprints (CHT-1223). Replaces &#x60;&#x60;GET /sprints?project_id&#x3D;...&#x60;&#x60;.  &#x60;&#x60;sprint_status&#x60;&#x60; filters by status (e.g. &#x60;&#x60;active&#x60;&#x60;); dropping it silently made callers like &#x60;&#x60;chaotic sprint transactions&#x60;&#x60; (no-arg) resolve the wrong sprint (CHT-1295).
          * @param projectId  
          * @param sprintStatus  (optional)
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<SprintResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -424,8 +424,8 @@ import io.ktor.http.ParametersBuilder
          * @param projectId  (optional)
          * @param sprintId  (optional)
          * @param search  (optional)
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<DocumentResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -501,8 +501,8 @@ import io.ktor.http.ParametersBuilder
         * List Team Labels
         * List a team&#39;s labels (CHT-1223). Replaces &#x60;&#x60;GET /labels?team_id&#x3D;...&#x60;&#x60;.
          * @param teamId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<LabelResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -539,8 +539,8 @@ import io.ktor.http.ParametersBuilder
         * List Team Projects
         * List a team&#39;s projects (CHT-1223). Replaces &#x60;&#x60;GET /projects?team_id&#x3D;...&#x60;&#x60;.
          * @param teamId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<ProjectResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -579,7 +579,7 @@ import io.ktor.http.ParametersBuilder
          * @param teamId  
          * @param mine  (optional, default to false)
          * @param includeAssigned  (optional, default to false)
-         * @param limit  (optional, default to 50)
+         * @param limit The most rows to return. (optional, default to 50)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -620,7 +620,7 @@ import io.ktor.http.ParametersBuilder
          * @param `where`  (optional)
          * @param filter  (optional)
          * @param order  (optional)
-         * @param skip  (optional, default to 0)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
          * @param limit  (optional, default to 100)
          * @return IssueQueryResponse
         */
@@ -664,7 +664,7 @@ import io.ktor.http.ParametersBuilder
          * @param `where`  (optional)
          * @param filter  (optional)
          * @param order  (optional)
-         * @param skip  (optional, default to 0)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
          * @param limit  (optional, default to 100)
          * @return IssueQueryResponse
         */

@@ -2138,8 +2138,39 @@ describe('issues-view', () => {
 
         it('does nothing when no team', async () => {
             getCurrentTeam.mockReturnValue(null);
-            await populateLabelFilter();
+            expect(await populateLabelFilter()).toBe(false);
             expect(api.getLabels).not.toHaveBeenCalled();
+        });
+
+        // CHT-1784: in-app navigation reaches /issues without label= in
+        // the address; the checks are the only record of the choice.
+        it('keeps checked labels that still exist across a reload of the options', async () => {
+            api.getLabels.mockResolvedValue([
+                { id: 'lbl-1', name: 'Bug', color: '#ff0000' },
+                { id: 'lbl-2', name: 'Feature', color: '#00ff00' },
+            ]);
+            expect(await populateLabelFilter()).toBe(true);
+            document.querySelector('#label-filter-dropdown input[value="lbl-2"]').checked = true;
+            document.querySelector('#exclude-label-filter-dropdown input[value="lbl-1"]').checked = true;
+            api.getLabels.mockResolvedValue([
+                { id: 'lbl-2', name: 'Feature', color: '#00ff00' },
+                { id: 'lbl-3', name: 'Docs', color: '#0000ff' },
+            ]);
+            await populateLabelFilter();
+            expect(getSelectedLabels()).toEqual(['lbl-2']);
+            expect(getExcludedLabels()).toEqual([]);
+            expect(document.querySelector('#label-filter-dropdown .multi-select-label').textContent)
+                .toBe('Feature');
+        });
+
+        it('leaves the dropdowns as they were and says so when the fetch fails', async () => {
+            api.getLabels.mockResolvedValue([{ id: 'lbl-1', name: 'Bug', color: '#ff0000' }]);
+            await populateLabelFilter();
+            document.querySelector('#label-filter-dropdown input[value="lbl-1"]').checked = true;
+            api.getLabels.mockRejectedValue(new Error('down'));
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            expect(await populateLabelFilter()).toBe(false);
+            expect(getSelectedLabels()).toEqual(['lbl-1']);
         });
     });
 

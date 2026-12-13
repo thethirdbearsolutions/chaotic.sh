@@ -13,6 +13,20 @@ class TestSignup:
         with pytest.raises(APIError):
             unauthenticated_client.signup("Dup", "e2e@example.com", "password123")
 
+    def test_a_code_for_a_free_address_is_ignored(self, unauthenticated_client):
+        """CHT-1793: the server takes verification_code; a free address
+        gets an ordinary, unverified account."""
+        result = unauthenticated_client.signup("Ada", "ada@example.com", "password123", "123456")
+        assert result["email"] == "ada@example.com"
+        assert result["email_verified_at"] is None
+
+    def test_without_smtp_a_code_takes_nothing(self, unauthenticated_client, test_user):
+        """CHT-1793: no SMTP, so no mailbox can be proved: the holder stays."""
+        with pytest.raises(APIError) as caught:
+            unauthenticated_client.signup("Dup", "e2e@example.com", "password123", "123456")
+        assert caught.value.status_code == 400
+        assert caught.value.detail == "Email already registered"
+
 
 class TestLogin:
     def test_login_valid_credentials(self, unauthenticated_client, test_user):

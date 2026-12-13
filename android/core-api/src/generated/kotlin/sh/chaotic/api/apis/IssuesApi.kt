@@ -514,8 +514,8 @@ import io.ktor.http.ParametersBuilder
         * List Activities
         * List activities for an issue.
          * @param issueId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 50)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 50)
          * @return kotlin.collections.List<IssueActivityResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -594,8 +594,8 @@ import io.ktor.http.ParametersBuilder
         * List Description Revisions
         * List description revisions for an issue, newest first.
          * @param issueId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<IssueDescriptionRevisionListItem>
         */
             @Suppress("UNCHECKED_CAST")
@@ -650,8 +650,8 @@ import io.ktor.http.ParametersBuilder
          * @param sortBy  (optional)
          * @param order  (optional)
          * @param fields  (optional)
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 1000)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 1000)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -707,8 +707,8 @@ import io.ktor.http.ParametersBuilder
         * List Relations
         * List all relations for an issue.
          * @param issueId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 1000)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 1000)
          * @return kotlin.collections.List<IssueRelationResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -745,8 +745,8 @@ import io.ktor.http.ParametersBuilder
         * List Sub Issues
         * List sub-issues for an issue.
          * @param issueId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -947,8 +947,8 @@ import io.ktor.http.ParametersBuilder
          * @param q  
          * @param projectId  (optional)
          * @param issueStatus  (optional)
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 50)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 50)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
