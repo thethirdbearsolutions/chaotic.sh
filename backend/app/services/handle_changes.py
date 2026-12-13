@@ -12,7 +12,10 @@ touches, before it, and compares them with the same teams after it. It
 asks the ``MentionDirectory`` both times and never applies the rules
 itself. The routes take SQLite's writer lock first and run the snapshot,
 the write and ``finish`` in that one transaction, so no other write
-lands between the two snapshots and is blamed on this one.
+lands between the two snapshots and is blamed on this one. The lock is
+held for a few queries per team the renamed principal is in (two
+snapshots and the team's open notices), so a person in many teams holds
+it longer; every other writer waits on SQLite's busy timeout meanwhile.
 
 What it reports:
 
@@ -33,12 +36,13 @@ handle) and ``handle_was`` (the handle it is about). A recipient has at
 most one open notice per principal and team, and it is never left
 wrong: every watched change recomputes each open notice in the team from
 the directory as it now stands. It is settled once ``handle_was``
-reaches its principal again, when the principal is renamed (the old
-handle went with its old name), deactivated, deleted or removed, or when
-the recipient left the team; otherwise it is rewritten to say the
-handle that reaches the principal now (``InboxService.
-write_handle_notice``). Deactivating or deleting an agent and removing a
-member settle the team's notices too (``sweep_team``).
+reaches its principal again, when a rename changes the principal's own
+handles (the old handle went with its old name), when it is deactivated,
+deleted or removed, or when the recipient left the team; otherwise it is
+rewritten to say the handle that reaches the principal now
+(``InboxService.write_handle_notice``). Deactivating or deleting an
+agent, removing a member and deleting an account settle the team's
+notices too (``sweep_team``).
 
 Not watched, so they move handles silently (docs/agents.md lists them):
 creating, reactivating or registering an agent, and a session identity
@@ -150,7 +154,8 @@ class _Team:
     """One team, after a change: works out the plan."""
 
     def __init__(self, team, after: _Snapshot, open_notices: list, *, renamed_id: str | None,
-                 old_name: str | None, cause: str | None, source_id: str | None) -> None:
+                 old_name: str | None, cause: str | None, source_id: str | None,
+                 settle_id: str | None = None, quiet_id: str | None = None) -> None:
         self.team = team
         self.after = after
         self.open = open_notices
@@ -158,6 +163,12 @@ class _Team:
         self.old_name = old_name
         self.cause = cause
         self.source_id = source_id
+        # A principal whose own handles this rename changed: its old
+        # handle went with its old name, so its notices are settled.
+        self.settle_id = settle_id
+        # Who made the change and has the warnings in the response: a
+        # rewrite of their own notice keeps its read state (review R3).
+        self.quiet_id = quiet_id
 
     def namer(self, you: str | None) -> _Namer:
         return _Namer(self.after, you=you, renamed_id=self.renamed_id, old_name=self.old_name)
@@ -180,29 +191,40 @@ class _Team:
         plan.write.append(dict(
             existing=existing, recipient_user_id=recipient_id, team_id=self.team.id,
             project_id=getattr(subject, "agent_project_id", None) if subject.is_agent else None,
-            handle_user_id=subject.id, handle_was=handle_was, source_user_id=self.source_id,
-            title=title, state=state, cause=self.cause,
+            handle_user_id=subject.id, handle_was=handle_was, handle_now=now, source_user_id=self.source_id,
+            title=title, state=state, cause=self.cause, quiet=recipient_id == self.quiet_id,
         ))
 
     def recompute(self, plan: _Plan) -> set[tuple[str, str]]:
         """Settle or rewrite each open notice from the directory as it
-        now stands; the (recipient, principal) pairs left open."""
+        now stands; the (recipient, principal) pairs left open.
+
+        Settled: the principal is gone, or this rename changed its own
+        handles, or the recipient left, or `handle_was` reaches the
+        principal again while the notice says to use another handle (a
+        newcomer's notice says to use the handle they joined with, so it
+        stays until that moves). Otherwise rewritten, which changes it
+        only when the handle to use changed."""
         kept: set[tuple[str, str]] = set()
         directory = self.after.directory
         for entry in self.open:
             subject = self.after.users.get(entry.handle_user_id)
             gone = subject is None or directory.handle_for(subject.id) is None
+            restored = (
+                not gone and entry.handle_was is not None and entry.handle_now != entry.handle_was
+                and directory.resolve(entry.handle_was) == subject.id
+            )
             if (
-                gone or entry.handle_user_id == self.renamed_id
+                gone or restored or entry.handle_user_id == self.settle_id
                 or entry.recipient_user_id not in self.after.users
-                or (entry.handle_was is not None and directory.resolve(entry.handle_was) == subject.id)
             ):
                 plan.resolve.append(entry)
                 continue
             kept.add((entry.recipient_user_id, entry.handle_user_id))
-            if entry.handle_was is not None:
-                self.notice(plan, subject=subject, recipient_id=entry.recipient_user_id,
-                            handle_was=entry.handle_was, existing=entry)
+            if entry.handle_was == entry.handle_now == directory.handle_for(subject.id):
+                continue  # a newcomer's notice, still true
+            self.notice(plan, subject=subject, recipient_id=entry.recipient_user_id,
+                        handle_was=entry.handle_was, existing=entry)
         return kept
 
 
@@ -284,9 +306,16 @@ class HandleWatch:
 
                 after = await _snapshot(team.id)
                 open_notices = await InboxService().open_handle_notices(team.id)
-                view = _Team(team, after, open_notices, renamed_id=None if joined else subject.id,
-                             old_name=old_name, cause=cause, source_id=None if joined else actor.id)
-                plan = self._plan(view, self._before[team.id], subject=subject, actor=actor, joined=joined)
+                before = self._before[team.id]
+                own_moved = not joined and (
+                    before.directory.named_handles(subject.id) != after.directory.named_handles(subject.id)
+                )
+                view = _Team(
+                    team, after, open_notices, renamed_id=None if joined else subject.id,
+                    old_name=old_name, cause=cause, source_id=None if joined else actor.id,
+                    settle_id=subject.id if own_moved else None, quiet_id=None if joined else actor.id,
+                )
+                plan = self._plan(view, before, subject=subject, actor=actor, joined=joined)
             except Exception:
                 logger.exception("Could not report @handle changes in team=%s", team.id)
                 continue
@@ -336,7 +365,7 @@ class HandleWatch:
         elif joined and losses and subject.id in after.users:
             handle = after.directory.handle_for(subject.id)
             view.notice(
-                plan, subject=subject, recipient_id=subject.id, handle_was=None,
+                plan, subject=subject, recipient_id=subject.id, handle_was=handle,
                 state=(
                     f"Your name collides with a teammate's handle in {view.team.key}; you are reached as "
                     f"@{handle}. " + " ".join(losses)
@@ -370,17 +399,23 @@ async def sweep_team(team_id: str) -> None:
     from app.services.inbox_service import InboxService
     from app.services.team_service import TeamService
 
+    from app.db.transactions import atomic
+
     try:
-        open_notices = await InboxService().open_handle_notices(team_id)
-        if not open_notices:
-            return
-        team = await TeamService().get_by_id(team_id)
-        if team is None:
-            return
-        view = _Team(team, await _snapshot(team_id), open_notices, renamed_id=None, old_name=None,
-                     cause=None, source_id=None)
-        plan = _Plan()
-        view.recompute(plan)
-        await _apply(plan)
+        # Under the writer lock, as a watched write is, so a rename
+        # cannot commit between this read and its rewrite (review R4).
+        async with atomic():
+            await take_writer_lock()
+            open_notices = await InboxService().open_handle_notices(team_id)
+            if not open_notices:
+                return
+            team = await TeamService().get_by_id(team_id)
+            if team is None:
+                return
+            view = _Team(team, await _snapshot(team_id), open_notices, renamed_id=None, old_name=None,
+                         cause=None, source_id=None)
+            plan = _Plan()
+            view.recompute(plan)
+            await _apply(plan)
     except Exception:
         logger.exception("Could not settle the @handle notices of team=%s", team_id)

@@ -230,8 +230,8 @@ class TestFailures:
             existing=None, recipient_user_id=test_user.id, team_id=test_team.id, project_id=None,
             handle_user_id=mcp.id, handle_was="claude-mcp", source_user_id=None, cause=None,
         )
-        await InboxService().write_handle_notice(**notice, title="first", state="One.")
-        await InboxService().write_handle_notice(**notice, title="second", state="Two.")
+        await InboxService().write_handle_notice(**notice, handle_now="claude", title="first", state="One.")
+        await InboxService().write_handle_notice(**notice, handle_now="claude.1", title="second", state="Two.")
 
         rows = await _open_about(mcp.id)
         assert [(r.title, r.body) for r in rows] == [("second", "Two.")]
@@ -295,7 +295,8 @@ class TestTeamJoin:
             "no one. Last change: Claude MCP joined the team.",
         )
         own = await OxydeInboxEntry.objects.get(recipient_user_id=joiner.id)
-        assert own.handle_user_id == joiner.id and own.source_user_id is None and own.handle_was is None
+        assert own.handle_user_id == joiner.id and own.source_user_id is None
+        assert own.handle_was == own.handle_now == "claude"
 
     async def test_an_owner_no_longer_in_the_team_is_not_told(
         self, client, test_team, test_user, test_user2, auth_headers2,
@@ -477,4 +478,121 @@ class TestKeptTrue:
 
         assert r.status_code == 204, r.text
         assert await _handle(test_team, mcp.id) == "claude-mcp"
+        assert await _open_about(mcp.id) == []
+
+
+class TestKeptTrueReReview:
+    """PR #656 re-review: R1, R2, R3, R4, R5."""
+
+    async def test_a_newcomers_notice_follows_their_handle_when_it_moves(
+        self, client, test_team, test_user, auth_headers, auth_headers2,
+    ):
+        """R1: the newcomer's notice is recomputed like the rest."""
+        joiner = await OxydeUser.objects.get(email="test2@example.com")
+        joiner.name = "Claude MCP"
+        await joiner.save(update_fields={"name"})
+        await _agent(test_team.id, "Claude MCP", owner=test_user)
+        await _invite_and_accept(client, test_team, auth_headers, joiner)
+        [own] = await _open_about(joiner.id)
+        assert own.title == "Your @handle in TEST is now @claude"
+        await OxydeInboxEntry.objects.filter(id=own.id).update(read_at=own.created_at)
+
+        await _rename_me(client, auth_headers, "Claude Zed")
+
+        now = await _handle(test_team, joiner.id)
+        assert now == f"claude.{_hex(joiner)}"
+        [own] = await _open_about(joiner.id)
+        assert own.title == f"Your @handle in TEST is now @{now}"
+        assert own.body.startswith("@claude does not reach you:") and own.read_at is None
+
+    async def test_a_newcomers_notice_stays_while_still_true(
+        self, client, test_team, test_user, auth_headers, auth_headers2,
+    ):
+        joiner = await OxydeUser.objects.get(email="test2@example.com")
+        joiner.name = "Claude MCP"
+        await joiner.save(update_fields={"name"})
+        await _agent(test_team.id, "Claude MCP", owner=test_user)
+        await _invite_and_accept(client, test_team, auth_headers, joiner)
+
+        await _rename_me(client, auth_headers, "Ada Lovelace")  # moves nothing of theirs
+
+        assert len(await _open_about(joiner.id)) == 1
+
+    async def test_a_rename_that_keeps_ones_handles_keeps_ones_notices(self, client, test_team, test_user):
+        """R2: a case-only rename changes no handle, so the notice about
+        @test, which still reaches no one, stays open."""
+        from app.utils.security import create_access_token
+
+        bob = await OxydeUser.objects.create(
+            email="bob@example.com", hashed_password=get_password_hash("pw-12345678"), name="Bob Smith",
+        )
+        await _join(test_team, bob)
+        await _rename_me(client, {"Authorization": f"Bearer {create_access_token(data={'sub': bob.id})}"},
+                         "Test Evil")
+        assert len(await _open_about(test_user.id)) == 1
+        mine = {"Authorization": f"Bearer {create_access_token(data={'sub': test_user.id})}"}
+
+        await _rename_me(client, mine, "test user")
+
+        [row] = await _open_about(test_user.id)
+        assert row.handle_was == "test"
+        assert await _handle(test_team, test_user.id) == "test-user"
+
+    async def test_the_actors_own_notice_is_rewritten_but_stays_read(
+        self, client, test_team, test_user, test_user2, auth_headers, auth_headers2,
+    ):
+        """R3: the actor has the warning in the response already."""
+        from datetime import datetime, timezone
+
+        await _join(test_team, test_user2)
+        mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
+        await _rename_me(client, auth_headers2, "Claude MCP")  # mcp: @claude-mcp -> @claude
+        await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).update(
+            read_at=datetime.now(timezone.utc),
+        )
+
+        body = await _rename_me(client, auth_headers, "Claude Smith")  # mcp: @claude -> id handle
+
+        assert any("no longer reaches the agent Claude MCP" in w for w in body["warnings"])
+        [row] = await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).all()
+        assert row.title == f"Your agent Claude MCP is now @claude.{_hex(mcp)} in TEST"
+        assert row.read_at is not None
+        # The agent did not make the change: its own notice comes back unread.
+        [its] = await OxydeInboxEntry.objects.filter(recipient_user_id=mcp.id).all()
+        assert its.read_at is None
+
+    async def test_a_sweep_takes_the_writer_lock_first(self, db, test_team, test_user):
+        """R4: the sweep runs as a watched write does."""
+        from app.services import handle_changes
+
+        mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
+        await OxydeInboxEntry.objects.create(
+            recipient_user_id=test_user.id, kind=InboxEntryKind.AGENT_STATUS, team_id=test_team.id,
+            handle_user_id=mcp.id, handle_was="claude-mcp", handle_now="claude", title="t", body="b",
+        )
+        calls = []
+        real = handle_changes.take_writer_lock
+
+        async def lock():
+            calls.append("lock")
+            await real()
+
+        with patch.object(handle_changes, "take_writer_lock", lock):
+            await handle_changes.sweep_team(test_team.id)
+
+        assert calls == ["lock"]
+        assert await _open_about(mcp.id) == []  # @claude-mcp reaches it again
+
+    async def test_deleting_the_account_that_took_it_settles_the_notices(
+        self, client, test_team, test_user, test_user2, auth_headers2,
+    ):
+        """R5: an account deletion sweeps its teams."""
+        await _join(test_team, test_user2)
+        mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
+        await _rename_me(client, auth_headers2, "Claude MCP")
+        assert len(await _open_about(mcp.id)) == 2
+
+        r = await client.delete("/api/users/me", headers=auth_headers2)
+
+        assert r.status_code == 204, r.text
         assert await _open_about(mcp.id) == []

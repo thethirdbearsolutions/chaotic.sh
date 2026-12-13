@@ -119,8 +119,17 @@ async def delete_me(current_user: CurrentUser, _app_session: NotAppSession):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Agents cannot delete themselves; the owner deletes an agent with `chaotic agent delete`",
         )
+    from app.services.handle_changes import sweep_team
+    from app.services.team_service import TeamService
+
     user_service = UserService()
+    # Their agents are in these teams too: an agent's team is one its
+    # owner is a member of.
+    team_ids = [t.id for t in await TeamService().get_user_teams(current_user.id)]
     try:
         await user_service.delete(current_user)
     except (UserDeletionRefusedError, SoleOwnerDeletionRefused) as refused:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(refused)) from refused
+    # The handles they and their agents held are free again (CHT-1778).
+    for team_id in team_ids:
+        await sweep_team(team_id)

@@ -569,8 +569,8 @@ class InboxService:
 
     async def write_handle_notice(
         self, *, existing: OxydeInboxEntry | None, recipient_user_id: str, team_id: str,
-        project_id: str | None, handle_user_id: str, handle_was: str | None,
-        source_user_id: str | None, title: str, state: str, cause: str | None,
+        project_id: str | None, handle_user_id: str, handle_was: str | None, handle_now: str,
+        source_user_id: str | None, title: str, state: str, cause: str | None, quiet: bool = False,
     ) -> None:
         """Write one @handle notice (CHT-1778), written by
         ``handle_changes``. `state` says what is true now; `cause`, the
@@ -578,13 +578,15 @@ class InboxService:
 
         A recipient has one open notice per principal and team (a partial
         unique index). With `existing`, that notice is rewritten only when
-        its title changes, which names the handle that reaches the
-        principal now: then what it told the recipient to type is wrong,
-        so it is unread again, keeps its created_at, is announced as
-        ``updated`` and pushed again. Otherwise it is left as it is: its
-        body may name others differently by now, but what to type has not
-        changed. A new notice that loses a race to the index rewrites the
-        one that won."""
+        `handle_now`, the handle it tells the recipient to type, changes:
+        then what it said is wrong, so it is unread again, keeps its
+        created_at, is announced as ``updated`` and pushed again. With
+        `quiet` (the recipient made this change and has the warning in
+        the response) it is rewritten but keeps its read state and is
+        not pushed. Otherwise it is left as it is: its body may name
+        others differently by now, but what to type has not changed. A
+        new notice that loses a race to the index rewrites the one that
+        won."""
         body = state + (f" Last change: {cause}" if cause else "")
         if existing is None:
             try:
@@ -597,6 +599,7 @@ class InboxService:
                         source_user_id=source_user_id,
                         handle_user_id=handle_user_id,
                         handle_was=handle_was,
+                        handle_now=handle_now,
                         title=title,
                         body=body,
                     )
@@ -613,14 +616,19 @@ class InboxService:
                 await self._broadcast(team_id, "created", entry)
                 await self._push([entry], source_user_id)
                 return
-        if existing.title == title:
+        if existing.handle_now == handle_now:
             return
         now = datetime.now(timezone.utc)
         existing.title, existing.body, existing.source_user_id = title, body, source_user_id
-        existing.project_id, existing.read_at, existing.updated_at = project_id, None, now
-        await existing.save(update_fields={"title", "body", "source_user_id", "project_id", "read_at", "updated_at"})
+        existing.handle_now, existing.project_id, existing.updated_at = handle_now, project_id, now
+        fields = {"title", "body", "source_user_id", "handle_now", "project_id", "updated_at"}
+        if not quiet:
+            existing.read_at = None
+            fields.add("read_at")
+        await existing.save(update_fields=fields)
         await self._broadcast(team_id, "updated", existing)
-        await self._push([existing], source_user_id)
+        if not quiet:
+            await self._push([existing], source_user_id)
 
     async def resolve_handle_notices(self, entry_ids: list[str]) -> int:
         """Settle these @handle notices (CHT-1778): the handle they are

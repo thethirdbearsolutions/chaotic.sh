@@ -985,10 +985,11 @@ themselves; so does an agent renamed by someone else into a collision,
 and a newcomer whose name collides, on a team join.
 
 Each such entry stays true. Every later rename or join in the team
-recomputes it: it is rewritten (and comes back unread) when the handle
-that reaches the teammate changes, and settled once the handle it is
-about reaches them again, when they are renamed, deactivated, deleted or
-leave the team, or when you leave it. One entry per teammate's handle:
+recomputes it: it is rewritten (and comes back unread, unless you made
+the change yourself) when the handle that reaches the teammate changes,
+and settled once the handle it is about reaches them again, when a
+rename changes their own handles, when they are deactivated, deleted or
+leave the team (or their account is deleted), or when you leave it. One entry per teammate's handle:
 a later move rewrites it rather than adding another.
 
 These also move handles, but send no warning or entry yet: creating,

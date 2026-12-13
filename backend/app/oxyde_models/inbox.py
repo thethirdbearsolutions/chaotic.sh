@@ -42,12 +42,14 @@ class OxydeInboxEntry(Model):
     # (``handle_changes``).
     handle_user_id: str | None = Field(default=None)
     # The handle the notice is about: the one people typed for that
-    # principal before it stopped reaching it (or, for a principal whose
-    # own new name collides, the handle its name would give it). The
-    # notice is settled once this handle reaches the principal again.
-    # Null on a newcomer's notice about handles they took, which settles
-    # only when they leave or rename.
+    # principal before it stopped reaching it (for a principal whose own
+    # new name collides, the handle its name would give it; for a
+    # newcomer, the handle they joined with).
     handle_was: str | None = Field(default=None)
+    # The handle the notice tells the recipient to use now. It is
+    # rewritten when that changes, and settled once `handle_was` reaches
+    # the principal again while this is another handle.
+    handle_now: str | None = Field(default=None)
     title: str = Field()
     body: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
