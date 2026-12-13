@@ -356,25 +356,36 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
   the way `0017_record_hand_written_schema_state.py` does.
 - An index a migration creates by hand must also be declared in the
   model's `Meta.indexes` with the same name. On SQLite a generated
-  column alter rebuilds the table from the *record's* indexes, so an
-  index missing from the record would vanish from production (it is now
-  refused at migrate time instead, CHT-1420, which still blocks the
-  migration).
+  column alter rebuilds the table from the *record*, so an index
+  missing from it would be dropped; such a rebuild is refused instead
+  (CHT-1420), which still blocks the migration.
 - On SQLite `makemigrations` is usable for `create_table`,
-  `add_column` and `create_index`. A generated `alter_column` (a table
-  rebuild on SQLite) is usable on a table that no table, itself
-  included, has a foreign key to, and whose foreign keys, indexes and
-  CHECKs in the database are all in the record: `app/oxyde_fixes/`
-  recreates the indexes after the rename and carries the record's
-  foreign keys and checks through (CHT-1420). Any other rebuild fails
-  at migrate time with a `CHT-1420` CHECK error and rolls back: the
-  DROP inside it would fire every incoming ON DELETE (foreign keys stay
-  on inside the transaction), or the record lacks something the table
-  has (0017 left most foreign keys out of it). `makemigrations` does
-  not warn about any of this: the refusal comes only when the
-  migration is applied, so apply a generated alter to a copy of a real
-  database before you merge it. Hand-write those, and every
-  foreign-key change: Oxyde cannot ADD/DROP a FOREIGN KEY there.
+  `add_column` and `create_index`. A generated `alter_column` is a table
+  rebuild from the record. `app/oxyde_fixes/sqlite_table_rebuild.py`
+  makes it apply (indexes after the rename, the record's foreign keys
+  and CHECKs carried through) and compares the table's whole definition
+  before and after, inside the migration's transaction: columns (type,
+  NOT NULL, default, position, collation, generated), every index
+  (columns, order, collation, uniqueness, WHERE), table UNIQUE/PRIMARY
+  KEY, foreign keys (all columns, ON UPDATE/DELETE, MATCH), CHECK
+  expressions, triggers and table options. The migration fails with a
+  `CHT-1420` error and rolls back unless the only difference is what
+  the operation changes on the altered column (its type, NOT NULL,
+  default or single-column UNIQUE). It is also refused, before any SQL
+  runs, when another table (or the table itself) has a foreign key to
+  the table, when an earlier operation or raw `ctx.execute` in the same
+  migration touched the table (Oxyde would rebuild from the state
+  before it: split the migration), and for a composite primary key
+  (Oxyde cannot express one). Not compared: CHECK constraint names. In
+  practice most tables with foreign keys are refused today, because
+  0017 left most foreign keys out of the record: a no-op alter is
+  refused on 27 of the 44 tables a chain-built database has (the sweep
+  test in `tests/test_oxyde_fixes_sqlite_rebuild.py`).
+  `makemigrations` does not warn about any of this: the refusal comes
+  only when the migration is applied, so apply a generated alter to a
+  copy of a real database before you merge it. Hand-write what is
+  refused, and every foreign-key change: Oxyde cannot ADD/DROP a
+  FOREIGN KEY there.
 - **Changing a table other tables reference** (the refusal above). Do
   not rebuild it: `PRAGMA foreign_keys = OFF` is a no-op inside the
   migration's transaction, and `PRAGMA defer_foreign_keys` defers only
@@ -389,9 +400,9 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
   branch. Copy their helpers, do not import them. This is safe only for
   changes that leave the stored rows valid as they are (SQLite's
   "otheralter" procedure: a foreign key or its ON DELETE, removing a
-  CHECK or NOT NULL, a default); a change that must rewrite rows (a type conversion, a NOT
-  NULL on a column that holds NULLs) on a referenced table has no safe
-  path in a migration yet.
+  CHECK or NOT NULL, a default); a change that must rewrite rows (a
+  type conversion, a NOT NULL on a column that holds NULLs) on a
+  referenced table has no safe path in a migration yet.
 - `oxyde sqlmigrate` cannot render a state-only migration (it has no
   SQL); review those by reading them.
 
