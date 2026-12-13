@@ -980,6 +980,15 @@ class TestVapidSetting:
         assert ss.normalize("PUSH_ALLOW_PRIVATE_ENDPOINTS", "YES") == ("true", None)
         assert ss.normalize("PUSH_ALLOW_PRIVATE_ENDPOINTS", "maybe")[1]
 
+    @pytest.mark.parametrize(("value", "stored"), [("7", "7"), (" 14 ", "14"), ("0", "0"), ("007", "7"), ("3650", "3650")])
+    def test_silent_days_accepts_whole_days(self, value, stored):
+        assert ss.normalize("PUSH_DEVICE_SILENT_DAYS", value) == (stored, None)
+
+    @pytest.mark.parametrize("value", ["", "-1", "1.5", "3651", "seven", "\u0667"])
+    def test_silent_days_refuses_the_rest(self, value):
+        problem = ss.normalize("PUSH_DEVICE_SILENT_DAYS", value)[1]
+        assert problem and "whole number of days" in problem
+
 
 # --- drift between server.json, the unit and its drop-ins (CHT-1676) --------
 #
