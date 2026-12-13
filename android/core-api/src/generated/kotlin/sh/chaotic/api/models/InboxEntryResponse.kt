@@ -56,6 +56,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param sourceUserId 
  * @param sourceUserName 
  * @param sourceUser 
+ * @param handleUserId 
  * @param body 
  * @param readAt 
  * @param archivedAt 
@@ -114,6 +115,9 @@ data class InboxEntryResponse (
 
     @SerialName(value = "source_user")
     val sourceUser: PrincipalSummary? = null,
+
+    @SerialName(value = "handle_user_id")
+    val handleUserId: kotlin.String? = null,
 
     @SerialName(value = "body")
     val body: kotlin.String? = null,

@@ -1026,6 +1026,19 @@ const META_VERBS = {
     agent_status: 'changed your agent',
 };
 
+// A notice that a rename or team join moved an @handle (CHT-1778) is an
+// agent_status entry with handle_user_id set. Its sender may now go by the
+// very name in question, so "<name> changed your agent" would read as if
+// the agent did it: it says what changed instead, and the body says who.
+const HANDLE_NOTICE_LABEL = '@handle';
+
+/** The meta line of an @handle notice: whose handle moved. */
+export function handleNoticeMeta(entry) {
+    return entry.handle_user_id === entry.recipient_user_id
+        ? 'Your @handle changed'
+        : 'Your agent’s @handle changed';
+}
+
 /** The ritual a decision row can still be decided on, or null. */
 function decidableRitual(entry) {
     const d = decisionDetails.get(entry.id);
@@ -1311,7 +1324,7 @@ function avatarInitial(name) {
 function renderInboxRow(entry) {
     const isUnread = !entry.read_at;
     const isExpanded = entry.id === expandedEntryId;
-    const kindLabel = KIND_LABELS[entry.kind] || entry.kind;
+    const kindLabel = entry.handle_user_id ? HANDLE_NOTICE_LABEL : (KIND_LABELS[entry.kind] || entry.kind);
     const badgeClass = `badge badge-inbox-${entry.kind}`;
     const project = entry.kind === 'sprint_ritual' && entry.project_id
         ? getProjects().find(p => p.id === entry.project_id) : null;
@@ -1401,7 +1414,9 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
     // with a verb, and say nothing when it has none or is the viewer.
     const verb = META_VERBS[entry.kind];
     const fromSomeoneElse = from && entry.source_user_id !== entry.recipient_user_id;
-    const meta = decision ? decision.meta : (fromSomeoneElse && verb ? metaLine(from, verb) : '');
+    const meta = decision ? decision.meta
+        : entry.handle_user_id ? escapeHtml(handleNoticeMeta(entry))
+            : (fromSomeoneElse && verb ? metaLine(from, verb) : '');
     const body = decision
         ? decision.body
         : (entry.body ? `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>` : '');

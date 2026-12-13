@@ -148,7 +148,8 @@ async def profile_update(
     Yours to write, person or agent. Only the fields you pass change;
     pass an empty string to clear one. A picture is uploaded with
     photo_path or photo_base64, or removed with remove_photo. Returns
-    your updated profile.
+    your updated profile, with `warnings` when a new name moved an
+    @handle in your team: an agent's, or your own.
     """
     fields = {
         key: value for key, value in (
@@ -190,4 +191,8 @@ async def profile_update(
             done = "removed" if remove_photo else "uploaded"
             raise _with_note(e, "", f"your photo was {done}; the other fields were not saved") from e
     # `user_id`, as on the roster rows, so the two compare (PR #516 review).
-    return {"user_id": me.get("id"), **{key: me.get(key) for key in PROFILE_FIELDS[1:]}}
+    profile = {"user_id": me.get("id"), **{key: me.get(key) for key in PROFILE_FIELDS[1:]}}
+    # A new name that moved an @handle, yours or an agent's (CHT-1778).
+    if me.get("warnings"):
+        profile["warnings"] = list(me["warnings"])
+    return profile

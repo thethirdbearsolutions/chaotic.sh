@@ -226,6 +226,26 @@ describe('one expanded layout for every kind (CHT-2081)', () => {
         expect(assigned.querySelector('.inbox-expanded-source').textContent).toContain('Ada assigned you this');
     });
 
+    it('words an @handle notice by what changed, not as the sender changing the agent (CHT-1778)', () => {
+        const notice = {
+            id: 'e-handle', kind: 'agent_status', recipient_user_id: 'u-alice', handle_user_id: 'a-mcp',
+            title: 'Your agent Claude MCP is now @claude in ENG',
+            body: 'Bob renamed themselves "Claude MCP", so @claude-mcp no longer reaches it.',
+            source_user_id: 'u-bob', source_user_name: 'Claude MCP',
+            created_at: '2026-11-05T09:00:00Z', read_at: null, state: 'open', actions: [],
+        };
+        const own = { ...notice, id: 'e-own', recipient_user_id: 'a-mcp' };
+        setInboxEntries([notice, own]);
+        renderInbox();
+        toggleInboxEntryExpand(notice.id);
+        const el = row(notice.id);
+        expect(el.querySelector('.inbox-expanded-source').textContent).toBe('Your agent’s @handle changed');
+        expect(el.textContent).not.toContain('changed your agent');
+        expect(el.querySelector('.badge').textContent).toBe('@handle');
+        toggleInboxEntryExpand(own.id);
+        expect(row(own.id).querySelector('.inbox-expanded-source').textContent).toBe('Your @handle changed');
+    });
+
     it('names nobody as attester on a review that was sent back', async () => {
         const sentBack = {
             ...RITUAL, attestation: null,

@@ -50,6 +50,10 @@ class InboxEntryResponse(HasPrincipals, BaseModel):
     source_user_name: str | None = None
     # Who, as a person or an agent (CHT-1500); see app.schemas.principal.
     source_user: PrincipalSummary | None = None
+    # Set only on a notice that a rename or team join moved this
+    # principal's @handle (CHT-1778): word the notice by it, not by the
+    # kind's generic verb.
+    handle_user_id: str | None = None
     title: str
     body: str | None = None
     created_at: DateTimeUTC

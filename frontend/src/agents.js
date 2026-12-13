@@ -86,20 +86,27 @@ export async function loadTeamAgentsQuiet(teamId) {
 /**
  * Load and render team agents
  * @param {string} teamId - Team ID
+ * @param {Object} [options]
+ * @param {boolean} [options.silent] - On failure only log: a background
+ *   refresh after a save that succeeded (CHT-1778) shows no error toast.
  */
-export async function loadAgents(teamId) {
+export async function loadAgents(teamId, { silent = false } = {}) {
   if (!teamId) {
     teamId = getCurrentTeam()?.id;
   }
   if (!teamId) return;
 
   try {
-    agents = await api.getTeamAgents(teamId);
+    const list = await api.getTeamAgents(teamId);
+    // A response for a team switched away from is dropped (CHT-1778).
+    if (getCurrentTeam()?.id !== teamId) return;
+    agents = list;
     buildAssignees(getMembers, getAgents);
     updateAssigneeFilter();
     renderAgents();
   } catch (e) {
-    showApiError('load agents', e);
+    console.error('Failed to load agents:', e);
+    if (!silent) showApiError('load agents', e);
   }
 }
 

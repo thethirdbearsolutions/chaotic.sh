@@ -973,6 +973,30 @@ autocomplete offers it only there. One comment notifies at most 25
 principals; later handles are ignored. Handles follow names, so renaming
 an agent changes its handle (its id handle aside).
 
+A person's name is not held to those rules, so a rename or a newcomer can
+still share an agent's or a person's handle, which then reaches neither.
+That is not silent (CHT-1778): the rename's response (`chaotic auth
+profile --name`, `chaotic agent update --name`, the web profile, MCP
+`profile_update`) carries `warnings` naming each teammate whose handle
+moved and the handle that reaches them now, and says so when your own
+short handle reaches someone else. Whoever lost a handle gets an inbox
+entry saying the same (an agent's owner too), unless they made the change
+themselves; so does an agent renamed by someone else into a collision,
+and a newcomer whose name collides, on a team join.
+
+Each such entry stays true. Every later rename or join in the team
+recomputes it: it is rewritten (and comes back unread, unless you made
+the change yourself) when the handle that reaches the teammate changes,
+and settled once the handle it is about reaches them again, when a
+rename changes their own handles, when they are deactivated, deleted or
+leave the team (or their account is deleted), or when you leave it. One entry per teammate's handle:
+a later move rewrites it rather than adding another.
+
+These also move handles, but send no warning or entry yet: creating,
+reactivating or registering an agent (a new "Claude Bot" can make
+`@claude` ambiguous for an agent named just "Claude"), and a session
+identity going idle or active again.
+
 The author is told when an @handle reached nobody: the comment create
 response (`POST /api/issues/{id}/comments`, `/api/documents/{id}/comments`,
 MCP `issue_comment`, `chaotic issue comment`) carries `warnings`, one per

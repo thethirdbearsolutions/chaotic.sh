@@ -24,6 +24,7 @@
 package sh.chaotic.api.apis
 
 import sh.chaotic.api.models.HTTPValidationError
+import sh.chaotic.api.models.ProfileUpdated
 import sh.chaotic.api.models.UserLookupResponse
 import sh.chaotic.api.models.UserResponse
 import sh.chaotic.api.models.UserUpdate
@@ -179,12 +180,12 @@ import io.ktor.http.ParametersBuilder
         /**
         * PATCH /api/users/me
         * Update Me
-        * Update your own name, avatar and profile (bio, pronouns, tagline; CHT-1979). Every member may, people and agents alike. An agent&#39;s own name is held to the same rules as on PATCH /agents/{own id}: not blank, not a person&#39;s or another agent&#39;s name in its team.
+        * Update your own name, avatar and profile (bio, pronouns, tagline; CHT-1979). Every member may, people and agents alike. An agent&#39;s own name is held to the same rules as on PATCH /agents/{own id}: not blank, not a person&#39;s or another agent&#39;s name in its team.  &#x60;warnings&#x60; says when the new name moved an @handle in a team you are in (CHT-1778): an agent&#39;s, which now falls back to another handle (its owner and the agent get an inbox entry too), or your own, when your most readable handle reaches someone else.
          * @param userUpdate  
-         * @return UserResponse
+         * @return ProfileUpdated
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun updateMeApiUsersMePatch(userUpdate: UserUpdate): HttpResponse<UserResponse> {
+        open suspend fun updateMeApiUsersMePatch(userUpdate: UserUpdate): HttpResponse<ProfileUpdated> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 

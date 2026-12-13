@@ -293,6 +293,9 @@ def register(cli):
         console.print(
             f"[green]Renamed {escape(me.get('name') or '')} to {escape(agent.get('name') or name)}.[/green]"
         )
+        # A rename that moved an @handle (CHT-1778); also in --json.
+        for warning in agent.get("warnings") or []:
+            console.print(f"[yellow]Warning: {escape(warning)}[/yellow]")
 
     @auth.command("profile")
     @click.option("--name", default=None, help="Your name.")
@@ -357,6 +360,9 @@ def register(cli):
             return
         entry = {**user, "user_id": user["id"], "role": None, "owner_name": user.get("parent_user_name")}
         console.print(Panel(profile_markup(entry), title="Your profile", expand=False))
+        # A new name that moved an @handle (CHT-1778); also in --json.
+        for warning in user.get("warnings") or []:
+            console.print(f"[yellow]Warning: {escape(warning)}[/yellow]")
         if not changes and photo is None:
             console.print("[dim]Change it with --name, --avatar, --photo, --pronouns, --tagline, --bio.[/dim]")
 

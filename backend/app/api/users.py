@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
 from app.enums import AgentKind
-from app.schemas.user import UserLookupResponse, UserUpdate, UserResponse
+from app.schemas.user import ProfileUpdated, UserLookupResponse, UserUpdate, UserResponse
 from app.services.user_service import SoleOwnerDeletionRefused, UserDeletionRefusedError, UserService
 from app.api.visibility import visible_user
 
@@ -36,20 +36,39 @@ async def get_user(user_id: str, current_user: CurrentUser) -> UserLookupRespons
     return response
 
 
-@router.patch("/me", response_model=UserResponse)
+@router.patch("/me", response_model=ProfileUpdated)
 @writes("identity.update_profile")
-async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session: NotAppSession) -> UserResponse:
+async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session: NotAppSession) -> ProfileUpdated:
     """Update your own name, avatar and profile (bio, pronouns, tagline;
     CHT-1979). Every member may, people and agents alike. An agent's own
     name is held to the same rules as on PATCH /agents/{own id}: not
-    blank, not a person's or another agent's name in its team."""
+    blank, not a person's or another agent's name in its team.
+
+    `warnings` says when the new name moved an @handle in a team you are
+    in (CHT-1778): an agent's, which now falls back to another handle
+    (its owner and the agent get an inbox entry too), or your own, when
+    your most readable handle reaches someone else."""
+    from app.db.transactions import atomic
+    from app.services.handle_changes import HandleWatch, take_writer_lock
+
     if current_user.is_agent and user_in.name is not None:
         from app.api.agents import check_own_agent_name
 
         user_in.name = await check_own_agent_name(current_user, user_in.name)
+    old_name = current_user.name
+    renamed = user_in.name is not None and user_in.name != old_name
     user_service = UserService()
-    user = await user_service.update(current_user, user_in)
-    return UserResponse.model_validate(user)
+    if not renamed:
+        user = await user_service.update(current_user, user_in)
+        return ProfileUpdated(**UserResponse.model_validate(user).model_dump())
+    # The writer lock first, so no other write lands between the
+    # snapshots and is reported as this rename's doing (CHT-1778).
+    async with atomic():
+        await take_writer_lock()
+        watch = await HandleWatch.for_user(current_user)
+        user = await user_service.update(current_user, user_in)
+        warnings = await watch.finish(subject=user, actor=user, old_name=old_name, new_name=user.name)
+    return ProfileUpdated(**UserResponse.model_validate(user).model_dump(), warnings=warnings)
 
 
 @router.put("/me/avatar", response_model=UserResponse)
@@ -100,8 +119,17 @@ async def delete_me(current_user: CurrentUser, _app_session: NotAppSession):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Agents cannot delete themselves; the owner deletes an agent with `chaotic agent delete`",
         )
+    from app.services.handle_changes import sweep_team
+    from app.services.team_service import TeamService
+
     user_service = UserService()
+    # Their agents are in these teams too: an agent's team is one its
+    # owner is a member of.
+    team_ids = [t.id for t in await TeamService().get_user_teams(current_user.id)]
     try:
         await user_service.delete(current_user)
     except (UserDeletionRefusedError, SoleOwnerDeletionRefused) as refused:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(refused)) from refused
+    # The handles they and their agents held are free again (CHT-1778).
+    for team_id in team_ids:
+        await sweep_team(team_id)

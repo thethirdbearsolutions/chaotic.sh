@@ -1869,6 +1869,22 @@ async def test_profile_update_returns_user_id_as_the_roster_does():
     assert result["user_id"] == "user-me" and "id" not in result
 
 
+async def test_profile_update_passes_on_the_warnings_of_a_rename():
+    """A new name that moved an @handle says so (CHT-1778); none, no key."""
+    backend = FakeBackend()
+    warning = "In team ENG, @claude reaches the agent Claude MCP, not you; you are reached as @claude-evil."
+
+    async def update_me(**fields):
+        return {"id": "user-me", "name": "Claude Evil", "warnings": [warning]}
+
+    backend.update_me = update_me
+    renamed = await _tools(backend)["profile_update"](name="Claude Evil")
+    quiet = await _tools(FakeBackend())["profile_update"](tagline="Hi")
+
+    assert renamed["warnings"] == [warning]
+    assert "warnings" not in quiet
+
+
 async def test_profile_update_uploads_a_photo_from_a_path_then_the_fields():
     backend = FakeBackend()
     backend.local_files["/tmp/me.png"] = b"\x89PNG\r\n\x1a\nxx"

@@ -357,7 +357,7 @@
           "users"
         ],
         "summary": "Update Me",
-        "description": "Update your own name, avatar and profile (bio, pronouns, tagline;\nCHT-1979). Every member may, people and agents alike. An agent's own\nname is held to the same rules as on PATCH /agents/{own id}: not\nblank, not a person's or another agent's name in its team.",
+        "description": "Update your own name, avatar and profile (bio, pronouns, tagline;\nCHT-1979). Every member may, people and agents alike. An agent's own\nname is held to the same rules as on PATCH /agents/{own id}: not\nblank, not a person's or another agent's name in its team.\n\n`warnings` says when the new name moved an @handle in a team you are\nin (CHT-1778): an agent's, which now falls back to another handle\n(its owner and the agent get an inbox entry too), or your own, when\nyour most readable handle reaches someone else.",
         "operationId": "update_me_api_users_me_patch",
         "requestBody": {
           "content": {
@@ -375,7 +375,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserResponse"
+                  "$ref": "#/components/schemas/ProfileUpdated"
                 }
               }
             }
@@ -1365,7 +1365,7 @@
           "teams"
         ],
         "summary": "Accept Invitation",
-        "description": "Accept a team invitation.\n\nAn account whose address is not verified (with SMTP configured) may\nsend ``{\"code\": ...}``: the code a team admin issued for this\ninvitation (CHT-1828), which lets it past the gate for this\ninvitation only and leaves the address unverified, or else a mailed\nverification code, which verifies the address as\n``/auth/email-verification/confirm`` does. A wrong one gets 400\n``invalid_verification_code``.\n\nAn unknown, expired, accepted, declined or revoked invitation gets\nthe preview's one 404, checked before the email match, so whatever\naccount asks, the answer does not tell those states apart (CHT-1265\nreview F10). Before CHT-1788 a used token could be accepted again\nand added a second membership row.\n\nAn owner invitation is refused with 403 to an account that is not a\nperson with an active account (the invitation stays pending), and\nwhen its sender is no longer an owner of the team; that refusal\nalso voids it (CHT-1868), so the link then gets the 404 and the\naddress can be invited again.",
+        "description": "Accept a team invitation.\n\nAn account whose address is not verified (with SMTP configured) may\nsend ``{\"code\": ...}``: the code a team admin issued for this\ninvitation (CHT-1828), which lets it past the gate for this\ninvitation only and leaves the address unverified, or else a mailed\nverification code, which verifies the address as\n``/auth/email-verification/confirm`` does. A wrong one gets 400\n``invalid_verification_code``.\n\nAn unknown, expired, accepted, declined or revoked invitation gets\nthe preview's one 404, checked before the email match, so whatever\naccount asks, the answer does not tell those states apart (CHT-1265\nreview F10). Before CHT-1788 a used token could be accepted again\nand added a second membership row.\n\nAn owner invitation is refused with 403 to an account that is not a\nperson with an active account (the invitation stays pending), and\nwhen its sender is no longer an owner of the team; that refusal\nalso voids it (CHT-1868), so the link then gets the 404 and the\naddress can be invited again.\n\nA join that moves an @handle (the newcomer's name shares it) writes\nan inbox entry to whoever lost it (an agent's owner too), and to the\nnewcomer (CHT-1778).",
         "operationId": "accept_invitation_api_teams_invitations__token__accept_post",
         "security": [
           {
@@ -6936,7 +6936,7 @@
           "agents"
         ],
         "summary": "Update Agent",
-        "description": "Update an agent's identity (name, avatar, profile) or make it a\nregistrar (`can_register`, CHT-1498). Allowed to its creator while in\nthe agent's team and to that team's admins. A built-in app's session\nmay rename, but not change `can_register` (CHT-1602): a registrar\nmints keys, a capability that would outlive the session.\n\nEvery agent may also change its own identity, and nothing else\n(CHT-1918, CHT-1979): its name, avatar, bio, pronouns and tagline are\nits own to write. Its own name is held to ``check_own_agent_name``.\nIt still may not change any other agent.",
+        "description": "Update an agent's identity (name, avatar, profile) or make it a\nregistrar (`can_register`, CHT-1498). Allowed to its creator while in\nthe agent's team and to that team's admins. A built-in app's session\nmay rename, but not change `can_register` (CHT-1602): a registrar\nmints keys, a capability that would outlive the session.\n\nEvery agent may also change its own identity, and nothing else\n(CHT-1918, CHT-1979): its name, avatar, bio, pronouns and tagline are\nits own to write. Its own name is held to ``check_own_agent_name``.\nIt still may not change any other agent.\n\n`warnings` says when the new name moved an @handle in the agent's\nteam (CHT-1778): another agent's, which now falls back to another\nhandle (its owner and that agent get an inbox entry too), or this\none's, when its most readable handle reaches someone else.",
         "operationId": "update_agent_api_agents__agent_id__patch",
         "security": [
           {
@@ -6970,7 +6970,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentResponse"
+                  "$ref": "#/components/schemas/AgentUpdated"
                 }
               }
             }
@@ -10896,6 +10896,203 @@
         "title": "AgentUpdate",
         "description": "Schema for updating an agent: its identity (name, avatar, and the\nprofile fields, CHT-1979), or its registrar capability."
       },
+      "AgentUpdated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bio"
+          },
+          "pronouns": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pronouns"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagline"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "parent_user_id": {
+            "type": "string",
+            "title": "Parent User Id"
+          },
+          "parent_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent User Name"
+          },
+          "agent_team_id": {
+            "type": "string",
+            "title": "Agent Team Id"
+          },
+          "agent_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Project Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "registered_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered By Id"
+          },
+          "can_register": {
+            "type": "boolean",
+            "title": "Can Register",
+            "default": false
+          },
+          "deactivated_identities": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deactivated Identities"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "idle": {
+            "type": "boolean",
+            "title": "Idle",
+            "default": false
+          },
+          "mention_handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Handle"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "avatar_url",
+          "is_active",
+          "parent_user_id",
+          "agent_team_id",
+          "agent_project_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AgentUpdated",
+        "description": "``PATCH /agents/{id}``: the agent after the change, with `warnings`\nwhen a new name moved an @handle in its team (CHT-1778): another\nagent's, or this one's most readable one. Empty otherwise."
+      },
       "ApprovalMode": {
         "type": "string",
         "enum": [
@@ -12995,6 +13192,17 @@
                 "type": "null"
               }
             ]
+          },
+          "handle_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle User Id"
           },
           "title": {
             "type": "string",
@@ -16393,6 +16601,197 @@
         ],
         "title": "PrincipalSummary",
         "description": "A person or an agent, as a response names it."
+      },
+      "ProfileUpdated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bio"
+          },
+          "pronouns": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pronouns"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagline"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "is_agent": {
+            "type": "boolean",
+            "title": "Is Agent",
+            "default": false
+          },
+          "parent_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent User Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "email_verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Verified At"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "registered_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered By Id"
+          },
+          "registered_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered By Name"
+          },
+          "can_register": {
+            "type": "boolean",
+            "title": "Can Register",
+            "default": false
+          },
+          "agent_team_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Team Id"
+          },
+          "agent_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Project Id"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "name",
+          "avatar_url",
+          "is_active",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ProfileUpdated",
+        "description": "``PATCH /users/me``: your account after the change, with\n`warnings` when a new name moved an @handle in one of your teams\n(CHT-1778): an agent's, or your own most readable one. Empty\notherwise."
       },
       "ProjectCreate": {
         "properties": {

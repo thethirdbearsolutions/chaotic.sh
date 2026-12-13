@@ -17,7 +17,7 @@ import {
   resetPeople,
 } from './people.js';
 import { api } from './api.js';
-import { showToast, showApiError, closeModal } from './ui.js';
+import { showToast, showApiError, closeModal, showMentionWarnings } from './ui.js';
 import { navigateTo, runNavigationCleanup } from './router.js';
 import { updateUserInfo } from './auth.js';
 
@@ -42,6 +42,7 @@ vi.mock('./ui.js', () => ({
   showModal: vi.fn(),
   closeModal: vi.fn(),
   showToast: vi.fn(),
+  showMentionWarnings: vi.fn(),
 }));
 
 vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn() }));
@@ -58,15 +59,18 @@ vi.mock('./auth.js', () => ({ updateUserInfo: vi.fn() }));
 
 const mockIsAdmin = vi.fn(() => false);
 const mockMembers = vi.fn(() => []);
+const mockLoadMembersQuiet = vi.fn(() => Promise.resolve());
+const mockLoadAgents = vi.fn(() => Promise.resolve());
 vi.mock('./teams.js', () => ({
   isCurrentUserAdmin: (...a) => mockIsAdmin(...a),
   getMembers: (...a) => mockMembers(...a),
   loadTeamMembers: vi.fn(() => Promise.resolve()),
+  loadTeamMembersQuiet: (...a) => mockLoadMembersQuiet(...a),
   loadTeamInvitations: vi.fn(() => Promise.resolve()),
   clearTeamInvitations: vi.fn(),
 }));
 const mockAgents = vi.fn(() => []);
-vi.mock('./agents.js', () => ({ getAgents: (...a) => mockAgents(...a) }));
+vi.mock('./agents.js', () => ({ getAgents: (...a) => mockAgents(...a), loadAgents: (...a) => mockLoadAgents(...a) }));
 vi.mock('./projects.js', () => ({ getProjects: vi.fn(() => [{ id: 'p-1', key: 'CHT' }]) }));
 vi.mock('./connected-apps.js', () => ({ revokeConnection: vi.fn(() => Promise.resolve()) }));
 
@@ -356,6 +360,67 @@ describe('editing a profile', () => {
     expect(updateUserInfo).toHaveBeenCalled();
     expect(closeModal).toHaveBeenCalled();
     expect(getRoster().find(r => r.user_id === 'u-ada').tagline).toBe('Builder');
+  });
+
+  it('shows the warnings a rename that moved an @handle comes back with (CHT-1778)', async () => {
+    await loadPeople();
+    await showEditProfileModal('u-ada');
+    api.getTeamRoster.mockClear();
+    document.getElementById('profile-name').value = 'Claude MCP';
+    const saved = {
+      id: 'u-ada', name: 'Claude MCP', avatar_url: null, pronouns: 'she/her', tagline: 'Founder', bio: 'x',
+      warnings: ['In team ENG, @claude reaches the agent Claude MCP, not you; you are reached as @claude.1a2b3c4d.'],
+    };
+    api.updateMe.mockResolvedValue(saved);
+
+    await handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+
+    expect(showToast).toHaveBeenCalledWith('Profile saved', 'success');
+    expect(showMentionWarnings).toHaveBeenCalledWith(saved);
+  });
+
+  it('refetches everyone\'s @handles after a rename, not after other edits (CHT-1778)', async () => {
+    await loadPeople();
+    api.getTeamRoster.mockClear();
+    mockLoadMembersQuiet.mockClear();
+    mockLoadAgents.mockClear();
+    await showEditProfileModal('u-ada');
+    document.getElementById('profile-tagline').value = 'Builder';
+    api.updateMe.mockResolvedValue({ id: 'u-ada', name: 'Ada', tagline: 'Builder' });
+    await handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+    expect(mockLoadAgents).not.toHaveBeenCalled();
+
+    await showEditProfileModal('u-ada');
+    api.getTeamRoster.mockClear();
+    api.getTeamRoster.mockResolvedValue([
+      { ...ADA, name: 'Claude MCP', mention_handle: 'claude.1a2b3c4d' },
+      { ...PIPER, mention_handle: 'claude' },
+    ]);
+    document.getElementById('profile-name').value = 'Claude MCP';
+    api.updateMe.mockResolvedValue({ id: 'u-ada', name: 'Claude MCP', warnings: [] });
+    await handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+
+    expect(api.getTeamRoster).toHaveBeenCalled();
+    expect(mockLoadMembersQuiet).toHaveBeenCalledWith({ silent: true });
+    expect(mockLoadAgents).toHaveBeenCalledWith('team-1', { silent: true });
+    expect(getRoster().find(r => r.user_id === 'a-piper').mention_handle).toBe('claude');
+  });
+
+  it('drops a refreshed roster when the team changed meanwhile (CHT-1778)', async () => {
+    await loadPeople();
+    await showEditProfileModal('u-ada');
+    let answer;
+    api.getTeamRoster.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    document.getElementById('profile-name').value = 'Claude MCP';
+    api.updateMe.mockResolvedValue({ id: 'u-ada', name: 'Claude MCP', warnings: [] });
+    const saving = handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+    await new Promise((r) => setTimeout(r, 0));
+    setCurrentTeam({ id: 'team-2', name: 'Other' });
+    answer([{ ...PIPER, user_id: 'a-elsewhere', mention_handle: 'elsewhere' }]);
+    await saving;
+
+    expect(getRoster().some(r => r.user_id === 'a-elsewhere')).toBe(false);
+    expect(showApiError).not.toHaveBeenCalled();
   });
 
   it('saves an agent you own through its own route', async () => {

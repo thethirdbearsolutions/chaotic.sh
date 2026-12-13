@@ -560,6 +560,84 @@ class InboxService:
         await self._broadcast(agent.agent_team_id, "created", entry)
         await self._push([entry], actor.id)
 
+    async def open_handle_notices(self, team_id: str) -> list[OxydeInboxEntry]:
+        """The team's open @handle notices (CHT-1778): not resolved, not
+        archived."""
+        return await OxydeInboxEntry.objects.filter(
+            team_id=team_id, handle_user_id__isnull=False, resolved_at=None, archived_at=None,
+        ).all()
+
+    async def write_handle_notice(
+        self, *, existing: OxydeInboxEntry | None, recipient_user_id: str, team_id: str,
+        project_id: str | None, handle_user_id: str, handle_was: str | None, handle_now: str,
+        source_user_id: str | None, title: str, state: str, cause: str | None, quiet: bool = False,
+    ) -> None:
+        """Write one @handle notice (CHT-1778), written by
+        ``handle_changes``. `state` says what is true now; `cause`, the
+        change that made it so, follows it in the body.
+
+        A recipient has one open notice per principal and team (a partial
+        unique index). With `existing`, that notice is rewritten only when
+        `handle_now`, the handle it tells the recipient to type, changes:
+        then what it said is wrong, so it is unread again, keeps its
+        created_at, is announced as ``updated`` and pushed again. With
+        `quiet` (the recipient made this change and has the warning in
+        the response) it is rewritten but keeps its read state and is
+        not pushed. Otherwise it is left as it is: its body may name
+        others differently by now, but what to type has not changed. A
+        new notice that loses a race to the index rewrites the one that
+        won."""
+        body = state + (f" Last change: {cause}" if cause else "")
+        if existing is None:
+            try:
+                async with atomic():
+                    entry = await OxydeInboxEntry.objects.create(
+                        recipient_user_id=recipient_user_id,
+                        kind=InboxEntryKind.AGENT_STATUS,
+                        team_id=team_id,
+                        project_id=project_id,
+                        source_user_id=source_user_id,
+                        handle_user_id=handle_user_id,
+                        handle_was=handle_was,
+                        handle_now=handle_now,
+                        title=title,
+                        body=body,
+                    )
+            except IntegrityError as e:
+                if "UNIQUE" not in str(e):
+                    raise
+                existing = await OxydeInboxEntry.objects.filter(
+                    recipient_user_id=recipient_user_id, team_id=team_id, handle_user_id=handle_user_id,
+                    resolved_at=None, archived_at=None,
+                ).first()
+                if existing is None:
+                    raise
+            else:
+                await self._broadcast(team_id, "created", entry)
+                await self._push([entry], source_user_id)
+                return
+        if existing.handle_now == handle_now:
+            return
+        now = datetime.now(timezone.utc)
+        existing.title, existing.body, existing.source_user_id = title, body, source_user_id
+        existing.handle_now, existing.project_id, existing.updated_at = handle_now, project_id, now
+        fields = {"title", "body", "source_user_id", "handle_now", "project_id", "updated_at"}
+        if not quiet:
+            existing.read_at = None
+            fields.add("read_at")
+        await existing.save(update_fields=fields)
+        await self._broadcast(team_id, "updated", existing)
+        if not quiet:
+            await self._push([existing], source_user_id)
+
+    async def resolve_handle_notices(self, entry_ids: list[str]) -> int:
+        """Settle these @handle notices (CHT-1778): the handle they are
+        about reaches its principal again, or the principal left, or was
+        renamed, or the recipient left the team."""
+        if not entry_ids:
+            return 0
+        return await self._resolve({"id__in": entry_ids})
+
     async def notify_agent_keys_released(
         self, *, recipient_user_id: str, agent, actor, removed, revoked: int, new_owner,
     ) -> None:

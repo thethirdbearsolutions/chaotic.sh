@@ -80,6 +80,16 @@ class TestAgentUpdate:
         client.update_agent.assert_called_once_with("agent-aaaa-1111", name="Harness", can_register=False)
         assert json.loads(result.output)["can_register"] is False
 
+    def test_a_rename_prints_its_warnings(self, cli_runner):
+        """A new name that moved an @handle says so (CHT-1778)."""
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=AGENTS)
+        warning = "In team ENG, @claude-mcp no longer reaches the agent Claude MCP: it now reaches no one."
+        client.update_agent = MagicMock(return_value={**AGENTS[1], "name": "Claude MCP", "warnings": [warning]})
+        result = cli_runner.invoke(cli, ["agent", "update", "claude-bot", "--name", "Claude MCP"])
+        assert result.exit_code == 0, result.output
+        assert f"Warning: {warning}" in " ".join(result.output.split())
+
     def test_nothing_to_change(self, cli_runner):
         from cli.main import cli, client
         client.update_agent = MagicMock()
