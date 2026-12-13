@@ -32,6 +32,17 @@ chaotic auth signup --name "Your Name" --email you@example.com --password "a str
 chaotic auth login --email you@example.com --password "a strong password"
 ```
 
+If another account already uses your address and the server sends email, signup
+emails the address instead. When that account never verified the address and
+holds nothing (no team, issues, keys or anything else), the email has a code:
+enter it when `auth signup` asks (a mistyped code asks again, up to three
+times), or run it again with `--code XXXX-XXXX-XXXX`, to take the address. Leave
+out `--password` in a terminal and it asks for it twice; a script without a
+terminal must pass it. The
+old account is deleted and yours starts verified. Otherwise the email says to
+sign in, or to ask the server's admin to release the address. Without email on
+the server, signup refuses a taken address as before.
+
 ### Verify your email address
 ```bash
 chaotic auth verify-email                # email a six-digit code to your address, then prompt for it

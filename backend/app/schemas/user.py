@@ -14,6 +14,10 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8)
     name: str = Field(min_length=1, max_length=255)
+    # The code mailed to an address another account holds (CHT-1793):
+    # with it, a signup replaces that account when it never verified the
+    # address and holds nothing. Ignored when the address is free.
+    verification_code: str | None = Field(default=None, min_length=1, max_length=32)
 
 
 # The longest each self-written profile field may be (CHT-1979).

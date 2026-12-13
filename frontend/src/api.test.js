@@ -417,6 +417,15 @@ describe('ApiClient', () => {
           })
         );
       });
+
+      it('sends a mailed code as verification_code (CHT-1793)', async () => {
+        fetchMock.mockResolvedValue({ ok: true, status: 201, json: async () => ({ id: 1 }) });
+
+        await client.signup('Ada', 'ada@example.com', 'password123', '123456');
+        expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+          name: 'Ada', email: 'ada@example.com', password: 'password123', verification_code: '123456',
+        });
+      });
     });
 
     describe('login', () => {

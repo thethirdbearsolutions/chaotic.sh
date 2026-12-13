@@ -104,8 +104,13 @@ export class ApiClient {
     }
 
     // Auth
-    async signup(name, email, password) {
-        return this.request('POST', '/auth/signup', { name, email, password });
+    // `code`: the one mailed to an address another account holds
+    // (CHT-1793); with it the signup replaces that account when it never
+    // verified the address and holds nothing.
+    async signup(name, email, password, code) {
+        const body = { name, email, password };
+        if (code) body.verification_code = code;
+        return this.request('POST', '/auth/signup', body);
     }
 
     async login(email, password) {

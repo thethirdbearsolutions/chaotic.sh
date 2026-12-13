@@ -372,6 +372,7 @@ class TestIssueReady:
 
     async def test_issue_ready_excludes_blocked(self, test_project):
         """The whole reason this tool exists rather than an issue_list filter."""
+        from app.oxyde_models.issue import OxydeIssue
         from app.schemas.issue import IssueRelationCreate
         from app.services.issue_service import IssueService
 
@@ -379,8 +380,8 @@ class TestIssueReady:
         blocked = await tools.issue_create(title="Waits on the other", status="todo")
 
         svc = IssueService()
-        blocked_row = await svc.get_by_identifier(blocked["identifier"])
-        blocker_row = await svc.get_by_identifier(blocker["identifier"])
+        blocked_row = await OxydeIssue.objects.get(identifier=blocked["identifier"])
+        blocker_row = await OxydeIssue.objects.get(identifier=blocker["identifier"])
         # Direction matters: a BLOCKS relation runs blocker -> blocked,
         # and list_ready_issues filters on the *incoming* edge.
         await svc.create_relation(

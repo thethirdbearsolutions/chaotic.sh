@@ -39,6 +39,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param email 
  * @param password 
  * @param name 
+ * @param verificationCode 
  */
 @Serializable
 
@@ -51,7 +52,10 @@ data class UserCreate (
     val password: kotlin.String,
 
     @SerialName(value = "name")
-    val name: kotlin.String
+    val name: kotlin.String,
+
+    @SerialName(value = "verification_code")
+    val verificationCode: kotlin.String? = null
 
 ) {
 
