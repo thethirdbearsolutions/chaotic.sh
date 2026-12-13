@@ -40,7 +40,7 @@ from chaotic_mcp_tools import ToolInputError
 from app.oxyde_models.user import OxydeUser as User
 from app.utils.email_address import same_email
 from app.services.issue_query import filter_principals
-from app.services.mention_handles import HANDLE_RE, MentionDirectory, idle_session_ids, team_principals
+from app.services.mention_handles import HANDLE_RE, MentionDirectory, idle_session_ids, team_agents_ever, team_principals
 from app.services.project_service import ProjectService
 from app.services.team_service import TeamService, eligible_on_project_work
 
@@ -291,7 +291,7 @@ async def resolve_assignee(
                 is_member=not u.is_agent,
             )
         ]
-    directory = MentionDirectory(candidates, idle)
+    directory = MentionDirectory(candidates, idle, await team_agents_ever(team_id))
     value = assignee.strip()
 
     def one(matches, kind):

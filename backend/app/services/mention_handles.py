@@ -34,14 +34,22 @@ Who a token names:
   person and an agent (a person renamed "claude-mcp", an agent named
   "Ethan") names both, so neither takes the other's handle.
 - People come first only with a claim older than every agent's
-  (CHT-1740): a person's first word counts from their last rename that
-  changed it (``users.first_word_changed_at``; never renamed: from the
-  start), an agent's from that or its creation. A person who renames
-  themselves "Claude Evil" beside an agent "Claude MCP" does not count
-  for ``@claude``, which stays the agent's (or stays ambiguous among the
-  agents); they are reached as ``@claude-evil``. A rename is silent and
-  needs no one's say, so it may not take a short handle people already
-  type for an agent; joining a team takes an invitation.
+  (CHT-1740). A person's first word counts from their last rename that
+  changed it (``users.first_word_changed_at``; never renamed, or renamed
+  before that column existed: from the start). The agents' claim counts
+  from the earliest by any agent of the team, deactivated ones included
+  (``team_agents_ever``), each dated by its own last rename into the
+  word or its creation, so recreating or reconnecting an agent does not
+  hand the word over. A person who renames themselves "Claude Evil"
+  beside an agent "Claude MCP" does not count for ``@claude``, which
+  stays the agent's (or stays ambiguous among the agents); they are
+  reached as ``@claude-evil``. Such a late person does not count beside
+  an earlier one either: when "Claude Shannon" and a renamed "Claude
+  Evil" share ``claude`` with an agent, ``@claude`` reaches Shannon
+  alone. Agents and sessions a person owns or registered never take
+  that person's word. A rename is silent and needs no one's say, so it
+  may not take a short handle people already type for an agent; joining
+  a team takes an invitation.
 
 A token reaches a principal only when it names exactly one. An ambiguous
 token (``@claude`` in a team of Claude sessions) reaches nobody; it never
@@ -180,16 +188,24 @@ def named_candidates(user) -> tuple[tuple[str, bool], ...]:
 
 
 def first_word_handles(user) -> frozenset[str]:
-    """The weak candidates of a principal: the handles its first word
-    gives it, which another principal may share (see named_candidates)."""
-    return frozenset(h for h, weak in named_candidates(user) if weak)
+    """The handles the first word of a principal's name gives it, weak or
+    strong: the first-word slug and, for a person, the pre-CHT-1731
+    handle. An agent named just "Claude" holds ``claude`` strongly and
+    "Claude MCP" weakly; both are a claim on the word (CHT-1740)."""
+    _, _, word = _first_word(user)
+    words = {word}
+    if not user.is_agent:
+        words.add(legacy_first_word_handle(user.name, user.email))
+    words = {_strip_trailing(w) for w in words}
+    return frozenset(h for h, _ in named_candidates(user) if h in words)
 
 
 def stamp_first_word_change(user, new_name: str | None) -> bool:
     """Before `user` is renamed to `new_name`: set
     ``user.first_word_changed_at`` to now when the rename changes the
-    handles its first word claims (CHT-1740), and say whether it did.
-    The caller saves the field with the name."""
+    first word it claims (first_word_handles, CHT-1740), and say whether
+    it did. "Claude" to "Claude MCP" keeps the word, so it does not. The
+    caller saves the field with the name."""
     from datetime import datetime, timezone
     from types import SimpleNamespace
 
@@ -239,13 +255,20 @@ class Mentionable:
 class MentionDirectory:
     """The mentionable principals of one team and their handles.
 
-    `idle_ids`: idle session identities, which claim no weak word."""
+    `idle_ids`: idle session identities, which claim no weak word.
+    `past_agents`: every agent the team has had, deactivated ones
+    included (``team_agents_ever``). They are not mentionable, but they
+    date the team's agents' claim on a first word (CHT-1740)."""
 
-    def __init__(self, users, idle_ids=frozenset()) -> None:
+    def __init__(self, users, idle_ids=frozenset(), past_agents=()) -> None:
         self._people: dict[str, Mentionable] = {}
         self._named: dict[str, tuple[str, ...]] = {}
         self._claims: dict[str, dict[str, bool]] = {}  # handle -> {user id: weak}
         self._since: dict[str, object] = {}  # user id -> first_word_since
+        # first-word handle -> [(since, owner ids)] of every agent, past
+        # or present, that claims it (CHT-1740).
+        self._agent_words: dict[str, list[tuple[object, frozenset[str]]]] = {}
+        self._owners: dict[str, frozenset[str]] = {}  # agent id -> owner ids
         by_hex8: dict[str, list] = {}
         for user in users:
             if user is None or user.id in self._people:
@@ -263,6 +286,7 @@ class MentionDirectory:
             for handle, weak in named:
                 self._claims.setdefault(handle, {})[user.id] = weak
             by_hex8.setdefault(_hex(user.id)[:ID_PREFIX_LEN], []).append(user)
+        self._date_agent_words(users, past_agents)
         # The id handle, and the hex it is looked up by: 8 hex digits,
         # or all 32 for principals whose first 8 are shared.
         self._id_handle: dict[str, str] = {}
@@ -281,7 +305,26 @@ class MentionDirectory:
         scoped to one of its projects included). `members`: the team's
         ``TeamService.get_members`` rows, when the caller already has them."""
         users, idle = await team_principals(team_id, members=members)
-        return cls(users, idle)
+        return cls(users, idle, await team_agents_ever(team_id))
+
+    def _date_agent_words(self, users, past_agents) -> None:
+        """Fill ``_agent_words`` and ``_owners`` from every agent among
+        `users` and `past_agents`. An agent's owners are the person it
+        belongs to, whoever registered it and, for a registrar agent,
+        that registrar's owner too (CHT-1740)."""
+        agents: dict[str, object] = {}
+        for user in list(users) + list(past_agents):
+            if user is not None and user.is_agent and user.id not in agents:
+                agents[user.id] = user
+        for agent in agents.values():
+            owners = {getattr(agent, "parent_user_id", None), getattr(agent, "registered_by_id", None)}
+            registrar = agents.get(getattr(agent, "registered_by_id", None) or "")
+            if registrar is not None:
+                owners.add(getattr(registrar, "parent_user_id", None))
+            self._owners[agent.id] = frozenset(o for o in owners if o)
+            since = first_word_since(agent)
+            for handle in first_word_handles(agent):
+                self._agent_words.setdefault(handle, []).append((since, self._owners[agent.id]))
 
     def _claimants(self, handle: str) -> set[str]:
         """Who a token names (see the module docstring)."""
@@ -294,23 +337,30 @@ class MentionDirectory:
             people = {i for i in claims if not self._people[i].is_agent}
             if people:
                 agents = set(claims) - people
-                earlier = {i for i in people if self._predates_agents(i, agents)}
+                earlier = {i for i in people if self._predates_agents(i, handle, agents)}
                 return earlier or agents
         return set(claims)
 
-    def _predates_agents(self, person_id: str, agent_ids: set[str]) -> bool:
-        """Whether a person's claim on a first word is older than every
-        agent's that shares it (CHT-1740). A person never renamed always
-        is; an agent with no known date is treated as the oldest."""
+    def _predates_agents(self, person_id: str, handle: str, agent_ids: set[str]) -> bool:
+        """Whether a person keeps a first word `handle` beside the agents
+        `agent_ids` that share it now (CHT-1740): when none of those is
+        someone else's (a person never loses their word to an agent or
+        session they own or registered), when the person was never
+        renamed out of it, or when their claim is older than the
+        earliest claim on it by any agent of the team they do not own,
+        deactivated ones included, so recreating or reconnecting an agent
+        does not hand the word over. A tie goes to the agents, and an
+        agent with no known date counts as the oldest."""
+        if all(person_id in self._owners.get(i, ()) for i in agent_ids):
+            return True
         since = self._since[person_id]
         if since is None:
             return True
-        agent_since = [self._since[i] for i in agent_ids]
-        if not agent_since:
-            return True
-        if any(s is None for s in agent_since):
+        dates = [d for d, owners in self._agent_words.get(handle, ()) if person_id not in owners]
+        dates += [self._since[i] for i in agent_ids if person_id not in self._owners.get(i, ())]
+        if any(d is None for d in dates):
             return False
-        return since < min(agent_since)
+        return since < min(dates)
 
     def _token_claimants(self, token: str) -> set[str]:
         """`_claimants` of a typed token, lowercased and without trailing
@@ -368,6 +418,15 @@ async def team_principals(team_id: str, *, members=None) -> tuple[list, frozense
         is_agent=True, agent_team_id=team_id, is_active=True,
     ).order_by("created_at").all()
     return [m.user for m in members if m.user] + list(agents), await idle_session_ids(agents)
+
+
+async def team_agents_ever(team_id: str) -> list:
+    """Every agent of the team, deactivated ones included: what a
+    ``MentionDirectory`` dates the agents' claims on a first word by
+    (``past_agents``, CHT-1740). Deleted agents are gone and do not count."""
+    from app.oxyde_models.user import OxydeUser
+
+    return await OxydeUser.objects.filter(is_agent=True, agent_team_id=team_id).all()
 
 
 async def idle_session_ids(users) -> frozenset[str]:

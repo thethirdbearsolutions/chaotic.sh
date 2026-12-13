@@ -22,10 +22,23 @@ from app.services.mention_handles import (
 from app.utils.security import get_password_hash
 
 
-def _user(name, *, is_agent=False, kind=None, email=None, is_active=True, project=None, id=None):
+def _at(minutes):
+    from datetime import datetime, timedelta, timezone
+
+    return datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=minutes)
+
+
+def _user(
+    name, *, is_agent=False, kind=None, email=None, is_active=True, project=None, id=None,
+    created_at=None, changed_at=None, parent=None, registered_by=None,
+):
+    """A principal the way the directory reads one; like a real row it
+    always has a created_at (CHT-1740 review M5)."""
     return SimpleNamespace(
         id=id or str(uuid.uuid4()), name=name, email=email or f"{uuid.uuid4().hex[:6]}@example.com",
         is_agent=is_agent, kind=kind, is_active=is_active, agent_project_id=project,
+        created_at=created_at or _at(0), first_word_changed_at=changed_at,
+        parent_user_id=parent, registered_by_id=registered_by,
     )
 
 
@@ -714,12 +727,6 @@ class TestMentionWarnings:
 # A rename does not take an agent's short handle (CHT-1740)
 # ---------------------------------------------------------------------------
 
-def _at(minutes):
-    from datetime import datetime, timedelta, timezone
-
-    return datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=minutes)
-
-
 class TestPeopleFirstOnlyWithTheOlderClaim:
     """People come first on a shared first word only when their claim on
     it predates every agent's. A person's claim dates from the last
@@ -807,6 +814,68 @@ class TestPeopleFirstOnlyWithTheOlderClaim:
         assert d.resolve("claude-mcp") is None and d.ambiguous("claude-mcp")
 
 
+    def test_a_tie_goes_to_the_agent(self):
+        mcp = _agent("Claude MCP", created_at=_at(10))
+        evil = _user("Claude Evil", changed_at=_at(10))
+        assert MentionDirectory([mcp, evil]).resolve("claude") == mcp.id
+
+    def test_a_recreated_agent_keeps_the_word(self):
+        """Review I1: the agents' claim dates from the team's earliest
+        agent on the word, deactivated ones included, so deleting and
+        recreating "Claude MCP", or reconnecting its OAuth connector
+        (a new agent row), does not hand '@claude' to a person who
+        renamed in between."""
+        old = _agent("Claude MCP", created_at=_at(0), is_active=False)
+        evil = _user("Claude Evil", changed_at=_at(10))
+        new = _agent("Claude MCP", created_at=_at(20))
+        assert MentionDirectory([evil, new]).resolve("claude") == evil.id  # without the history
+        d = MentionDirectory([evil, new], past_agents=[old, new])
+        assert d.resolve("claude") == new.id
+        assert d.handle_for(evil.id) == "claude-evil"
+
+    def test_an_agent_named_just_the_word_keeps_its_date_when_renamed(self):
+        """Review I2: "Claude" -> "Claude MCP" keeps the word, so the
+        agent is not stamped and keeps its creation date."""
+        from app.services.mention_handles import stamp_first_word_change
+
+        agent = _agent("Claude", created_at=_at(0))
+        assert not stamp_first_word_change(agent, "Claude MCP")
+        agent.name = "Claude MCP"
+        evil = _user("Claude Evil", changed_at=_at(10))
+        assert MentionDirectory([agent, evil]).resolve("claude") == agent.id
+
+    def test_an_agent_named_just_the_word_beside_a_renamed_person(self):
+        """Its whole name is a strong claim, so '@claude' names both and
+        reaches nobody, whatever the dates (as before CHT-1740)."""
+        agent = _agent("Claude", created_at=_at(0))
+        evil = _user("Claude Evil", changed_at=_at(10))
+        d = MentionDirectory([agent, evil])
+        assert d.ambiguous("claude")
+        assert d.handle_for(evil.id) == "claude-evil"
+
+    def test_a_person_keeps_their_word_beside_their_own_agents(self):
+        """Review M1: a person never loses their first word to an agent
+        or session they own or registered, nor one registered by their
+        registrar agent; someone else's older agent still takes it."""
+        ethan = _user("Ethan Smith", changed_at=_at(30))
+        session = _session("Ethan Smith · 1a2b3c4d", created_at=_at(5), parent=ethan.id)
+        bot = _agent("Ethan Bot", created_at=_at(5), registered_by=ethan.id)
+        registrar = _agent("Harness", created_at=_at(1), parent=ethan.id)
+        via = _session("Ethan Code · 9f8e7d6c", created_at=_at(5), registered_by=registrar.id)
+        d = MentionDirectory([ethan, session, bot, registrar, via])
+        assert d.resolve("ethan") == ethan.id and d.handle_for(ethan.id) == "ethan"
+        other = _agent("Ethan Helper", created_at=_at(5), parent=str(uuid.uuid4()))
+        d = MentionDirectory([ethan, session, other])
+        assert d.claimants("ethan") == {session.id, other.id}
+
+    def test_a_deactivated_agent_of_the_person_does_not_count_against_them(self):
+        ethan = _user("Ethan Smith", changed_at=_at(30))
+        mine = _agent("Ethan Bot", created_at=_at(0), parent=ethan.id, is_active=False)
+        theirs = _agent("Ethan Helper", created_at=_at(40))
+        d = MentionDirectory([ethan, theirs], past_agents=[mine, theirs])
+        assert d.resolve("ethan") == ethan.id
+
+
 class TestStampFirstWordChange:
     def test_a_new_first_word_is_stamped(self):
         from app.services.mention_handles import stamp_first_word_change
@@ -824,6 +893,12 @@ class TestStampFirstWordChange:
         person.first_word_changed_at = None
         assert not stamp_first_word_change(person, new)
         assert person.first_word_changed_at is None
+
+    def test_a_person_named_just_the_word_is_not_stamped_for_a_surname(self):
+        from app.services.mention_handles import stamp_first_word_change
+
+        person = _user("Claude")
+        assert not stamp_first_word_change(person, "Claude Shannon")
 
     def test_an_agent_is_stamped_too(self):
         from app.services.mention_handles import stamp_first_word_change
@@ -868,6 +943,25 @@ class TestRenameThroughTheServices:
         assert await _mentions_of(member.id) == []
         d = await MentionDirectory.for_team(test_team.id)
         assert d.handle_for(member.id) == "claude-evil"
+
+    async def test_a_recreated_agent_keeps_its_mentions(self, db, test_team, test_issue, test_user):
+        """Review I1 through the database: the old "Claude MCP" is
+        deactivated and a new one made after the member's rename."""
+        from app.schemas.user import UserUpdate
+        from app.services.user_service import UserService
+
+        old = await _team_agent(test_team.id, "Claude MCP", parent=test_user)
+        member = await self._member(test_team.id, "Ada Lovelace")
+        await UserService().update(member, UserUpdate(name="Claude Evil"))
+        old.is_active = False
+        await old.save(update_fields={"is_active"})
+        new = await _team_agent(test_team.id, "Claude MCP", parent=test_user)
+
+        await InboxService().notify_mentions(
+            content="@claude please look", team_id=test_team.id, author=test_user, issue=test_issue,
+        )
+        assert len(await _mentions_of(new.id)) == 1
+        assert await _mentions_of(member.id) == []
 
     async def test_a_member_who_kept_their_first_word_keeps_it(self, db, test_team, test_issue, test_user):
         from app.schemas.user import UserUpdate
