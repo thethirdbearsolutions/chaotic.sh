@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.db.transactions import atomic
 from app.auth.access import reads, writes
+from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser, NotAppSession, can_manage_agent, is_in_team_directory, get_api_key_record
 from app.schemas.api_key import APIKeyCreate, APIKeyResponse, APIKeyCreated
 from app.services.agent_service import AgentService
@@ -89,8 +90,8 @@ async def create_api_key(
 @reads
 async def list_api_keys(
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ):
     """List all API keys for the current user: the ones they hold. For an
     agent, every key that signs in as it (CHT-1508)."""

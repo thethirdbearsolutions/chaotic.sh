@@ -734,9 +734,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -744,9 +748,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 1000,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -1068,7 +1076,7 @@
           "teams"
         ],
         "summary": "List Team Activity",
-        "description": "The team's administrative log, newest first (CHT-1843, CHT-1845).\n\nMembers added, removed (or leaving) and given another role,\ninvitations created, cancelled and accepted, and invitation\nverification codes issued. For the team's admins only. The route\nkeys on ``team_id`` and never loads the team row, so anyone else\n(a member, an outsider, the caller of a missing team) gets the one\n``team_hidden()`` 403 (CLAUDE.md, CHT-1842). Paged with\n``skip``/``limit``; ``action`` keeps one kind of row. Names are\nresolved at read time, so a deleted user's rows keep only the id.",
+        "description": "The team's administrative log, newest first (CHT-1843, CHT-1845).\n\nMembers added, removed (or leaving) and given another role,\ninvitations created, cancelled and accepted, and invitation\nverification codes issued. For the team's admins only. The route\nkeys on ``team_id`` and never loads the team row, so anyone else\n(a member, an outsider, the caller of a missing team) gets the one\n``team_hidden()`` 403 (CLAUDE.md, CHT-1842). Paged with\n``before`` (the last row's id) or ``skip``/``limit``; ``action``\nkeeps one kind of row. A ``before`` that names no row of this\nteam's log is a 404. Names are resolved at read time, so a deleted\nuser's rows keep only the id.",
         "operationId": "list_team_activity_api_teams__team_id__activity_get",
         "security": [
           {
@@ -1091,6 +1099,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
               "default": 0,
               "title": "Skip"
@@ -1123,6 +1132,24 @@
               ],
               "title": "Action"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of a row of this log: only the rows after it, newest first. Pass the last row of a page to get the next one; unlike skip, it repeats no row when new ones are written between the two reads (CHT-1861).",
+              "title": "Before"
+            },
+            "description": "The id of a row of this log: only the rows after it, newest first. Pass the last row of a page to get the next one; unlike skip, it repeats no row when new ones are written between the two reads (CHT-1861)."
           }
         ],
         "responses": {
@@ -1238,9 +1265,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -1248,9 +1279,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 1000,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -1987,9 +2022,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -1997,9 +2036,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 1000,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -2129,9 +2172,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -2139,9 +2186,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 50,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -2435,6 +2486,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
               "default": 0,
               "title": "Skip"
@@ -2874,6 +2926,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
               "default": 0,
               "title": "Activity Skip"
@@ -2945,9 +2998,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -2955,9 +3012,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 50,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -3017,9 +3078,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -3027,9 +3092,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -3146,9 +3215,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -3156,9 +3229,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -3274,6 +3351,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
               "default": 0,
               "title": "Skip"
@@ -3285,6 +3363,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 1,
               "default": 100,
               "title": "Limit"
@@ -3552,9 +3631,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -3562,9 +3645,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 1000,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -4155,9 +4242,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -4165,9 +4256,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -4227,9 +4322,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -4237,9 +4336,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 50,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -4909,9 +5012,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -4919,9 +5026,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 1000,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -5936,9 +6047,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -5946,9 +6061,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -6121,9 +6240,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -6131,9 +6254,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -6487,9 +6614,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -6497,9 +6628,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 1000,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -7554,7 +7689,7 @@
           "inbox"
         ],
         "summary": "List Inbox",
-        "description": "List the current user's inbox entries, newest first.",
+        "description": "List the current user's inbox entries, newest first.\n\nPaged with ``before`` (the last entry's id) or ``skip``/``limit``. A\n``before`` that names no entry of the caller's is a 404; the entry\nitself may since have been read, archived or settled.",
         "operationId": "list_inbox_api_inbox_get",
         "security": [
           {
@@ -7627,6 +7762,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
               "default": 0,
               "title": "Skip"
@@ -7643,6 +7779,24 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of one of your inbox entries: only the entries after it, newest first. Pass the last entry of a page to get the next one; unlike skip, it repeats no entry when new ones arrive between the two reads (CHT-1861).",
+              "title": "Before"
+            },
+            "description": "The id of one of your inbox entries: only the entries after it, newest first. Pass the last entry of a page to get the next one; unlike skip, it repeats no entry when new ones arrive between the two reads (CHT-1861)."
           }
         ],
         "responses": {
@@ -8491,9 +8645,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -8501,9 +8659,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -8619,9 +8781,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -8629,9 +8795,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -8795,9 +8965,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -8805,9 +8979,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -8945,9 +9123,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 50,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -9027,9 +9209,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 50,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -9140,10 +9326,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -9262,10 +9451,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -9532,9 +9724,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -9542,9 +9738,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {
@@ -9670,9 +9870,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
               "default": 0,
               "title": "Skip"
-            }
+            },
+            "description": "How many rows to skip before the page."
           },
           {
             "name": "limit",
@@ -9680,9 +9884,13 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
               "default": 1000,
               "title": "Limit"
-            }
+            },
+            "description": "The most rows to return."
           }
         ],
         "responses": {

@@ -137,12 +137,38 @@ class TeamService:
         action: TeamActivityAction | None = None,
         skip: int = 0,
         limit: int = 50,
+        before: OxydeTeamActivity | None = None,
     ) -> list[OxydeTeamActivity]:
-        """The team's log, newest first; ``action`` keeps only that one."""
+        """The team's log, newest first; ``action`` keeps only that one.
+
+        ``before`` (a row of this team's log) keeps the rows strictly
+        after it in that order: the last row of a page is the cursor for
+        the next, which repeats no row when new ones are written between
+        the two reads, as an offset does (CHT-1861).
+        """
         query = OxydeTeamActivity.objects.filter(team_id=team_id)
         if action is not None:
             query = query.filter(action=action)
-        return await query.order_by("-created_at", "-id").offset(skip).limit(limit).all()
+        if before is None:
+            return await query.order_by("-created_at", "-id").offset(skip).limit(limit).all()
+        # Raw for the (created_at, id) row comparison, which the ORM has
+        # no lookup for on a text id; against the cursor row's stored
+        # created_at, as IssueService.list_comments does (CHT-2249).
+        where, params = "team_id = ?", [team_id]
+        if action is not None:
+            where += " AND action = ?"
+            params.append(action.name)
+        where += " AND (created_at, id) < (SELECT created_at, id FROM team_activities WHERE id = ?)"
+        params.append(before.id)
+        rows = await execute_raw(
+            f"SELECT id FROM team_activities WHERE {where} "
+            "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            [*params, limit, skip],
+        )
+        if not rows:
+            return []
+        ids = [r["id"] for r in rows]
+        return await OxydeTeamActivity.objects.filter(id__in=ids).order_by("-created_at", "-id").all()
 
     async def get_by_id(self, team_id: str) -> OxydeTeam | None:
         """Get team by ID."""

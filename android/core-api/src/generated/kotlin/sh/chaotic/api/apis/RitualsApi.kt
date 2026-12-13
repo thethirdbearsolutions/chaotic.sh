@@ -653,8 +653,8 @@ import io.ktor.http.ParametersBuilder
         * List Attestation History
         * List attestation history for a project.
          * @param projectId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 50)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 50)
          * @return kotlin.collections.List<RitualAttestationHistoryItem>
         */
             @Suppress("UNCHECKED_CAST")
@@ -692,8 +692,8 @@ import io.ktor.http.ParametersBuilder
         * List Ritual Groups
         * List ritual groups for a project.
          * @param projectId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 1000)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 1000)
          * @return kotlin.collections.List<RitualGroupResponse>
         */
             @Suppress("UNCHECKED_CAST")

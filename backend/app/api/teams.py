@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from app.auth.access import reads, writes
+from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
 from app.api.deps import CurrentUser, NotAppSession, can_read_team_data, is_in_team_directory
 from app.api.visibility import team_hidden, visible_team
 from app.schemas.team import (
@@ -30,7 +31,7 @@ from app.config import get_settings
 from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
-from app.oxyde_models.team import OxydeTeamMember
+from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.services.agent_service import AgentService, is_idle
 from app.services.credential_events import revoking
@@ -140,8 +141,8 @@ async def delete_team(team_id: str, current_user: CurrentUser):
 async def list_team_members(
     team_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ):
     """List team members."""
     team_service = TeamService()
@@ -589,9 +590,14 @@ async def team_presence(team_id: str, current_user: CurrentUser) -> TeamPresence
 async def list_team_activity(
     team_id: str,
     current_user: CurrentUser,
-    skip: Annotated[int, Query(ge=0)] = 0,
+    skip: Annotated[int, Query(ge=0, le=MAX_PAGE_NUMBER)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     action: Annotated[TeamActivityAction | None, Query()] = None,
+    before: Annotated[str | None, Query(
+        description="The id of a row of this log: only the rows after it, newest first. Pass "
+                    "the last row of a page to get the next one; unlike skip, it repeats no "
+                    "row when new ones are written between the two reads (CHT-1861).",
+    )] = None,
 ) -> list[TeamActivityResponse]:
     """The team's administrative log, newest first (CHT-1843, CHT-1845).
 
@@ -601,14 +607,23 @@ async def list_team_activity(
     keys on ``team_id`` and never loads the team row, so anyone else
     (a member, an outsider, the caller of a missing team) gets the one
     ``team_hidden()`` 403 (CLAUDE.md, CHT-1842). Paged with
-    ``skip``/``limit``; ``action`` keeps one kind of row. Names are
-    resolved at read time, so a deleted user's rows keep only the id.
+    ``before`` (the last row's id) or ``skip``/``limit``; ``action``
+    keeps one kind of row. A ``before`` that names no row of this
+    team's log is a 404. Names are resolved at read time, so a deleted
+    user's rows keep only the id.
     """
     team_service = TeamService()
     if not await team_service.is_team_admin(team_id, current_user.id):
         raise team_hidden()
 
-    rows = await team_service.list_activity(team_id, action=action, skip=skip, limit=limit)
+    cursor = None
+    if before is not None:
+        cursor = await OxydeTeamActivity.objects.get_or_none(id=before)
+        if cursor is None or cursor.team_id != team_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activity not found")
+    rows = await team_service.list_activity(
+        team_id, action=action, skip=skip, limit=limit, before=cursor,
+    )
     user_ids = {uid for r in rows for uid in (r.actor_id, r.target_user_id) if uid}
     names = {
         u["id"]: u["name"]
@@ -754,8 +769,8 @@ async def create_invitation(
 async def list_team_invitations(
     team_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ):
     """List pending team invitations."""
     team_service = TeamService()
