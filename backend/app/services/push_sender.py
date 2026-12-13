@@ -479,7 +479,7 @@ async def _gone_silent(device: OxydePushDevice, session: OxydeHolderSession, now
     # Conditional on the mark: a registration since this read cleared it.
     if not await rows.delete():
         return False
-    logger.info("Push device %s: deliveries unanswered since %s; deleted it", device.id, since.isoformat())
+    logger.warning("Push device %s: deliveries unanswered since %s; deleted it", device.id, since.isoformat())
     return True
 
 
