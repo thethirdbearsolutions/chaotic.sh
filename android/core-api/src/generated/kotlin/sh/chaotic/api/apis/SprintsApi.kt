@@ -152,8 +152,8 @@ import io.ktor.http.ParametersBuilder
         * List Transactions
         * List budget transactions for a sprint.  Returns the audit trail of effort spent against this sprint. Transactions are created when issues are marked as done.
          * @param sprintId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 100)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 100)
          * @return kotlin.collections.List<BudgetTransactionResponse>
         */
             @Suppress("UNCHECKED_CAST")

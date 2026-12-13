@@ -1,6 +1,7 @@
 """Label API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser, is_in_team_directory, can_read_team_data
 from app.api.visibility import team_hidden, visible_label, team_data_refused
 from app.schemas.issue import LabelCreate, LabelUpdate, LabelResponse
@@ -36,8 +37,8 @@ async def create_label(
 async def list_labels(
     team_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 100,
+    skip: SkipParam = 0,
+    limit: LimitParam = 100,
 ) -> list[LabelResponse]:
     """List labels for a team.
 

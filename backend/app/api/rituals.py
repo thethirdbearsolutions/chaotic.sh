@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.api.paging import LimitParam, SkipParam
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import CurrentUser
 from app.api.visibility import (
@@ -162,8 +163,8 @@ async def list_rituals(
     project_id: str,
     current_user: CurrentUser,
     include_inactive: bool = False,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ) -> list[RitualResponse]:
     """List rituals for a project.
 
@@ -183,8 +184,8 @@ async def list_rituals(
 async def list_attestation_history(
     project_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 50,
+    skip: SkipParam = 0,
+    limit: LimitParam = 50,
 ):
     """List attestation history for a project."""
     ritual_service = RitualService()
@@ -864,8 +865,8 @@ async def create_ritual_group(
 async def list_ritual_groups(
     project_id: str,
     current_user: CurrentUser,
-    skip: int = 0,
-    limit: int = 1000,
+    skip: SkipParam = 0,
+    limit: LimitParam = 1000,
 ):
     """List ritual groups for a project."""
     ritual_service = RitualService()

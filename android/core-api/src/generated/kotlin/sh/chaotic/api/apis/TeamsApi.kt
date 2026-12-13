@@ -330,15 +330,16 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/teams/{team_id}/activity
         * List Team Activity
-        * The team&#39;s administrative log, newest first (CHT-1843, CHT-1845).  Members added, removed (or leaving) and given another role, invitations created, cancelled and accepted, and invitation verification codes issued. For the team&#39;s admins only. The route keys on &#x60;&#x60;team_id&#x60;&#x60; and never loads the team row, so anyone else (a member, an outsider, the caller of a missing team) gets the one &#x60;&#x60;team_hidden()&#x60;&#x60; 403 (CLAUDE.md, CHT-1842). Paged with &#x60;&#x60;skip&#x60;&#x60;/&#x60;&#x60;limit&#x60;&#x60;; &#x60;&#x60;action&#x60;&#x60; keeps one kind of row. Names are resolved at read time, so a deleted user&#39;s rows keep only the id.
+        * The team&#39;s administrative log, newest first (CHT-1843, CHT-1845).  Members added, removed (or leaving) and given another role, invitations created, cancelled and accepted, and invitation verification codes issued. For the team&#39;s admins only. The route keys on &#x60;&#x60;team_id&#x60;&#x60; and never loads the team row, so anyone else (a member, an outsider, the caller of a missing team) gets the one &#x60;&#x60;team_hidden()&#x60;&#x60; 403 (CLAUDE.md, CHT-1842). Paged with &#x60;&#x60;before&#x60;&#x60; (the last row&#39;s id) or &#x60;&#x60;skip&#x60;&#x60;/&#x60;&#x60;limit&#x60;&#x60;; &#x60;&#x60;action&#x60;&#x60; keeps one kind of row. A &#x60;&#x60;before&#x60;&#x60; that names no row of this team&#39;s log is a 404. Names are resolved at read time, so a deleted user&#39;s rows keep only the id.
          * @param teamId  
          * @param skip  (optional, default to 0)
          * @param limit  (optional, default to 50)
          * @param action  (optional)
+         * @param before The id of a row of this log: only the rows after it, newest first. Pass the last row of a page to get the next one; unlike skip, it repeats no row when new ones are written between the two reads (CHT-1861). (optional)
          * @return kotlin.collections.List<TeamActivityResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listTeamActivityApiTeamsTeamIdActivityGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, action: TeamActivityAction? = null): HttpResponse<kotlin.collections.List<TeamActivityResponse>> {
+        open suspend fun listTeamActivityApiTeamsTeamIdActivityGet(teamId: kotlin.String, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, action: TeamActivityAction? = null, before: kotlin.String? = null): HttpResponse<kotlin.collections.List<TeamActivityResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -349,6 +350,7 @@ import io.ktor.http.ParametersBuilder
             skip?.apply { localVariableQuery["skip"] = listOf("$skip") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
             action?.apply { localVariableQuery["action"] = listOf("$action") }
+            before?.apply { localVariableQuery["before"] = listOf("$before") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 
@@ -372,8 +374,8 @@ import io.ktor.http.ParametersBuilder
         * List Team Invitations
         * List pending team invitations.
          * @param teamId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 1000)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 1000)
          * @return kotlin.collections.List<TeamInvitationResponse>
         */
             @Suppress("UNCHECKED_CAST")
@@ -410,8 +412,8 @@ import io.ktor.http.ParametersBuilder
         * List Team Members
         * List team members.
          * @param teamId  
-         * @param skip  (optional, default to 0)
-         * @param limit  (optional, default to 1000)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 1000)
          * @return kotlin.collections.List<TeamMemberResponse>
         */
             @Suppress("UNCHECKED_CAST")
