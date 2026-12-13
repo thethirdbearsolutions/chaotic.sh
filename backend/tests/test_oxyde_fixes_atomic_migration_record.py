@@ -10,8 +10,9 @@ on Oxyde's own function and the source the fix was ported from, so an
 Oxyde upgrade that changes either is noticed.
 """
 import hashlib
-import inspect
-import os
+import importlib
+import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -24,17 +25,24 @@ from oxyde.migrations import executor
 
 from app.oxyde_fixes import atomic_migration_record
 
+from .oxyde_cli import run_oxyde
 from .test_parent_user_fk_migration import _SETTLE_AND_EXIT
 
 BACKEND = Path(__file__).resolve().parents[1]
 
 
-def test_oxyde_apply_migrations_is_still_the_one_the_fix_was_ported_from():
-    """If this fails, Oxyde's apply_migrations changed: re-port the fix
-    from the new source (and update PORTED_FROM), or drop it if Oxyde now
+def test_the_oxyde_code_the_port_relies_on_is_unchanged():
+    """If this fails, Oxyde changed a function the port copies or relies
+    on (or the oxyde_migrations table it writes to): re-port the fix from
+    the new source and update PORTED_FROM, or drop the fix if Oxyde now
     records each migration inside its transaction."""
-    source = inspect.getsource(atomic_migration_record.original_apply_migrations)
-    assert hashlib.sha256(source.encode()).hexdigest() == atomic_migration_record.PORTED_FROM
+    sources = atomic_migration_record.ported_sources()
+    assert set(sources) == set(atomic_migration_record.PORTED_FROM)
+    changed = sorted(
+        name for name, source in sources.items()
+        if hashlib.sha256(source.encode()).hexdigest() != atomic_migration_record.PORTED_FROM[name]
+    )
+    assert not changed, f"Oxyde changed {changed}"
 
 
 def _is_fixed(function) -> bool:
@@ -47,24 +55,17 @@ def test_the_fix_is_applied_in_this_process():
     assert not _is_fixed(atomic_migration_record.original_apply_migrations)
 
 
-def test_oxyde_migrate_loads_the_fix_through_oxyde_config():
-    """`oxyde migrate` imports nothing of Chaotic's but oxyde_config.py,
-    and binds apply_migrations before it loads that: the object it bound
-    must run the fix afterwards."""
-    script = (
-        "from oxyde.migrations import apply_migrations\n"
-        "from oxyde.migrations.config import load_config\n"
-        "assert load_config() is not None\n"
-        "print(apply_migrations.__code__.co_qualname)\n"
-        "from app.oxyde_fixes import atomic_migration_record as fix\n"
-        "assert apply_migrations.__code__ is fix._trampoline.__code__\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", script], cwd=BACKEND, capture_output=True, text=True, timeout=60,
-        stdin=subprocess.DEVNULL,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "_trampoline"
+def test_a_re_import_keeps_oxyde_s_own_code_as_the_original():
+    """After apply() Oxyde's function object runs the trampoline; a
+    reloaded module must still find Oxyde's code (PR #652 review, M4)."""
+    oxyde_code = atomic_migration_record.original_apply_migrations.__code__
+    importlib.reload(atomic_migration_record)
+    atomic_migration_record.apply()
+    atomic_migration_record.apply()
+    assert atomic_migration_record.original_apply_migrations.__code__ is oxyde_code
+    assert not _is_fixed(atomic_migration_record.original_apply_migrations)
+    assert _is_fixed(executor.apply_migrations)
+    assert executor.__dict__[atomic_migration_record._HOOK] is atomic_migration_record.apply_migrations
 
 
 _MIGRATE = """
@@ -190,48 +191,63 @@ def test_fake_records_without_running(chain):
         assert c.execute("SELECT 1 FROM sqlite_master WHERE name IN ('trap', 'widgets')").fetchall() == []
 
 
+def test_a_lost_record_on_a_fake_run_does_not_say_sql_ran(chain):
+    path, write = chain
+    migrations = write(HARMLESS)
+    with closing(sqlite3.connect(path)) as c:  # the trap, already there: --fake runs no SQL
+        c.execute("CREATE TABLE oxyde_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
+                  "applied_at TIMESTAMP NOT NULL)")
+        c.execute(VANISH)
+        c.commit()
+    result = _migrate(path, migrations, fake=True)
+    assert result.returncode != 0
+    assert "Migration 0002_widgets was marked applied (--fake, no SQL ran) but its record is missing" in result.stderr
+    assert "Check the schema" not in result.stderr
+    assert "Applied and recorded in this run: 0001_trap" in result.stderr
+
+
 def test_oxyde_migrate_fails_loudly_when_a_record_is_missing(chain, tmp_path):
-    """Any path that still loses a record: the CLI exits non-zero, never
-    prints "Applied", stops at that migration, and the command its error
-    names records it, after which the rest of the chain applies."""
+    """Any path that still loses a record: `oxyde migrate`, with the real
+    oxyde_config.py, exits non-zero, never prints "Applied", stops at that
+    migration, and says what did apply and the exact command (directory
+    and database) that records the missing one; that command records it,
+    after which the rest of the chain applies."""
     path, write = chain
     migrations = write(VANISH)
     (migrations / "0003_gadgets.py").write_text(
         'depends_on = "0002_widgets"\n\ndef upgrade(ctx):\n    ctx.execute("CREATE TABLE gadgets (id INTEGER)")\n'
     )
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "oxyde_config.py").write_text(
-        f"import sys\nsys.path.insert(0, {str(BACKEND)!r})\nimport app  # noqa: F401\n"
-        f'MODELS = ["app.oxyde_models"]\nDIALECT = "sqlite"\nMIGRATIONS_DIR = {str(migrations)!r}\n'
-        f'DATABASES = {{"default": "sqlite:///{path}"}}\n'
-    )
-    oxyde_cli = Path(sys.executable).parent / "oxyde"
+    shutil.copy(BACKEND / "oxyde_config.py", tmp_path / "oxyde_config.py")
 
-    def oxyde_migrate(*args):
-        return subprocess.run(
-            [str(oxyde_cli), "migrate", *args], cwd=project, capture_output=True, text=True, timeout=300,
-            stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": str(BACKEND)},
-        )
+    result = run_oxyde(tmp_path, "migrate", database=path)
 
-    result = oxyde_migrate()
     assert result.returncode != 0, result.stdout
     assert "Migration 0002_widgets was applied but is not recorded" in result.stdout
-    assert "record it with `oxyde migrate 0002_widgets --fake`" in result.stdout
-    assert "Applied" not in result.stdout
+    assert "Applied and recorded in this run: 0001_trap (`oxyde showmigrations` lists them all)" in result.stdout
+    command = (
+        f"cd {shlex.quote(str(tmp_path))} && DATABASE_URL={shlex.quote(f'sqlite:///{path}')} "
+        "uv run --frozen oxyde migrate 0002_widgets --fake"
+    )
+    assert f"record it with: {command} (CHT-1473)" in result.stdout
+    assert "Applied" not in result.stdout.replace("Applied and recorded", "")
     with closing(sqlite3.connect(path)) as c:
         assert c.execute("SELECT 1 FROM sqlite_master WHERE name = 'gadgets'").fetchone() is None
         c.execute("DROP TRIGGER lose_the_record")  # whatever lost the record is gone
         c.commit()
 
-    faked = oxyde_migrate("0002_widgets", "--fake")
+    # The command as given: its directory and database, then `oxyde migrate ... --fake`.
+    words = shlex.split(command)
+    directory, url = Path(words[1]), words[3].removeprefix("DATABASE_URL=sqlite:///")
+    faked = run_oxyde(directory, *words[-3:], database=Path(url))
     assert faked.returncode == 0, faked.stdout + faked.stderr
     assert _state(path) == {"recorded": ["0001_trap", "0002_widgets"], "widgets": True}
 
-    rest = oxyde_migrate()
+    rest = run_oxyde(tmp_path, "migrate", database=path)
     assert rest.returncode == 0, rest.stdout + rest.stderr
     with closing(sqlite3.connect(path)) as c:
         assert [r[0] for r in c.execute("SELECT name FROM oxyde_migrations ORDER BY id")] == [
             "0001_trap", "0002_widgets", "0003_gadgets",
         ]
         assert c.execute("SELECT 1 FROM sqlite_master WHERE name = 'gadgets'").fetchone() is not None
+        # The columns the port's INSERT writes (pinned with Oxyde's source too).
+        assert [r[1] for r in c.execute("PRAGMA table_info(oxyde_migrations)")] == ["id", "name", "applied_at"]
