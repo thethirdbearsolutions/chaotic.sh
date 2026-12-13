@@ -1112,10 +1112,12 @@ class InboxService:
             where.append(f"kind IN ({', '.join('?' for _ in kinds)})")
             params += [InboxEntryKind(k).name for k in kinds]
         if before is not None:
-            # Against the cursor row's own stored created_at, as
-            # IssueService.list_comments does (CHT-2249).
-            where.append("(created_at, id) < (SELECT created_at, id FROM inbox_entries WHERE id = ?)")
-            params.append(before.id)
+            # The cursor row's own values, bound: a row deleted since the
+            # route loaded it still marks the place (PR #654 review M2).
+            # Its created_at was read from the column and binds back as
+            # the same text, so the text comparison is in time order.
+            where.append("(created_at, id) < (?, ?)")
+            params += [before.created_at, before.id]
         rows = await execute_raw(
             f"SELECT id FROM inbox_entries WHERE {' AND '.join(where)} "
             "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",

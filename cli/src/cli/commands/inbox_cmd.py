@@ -10,7 +10,7 @@ import sys
 import click
 from ..markup import Table, esc
 
-from .shared import _client, console
+from .shared import _client, console, page_hint
 
 
 def _main():
@@ -50,13 +50,15 @@ def _list_inbox(unread, limit, skip, before=None):
     items = _client().get_inbox(
         m.get_current_team(), unread=unread, skip=skip, limit=limit, before=before,
     )
+    flags = (["--unread"] if unread else []) + (["--limit", str(limit)] if limit != 50 else [])
+    hint = page_hint("chaotic inbox", flags, items or [], limit, before)
     if m.is_json_output():
         m.output_json(items or [])
         return
     _print_inbox_table(items or [])
-    if items and len(items) == limit and items[-1].get("id"):
+    if hint:
         # The full id: the table shortens it (CHT-1861).
-        console.print(f"[dim]There may be older entries: --before {esc(items[-1]['id'])}[/dim]")
+        console.print(f"[dim]There may be older entries: {esc(hint)}[/dim]")
 
 
 def register(cli):

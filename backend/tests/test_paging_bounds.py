@@ -15,7 +15,8 @@ from app.api.paging import MAX_PAGE_NUMBER
 from app.enums import InboxEntryKind, TeamActivityAction
 from app.main import app
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.oxyde_models.team import OxydeTeamActivity
+from app.oxyde_models.team import OxydeTeam, OxydeTeamActivity
+from app.services.inbox_service import InboxService
 from app.services.team_service import TeamService
 
 HUGE = 10**20
@@ -132,6 +133,43 @@ class TestInboxCursor:
         # A cursor entry that is itself read still marks the place.
         assert await self._titles(client, auth_headers, unread=True, before=cursor.id) == ["old-unread"]
 
+    async def test_with_include_archived(self, client, auth_headers, test_team, test_user):
+        """PR #654 review M3: an archived decision still waiting comes back
+        past the cursor; an archived mention does not."""
+        at = START + timedelta(minutes=1)
+        gate = await _entry(test_user.id, test_team.id, "gate", START, archived_at=at)
+        await OxydeInboxEntry.objects.filter(id=gate.id).update(kind=InboxEntryKind.GATE_PENDING)
+        await _entry(test_user.id, test_team.id, "archived-mention", START + timedelta(seconds=30), archived_at=at)
+        await _entry(test_user.id, test_team.id, "open", START + timedelta(seconds=10))
+        cursor = await _entry(test_user.id, test_team.id, "cursor", START + timedelta(minutes=5))
+        assert await self._titles(client, auth_headers, include_archived=True, before=cursor.id) == [
+            "open", "gate",
+        ]
+        assert await self._titles(client, auth_headers, before=cursor.id) == ["open"]
+
+    async def test_with_kinds(self, client, auth_headers, test_team, test_user):
+        for n, kind in enumerate((InboxEntryKind.MENTION, InboxEntryKind.ASSIGNMENT, InboxEntryKind.MENTION)):
+            entry = await _entry(test_user.id, test_team.id, f"{kind.value}-{n}", START + timedelta(minutes=n))
+            await OxydeInboxEntry.objects.filter(id=entry.id).update(kind=kind)
+        cursor = await _entry(test_user.id, test_team.id, "cursor", START + timedelta(minutes=9))
+        assert await self._titles(client, auth_headers, kind="mention", before=cursor.id) == [
+            "mention-2", "mention-0",
+        ]
+        assert await self._titles(
+            client, auth_headers, kind=["assignment", "mention"], before=cursor.id, limit=2,
+        ) == ["mention-2", "assignment-1"]
+
+    async def test_a_cursor_deleted_after_it_was_loaded_still_marks_the_place(self, test_team, test_user):
+        """Review M2: the service binds the loaded row's values, so a row
+        gone by then does not end the list early."""
+        for n in range(3):
+            await _entry(test_user.id, test_team.id, f"e{n}", START + timedelta(minutes=n))
+        cursor = await _entry(test_user.id, test_team.id, "cursor", START + timedelta(minutes=1, seconds=30))
+        cursor = await OxydeInboxEntry.objects.get(id=cursor.id)  # as the route loads it
+        await OxydeInboxEntry.objects.filter(id=cursor.id).delete()
+        rows = await InboxService().list_for_user(test_user.id, before=cursor)
+        assert [e.title for e in rows] == ["e1", "e0"]
+
     async def test_someone_elses_or_a_missing_entry_is_404(
         self, client, auth_headers, test_team, test_user, test_user2,
     ):
@@ -175,11 +213,23 @@ class TestTeamLogCursor:
         rows = await self._rows(client, test_team.id, auth_headers, action="member_removed", before=removal.id)
         assert rows == []
 
-    async def test_another_teams_or_a_missing_row_is_404(self, client, auth_headers, test_team, test_user):
-        elsewhere = await self._record("another-team", test_user.id, 0)
-        for before in (elsewhere.id, "no-such-row"):
-            response = await client.get(
-                f"/api/teams/{test_team.id}/activity", headers=auth_headers, params={"before": before},
-            )
-            assert response.status_code == 404
-            assert response.json() == {"detail": "Activity not found"}
+    async def test_another_teams_or_a_missing_row_is_404(
+        self, client, auth_headers, test_team, test_user, test_user2,
+    ):
+        """A row of a real team the caller cannot see answers exactly like
+        a missing one: status, body and headers (CHT-1785)."""
+        other = await OxydeTeam.objects.create(name="Other", key="OTH")
+        elsewhere = await self._record(other.id, test_user2.id, 0)
+        url = f"/api/teams/{test_team.id}/activity"
+        hidden = await client.get(url, headers=auth_headers, params={"before": elsewhere.id})
+        missing = await client.get(url, headers=auth_headers, params={"before": "no-such-row"})
+        assert hidden.status_code == missing.status_code == 404
+        assert hidden.json() == missing.json() == {"detail": "Activity not found"}
+        assert dict(hidden.headers) == dict(missing.headers)
+
+    async def test_a_cursor_deleted_after_it_was_loaded_still_marks_the_place(self, test_team, test_user):
+        rows = [await self._record(test_team.id, test_user.id, n) for n in range(3)]
+        cursor = await OxydeTeamActivity.objects.get(id=rows[1].id)  # as the route loads it
+        await OxydeTeamActivity.objects.filter(id=cursor.id).delete()
+        older = await TeamService().list_activity(test_team.id, before=cursor)
+        assert [r.id for r in older] == [rows[0].id]

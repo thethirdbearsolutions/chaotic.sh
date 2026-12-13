@@ -109,6 +109,23 @@ class TestInboxList:
         assert "--before" not in result.output
         assert client.get_inbox.call_args.kwargs["before"] is None
 
+    def test_the_hint_carries_the_filters(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_inbox = MagicMock(return_value=[_ENTRY])
+        result = cli_runner.invoke(cli, ['inbox', '--unread', '--limit', '1'])
+        assert "chaotic inbox --unread --limit 1 --before entry-uuid-123456" in " ".join(result.output.split())
+
+    def test_a_server_that_ignores_before_says_to_use_skip(self, cli_runner):
+        """PR #654 review I1."""
+        from cli.main import cli, client
+
+        client.get_inbox = MagicMock(return_value=[_ENTRY])
+        result = cli_runner.invoke(cli, ['inbox', '--before', 'entry-uuid-123456'])
+        assert result.exit_code == 1
+        out = " ".join(result.output.split())
+        assert "predates --before" in out and "chaotic inbox --skip 50" in out
+
     def test_list_requires_team(self, cli_runner):
         from unittest.mock import patch
         from cli.main import cli

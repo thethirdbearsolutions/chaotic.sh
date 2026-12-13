@@ -152,14 +152,15 @@ class TeamService:
         if before is None:
             return await query.order_by("-created_at", "-id").offset(skip).limit(limit).all()
         # Raw for the (created_at, id) row comparison, which the ORM has
-        # no lookup for on a text id; against the cursor row's stored
-        # created_at, as IssueService.list_comments does (CHT-2249).
+        # no lookup for on a text id. The cursor row's own values, bound:
+        # its created_at was read from the column and binds back as the
+        # same text, and no lookup can miss a row deleted meanwhile.
         where, params = "team_id = ?", [team_id]
         if action is not None:
             where += " AND action = ?"
             params.append(action.name)
-        where += " AND (created_at, id) < (SELECT created_at, id FROM team_activities WHERE id = ?)"
-        params.append(before.id)
+        where += " AND (created_at, id) < (?, ?)"
+        params += [before.created_at, before.id]
         rows = await execute_raw(
             f"SELECT id FROM team_activities WHERE {where} "
             "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",

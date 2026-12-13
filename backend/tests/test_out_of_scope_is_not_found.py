@@ -35,7 +35,7 @@ from pydantic import BaseModel
 from starlette.routing import Mount, WebSocketRoute, compile_path
 
 from app.api.visibility import PROJECT_SCOPED_TEAM_DATA_DETAIL, TEAM_HIDDEN_DETAIL
-from app.enums import ApprovalMode, RitualArtifact, RitualTrigger, TeamRole
+from app.enums import ApprovalMode, RitualArtifact, RitualTrigger, TeamActivityAction, TeamRole
 from app.mcp_server import tools
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
@@ -44,7 +44,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
-from app.oxyde_models.team import OxydeTeam, OxydeTeamInvitation, OxydeTeamMember
+from app.oxyde_models.team import OxydeTeam, OxydeTeamActivity, OxydeTeamInvitation, OxydeTeamMember
 from app.oxyde_models.template import OxydeTemplate
 from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
@@ -132,9 +132,14 @@ async def _team_rows(team, author, agent_name):
         team_id=team.id, email=f"invitee-{team.key}@example.com", token=f"token-{team.key}",
         invited_by_id=author.id, expires_at=datetime.now(timezone.utc) + timedelta(days=7),
     )
+    # A row of the team's administrative log: the team log's cursor (CHT-1861).
+    activity = await OxydeTeamActivity.objects.create(
+        team_id=team.id, action=TeamActivityAction.INVITATION_CREATED, actor_id=author.id,
+        invitation_id=invitation.id, email=invitation.email,
+    )
     return {
         "team": team.id, "label": label.id, "template": template.id, "team_doc": team_doc.id,
-        "invitation": invitation.id,
+        "invitation": invitation.id, "team_activity": activity.id,
         "agent": agent.id, "api_key": key_id, "user": author.id,
         # The names an MCP tool argument also accepts for these rows.
         "team_key": team.key, "label_name": label.name, "agent_name": agent.name,
@@ -408,6 +413,8 @@ ROUTES = [
     ("POST", "/api/teams/{team}/agents", {"name": "x"}, "team"),
     ("GET", "/api/teams/{team}/members", None, "team"),
     ("GET", "/api/teams/{team}/activity", None, "team"),
+    # The team log's cursor (CHT-1861): another team's row is the missing one's 404.
+    ("GET", "/api/teams/{own_team}/activity?before={team_activity}", None, "team_activity"),
     ("GET", "/api/teams/{team}/presence", None, "team"),
     ("PATCH", "/api/teams/{team}/members/{user}", {"role": "member"}, "team"),
     ("DELETE", "/api/teams/{team}/members/{user}", None, "team"),
@@ -529,6 +536,11 @@ REFUSED_ALIKE = {
     # caller and not the team (CHT-1952).
     ("POST", "/api/teams/{own_team}/documents", "sprint"): _alike({"project_agent"}, _TEAM_LEVEL_DOC_REFUSAL),
     ("POST", "/api/teams/{own_team}/projects", "user"): _alike({"project_agent"}, PROJECT_SCOPED_TEAM_DATA_DETAIL),
+    # The team log is for its admins: an agent is refused from the team id
+    # alone, whatever row the cursor names; the owner probes the cursor.
+    ("GET", "/api/teams/{own_team}/activity?before={team_activity}", "team_activity"): _alike(
+        AGENT_PRINCIPALS, "Not authorized to access this team",
+    ),
     # Team routes that refuse anyone outside the team (or below admin)
     # from the team id alone, before loading the team or any row under
     # it: the check is a membership query, which a missing team fails the
@@ -725,6 +737,7 @@ NOT_ROW_KEYED = {
     ("POST", "/api/teams/invitations/{token}/accept", "token"): _INVITE_TOKEN,
     ("POST", "/api/inbox/{entry_id}/read", "entry_id"): _OWN_INBOX,
     ("POST", "/api/inbox/{entry_id}/archive", "entry_id"): _OWN_INBOX,
+    ("GET", "/api/inbox", "before"): _OWN_INBOX,
     ("PUT", "/api/push/devices/{installation_id}", "installation_id"): _OWN_DEVICE,
     ("DELETE", "/api/push/devices/{installation_id}", "installation_id"): _OWN_DEVICE,
     ("DELETE", "/api/oauth/connections/{connection_id}", "connection_id"): (
@@ -779,7 +792,9 @@ def _served_routes():
     return served
 
 
-_ID_NAME = re.compile(r"_ids?$")
+# Named like an id, or a cursor: a list's cursor names a row too
+# (``?after=`` on comments, ``?before=`` on the inbox and team log, CHT-1861).
+_ID_NAME = re.compile(r"(_ids?|^before|^after|^cursor)$")
 
 
 def _models_in(annotation):
@@ -807,7 +822,8 @@ def _field_names(model, prefix="", seen=()):
 def _route_parameters(route_path, route):
     """The parameters of a route a caller may name a row by: every path
     parameter, and every query parameter or body field (at any depth)
-    whose name ends in ``_id`` or ``_ids`` (CHT-1819). Query and body come
+    whose name ends in ``_id`` or ``_ids`` (CHT-1819), or is a list's
+    cursor (``before``, ``after``, ``cursor``: CHT-1861). Query and body come
     from FastAPI's dependant, sub-dependencies included; a handler that
     reads parameters off the Request by hand is not seen."""
     names = set(compile_path(route_path)[2])

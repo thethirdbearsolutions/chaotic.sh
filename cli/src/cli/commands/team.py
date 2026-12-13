@@ -10,7 +10,7 @@ from ..local_host import is_local_host
 from ..markup import Table, esc
 from rich.panel import Panel
 
-from .shared import _client, console, resolve_content_value
+from .shared import _client, console, page_hint, resolve_content_value
 
 
 # The server's TeamActivityAction values (backend app/enums.py), listed
@@ -691,6 +691,8 @@ def register(cli):
         rows = _client().get_team_activity(
             m.get_current_team(), skip=skip, limit=limit, action=action, before=before,
         )
+        flags = (["--action", action] if action else []) + (["--limit", str(limit)] if limit != 50 else [])
+        hint = page_hint("chaotic team activity", flags, rows, limit, before)
         if m.is_json_output():
             m.output_json(rows)
             return
@@ -719,9 +721,9 @@ def register(cli):
                 ", ".join(details),
             )
         console.print(table)
-        if len(rows) == limit and rows[-1].get("id"):
+        if hint:
             # A cursor, not --skip: it repeats no entry logged meanwhile (CHT-1861).
-            console.print(f"[dim]There may be older entries: --before {esc(rows[-1]['id'])}[/dim]")
+            console.print(f"[dim]There may be older entries: {esc(hint)}[/dim]")
 
     @team.command("cancel-invite")
     @click.argument("invitation_id")
