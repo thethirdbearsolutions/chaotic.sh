@@ -10835,7 +10835,7 @@ body.theme-light {
     height: 120px;
     background: var(--bg-tertiary);
 }
-.markdown-body img.attachment-inline:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+.markdown-body img.attachment-inline:focus-visible { outline: 2px solid var(--accent-border); outline-offset: -2px; }
 .attachment-link { display: inline-flex; align-items: center; gap: var(--space-xs); }
 .attachment-unavailable {
     display: inline-block;
