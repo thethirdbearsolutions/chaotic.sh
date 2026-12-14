@@ -146,8 +146,16 @@ describe('closing the drawer at the breakpoint (CHT-1931)', () => {
         `;
     });
 
-    it('asks the same media query as the stylesheet', () => {
-        expect(MOBILE_QUERY).toBe('(max-width: 768px)');
+    it('asks the same media query as the stylesheet', async () => {
+        // The drawer's rules sit in this block of style.css; if the CSS
+        // breakpoint moves, this fails until MOBILE_QUERY follows it.
+        const fs = await import('fs');
+        const path = await import('path');
+        const css = fs.readFileSync(path.resolve(__dirname, '../static/css/style.css'), 'utf-8');
+        const block = css.slice(css.indexOf(`@media ${MOBILE_QUERY}`));
+        expect(css).toContain(`@media ${MOBILE_QUERY}`);
+        expect(css.match(/@media \(max-width: 768px\)[^@]*\.sidebar-open/s)).not.toBeNull();
+        expect(block.length).toBeGreaterThan(0);
     });
 
     it('closes an open drawer when the query stops matching', () => {
@@ -166,20 +174,36 @@ describe('closing the drawer at the breakpoint (CHT-1931)', () => {
 
     it('listens to the media query, not to innerWidth, when matchMedia exists', async () => {
         const listeners = [];
-        const original = window.matchMedia;
-        window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: (type, fn) => listeners.push([type, fn]) }));
+        const matchMedia = vi.fn(() => ({ matches: true, addEventListener: (type, fn) => listeners.push([type, fn]) }));
+        vi.stubGlobal('matchMedia', matchMedia);
+        let fresh;
         try {
-            vi.resetModules();
-            await import('./sidebar.js?matchmedia');
+            fresh = await import('./sidebar.js?matchmedia');
         } finally {
-            window.matchMedia = original;
+            vi.unstubAllGlobals();
         }
+        expect(matchMedia).toHaveBeenCalledWith(MOBILE_QUERY);
         expect(listeners.map(([type]) => type)).toEqual(['change']);
         // A zoomed 768.4px viewport: innerWidth reads 768, the query does
         // not match, and the drawer closes.
-        const fresh = await import('./sidebar.js?matchmedia');
         fresh.toggleSidebar();
         listeners[0][1]({ matches: false });
+        expect(document.body.classList.contains('sidebar-open')).toBe(false);
+    });
+
+    it('uses addListener where only that exists (Safari before 14)', async () => {
+        const listeners = [];
+        const matchMedia = vi.fn(() => ({ matches: true, addListener: (fn) => listeners.push(fn) }));
+        vi.stubGlobal('matchMedia', matchMedia);
+        let fresh;
+        try {
+            fresh = await import('./sidebar.js?addlistener');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+        expect(listeners).toHaveLength(1);
+        fresh.toggleSidebar();
+        listeners[0]({ matches: false });
         expect(document.body.classList.contains('sidebar-open')).toBe(false);
     });
 });

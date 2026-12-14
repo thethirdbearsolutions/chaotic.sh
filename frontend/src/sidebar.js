@@ -131,6 +131,9 @@ export function closeSidebarIfDesktop(isMobile) {
 const mobileQuery = typeof window.matchMedia !== 'function' ? null : window.matchMedia(MOBILE_QUERY);
 if (mobileQuery && typeof mobileQuery.addEventListener === 'function') {
     mobileQuery.addEventListener('change', (e) => closeSidebarIfDesktop(e.matches));
+} else if (mobileQuery && typeof mobileQuery.addListener === 'function') {
+    // Safari before 14 has matchMedia but only the older addListener.
+    mobileQuery.addListener((e) => closeSidebarIfDesktop(e.matches));
 } else {
     // No matchMedia (an old browser, or a test DOM): the resize check.
     window.addEventListener('resize', () => closeSidebarIfDesktop(window.innerWidth <= 768));
