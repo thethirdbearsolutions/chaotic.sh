@@ -192,6 +192,28 @@ class TestMentionFlow:
         assert mention_entries[0]["issue_identifier"] == issue["identifier"]
 
 
+class TestCreateNotifies:
+    def test_creating_an_assigned_issue_with_a_mention_notifies_both(
+        self, api_client, test_project, test_team,
+    ):
+        """CHT-2201: the CLI's create path tells the assignee and anyone
+        @mentioned in the description, as a later edit or comment would."""
+        assignee = _make_member(test_team["id"], "Zara")
+        mentioned = _make_member(test_team["id"], "Omar")
+        issue = api_client.create_issue(
+            test_project["id"], "E2E Created Assigned",
+            assignee_id=assignee.id, description="cc @omar",
+        )
+
+        with _as_user(assignee) as client2:
+            kinds = [(e["kind"], e["issue_identifier"]) for e in client2.get_inbox(test_team["id"])]
+        assert kinds == [("assignment", issue["identifier"])]
+        with _as_user(mentioned) as client3:
+            kinds = [(e["kind"], e["issue_identifier"]) for e in client3.get_inbox(test_team["id"])]
+        assert kinds == [("mention", issue["identifier"])]
+        assert api_client.get_inbox(test_team["id"]) == []
+
+
 class TestMarkRead:
     def test_mark_read_then_mark_all_read(self, api_client, test_project, test_team):
         assignee = _make_member(test_team["id"], "Zara")

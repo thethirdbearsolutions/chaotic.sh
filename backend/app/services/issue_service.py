@@ -1529,6 +1529,7 @@ class IssueService:
                         await self._deduct_from_sprint_budget(issue, creator_id)
 
                 await self.rederive_parents([issue.parent_id], creator_id)
+                await self._notify_on_create(issue, project, creator_id)
                 # Reload with relations
                 return await self.get_by_id(issue.id)
 
@@ -1950,17 +1951,58 @@ class IssueService:
         # Reload with relations
         return await self.get_by_id(issue.id)
 
-    async def _notify_assignment(self, issue, actor_id: str | None, assignee_id: str) -> None:
+    async def _notify_on_create(self, issue: OxydeIssue, project, creator_id: str) -> None:
+        """Inbox entries a new issue owes (CHT-2201): the assignee gets the
+        "assigned you" entry a later reassignment would give them, and
+        @mentions in the description notify as a comment's do. The
+        assignee is told once, by the assignment, not again by a mention.
+        Best-effort, like every other notification: the issue exists
+        whatever happens here."""
+        from app.services.inbox_service import InboxService
+        from app.services.user_service import UserService
+
+        try:
+            author = await UserService().get_by_id(creator_id)
+        except Exception:
+            logger.exception("Failed to load the creator of new issue=%s", issue.id)
+            return
+        if issue.assignee_id:
+            try:
+                await self._notify_assignment(issue, creator_id, issue.assignee_id, project=project, actor=author)
+            except Exception:
+                logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
+        if not issue.description or author is None:
+            return
+        try:
+            inbox = InboxService()
+            recipient_ids, _warnings = await inbox.resolve_mentions(
+                content=issue.description, team_id=project.team_id, author=author,
+                project_id=issue.project_id,
+            )
+            recipient_ids = [i for i in recipient_ids if i != issue.assignee_id]
+            await inbox.write_mention_entries(
+                recipient_ids=recipient_ids, content=issue.description,
+                team_id=project.team_id, author=author, issue=issue,
+            )
+        except Exception:
+            logger.exception("Failed to write mention inbox entries for new issue=%s", issue.id)
+
+    async def _notify_assignment(
+        self, issue, actor_id: str | None, assignee_id: str, *, project=None, actor=None,
+    ) -> None:
         """CHT-1250: an inbox entry for the new assignee. Skips
-        self-assignment (see InboxService.notify_assignment).
+        self-assignment (see InboxService.notify_assignment). `project`
+        and `actor`, when the caller has them, save their lookups.
         """
         from app.services.inbox_service import InboxService
         from app.services.user_service import UserService
 
-        project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+        if project is None:
+            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
             return
-        actor = await UserService().get_by_id(actor_id) if actor_id else None
+        if actor is None and actor_id:
+            actor = await UserService().get_by_id(actor_id)
         await InboxService().notify_assignment(
             issue=issue, project=project, assignee_id=assignee_id, assigned_by=actor,
         )
