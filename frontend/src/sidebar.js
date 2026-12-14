@@ -128,7 +128,7 @@ export function closeSidebarIfDesktop(isMobile) {
     }
 }
 
-const mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia(MOBILE_QUERY) : null;
+const mobileQuery = 'matchMedia' in window ? window.matchMedia(MOBILE_QUERY) : null;
 if (mobileQuery && typeof mobileQuery.addEventListener === 'function') {
     mobileQuery.addEventListener('change', (e) => closeSidebarIfDesktop(e.matches));
 } else {
