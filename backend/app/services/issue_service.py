@@ -1529,6 +1529,7 @@ class IssueService:
                         await self._deduct_from_sprint_budget(issue, creator_id)
 
                 await self.rederive_parents([issue.parent_id], creator_id)
+                await self._notify_on_create(issue, project, creator_id)
                 # Reload with relations
                 return await self.get_by_id(issue.id)
 
@@ -1949,6 +1950,40 @@ class IssueService:
 
         # Reload with relations
         return await self.get_by_id(issue.id)
+
+    async def _notify_on_create(self, issue: OxydeIssue, project, creator_id: str) -> None:
+        """Inbox entries a new issue owes (CHT-2201): the assignee gets the
+        "assigned you" entry a later reassignment would give them, and
+        @mentions in the description notify as a comment's do. The
+        assignee is told once, by the assignment, not again by a mention.
+        Best-effort, like every other notification: the issue exists
+        whatever happens here."""
+        from app.services.inbox_service import InboxService
+        from app.services.user_service import UserService
+
+        if issue.assignee_id:
+            try:
+                await self._notify_assignment(issue, creator_id, issue.assignee_id)
+            except Exception:
+                logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
+        if not issue.description:
+            return
+        try:
+            author = await UserService().get_by_id(creator_id)
+            if author is None:
+                return
+            inbox = InboxService()
+            recipient_ids, _warnings = await inbox.resolve_mentions(
+                content=issue.description, team_id=project.team_id, author=author,
+                project_id=issue.project_id,
+            )
+            recipient_ids = [i for i in recipient_ids if i != issue.assignee_id]
+            await inbox.write_mention_entries(
+                recipient_ids=recipient_ids, content=issue.description,
+                team_id=project.team_id, author=author, issue=issue,
+            )
+        except Exception:
+            logger.exception("Failed to write mention inbox entries for new issue=%s", issue.id)
 
     async def _notify_assignment(self, issue, actor_id: str | None, assignee_id: str) -> None:
         """CHT-1250: an inbox entry for the new assignee. Skips
