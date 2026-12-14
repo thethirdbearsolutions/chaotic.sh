@@ -338,7 +338,7 @@ class Client:
         """The profile's credential: the API key, else the login token."""
         return get_api_key() or get_token()
 
-    def _headers(self, credential: str | None = None, *, key_header: bool = False) -> dict:
+    def _headers(self, credential: str | None = None, *, key_header: bool = False, anonymous: bool = False) -> dict:
         """Get request headers.
 
         Reads config on each call to support profile switching.
@@ -348,8 +348,14 @@ class Client:
         the registrar key for this host drops the client's Authorization.
         """
         headers = {"Content-Type": "application/json"}
-        if key_header:
-            headers[session_identity.KEY_HEADER] = credential
+        if anonymous:
+            # No credential of our own: a proxy's header is the one
+            # (agent register in header mode, CHT-1919).
+            pass
+        elif key_header:
+            # The session's key, or (no session, CHT-1916) the configured
+            # API key: X-Chaotic-Key takes API keys only.
+            headers[session_identity.KEY_HEADER] = credential or get_api_key()
         else:
             # Prefer API key over JWT token
             credential = credential or self._configured_credential()
@@ -389,7 +395,7 @@ class Client:
 
     def _request(
         self, method: str, path: str, data: dict = None, *, as_configured: bool = False,
-        content: bytes | None = None, raw: bool = False,
+        content: bytes | None = None, raw: bool = False, anonymous: bool = False,
     ) -> dict | None:
         """Make API request.
 
@@ -428,7 +434,19 @@ class Client:
         key = self._session_key(ref, credential, api_url) if ref else None
         # Header mode (no registrar key here): the session key goes in
         # X-Chaotic-Key, the header the proxy passes through (CHT-1913).
-        key_header = bool(ref) and session_identity.registrar_key_via() == "header"
+        # So does a configured API key on a request sent without a
+        # session (`agent register`, session identity off): the proxy
+        # drops Authorization on every request, not only the session's
+        # (CHT-1916). A login token cannot go there and stays in
+        # Authorization.
+        try:
+            key_header = session_identity.registrar_key_via() == "header" and bool(ref or get_api_key())
+        except session_identity.SessionIdentityError as exc:
+            if ref:
+                raise self._session_error(exc) from exc
+            # Without a session a bad setting changes nothing, as before
+            # (PR #661 review): the request goes as configured.
+            key_header = False
         method = method.upper()
         write = method in WRITE_METHODS
         idempotency_key = uuid.uuid4().hex if write else None
@@ -436,7 +454,7 @@ class Client:
             send = getattr(client, method.lower())
 
             def _send(credential, timeout=None):
-                headers = self._headers(credential, key_header=key_header)
+                headers = self._headers(credential, key_header=key_header, anonymous=anonymous)
                 if idempotency_key:
                     headers[IDEMPOTENCY_HEADER] = idempotency_key
                 kwargs = {"headers": headers}
@@ -1509,7 +1527,7 @@ class Client:
         """Create a project-scoped agent (a registrar with `can_register`)."""
         return self._request("POST", f"/projects/{project_id}/agents", self._agent_body(name, can_register))
 
-    def register_agent(self, external_ref: str, **kwargs) -> dict:
+    def register_agent(self, external_ref: str, *, anonymous: bool = False, **kwargs) -> dict:
         """Get or create the session identity this registrar knows by
         `external_ref` and mint it a fresh expiring key (CHT-1498).
         kwargs: name, project_id, team_id (a person's call only).
@@ -1517,7 +1535,7 @@ class Client:
         Always sent with the configured credential, never a session
         identity's key: the caller is the registrar (CHT-1499)."""
         body = {"external_ref": external_ref, **{k: v for k, v in kwargs.items() if v is not None}}
-        return self._request("POST", "/agents/register", body, as_configured=True)
+        return self._request("POST", "/agents/register", body, as_configured=True, anonymous=anonymous)
 
     def get_team_agents(self, team_id: str, hide_idle: bool | None = None) -> list:
         """List a team's agents. Every caller that resolves a name or id
