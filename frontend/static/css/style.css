@@ -1367,15 +1367,24 @@ textarea {
     margin-bottom: 0.25em;
 }
 
-/* GFM task lists ("- [ ] item"): marked keeps the list bullet, so the item
-   showed a bullet and a checkbox. Drop the bullet and space the box from the
-   text, in every rendered-markdown container (CHT-1753). */
 /* Rendered content paints only inside its own box (CHT-2188, PR #657
    review): `contain: paint` clips it there and makes it the containing
    block for anything fixed, so a tag or attribute the sanitizer misses
-   still cannot draw over the rest of the app. */
-.markdown-body {
+   still cannot draw over the rest of the app. The clip margin keeps focus
+   rings at the edge visible. The rich-text editor's own content is
+   excluded: its schema allows no raw HTML, and table resize handles sit
+   at its edges. */
+.markdown-body:not(.rich-editor-content) {
     contain: paint;
+    overflow-clip-margin: 4px;
+}
+
+/* A wide table scrolls sideways inside the box rather than being cut off
+   by the containment, on every markdown surface. */
+.markdown-body table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
 }
 
 /* Images keep a width or height from content, capped at the column. */
@@ -1384,12 +1393,9 @@ textarea {
     height: auto;
 }
 
-/* A document's wide table or long line scrolls, as comments and
-   descriptions already do, instead of being cut off at the body's edge. */
-.document-content.markdown-body {
-    overflow-x: auto;
-}
-
+/* GFM task lists ("- [ ] item"): marked keeps the list bullet, so the item
+   showed a bullet and a checkbox. Drop the bullet and space the box from the
+   text, in every rendered-markdown container (CHT-1753). */
 .markdown-body li:has(> input[type="checkbox"]:first-child) {
     list-style: none;
 }

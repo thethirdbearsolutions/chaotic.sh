@@ -57,10 +57,13 @@ const CONTENT_STYLE_PROPS = [
 
 // Values that could borrow the app's own tokens (var(--…)) or fetch
 // something are dropped whatever the property.
-const UNSAFE_STYLE_VALUE = /var\(|url\(|expression|image-set|-webkit-/i;
+// A backslash is a CSS escape (`v\\61r(`), which would spell any of them.
+const UNSAFE_STYLE_VALUE = /\\|var\(|url\(|expression|image-set|-webkit-/i;
 
 // Presentational attributes that size or paint a box (CHT-2188 loop).
 const SIZING_ATTRS = new Set(['width', 'height']);
+// Spacing and border sizes, on any element (PR #657 re-review).
+const SPACING_ATTRS = ['border', 'cellpadding', 'cellspacing', 'hspace', 'vspace'];
 
 // The only classes content keeps (CHT-2188): marked's code-block language.
 // Any other class could borrow the app's own styling (modal-overlay,
@@ -144,7 +147,7 @@ export function renderMarkdown(content) {
                     // allowlist never looks. Markdown renders none of them.
                     'dialog', 'svg', 'math',
                 ],
-                FORBID_ATTR: [...ID_REFERENCE_ATTRS, 'popover', 'bgcolor', 'background'],
+                FORBID_ATTR: [...ID_REFERENCE_ATTRS, ...SPACING_ATTRS, 'popover', 'bgcolor', 'background'],
                 // aria-* never pass FORBID_ATTR, and several (labelledby,
                 // controls, owns...) name ids; content has no use for them.
                 ALLOW_ARIA_ATTR: false,

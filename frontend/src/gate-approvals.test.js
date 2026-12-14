@@ -168,6 +168,11 @@ describe('renderMarkdown', () => {
         expect(html).toMatch(/<img[^>]*width="40"[^>]*height="20"/);
     });
 
+    it('drops table spacing and border sizes, and CSS escapes in values (PR #657 re-review)', () => {
+        const html = renderMarkdown('<table cellpadding="1500" cellspacing="500" border="40"><tr><td>x</td></tr></table><img src="/a.png" border="300"><span style="color: v\\61r(--accent-color)">y</span>');
+        expect(html).not.toMatch(/cellpadding|cellspacing|border=|style=/);
+    });
+
     it('drops a decoration thickness and keeps the decoration line (PR #657 review)', () => {
         // jsdom does not expand the shorthand into longhands (Chromium
         // keeps `text-decoration-line: overline` from it); either way the
