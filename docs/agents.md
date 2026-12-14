@@ -834,7 +834,10 @@ identity.
   the profile send the configured key there too, since the proxy drops
   `Authorization` on every request (CHT-1916). A login token cannot go
   in `X-Chaotic-Key` and still goes as `Authorization`, so use an API
-  key behind such a proxy.
+  key behind such a proxy. With no key configured here at all,
+  `chaotic agent register --ref ... --name ...` sends only the register
+  call, with no credential of its own, so the proxy's registrar key
+  authenticates it (CHT-1919).
 - `chaotic config set-registrar-key-via header|local` saves the mode in
   the profile instead; the environment variable wins over it. In header
   mode a key configured locally (`auth set-key`, `CHAOTIC_API_KEY`) is

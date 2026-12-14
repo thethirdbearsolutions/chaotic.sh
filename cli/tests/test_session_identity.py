@@ -1198,6 +1198,29 @@ class TestRegistrarKeyViaHeader:
         last = server.sent_headers[-1]
         assert last.get("authorization") == f"Bearer {REGISTRAR_KEY}" and "x-chaotic-key" not in last
 
+    def _agent_register(self, monkeypatch, *args):
+        from click.testing import CliRunner
+        from cli.main import cli
+
+        monkeypatch.setattr("cli.main.get_api_key", lambda: None)
+        monkeypatch.setattr("cli.main.get_token", lambda: None)
+        monkeypatch.setattr("cli.main.client", Client())
+        monkeypatch.setattr("cli.commands.agent._client", lambda: Client(), raising=False)
+        return CliRunner().invoke(cli, ["agent", "register", *args, "--json"])
+
+    def test_agent_register_with_no_local_key_registers_through_the_proxy(self, proxied, monkeypatch):
+        """CHT-1919: no /auth/me (nothing here can answer it as the
+        registrar) and no auto-registration of this session first: one
+        register call, with no credential of its own, that the proxy's
+        X-Chaotic-Registrar-Key authenticates. --name is sent."""
+        result = self._agent_register(monkeypatch, "--ref", "script:job:1", "--name", "Nightly")
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["agent"]["name"] == "Nightly"
+        assert [r[1] for r in proxied.requests] == ["/agents/register"]
+        assert proxied.registrations == [{"external_ref": "script:job:1", "name": "Nightly"}]
+        sent = proxied.sent_headers[-1]
+        assert "authorization" not in sent and "x-chaotic-key" not in sent
+
     def test_auth_whoami_runs_with_no_local_key(self, proxied, monkeypatch):
         """`require_auth` lets header mode through (CHT-1906), and whoami
         asks as the session identity."""

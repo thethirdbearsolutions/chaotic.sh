@@ -212,12 +212,25 @@ def register(cli):
         """
         m = _main()
         kwargs = {"name": name}
+        # Behind a proxy that supplies the registrar key (header mode) with
+        # no key configured here, nothing here can authenticate as the
+        # registrar: only the register call itself does, through the
+        # proxy's X-Chaotic-Registrar-Key. So there is no /auth/me to ask,
+        # and only an agent registrar works that way (CHT-1919).
+        proxy_registrar = (
+            session_identity.registrar_key_via() == "header"
+            and not (m.get_api_key() or m.get_token())
+        )
+        if proxy_registrar and project_ref:
+            # Looked up as this session's identity, an agent in the
+            # registrar's team.
+            kwargs["project_id"] = m.resolve_project_id(project_ref)
         # Every request here is the registrar's own, even with
         # session_identity on.
         with session_identity.suspended():
-            if project_ref:
+            if project_ref and not proxy_registrar:
                 kwargs["project_id"] = m.resolve_project_id(project_ref)
-            if not _client().get_me().get("is_agent"):
+            if not proxy_registrar and not _client().get_me().get("is_agent"):
                 # A person registers for themself, in a team they name.
                 team_id = m.get_current_team()
                 if not team_id and not project_ref:
