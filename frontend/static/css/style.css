@@ -1389,8 +1389,8 @@ textarea {
 }
 
 /* The wrapper carries the table's spacing, so its scrollbar sits right
-   under the table. */
-.markdown-body .md-table-scroll > table {
+   under the table (the doubled class outranks a document's table margin). */
+.markdown-body .md-table-scroll.md-table-scroll > table {
     margin-bottom: 0;
 }
 
