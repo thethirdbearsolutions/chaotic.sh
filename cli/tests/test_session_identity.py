@@ -1165,6 +1165,39 @@ class TestRegistrarKeyViaHeader:
         monkeypatch.setattr(cli_config, "load_local_config", lambda: {"api_key": "ck_repo"})
         assert Client()._request("GET", "/issues")["as"] == "sess-1"
 
+    def test_session_identity_off_sends_the_configured_key_as_the_key_header(self, proxied, monkeypatch):
+        """CHT-1916: with no session, a configured API key still goes in
+        X-Chaotic-Key, since the proxy drops Authorization on every request."""
+        monkeypatch.setenv(si.MODE_ENV, "off")
+        _set_profile(monkeypatch, key=REGISTRAR_KEY)
+        assert Client()._request("GET", "/issues") == {"as": "registrar"}
+        assert proxied.registrations == []
+        last = proxied.sent_headers[-1]
+        assert last.get("x-chaotic-key") == REGISTRAR_KEY and "authorization" not in last
+
+    def test_agent_register_sends_a_configured_key_as_the_key_header(self, proxied, monkeypatch):
+        """CHT-1916: `agent register` (the configured credential's own call)
+        no longer sends Authorization in header mode."""
+        _set_profile(monkeypatch, key=REGISTRAR_KEY)
+        Client().register_agent("ref-x", name="Named")
+        register = proxied.sent_headers[-1]
+        assert register.get("x-chaotic-key") == REGISTRAR_KEY and "authorization" not in register
+
+    def test_a_login_token_stays_in_authorization(self, proxied, monkeypatch):
+        """X-Chaotic-Key takes API keys only, so a token is not moved there."""
+        monkeypatch.setenv(si.MODE_ENV, "off")
+        _set_profile(monkeypatch, key=None)
+        monkeypatch.setattr("cli.client.get_token", lambda: "jwt-token")
+        with pytest.raises(APIError):
+            Client()._request("GET", "/issues")  # the fake proxy drops it: 401
+        last = proxied.sent_headers[-1]
+        assert last.get("authorization") == "Bearer jwt-token" and "x-chaotic-key" not in last
+
+    def test_local_mode_with_session_identity_off_is_unchanged(self, home, server, configured):
+        Client()._request("GET", "/issues")
+        last = server.sent_headers[-1]
+        assert last.get("authorization") == f"Bearer {REGISTRAR_KEY}" and "x-chaotic-key" not in last
+
     def test_auth_whoami_runs_with_no_local_key(self, proxied, monkeypatch):
         """`require_auth` lets header mode through (CHT-1906), and whoami
         asks as the session identity."""

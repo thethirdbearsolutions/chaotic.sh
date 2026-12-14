@@ -349,7 +349,9 @@ class Client:
         """
         headers = {"Content-Type": "application/json"}
         if key_header:
-            headers[session_identity.KEY_HEADER] = credential
+            # The session's key, or (no session, CHT-1916) the configured
+            # API key: X-Chaotic-Key takes API keys only.
+            headers[session_identity.KEY_HEADER] = credential or get_api_key()
         else:
             # Prefer API key over JWT token
             credential = credential or self._configured_credential()
@@ -428,7 +430,15 @@ class Client:
         key = self._session_key(ref, credential, api_url) if ref else None
         # Header mode (no registrar key here): the session key goes in
         # X-Chaotic-Key, the header the proxy passes through (CHT-1913).
-        key_header = bool(ref) and session_identity.registrar_key_via() == "header"
+        # So does a configured API key on a request sent without a
+        # session (`agent register`, session identity off): the proxy
+        # drops Authorization on every request, not only the session's
+        # (CHT-1916). A login token cannot go there and stays in
+        # Authorization.
+        try:
+            key_header = session_identity.registrar_key_via() == "header" and bool(ref or get_api_key())
+        except session_identity.SessionIdentityError as exc:
+            raise self._session_error(exc) from exc
         method = method.upper()
         write = method in WRITE_METHODS
         idempotency_key = uuid.uuid4().hex if write else None

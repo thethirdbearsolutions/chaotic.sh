@@ -828,10 +828,13 @@ identity.
   <8 random hex>`. `CHAOTIC_SESSION_NAME`, when set, is still sent
   as `default_name`. Only an agent registrar works this way: a
   person's key would need a `team_id`.
-- Only the session's requests use `X-Chaotic-Key`. `chaotic agent
-  register` (the registrar's own call) and `CHAOTIC_SESSION_IDENTITY=off`
-  with a key in the profile still send `Authorization`, which this proxy
-  drops (CHT-1916).
+- In this mode every request the CLI sends with an API key uses
+  `X-Chaotic-Key`, not only the session's: `chaotic agent register` (the
+  registrar's own call) and `CHAOTIC_SESSION_IDENTITY=off` with a key in
+  the profile send the configured key there too, since the proxy drops
+  `Authorization` on every request (CHT-1916). A login token cannot go
+  in `X-Chaotic-Key` and still goes as `Authorization`, so use an API
+  key behind such a proxy.
 - `chaotic config set-registrar-key-via header|local` saves the mode in
   the profile instead; the environment variable wins over it. In header
   mode a key configured locally (`auth set-key`, `CHAOTIC_API_KEY`) is
