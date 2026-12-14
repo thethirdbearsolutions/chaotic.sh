@@ -173,6 +173,22 @@ class TestAfterCommit:
         assert seen == []
 
 
+async def _once_the_connection_is_free(query, deadline: float = 60.0):
+    """Run `query()`, retrying while the pool times out waiting for its
+    connection, which an abandoned query can hold for a while on a
+    starved host (CHT-1889). Any other error, or one past the deadline,
+    is raised."""
+    loop = asyncio.get_running_loop()
+    give_up = loop.time() + deadline
+    while True:
+        try:
+            return await query()
+        except RuntimeError as e:
+            if "pool timed out" not in str(e) or loop.time() >= give_up:
+                raise
+            await asyncio.sleep(0.05)
+
+
 class TestIsolation:
     async def test_a_failing_hook_is_logged_and_neither_the_revocation_nor_the_others_break(
         self, seen, test_user, caplog,
@@ -322,7 +338,10 @@ class TestIsolation:
             assert "push_devices" not in caplog.text
             assert "on_credentials_ended timed out" in caplog.text
         finally:
-            await asyncio.wait_for(execute_raw("DROP TRIGGER slow_push_delete"), 30)
+            # The abandoned DELETE holds the one test connection until it
+            # ends, which on a starved host outlasts the pool's acquire
+            # timeout: wait for it rather than fail (CHT-1889).
+            await _once_the_connection_is_free(lambda: execute_raw("DROP TRIGGER slow_push_delete"))
         assert revoked.is_active is False
         # The abandoned DELETE ran to its end on the connection.
         assert await OxydePushDevice.objects.filter(id=device.id).count() == 0
