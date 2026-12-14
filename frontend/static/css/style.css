@@ -1385,6 +1385,13 @@ textarea {
 .markdown-body .md-table-scroll {
     max-width: 100%;
     overflow-x: auto;
+    margin-bottom: 0.75em;
+}
+
+/* The wrapper carries the table's spacing, so its scrollbar sits right
+   under the table. */
+.markdown-body .md-table-scroll > table {
+    margin-bottom: 0;
 }
 
 /* Comment bodies scroll, and a scroll container clips at its edge whatever
