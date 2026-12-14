@@ -2233,7 +2233,7 @@ def _fake_initial_blocker(db_path: Path) -> str | None:
         return _fake_initial_refused(None)
     if not tables:
         return (
-            f"Refusing --fake-initial: {DATABASE_PATH} has no Chaotic tables, so there is no "
+            f"Refusing --fake-initial: {db_path} has no Chaotic tables, so there is no "
             "pre-migration schema to mark as applied; faking 0001 would leave a database that "
             "neither starts nor migrates. Run `chaotic system upgrade` without --fake-initial."
         )

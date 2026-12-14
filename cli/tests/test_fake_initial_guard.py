@@ -130,6 +130,15 @@ class TestFakeInitialRefused:
             ok, message, commands = _migrate(path, fake_initial=True)
             assert not ok and "no Chaotic tables" in message and commands == []
 
+    def test_refused_with_only_an_empty_records_table(self, tmp_path):
+        path = tmp_path / "chaotic.db"
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE oxyde_migrations (name TEXT, applied_at TEXT)")
+        conn.commit()
+        conn.close()
+        ok, message, commands = _migrate(path, fake_initial=True)
+        assert not ok and "no Chaotic tables" in message and commands == []
+
     def test_a_tableless_database_is_not_offered_fake_initial(self, tmp_path):
         path = tmp_path / "empty.db"
         sqlite3.connect(path).close()
