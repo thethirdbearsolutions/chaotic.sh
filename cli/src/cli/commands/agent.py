@@ -251,7 +251,8 @@ def register(cli):
             else:
                 raise click.ClickException(
                     "Behind a proxy that supplies the registrar key, with no key configured here, "
-                    "--project must be the project's id (or set CHAOTIC_TEAM inside a Claude Code session)."
+                    "--project must be the project's id (or set CHAOTIC_TEAM inside a Claude Code session). "
+                    "`chaotic project list --json` run where a key is configured shows each project's id."
                 )
         # Every request here is the registrar's own, even with
         # session_identity on.
