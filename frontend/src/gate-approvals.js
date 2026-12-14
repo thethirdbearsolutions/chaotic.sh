@@ -46,16 +46,23 @@ function dropNonCheckboxInput(node, data) {
 // emphasis. Anything that places or sizes a box (position, inset, z-index,
 // transform, width/height, margins...) could paint a full-page fake screen
 // over the app, so every other property is dropped.
+// The text-decoration shorthand is left out on purpose: it carries a line
+// thickness (`overline 2000px`) that paints far outside the text (PR #657
+// review), so only its line, colour and style longhands are kept.
 const CONTENT_STYLE_PROPS = [
     'color', 'background-color', 'font-weight', 'font-style',
-    'text-decoration', 'text-decoration-line', 'text-decoration-color',
-    'text-decoration-style', 'text-align',
+    'text-decoration-line', 'text-decoration-color', 'text-decoration-style',
+    'text-align',
 ];
+
+// Values that could borrow the app's own tokens (var(--…)) or fetch
+// something are dropped whatever the property.
+const UNSAFE_STYLE_VALUE = /var\(|url\(|expression|image-set|-webkit-/i;
 
 // The only classes content keeps (CHT-2188): marked's code-block language.
 // Any other class could borrow the app's own styling (modal-overlay,
 // auth-form, btn-primary) to imitate a dialog or a sign-in screen.
-const CONTENT_CLASS = /^language-[A-Za-z0-9_+#.-]+$/;
+const CONTENT_CLASS = /^language-[^\s"'<>`=]+$/;
 
 /**
  * DOMPurify hook: narrow `style` and `class` from content to the allowlists
@@ -72,7 +79,7 @@ function narrowStyleAndClass(node, data) {
         const kept = [];
         for (const prop of CONTENT_STYLE_PROPS) {
             const value = parsed.getPropertyValue(prop);
-            if (value) kept.push(`${prop}: ${value}`);
+            if (value && !UNSAFE_STYLE_VALUE.test(value)) kept.push(`${prop}: ${value}`);
         }
         if (kept.length) data.attrValue = kept.join('; ');
         else data.keepAttr = false;
@@ -120,8 +127,16 @@ export function renderMarkdown(content) {
         try {
             clean = DOMPurify.sanitize(safeHtml, {
                 FORCE_BODY: true, ALLOW_DATA_ATTR: false, SANITIZE_NAMED_PROPS: true,
-                FORBID_TAGS: ['form', 'button', 'select', 'option', 'optgroup', 'datalist', 'fieldset', 'output'],
-                FORBID_ATTR: ID_REFERENCE_ATTRS,
+                FORBID_TAGS: [
+                    'form', 'button', 'select', 'option', 'optgroup', 'datalist', 'fieldset', 'output',
+                    // Ways out of the comment's box (PR #657 review): a
+                    // <dialog open> and a [popover] paint in the top layer,
+                    // and SVG/MathML size and move themselves with their own
+                    // attributes (overflow, transform, width) where the style
+                    // allowlist never looks. Markdown renders none of them.
+                    'dialog', 'svg', 'math',
+                ],
+                FORBID_ATTR: [...ID_REFERENCE_ATTRS, 'popover'],
                 // aria-* never pass FORBID_ATTR, and several (labelledby,
                 // controls, owns...) name ids; content has no use for them.
                 ALLOW_ARIA_ATTR: false,

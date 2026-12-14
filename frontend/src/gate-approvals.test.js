@@ -152,6 +152,33 @@ describe('renderMarkdown', () => {
         expect(renderMarkdown('<code class="language-py modal">x</code>')).toContain('class="language-py"');
     });
 
+    it('drops dialog, popover, SVG and MathML, which can paint outside the box (PR #657 review)', () => {
+        const html = renderMarkdown(
+            '<dialog open><svg width=1 height=1 overflow=visible><g transform="translate(-4000,-4000)">'
+            + '<rect width=9999 height=9999 fill=white/></g><a href="https://evil.example/"><text>Session expired</text></a></svg></dialog>'
+            + '<div popover>pop</div><math><mspace width="9999px" mathbackground="white"/></math>',
+        );
+        expect(html).not.toMatch(/<dialog|<svg|<rect|<math|<mspace|popover|transform|overflow/);
+    });
+
+    it('drops a decoration thickness and keeps the decoration line (PR #657 review)', () => {
+        // jsdom does not expand the shorthand into longhands (Chromium
+        // keeps `text-decoration-line: overline` from it); either way the
+        // thickness never survives, and a longhand line does.
+        expect(renderMarkdown('<span style="text-decoration: overline 2000px red">x</span>')).not.toContain('2000px');
+        expect(renderMarkdown('<span style="text-decoration-thickness: 2000px; text-decoration-line: underline">x</span>'))
+            .toBe('<p><span style="text-decoration-line: underline">x</span></p>\n');
+    });
+
+    it("drops values that borrow the app's tokens or fetch something (PR #657 review)", () => {
+        const html = renderMarkdown('<span style="color: var(--accent-color); background-color: url(https://x.example/a.png)">x</span>');
+        expect(html).not.toMatch(/var\(|url\(|style=/);
+    });
+
+    it('keeps code-fence languages that are not plain words (PR #657 review)', () => {
+        expect(renderMarkdown('```c++\nx\n```')).toContain('class="language-c++"');
+    });
+
     it('the attribute hook does not outlive a render (CHT-2188)', async () => {
         renderMarkdown('x');
         const { default: DOMPurify } = await import('dompurify');
