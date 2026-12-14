@@ -232,6 +232,8 @@ class TestReviewFindings:
         calls = []
         result, m = _upgrade(
             args=("--no-backup", "--fake-initial"),
+            # A pre-migration database, which --fake-initial is for (CHT-2263).
+            _fake_initial_blocker=dict(return_value=None),
             resolve_commit=dict(return_value=_COMMITS[0]),
             run_migrations=dict(side_effect=lambda **k: calls.append(("migrate", k)) or (True, "ok")),
             health_check=dict(side_effect=lambda *a, **k: calls.append(("health",)) or True),

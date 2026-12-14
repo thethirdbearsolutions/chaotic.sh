@@ -13,6 +13,7 @@ def _db(tmp_path, records):
     path = tmp_path / "chaotic.db"
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE issues (id TEXT)")
+    conn.execute("CREATE TABLE users (id TEXT)")
     if records is not None:
         conn.execute("CREATE TABLE oxyde_migrations (name TEXT, applied_at TEXT)")
         conn.executemany(
@@ -100,7 +101,14 @@ class TestAdvice:
         path = tmp_path / "chaotic.db"
         path.write_bytes(b"not a database" * 100)
         ok, message, _ = _migrate(path, fails_with=ALREADY)
+        assert not ok
         assert "--fake-initial --yes" not in message
+        assert "could not be read" in message
+
+    def test_no_migration_name_says_where_to_look(self, tmp_path):
+        bare = ALREADY.replace("Found 1 pending migration(s):\n  - 0042_add_widgets\n\n", "")
+        _, message, _ = _migrate(_db(tmp_path, 41), fails_with=bare)
+        assert "backend/migrations" in message
 
 
 class TestFakeInitialRefused:
@@ -112,6 +120,25 @@ class TestFakeInitialRefused:
         assert commands == []  # refused before the dependency sync, too
         assert "oxyde showmigrations" in message
         assert system._recorded_migration_count(progress_db) == 41
+
+    def test_refused_on_a_missing_or_tableless_database(self, tmp_path):
+        """PR #659 review: faking 0001 on a database with no Chaotic tables
+        records a schema that is not there."""
+        for path in (tmp_path / "missing.db", tmp_path / "empty.db"):
+            if path.name == "empty.db":
+                sqlite3.connect(path).close()
+            ok, message, commands = _migrate(path, fake_initial=True)
+            assert not ok and "no Chaotic tables" in message and commands == []
+
+    def test_a_tableless_database_is_not_offered_fake_initial(self, tmp_path):
+        path = tmp_path / "empty.db"
+        sqlite3.connect(path).close()
+        _, message, _ = _migrate(path, fails_with=ALREADY)
+        assert "--fake-initial --yes" not in message
+
+    def test_after_fake_initial_the_failure_prints_the_exact_command(self, tmp_path):
+        _, message, _ = _migrate(_db(tmp_path, None), fails_with=DUP_COLUMN, fake_initial=True)
+        assert "even after --fake-initial" in message and "DATABASE_URL=" in message
 
     def test_allowed_with_no_records(self, tmp_path):
         ok, _, commands = _migrate(_db(tmp_path, None), fake_initial=True)

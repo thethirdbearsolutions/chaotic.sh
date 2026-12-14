@@ -2198,6 +2198,48 @@ def resync_checkout(reinstall: bool = True, abandoned_commit: str | None = None)
     return ok, f"{synced}; {message}" if ok else message
 
 
+# Tables every Chaotic database has had since before migrations: a
+# database without them predates nothing, so --fake-initial would only
+# record a schema that is not there (PR #659 review).
+_APP_TABLES = ("users", "issues")
+
+
+def _has_app_tables(db_path: Path) -> bool | None:
+    """Does the database hold Chaotic's own tables? None when unreadable."""
+    if not db_path.exists():
+        return False
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
+    try:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        return all(t in names for t in _APP_TABLES)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def _fake_initial_blocker(db_path: Path) -> str | None:
+    """Why --fake-initial must not run on this database, or None when it
+    may: only a readable database that has Chaotic's tables and no
+    migration records predates migrations (CHT-2263)."""
+    recorded = _recorded_migration_count(db_path)
+    if recorded != 0:
+        return _fake_initial_refused(recorded)
+    tables = _has_app_tables(db_path)
+    if tables is None:
+        return _fake_initial_refused(None)
+    if not tables:
+        return (
+            f"Refusing --fake-initial: {DATABASE_PATH} has no Chaotic tables, so there is no "
+            "pre-migration schema to mark as applied; faking 0001 would leave a database that "
+            "neither starts nor migrates. Run `chaotic system upgrade` without --fake-initial."
+        )
+    return None
+
+
 def _recorded_migration_count(db_path: Path) -> int | None:
     """How many migrations the database at `db_path` has recorded: 0 when
     the file or its oxyde_migrations table does not exist, None when it
@@ -2205,7 +2247,7 @@ def _recorded_migration_count(db_path: Path) -> int | None:
     if not db_path.exists():
         return 0
     try:
-        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
     except sqlite3.Error:
         return None
     try:
@@ -2298,10 +2340,11 @@ def run_migrations(
     migration_env["DATABASE_URL"] = f"sqlite+aiosqlite:///{DATABASE_PATH}"
     if fake_initial:
         # Faking 0001 on a database with later records rolls them all
-        # back (CHT-2263): only a database with none may take it.
-        recorded = _recorded_migration_count(DATABASE_PATH)
-        if recorded != 0:
-            return False, _fake_initial_refused(recorded)
+        # back, and on one with no tables records a schema that is not
+        # there (CHT-2263): only a pre-migration database may take it.
+        blocker = _fake_initial_blocker(DATABASE_PATH)
+        if blocker:
+            return False, blocker
     try:
         # Sync dependencies first (may download packages)
         run_command(["just", "sync"], cwd=PROJECT_DIR, timeout=300, own_group=True)
@@ -2352,11 +2395,13 @@ def run_migrations(
         if "already exists" in output or "duplicate column name" in output:
             if fake_initial:
                 return False, (
-                    "Migration failed: tables already exist even after --fake-initial.\n"
-                    "A migration beyond 0001_initial is trying to create existing tables.\n"
-                    "Manual intervention required — check 'oxyde showmigrations' in the backend directory."
+                    "Migration failed even after --fake-initial: a migration beyond 0001_initial "
+                    "is creating a table, index or column that already exists.\n"
+                    f"{_command_output(e)}\n"
+                    "Manual intervention required. See which migrations are recorded with:\n"
+                    f"  {_showmigrations_command()}"
                 )
-            if _recorded_migration_count(DATABASE_PATH) == 0:
+            if _fake_initial_blocker(DATABASE_PATH) is None:
                 return False, (
                     "Migration failed: tables already exist.\n"
                     "This usually means the database predates the Oxyde migration system.\n"
@@ -2375,13 +2420,19 @@ def run_migrations(
                     "the first that the command below does not list as applied. "
                 )
             else:
-                which = ""
+                which = "Find the migration that creates the object named above in backend/migrations. "
+            recorded = _recorded_migration_count(DATABASE_PATH)
+            state = (
+                "The database already has recorded migrations, so do not use --fake-initial: it "
+                "would delete them. " if recorded
+                else "Its migration records could not be read, so do not use --fake-initial. "
+                if recorded is None
+                else "It has no Chaotic tables to mark as applied, so --fake-initial would not help. "
+            )
             return False, (
                 "Migration failed: a migration is creating a table, index or column that already exists.\n"
                 f"{_command_output(e)}\n"
-                "The database already has recorded migrations, so do not use --fake-initial: it "
-                "would delete them. "
-                f"{which}Compare that migration with the database's schema. "
+                f"{state}{which}Compare that migration with the database's schema. "
                 "See which migrations are recorded with:\n"
                 f"  {_showmigrations_command()}"
             )
@@ -3952,9 +4003,9 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         raise SystemExit(1)
 
     if fake_initial:
-        recorded = _recorded_migration_count(DATABASE_PATH)
-        if recorded != 0:
-            console.print(f"[red]{escape(_fake_initial_refused(recorded))}[/red]")
+        blocker = _fake_initial_blocker(DATABASE_PATH)
+        if blocker:
+            console.print(f"[red]{escape(blocker)}[/red]")
             raise SystemExit(1)
 
     # Validate version if provided (security)

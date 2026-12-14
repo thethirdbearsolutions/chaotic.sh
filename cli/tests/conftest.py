@@ -21,6 +21,8 @@ from click.testing import CliRunner
 # cli module computes a path from it, so no test reads (or writes) them.
 os.environ["HOME"] = tempfile.mkdtemp(prefix="chaotic-cli-tests-home-")
 os.environ.pop("CHAOTIC_PROFILE", None)
+# CHAOTIC_HOME would point the suite back at a real install (PR #659 review).
+os.environ.pop("CHAOTIC_HOME", None)
 
 
 class _FakeAPIError(Exception):
