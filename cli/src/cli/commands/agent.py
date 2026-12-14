@@ -14,6 +14,7 @@ from .shared import _client, console
 
 
 
+REGISTRAR_HEADER = "X-Chaotic-Registrar-Key"
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
@@ -274,9 +275,12 @@ def register(cli):
                     raise SystemExit(1)
                 kwargs["team_id"] = team_id
             try:
-                result = _client().register_agent(external_ref, **kwargs)
+                # In header mode the proxy's key is the registrar, so no
+                # key of ours goes with it (PR #661 re-review N3).
+                extra = {"anonymous": True} if proxy_registrar else {}
+                result = _client().register_agent(external_ref, **extra, **kwargs)
             except APIError as e:
-                if proxy_registrar and e.status_code == 401:
+                if proxy_registrar and e.status_code == 401 and REGISTRAR_HEADER not in str(e):
                     raise click.ClickException(
                         f"{e} Header mode (CHAOTIC_REGISTRAR_KEY_VIA=header) expects a proxy to add "
                         "X-Chaotic-Registrar-Key with an agent registrar's key; none reached the server. "

@@ -338,7 +338,7 @@ class Client:
         """The profile's credential: the API key, else the login token."""
         return get_api_key() or get_token()
 
-    def _headers(self, credential: str | None = None, *, key_header: bool = False) -> dict:
+    def _headers(self, credential: str | None = None, *, key_header: bool = False, anonymous: bool = False) -> dict:
         """Get request headers.
 
         Reads config on each call to support profile switching.
@@ -348,7 +348,11 @@ class Client:
         the registrar key for this host drops the client's Authorization.
         """
         headers = {"Content-Type": "application/json"}
-        if key_header:
+        if anonymous:
+            # No credential of our own: a proxy's header is the one
+            # (agent register in header mode, CHT-1919).
+            pass
+        elif key_header:
             # The session's key, or (no session, CHT-1916) the configured
             # API key: X-Chaotic-Key takes API keys only.
             headers[session_identity.KEY_HEADER] = credential or get_api_key()
@@ -391,7 +395,7 @@ class Client:
 
     def _request(
         self, method: str, path: str, data: dict = None, *, as_configured: bool = False,
-        content: bytes | None = None, raw: bool = False,
+        content: bytes | None = None, raw: bool = False, anonymous: bool = False,
     ) -> dict | None:
         """Make API request.
 
@@ -450,7 +454,7 @@ class Client:
             send = getattr(client, method.lower())
 
             def _send(credential, timeout=None):
-                headers = self._headers(credential, key_header=key_header)
+                headers = self._headers(credential, key_header=key_header, anonymous=anonymous)
                 if idempotency_key:
                     headers[IDEMPOTENCY_HEADER] = idempotency_key
                 kwargs = {"headers": headers}
@@ -1523,7 +1527,7 @@ class Client:
         """Create a project-scoped agent (a registrar with `can_register`)."""
         return self._request("POST", f"/projects/{project_id}/agents", self._agent_body(name, can_register))
 
-    def register_agent(self, external_ref: str, **kwargs) -> dict:
+    def register_agent(self, external_ref: str, *, anonymous: bool = False, **kwargs) -> dict:
         """Get or create the session identity this registrar knows by
         `external_ref` and mint it a fresh expiring key (CHT-1498).
         kwargs: name, project_id, team_id (a person's call only).
@@ -1531,7 +1535,7 @@ class Client:
         Always sent with the configured credential, never a session
         identity's key: the caller is the registrar (CHT-1499)."""
         body = {"external_ref": external_ref, **{k: v for k, v in kwargs.items() if v is not None}}
-        return self._request("POST", "/agents/register", body, as_configured=True)
+        return self._request("POST", "/agents/register", body, as_configured=True, anonymous=anonymous)
 
     def get_team_agents(self, team_id: str, hide_idle: bool | None = None) -> list:
         """List a team's agents. Every caller that resolves a name or id

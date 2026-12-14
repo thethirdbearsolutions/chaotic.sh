@@ -839,11 +839,14 @@ identity.
 - `chaotic agent register --ref ... --name ...` in this mode registers
   as the proxy's registrar, which must be an agent registrar: the
   server prefers `X-Chaotic-Registrar-Key` on register over any key
-  sent with it, so the CLI asks nothing as the profile's key and sends
-  no team. It needs no key configured here and works inside a Claude
-  Code session or not (a cron job, CI). Give `--project` as the
-  project's id; a project key is looked up only with an API key
-  configured here, or as the session identity with `CHAOTIC_TEAM` set.
+  sent with it, so the CLI sends the register call with no credential
+  of its own, asks nothing as the profile's key and sends no team. It
+  needs no key configured here and works inside a Claude Code session
+  or not (a cron job, CI). Give `--project` as the project's id; a
+  project key (like `ENG`) is looked up only with an API key configured
+  here (as that key, so it must see the registrar's team), or as the
+  session identity with `CHAOTIC_TEAM` set. A mistyped
+  `CHAOTIC_REGISTRAR_KEY_VIA` reads as `local` for this command.
   A 401 on register means no registrar header reached the server
   (CHT-1919).
 - `chaotic config set-registrar-key-via header|local` saves the mode in

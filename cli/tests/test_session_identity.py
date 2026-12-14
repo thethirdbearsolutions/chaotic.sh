@@ -1292,6 +1292,8 @@ class TestRegistrarKeyViaHeader:
         assert result.exit_code == 0, result.output
         assert [r[1] for r in proxied.requests] == ["/agents/register"]
         assert "team_id" not in proxied.registrations[-1]
+        sent = proxied.sent_headers[-1]  # no key of ours on it (PR #661 re-review N3)
+        assert "authorization" not in sent and "x-chaotic-key" not in sent
 
     def test_a_stale_login_token_does_not_block_the_proxy_path(self, proxied, monkeypatch):
         """PR #661 review I3: a token, which the proxy drops, is not used."""
@@ -1315,6 +1317,17 @@ class TestRegistrarKeyViaHeader:
         result = self._agent_register(monkeypatch, "--ref", "script:job:7")
         assert result.exit_code != 0
         assert "X-Chaotic-Registrar-Key" in result.output and "CHAOTIC_REGISTRAR_KEY_VIA=local" in result.output
+
+    def test_a_rejected_proxy_key_is_not_called_missing(self, proxied, monkeypatch):
+        """PR #661 re-review N2: when the server says the proxy's key
+        arrived and was refused, the hint about a missing header is not
+        added."""
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        proxied.register_status = 401
+        proxied.register_detail = "Invalid API key (from X-Chaotic-Registrar-Key)"
+        result = self._agent_register(monkeypatch, "--ref", "script:job:10")
+        assert result.exit_code != 0
+        assert "from X-Chaotic-Registrar-Key" in result.output and "none reached the server" not in result.output
 
     def test_a_project_key_is_looked_up_with_a_configured_api_key(self, proxied, monkeypatch):
         """PR #661 review M2: the --project key path that succeeds."""
