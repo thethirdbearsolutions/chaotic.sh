@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { toggleSidebar, closeSidebar } from './sidebar.js';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { toggleSidebar, closeSidebar, closeSidebarIfDesktop, MOBILE_QUERY } from './sidebar.js';
 
 describe('sidebar ARIA dialog semantics (CHT-899)', () => {
     let sidebar;
@@ -131,5 +131,77 @@ describe('sidebar focus skips hidden dropdown items (CHT-1929)', () => {
         document.dispatchEvent(e);
         expect(e.defaultPrevented).toBe(true);
         expect(document.activeElement.id).toBe('last-visible');
+    });
+});
+
+
+describe('closing the drawer at the breakpoint (CHT-1931)', () => {
+    beforeEach(() => {
+        document.body.className = '';
+        document.body.innerHTML = `
+            <button id="hamburger-btn"></button>
+            <aside class="sidebar"><a href="/home">Home</a></aside>
+            <div class="sidebar-backdrop"></div>
+            <div class="main-content"></div>
+        `;
+    });
+
+    it('asks the same media query as the stylesheet', async () => {
+        // The drawer's rules sit in this block of style.css; if the CSS
+        // breakpoint moves, this fails until MOBILE_QUERY follows it.
+        const fs = await import('fs');
+        const path = await import('path');
+        const css = fs.readFileSync(path.resolve(__dirname, '../static/css/style.css'), 'utf-8');
+        const escaped = MOBILE_QUERY.replace(/[()]/g, '\\$&');
+        expect(css).toMatch(new RegExp(`@media ${escaped}[^@]*\\.sidebar-open`, 's'));
+    });
+
+    it('closes an open drawer when the query stops matching', () => {
+        toggleSidebar();
+        expect(document.body.classList.contains('sidebar-open')).toBe(true);
+        closeSidebarIfDesktop(false);
+        expect(document.body.classList.contains('sidebar-open')).toBe(false);
+        expect(document.querySelector('.main-content').hasAttribute('inert')).toBe(false);
+    });
+
+    it('keeps it open while the query still matches', () => {
+        toggleSidebar();
+        closeSidebarIfDesktop(true);
+        expect(document.body.classList.contains('sidebar-open')).toBe(true);
+    });
+
+    it('listens to the media query, not to innerWidth, when matchMedia exists', async () => {
+        const listeners = [];
+        const matchMedia = vi.fn(() => ({ matches: true, addEventListener: (type, fn) => listeners.push([type, fn]) }));
+        vi.stubGlobal('matchMedia', matchMedia);
+        let fresh;
+        try {
+            fresh = await import('./sidebar.js?matchmedia');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+        expect(matchMedia).toHaveBeenCalledWith(MOBILE_QUERY);
+        expect(listeners.map(([type]) => type)).toEqual(['change']);
+        // A zoomed 768.4px viewport: innerWidth reads 768, the query does
+        // not match, and the drawer closes.
+        fresh.toggleSidebar();
+        listeners[0][1]({ matches: false });
+        expect(document.body.classList.contains('sidebar-open')).toBe(false);
+    });
+
+    it('uses addListener where only that exists (Safari before 14)', async () => {
+        const listeners = [];
+        const matchMedia = vi.fn(() => ({ matches: true, addListener: (fn) => listeners.push(fn) }));
+        vi.stubGlobal('matchMedia', matchMedia);
+        let fresh;
+        try {
+            fresh = await import('./sidebar.js?addlistener');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+        expect(listeners).toHaveLength(1);
+        fresh.toggleSidebar();
+        listeners[0]({ matches: false });
+        expect(document.body.classList.contains('sidebar-open')).toBe(false);
     });
 });
