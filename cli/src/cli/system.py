@@ -2221,6 +2221,31 @@ def _recorded_migration_count(db_path: Path) -> int | None:
         conn.close()
 
 
+def _showmigrations_command() -> str:
+    """The exact command that lists this server's recorded migrations."""
+    return (
+        f"cd {shlex.quote(str(PROJECT_DIR / 'backend'))} && "
+        f"DATABASE_URL={shlex.quote(f'sqlite+aiosqlite:///{DATABASE_PATH}')} "
+        "uv run --frozen oxyde showmigrations"
+    )
+
+
+def _pending_migrations(output: str) -> list[str]:
+    """The names under oxyde's "Found N pending migration(s):" list."""
+    names, listing = [], False
+    for line in output.splitlines():
+        if re.match(r"\s*Found \d+ pending migration", line):
+            listing = True
+            continue
+        if listing:
+            m = re.match(r"\s*-\s+(\S+)", line)
+            if m:
+                names.append(m.group(1))
+            elif line.strip():
+                break
+    return names
+
+
 def _fake_initial_refused(recorded: int | None) -> str:
     """Why --fake-initial must not run on a database that has recorded
     migrations, or whose records can't be read (CHT-2263)."""
@@ -2233,8 +2258,9 @@ def _fake_initial_refused(recorded: int | None) -> str:
         "--fake-initial is only for a database that predates migrations and has no records. "
         "On a database with records, `oxyde migrate 0001_initial --fake` would fake-roll back "
         "and delete every record after 0001.\n"
-        "See which migrations are recorded with `uv run oxyde showmigrations` in the backend "
-        "directory (with DATABASE_URL pointing at this database)."
+        "If a plain `chaotic system upgrade` failed with \"already exists\", follow that "
+        "failure's message instead. See which migrations are recorded with:\n"
+        f"  {_showmigrations_command()}"
     )
 
 
@@ -2270,6 +2296,12 @@ def run_migrations(
     # ~/.chaotic/data/chaotic.db, and migrations would land in the wrong DB.
     migration_env = dict(os.environ)
     migration_env["DATABASE_URL"] = f"sqlite+aiosqlite:///{DATABASE_PATH}"
+    if fake_initial:
+        # Faking 0001 on a database with later records rolls them all
+        # back (CHT-2263): only a database with none may take it.
+        recorded = _recorded_migration_count(DATABASE_PATH)
+        if recorded != 0:
+            return False, _fake_initial_refused(recorded)
     try:
         # Sync dependencies first (may download packages)
         run_command(["just", "sync"], cwd=PROJECT_DIR, timeout=300, own_group=True)
@@ -2282,12 +2314,6 @@ def run_migrations(
 
         # If user specified --fake-initial, mark the initial schema migration
         # as applied without running it (for pre-Oxyde databases)
-        if fake_initial:
-            # Faking 0001 on a database with later records rolls them all
-            # back (CHT-2263): only a database with none may take it.
-            recorded = _recorded_migration_count(DATABASE_PATH)
-            if recorded != 0:
-                return False, _fake_initial_refused(recorded)
         progress["migrate_started"] = True
         if fake_initial:
             run_command(
@@ -2321,7 +2347,9 @@ def run_migrations(
         return False, f"Could not run a command: {e}"
     except subprocess.CalledProcessError as e:
         output = (e.stderr or "") + (e.stdout or "")
-        if "already exists" in output:
+        # SQLite says "duplicate column name" for a column that exists,
+        # the same case as a table or index (CHT-2263 loop).
+        if "already exists" in output or "duplicate column name" in output:
             if fake_initial:
                 return False, (
                     "Migration failed: tables already exist even after --fake-initial.\n"
@@ -2338,13 +2366,24 @@ def run_migrations(
             # Records exist, so the database is not pre-Oxyde: a migration
             # past them is creating something already there (CHT-2263).
             # Never offer --fake-initial here; it would delete the records.
+            pending = _pending_migrations(output)
+            if len(pending) == 1:
+                which = f"The migration that failed is {pending[0]}. "
+            elif pending:
+                which = (
+                    f"Oxyde was applying {', '.join(pending)}, in that order; the failing one is "
+                    "the first that the command below does not list as applied. "
+                )
+            else:
+                which = ""
             return False, (
-                "Migration failed: a migration is creating a table or index that already exists.\n"
+                "Migration failed: a migration is creating a table, index or column that already exists.\n"
                 f"{_command_output(e)}\n"
-                "The database already has recorded migrations, so do not use --fake-initial. "
-                "Compare the failing migration above with the schema, and see which migrations "
-                "are recorded with `uv run oxyde showmigrations` in the backend directory "
-                "(with DATABASE_URL pointing at this database)."
+                "The database already has recorded migrations, so do not use --fake-initial: it "
+                "would delete them. "
+                f"{which}Compare that migration with the database's schema. "
+                "See which migrations are recorded with:\n"
+                f"  {_showmigrations_command()}"
             )
         return False, f"Migration failed:\n{_command_output(e)}"
 

@@ -58,7 +58,17 @@ def _migrate(db_path, *, fails_with=None, fake_initial=False):
     return ok, message, commands
 
 
-ALREADY = "❌ Error applying migrations: 0042_add_widgets: table widgets already exists\n"
+# What oxyde migrate really prints (it names the object, never the migration).
+ALREADY = (
+    "⏳ Applying migrations...\n\nFound 1 pending migration(s):\n  - 0042_add_widgets\n\n"
+    "Migrating to latest...\n❌ Error applying migrations: Query execution error: Query failed: "
+    "error returned from database: (code: 1) table widgets already exists\n"
+)
+SEVERAL = ALREADY.replace(
+    "Found 1 pending migration(s):\n  - 0042_add_widgets",
+    "Found 2 pending migration(s):\n  - 0042_add_widgets\n  - 0043_more",
+)
+DUP_COLUMN = ALREADY.replace("table widgets already exists", "duplicate column name: colour")
 
 
 class TestAdvice:
@@ -72,8 +82,19 @@ class TestAdvice:
         assert not ok
         assert "--fake-initial --yes" not in message
         assert "do not use --fake-initial" in message
-        assert "0042_add_widgets" in message  # the migration that failed
+        assert "The migration that failed is 0042_add_widgets." in message
+        assert f"DATABASE_URL=sqlite+aiosqlite:///{tmp_path}/chaotic.db" in message
         assert "oxyde showmigrations" in message
+
+    def test_several_pending_are_listed_in_order(self, tmp_path):
+        _, message, _ = _migrate(_db(tmp_path, 41), fails_with=SEVERAL)
+        assert "applying 0042_add_widgets, 0043_more, in that order" in message
+        assert "--fake-initial --yes" not in message
+
+    def test_a_duplicate_column_gets_the_same_advice(self, tmp_path):
+        _, message, _ = _migrate(_db(tmp_path, 41), fails_with=DUP_COLUMN)
+        assert "do not use --fake-initial" in message
+        assert "0042_add_widgets" in message
 
     def test_unreadable_records_never_offer_fake_initial(self, tmp_path):
         path = tmp_path / "chaotic.db"
@@ -88,7 +109,8 @@ class TestFakeInitialRefused:
         ok, message, commands = _migrate(progress_db, fake_initial=True)
         assert not ok
         assert "Refusing --fake-initial" in message and "41 recorded" in message
-        assert not any("oxyde" in c for cmd in commands for c in cmd)
+        assert commands == []  # refused before the dependency sync, too
+        assert "oxyde showmigrations" in message
         assert system._recorded_migration_count(progress_db) == 41
 
     def test_allowed_with_no_records(self, tmp_path):
