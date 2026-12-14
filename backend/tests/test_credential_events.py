@@ -342,7 +342,8 @@ class TestIsolation:
             with caplog.at_level(logging.ERROR, logger="app.services.credential_events"):
                 revoked = await APIKeyService().revoke(key)
             assert "push_devices" not in caplog.text
-            assert "on_credentials_ended timed out" in caplog.text
+            # The push hook, mid-DELETE, is the one cut off (not only the websocket one).
+            assert "push_service.on_credentials_ended timed out" in caplog.text
         finally:
             # The abandoned DELETE holds the one test connection until it
             # ends; on a starved host that can outlast the pool's 30 s
