@@ -12,6 +12,7 @@ from app.services.issue_service import IssueService
 
 from .mcp_principal import api_key_principal
 from .test_inbox import _add_distinct_member
+from .test_mention_handles import _team_agent
 
 
 async def _entries(user_id, kind):
@@ -64,18 +65,57 @@ class TestServiceCreate:
         assert len(await _entries(zara.id, InboxEntryKind.ASSIGNMENT)) == 1
         assert await _entries(zara.id, InboxEntryKind.MENTION) == []
 
-    async def test_a_failing_notifier_does_not_lose_the_issue(
+    async def test_a_failing_assignment_leaves_the_mention_and_the_issue(
         self, db, test_team, test_project, test_user, test_user2, monkeypatch,
     ):
         async def boom(*a, **k):
             raise RuntimeError("inbox down")
         monkeypatch.setattr(InboxService, "notify_assignment", boom)
+        zara = await _add_distinct_member(test_team.id, "Zara")
+        issue = await IssueService().create(
+            IssueCreate(title="Still here", assignee_id=test_user2.id,
+                        description=f"@{_member_handle(zara.name, zara.email)}"),
+            test_project, test_user.id,
+        )
+        assert (await IssueService().get_by_id(issue.id)).title == "Still here"
+        assert len(await _entries(zara.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_a_failing_mention_leaves_the_assignment_and_the_issue(
+        self, db, test_team, test_project, test_user, test_user2, monkeypatch,
+    ):
+        async def boom(*a, **k):
+            raise RuntimeError("inbox down")
         monkeypatch.setattr(InboxService, "resolve_mentions", boom)
         issue = await IssueService().create(
             IssueCreate(title="Still here", assignee_id=test_user2.id, description="@zara"),
             test_project, test_user.id,
         )
         assert (await IssueService().get_by_id(issue.id)).title == "Still here"
+        assert len(await _entries(test_user2.id, InboxEntryKind.ASSIGNMENT)) == 1
+
+    async def test_an_agent_scoped_to_another_project_is_not_reached(
+        self, db, test_team, test_project, test_user,
+    ):
+        from app.oxyde_models.project import OxydeProject
+
+        other = await OxydeProject.objects.create(team_id=test_team.id, name="Other", key="OTH")
+        outsider = await _team_agent(test_team.id, "Scoped Bot", project_id=other.id, parent=test_user)
+        insider = await _team_agent(test_team.id, "Local Bot", project_id=test_project.id, parent=test_user)
+        await IssueService().create(
+            IssueCreate(title="Scoped", description="@scoped-bot and @local-bot"), test_project, test_user.id,
+        )
+        assert await _entries(outsider.id, InboxEntryKind.MENTION) == []
+        assert len(await _entries(insider.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_an_agent_creator_notifies_as_a_person_does(self, db, test_team, test_project, test_user):
+        bot = await _team_agent(test_team.id, "Filing Bot", parent=test_user)
+        zara = await _add_distinct_member(test_team.id, "Zara")
+        issue = await IssueService().create(
+            IssueCreate(title="From a bot", assignee_id=zara.id), test_project, bot.id,
+        )
+        entries = await _entries(zara.id, InboxEntryKind.ASSIGNMENT)
+        assert [e.issue_id for e in entries] == [issue.id]
+        assert entries[0].source_user_id == bot.id and entries[0].title.startswith("Filing Bot assigned you")
 
 
 class TestRestCreate:

@@ -1961,17 +1961,19 @@ class IssueService:
         from app.services.inbox_service import InboxService
         from app.services.user_service import UserService
 
-        if issue.assignee_id:
-            try:
-                await self._notify_assignment(issue, creator_id, issue.assignee_id)
-            except Exception:
-                logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
-        if not issue.description:
-            return
         try:
             author = await UserService().get_by_id(creator_id)
-            if author is None:
-                return
+        except Exception:
+            logger.exception("Failed to load the creator of new issue=%s", issue.id)
+            return
+        if issue.assignee_id:
+            try:
+                await self._notify_assignment(issue, creator_id, issue.assignee_id, project=project, actor=author)
+            except Exception:
+                logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
+        if not issue.description or author is None:
+            return
+        try:
             inbox = InboxService()
             recipient_ids, _warnings = await inbox.resolve_mentions(
                 content=issue.description, team_id=project.team_id, author=author,
@@ -1985,17 +1987,22 @@ class IssueService:
         except Exception:
             logger.exception("Failed to write mention inbox entries for new issue=%s", issue.id)
 
-    async def _notify_assignment(self, issue, actor_id: str | None, assignee_id: str) -> None:
+    async def _notify_assignment(
+        self, issue, actor_id: str | None, assignee_id: str, *, project=None, actor=None,
+    ) -> None:
         """CHT-1250: an inbox entry for the new assignee. Skips
-        self-assignment (see InboxService.notify_assignment).
+        self-assignment (see InboxService.notify_assignment). `project`
+        and `actor`, when the caller has them, save their lookups.
         """
         from app.services.inbox_service import InboxService
         from app.services.user_service import UserService
 
-        project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+        if project is None:
+            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
             return
-        actor = await UserService().get_by_id(actor_id) if actor_id else None
+        if actor is None and actor_id:
+            actor = await UserService().get_by_id(actor_id)
         await InboxService().notify_assignment(
             issue=issue, project=project, assignee_id=assignee_id, assigned_by=actor,
         )
