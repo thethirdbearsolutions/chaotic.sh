@@ -1,4 +1,6 @@
 """Agent management commands."""
+import functools
+import re
 import sys
 
 import click
@@ -9,6 +11,23 @@ from cli import session_identity
 
 from .shared import _client, console
 
+
+
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def _require_auth_or_proxy_registrar(f):
+    """`require_auth`, except that header mode needs no credential here:
+    the proxy's X-Chaotic-Registrar-Key authenticates the register call,
+    inside a Claude Code session or not (a cron job, CI) (CHT-1919)."""
+    guarded = _main().require_auth(f)
+
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        if session_identity.registrar_key_via() == "header":
+            return f(*args, **kwargs)
+        return guarded(*args, **kwargs)
+    return wrapper
 
 def _main():
     """Late-bind to cli.main for test mock compatibility."""
@@ -188,7 +207,7 @@ def register(cli):
     @click.option("--project", "project_ref", default=None,
                   help="Narrow the identity to one project of the registrar's team (id or key)")
     @_main().json_option
-    @_main().require_auth
+    @_require_auth_or_proxy_registrar
     @_main().handle_error
     def agent_register(external_ref, name, project_ref):
         """Register a session identity with the configured key as registrar.
@@ -222,9 +241,18 @@ def register(cli):
             and not (m.get_api_key() or m.get_token())
         )
         if proxy_registrar and project_ref:
-            # Looked up as this session's identity, an agent in the
-            # registrar's team.
-            kwargs["project_id"] = m.resolve_project_id(project_ref)
+            # Nothing here can ask the registrar's team for its projects
+            # unless a team is set and a session identity can look; an id
+            # needs no lookup (CHT-1919 loop).
+            if _UUID.match(project_ref):
+                kwargs["project_id"] = project_ref
+            elif m.get_current_team() and session_identity.has_proxied_identity():
+                kwargs["project_id"] = m.resolve_project_id(project_ref)
+            else:
+                raise click.ClickException(
+                    "Behind a proxy that supplies the registrar key, with no key configured here, "
+                    "--project must be the project's id (or set CHAOTIC_TEAM inside a Claude Code session)."
+                )
         # Every request here is the registrar's own, even with
         # session_identity on.
         with session_identity.suspended():

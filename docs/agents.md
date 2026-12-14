@@ -837,7 +837,9 @@ identity.
   key behind such a proxy. With no key configured here at all,
   `chaotic agent register --ref ... --name ...` sends only the register
   call, with no credential of its own, so the proxy's registrar key
-  authenticates it (CHT-1919).
+  authenticates it, inside a Claude Code session or not (a cron job, CI).
+  Give `--project` as the project's id there: nothing can look a key up
+  as the registrar (CHT-1919).
 - `chaotic config set-registrar-key-via header|local` saves the mode in
   the profile instead; the environment variable wins over it. In header
   mode a key configured locally (`auth set-key`, `CHAOTIC_API_KEY`) is

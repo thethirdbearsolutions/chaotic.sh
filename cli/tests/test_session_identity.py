@@ -1221,6 +1221,42 @@ class TestRegistrarKeyViaHeader:
         sent = proxied.sent_headers[-1]
         assert "authorization" not in sent and "x-chaotic-key" not in sent
 
+    def test_agent_register_outside_a_session_needs_no_local_key(self, proxied, monkeypatch):
+        """CHT-1919 loop: a cron job or CI script (no Claude Code session)
+        registers through the proxy too; require_auth no longer stops it."""
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        monkeypatch.setenv(si.MODE_ENV, "off")
+        result = self._agent_register(monkeypatch, "--ref", "script:job:2", "--name", "Nightly2")
+        assert result.exit_code == 0, result.output
+        assert [r[1] for r in proxied.requests] == ["/agents/register"]
+
+    def test_agent_register_project_by_id_needs_no_lookup(self, proxied, monkeypatch):
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        pid = "0b5e3d2a-1c4f-4e7a-9b8d-2f6a1c3e5d7b"
+        result = self._agent_register(monkeypatch, "--ref", "script:job:3", "--project", pid)
+        assert result.exit_code == 0, result.output
+        assert proxied.registrations[-1]["project_id"] == pid
+        assert [r[1] for r in proxied.requests] == ["/agents/register"]
+
+    def test_agent_register_project_by_key_without_a_team_says_what_to_do(self, proxied, monkeypatch):
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        monkeypatch.setattr("cli.config.get_current_team", lambda: None)
+        monkeypatch.setattr("cli.main.get_current_team", lambda: None, raising=False)
+        result = self._agent_register(monkeypatch, "--ref", "script:job:4", "--project", "APP")
+        assert result.exit_code != 0
+        assert "--project must be the project's id" in result.output
+        assert proxied.requests == []
+
+    def test_local_mode_agent_register_still_requires_a_credential(self, home, server, monkeypatch):
+        from click.testing import CliRunner
+        from cli.main import cli
+
+        monkeypatch.setattr("cli.main.get_api_key", lambda: None)
+        monkeypatch.setattr("cli.main.get_token", lambda: None)
+        result = CliRunner().invoke(cli, ["agent", "register", "--ref", "x", "--json"])
+        assert result.exit_code == 1 and "not_authenticated" in result.output
+        assert server.requests == []
+
     def test_auth_whoami_runs_with_no_local_key(self, proxied, monkeypatch):
         """`require_auth` lets header mode through (CHT-1906), and whoami
         asks as the session identity."""
