@@ -152,10 +152,8 @@ describe('closing the drawer at the breakpoint (CHT-1931)', () => {
         const fs = await import('fs');
         const path = await import('path');
         const css = fs.readFileSync(path.resolve(__dirname, '../static/css/style.css'), 'utf-8');
-        const block = css.slice(css.indexOf(`@media ${MOBILE_QUERY}`));
-        expect(css).toContain(`@media ${MOBILE_QUERY}`);
-        expect(css.match(/@media \(max-width: 768px\)[^@]*\.sidebar-open/s)).not.toBeNull();
-        expect(block.length).toBeGreaterThan(0);
+        const escaped = MOBILE_QUERY.replace(/[()]/g, '\\$&');
+        expect(css).toMatch(new RegExp(`@media ${escaped}[^@]*\\.sidebar-open`, 's'));
     });
 
     it('closes an open drawer when the query stops matching', () => {
