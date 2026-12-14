@@ -28,6 +28,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, a comment, description or document can no longer cover the page with a fake screen. Rendered markdown now keeps only colour and text-emphasis styles, and drops every class except a code block's language, so content can't position a box over the app or borrow its dialog and button styling (CHT-2188).
+
 - Upgrading a self-hosted server can no longer leave a database migration applied but unrecorded, to be run a second time by the next upgrade. If a record is lost anyway, `chaotic system upgrade` restores its backup and says to run it again, and a hand-run `oxyde migrate` stops and prints the command that repairs it (CHT-1473).
 - API lists such as `GET /api/inbox` now answer an out-of-range `skip` or `limit` with a 422 naming the parameter instead of a server error. To page through your inbox or a team's log without seeing rows twice as new ones arrive, pass the last row's id: `chaotic inbox --before ID` (also `chaotic team activity`) (CHT-1861).
 - Renaming yourself so your first name matches an agent's no longer takes that agent's short @handle in comments. For example, after someone renames to "Ada Smith", `@ada` still reaches the agent "Ada Bot", and they are `@ada-smith`. People who renamed before this version keep the short handle until they next change their first name (CHT-1740).

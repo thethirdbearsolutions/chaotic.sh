@@ -128,6 +128,36 @@ describe('renderMarkdown', () => {
         expect(html).toContain('href="https://example.com/a#b"');
     });
 
+    it('drops positioning styles, so content cannot cover the page (CHT-2188)', () => {
+        const html = renderMarkdown('<div style="position:fixed;inset:0;z-index:9999;top:0;left:0;width:100vw;height:100vh;transform:scale(9)">fake</div>');
+        expect(html).toContain('fake');
+        expect(html).not.toMatch(/position|inset|z-index|top|left|width|height|transform|style=/);
+    });
+
+    it('keeps colour and emphasis styles, without the rest of the declaration (CHT-2188)', () => {
+        const html = renderMarkdown('<span style="color: red; position: fixed; font-weight: bold">x</span>');
+        expect(html).toContain('color: red');
+        expect(html).toContain('font-weight: bold');
+        expect(html).not.toContain('position');
+    });
+
+    it("drops the app's own classes from content (CHT-2188)", () => {
+        const html = renderMarkdown('<div class="modal-overlay"><div class="auth-form"><a class="btn btn-primary" href="https://evil.example/">Sign In</a></div></div>');
+        expect(html).toContain('Sign In');
+        expect(html).not.toMatch(/class=|modal-overlay|auth-form|btn/);
+    });
+
+    it("keeps marked's code-block language class, and only that (CHT-2188)", () => {
+        expect(renderMarkdown('```js\nx\n```')).toContain('class="language-js"');
+        expect(renderMarkdown('<code class="language-py modal">x</code>')).toContain('class="language-py"');
+    });
+
+    it('the attribute hook does not outlive a render (CHT-2188)', async () => {
+        renderMarkdown('x');
+        const { default: DOMPurify } = await import('dompurify');
+        expect(DOMPurify.sanitize('<div class="btn" style="position:fixed">x</div>')).toContain('position:fixed');
+    });
+
     it('renders nothing for no content', () => {
         expect(renderMarkdown('')).toBe('');
         expect(renderMarkdown(null)).toBe('');
