@@ -22,6 +22,24 @@ function withAttachmentRefs(html) {
     return template.innerHTML;
 }
 
+/**
+ * Wrap each table in a block that scrolls sideways (CHT-2188), so a wide
+ * table stays reachable inside the contained markdown box while the table
+ * itself keeps its normal layout (a document's tables span the column).
+ * Content cannot fake the wrapper: its classes are stripped before this.
+ */
+function withScrollingTables(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    for (const table of template.content.querySelectorAll('table')) {
+        const wrap = document.createElement('div');
+        wrap.className = 'md-table-scroll';
+        table.replaceWith(wrap);
+        wrap.appendChild(table);
+    }
+    return template.innerHTML;
+}
+
 // Attributes whose value names another element's id (CHT-2075).
 const ID_REFERENCE_ATTRS = [
     'for', 'form', 'formaction', 'list', 'headers', 'usemap', 'popovertarget', 'popovertargetaction',
@@ -156,7 +174,8 @@ export function renderMarkdown(content) {
             DOMPurify.removeHook('uponSanitizeElement', dropNonCheckboxInput);
             DOMPurify.removeHook('uponSanitizeAttribute', narrowStyleAndClass);
         }
-        return clean.includes('/api/attachments/') ? withAttachmentRefs(clean) : clean;
+        const wrapped = clean.includes('<table') ? withScrollingTables(clean) : clean;
+        return wrapped.includes('/api/attachments/') ? withAttachmentRefs(wrapped) : wrapped;
     } catch (e) {
         console.error('Markdown parsing error:', e);
         return content.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');

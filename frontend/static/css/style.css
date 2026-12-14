@@ -1380,11 +1380,18 @@ textarea {
 }
 
 /* A wide table scrolls sideways inside the box rather than being cut off
-   by the containment, on every markdown surface. */
-.markdown-body table {
-    display: block;
+   by the containment, on every markdown surface: renderMarkdown wraps each
+   table in .md-table-scroll, and the table keeps its own layout. */
+.markdown-body .md-table-scroll {
     max-width: 100%;
     overflow-x: auto;
+}
+
+/* Comment bodies scroll, and a scroll container clips at its edge whatever
+   overflow-clip-margin says, so a focused link's ring is drawn inside the
+   link rather than around it. */
+.markdown-body a:focus-visible {
+    outline-offset: -2px;
 }
 
 /* Images keep a width or height from content, capped at the column. */

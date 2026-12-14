@@ -173,6 +173,12 @@ describe('renderMarkdown', () => {
         expect(html).not.toMatch(/cellpadding|cellspacing|border=|style=/);
     });
 
+    it('wraps each table in a scrolling block that content cannot fake (CHT-2188)', () => {
+        const html = renderMarkdown('| a | b |\n|---|---|\n| 1 | 2 |\n\n<div class="md-table-scroll">x</div>');
+        expect(html).toMatch(/<div class="md-table-scroll"><table>/);
+        expect((html.match(/md-table-scroll/g) || []).length).toBe(1);
+    });
+
     it('drops a decoration thickness and keeps the decoration line (PR #657 review)', () => {
         // jsdom does not expand the shorthand into longhands (Chromium
         // keeps `text-decoration-line: overline` from it); either way the
