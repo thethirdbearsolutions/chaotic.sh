@@ -8,26 +8,35 @@ from rich.markup import escape
 from ..markup import Table, esc, markup
 
 from cli import session_identity
+from cli.client import APIError
 
 from .shared import _client, console
 
 
 
-_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _header_mode() -> bool:
+    """Does a proxy supply the registrar key (CHT-1906)? A bad setting
+    reads as no here; the request that needs it reports it."""
+    try:
+        return session_identity.registrar_key_via() == "header"
+    except session_identity.SessionIdentityError:
+        return False
 
 
 def _require_auth_or_proxy_registrar(f):
     """`require_auth`, except that header mode needs no credential here:
     the proxy's X-Chaotic-Registrar-Key authenticates the register call,
     inside a Claude Code session or not (a cron job, CI) (CHT-1919)."""
-    guarded = _main().require_auth(f)
-
     @functools.wraps(f)
     def wrapper(*args, **kwargs):
-        if session_identity.registrar_key_via() == "header":
+        if _header_mode():
             return f(*args, **kwargs)
-        return guarded(*args, **kwargs)
+        return _main().require_auth(f)(*args, **kwargs)
     return wrapper
+
 
 def _main():
     """Late-bind to cli.main for test mock compatibility."""
@@ -231,28 +240,26 @@ def register(cli):
         """
         m = _main()
         kwargs = {"name": name}
-        # Behind a proxy that supplies the registrar key (header mode) with
-        # no key configured here, nothing here can authenticate as the
-        # registrar: only the register call itself does, through the
-        # proxy's X-Chaotic-Registrar-Key. So there is no /auth/me to ask,
-        # and only an agent registrar works that way (CHT-1919).
-        proxy_registrar = (
-            session_identity.registrar_key_via() == "header"
-            and not (m.get_api_key() or m.get_token())
-        )
+        # Behind a proxy that supplies the registrar key (header mode), the
+        # register call is authenticated by the proxy's
+        # X-Chaotic-Registrar-Key whatever key is configured here: the
+        # server prefers it on register (PR #661 review). So the registrar
+        # is the proxy's, an agent registrar; there is no /auth/me to ask
+        # and no team to send (CHT-1919).
+        proxy_registrar = _header_mode()
         if proxy_registrar and project_ref:
-            # Nothing here can ask the registrar's team for its projects
-            # unless a team is set and a session identity can look; an id
-            # needs no lookup (CHT-1919 loop).
-            if _UUID.match(project_ref):
+            # An id needs no lookup. A key is looked up with a configured
+            # API key, or as this session's identity when a team is set.
+            if _UUID.fullmatch(project_ref):
                 kwargs["project_id"] = project_ref
-            elif m.get_current_team() and session_identity.has_proxied_identity():
+            elif m.get_api_key() or (m.get_current_team() and session_identity.has_proxied_identity()):
                 kwargs["project_id"] = m.resolve_project_id(project_ref)
             else:
                 raise click.ClickException(
-                    "Behind a proxy that supplies the registrar key, with no key configured here, "
-                    "--project must be the project's id (or set CHAOTIC_TEAM inside a Claude Code session). "
-                    "`chaotic project list --json` run where a key is configured shows each project's id."
+                    "Behind a proxy that supplies the registrar key, with no API key configured here, "
+                    "--project must be the project's id (or, inside a Claude Code session with "
+                    "session identity on, set CHAOTIC_TEAM). `chaotic project list --json` run where "
+                    "a key is configured shows each project's id."
                 )
         # Every request here is the registrar's own, even with
         # session_identity on.
@@ -266,7 +273,17 @@ def register(cli):
                     console.print("[red]No team selected.[/red] Run 'chaotic team use <team>' first.")
                     raise SystemExit(1)
                 kwargs["team_id"] = team_id
-            result = _client().register_agent(external_ref, **kwargs)
+            try:
+                result = _client().register_agent(external_ref, **kwargs)
+            except APIError as e:
+                if proxy_registrar and e.status_code == 401:
+                    raise click.ClickException(
+                        f"{e} Header mode (CHAOTIC_REGISTRAR_KEY_VIA=header) expects a proxy to add "
+                        "X-Chaotic-Registrar-Key with an agent registrar's key; none reached the server. "
+                        "Against a server with no such proxy, set CHAOTIC_REGISTRAR_KEY_VIA=local and "
+                        "configure the registrar's key (`chaotic auth set-key`)."
+                    ) from e
+                raise
         if m.is_json_output():
             m.output_json(result)
             return

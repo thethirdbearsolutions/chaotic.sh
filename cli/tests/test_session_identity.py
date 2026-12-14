@@ -211,6 +211,30 @@ class TestOffByDefault:
             si.set_mode("on")
 
 
+class TestBadModeSetting:
+    """PR #661 review I1: a bad CHAOTIC_REGISTRAR_KEY_VIA only matters to
+    requests that need it, as before."""
+
+    def test_a_request_without_a_session_still_goes(self, home, server, configured, monkeypatch):
+        monkeypatch.setenv(si.VIA_ENV, "proxy")
+        assert Client()._request("GET", "/issues") == {"as": "registrar"}
+        assert server.sent_headers[-1].get("authorization") == f"Bearer {REGISTRAR_KEY}"
+
+    def test_agent_register_reports_no_traceback(self, home, server, monkeypatch):
+        from click.testing import CliRunner
+        from cli.main import cli
+
+        monkeypatch.setenv(si.VIA_ENV, "proxy")
+        monkeypatch.setattr("cli.main.get_api_key", lambda: None)
+        monkeypatch.setattr("cli.main.get_token", lambda: None)
+        monkeypatch.setattr("cli.main.client", Client())  # not a mock another test left behind
+        result = CliRunner().invoke(cli, ["agent", "register", "--ref", "x", "--json"])
+        # An error in --json, not a traceback (has_credential counts a
+        # settings error as yes so the request reports it).
+        assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+        assert "error" in json.loads(result.output)
+
+
 class TestAutoMode:
     def test_first_request_registers_and_caches_the_session_key(self, auto, server, configured, home):
         with patch("cli.session_identity._workspace_label", return_value="cht-1499"):
@@ -1177,11 +1201,13 @@ class TestRegistrarKeyViaHeader:
 
     def test_agent_register_sends_a_configured_key_as_the_key_header(self, proxied, monkeypatch):
         """CHT-1916: `agent register` (the configured credential's own call)
-        no longer sends Authorization in header mode."""
-        _set_profile(monkeypatch, key=REGISTRAR_KEY)
+        no longer sends Authorization in header mode. The proxy's header is
+        what authenticates it (PR #661 review): a distinct profile key is
+        sent but not the registrar."""
+        _set_profile(monkeypatch, key="ck_profile_person")
         Client().register_agent("ref-x", name="Named")
         register = proxied.sent_headers[-1]
-        assert register.get("x-chaotic-key") == REGISTRAR_KEY and "authorization" not in register
+        assert register.get("x-chaotic-key") == "ck_profile_person" and "authorization" not in register
 
     def test_a_login_token_stays_in_authorization(self, proxied, monkeypatch):
         """X-Chaotic-Key takes API keys only, so a token is not moved there."""
@@ -1256,6 +1282,64 @@ class TestRegistrarKeyViaHeader:
         result = CliRunner().invoke(cli, ["agent", "register", "--ref", "x", "--json"])
         assert result.exit_code == 1 and "not_authenticated" in result.output
         assert server.requests == []
+
+    def test_agent_register_with_a_profile_key_registers_as_the_proxys_registrar(self, proxied, monkeypatch):
+        """PR #661 review I2: with a person's key in the profile, nothing is
+        prepared for that person (no /auth/me, no team_id): the proxy's
+        registrar is the one that registers."""
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        result = self._agent_register_with_key(monkeypatch, "ck_profile_person", "--ref", "script:job:5")
+        assert result.exit_code == 0, result.output
+        assert [r[1] for r in proxied.requests] == ["/agents/register"]
+        assert "team_id" not in proxied.registrations[-1]
+
+    def test_a_stale_login_token_does_not_block_the_proxy_path(self, proxied, monkeypatch):
+        """PR #661 review I3: a token, which the proxy drops, is not used."""
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        from click.testing import CliRunner
+        from cli.main import cli
+
+        monkeypatch.setattr("cli.main.get_api_key", lambda: None)
+        monkeypatch.setattr("cli.main.get_token", lambda: "stale-jwt")
+        monkeypatch.setattr("cli.main.client", Client())
+        result = CliRunner().invoke(cli, ["agent", "register", "--ref", "script:job:6", "--json"])
+        assert result.exit_code == 0, result.output
+        assert [r[1] for r in proxied.requests] == ["/agents/register"]
+
+    def test_header_mode_without_a_proxy_says_what_is_missing(self, proxied, monkeypatch):
+        """PR #661 review M1."""
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        proxied.proxy_registrar_key = None
+        proxied.registrar_keys.add("")
+        proxied.register_status, proxied.register_detail = 401, "Not authenticated"
+        result = self._agent_register(monkeypatch, "--ref", "script:job:7")
+        assert result.exit_code != 0
+        assert "X-Chaotic-Registrar-Key" in result.output and "CHAOTIC_REGISTRAR_KEY_VIA=local" in result.output
+
+    def test_a_project_key_is_looked_up_with_a_configured_api_key(self, proxied, monkeypatch):
+        """PR #661 review M2: the --project key path that succeeds."""
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        monkeypatch.setattr("cli.main.resolve_project_id", lambda ref: "proj-app-id")
+        result = self._agent_register_with_key(monkeypatch, "ck_profile_person", "--ref", "script:job:8", "--project", "APP")
+        assert result.exit_code == 0, result.output
+        assert proxied.registrations[-1]["project_id"] == "proj-app-id"
+
+    def test_a_uuid_with_a_trailing_newline_is_not_an_id(self, proxied, monkeypatch):
+        """PR #661 review M3."""
+        monkeypatch.delenv(si.SESSION_ENV, raising=False)
+        monkeypatch.setattr("cli.config.get_current_team", lambda: None)
+        result = self._agent_register(monkeypatch, "--ref", "script:job:9", "--project", "0b5e3d2a-1c4f-4e7a-9b8d-2f6a1c3e5d7b\n")
+        assert result.exit_code != 0 and proxied.requests == []
+
+    def _agent_register_with_key(self, monkeypatch, key, *args):
+        from click.testing import CliRunner
+        from cli.main import cli
+
+        _set_profile(monkeypatch, key=key)
+        monkeypatch.setattr("cli.main.get_api_key", lambda: key)
+        monkeypatch.setattr("cli.main.get_token", lambda: None)
+        monkeypatch.setattr("cli.main.client", Client())
+        return CliRunner().invoke(cli, ["agent", "register", *args, "--json"])
 
     def test_auth_whoami_runs_with_no_local_key(self, proxied, monkeypatch):
         """`require_auth` lets header mode through (CHT-1906), and whoami

@@ -829,17 +829,23 @@ identity.
   as `default_name`. Only an agent registrar works this way: a
   person's key would need a `team_id`.
 - In this mode every request the CLI sends with an API key uses
-  `X-Chaotic-Key`, not only the session's: `chaotic agent register` (the
-  registrar's own call) and `CHAOTIC_SESSION_IDENTITY=off` with a key in
-  the profile send the configured key there too, since the proxy drops
-  `Authorization` on every request (CHT-1916). A login token cannot go
-  in `X-Chaotic-Key` and still goes as `Authorization`, so use an API
-  key behind such a proxy. With no key configured here at all,
-  `chaotic agent register --ref ... --name ...` sends only the register
-  call, with no credential of its own, so the proxy's registrar key
-  authenticates it, inside a Claude Code session or not (a cron job, CI).
-  Give `--project` as the project's id there: nothing can look a key up
-  as the registrar (CHT-1919).
+  `X-Chaotic-Key`, not only the session's: with
+  `CHAOTIC_SESSION_IDENTITY=off` and a key in the profile, that key goes
+  there, since the proxy drops `Authorization` on every request
+  (CHT-1916). A login token cannot go in `X-Chaotic-Key` and still goes
+  as `Authorization`, so use an API key behind such a proxy. Log
+  scrubbers that redact `Authorization` should redact `X-Chaotic-Key`
+  too.
+- `chaotic agent register --ref ... --name ...` in this mode registers
+  as the proxy's registrar, which must be an agent registrar: the
+  server prefers `X-Chaotic-Registrar-Key` on register over any key
+  sent with it, so the CLI asks nothing as the profile's key and sends
+  no team. It needs no key configured here and works inside a Claude
+  Code session or not (a cron job, CI). Give `--project` as the
+  project's id; a project key is looked up only with an API key
+  configured here, or as the session identity with `CHAOTIC_TEAM` set.
+  A 401 on register means no registrar header reached the server
+  (CHT-1919).
 - `chaotic config set-registrar-key-via header|local` saves the mode in
   the profile instead; the environment variable wins over it. In header
   mode a key configured locally (`auth set-key`, `CHAOTIC_API_KEY`) is

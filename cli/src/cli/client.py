@@ -438,7 +438,11 @@ class Client:
         try:
             key_header = session_identity.registrar_key_via() == "header" and bool(ref or get_api_key())
         except session_identity.SessionIdentityError as exc:
-            raise self._session_error(exc) from exc
+            if ref:
+                raise self._session_error(exc) from exc
+            # Without a session a bad setting changes nothing, as before
+            # (PR #661 review): the request goes as configured.
+            key_header = False
         method = method.upper()
         write = method in WRITE_METHODS
         idempotency_key = uuid.uuid4().hex if write else None
