@@ -173,6 +173,23 @@ class TestAfterCommit:
         assert seen == []
 
 
+async def _once_the_connection_is_free(query, deadline: float = 60.0):
+    """Run `query()`, trying again when the pool timed out waiting for its
+    connection (each try waits up to the pool's 30 s acquire timeout), as
+    an abandoned query can hold it that long on a starved host (CHT-1889).
+    Any other error, or one past the deadline, is raised. The message is
+    sqlx's PoolTimedOut, which Oxyde raises as a RuntimeError."""
+    loop = asyncio.get_running_loop()
+    give_up = loop.time() + deadline
+    while True:
+        try:
+            return await query()
+        except RuntimeError as e:
+            if "pool timed out" not in str(e) or loop.time() >= give_up:
+                raise
+            await asyncio.sleep(0.05)
+
+
 class TestIsolation:
     async def test_a_failing_hook_is_logged_and_neither_the_revocation_nor_the_others_break(
         self, seen, test_user, caplog,
@@ -302,7 +319,12 @@ class TestIsolation:
         abandoned DELETE runs to its end (the timeout bounds the waiting,
         not the work; ``credential_events`` docstring). A temporary
         trigger on this connection makes the DELETE slow enough to be
-        timed out while it runs."""
+        timed out while it runs: about 0.1 s idle, far past the 0.01 s
+        hook timeout, and kept that small so that even a host starved a
+        hundredfold finishes it well inside the pool's 30 s acquire
+        timeout, which every query after it (``revoke``'s refresh
+        included) waits on (CHT-1889). The connection must come back
+        within the bound below; one that never does still fails."""
         from oxyde import execute_raw
 
         from app.db.transactions import atomic
@@ -313,16 +335,23 @@ class TestIsolation:
         await execute_raw(
             "CREATE TEMP TRIGGER slow_push_delete BEFORE DELETE ON push_devices BEGIN"
             " SELECT count(*) FROM (WITH RECURSIVE c(x) AS"
-            " (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 3000000) SELECT x FROM c); END"
+            " (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 1000000) SELECT x FROM c); END"
         )
         monkeypatch.setattr(credential_events, "HOOK_TIMEOUT_SECONDS", 0.01)
         try:
             with caplog.at_level(logging.ERROR, logger="app.services.credential_events"):
                 revoked = await APIKeyService().revoke(key)
             assert "push_devices" not in caplog.text
-            assert "on_credentials_ended timed out" in caplog.text
+            # The push hook, mid-DELETE, is the one cut off (not only the websocket one).
+            assert "push_service.on_credentials_ended timed out" in caplog.text
         finally:
-            await asyncio.wait_for(execute_raw("DROP TRIGGER slow_push_delete"), 30)
+            # The abandoned DELETE holds the one test connection until it
+            # ends; on a starved host that can outlast the pool's 30 s
+            # acquire timeout, so wait for it rather than fail (CHT-1889).
+            # The outer bound still fails a query that never returns.
+            await asyncio.wait_for(
+                _once_the_connection_is_free(lambda: execute_raw("DROP TRIGGER slow_push_delete")), 120,
+            )
         assert revoked.is_active is False
         # The abandoned DELETE ran to its end on the connection.
         assert await OxydePushDevice.objects.filter(id=device.id).count() == 0
