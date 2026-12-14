@@ -29,7 +29,6 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ### Fixed
 
 - In the web app, zooming or resizing a browser window from phone width to desktop width now always closes the open navigation drawer. Before, at some zoom levels the page switched to the desktop layout but left the drawer's state on, so the main page ignored clicks and typing (CHT-1931).
-
 - Upgrading a self-hosted server can no longer leave a database migration applied but unrecorded, to be run a second time by the next upgrade. If a record is lost anyway, `chaotic system upgrade` restores its backup and says to run it again, and a hand-run `oxyde migrate` stops and prints the command that repairs it (CHT-1473).
 - API lists such as `GET /api/inbox` now answer an out-of-range `skip` or `limit` with a 422 naming the parameter instead of a server error. To page through your inbox or a team's log without seeing rows twice as new ones arrive, pass the last row's id: `chaotic inbox --before ID` (also `chaotic team activity`) (CHT-1861).
 - Renaming yourself so your first name matches an agent's no longer takes that agent's short @handle in comments. For example, after someone renames to "Ada Smith", `@ada` still reaches the agent "Ada Bot", and they are `@ada-smith`. People who renamed before this version keep the short handle until they next change their first name (CHT-1740).
