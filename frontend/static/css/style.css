@@ -1378,6 +1378,18 @@ textarea {
     contain: paint;
 }
 
+/* Images keep a width or height from content, capped at the column. */
+.markdown-body img {
+    max-width: 100%;
+    height: auto;
+}
+
+/* A document's wide table or long line scrolls, as comments and
+   descriptions already do, instead of being cut off at the body's edge. */
+.document-content.markdown-body {
+    overflow-x: auto;
+}
+
 .markdown-body li:has(> input[type="checkbox"]:first-child) {
     list-style: none;
 }

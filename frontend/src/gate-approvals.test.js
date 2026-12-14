@@ -161,6 +161,13 @@ describe('renderMarkdown', () => {
         expect(html).not.toMatch(/<dialog|<svg|<rect|<math|<mspace|popover|transform|overflow/);
     });
 
+    it('drops table sizing and background attributes, keeps image sizes (CHT-2188 loop)', () => {
+        const html = renderMarkdown('<table width=5000 height=3000 bgcolor=white background="x.png"><tr><td width=9000>Fake</td></tr></table><img src="/a.png" width="40" height="20">');
+        expect(html).toContain('Fake');
+        expect(html).not.toMatch(/<table[^>]*(width|height|bgcolor|background)|<td[^>]*width/);
+        expect(html).toMatch(/<img[^>]*width="40"[^>]*height="20"/);
+    });
+
     it('drops a decoration thickness and keeps the decoration line (PR #657 review)', () => {
         // jsdom does not expand the shorthand into longhands (Chromium
         // keeps `text-decoration-line: overline` from it); either way the

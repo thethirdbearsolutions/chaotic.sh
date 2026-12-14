@@ -59,6 +59,9 @@ const CONTENT_STYLE_PROPS = [
 // something are dropped whatever the property.
 const UNSAFE_STYLE_VALUE = /var\(|url\(|expression|image-set|-webkit-/i;
 
+// Presentational attributes that size or paint a box (CHT-2188 loop).
+const SIZING_ATTRS = new Set(['width', 'height']);
+
 // The only classes content keeps (CHT-2188): marked's code-block language.
 // Any other class could borrow the app's own styling (modal-overlay,
 // auth-form, btn-primary) to imitate a dialog or a sign-in screen.
@@ -69,7 +72,12 @@ const CONTENT_CLASS = /^language-[^\s"'<>`=]+$/;
  * above (CHT-2188).
  */
 function narrowStyleAndClass(node, data) {
-    if (data.attrName === 'class') {
+    if (SIZING_ATTRS.has(data.attrName) && node.nodeName !== 'IMG') {
+        // A table or cell sized 5000x3000 with a white bgcolor paints a
+        // fake screen down the whole column (CHT-2188 loop). Images keep
+        // their size; the stylesheet caps them at the column's width.
+        data.keepAttr = false;
+    } else if (data.attrName === 'class') {
         const kept = data.attrValue.split(/\s+/).filter(c => CONTENT_CLASS.test(c));
         if (kept.length) data.attrValue = kept.join(' ');
         else data.keepAttr = false;
@@ -136,7 +144,7 @@ export function renderMarkdown(content) {
                     // allowlist never looks. Markdown renders none of them.
                     'dialog', 'svg', 'math',
                 ],
-                FORBID_ATTR: [...ID_REFERENCE_ATTRS, 'popover'],
+                FORBID_ATTR: [...ID_REFERENCE_ATTRS, 'popover', 'bgcolor', 'background'],
                 // aria-* never pass FORBID_ATTR, and several (labelledby,
                 // controls, owns...) name ids; content has no use for them.
                 ALLOW_ARIA_ATTR: false,
