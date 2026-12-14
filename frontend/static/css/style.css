@@ -1367,6 +1367,46 @@ textarea {
     margin-bottom: 0.25em;
 }
 
+/* Rendered content paints only inside its own box (CHT-2188, PR #657
+   review): `contain: paint` clips it there and makes it the containing
+   block for anything fixed, so a tag or attribute the sanitizer misses
+   still cannot draw over the rest of the app. The clip margin keeps focus
+   rings at the edge visible. The rich-text editor's own content is
+   excluded: its schema allows no raw HTML, and table resize handles sit
+   at its edges. */
+.markdown-body:not(.rich-editor-content) {
+    contain: paint;
+    overflow-clip-margin: 4px;
+}
+
+/* A wide table scrolls sideways inside the box rather than being cut off
+   by the containment, on every markdown surface: renderMarkdown wraps each
+   table in .md-table-scroll, and the table keeps its own layout. */
+.markdown-body .md-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    margin-bottom: 0.75em;
+}
+
+/* The wrapper carries the table's spacing, so its scrollbar sits right
+   under the table (the doubled class outranks a document's table margin). */
+.markdown-body .md-table-scroll.md-table-scroll > table {
+    margin-bottom: 0;
+}
+
+/* Comment bodies scroll, and a scroll container clips at its edge whatever
+   overflow-clip-margin says, so a focused link's ring is drawn inside the
+   link rather than around it. */
+.markdown-body a:focus-visible {
+    outline-offset: -2px;
+}
+
+/* Images keep a width or height from content, capped at the column. */
+.markdown-body img {
+    max-width: 100%;
+    height: auto;
+}
+
 /* GFM task lists ("- [ ] item"): marked keeps the list bullet, so the item
    showed a bullet and a checkbox. Drop the bullet and space the box from the
    text, in every rendered-markdown container (CHT-1753). */
@@ -10795,7 +10835,7 @@ body.theme-light {
     height: 120px;
     background: var(--bg-tertiary);
 }
-.markdown-body img.attachment-inline:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+.markdown-body img.attachment-inline:focus-visible { outline: 2px solid var(--accent-border); outline-offset: -2px; }
 .attachment-link { display: inline-flex; align-items: center; gap: var(--space-xs); }
 .attachment-unavailable {
     display: inline-block;

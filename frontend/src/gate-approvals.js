@@ -22,6 +22,24 @@ function withAttachmentRefs(html) {
     return template.innerHTML;
 }
 
+/**
+ * Wrap each table in a block that scrolls sideways (CHT-2188), so a wide
+ * table stays reachable inside the contained markdown box while the table
+ * itself keeps its normal layout (a document's tables span the column).
+ * Content cannot fake the wrapper: its classes are stripped before this.
+ */
+function withScrollingTables(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    for (const table of template.content.querySelectorAll('table')) {
+        const wrap = document.createElement('div');
+        wrap.className = 'md-table-scroll';
+        table.replaceWith(wrap);
+        wrap.appendChild(table);
+    }
+    return template.innerHTML;
+}
+
 // Attributes whose value names another element's id (CHT-2075).
 const ID_REFERENCE_ATTRS = [
     'for', 'form', 'formaction', 'list', 'headers', 'usemap', 'popovertarget', 'popovertargetaction',
@@ -39,6 +57,61 @@ function dropNonCheckboxInput(node, data) {
     } else {
         // Read-only, like the task-list boxes marked renders.
         node.setAttribute('disabled', '');
+    }
+}
+
+// The only inline styles content keeps (CHT-2188): colour and text
+// emphasis. Anything that places or sizes a box (position, inset, z-index,
+// transform, width/height, margins...) could paint a full-page fake screen
+// over the app, so every other property is dropped.
+// The text-decoration shorthand is left out on purpose: it carries a line
+// thickness (`overline 2000px`) that paints far outside the text (PR #657
+// review), so only its line, colour and style longhands are kept.
+const CONTENT_STYLE_PROPS = [
+    'color', 'background-color', 'font-weight', 'font-style',
+    'text-decoration-line', 'text-decoration-color', 'text-decoration-style',
+    'text-align',
+];
+
+// Values that could borrow the app's own tokens (var(--…)) or fetch
+// something are dropped whatever the property.
+// A backslash is a CSS escape (`v\\61r(`), which would spell any of them.
+const UNSAFE_STYLE_VALUE = /\\|var\(|url\(|expression|image-set|-webkit-/i;
+
+// Presentational attributes that size or paint a box (CHT-2188 loop).
+const SIZING_ATTRS = new Set(['width', 'height']);
+// Spacing and border sizes, on any element (PR #657 re-review).
+const SPACING_ATTRS = ['border', 'cellpadding', 'cellspacing', 'hspace', 'vspace'];
+
+// The only classes content keeps (CHT-2188): marked's code-block language.
+// Any other class could borrow the app's own styling (modal-overlay,
+// auth-form, btn-primary) to imitate a dialog or a sign-in screen.
+const CONTENT_CLASS = /^language-[^\s"'<>`=]+$/;
+
+/**
+ * DOMPurify hook: narrow `style` and `class` from content to the allowlists
+ * above (CHT-2188).
+ */
+function narrowStyleAndClass(node, data) {
+    if (SIZING_ATTRS.has(data.attrName) && node.nodeName !== 'IMG') {
+        // A table or cell sized 5000x3000 with a white bgcolor paints a
+        // fake screen down the whole column (CHT-2188 loop). Images keep
+        // their size; the stylesheet caps them at the column's width.
+        data.keepAttr = false;
+    } else if (data.attrName === 'class') {
+        const kept = data.attrValue.split(/\s+/).filter(c => CONTENT_CLASS.test(c));
+        if (kept.length) data.attrValue = kept.join(' ');
+        else data.keepAttr = false;
+    } else if (data.attrName === 'style') {
+        const parsed = document.createElement('span').style;
+        parsed.cssText = data.attrValue;
+        const kept = [];
+        for (const prop of CONTENT_STYLE_PROPS) {
+            const value = parsed.getPropertyValue(prop);
+            if (value && !UNSAFE_STYLE_VALUE.test(value)) kept.push(`${prop}: ${value}`);
+        }
+        if (kept.length) data.attrValue = kept.join('; ');
+        else data.keepAttr = false;
     }
 }
 
@@ -74,21 +147,35 @@ export function renderMarkdown(content) {
         // what is typed into it (a fake sign-in box) to another site, and
         // even inert fields and buttons still look like one. The only
         // control kept is the task-list checkbox that marked renders.
+        // Inline styles and classes are narrowed to allowlists (CHT-2188),
+        // so content cannot position a box over the page or reuse the app's
+        // own classes to look like one of its screens.
         DOMPurify.addHook('uponSanitizeElement', dropNonCheckboxInput);
+        DOMPurify.addHook('uponSanitizeAttribute', narrowStyleAndClass);
         let clean;
         try {
             clean = DOMPurify.sanitize(safeHtml, {
                 FORCE_BODY: true, ALLOW_DATA_ATTR: false, SANITIZE_NAMED_PROPS: true,
-                FORBID_TAGS: ['form', 'button', 'select', 'option', 'optgroup', 'datalist', 'fieldset', 'output'],
-                FORBID_ATTR: ID_REFERENCE_ATTRS,
+                FORBID_TAGS: [
+                    'form', 'button', 'select', 'option', 'optgroup', 'datalist', 'fieldset', 'output',
+                    // Ways out of the comment's box (PR #657 review): a
+                    // <dialog open> and a [popover] paint in the top layer,
+                    // and SVG/MathML size and move themselves with their own
+                    // attributes (overflow, transform, width) where the style
+                    // allowlist never looks. Markdown renders none of them.
+                    'dialog', 'svg', 'math',
+                ],
+                FORBID_ATTR: [...ID_REFERENCE_ATTRS, ...SPACING_ATTRS, 'popover', 'bgcolor', 'background'],
                 // aria-* never pass FORBID_ATTR, and several (labelledby,
                 // controls, owns...) name ids; content has no use for them.
                 ALLOW_ARIA_ATTR: false,
             });
         } finally {
             DOMPurify.removeHook('uponSanitizeElement', dropNonCheckboxInput);
+            DOMPurify.removeHook('uponSanitizeAttribute', narrowStyleAndClass);
         }
-        return clean.includes('/api/attachments/') ? withAttachmentRefs(clean) : clean;
+        const wrapped = clean.includes('<table') ? withScrollingTables(clean) : clean;
+        return wrapped.includes('/api/attachments/') ? withAttachmentRefs(wrapped) : wrapped;
     } catch (e) {
         console.error('Markdown parsing error:', e);
         return content.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');

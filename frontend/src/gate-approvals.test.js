@@ -128,6 +128,81 @@ describe('renderMarkdown', () => {
         expect(html).toContain('href="https://example.com/a#b"');
     });
 
+    it('drops positioning styles, so content cannot cover the page (CHT-2188)', () => {
+        const html = renderMarkdown('<div style="position:fixed;inset:0;z-index:9999;top:0;left:0;width:100vw;height:100vh;transform:scale(9)">fake</div>');
+        expect(html).toContain('fake');
+        expect(html).not.toMatch(/position|inset|z-index|top|left|width|height|transform|style=/);
+    });
+
+    it('keeps colour and emphasis styles, without the rest of the declaration (CHT-2188)', () => {
+        const html = renderMarkdown('<span style="color: red; position: fixed; font-weight: bold">x</span>');
+        expect(html).toContain('color: red');
+        expect(html).toContain('font-weight: bold');
+        expect(html).not.toContain('position');
+    });
+
+    it("drops the app's own classes from content (CHT-2188)", () => {
+        const html = renderMarkdown('<div class="modal-overlay"><div class="auth-form"><a class="btn btn-primary" href="https://evil.example/">Sign In</a></div></div>');
+        expect(html).toContain('Sign In');
+        expect(html).not.toMatch(/class=|modal-overlay|auth-form|btn/);
+    });
+
+    it("keeps marked's code-block language class, and only that (CHT-2188)", () => {
+        expect(renderMarkdown('```js\nx\n```')).toContain('class="language-js"');
+        expect(renderMarkdown('<code class="language-py modal">x</code>')).toContain('class="language-py"');
+    });
+
+    it('drops dialog, popover, SVG and MathML, which can paint outside the box (PR #657 review)', () => {
+        const html = renderMarkdown(
+            '<dialog open><svg width=1 height=1 overflow=visible><g transform="translate(-4000,-4000)">'
+            + '<rect width=9999 height=9999 fill=white/></g><a href="https://evil.example/"><text>Session expired</text></a></svg></dialog>'
+            + '<div popover>pop</div><math><mspace width="9999px" mathbackground="white"/></math>',
+        );
+        expect(html).not.toMatch(/<dialog|<svg|<rect|<math|<mspace|popover|transform|overflow/);
+    });
+
+    it('drops table sizing and background attributes, keeps image sizes (CHT-2188 loop)', () => {
+        const html = renderMarkdown('<table width=5000 height=3000 bgcolor=white background="x.png"><tr><td width=9000>Fake</td></tr></table><img src="/a.png" width="40" height="20">');
+        expect(html).toContain('Fake');
+        expect(html).not.toMatch(/<table[^>]*(width|height|bgcolor|background)|<td[^>]*width/);
+        expect(html).toMatch(/<img[^>]*width="40"[^>]*height="20"/);
+    });
+
+    it('drops table spacing and border sizes, and CSS escapes in values (PR #657 re-review)', () => {
+        const html = renderMarkdown('<table cellpadding="1500" cellspacing="500" border="40"><tr><td>x</td></tr></table><img src="/a.png" border="300"><span style="color: v\\61r(--accent-color)">y</span>');
+        expect(html).not.toMatch(/cellpadding|cellspacing|border=|style=/);
+    });
+
+    it('wraps each table in a scrolling block that content cannot fake (CHT-2188)', () => {
+        const html = renderMarkdown('| a | b |\n|---|---|\n| 1 | 2 |\n\n<div class="md-table-scroll">x</div>');
+        expect(html).toMatch(/<div class="md-table-scroll"><table>/);
+        expect((html.match(/md-table-scroll/g) || []).length).toBe(1);
+    });
+
+    it('drops a decoration thickness and keeps the decoration line (PR #657 review)', () => {
+        // jsdom does not expand the shorthand into longhands (Chromium
+        // keeps `text-decoration-line: overline` from it); either way the
+        // thickness never survives, and a longhand line does.
+        expect(renderMarkdown('<span style="text-decoration: overline 2000px red">x</span>')).not.toContain('2000px');
+        expect(renderMarkdown('<span style="text-decoration-thickness: 2000px; text-decoration-line: underline">x</span>'))
+            .toBe('<p><span style="text-decoration-line: underline">x</span></p>\n');
+    });
+
+    it("drops values that borrow the app's tokens or fetch something (PR #657 review)", () => {
+        const html = renderMarkdown('<span style="color: var(--accent-color); background-color: url(https://x.example/a.png)">x</span>');
+        expect(html).not.toMatch(/var\(|url\(|style=/);
+    });
+
+    it('keeps code-fence languages that are not plain words (PR #657 review)', () => {
+        expect(renderMarkdown('```c++\nx\n```')).toContain('class="language-c++"');
+    });
+
+    it('the attribute hook does not outlive a render (CHT-2188)', async () => {
+        renderMarkdown('x');
+        const { default: DOMPurify } = await import('dompurify');
+        expect(DOMPurify.sanitize('<div class="btn" style="position:fixed">x</div>')).toContain('position:fixed');
+    });
+
     it('renders nothing for no content', () => {
         expect(renderMarkdown('')).toBe('');
         expect(renderMarkdown(null)).toBe('');
