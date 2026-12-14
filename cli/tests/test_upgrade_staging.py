@@ -132,6 +132,8 @@ class TestUpgradeOrder:
             "--fake-initial",
             get_current_commit=dict(side_effect=lambda: next(commits)),
             is_ancestor=dict(return_value=True),
+            # A pre-migration database, which --fake-initial is for (CHT-2263).
+            _fake_initial_blocker=dict(return_value=None),
         )
 
         assert result.exit_code == 0, result.output

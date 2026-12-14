@@ -2198,6 +2198,114 @@ def resync_checkout(reinstall: bool = True, abandoned_commit: str | None = None)
     return ok, f"{synced}; {message}" if ok else message
 
 
+# Tables every Chaotic database has had since before migrations: a
+# database without them predates nothing, so --fake-initial would only
+# record a schema that is not there (PR #659 review).
+_APP_TABLES = ("users", "issues")
+
+
+def _has_app_tables(db_path: Path) -> bool | None:
+    """Does the database hold Chaotic's own tables? None when unreadable."""
+    if not db_path.exists():
+        return False
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
+    try:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        return all(t in names for t in _APP_TABLES)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def _fake_initial_blocker(db_path: Path) -> str | None:
+    """Why --fake-initial must not run on this database, or None when it
+    may: only a readable database that has Chaotic's tables and no
+    migration records predates migrations (CHT-2263)."""
+    recorded = _recorded_migration_count(db_path)
+    if recorded != 0:
+        return _fake_initial_refused(recorded)
+    tables = _has_app_tables(db_path)
+    if tables is None:
+        return _fake_initial_refused(None)
+    if not tables:
+        return (
+            f"Refusing --fake-initial: {db_path} has no Chaotic tables, so there is no "
+            "pre-migration schema to mark as applied; faking 0001 would leave a database that "
+            "neither starts nor migrates. Run `chaotic system upgrade` without --fake-initial."
+        )
+    return None
+
+
+def _recorded_migration_count(db_path: Path) -> int | None:
+    """How many migrations the database at `db_path` has recorded: 0 when
+    the file or its oxyde_migrations table does not exist, None when it
+    cannot be read (CHT-2263)."""
+    if not db_path.exists():
+        return 0
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
+    try:
+        found = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'oxyde_migrations'"
+        ).fetchone()
+        if not found:
+            return 0
+        return conn.execute("SELECT count(*) FROM oxyde_migrations").fetchone()[0]
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def _showmigrations_command() -> str:
+    """The exact command that lists this server's recorded migrations."""
+    return (
+        f"cd {shlex.quote(str(PROJECT_DIR / 'backend'))} && "
+        f"DATABASE_URL={shlex.quote(f'sqlite+aiosqlite:///{DATABASE_PATH}')} "
+        "uv run --frozen oxyde showmigrations"
+    )
+
+
+def _pending_migrations(output: str) -> list[str]:
+    """The names under oxyde's "Found N pending migration(s):" list."""
+    names, listing = [], False
+    for line in output.splitlines():
+        if re.match(r"\s*Found \d+ pending migration", line):
+            listing = True
+            continue
+        if listing:
+            m = re.match(r"\s*-\s+(\S+)", line)
+            if m:
+                names.append(m.group(1))
+            elif line.strip():
+                break
+    return names
+
+
+def _fake_initial_refused(recorded: int | None) -> str:
+    """Why --fake-initial must not run on a database that has recorded
+    migrations, or whose records can't be read (CHT-2263)."""
+    if recorded is None:
+        why = f"Could not read the migration records in {DATABASE_PATH}"
+    else:
+        why = f"{DATABASE_PATH} already has {recorded} recorded migration(s)"
+    return (
+        f"Refusing --fake-initial: {why}.\n"
+        "--fake-initial is only for a database that predates migrations and has no records. "
+        "On a database with records, `oxyde migrate 0001_initial --fake` would fake-roll back "
+        "and delete every record after 0001.\n"
+        "If a plain `chaotic system upgrade` failed with \"already exists\", follow that "
+        "failure's message instead. See which migrations are recorded with:\n"
+        f"  {_showmigrations_command()}"
+    )
+
+
 def run_migrations(
     fake_initial: bool = False, progress: dict | None = None, reinstall: bool = True,
 ) -> tuple[bool, str]:
@@ -2230,6 +2338,13 @@ def run_migrations(
     # ~/.chaotic/data/chaotic.db, and migrations would land in the wrong DB.
     migration_env = dict(os.environ)
     migration_env["DATABASE_URL"] = f"sqlite+aiosqlite:///{DATABASE_PATH}"
+    if fake_initial:
+        # Faking 0001 on a database with later records rolls them all
+        # back, and on one with no tables records a schema that is not
+        # there (CHT-2263): only a pre-migration database may take it.
+        blocker = _fake_initial_blocker(DATABASE_PATH)
+        if blocker:
+            return False, blocker
     try:
         # Sync dependencies first (may download packages)
         run_command(["just", "sync"], cwd=PROJECT_DIR, timeout=300, own_group=True)
@@ -2275,18 +2390,51 @@ def run_migrations(
         return False, f"Could not run a command: {e}"
     except subprocess.CalledProcessError as e:
         output = (e.stderr or "") + (e.stdout or "")
-        if "already exists" in output:
+        # SQLite says "duplicate column name" for a column that exists,
+        # the same case as a table or index (CHT-2263 loop).
+        if "already exists" in output or "duplicate column name" in output:
             if fake_initial:
                 return False, (
-                    "Migration failed: tables already exist even after --fake-initial.\n"
-                    "A migration beyond 0001_initial is trying to create existing tables.\n"
-                    "Manual intervention required — check 'oxyde showmigrations' in the backend directory."
+                    "Migration failed even after --fake-initial: a migration beyond 0001_initial "
+                    "is creating a table, index or column that already exists.\n"
+                    f"{_command_output(e)}\n"
+                    "Manual intervention required. See which migrations are recorded with:\n"
+                    f"  {_showmigrations_command()}"
                 )
+            if _fake_initial_blocker(DATABASE_PATH) is None:
+                return False, (
+                    "Migration failed: tables already exist.\n"
+                    "This usually means the database predates the Oxyde migration system.\n"
+                    "To fix, re-run with --fake-initial:\n"
+                    "  chaotic system upgrade --fake-initial --yes"
+                )
+            # Records exist, so the database is not pre-Oxyde: a migration
+            # past them is creating something already there (CHT-2263).
+            # Never offer --fake-initial here; it would delete the records.
+            pending = _pending_migrations(output)
+            if len(pending) == 1:
+                which = f"The migration that failed is {pending[0]}. "
+            elif pending:
+                which = (
+                    f"Oxyde was applying {', '.join(pending)}, in that order; the failing one is "
+                    "the first that the command below does not list as applied. "
+                )
+            else:
+                which = "Find the migration that creates the object named above in backend/migrations. "
+            recorded = _recorded_migration_count(DATABASE_PATH)
+            state = (
+                "The database already has recorded migrations, so do not use --fake-initial: it "
+                "would delete them. " if recorded
+                else "Its migration records could not be read, so do not use --fake-initial. "
+                if recorded is None
+                else "It has no Chaotic tables to mark as applied, so --fake-initial would not help. "
+            )
             return False, (
-                "Migration failed: tables already exist.\n"
-                "This usually means the database predates the Oxyde migration system.\n"
-                "To fix, re-run with --fake-initial:\n"
-                "  chaotic system upgrade --fake-initial --yes"
+                "Migration failed: a migration is creating a table, index or column that already exists.\n"
+                f"{_command_output(e)}\n"
+                f"{state}{which}Compare that migration with the database's schema. "
+                "See which migrations are recorded with:\n"
+                f"  {_showmigrations_command()}"
             )
         return False, f"Migration failed:\n{_command_output(e)}"
 
@@ -3836,19 +3984,29 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     --allow-downgrade is given: the default target is the newest tag on
     origin/main, and tags can fall behind what is deployed.
 
-    If migrations fail with "already exists", your database predates the
-    migration system. Re-run with --fake-initial to mark the initial schema
-    as already applied, then apply new migrations normally:
+    If migrations fail with "already exists" and the database has no
+    migration records, it predates the migration system. Re-run with
+    --fake-initial to mark the initial schema as already applied, then
+    apply new migrations normally:
 
         chaotic system upgrade --fake-initial --yes
 
-    The --fake-initial flag can be used even when already on the latest
-    code version — it will skip the checkout but still run migrations.
+    --fake-initial is refused on a database that already has migration
+    records, before the server is stopped: there it would delete every
+    record after the first (CHT-2263). The flag can be used even when
+    already on the latest code version — it will skip the checkout but
+    still run migrations.
     """
     if not is_server_installed():
         console.print("[red]Chaotic server is not installed.[/red]")
         console.print("Run 'chaotic system install' first.")
         raise SystemExit(1)
+
+    if fake_initial:
+        blocker = _fake_initial_blocker(DATABASE_PATH)
+        if blocker:
+            console.print(f"[red]{escape(blocker)}[/red]")
+            raise SystemExit(1)
 
     # Validate version if provided (security)
     if target_version and not validate_git_ref(target_version):
