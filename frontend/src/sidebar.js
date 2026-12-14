@@ -111,9 +111,27 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
-// Clean up sidebar-open class when resizing past mobile breakpoint
-window.addEventListener('resize', () => {
-    if (window.innerWidth > 768 && document.body.classList.contains('sidebar-open')) {
+// The drawer's breakpoint, asked the way the stylesheet asks it
+// (@media (max-width: 768px)). Comparing innerWidth disagreed under
+// browser zoom: a 768.4px viewport is desktop to CSS but rounds to an
+// innerWidth of 768 (CHT-1931).
+export const MOBILE_QUERY = '(max-width: 768px)';
+
+/**
+ * Close the drawer once the viewport is no longer mobile, so
+ * `sidebar-open` and the inert main content never outlive the layout
+ * that shows a drawer.
+ */
+export function closeSidebarIfDesktop(isMobile) {
+    if (!isMobile && document.body.classList.contains('sidebar-open')) {
         closeSidebar();
     }
-});
+}
+
+const mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia(MOBILE_QUERY) : null;
+if (mobileQuery && typeof mobileQuery.addEventListener === 'function') {
+    mobileQuery.addEventListener('change', (e) => closeSidebarIfDesktop(e.matches));
+} else {
+    // No matchMedia (an old browser, or a test DOM): the resize check.
+    window.addEventListener('resize', () => closeSidebarIfDesktop(window.innerWidth <= 768));
+}
