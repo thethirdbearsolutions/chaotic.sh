@@ -573,7 +573,8 @@ export async function showEditProfileModal(userId) {
         <form data-action="save-profile">
             <div class="form-group">
                 <label for="profile-name">Name</label>
-                <input type="text" id="profile-name" value="${value(entry.name)}" maxlength="${PROFILE_LIMITS.name}" required>
+                <input type="text" id="profile-name" value="${value(entry.name)}" maxlength="${PROFILE_LIMITS.name}" required aria-describedby="profile-name-error">
+                <p class="form-error hidden" id="profile-name-error" role="alert"></p>
             </div>
             <div class="form-group">
                 <label for="profile-avatar">Avatar</label>
@@ -678,6 +679,38 @@ export async function refreshHandles() {
     return fetched;
 }
 
+// The server's refusals of a name (CHT-1989, CHT-1918, CHT-1498): shown
+// under the Name field, not as a toast, keeping what was typed.
+const NAME_ERROR_CODES = new Set(['name_matches_agent', 'name_matches_member', 'name_blank']);
+
+/**
+ * Show a refused name under the Name field of the profile form, until the
+ * next keystroke there. Returns whether `error` was one; any other error
+ * is left to the caller.
+ */
+export function showNameError(form, error) {
+    const code = error?.detail?.error_code;
+    const input = form?.querySelector?.('#profile-name');
+    const slot = form?.querySelector?.('#profile-name-error');
+    if (!NAME_ERROR_CODES.has(code) || !input || !slot) return false;
+    slot.textContent = error.message;
+    slot.classList.remove('hidden');
+    input.setAttribute('aria-invalid', 'true');
+    // One pending listener at most, however many refusals come before
+    // the next keystroke (PR #670 review).
+    if (!input.dataset.nameErrorWatch) {
+        input.dataset.nameErrorWatch = '1';
+        input.addEventListener('input', () => {
+            delete input.dataset.nameErrorWatch;
+            slot.textContent = '';
+            slot.classList.add('hidden');
+            input.removeAttribute('aria-invalid');
+        }, { once: true });
+    }
+    input.focus();
+    return true;
+}
+
 export async function handleSaveProfile(event) {
     event.preventDefault();
     const userId = editingId;
@@ -716,7 +749,7 @@ export async function handleSaveProfile(event) {
         if (showingProfileOf(userId)) rerenderProfile(shown);
         else renderPeople();
     } catch (e) {
-        showApiError('save the profile', e);
+        if (!showNameError(form, e)) showApiError('save the profile', e);
     } finally {
         saving = false;
         // This form's button, or the one of a form opened meanwhile.

@@ -357,7 +357,7 @@
           "users"
         ],
         "summary": "Update Me",
-        "description": "Update your own name, avatar and profile (bio, pronouns, tagline;\nCHT-1979). Every member may, people and agents alike. An agent's own\nname is held to the same rules as on PATCH /agents/{own id}: not\nblank, not a person's or another agent's name in its team.\n\n`warnings` says when the new name moved an @handle in a team you are\nin (CHT-1778): an agent's, which now falls back to another handle\n(its owner and the agent get an inbox entry too), or your own, when\nyour most readable handle reaches someone else.",
+        "description": "Update your own name, avatar and profile (bio, pronouns, tagline;\nCHT-1979). Every member may, people and agents alike. An agent's own\nname is held to the same rules as on PATCH /agents/{own id}: not\nblank, not a person's or another agent's name in its team. A\nperson's new name may not be the name or @handle of an active agent\nin any team they are in (409 ``name_matches_agent``, CHT-1989).\n\n`warnings` says when the new name moved an @handle in a team you are\nin (CHT-1778): an agent's, which now falls back to another handle\n(its owner and the agent get an inbox entry too), or your own, when\nyour most readable handle reaches someone else.",
         "operationId": "update_me_api_users_me_patch",
         "requestBody": {
           "content": {

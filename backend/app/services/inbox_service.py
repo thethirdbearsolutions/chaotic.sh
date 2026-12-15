@@ -588,6 +588,12 @@ class InboxService:
         new notice that loses a race to the index rewrites the one that
         won."""
         body = state + (f" Last change: {cause}" if cause else "")
+        if existing is None and await self._reopen_handle_notice(
+            recipient_user_id=recipient_user_id, team_id=team_id, project_id=project_id,
+            handle_user_id=handle_user_id, handle_was=handle_was, handle_now=handle_now,
+            source_user_id=source_user_id, title=title, body=body, quiet=quiet,
+        ):
+            return
         if existing is None:
             try:
                 async with atomic():
@@ -629,6 +635,44 @@ class InboxService:
         await self._broadcast(team_id, "updated", existing)
         if not quiet:
             await self._push([existing], source_user_id)
+
+    async def _reopen_handle_notice(
+        self, *, recipient_user_id: str, team_id: str, project_id: str | None, handle_user_id: str,
+        handle_was: str | None, handle_now: str, source_user_id: str | None, title: str, body: str,
+        quiet: bool,
+    ) -> bool:
+        """Instead of a new notice, reopen the latest settled one about the
+        same handle of the same principal, to the same recipient (CHT-1989
+        review): a rename back and forth would otherwise add a row each
+        time. Unread again unless it says to type the same handle as it
+        did when settled (the recipient was told that already) or the
+        recipient made this change (`quiet`); pushed when unread. Not
+        one the recipient archived. Returns whether it reopened one."""
+        settled = await OxydeInboxEntry.objects.filter(
+            recipient_user_id=recipient_user_id, team_id=team_id, handle_user_id=handle_user_id,
+            handle_was=handle_was, resolved_at__isnull=False, archived_at=None,
+        ).order_by("-updated_at").first()
+        if settled is None:
+            return False
+        if await OxydeInboxEntry.objects.filter(
+            recipient_user_id=recipient_user_id, team_id=team_id, handle_user_id=handle_user_id,
+            resolved_at=None, archived_at=None,
+        ).exists():
+            return False  # an open one won a race: the caller's path rewrites it
+        unread = not quiet and settled.handle_now != handle_now
+        now = datetime.now(timezone.utc)
+        settled.title, settled.body, settled.source_user_id = title, body, source_user_id
+        settled.handle_now, settled.project_id, settled.updated_at = handle_now, project_id, now
+        settled.resolved_at = None
+        fields = {"title", "body", "source_user_id", "handle_now", "project_id", "updated_at", "resolved_at"}
+        if unread:
+            settled.read_at = None
+            fields.add("read_at")
+        await settled.save(update_fields=fields)
+        await self._broadcast(team_id, "updated", settled)
+        if unread:
+            await self._push([settled], source_user_id)
+        return True
 
     async def resolve_handle_notices(self, entry_ids: list[str]) -> int:
         """Settle these @handle notices (CHT-1778): the handle they are

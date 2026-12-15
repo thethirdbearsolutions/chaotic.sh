@@ -7,6 +7,13 @@ lost a person their first word to an agent told them nothing either.
 
 Each notice is kept true: every watched change recomputes it, settling
 it once its handle reaches its principal again (PR #656 review I1, I2).
+
+Since CHT-1989 a person may not rename themselves into an agent's name
+or strong @handle; that is refused before anything moves. A person can
+still come to share one, by joining a team with the name (TestTeamJoin)
+or by holding it from before the rule, and the notices for that are the
+same, so tests that need such a clash set it up with
+``_take_agents_name``, which steps past the refusal.
 """
 import uuid
 from unittest.mock import patch
@@ -77,7 +84,33 @@ async def _rename_me(client, headers, name):
     return r.json()
 
 
+async def _take_agents_name(client, headers, name):
+    """A person's rename into an agent's name or @handle, past the
+    CHT-1989 refusal: the clash a team join, or a name held from before
+    that rule, still makes."""
+    async def allowed(person, name):
+        return None
+
+    with patch("app.api.agents.check_person_name", allowed):
+        return await _rename_me(client, headers, name)
+
+
 class TestRenameIntoAnAgentsHandle:
+    async def test_a_person_renaming_into_an_agents_handle_is_refused_and_nothing_moves(
+        self, client, test_team, test_user, test_user2, auth_headers2,
+    ):
+        """CHT-1989: refused, so @claude-mcp keeps reaching the agent."""
+        await _join(test_team, test_user2)
+        mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
+
+        r = await client.patch("/api/users/me", json={"name": "Claude MCP"}, headers=auth_headers2)
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error_code"] == "name_matches_agent"
+        assert await _handle(test_team, mcp.id) == "claude-mcp"
+        assert (await OxydeUser.objects.get(id=test_user2.id)).name == "Test User 2"
+        assert await _notices() == []
+
     async def test_the_renamer_is_warned_and_the_agent_and_its_owner_are_told(
         self, client, test_team, test_user, test_user2, auth_headers2,
     ):
@@ -85,7 +118,7 @@ class TestRenameIntoAnAgentsHandle:
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
         assert await _handle(test_team, mcp.id) == "claude-mcp"
 
-        body = await _rename_me(client, auth_headers2, "Claude MCP")
+        body = await _take_agents_name(client, auth_headers2, "Claude MCP")
 
         mine = f"claude.{_hex(test_user2)}"
         assert await _handle(test_team, test_user2.id) == mine
@@ -134,7 +167,7 @@ class TestRenameIntoAnAgentsHandle:
         """The owner gets the warning; the inbox entry goes to the agent only."""
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
 
-        body = await _rename_me(client, auth_headers, "Claude MCP")
+        body = await _take_agents_name(client, auth_headers, "Claude MCP")
 
         assert any("no longer reaches the agent Claude MCP" in w for w in body["warnings"])
         assert [r for r, _, _ in await _notices()] == [mcp.id]
@@ -152,7 +185,7 @@ class TestRenameIntoAnAgentsHandle:
         eng = await _agent(test_team.id, "Claude MCP", owner=test_user)
         ops = await _agent(other.id, "Claude MCP", owner=test_user2)
 
-        body = await _rename_me(client, auth_headers2, "Claude MCP")
+        body = await _take_agents_name(client, auth_headers2, "Claude MCP")
 
         lost = [w for w in body["warnings"] if "@claude-mcp no longer reaches" in w]
         own = [w for w in body["warnings"] if "not you; you are reached as" in w]
@@ -197,9 +230,9 @@ class TestFailures:
         await _agent(test_team.id, "Claude MCP", owner=test_user)
 
         with patch("app.services.handle_changes._snapshot", side_effect=RuntimeError("boom")):
-            body = await _rename_me(client, auth_headers, "Claude MCP")
+            body = await _rename_me(client, auth_headers, "Claude Evil")  # would lose @claude
 
-        assert body["name"] == "Claude MCP" and body["warnings"] == []
+        assert body["name"] == "Claude Evil" and body["warnings"] == []
         assert "Could not snapshot @handles" in caplog.text
 
     async def test_a_notice_that_fails_keeps_the_warnings(
@@ -213,7 +246,7 @@ class TestFailures:
         await _agent(test_team.id, "Claude MCP", owner=test_user)
 
         with patch.object(InboxService, "write_handle_notice", side_effect=RuntimeError("boom")):
-            body = await _rename_me(client, auth_headers2, "Claude MCP")
+            body = await _take_agents_name(client, auth_headers2, "Claude MCP")
 
         assert len(body["warnings"]) == 2
         assert await _notices() == []
@@ -306,7 +339,7 @@ class TestTeamJoin:
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
         await OxydeTeamMember.objects.filter(team_id=test_team.id, user_id=test_user.id).delete()
 
-        await _rename_me(client, auth_headers2, "Claude MCP")
+        await _take_agents_name(client, auth_headers2, "Claude MCP")
 
         assert [r for r, _, _ in await _notices()] == [mcp.id]
 
@@ -320,12 +353,30 @@ class TestMcpProfileUpdate:
 
         token = context.current_mcp_principal.set(api_key_principal(test_user))
         try:
+            result = await tools.profile_update(name="Claude Evil")
+        finally:
+            context.current_mcp_principal.reset(token)
+
+        assert result["name"] == "Claude Evil"
+        assert result["warnings"] == [
+            "In team TEST, @claude reaches the agent Claude MCP, not you; you are reached as @claude-evil.",
+        ]
+
+    async def test_profile_update_refuses_an_agents_name(self, test_team, test_user, test_user2):
+        """CHT-1989 on the MCP path: an error object, not a rename."""
+        from app.mcp_server import context, tools
+        from .mcp_principal import api_key_principal
+
+        await _agent(test_team.id, "Claude MCP", owner=test_user2)
+
+        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        try:
             result = await tools.profile_update(name="Claude MCP")
         finally:
             context.current_mcp_principal.reset(token)
 
-        assert result["name"] == "Claude MCP"
-        assert result["warnings"][0].startswith("In team TEST, @claude-mcp no longer reaches")
+        assert result["error"]["error_code"] == "name_matches_agent", result
+        assert "'Claude MCP'" in result["error"]["message"]
 
 
 class TestWording:
@@ -345,7 +396,7 @@ class TestWording:
         bot = await _agent(test_team.id, "Claude Bot", owner=test_user)
         assert await _handle(test_team, bot.id) == "claude-bot"
 
-        body = await _rename_me(client, auth_headers2, "Claude Bot")
+        body = await _take_agents_name(client, auth_headers2, "Claude Bot")
 
         text = " ".join(body["warnings"])
         handles = [await _handle(test_team, a.id) for a in (first, second)]
@@ -361,7 +412,7 @@ class TestKeptTrue:
         await _join(test_team, test_user2)
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
 
-        await _rename_me(client, auth_headers2, "Claude MCP")
+        await _take_agents_name(client, auth_headers2, "Claude MCP")
         await _rename_me(client, auth_headers2, "Bob")
 
         assert await _open_about(mcp.id) == []
@@ -376,7 +427,7 @@ class TestKeptTrue:
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
         bot = await _agent(test_team.id, "Bot", owner=test_user)
 
-        await _rename_me(client, auth_headers2, "Claude MCP")      # mcp: @claude-mcp -> @claude
+        await _take_agents_name(client, auth_headers2, "Claude MCP")      # mcp: @claude-mcp -> @claude
         await _rename_agent(client, auth_headers, bot, "Claude Bot")  # mcp: @claude -> id handle
         assert await _handle(test_team, mcp.id) == f"claude.{_hex(mcp)}"
         await _rename_agent(client, auth_headers, bot, "Bot")      # mcp: back to @claude
@@ -395,7 +446,7 @@ class TestKeptTrue:
         """Review I2: its old handle went with its old name."""
         await _join(test_team, test_user2)
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
-        await _rename_me(client, auth_headers2, "Claude MCP")
+        await _take_agents_name(client, auth_headers2, "Claude MCP")
         assert len(await _open_about(mcp.id)) == 2
 
         await _rename_agent(client, auth_headers, mcp, "Helper")
@@ -418,7 +469,7 @@ class TestKeptTrue:
         created_at (review M2)."""
         await _join(test_team, test_user2)
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
-        await _rename_me(client, auth_headers2, "Claude MCP")  # the agent is now @claude
+        await _take_agents_name(client, auth_headers2, "Claude MCP")  # the agent is now @claude
         first = await OxydeInboxEntry.objects.get(recipient_user_id=test_user.id)
 
         # A newcomer who has always been "Claude Smith" takes @claude too.
@@ -442,7 +493,7 @@ class TestKeptTrue:
 
         await _join(test_team, test_user2)
         await _agent(test_team.id, "Claude MCP", owner=test_user)
-        await _rename_me(client, auth_headers2, "Claude MCP")
+        await _take_agents_name(client, auth_headers2, "Claude MCP")
         await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).update(
             read_at=datetime.now(timezone.utc),
         )
@@ -460,7 +511,7 @@ class TestKeptTrue:
     ):
         await _join(test_team, test_user2)
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
-        await _rename_me(client, auth_headers2, "Claude MCP")
+        await _take_agents_name(client, auth_headers2, "Claude MCP")
 
         r = await client.post(f"/api/agents/{mcp.id}/deactivate", headers=auth_headers)
 
@@ -472,7 +523,7 @@ class TestKeptTrue:
     ):
         await _join(test_team, test_user2)
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
-        await _rename_me(client, auth_headers2, "Claude MCP")
+        await _take_agents_name(client, auth_headers2, "Claude MCP")
 
         r = await client.delete(f"/api/teams/{test_team.id}/members/{test_user2.id}", headers=auth_headers)
 
@@ -546,7 +597,7 @@ class TestKeptTrueReReview:
 
         await _join(test_team, test_user2)
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
-        await _rename_me(client, auth_headers2, "Claude MCP")  # mcp: @claude-mcp -> @claude
+        await _take_agents_name(client, auth_headers2, "Claude MCP")  # mcp: @claude-mcp -> @claude
         await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).update(
             read_at=datetime.now(timezone.utc),
         )
@@ -589,7 +640,7 @@ class TestKeptTrueReReview:
         """R5: an account deletion sweeps its teams."""
         await _join(test_team, test_user2)
         mcp = await _agent(test_team.id, "Claude MCP", owner=test_user)
-        await _rename_me(client, auth_headers2, "Claude MCP")
+        await _take_agents_name(client, auth_headers2, "Claude MCP")
         assert len(await _open_about(mcp.id)) == 2
 
         r = await client.delete("/api/users/me", headers=auth_headers2)

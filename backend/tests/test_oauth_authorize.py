@@ -582,6 +582,39 @@ class TestApprove:
         assert response.status_code == 422
         assert response.json()["detail"]["error_code"] == "name_matches_member"
 
+    async def test_a_refused_name_leaves_the_request_usable(self, client, pending, auth_headers, test_team):
+        """The check now runs inside the consent's transaction (CHT-1989
+        review): its refusal rolls back the consume too."""
+        refused = await self._approve(client, pending, auth_headers, team_id=test_team.id, agent_name="test user")
+        assert refused.status_code == 422
+        assert (await self._approve(client, pending, auth_headers, team_id=test_team.id)).status_code == 200
+
+    async def test_the_new_agents_name_is_checked_under_the_writer_lock(
+        self, client, pending, auth_headers, test_team, monkeypatch,
+    ):
+        """Lock, then the people's-names check, then the insert, in one
+        transaction, as agent create does (CHT-1989 review)."""
+        from app.services import oauth_consent_service as consent
+
+        calls = []
+        real_lock, real_named = consent.take_writer_lock, consent.member_named
+
+        async def lock():
+            calls.append("lock")
+            await real_lock()
+
+        async def named(team_id, name):
+            calls.append("check")
+            return await real_named(team_id, name)
+
+        monkeypatch.setattr(consent, "take_writer_lock", lock)
+        monkeypatch.setattr(consent, "member_named", named)
+
+        response = await self._approve(client, pending, auth_headers, team_id=test_team.id, agent_name="Wren")
+
+        assert response.status_code == 200, response.text
+        assert calls == ["lock", "check"]
+
     @pytest.mark.parametrize("scope,policy,error_code", [
         # /oauth/authorize refuses a request with no grantable policy
         # (S2), so this one is written into the row directly: the service
