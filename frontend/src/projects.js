@@ -488,11 +488,22 @@ let loadedGeneral = null;
 let loadedRules = null;
 
 function readGeneralSettings() {
+  const color = document.getElementById('ps-color');
   return {
-    name: document.getElementById('ps-name').value.trim(),
+    // As typed: the save trims it, but a stored trailing space removed
+    // must still count as a change (PR #669 review 8).
+    name: document.getElementById('ps-name').value,
     description: document.getElementById('ps-description').value,
-    color: document.getElementById('ps-color').value,
+    // A color input shows any stored value it cannot show (not #rrggbb)
+    // as #000000, so until the person picks a colour this reads the
+    // stored value itself: then picking #000000 is a change, and leaving
+    // the input alone is not (PR #669 review 8).
+    color: color.dataset.touched ? color.value : (color.dataset.stored || color.value),
   };
+}
+
+function markColorTouched(event) {
+  event.target.dataset.touched = '1';
 }
 
 function readRulesSettings() {
@@ -551,14 +562,31 @@ const SETTINGS_CONTROLS = {
  * changed), unless it is among `sent`, which the server has just answered.
  */
 function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
+  const now = { ...readGeneralSettings(), ...readRulesSettings() };
   const unsaved = keepEdits
     ? { ...changedSettings(readGeneralSettings(), loadedGeneral), ...changedSettings(readRulesSettings(), loadedRules) }
     : {};
-  for (const key of Object.keys(sent)) delete unsaved[key];
+  // A sent field the server has answered takes its value, unless the
+  // person edited it again while the save was in flight (PR #669 review 6).
+  for (const [key, value] of Object.entries(sent)) {
+    if (key in now && now[key] !== value && !(key === 'name' && now.name.trim() === value)) {
+      unsaved[key] = now[key];
+    } else {
+      delete unsaved[key];
+    }
+  }
   const kept = {};
   for (const key of Object.keys(unsaved)) {
     const el = document.getElementById(SETTINGS_CONTROLS[key]);
     if (el) kept[key] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  const color = document.getElementById('ps-color');
+  if (!('color' in kept)) delete color.dataset.touched;
+  color.dataset.stored = project.color || '';
+  if (!color.dataset.watched) {
+    color.dataset.watched = '1';
+    color.addEventListener('input', markColorTouched);
+    color.addEventListener('change', markColorTouched);
   }
 
   document.getElementById('project-settings-title').textContent = `${project.name} Settings`;
@@ -586,6 +614,43 @@ function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
   populateDefaultEpicSelect(project, 'default_epic_id' in unsaved ? { keep: unsaved.default_epic_id } : {});
 }
 
+let epicSelectRequest = 0;
+
+// The server read the settings page takes when it opens (PR #669 review 2).
+let settingsFreshRead = null;
+
+/**
+ * Read the project from the server and show it (keeping unsaved edits).
+ * Resolves true when that changed any value the forms show, false when it
+ * did not or the read failed.
+ */
+async function refreshSettingsFromServer(projectId) {
+  let fresh;
+  try {
+    fresh = await api.getProject(projectId);
+  } catch {
+    return false;
+  }
+  if (!fresh || fresh.id !== projectId || projectId !== currentSettingsProjectId) return false;
+  const before = { ...readGeneralSettings(), ...readRulesSettings() };
+  fillSettingsForms(fresh, { keepEdits: true });
+  const after = { ...readGeneralSettings(), ...readRulesSettings() };
+  delete before.default_epic_id;
+  return Object.keys(changedSettings(after, before)).length > 0;
+}
+
+/**
+ * Nothing to save: check the page against the server before saying so,
+ * since it may show values that have changed since it loaded.
+ */
+async function reportNoChanges(projectId) {
+  if (await refreshSettingsFromServer(projectId)) {
+    showToast('These settings changed since the page loaded. It now shows them as they are: make your change again if you still want it.', 'info');
+  } else {
+    showToast('No changes to save', 'info');
+  }
+}
+
 function setCheckedIfPresent(id, checked) {
   const el = document.getElementById(id);
   if (el) el.checked = checked;
@@ -602,6 +667,8 @@ function setCheckedIfPresent(id, checked) {
 export async function populateDefaultEpicSelect(project, { keep } = {}) {
   const select = document.getElementById('ps-default-epic');
   if (!select) return;
+  // Only the latest load fills the select (PR #669 review 7).
+  const request = ++epicSelectRequest;
   select.disabled = true;
   select.innerHTML = '<option value="">None</option>';
   let epics;
@@ -611,7 +678,7 @@ export async function populateDefaultEpicSelect(project, { keep } = {}) {
     // Leave it disabled: the save then sends no default_epic_id.
     return;
   }
-  if (currentSettingsProjectId !== project.id) return;
+  if (request !== epicSelectRequest || currentSettingsProjectId !== project.id) return;
   const options = epics.filter(e => e.id === project.default_epic_id
     || (e.status !== 'done' && e.status !== 'canceled'));
   // A current default the list did not return (no longer an epic, or past
@@ -672,7 +739,11 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   }
 
   document.getElementById('ps-key').value = project.key || '';
+  // The project list may be old (CHT-1972 boot cache): show it now, then
+  // take the server's copy as what the forms loaded with. A save waits for
+  // that read, so it never measures edits against the list (PR #669 review 2).
   fillSettingsForms(project);
+  settingsFreshRead = refreshSettingsFromServer(projectId);
 
   // Show the view
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
@@ -745,6 +816,7 @@ export function switchProjectSettingsTab(tabName) {
  */
 export function clearProjectSettingsState() {
   currentSettingsProjectId = null;
+  settingsFreshRead = null;
   loadedGeneral = null;
   loadedRules = null;
   projectRituals = [];
@@ -764,16 +836,23 @@ export function setCurrentSettingsProjectId(projectId) {
 export async function saveProjectSettingsGeneral() {
   if (!currentSettingsProjectId) return;
   const projectId = currentSettingsProjectId;
+  await settingsFreshRead;
+  if (projectId !== currentSettingsProjectId) return;
 
   const current = readGeneralSettings();
-  if (!current.name) {
+  if (!current.name.trim()) {
     showToast('Project name is required', 'error');
     return;
   }
 
   const data = changedSettings(current, loadedGeneral);
+  if ('name' in data) {
+    data.name = data.name.trim();
+    // Only surrounding spaces typed: nothing to change.
+    if (data.name === loadedGeneral?.name) delete data.name;
+  }
   if (Object.keys(data).length === 0) {
-    showToast('No changes to save', 'info');
+    await reportNoChanges(projectId);
     return;
   }
 
@@ -794,10 +873,12 @@ export async function saveProjectSettingsGeneral() {
 export async function saveProjectSettingsRules() {
   if (!currentSettingsProjectId) return;
   const projectId = currentSettingsProjectId;
+  await settingsFreshRead;
+  if (projectId !== currentSettingsProjectId) return;
 
   const data = changedSettings(readRulesSettings(), loadedRules);
   if (Object.keys(data).length === 0) {
-    showToast('No changes to save', 'info');
+    await reportNoChanges(projectId);
     return;
   }
 
@@ -808,7 +889,8 @@ export async function saveProjectSettingsRules() {
     showApiError('save settings', e);
     // A refused default epic has most likely closed since the list
     // loaded: list the epics again. The other edits stay as they are.
-    if ('default_epic_id' in data) await refreshDefaultEpicSelect(projectId);
+    // Any other failure (a 409, a 5xx, no network) keeps the choice.
+    if ('default_epic_id' in data && isDefaultEpicRefusal(e)) await refreshDefaultEpicSelect(projectId);
     return;
   }
   await afterSettingsSave(projectId, data, updated);
@@ -836,15 +918,22 @@ async function afterSettingsSave(projectId, sent, updated) {
   showToast('Settings saved', 'success');
 }
 
+function isDefaultEpicRefusal(error) {
+  return error?.status === 400 && /default epic/i.test(error.message || '');
+}
+
 async function refreshDefaultEpicSelect(projectId) {
   if (projectId !== currentSettingsProjectId) return;
   let project;
   try {
     project = await api.getProject(projectId);
   } catch {
-    project = projects.find(p => p.id === projectId);
+    // Not the cached list: it may be older than what the select shows.
+    return;
   }
-  if (project && projectId === currentSettingsProjectId) await populateDefaultEpicSelect(project);
+  if (project?.id === projectId && projectId === currentSettingsProjectId) {
+    await populateDefaultEpicSelect(project);
+  }
 }
 
 // ============================================================================

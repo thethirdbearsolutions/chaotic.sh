@@ -9,6 +9,7 @@ from app.services.credential_events import revoking
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.services.sprint_service import SprintService
+from app.services.handle_changes import take_writer_lock
 from app.db.transactions import atomic
 from app.oxyde_models.document import (
     OxydeDocument, OxydeDocumentComment, OxydeDocumentActivity,
@@ -90,8 +91,8 @@ class ProjectService:
         ).first()
 
     async def update(
-        self, project: OxydeProject, project_in: ProjectUpdate, *, expect: dict | None = None,
-        validate: Callable[[OxydeProject], Awaitable[None]] | None = None,
+        self, project: OxydeProject, project_in: ProjectUpdate, *,
+        validate: Callable[[OxydeProject], Awaitable[None]], expect: dict | None = None,
     ) -> OxydeProject:
         """Update a project.
 
@@ -101,26 +102,35 @@ class ProjectService:
         off (CHT-1926): the caller decided on the values it read, and anyone
         turning that gate on in between must not be undone by this write.
 
-        ``validate`` is awaited with the project row as it stands inside
-        the write's transaction, before the write (CHT-1940): a check of
-        what the request names (its lead, its default epic) then sees the
-        same state the write lands on, so an epic closed or deleted after
-        an earlier read is not stored. Whatever it raises aborts the
-        write. A project deleted meanwhile raises ProjectChangedError."""
+        ``validate`` is required (PR #669 review 10): it is awaited with
+        the project row as it stands inside the write's transaction, before
+        the write (CHT-1940), so a check of what the request names (its
+        lead, its default epic) sees the state the write lands on, and an
+        epic closed or deleted after an earlier read is not stored. Pass
+        one that checks nothing only where nothing needs checking. Whatever
+        it raises aborts the write. A project deleted meanwhile raises
+        ProjectChangedError.
+
+        The transaction takes SQLite's writer lock first (CHT-1411, PR
+        #669 review 1). Without it the reads below would pin a snapshot,
+        and a write committed by another connection before ours would
+        fail ours with SQLITE_BUSY_SNAPSHOT (a 500) rather than wait; with
+        it a concurrent writer is waited for, then seen."""
         async with atomic():
-            if validate is not None:
-                current = await OxydeProject.objects.get_or_none(id=project.id)
-                if current is None:
-                    raise ProjectChangedError("The project was deleted while this request ran.")
-                await validate(current)
-            await self._write(project, project_in, expect)
+            await take_writer_lock()
+            current = await OxydeProject.objects.get_or_none(id=project.id)
+            if current is None:
+                raise ProjectChangedError("The project was deleted while this request ran.")
+            await validate(current)
+            await self._write(project, current, project_in, expect)
         await project.refresh()
         return project
 
     async def _write(
-        self, project: OxydeProject, project_in: ProjectUpdate, expect: dict | None,
+        self, project: OxydeProject, current: OxydeProject, project_in: ProjectUpdate, expect: dict | None,
     ) -> None:
-        """The write of ``update``, inside its transaction."""
+        """The write of ``update``, inside its transaction. ``current`` is
+        the row as read there; ``project`` the caller's earlier read."""
         update_data = project_in.model_dump(exclude_unset=True)
         # These columns are NOT NULL: an explicit null means "leave it"
         # rather than a failed write (PR #462 review 7).
@@ -131,13 +141,17 @@ class ProjectService:
             if field in update_data and update_data[field] is None:
                 del update_data[field]
         # Clients may resend settings that did not change (the web Rules
-        # save sent default_sprint_budget every time until CHT-1940), so only a real change of
-        # default re-reads it into planned sprints. Under a null default a
-        # planned sprint can hold a carried budget, and a resent null must
-        # not wipe it (PR #384 re-review R3).
+        # save sent default_sprint_budget every time until CHT-1940), so
+        # only a real change of default re-reads it into planned sprints.
+        # Under a null default a planned sprint can hold a carried budget,
+        # and a resent null must not wipe it (PR #384 re-review R3). The
+        # change is measured against the row read in this transaction: a
+        # default changed by someone else since the caller's read must be
+        # re-read into planned sprints when this write changes it back
+        # (PR #669 review 3).
         default_changed = (
             "default_sprint_budget" in update_data
-            and update_data["default_sprint_budget"] != project.default_sprint_budget
+            and update_data["default_sprint_budget"] != current.default_sprint_budget
         )
         now = datetime.now(timezone.utc)
         if expect is not None:

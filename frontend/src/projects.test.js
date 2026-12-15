@@ -1453,6 +1453,8 @@ describe('project settings send only changed fields (CHT-1940)', () => {
       { id: 'e-2', identifier: 'ENG-2', title: 'Other', status: 'todo' },
     ]);
     api.updateProject.mockResolvedValue({});
+    api.getProject.mockReset();
+    api.getProject.mockResolvedValue({ ...loadedProject });
   });
 
   afterEach(() => {
@@ -1594,6 +1596,124 @@ describe('project settings send only changed fields (CHT-1940)', () => {
     api.updateProject.mockResolvedValue({ ...loadedProject, require_assignee_on_claim: true });
     await saveProjectSettingsRules();
     expect(api.updateProject).toHaveBeenCalledWith('proj-1', { require_assignee_on_claim: true });
+  });
+
+  it('measures edits against the server, not the cached project list (review 2)', async () => {
+    // The cached list says require_epic_on_close is on; the server says off.
+    api.getProject.mockResolvedValue({ ...loadedProject, require_epic_on_close: false, name: 'Engineering' });
+    await openSettings();
+    await vi.waitFor(() => expect(document.getElementById('ps-require-epic-on-close').checked).toBe(false));
+    expect(document.getElementById('project-settings-title').textContent).toBe('Engineering Settings');
+    document.getElementById('ps-require-epic-on-close').checked = true;
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { require_epic_on_close: true });
+  });
+
+  it('a save made before the server read lands waits for it', async () => {
+    let answer;
+    api.getProject.mockReturnValue(new Promise((r) => { answer = r; }));
+    await openSettings();
+    document.getElementById('ps-require-epic-on-close').checked = false;
+    const saving = saveProjectSettingsRules();
+    expect(api.updateProject).not.toHaveBeenCalled();
+    answer({ ...loadedProject, require_epic_on_close: false });
+    await saving;
+    // The server already has it off: nothing to send.
+    expect(api.updateProject).not.toHaveBeenCalled();
+  });
+
+  it('"No changes" first checks the page against the server (review 2)', async () => {
+    await openSettings();
+    // Changed on the server after the page loaded.
+    api.getProject.mockResolvedValue({ ...loadedProject, require_epic_on_close: false });
+    await saveProjectSettingsRules();
+    expect(api.updateProject).not.toHaveBeenCalled();
+    expect(document.getElementById('ps-require-epic-on-close').checked).toBe(false);
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('changed since the page loaded'), 'info');
+
+    showToast.mockClear();
+    await saveProjectSettingsRules();
+    expect(showToast).toHaveBeenCalledWith('No changes to save', 'info');
+  });
+
+  it('keeps the epic choice when a save fails for another reason (review 5)', async () => {
+    await openSettings();
+    document.getElementById('ps-default-epic').value = 'e-2';
+    api.updateProject.mockRejectedValue(Object.assign(new Error('Settings changed'), { status: 409 }));
+    api.getIssues.mockClear();
+    await saveProjectSettingsRules();
+    expect(api.getIssues).not.toHaveBeenCalled();
+    expect(document.getElementById('ps-default-epic').value).toBe('e-2');
+  });
+
+  it('does not refill the epic list from the cached project when the re-read fails (review 5)', async () => {
+    await openSettings();
+    document.getElementById('ps-default-epic').value = 'e-2';
+    api.updateProject.mockRejectedValue(Object.assign(
+      new Error('Default epic must be an open epic in this project'), { status: 400 },
+    ));
+    api.getProject.mockRejectedValue(new Error('offline'));
+    api.getIssues.mockClear();
+    await saveProjectSettingsRules();
+    expect(api.getIssues).not.toHaveBeenCalled();
+    expect(document.getElementById('ps-default-epic').value).toBe('e-2');
+  });
+
+  it('keeps typing made while the save was in flight (review 6)', async () => {
+    await openSettings();
+    let answer;
+    api.updateProject.mockReturnValue(new Promise((r) => { answer = r; }));
+    document.getElementById('ps-description').value = 'First';
+    const saving = saveProjectSettingsGeneral();
+    await vi.waitFor(() => expect(api.updateProject).toHaveBeenCalled());
+    document.getElementById('ps-description').value = 'First, then more';
+    answer({ ...loadedProject, description: 'First' });
+    await saving;
+    expect(document.getElementById('ps-description').value).toBe('First, then more');
+
+    api.updateProject.mockReset();
+    api.updateProject.mockResolvedValue({ ...loadedProject, description: 'First, then more' });
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { description: 'First, then more' });
+  });
+
+  it('only the latest epic-list load fills the select (review 7)', async () => {
+    const select = () => document.getElementById('ps-default-epic');
+    let older;
+    api.getIssues.mockReturnValueOnce(new Promise((r) => { older = r; }));
+    api.getProject.mockResolvedValue({ ...loadedProject, default_epic_id: 'e-2' });
+    await viewProjectSettings('proj-1');
+    // The server read's load resolves first.
+    await vi.waitFor(() => expect(select().disabled).toBe(false));
+    expect(select().value).toBe('e-2');
+    // The older (cached-list) load answers last, and is dropped.
+    older([{ id: 'e-1', identifier: 'ENG-1', title: 'Goal', status: 'todo' }]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(select().value).toBe('e-2');
+    expect([...select().options].map(o => o.value)).toContain('e-2');
+  });
+
+  it('removing a stored trailing space from the name is a change (review 8)', async () => {
+    setProjects([{ ...loadedProject, name: 'Alpha ' }]);
+    api.getProject.mockResolvedValue({ ...loadedProject, name: 'Alpha ' });
+    await openSettings();
+    document.getElementById('ps-name').value = 'Alpha';
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { name: 'Alpha' });
+  });
+
+  it('a stored colour the input cannot show is neither sent untouched nor hides #000000 (review 8)', async () => {
+    setProjects([{ ...loadedProject, color: 'red' }]);
+    api.getProject.mockResolvedValue({ ...loadedProject, color: 'red' });
+    await openSettings();
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).not.toHaveBeenCalled();
+
+    const color = document.getElementById('ps-color');
+    color.value = '#000000';
+    color.dispatchEvent(new Event('input'));
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { color: '#000000' });
   });
 
   it('changedSettings compares normalised values', async () => {
