@@ -1182,7 +1182,6 @@ def _run_quickstart_wizard():
 @click.option("--dry-run", is_flag=True, help="Show what would be done without executing.")
 def upgrade(target_version, git, dry_run):
     """Upgrade the Chaotic CLI to the latest version."""
-    import importlib.metadata
     import re
 
     pkg = "chaotic-cli"
@@ -1198,10 +1197,7 @@ def upgrade(target_version, git, dry_run):
         raise SystemExit(1)
 
     # Get current version
-    try:
-        current = importlib.metadata.version(pkg)
-    except importlib.metadata.PackageNotFoundError:
-        current = "unknown"
+    current = __version__  # the same answer `chaotic --version` gives (CHT-1968)
     console.print(f"Current version: [bold]{esc(current)}[/bold]")
 
     # Detect install method
