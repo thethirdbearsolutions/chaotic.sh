@@ -139,8 +139,24 @@ class TestResolveProject:
 
     async def test_project_scoped_agent_with_deleted_project_errors(self, project_scoped_agent, test_project):
         await test_project.delete()
-        with pytest.raises(ToolContextError, match="no longer exists"):
+        with pytest.raises(ToolContextError, match="no longer exists") as exc:
             await resolve_project(project_scoped_agent, None)
+        assert exc.value.error_code == "scoped_project_gone"  # CHT-1986
+
+    async def test_deleted_project_envelope_has_its_own_code(self, project_scoped_agent, test_project):
+        """CHT-1986: the /mcp envelope says scoped_project_gone, as the
+        stdio server and the CLI's --json do, not tool_input."""
+        from chaotic_mcp_tools.registry import call_guarded
+
+        await test_project.delete()
+
+        async def tool(_backend):
+            return await resolve_project(project_scoped_agent, None)
+
+        assert await call_guarded(tool, None) == {"error": {
+            "message": "This API key's scoped project no longer exists.",
+            "error_code": "scoped_project_gone",
+        }}
 
 
 class TestResolveSprint:

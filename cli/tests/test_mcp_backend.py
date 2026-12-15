@@ -221,6 +221,23 @@ class TestProjectScopedKey:
             "error_code": "scoped_project_gone",
         }}
 
+    async def test_team_wide_tools_still_run_for_a_deleted_project(self, backend):
+        """CHT-1986: as team-wide CLI commands do; project tools say why
+        they cannot run."""
+        self.project.side_effect = APIError("Project not found", status_code=404)
+        assert await backend.resolve_team(None) == "t-1"
+        with pytest.raises(ToolInputError) as e:
+            await backend.resolve_project(None, None)
+        assert e.value.error_code == "scoped_project_gone"
+
+    async def test_resolve_team_keeps_other_input_errors(self, backend, monkeypatch):
+        async def other():
+            raise ToolInputError("Something else.")
+
+        monkeypatch.setattr(backend, "_key_project_or_none", other)
+        with pytest.raises(ToolInputError, match="Something else"):
+            await backend.resolve_team(None)
+
     async def test_a_passed_project_does_not_ask_who_the_key_is(self, backend, monkeypatch):
         monkeypatch.setattr("cli.main.resolve_project_id", lambda v: f"resolved-{v}")
         assert await backend.resolve_project("DEMO", None) == ("resolved-DEMO", "t-1")

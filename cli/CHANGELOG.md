@@ -28,7 +28,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- With an API key whose project has been deleted, `chaotic issue list`, `issue create`, `issue ready`, `project show` and `chaotic status` now say "This API key's scoped project no longer exists" instead of "No project selected", even with a saved team. `--json` and `chaotic mcp` give it error code `scoped_project_gone` (CHT-1986).
+- With an API key whose project has been deleted, `issue list`, `issue create`, `issue ready`, `epic create`, `sprint close`/`update`/`add`, `template apply`, `agent create --project`, `project show` and `status` now say "This API key's scoped project no longer exists" instead of "No project selected". `--json` and both MCP servers give error code `scoped_project_gone` (CHT-1986).
+- A long-running `chaotic mcp` now finds a team or project named by `CHAOTIC_TEAM` or `CHAOTIC_PROJECT` that was created after it started, within 60 seconds, instead of only after a restart (CHT-1986).
 - Python code that reads `cli.__version__` now gets the installed CLI's real version, the same one `chaotic --version` prints, instead of a stale "1.0.0" (CHT-1968).
 - Two `chaotic system upgrade` runs at once can no longer interleave and corrupt each other's checkout, staged build or migration: the second is refused straight away, naming the first's process, and changes nothing. While an upgrade runs, `system reconfigure`, `config set/unset/adopt`, `install`, `start`, `stop` and `backup` are refused the same way (CHT-1977, CHT-2056).
 - In the web app, browser shortcuts such as Ctrl+J, Cmd/Ctrl+K or Shift+Enter no longer also move the cursor, open, edit or archive the selected row in the Issues, Documents, Board, Inbox, Sprints and Epics lists, the Dashboard's Assigned to me list or the sidebar (CHT-1966).

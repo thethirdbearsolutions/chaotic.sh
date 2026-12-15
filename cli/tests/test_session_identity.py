@@ -1696,6 +1696,56 @@ class TestCliDefaultScope:
         assert result.exit_code == 1
         assert "No project selected" in result.output
 
+    @pytest.mark.parametrize("args", [
+        ("epic", "create", "An epic"),
+        ("sprint", "close"),
+        ("sprint", "update", "--name", "S"),
+        ("sprint", "add", "ENG-1"),
+        ("agent", "create", "Bolt", "--project"),
+    ])
+    def test_other_project_commands_say_the_scoped_project_is_gone(self, mode, monkeypatch, args):
+        """CHT-1986 review 1: every command that needs a project."""
+        mode.project_scope = "proj-gone"
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        result = self._cli(monkeypatch, *args)
+        assert result.exit_code == 1, result.output
+        text = " ".join(result.output.split())
+        assert "scoped project no longer exists" in text
+        assert "No project selected" not in text
+
+    @pytest.mark.parametrize("args", [("epic", "create", "An epic"), ("sprint", "close"), ("sprint", "add", "ENG-1")])
+    def test_other_project_commands_json_code(self, mode, monkeypatch, args):
+        mode.project_scope = "proj-gone"
+        result = self._cli(monkeypatch, "--json", *args)  # the group's --json: not all take their own
+        assert result.exit_code == 1, result.output
+        assert json.loads(result.stdout)["error_code"] == "scoped_project_gone"
+
+    def test_epic_create_json_without_a_project_has_a_code(self, mode, monkeypatch):
+        """epic create used to print and exit, with no JSON at all."""
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        result = self._cli(monkeypatch, "--json", "epic", "create", "An epic")
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == {
+            "error": "No project selected. Use --project or run 'chaotic project use <project_id>' first.",
+            "error_code": "command_error",
+        }
+
+    def test_the_gone_message_from_another_lookup_still_propagates(self, mode, monkeypatch):
+        """CHT-1986 review 7: require_team tolerates the type, not the
+        text. A plain ClickException with the same words fails the
+        command (the old text comparison swallowed it and ran it)."""
+        import click
+        import cli.main as m
+
+        def boom():
+            raise click.ClickException(cli_config.PROJECT_SCOPE_GONE)
+
+        monkeypatch.setattr(m, "default_project", boom)
+        result = self._cli(monkeypatch, "issue", "list", "--all-projects", "--json")
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "command_error"
+        assert mode.issue_queries == []
+
     def test_status_with_a_saved_team_says_the_scoped_project_is_gone(self, mode, monkeypatch):
         mode.project_scope = "proj-gone"
         monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
@@ -2039,6 +2089,22 @@ class TestEnvResolution:
         now[0] += 1
         assert cli_config.get_current_team() == "team-eng"
         assert len(env) == 2
+
+    def test_a_replayed_miss_keeps_its_error_code(self, env):
+        """CHT-1986 review 6a."""
+        import click
+
+        def body():
+            exc = click.ClickException("CHAOTIC_TEAM='ENG' matches no single team.")
+            exc.error_code = "some_code"
+            raise exc
+
+        self._resolver(env, body)
+        for _ in range(2):
+            with pytest.raises(click.ClickException) as e:
+                cli_config.get_current_team()
+            assert e.value.error_code == "some_code"
+        assert len(env) == 1
 
     def test_a_server_error_is_asked_again(self, env):
         def body():

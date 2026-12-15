@@ -336,7 +336,7 @@ def register(cli):
         else:
             project_id = current_project_id
             if not project_id:
-                raise click.ClickException(
+                raise m.no_project_error(
                     "No project selected. Pass --project KEY, or run 'chaotic project use KEY'."
                 )
             project = _client().get_project(project_id)
@@ -401,7 +401,9 @@ def register(cli):
         project_id = m.get_current_project()
         if sprint_id is None:
             if not project_id:
-                raise click.ClickException("No project selected and no SPRINT_ID given. Run 'chaotic project use <project_id>' first.")
+                raise m.no_project_error(
+                    "No project selected and no SPRINT_ID given. Run 'chaotic project use <project_id>' first."
+                )
             sprint_id = m.resolve_sprint_id("current", project_id)
         elif project_id:
             sprint_id = m.resolve_sprint_id(sprint_id, project_id)
@@ -440,7 +442,7 @@ def register(cli):
         m = _main()
         project_id = m.get_current_project()
         if not project_id:
-            raise click.ClickException("No project selected. Run 'chaotic project use <project_id>' first.")
+            raise m.no_project_error("No project selected. Run 'chaotic project use <project_id>' first.")
         sprint_id = m.resolve_sprint_id("current", project_id)
 
         # Note: the backend's /issues/batch-update endpoint intentionally

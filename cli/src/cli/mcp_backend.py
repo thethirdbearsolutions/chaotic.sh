@@ -252,7 +252,15 @@ class RestBackend:
         # resolve_project uses; a failed one leaves the call to the
         # server, as before.
         team_id = await self._require_team()
-        if await self._key_project_or_none():
+        try:
+            scoped = await self._key_project_or_none()
+        except ToolInputError as e:
+            # A deleted scoped project: team-wide tools still run, as
+            # team-wide CLI commands do (CHT-1986).
+            if e.error_code != "scoped_project_gone":
+                raise
+            scoped = None
+        if scoped:
             raise ToolInputError(PROJECT_SCOPED_TEAM_WIDE)
         return team_id
 

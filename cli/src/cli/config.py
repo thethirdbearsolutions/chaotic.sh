@@ -443,7 +443,7 @@ _env_lock = threading.RLock()
 # re-review m1) for ENV_MISS_TTL seconds, then asked again: a long-running
 # `chaotic mcp` sees a team or project created after it started
 # (CHT-1986). _clock is patched by tests.
-_env_failures: dict[tuple, tuple[str, float]] = {}
+_env_failures: dict[tuple, tuple[str, str | None, float]] = {}
 ENV_MISS_TTL = 60.0
 _clock = time.monotonic
 
@@ -485,9 +485,13 @@ def _env_resolved(kind: str, memo: dict, *parts) -> str | None:
             return found
         failure = _env_failures.get(failure_key)
         if failure is not None:
-            message, found_at = failure
+            message, code, found_at = failure
             if _clock() - found_at < ENV_MISS_TTL:
-                raise click.ClickException(message)
+                replay = click.ClickException(message)
+                if code:
+                    # The first answer's own code, kept (CHT-1986).
+                    replay.error_code = code
+                raise replay
             del _env_failures[failure_key]
         active.add(kind)
         try:
@@ -495,7 +499,7 @@ def _env_resolved(kind: str, memo: dict, *parts) -> str | None:
         except click.ClickException as exc:
             # No match: an answer. A server or network error is not, and
             # is asked again.
-            _env_failures[failure_key] = (exc.format_message(), _clock())
+            _env_failures[failure_key] = (exc.format_message(), getattr(exc, "error_code", None), _clock())
             raise
         finally:
             active.discard(kind)

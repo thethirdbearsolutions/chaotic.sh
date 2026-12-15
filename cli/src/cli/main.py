@@ -274,23 +274,25 @@ class ScopedProjectGone(click.ClickException):
         super().__init__(config.PROJECT_SCOPE_GONE)
 
 
-def key_project() -> dict | None:
+def key_project(timeout: float | None = None) -> dict | None:
     """The project the key is confined to when it is a project-scoped
     agent's (a session identity registered by one inherits it), else
     None; asked once per process, for the CLI and the stdio MCP server
     alike (CHT-1690, CHT-1950). A project that no longer exists says so;
-    other failures raise and are asked again next time."""
+    other failures raise and are asked again next time. `timeout`, when
+    given, bounds each request it makes."""
     from . import config
 
     slot = config._team_slot(get_api_url(), config.lookup_credential() or "")
     if slot in config._key_projects:
         return config._key_projects[slot]
+    limit = {"timeout": timeout} if timeout is not None else {}
     # The /auth/me `status` already made for the same identity (CHT-1954).
-    me = config._known_me.get(slot) or client.get_me(as_configured=_as_configured()) or {}
+    me = config._known_me.get(slot) or client.get_me(as_configured=_as_configured(), **limit) or {}
     project = None
     if me.get("is_agent") and me.get("agent_project_id"):
         try:
-            project = client.get_project(me["agent_project_id"])
+            project = client.get_project(me["agent_project_id"], **limit)
         except APIError as exc:
             if getattr(exc, "status_code", None) == 404:
                 raise ScopedProjectGone() from exc
@@ -299,11 +301,11 @@ def key_project() -> dict | None:
     return project
 
 
-def _key_project() -> dict | None:
+def _key_project(timeout: float | None = None) -> dict | None:
     """key_project, with a failed lookup (5xx, network) counted as "not
     project-scoped" for this call. A deleted project still says so."""
     try:
-        return key_project()
+        return key_project(timeout)
     except (APIError, httpx.HTTPError):
         return None
 
@@ -425,16 +427,45 @@ def _default_scope() -> None:
             pass
 
 
+# How long no_project_error waits on the server to refine its message: a
+# local "no project" error should not wait out READ_TIMEOUT (CHT-1986).
+SCOPE_PROBE_TIMEOUT = 2.0
+
+
+def _may_be_scoped_agent() -> bool:
+    """Whether the caller could be a project-scoped agent, as far as is
+    known without a request: not when this process already knows the
+    key's scope (key_project's memo, status's /auth/me), nor for a
+    person's login token (agents sign in only with API keys)."""
+    from . import config
+    from . import session_identity
+
+    slot = config._team_slot(get_api_url(), config.lookup_credential() or "")
+    if slot in config._key_projects:
+        return False  # Asked already: it exists, or the key is not scoped.
+    me = config._known_me.get(slot)
+    if me is not None:
+        return bool(me.get("is_agent") and me.get("agent_project_id"))
+    try:
+        if session_identity.proxied_ref():
+            return True
+    except Exception:
+        return True
+    return bool(config.get_api_key())
+
+
 def no_project_error(message: str) -> click.ClickException:
     """The error for a command that found no project: `message`, unless
     the key is scoped to a project that has been deleted, which is the
     real cause whatever the config files name (CHT-1986), as `chaotic
-    mcp` says. Not with CHAOTIC_PROJECT set, which says its own."""
+    mcp` says. Not with CHAOTIC_PROJECT set, which says its own. Asks the
+    server only when the caller may be a project-scoped agent, within
+    SCOPE_PROBE_TIMEOUT; a failed lookup gives `message`."""
     from . import config
 
-    if not config.env_project():
+    if not config.env_project() and _may_be_scoped_agent():
         try:
-            _key_project()
+            _key_project(SCOPE_PROBE_TIMEOUT)
         except ScopedProjectGone as exc:
             return exc
     return click.ClickException(message)

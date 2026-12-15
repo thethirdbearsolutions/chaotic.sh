@@ -51,7 +51,9 @@ class ToolContextError(ToolInputError):
     (``chaotic_mcp_tools.registry.call_guarded``) reports it as
     ``error_code: tool_input`` -- these are the disambiguation prompts
     the `team`/`project` parameters exist for, not server bugs (PR #271
-    review, finding 1).
+    review, finding 1) -- or as the more specific ``error_code`` one is
+    raised with: ``scoped_project_gone`` for a project-scoped key whose
+    project was deleted (CHT-1986), as the stdio server and the CLI say.
     """
 
 
