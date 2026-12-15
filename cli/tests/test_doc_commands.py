@@ -98,13 +98,14 @@ class TestDocList:
     def test_doc_list_project_of_another_team(self, cli_runner, as_json):
         """A current project from another team (a stale profile) answers
         404 "Project not found", as the comment and activity feeds do
-        (CHT-1976): the command reports it and exits 1, no traceback, and
-        does not retry team-wide (only a 403 does that)."""
+        (CHT-1976). The command says why and what to do, exits 1 with no
+        traceback, and does not retry team-wide (only a 403 does that)."""
         from cli.main import cli, client, APIError
 
         error = APIError("Project not found")
         error.status_code = 404
         client.get_documents = MagicMock(side_effect=error)
+        client.get_team = MagicMock(return_value={"id": "test-team-123", "key": "ENG", "name": "Engineering"})
         client.get_me = MagicMock()
 
         result = cli_runner.invoke(cli, ['doc', 'list'] + (['--json'] if as_json else []))
@@ -112,13 +113,47 @@ class TestDocList:
         assert result.exit_code == 1, result.output
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert 'Traceback' not in result.output
+        expected = (
+            "Project not found in team ENG: your current project may belong to another team. "
+            "Run `chaotic project use <key>`, or pass --project or --all."
+        )
         if as_json:
-            assert json.loads(result.stdout)["error"] == "Project not found"
+            assert json.loads(result.stdout) == {"error": expected, "error_code": "project_not_in_team"}
         else:
-            assert 'Error: Project not found' in result.output
+            assert ' '.join(result.output.split()) == f"Error: {expected}"
         client.get_documents.assert_called_once()
         assert client.get_documents.call_args[1].get('project_id') == 'test-project-123'
         client.get_me.assert_not_called()
+
+    def test_doc_list_project_of_another_team_without_team_lookup(self, cli_runner):
+        """The hint does not depend on the team lookup succeeding."""
+        from cli.main import cli, client, APIError
+
+        error = APIError("Project not found")
+        error.status_code = 404
+        client.get_documents = MagicMock(side_effect=error)
+        client.get_team = MagicMock(side_effect=APIError("boom"))
+
+        result = cli_runner.invoke(cli, ['doc', 'list'])
+
+        assert result.exit_code == 1
+        assert "Project not found in the current team" in ' '.join(result.output.split())
+
+    def test_doc_list_explicit_project_keeps_server_message(self, cli_runner):
+        """--project is resolved in the current team: a 404 there is not
+        about a stale profile, so it is passed through as is."""
+        from cli.main import cli, client, APIError
+
+        error = APIError("Project not found")
+        error.status_code = 404
+        client.get_documents = MagicMock(side_effect=error)
+
+        with patch('cli.main.resolve_project_id', return_value='proj-eng'):
+            result = cli_runner.invoke(cli, ['doc', 'list', '--project', 'ENG'])
+
+        assert result.exit_code == 1
+        assert 'Error: Project not found' in result.output
+        assert 'current project' not in result.output
 
 
 class TestDocCreate:

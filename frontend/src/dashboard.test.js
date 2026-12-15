@@ -353,6 +353,64 @@ describe('dashboard module', () => {
 
             expect(api.getTeamActivities).not.toHaveBeenCalled();
         });
+
+        // CHT-1976: the feed answers a project of another team with 404.
+        describe('across a team switch', () => {
+            afterEach(() => {
+                getCurrentProject.mockReturnValue(null);
+                setProjects([]);
+            });
+
+            it("sends nothing while the current project is still the old team's", async () => {
+                getCurrentTeam.mockReturnValue({ id: 'other' });
+                setProjects([{ id: 'eng', team_id: 'team-1' }]); // not yet replaced
+                getCurrentProject.mockReturnValue('eng');
+
+                await loadDashboardActivity();
+
+                expect(api.getTeamActivities).not.toHaveBeenCalled();
+                expect(document.getElementById('dashboard-activity-list').innerHTML)
+                    .not.toContain('Failed to load activity');
+            });
+
+            it('sends the project once it is the team\'s own', async () => {
+                setProjects([{ id: 'eng', team_id: 'team-1' }]);
+                getCurrentProject.mockReturnValue('eng');
+                api.getTeamActivities.mockResolvedValue([]);
+
+                await loadDashboardActivity();
+
+                expect(api.getTeamActivities).toHaveBeenCalledWith('team-1', 0, 10, { projectId: 'eng' });
+            });
+
+            it('a superseded failure for the team being left paints no error', async () => {
+                const container = document.getElementById('dashboard-activity-list');
+                let rejectOld;
+                api.getTeamActivities.mockImplementationOnce(() => new Promise((_r, reject) => { rejectOld = reject; }));
+                const oldLoad = loadDashboardActivity();
+
+                api.getTeamActivities.mockResolvedValue([{ id: 'a2', activity_type: 'updated', user_name: 'Bob' }]);
+                await loadDashboardActivity();
+                rejectOld(new Error('Project not found'));
+                await oldLoad;
+
+                expect(container.innerHTML).not.toContain('Failed to load activity');
+                expect(getDashboardActivities().map(a => a.id)).toEqual(['a2']);
+            });
+
+            it('drops a response that lands after the team changed', async () => {
+                let resolveOld;
+                api.getTeamActivities.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
+                const before = getDashboardActivities();
+                const oldLoad = loadDashboardActivity();
+
+                getCurrentTeam.mockReturnValue({ id: 'other' });
+                resolveOld([{ id: 'a1', activity_type: 'updated', user_name: 'Alice' }]);
+                await oldLoad;
+
+                expect(getDashboardActivities()).toBe(before);
+            });
+        });
     });
 
     // CHT-2027: one project gets a card, several get compact rows.

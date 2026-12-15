@@ -15,6 +15,33 @@ def _main():
     return sys.modules['cli.main']
 
 
+PROJECT_NOT_IN_TEAM = "project_not_in_team"
+
+
+def _current_project_elsewhere(refused, team_id: str):
+    """``refused``, the server's 404 "Project not found" for the current
+    project, as an APIError that says why and what to do (CHT-1976): the
+    profile's current project is most likely another team's. Same class,
+    so `handle_error` prints it and ``--json`` gets ``error_code``."""
+    try:
+        team = _client().get_team(team_id)
+        team_name = team.get("key") or team.get("name") if isinstance(team, dict) else None
+    except Exception:  # only the wording depends on it
+        team_name = None
+    where = f"in team {team_name}" if team_name else "in the current team"
+    message = (
+        f"Project not found {where}: your current project may belong to another team. "
+        "Run `chaotic project use <key>`, or pass --project or --all."
+    )
+    # Built without the class's own __init__, whose arguments differ
+    # between cli.client and the tests' stand-in (as issue_cmd._noted).
+    error = type(refused).__new__(type(refused))
+    Exception.__init__(error, message)
+    error.status_code = getattr(refused, "status_code", None)
+    error.detail = {"error_code": PROJECT_NOT_IN_TEAM, "message": message}
+    return error
+
+
 def register(cli):
     """Register doc commands on the CLI group."""
 
@@ -50,9 +77,17 @@ def register(cli):
                 console.print("[yellow]Warning: --sprint ignored (no project context)[/yellow]")
 
         if project_id:
-            documents = _client().get_documents(
-                m.get_current_team(), project_id=project_id, sprint_id=sprint_id, search=search,
-            )
+            try:
+                documents = _client().get_documents(
+                    m.get_current_team(), project_id=project_id, sprint_id=sprint_id, search=search,
+                )
+            except m.APIError as e:
+                # A current project of another team answers 404 (CHT-1976).
+                # A --project is resolved in the current team, so only the
+                # profile's project gets this hint.
+                if project or getattr(e, "status_code", None) != 404:
+                    raise
+                raise _current_project_elsewhere(e, m.get_current_team()) from None
         else:
             # Team-wide, which a project-scoped agent is refused: it lists
             # its own project instead (CHT-1949).

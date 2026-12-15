@@ -12,6 +12,7 @@ import { formatActivityText, formatActivityActor, getActivityIcon } from './issu
 import { navigateToIssueByIdentifier } from './router.js';
 import { registerActions } from './event-delegation.js';
 import { getProjects } from './projects.js';
+import { projectFitsTeam } from './project-team.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 // State
 let myIssues = [];
@@ -177,10 +178,20 @@ export async function loadMyIssues() {
  * @param {Object} [options] - Options
  * @param {boolean} [options.showLoading=true] - Whether to show loading state (skip for WS updates to avoid FOUC)
  */
+let dashboardActivityRequestId = 0;
+
 export async function loadDashboardActivity({ showLoading = true } = {}) {
     const currentTeam = getCurrentTeam();
 
     if (!currentTeam) return;
+
+    // The feed answers a project of another team with 404 (CHT-1952).
+    // Mid team switch the current project can still be the old team's:
+    // skip, and let the load that follows the new project paint. The
+    // bump first makes a skipped load supersede one in flight (CHT-1976).
+    const requestId = ++dashboardActivityRequestId;
+    const projectId = getCurrentProject();
+    if (!projectFitsTeam(getProjects(), projectId, currentTeam.id)) return;
 
     const container = document.getElementById('dashboard-activity-list');
     if (showLoading && container) {
@@ -195,10 +206,14 @@ export async function loadDashboardActivity({ showLoading = true } = {}) {
     }
 
     try {
-        const projectId = getCurrentProject();
-        dashboardActivities = await api.getTeamActivities(currentTeam.id, 0, 10, { projectId });
+        const rows = await api.getTeamActivities(currentTeam.id, 0, 10, { projectId });
+        if (requestId !== dashboardActivityRequestId) return; // a newer load has started
+        if (getCurrentTeam()?.id !== currentTeam.id) return; // the team changed under it
+        dashboardActivities = rows;
         renderDashboardActivity();
     } catch {
+        if (requestId !== dashboardActivityRequestId) return;
+        if (getCurrentTeam()?.id !== currentTeam.id) return;
         if (container) {
             container.innerHTML = renderEmptyState({
                 icon: EMPTY_ICONS.activity,

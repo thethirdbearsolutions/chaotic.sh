@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { setCurrentTeam, setState, setCurrentView } from './state.js';
+import { setCurrentTeam, setState, setCurrentView, setCurrentProjectQuietly } from './state.js';
 import {
   getDocuments,
   loadDocuments,
@@ -23,6 +23,7 @@ import {
 } from './documents.js';
 import { api } from './api.js';
 import { showToast, showMentionWarnings, showApiError } from './ui.js';
+import { getProjects } from './projects.js';
 import { getDocumentDraft, getDocumentDraftBase, setDocumentDraft, getCommentDraft, setCommentDraft } from './storage.js';
 import { registerActions } from './event-delegation.js';
 import { forgetResults } from './last-result.js';
@@ -269,6 +270,108 @@ describe('fetchDocumentsForCurrentProject', () => {
       expect(list.innerHTML).toContain('Fresh Doc');
       expect(list.innerHTML).not.toContain('Failed to load documents');
     });
+  });
+});
+
+// CHT-1976: the document list answers a project of another team with 404.
+// Switching teams on the Documents page used to send one request with the
+// old team (the last loadDocuments()'s) and the new team's project, which
+// painted "Failed to load documents" and left a toast.
+describe('team switch on the Documents page (CHT-1976)', () => {
+  const ACME = [{ id: 'eng', team_id: 'acme' }];
+  const OTHER = [{ id: 'ops', team_id: 'other' }];
+
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="documents-list"></div>';
+    vi.clearAllMocks();
+    setCurrentView('documents');
+  });
+
+  afterEach(() => {
+    getProjects.mockImplementation(() => []);
+    setCurrentProjectQuietly(null);
+    setCurrentView('my-issues');
+    setCurrentTeam(null);
+  });
+
+  it('the project subscriber fetches with the new team, not the last loaded one', async () => {
+    setCurrentTeam({ id: 'acme' });
+    getProjects.mockReturnValue(ACME);
+    setCurrentProjectQuietly('eng');
+    api.getDocuments.mockResolvedValue([]);
+    await loadDocuments('acme');
+
+    // selectTeam(): the team changes, then loadProjects() replaces the list
+    // and chooseCurrentProject() sets the new team's project, which fires
+    // the subscriber before the view reloads.
+    api.getDocuments.mockClear();
+    setCurrentTeam({ id: 'other' });
+    getProjects.mockReturnValue(OTHER);
+    setState('currentProject', 'ops');
+    await Promise.resolve();
+
+    expect(api.getDocuments).toHaveBeenCalledTimes(1);
+    expect(api.getDocuments).toHaveBeenCalledWith('other', 'ops');
+  });
+
+  it("sends nothing while the current project is still the old team's", async () => {
+    setCurrentTeam({ id: 'other' });
+    getProjects.mockReturnValue(ACME); // the list not yet replaced
+    setCurrentProjectQuietly('eng');
+    api.getDocuments.mockClear();
+
+    await fetchDocumentsForCurrentProject();
+    await loadDocuments('other', 'eng');
+
+    expect(api.getDocuments).not.toHaveBeenCalled();
+    expect(showApiError).not.toHaveBeenCalled();
+    expect(document.getElementById('documents-list').innerHTML).not.toContain('Failed to load documents');
+  });
+
+  it("a superseded 404 for the team being left paints no error and no toast", async () => {
+    setCurrentTeam({ id: 'acme' });
+    getProjects.mockReturnValue(ACME);
+    setCurrentProjectQuietly('eng');
+    let rejectOld;
+    api.getDocuments.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }));
+    const oldLoad = loadDocuments('acme');
+
+    // The switch starts: a skipped load still supersedes the one in flight.
+    setCurrentTeam({ id: 'other' });
+    await fetchDocumentsForCurrentProject();
+
+    rejectOld(Object.assign(new Error('Project not found'), { status: 404 }));
+    await oldLoad;
+
+    expect(showApiError).not.toHaveBeenCalled();
+    expect(document.getElementById('documents-list').innerHTML).not.toContain('Failed to load documents');
+  });
+
+  it('drops a response that lands after the team changed', async () => {
+    setCurrentTeam({ id: 'acme' });
+    getProjects.mockReturnValue([]);
+    let resolveOld;
+    api.getDocuments.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
+    const oldLoad = fetchDocumentsForCurrentProject();
+
+    setCurrentTeam({ id: 'other' });
+    resolveOld([{ id: 'd1', title: 'Acme doc', updated_at: '2026-01-01' }]);
+    await oldLoad;
+
+    expect(document.getElementById('documents-list').innerHTML).not.toContain('Acme doc');
+  });
+
+  it('Retry reloads the current team', async () => {
+    setCurrentTeam({ id: 'acme' });
+    api.getDocuments.mockResolvedValue([]);
+    await loadDocuments('acme');
+    setCurrentTeam({ id: 'other' });
+    api.getDocuments.mockClear();
+
+    documentActions['retry-load-documents']();
+    await Promise.resolve();
+
+    expect(api.getDocuments).toHaveBeenCalledWith('other', null);
   });
 });
 
