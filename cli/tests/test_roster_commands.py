@@ -121,6 +121,23 @@ def test_profile_prints_the_warnings_of_a_rename(cli_runner):
     assert "Warning: In team ENG, @claude reaches the agent [b]Claude MCP[/b]" in " ".join(result.output.split())
 
 
+def test_profile_prints_a_refused_rename_cleanly(cli_runner):
+    """A rename into an agent's name or @handle is refused (CHT-1989):
+    the server's message, once, and a failing exit."""
+    from cli.main import APIError, cli, client
+    client.update_me = MagicMock(side_effect=APIError(
+        "'Piper Bot' is the name or @handle of the agent 'Piper Bot' in your team; "
+        "an @mention of it would stop reaching the agent. Choose another name."
+    ))
+
+    result = cli_runner.invoke(cli, ["auth", "profile", "--name", "Piper Bot"])
+
+    assert result.exit_code != 0
+    text = " ".join(result.output.split())
+    assert text.count("the name or @handle of the agent 'Piper Bot' in your team") == 1, result.output
+    assert "Traceback" not in result.output
+
+
 def test_profile_clears_the_avatar_with_an_empty_value(cli_runner):
     from cli.main import cli, client
     client.update_me = MagicMock(return_value=ME)

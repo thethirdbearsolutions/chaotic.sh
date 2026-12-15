@@ -16,7 +16,8 @@ from app.schemas.agent import (
 )
 from app.enums import TeamRole
 from app.services.registration_service import (
-    RegistrationRefused, RegistrationService, member_named, name_matches_member_detail, normalize_name,
+    RegistrationRefused, RegistrationService, member_named, name_matches_agent_detail, name_matches_member_detail,
+    normalize_name,
 )
 from app.schemas.api_key import AgentKeyResponse, APIKeyCreated
 from app.services.agent_service import (
@@ -320,11 +321,50 @@ async def _refuse_agent_name(agent: OxydeUser, name: str) -> None:
     ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "name_matches_agent",
-                "message": f"{name!r} is the name or @handle of another agent in this team; choose another.",
-            },
+            detail=name_matches_agent_detail(
+                f"{name!r} is the name or @handle of another agent in this team; choose another.",
+            ),
         )
+
+
+async def check_person_name(person: OxydeUser, name: str) -> None:
+    """A person renaming themselves (PATCH /users/me) may not take the
+    name or @handle of an active agent in any team they are in
+    (CHT-1989), the person-side twin of ``_refuse_agent_name`` and
+    ``member_named``: an ambiguous handle reaches nobody, so
+    `@claude-mcp` would stop reaching Claude MCP, and the person could
+    pass for it. Refused when the names are equal normalized, or when
+    any handle the new name gives the person (its first word included)
+    is one of the agent's strong handles (its whole name, a session's
+    tail handle). A first word the agent claims only weakly ("Claude"
+    beside "Claude MCP") is not a clash: the @handle rules settle that
+    one (CHT-1740). Keeping the current name passes. 409
+    ``name_matches_agent``, naming the agent (it is in the person's
+    team directory)."""
+    from types import SimpleNamespace
+
+    from app.oxyde_models.team import OxydeTeamMember
+    from app.services.mention_handles import agent_name_handles, handle_words
+
+    if name == person.name:
+        return
+    team_ids = [m.team_id for m in await OxydeTeamMember.objects.filter(user_id=person.id).all()]
+    if not team_ids:
+        return
+    renamed = SimpleNamespace(is_agent=False, kind=None, name=name, email=person.email)
+    wanted, claims = normalize_name(name), handle_words(renamed)
+    agents = await OxydeUser.objects.filter(
+        agent_team_id__in=team_ids, is_agent=True, is_active=True,
+    ).all()
+    for agent in sorted(agents, key=lambda a: (a.name or "", a.id)):
+        if normalize_name(agent.name or "") == wanted or not claims.isdisjoint(agent_name_handles(agent.name or "")):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=name_matches_agent_detail(
+                    f"{name!r} is the name or @handle of the agent {agent.name!r} in your team; "
+                    "an @mention of it would stop reaching the agent. Choose another name.",
+                ),
+            )
 
 
 @router.patch("/agents/{agent_id}", response_model=AgentUpdated)

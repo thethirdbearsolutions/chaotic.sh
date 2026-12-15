@@ -42,7 +42,9 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
     """Update your own name, avatar and profile (bio, pronouns, tagline;
     CHT-1979). Every member may, people and agents alike. An agent's own
     name is held to the same rules as on PATCH /agents/{own id}: not
-    blank, not a person's or another agent's name in its team.
+    blank, not a person's or another agent's name in its team. A
+    person's new name may not be the name or @handle of an active agent
+    in any team they are in (409 ``name_matches_agent``, CHT-1989).
 
     `warnings` says when the new name moved an @handle in a team you are
     in (CHT-1778): an agent's, which now falls back to another handle
@@ -62,9 +64,14 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
         user = await user_service.update(current_user, user_in)
         return ProfileUpdated(**UserResponse.model_validate(user).model_dump())
     # The writer lock first, so no other write lands between the
-    # snapshots and is reported as this rename's doing (CHT-1778).
+    # snapshots and is reported as this rename's doing (CHT-1778), nor
+    # an agent between the person's name check and the rename (CHT-1989).
     async with atomic():
         await take_writer_lock()
+        if not current_user.is_agent:
+            from app.api.agents import check_person_name
+
+            await check_person_name(current_user, user_in.name)
         watch = await HandleWatch.for_user(current_user)
         user = await user_service.update(current_user, user_in)
         warnings = await watch.finish(subject=user, actor=user, old_name=old_name, new_name=user.name)

@@ -136,6 +136,12 @@ def name_matches_member_detail(name: str) -> dict:
     }
 
 
+def name_matches_agent_detail(message: str) -> dict:
+    """The 409 body for a name that is an active agent's name or @handle
+    (an agent's own rename, CHT-1918; a person's, CHT-1989)."""
+    return {"error_code": "name_matches_agent", "message": message}
+
+
 def is_sqlite_busy(exc: BaseException) -> bool:
     """SQLITE_BUSY / SQLITE_BUSY_SNAPSHOT / "database is locked", however
     the driver words it."""
