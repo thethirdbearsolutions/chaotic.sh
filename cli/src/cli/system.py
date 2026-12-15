@@ -1101,6 +1101,101 @@ def release_deploy_gate() -> None:
         pass
 
 
+# CHT-1977: two `chaotic system upgrade` runs share the server checkout,
+# the database backup and STAGING_DIR, and nothing stopped them
+# interleaving (one rebuilding over the other's staged bundle, or resetting
+# the checkout under the other's migrate). Each run holds this flock from
+# before it fetches until it exits; reconfigure, install and
+# `backup --restore` take it too, since each rewrites what an upgrade is
+# in the middle of changing. It is separate from, and outside, DEPLOY_GATE,
+# which only spans the stopped window and only behind chaotic.socket. The
+# kernel drops it when the holder dies, so a crashed run cannot wedge the
+# next one; the pid and command written into it are only for the message.
+UPGRADE_LOCK = GLOBAL_CONFIG_DIR / "upgrade.lock"
+
+_upgrade_lock_fd: int | None = None
+
+
+def _upgrade_lock_holder() -> tuple[str | None, str | None]:
+    """(pid, command) the current holder wrote into UPGRADE_LOCK, best effort."""
+    try:
+        fields = UPGRADE_LOCK.read_text().split()
+    except (OSError, UnicodeDecodeError):
+        return None, None
+    pid = fields[0] if fields and fields[0].isdigit() else None
+    command = fields[1] if len(fields) > 1 and fields[1].isalpha() else None
+    return pid, command
+
+
+def hold_upgrade_lock(command: str) -> bool:
+    """Take UPGRADE_LOCK without waiting. False if another process holds
+    it. Held until release_upgrade_lock() or this process exits."""
+    global _upgrade_lock_fd
+    if _upgrade_lock_fd is not None:
+        return True
+    import fcntl
+    UPGRADE_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    # Not O_TRUNC: the holder's pid must survive a refused open.
+    fd = os.open(UPGRADE_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    _upgrade_lock_fd = fd
+    try:
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{os.getpid()} {command}\n".encode(), 0)
+    except OSError:
+        pass  # the flock alone still excludes; only the message loses the pid
+    return True
+
+
+def release_upgrade_lock() -> None:
+    global _upgrade_lock_fd
+    fd, _upgrade_lock_fd = _upgrade_lock_fd, None
+    if fd is None:
+        return
+    try:
+        os.ftruncate(fd, 0)  # while still held: a stale pid would mislead
+    except OSError:
+        pass
+    try:
+        os.close(fd)  # closing the only descriptor drops the flock
+    except OSError:
+        pass
+
+
+def _refuse_if_upgrade_locked(command: str) -> None:
+    """Take UPGRADE_LOCK for `command`, or say who holds it and exit 1."""
+    if hold_upgrade_lock(command):
+        return
+    pid, holder = _upgrade_lock_holder()
+    who = f"chaotic system {holder}" if holder else "chaotic system upgrade"
+    running = f" (pid {pid})" if pid else ""
+    console.print(f"[red]Another `{esc(who)}` is running{esc(running)}; wait for it to finish. "
+                  "Nothing was changed.[/red]")
+    raise SystemExit(1)
+
+
+def _releases_upgrade_lock(func):
+    """Run a click callback with UPGRADE_LOCK released when it returns or
+    exits, however it does (the process may go on, e.g. under CliRunner).
+    The callback takes the lock itself, with _refuse_if_upgrade_locked, at
+    the point it means to (after its cheap argument checks)."""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        held_before = _upgrade_lock_fd is not None
+        try:
+            return func(*args, **kwargs)
+        finally:
+            if not held_before:
+                release_upgrade_lock()
+    return wrapper
+
+
 def _socket_active() -> bool:
     """chaotic.socket is listening (so the port answers even with the
     service stopped, and a connection to it starts the service)."""
@@ -2784,6 +2879,7 @@ def system():
 @click.option("--config", "config_pairs", multiple=True, metavar="NAME=VALUE",
               help="A server setting, e.g. APP_BASE_URL=https://chaotic.example.com (repeatable; "
                    "see 'chaotic system config')")
+@_releases_upgrade_lock
 def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     """Install and start a local Chaotic server.
 
@@ -2818,6 +2914,10 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
         console.print(f"[red]Invalid version: {esc(git_version)}[/red]")
         console.print("Version must be a valid git tag or branch name.")
         raise SystemExit(1)
+
+    # CHT-1977: a resumed install checks out, migrates and writes the
+    # service file, as an upgrade does; never both at once.
+    _refuse_if_upgrade_locked("install")
 
     # A resumed install judges the combination of settings on what it ends
     # up with, the earlier attempt's merged with these (PR #605 review).
@@ -3371,6 +3471,7 @@ def _reconfigure_blockers(port: int, host: str, secret_key: str,
 @click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompt")
 @click.option("--force", is_flag=True,
               help="Replace the service file even if that drops lines added to it by hand")
+@_releases_upgrade_lock
 def system_reconfigure(host, port, yes, force):
     """Reconfigure server host, port, or other settings.
 
@@ -3401,6 +3502,10 @@ def system_reconfigure(host, port, yes, force):
         console.print()
         console.print("Use --host and/or --port to change settings.")
         return
+
+    # CHT-1977: rewriting the service file and restarting the server must
+    # not land in the middle of an upgrade, which does both.
+    _refuse_if_upgrade_locked("reconfigure")
 
     # Validate inputs before anything else
     if host is not None and not validate_host(host):
@@ -3954,13 +4059,16 @@ def _opens_gate_on_handled_exit(func):
     help="Permit a target that is older than (or diverged from) the deployed commit. "
          "Off by default: an upgrade must never move a server backwards by accident (CHT-1357).",
 )
+@_releases_upgrade_lock
 @_opens_gate_on_handled_exit
 def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade):
     """Upgrade to a new version.
 
     This command first asks for confirmation (unless --yes), before
     anything below happens, so a "no" or an unanswered prompt changes
-    nothing. Then it:
+    nothing. Only one upgrade runs at a time: a second one started while
+    another is running (or while reconfigure, install or a restore is) is
+    refused at once and changes nothing. Then it:
     1. Prepares the new version in a staging checkout (~/.chaotic/staging)
        while the server keeps running: syncs its dependencies, which warms
        the cache for step 4, and builds the frontend bundle there. If the
@@ -4001,6 +4109,11 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         console.print("[red]Chaotic server is not installed.[/red]")
         console.print("Run 'chaotic system install' first.")
         raise SystemExit(1)
+
+    # CHT-1977: one upgrade at a time, from here to the end: the fetch, the
+    # staging checkout, the stop, the backup, the checkout and the migrate
+    # all act on state a second run would share.
+    _refuse_if_upgrade_locked("upgrade")
 
     if fake_initial:
         blocker = _fake_initial_blocker(DATABASE_PATH)
@@ -4460,6 +4573,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
 @system.command("backup")
 @click.option("--list", "list_mode", is_flag=True, help="List available backups")
 @click.option("--restore", "restore_timestamp", default=None, help="Restore from backup (timestamp or 'latest')")
+@_releases_upgrade_lock
 def system_backup(list_mode, restore_timestamp):
     """Manage database backups.
 
@@ -4493,6 +4607,8 @@ def system_backup(list_mode, restore_timestamp):
         return
 
     if restore_timestamp:
+        # CHT-1977: never replace the database under an upgrade's migrate.
+        _refuse_if_upgrade_locked("backup")
         backups = list_backups()
         if not backups:
             console.print("[red]No backups found.[/red]")

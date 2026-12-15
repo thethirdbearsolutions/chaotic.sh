@@ -67,6 +67,17 @@ def _staging_in_tmp(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _upgrade_lock_in_tmp(monkeypatch, tmp_path_factory):
+    """`system upgrade` holds ~/.chaotic/upgrade.lock (CHT-1977). Each test
+    gets its own, and none leaves it held for the next."""
+    from cli import system
+    monkeypatch.setattr(system, "UPGRADE_LOCK", tmp_path_factory.mktemp("upgrade-lock") / "upgrade.lock")
+    system.release_upgrade_lock()
+    yield
+    system.release_upgrade_lock()
+
+
+@pytest.fixture(autouse=True)
 def _no_socket_activation_by_default(monkeypatch, tmp_path_factory):
     """Service-file tests written before socket activation (CHT-1970)
     expect the classic unit whether or not this machine has flock(1).
