@@ -662,6 +662,22 @@ describe('handleUpdateProject', () => {
       human_rituals_required: true,
     });
   });
+
+  it('sends only what was edited since the modal opened (CHT-1940)', async () => {
+    document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div><div id="projects-list"></div><select id="project-switcher"></select>';
+    setProjects([{ id: 'proj-1', name: 'Old', key: 'ENG', color: '#112233', description: 'D', estimate_scale: 'fibonacci', human_rituals_required: false }]);
+    showEditProjectModal('proj-1');
+    api.updateProject.mockResolvedValue({});
+    api.getProjects.mockResolvedValue([]);
+    const event = { preventDefault: vi.fn() };
+
+    await handleUpdateProject(event, 'proj-1');
+    expect(api.updateProject).not.toHaveBeenCalled();
+
+    document.getElementById('project-name').value = 'New';
+    await handleUpdateProject(event, 'proj-1');
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { name: 'New' });
+  });
 });
 
 describe('confirmDeleteProject', () => {
@@ -1496,8 +1512,128 @@ describe('project rules: epic and assignee knobs', () => {
     api.updateProject.mockResolvedValue({});
     api.getProjects.mockResolvedValue([]);
     await viewProjectSettings('proj-1');
+    document.getElementById('ps-require-epic-on-close').checked = true;
     await saveProjectSettingsRules();
     expect(api.updateProject.mock.calls[0][1]).not.toHaveProperty('default_epic_id');
+  });
+});
+
+// CHT-1940: a save sends only what the person changed since the form loaded.
+describe('project settings send only changed fields (CHT-1940)', () => {
+  const loadedProject = {
+    id: 'proj-1', name: 'Alpha', key: 'ENG', description: 'Desc', color: '#112233',
+    estimate_scale: 'fibonacci', default_sprint_budget: 20, unestimated_handling: 'default_one_point',
+    human_rituals_required: true, require_estimate_on_claim: false,
+    require_assignee_on_claim: false, require_epic_on_close: true, default_epic_id: 'e-1',
+  };
+
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div class="view hidden" id="project-settings-view">
+        <h2 id="project-settings-title"></h2>
+        <input id="ps-name"><input id="ps-key"><textarea id="ps-description"></textarea>
+        <input type="color" id="ps-color">
+        <select id="ps-estimate-scale"><option value="fibonacci">f</option><option value="linear">l</option></select>
+        <input type="number" id="ps-default-sprint-budget">
+        <select id="ps-unestimated-handling"><option value="default_one_point">d</option></select>
+        <input type="checkbox" id="ps-human-rituals-required">
+        <input type="checkbox" id="ps-require-estimate-on-claim">
+        <input type="checkbox" id="ps-require-assignee-on-claim">
+        <input type="checkbox" id="ps-require-epic-on-close">
+        <select id="ps-default-epic" disabled><option value="">None</option></select>
+        <button class="settings-tab active" data-tab="general"></button>
+        <div id="project-settings-tab-general" class="settings-tab-content"></div>
+      </div>
+      <div id="projects-list"></div>
+      <select id="project-switcher"></select>
+    `;
+    vi.clearAllMocks();
+    setCurrentTeam({ id: 'team-1' });
+    window.history.pushState = vi.fn();
+    setProjects([{ ...loadedProject }]);
+    api.getIssues.mockResolvedValue([
+      { id: 'e-1', identifier: 'ENG-1', title: 'Goal', status: 'todo' },
+      { id: 'e-2', identifier: 'ENG-2', title: 'Other', status: 'todo' },
+    ]);
+    api.updateProject.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    setCurrentTeam(null);
+    setProjects([]);
+    clearProjectSettingsState();
+  });
+
+  async function openSettings() {
+    await viewProjectSettings('proj-1');
+    await vi.waitFor(() => expect(document.getElementById('ps-default-epic').disabled).toBe(false));
+  }
+
+  it('an untouched rules form sends nothing', async () => {
+    await openSettings();
+    await saveProjectSettingsRules();
+    expect(api.updateProject).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('No changes to save', 'info');
+  });
+
+  it('an untouched general form sends nothing', async () => {
+    await openSettings();
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).not.toHaveBeenCalled();
+  });
+
+  it('the rules PATCH carries only the changed fields', async () => {
+    api.getProjects.mockResolvedValue([{ ...loadedProject }]);
+    await openSettings();
+    document.getElementById('ps-require-estimate-on-claim').checked = true;
+    document.getElementById('ps-default-sprint-budget').value = '30';
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', {
+      require_estimate_on_claim: true,
+      default_sprint_budget: 30,
+    });
+  });
+
+  it('clearing the budget sends null (unlimited), and an unchanged budget is not sent', async () => {
+    api.getProjects.mockResolvedValue([{ ...loadedProject }]);
+    await openSettings();
+    document.getElementById('ps-default-sprint-budget').value = '';
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { default_sprint_budget: null });
+    // Saved: a second save has nothing left to send.
+    api.updateProject.mockClear();
+    await saveProjectSettingsRules();
+    expect(api.updateProject).not.toHaveBeenCalled();
+  });
+
+  it('a stale form does not revert a field changed elsewhere', async () => {
+    await openSettings();
+    // Someone else turns off require_epic_on_close and changes the default
+    // epic meanwhile; this page still shows the old values.
+    api.getProjects.mockResolvedValue([{
+      ...loadedProject, require_epic_on_close: false, default_epic_id: 'e-2',
+    }]);
+    document.getElementById('ps-estimate-scale').value = 'linear';
+    await saveProjectSettingsRules();
+    const body = api.updateProject.mock.calls[0][1];
+    expect(body).toEqual({ estimate_scale: 'linear' });
+    expect(body).not.toHaveProperty('require_epic_on_close');
+    expect(body).not.toHaveProperty('default_epic_id');
+  });
+
+  it('the general PATCH carries only the changed fields', async () => {
+    api.getProjects.mockResolvedValue([{ ...loadedProject, name: 'Beta' }]);
+    await openSettings();
+    document.getElementById('ps-name').value = 'Beta';
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { name: 'Beta' });
+  });
+
+  it('changedSettings compares normalised values', async () => {
+    const { changedSettings } = await import('./projects.js');
+    expect(changedSettings({ a: 1, b: null, c: true }, { a: 1, b: null, c: false })).toEqual({ c: true });
+    expect(changedSettings({ a: 1 }, {})).toEqual({ a: 1 });
+    expect(changedSettings({ a: 1 }, null)).toEqual({ a: 1 });
   });
 });
 

@@ -406,18 +406,21 @@ async def test_the_conditional_write_stores_enum_names(test_project, db):
 # --- PR #487 review: the race through the route
 
 def _meanwhile(monkeypatch, change):
-    """Run ``change`` after the route's gate check and before its write:
-    the window a concurrent request has (the default-epic validation
-    sits between them)."""
+    """Run ``change`` right after the route has read the project (the read
+    its gate check and pins are taken from) and before its write: the
+    window a concurrent request has. Since CHT-1940 the lead and
+    default-epic checks run inside the write's transaction, so a change
+    made from them would join that transaction rather than race it."""
     import app.api.projects as projects_api
 
-    real = projects_api._validate_default_epic
+    real = projects_api.visible_project
 
-    async def validate_then_change(*args, **kwargs):
-        await real(*args, **kwargs)
+    async def read_then_change(user, project_id):
+        project = await real(user, project_id)
         await change()
+        return project
 
-    monkeypatch.setattr(projects_api, "_validate_default_epic", validate_then_change)
+    monkeypatch.setattr(projects_api, "visible_project", read_then_change)
 
 
 @pytest.mark.asyncio
@@ -508,3 +511,84 @@ async def test_route_write_to_a_project_deleted_meanwhile_is_a_404(client, auth_
     headers = agent_headers if as_agent else auth_headers
     r = await _set(client, headers, test_project.id, require_epic_on_close=False)
     assert r.status_code == 404, r.text
+
+
+@pytest.mark.asyncio
+async def test_default_epic_closed_after_the_read_is_not_stored(
+    client, auth_headers, test_project, db, monkeypatch,
+):
+    """CHT-1940: the default epic is checked against the project as the
+    write finds it. Here the project's default moved to another epic and
+    the old one closed after the request read the project; re-sending the
+    old one is no longer "the current value", so it is checked, and
+    refused, instead of being stored closed."""
+    from app.enums import IssueStatus
+    from app.oxyde_models.issue import OxydeIssue
+    from app.oxyde_models.project import OxydeProject
+
+    old = await _create(client, auth_headers, test_project.id, title="Old goal", issue_type="epic")
+    new = await _create(client, auth_headers, test_project.id, title="New goal", issue_type="epic")
+    assert (await _set(client, auth_headers, test_project.id, default_epic_id=old["id"])).status_code == 200
+
+    async def elsewhere():
+        await OxydeProject.objects.filter(id=test_project.id).update(default_epic_id=new["id"])
+        await OxydeIssue.objects.filter(id=old["id"]).update(status=IssueStatus.DONE)
+
+    _meanwhile(monkeypatch, elsewhere)
+    r = await _set(client, auth_headers, test_project.id, default_epic_id=old["id"])
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == "Default epic must be an open epic in this project"
+    monkeypatch.undo()
+    r = await client.get(f"/api/projects/{test_project.id}", headers=auth_headers)
+    assert r.json()["default_epic_id"] == new["id"]
+
+
+@pytest.mark.asyncio
+async def test_default_epic_deleted_after_the_read_is_not_stored(
+    client, auth_headers, test_project, db, monkeypatch,
+):
+    from app.oxyde_models.issue import OxydeIssue
+
+    epic = await _create(client, auth_headers, test_project.id, title="Goal", issue_type="epic")
+
+    async def elsewhere():
+        await OxydeIssue.objects.filter(id=epic["id"]).delete()
+
+    _meanwhile(monkeypatch, elsewhere)
+    r = await _set(client, auth_headers, test_project.id, default_epic_id=epic["id"], require_epic_on_close=True)
+    assert r.status_code == 400, r.text
+    monkeypatch.undo()
+    r = await client.get(f"/api/projects/{test_project.id}", headers=auth_headers)
+    # Nothing in the refused request was written.
+    assert r.json()["default_epic_id"] is None
+    assert r.json()["require_epic_on_close"] is False
+
+
+@pytest.mark.asyncio
+async def test_lead_and_default_epic_are_checked_inside_the_write_transaction(
+    client, auth_headers, test_project, test_user, db, monkeypatch,
+):
+    """CHT-1940: both checks run in the transaction that writes, so on
+    SQLite (BEGIN IMMEDIATE) no other writer can close the epic or
+    deactivate the lead between the check and the write."""
+    from oxyde.db.transaction import get_active_transaction
+
+    import app.api.projects as projects_api
+
+    seen = []
+    real_epic, real_lead = projects_api._validate_default_epic, projects_api._validate_lead
+
+    async def epic_check(*args):
+        seen.append(("epic", get_active_transaction() is not None))
+        await real_epic(*args)
+
+    async def lead_check(*args):
+        seen.append(("lead", get_active_transaction() is not None))
+        await real_lead(*args)
+
+    monkeypatch.setattr(projects_api, "_validate_default_epic", epic_check)
+    monkeypatch.setattr(projects_api, "_validate_lead", lead_check)
+    epic = await _create(client, auth_headers, test_project.id, title="Goal", issue_type="epic")
+    r = await _set(client, auth_headers, test_project.id, default_epic_id=epic["id"], lead_id=test_user.id)
+    assert r.status_code == 200, r.text
+    assert sorted(seen) == [("epic", True), ("lead", True)]

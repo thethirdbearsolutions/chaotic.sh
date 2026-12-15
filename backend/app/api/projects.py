@@ -44,8 +44,9 @@ async def _validate_lead(
 async def _validate_default_epic(epic_id: str | None, project_id: str, current_epic_id: str | None) -> None:
     """A project's default epic (CHT-1900) must be an open epic in that
     project. Null clears it, and re-sending the current value passes
-    unchecked (the web Rules save resends every setting), as for the
-    lead. One 400 for every refusal, so it says nothing about a row in a
+    unchecked, as for the lead. update_project runs this inside the
+    write's transaction (CHT-1940), so the epic is checked as the write
+    finds it. One 400 for every refusal, so it says nothing about a row in a
     project the caller may not see (CHT-1785)."""
     if epic_id is None or epic_id == current_epic_id:
         return
@@ -166,12 +167,17 @@ async def update_project(
 
     # A project the caller cannot see answers like a missing one (CHT-1785).
     project = await visible_project(current_user, project_id)
-    await _validate_lead(project_in.lead_id, project.team_id, project.id, project.lead_id)
-    await _validate_default_epic(project_in.default_epic_id, project.id, project.default_epic_id)
+
+    async def validate(current) -> None:
+        # Inside the write's transaction, against the row as it stands
+        # there (CHT-1940): a lead or default epic that stopped qualifying
+        # after the read above is refused, not stored.
+        await _validate_lead(project_in.lead_id, current.team_id, current.id, current.lead_id)
+        await _validate_default_epic(project_in.default_epic_id, current.id, current.default_epic_id)
 
     expect = _gate_expect(project, project_in)
     try:
-        project = await project_service.update(project, project_in, expect=expect)
+        project = await project_service.update(project, project_in, expect=expect, validate=validate)
     except ProjectChangedError as e:
         # A project deleted meanwhile answers like any missing one
         # (CHT-1785), not as a conflict.

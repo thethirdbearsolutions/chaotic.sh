@@ -2,6 +2,7 @@
 
 Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 """
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from oxyde import F, IntegrityError
 from app.services.credential_events import revoking
@@ -90,6 +91,7 @@ class ProjectService:
 
     async def update(
         self, project: OxydeProject, project_in: ProjectUpdate, *, expect: dict | None = None,
+        validate: Callable[[OxydeProject], Awaitable[None]] | None = None,
     ) -> OxydeProject:
         """Update a project.
 
@@ -97,7 +99,28 @@ class ProjectService:
         columns still hold those values, else ProjectChangedError and
         nothing is written. update_project pins each gate the request turns
         off (CHT-1926): the caller decided on the values it read, and anyone
-        turning that gate on in between must not be undone by this write."""
+        turning that gate on in between must not be undone by this write.
+
+        ``validate`` is awaited with the project row as it stands inside
+        the write's transaction, before the write (CHT-1940): a check of
+        what the request names (its lead, its default epic) then sees the
+        same state the write lands on, so an epic closed or deleted after
+        an earlier read is not stored. Whatever it raises aborts the
+        write. A project deleted meanwhile raises ProjectChangedError."""
+        async with atomic():
+            if validate is not None:
+                current = await OxydeProject.objects.get_or_none(id=project.id)
+                if current is None:
+                    raise ProjectChangedError("The project was deleted while this request ran.")
+                await validate(current)
+            await self._write(project, project_in, expect)
+        await project.refresh()
+        return project
+
+    async def _write(
+        self, project: OxydeProject, project_in: ProjectUpdate, expect: dict | None,
+    ) -> None:
+        """The write of ``update``, inside its transaction."""
         update_data = project_in.model_dump(exclude_unset=True)
         # These columns are NOT NULL: an explicit null means "leave it"
         # rather than a failed write (PR #462 review 7).
@@ -107,8 +130,8 @@ class ProjectService:
         ):
             if field in update_data and update_data[field] is None:
                 del update_data[field]
-        # Clients resend settings that did not change (the web Rules save
-        # always sends default_sprint_budget), so only a real change of
+        # Clients may resend settings that did not change (the web Rules
+        # save sent default_sprint_budget every time until CHT-1940), so only a real change of
         # default re-reads it into planned sprints. Under a null default a
         # planned sprint can hold a carried budget, and a resent null must
         # not wipe it (PR #384 re-review R3).
@@ -128,8 +151,6 @@ class ProjectService:
                 # Planned sprints follow the default until budgeted by
                 # hand (CHT-1495).
                 await SprintService().adopt_default_budget(project.id)
-        await project.refresh()
-        return project
 
     async def _update_conditionally(
         self, project: OxydeProject, update_data: dict, expect: dict, now: datetime,

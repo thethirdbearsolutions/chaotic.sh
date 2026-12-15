@@ -509,6 +509,20 @@ export function showEditProjectModal(projectId) {
         </form>
     `;
   showModal();
+  editModalLoaded = { projectId: project.id, values: readEditProjectModal() };
+}
+
+// What the edit modal showed when it opened (CHT-1940), as on the settings page.
+let editModalLoaded = null;
+
+function readEditProjectModal() {
+  return {
+    name: document.getElementById('project-name').value,
+    description: document.getElementById('project-description').value,
+    color: document.getElementById('project-color').value,
+    estimate_scale: document.getElementById('project-estimate-scale').value,
+    human_rituals_required: document.getElementById('project-human-rituals-required').checked,
+  };
 }
 
 /**
@@ -518,15 +532,14 @@ export function showEditProjectModal(projectId) {
  */
 export async function handleUpdateProject(event, projectId) {
   event.preventDefault();
-  const data = {
-    name: document.getElementById('project-name').value,
-    description: document.getElementById('project-description').value,
-    color: document.getElementById('project-color').value,
-    estimate_scale: document.getElementById('project-estimate-scale').value,
-    human_rituals_required: document.getElementById(
-      'project-human-rituals-required'
-    ).checked,
-  };
+  // Only what was edited (CHT-1940), so an old modal does not undo others' changes.
+  const loaded = editModalLoaded?.projectId === projectId ? editModalLoaded.values : null;
+  const data = changedSettings(readEditProjectModal(), loaded);
+  if (Object.keys(data).length === 0) {
+    closeModal();
+    showToast('No changes to save', 'info');
+    return false;
+  }
 
   try {
     await api.updateProject(projectId, data);
@@ -572,6 +585,56 @@ export async function confirmDeleteProject(projectId) {
 // Current project being edited in the settings page
 let currentSettingsProjectId = null;
 
+// What each settings form showed when it loaded, read back through the same
+// readers the saves use (CHT-1940). A save sends only the fields that differ,
+// so a page left open does not write back old values over a setting someone
+// else changed since it loaded.
+let loadedGeneral = null;
+let loadedRules = null;
+
+function readGeneralSettings() {
+  return {
+    name: document.getElementById('ps-name').value.trim(),
+    description: document.getElementById('ps-description').value,
+    color: document.getElementById('ps-color').value,
+  };
+}
+
+function readRulesSettings() {
+  const budgetInput = document.getElementById('ps-default-sprint-budget').value;
+  const data = {
+    estimate_scale: document.getElementById('ps-estimate-scale').value,
+    // Empty means unlimited (null).
+    default_sprint_budget: budgetInput ? parseInt(budgetInput, 10) : null,
+    unestimated_handling: document.getElementById('ps-unestimated-handling').value,
+    human_rituals_required: document.getElementById('ps-human-rituals-required').checked,
+    require_estimate_on_claim: document.getElementById('ps-require-estimate-on-claim').checked,
+  };
+  // CHT-1900: absent from older templates of the page, so only read when
+  // the controls exist.
+  const requireAssignee = document.getElementById('ps-require-assignee-on-claim');
+  if (requireAssignee) data.require_assignee_on_claim = requireAssignee.checked;
+  const requireEpic = document.getElementById('ps-require-epic-on-close');
+  if (requireEpic) data.require_epic_on_close = requireEpic.checked;
+  // Disabled until the epics load: then the setting is left alone.
+  const defaultEpic = document.getElementById('ps-default-epic');
+  if (defaultEpic && !defaultEpic.disabled) data.default_epic_id = defaultEpic.value || null;
+  return data;
+}
+
+/**
+ * The fields of `current` whose value differs from `loaded` (CHT-1940).
+ * A field `loaded` lacks counts as changed. Values are the readers'
+ * normalised forms, so a number compares with a number and null with null.
+ */
+export function changedSettings(current, loaded) {
+  const changed = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (!loaded || !(key in loaded) || loaded[key] !== value) changed[key] = value;
+  }
+  return changed;
+}
+
 function setCheckedIfPresent(id, checked) {
   const el = document.getElementById(id);
   if (el) el.checked = checked;
@@ -608,6 +671,8 @@ export async function populateDefaultEpicSelect(project) {
   ).join('');
   select.value = project.default_epic_id || '';
   select.disabled = false;
+  // The save compares against this (CHT-1940): it is only known now.
+  if (loadedRules) loadedRules.default_epic_id = select.value || null;
 }
 
 /**
@@ -666,6 +731,9 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   document.getElementById('ps-require-estimate-on-claim').checked = project.require_estimate_on_claim === true;
   setCheckedIfPresent('ps-require-assignee-on-claim', project.require_assignee_on_claim === true);
   setCheckedIfPresent('ps-require-epic-on-close', project.require_epic_on_close === true);
+  // Before the epic select fills, which adds its value to loadedRules.
+  loadedGeneral = readGeneralSettings();
+  loadedRules = readRulesSettings();
   populateDefaultEpicSelect(project);
 
   // Show the view
@@ -739,6 +807,8 @@ export function switchProjectSettingsTab(tabName) {
  */
 export function clearProjectSettingsState() {
   currentSettingsProjectId = null;
+  loadedGeneral = null;
+  loadedRules = null;
   projectRituals = [];
 }
 
@@ -750,25 +820,28 @@ export function setCurrentSettingsProjectId(projectId) {
 }
 
 /**
- * Save general settings (name, description, color)
+ * Save general settings (name, description, color). Sends only the fields
+ * changed since the page loaded (CHT-1940).
  */
 export async function saveProjectSettingsGeneral() {
   if (!currentSettingsProjectId) return;
+  const projectId = currentSettingsProjectId;
 
-  const name = document.getElementById('ps-name').value.trim();
-  if (!name) {
+  const current = readGeneralSettings();
+  if (!current.name) {
     showToast('Project name is required', 'error');
     return;
   }
 
-  const data = {
-    name: name,
-    description: document.getElementById('ps-description').value,
-    color: document.getElementById('ps-color').value,
-  };
+  const data = changedSettings(current, loadedGeneral);
+  if (Object.keys(data).length === 0) {
+    showToast('No changes to save', 'info');
+    return;
+  }
 
   try {
-    await api.updateProject(currentSettingsProjectId, data);
+    await api.updateProject(projectId, data);
+    if (projectId === currentSettingsProjectId && loadedGeneral) Object.assign(loadedGeneral, data);
     await loadProjects(); // Refresh project list
     showToast('Settings saved', 'success');
 
@@ -783,32 +856,22 @@ export async function saveProjectSettingsGeneral() {
 }
 
 /**
- * Save rules settings (estimate scale, ritual requirements)
+ * Save rules settings (estimate scale, ritual requirements). Sends only the
+ * fields changed since the page loaded (CHT-1940).
  */
 export async function saveProjectSettingsRules() {
   if (!currentSettingsProjectId) return;
+  const projectId = currentSettingsProjectId;
 
-  const budgetInput = document.getElementById('ps-default-sprint-budget').value;
-  const defaultSprintBudget = budgetInput ? parseInt(budgetInput) : null;
-
-  const data = {
-    estimate_scale: document.getElementById('ps-estimate-scale').value,
-    default_sprint_budget: defaultSprintBudget,
-    unestimated_handling: document.getElementById('ps-unestimated-handling').value,
-    human_rituals_required: document.getElementById('ps-human-rituals-required').checked,
-    require_estimate_on_claim: document.getElementById('ps-require-estimate-on-claim').checked,
-  };
-  // CHT-1900: absent from older templates of the page, so only sent when
-  // the controls exist.
-  const requireAssignee = document.getElementById('ps-require-assignee-on-claim');
-  if (requireAssignee) data.require_assignee_on_claim = requireAssignee.checked;
-  const requireEpic = document.getElementById('ps-require-epic-on-close');
-  if (requireEpic) data.require_epic_on_close = requireEpic.checked;
-  const defaultEpic = document.getElementById('ps-default-epic');
-  if (defaultEpic && !defaultEpic.disabled) data.default_epic_id = defaultEpic.value || null;
+  const data = changedSettings(readRulesSettings(), loadedRules);
+  if (Object.keys(data).length === 0) {
+    showToast('No changes to save', 'info');
+    return;
+  }
 
   try {
-    await api.updateProject(currentSettingsProjectId, data);
+    await api.updateProject(projectId, data);
+    if (projectId === currentSettingsProjectId && loadedRules) Object.assign(loadedRules, data);
     await loadProjects(); // Refresh project list
     showToast('Settings saved', 'success');
   } catch (e) {
