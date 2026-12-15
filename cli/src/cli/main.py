@@ -426,13 +426,12 @@ def _default_scope() -> None:
 
 def no_project_error(message: str) -> click.ClickException:
     """The error for a command that found no project: `message`, unless
-    the project it would have defaulted to is the key's scoped one and
-    that has been deleted, which is the real cause (CHT-1986). Only
-    asked when require_team would have looked that default up
-    (wants_default_project, no CHAOTIC_PROJECT)."""
+    the key is scoped to a project that has been deleted, which is the
+    real cause whatever the config files name (CHT-1986), as `chaotic
+    mcp` says. Not with CHAOTIC_PROJECT set, which says its own."""
     from . import config
 
-    if not config.env_project() and wants_default_project():
+    if not config.env_project():
         try:
             _key_project()
         except ScopedProjectGone as exc:
@@ -1612,22 +1611,21 @@ def effective_scope(server_down: Exception | None = None) -> dict:
         from_config("project")
     try:
         project_id = get_current_project()
-        key_proj = None
+        key_proj = gone = None
         if not project_id and not env["project"]:
             try:
                 key_proj = key_project()
-            except ScopedProjectGone:
-                key_proj = None  # Said below when it was the default.
-        if not project_id and wants_default_project():
-            try:
-                project_id = default_project()
             except ScopedProjectGone as exc:
-                # The project line says the real cause, not "No project
-                # selected" (CHT-1986), as the issue commands do.
-                fail("project", exc)
-                return scope
+                gone = exc
+        if not project_id and not gone and wants_default_project():
+            project_id = default_project()
             if project_id and not env["project"]:
                 scope["project_source"] = "key_project"
+        if gone:
+            # The project line says the real cause, not "No project
+            # selected" (CHT-1986), as the issue commands do.
+            fail("project", gone)
+            return scope
         scope["project_id"] = project_id
         if not project_id and key_proj and key_proj.get("team_id") == scope["team_id"]:
             scope["key_project_id"] = key_proj["id"]

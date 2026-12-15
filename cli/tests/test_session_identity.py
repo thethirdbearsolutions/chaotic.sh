@@ -1667,14 +1667,46 @@ class TestCliDefaultScope:
             "error_code": "scoped_project_gone",
         }
 
-    def test_a_named_team_keeps_no_project_selected(self, mode, monkeypatch):
-        """A config file naming a team means the key's project is not the
-        issue commands' default, so its absence is not the cause."""
+    @pytest.mark.parametrize("args", [
+        ("issue", "list"),
+        ("issue", "create", "A title"),
+        ("project", "show"),
+    ])
+    def test_a_saved_team_still_says_the_scoped_project_is_gone(self, mode, monkeypatch, args):
+        """CHT-1986 follow-up: a .chaotic naming only the team does not
+        make the key's project the issue commands' default, but a deleted
+        one is still the real cause, as `chaotic mcp` says."""
         mode.project_scope = "proj-gone"
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        result = self._cli(monkeypatch, *args)
+        assert result.exit_code == 1
+        text = " ".join(result.output.split())
+        assert "scoped project no longer exists" in text
+        assert "No project selected" not in text and "No current project set" not in text
+
+    def test_project_show_json_gives_the_scoped_project_gone_code(self, mode, monkeypatch):
+        mode.project_scope = "proj-gone"
+        result = self._cli(monkeypatch, "project", "show", "--json")
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "scoped_project_gone"
+
+    def test_a_saved_team_and_an_unscoped_key_say_no_project_selected(self, mode, monkeypatch):
         monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code == 1
         assert "No project selected" in result.output
+
+    def test_status_with_a_saved_team_says_the_scoped_project_is_gone(self, mode, monkeypatch):
+        mode.project_scope = "proj-gone"
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        result = self._cli(monkeypatch, "status")
+        assert result.exit_code == 0, result.output
+        text = " ".join(result.output.split())
+        assert "! This API key's scoped project no longer exists." in text
+        assert "No project selected" not in text
+        out = json.loads(self._cli(monkeypatch, "status", "--json").stdout)
+        assert out["team_id"] == "team-eng" and out["project_id"] is None
+        assert out["project_error_code"] == "scoped_project_gone"
 
     def test_status_says_the_scoped_project_is_gone(self, mode, monkeypatch):
         mode.project_scope = "proj-gone"

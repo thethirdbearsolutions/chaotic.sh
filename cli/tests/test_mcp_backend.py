@@ -202,8 +202,24 @@ class TestProjectScopedKey:
         """Review N2: the HTTP /mcp's message, not a bare 404."""
         self.project.side_effect = APIError("Project not found", status_code=404)
         for call in (backend.resolve_project, backend.optional_project):
-            with pytest.raises(ToolInputError, match="scoped project no longer exists"):
+            with pytest.raises(ToolInputError, match="scoped project no longer exists") as e:
                 await call(None, None)
+            assert e.value.error_code == "scoped_project_gone"  # CHT-1986
+
+    async def test_a_deleted_project_has_its_own_error_code(self, backend):
+        """CHT-1986: the tool envelope says scoped_project_gone, as the
+        CLI's --json does, not tool_input."""
+        from chaotic_mcp_tools.registry import call_guarded
+
+        self.project.side_effect = APIError("Project not found", status_code=404)
+
+        async def tool(b):
+            return await b.resolve_project(None, None)
+
+        assert await call_guarded(tool, backend) == {"error": {
+            "message": "This API key's scoped project no longer exists.",
+            "error_code": "scoped_project_gone",
+        }}
 
     async def test_a_passed_project_does_not_ask_who_the_key_is(self, backend, monkeypatch):
         monkeypatch.setattr("cli.main.resolve_project_id", lambda v: f"resolved-{v}")

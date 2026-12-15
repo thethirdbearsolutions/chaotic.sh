@@ -226,7 +226,8 @@ class RestBackend:
         except APIError as e:
             raise BackendError(str(e), e.status_code, getattr(e, "detail", None)) from e
         except click.ClickException as e:
-            raise ToolInputError(e.format_message()) from e
+            # A ClickException with its own code keeps it (CHT-1986).
+            raise ToolInputError(e.format_message(), getattr(e, "error_code", None)) from e
         except httpx.ConnectError as e:
             raise TransportError(
                 f"Could not connect to server at {_main().get_api_url()}. Is the server running?",
