@@ -1665,6 +1665,166 @@ class TestCliDefaultScope:
         result = self._cli(monkeypatch, "team", "use", "team-eng")
         assert "overrides" not in result.output
 
+    def _status(self, monkeypatch, *args):
+        """`chaotic status`, with the team and project rows answered."""
+        teams = {t["id"]: t for t in self.TEAMS + [{"id": "team-ops", "name": "Operations", "key": "OPS"}]}
+        monkeypatch.setattr("cli.client.Client.get_team", lambda self, team_id: teams[team_id], raising=False)
+        monkeypatch.setattr("cli.client.Client.get_pending_approvals", lambda self, project_id: [],
+                            raising=False)
+        result = self._cli(monkeypatch, "status", *args)
+        assert result.exit_code == 0, result.output
+        return result
+
+    def test_status_shows_the_keys_only_team_and_project(self, mode, monkeypatch):
+        """CHT-1954: status shows the scope `issue list` uses, not "No
+        team selected", and says where it came from."""
+        mode.project_scope = "proj-app"
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "No team selected" not in flat
+        assert "Team: Engineering (ENG) (your only team)" in flat
+        assert "Project: App (APP) (your key's project)" in flat
+
+    def test_status_json_says_where_the_scope_came_from(self, mode, monkeypatch):
+        mode.project_scope = "proj-app"
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["team_id"], data["team_source"]) == ("team-eng", "only_team")
+        assert (data["project_id"], data["project_source"]) == ("proj-app", "key_project")
+        assert data["team"]["key"] == "ENG" and data["project"]["key"] == "APP"
+        assert "team_error" not in data and "project_error" not in data
+
+    def test_status_shows_the_environments_choice(self, mode, monkeypatch):
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        monkeypatch.setattr(cli_config, "load_local_config",
+                            lambda: {"current_team": "team-ops", "current_project": "proj-ops"})
+        monkeypatch.setenv(cli_config.TEAM_ENV, "eng")
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "Other")
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (from CHAOTIC_TEAM)" in flat
+        assert "Project: Other (OTH) (from CHAOTIC_PROJECT)" in flat
+
+    def test_status_names_the_file_a_saved_scope_came_from(self, mode, monkeypatch, tmp_path):
+        """Review: `team create` and a hand-written .chaotic save it too,
+        so status names the file, not the command."""
+        mode.project_scope = "proj-app"
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / ".chaotic").write_text("{}")
+        monkeypatch.chdir(repo)
+        monkeypatch.setattr(cli_config, "find_local_config", lambda: repo / ".chaotic")
+        monkeypatch.setattr("cli.main.find_local_config", lambda: repo / ".chaotic")
+        monkeypatch.setattr(cli_config, "load_local_config",
+                            lambda: {"current_team": "team-eng", "current_project": "proj-oth"})
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (saved in ./.chaotic)" in flat
+        assert "Project: Other (OTH) (saved in ./.chaotic)" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["team_source"], data["project_source"]) == ("config", "config")
+        assert data["team_config_file"] == data["project_config_file"] == str(repo / ".chaotic")
+
+    def test_status_names_the_global_file_under_home(self, mode, monkeypatch, home):
+        monkeypatch.setattr("pathlib.Path.home", lambda: home)
+        (home / "config.json").write_text(json.dumps({"current_team": "team-eng"}))
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (saved in ~/config.json)" in flat
+
+    def test_status_agrees_with_issue_list_on_a_saved_team(self, mode, monkeypatch):
+        """Review: with a project-scoped key and a .chaotic naming only a
+        team, `issue list` has no project, so status must not show the
+        key's project either."""
+        mode.project_scope = "proj-app"
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (saved in" in flat
+        assert "No project selected" in flat and "App (APP)" not in flat
+        self._new_process()
+        result = self._cli(monkeypatch, "issue", "list")
+        assert result.exit_code != 0 and "No project selected" in result.output
+
+    def test_status_names_the_teams_to_choose_from(self, mode, monkeypatch):
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "several teams (Engineering (ENG), Operations (OPS))" in flat
+        assert "No project selected" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert data["team_id"] is None and data["team_source"] is None
+        assert "several teams" in data["team_error"]
+
+    def test_status_names_an_unknown_environment_team_and_still_succeeds(self, mode, monkeypatch):
+        monkeypatch.setenv(cli_config.TEAM_ENV, "NOPE")
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "CHAOTIC_TEAM='NOPE' matches no single team" in flat
+
+    def test_status_with_no_team_at_all_is_unchanged(self, mode, monkeypatch):
+        """A regression pin: a key with no team gets the plain line it got
+        before CHT-1954, now that status asks for the default team. The
+        lookup is made (it would find one), and its NoTeamToDefault is not
+        shown as an error."""
+        mode.teams = []
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "No team selected" in flat and "No project selected" in flat
+        assert "quickstart" not in flat
+        assert [r for r in mode.requests if r[1] == "/teams"]
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert "team_error" not in data and data["team_source"] is None
+
+    def _counting(self, mode):
+        """Count every request by path."""
+        counts: dict[str, int] = {}
+        inner = mode.handler
+
+        def handler(req):
+            path = req.url.path.removeprefix("/api")
+            counts[path] = counts.get(path, 0) + 1
+            return inner(req)
+
+        mode.handler = handler
+        return counts
+
+    def test_status_reuses_what_it_looked_up(self, mode, monkeypatch):
+        """Review 7: a project-scoped key with no config: /auth/me, /teams
+        and the project once each (the base made one request; the first
+        version six)."""
+        mode.project_scope = "proj-app"
+        counts = self._counting(mode)
+        monkeypatch.setattr("cli.client.Client.get_pending_approvals", lambda self, project_id: [],
+                            raising=False)
+        result = self._cli(monkeypatch, "status")
+        assert result.exit_code == 0, result.output
+        assert "Project: App (APP) (your key's project)" in " ".join(result.output.split())
+        assert counts["/teams"] == 1 and counts["/projects/proj-app"] == 1
+        # Local: registering the session asks /auth/me as the registrar
+        # first, and the scope is asked as the registrar, not the session.
+        assert counts["/auth/me"] == (1 if mode.mode == "header" else 3)
+        assert "/teams/team-eng" not in counts
+
+    def test_status_notes_the_project_the_project_commands_use(self, mode, monkeypatch):
+        """Review 2: with only a team saved, the issue commands have no
+        project but sprint, ritual and epic use the key's: status says
+        both."""
+        mode.project_scope = "proj-app"
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "No project selected (sprint, ritual and epic commands use APP, your key's project)" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert data["project_id"] is None and data["key_project_id"] == "proj-app"
+
+    def test_status_shows_chaotic_project_unchecked_without_a_team(self, mode, monkeypatch):
+        """Review 4."""
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Project: CHAOTIC_PROJECT=APP (not checked: no team)" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["project_source"], data["project_id"], data["project_error_code"]) == ("env", None, "no_team")
+
+    def test_status_source_names_an_unresolved_variable(self, mode, monkeypatch):
+        """Review 5: `team_source` says what supplied the team even when it
+        names no team."""
+        monkeypatch.setenv(cli_config.TEAM_ENV, "NOPE")
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["team_source"], data["team_id"]) == ("env", None)
+        assert "matches no single team" in data["team_error"]
+
     async def test_chaotic_mcp_honours_the_environment_too(self, mode, monkeypatch):
         """The stdio MCP server reads the same variables, so the CLI and
         `chaotic mcp` in one container agree on the scope."""

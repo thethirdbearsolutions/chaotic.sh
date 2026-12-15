@@ -153,6 +153,90 @@ class TestStatus:
         assert result.exit_code == 0
         assert 'claude' in result.output
 
+    def _down(self, cli_runner, me_fails=True, env_team=None, monkeypatch=None):
+        """`status` and `status --json` against a server that refuses
+        connections (only /teams, with me_fails=False). Returns both
+        results and the mocked lookups, to count requests."""
+        import httpx
+        from cli.main import cli, client
+
+        if env_team:
+            monkeypatch.setenv("CHAOTIC_TEAM", env_team)
+        refused = httpx.ConnectError("connection refused")
+        me = MagicMock(side_effect=refused) if me_fails else MagicMock(
+            return_value={"id": "u-1", "name": "Alice", "email": "alice@test.com", "is_agent": False})
+        calls = {"get_me": me, "get_teams": MagicMock(side_effect=refused),
+                 "get_team": MagicMock(side_effect=refused), "get_project": MagicMock(side_effect=refused),
+                 "get_pending_approvals": MagicMock(side_effect=refused)}
+        # Scoped: the client mock can outlive this test (CHT-1825).
+        with patch.multiple(client, **calls), \
+             patch('cli.main.get_token', return_value='token-123'), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'):
+            result = cli_runner.invoke(cli, ['status'])
+            json_result = cli_runner.invoke(cli, ['status', '--json'])
+        assert result.exit_code == 0, result.output
+        assert json_result.exit_code == 0, json_result.output
+        return _flat(result.output), json.loads(json_result.output), calls
+
+    def test_a_down_server_is_asked_once_and_reported_once(self, cli_runner):
+        """CHT-1954 review: status's own /auth/me finding the server down
+        stops every other lookup; the auth line says why, once."""
+        flat, data, calls = self._down(cli_runner)
+        assert calls["get_me"].call_count == 2  # one per run: text, then --json
+        for name in ("get_teams", "get_team", "get_project", "get_pending_approvals"):
+            assert calls[name].call_count == 0, name
+        assert flat.count("Could not connect to server at") == 1
+        assert "Team: unknown (server unreachable)" in flat
+        assert "Project: unknown (server unreachable)" in flat
+        assert data["team_id"] is None and data["team_source"] is None
+        assert data["team_error_code"] == data["project_error_code"] == "connect_error"
+
+    def test_a_down_server_and_chaotic_team_is_not_asked_for_teams(self, cli_runner, monkeypatch):
+        """The review's case: CHAOTIC_TEAM set, server down. /teams used to
+        be asked three times."""
+        flat, data, calls = self._down(cli_runner, env_team="ENG", monkeypatch=monkeypatch)
+        assert calls["get_teams"].call_count == 0
+        assert "Team: CHAOTIC_TEAM=ENG (not checked: server unreachable)" in flat
+        assert (data["team_source"], data["team_id"]) == ("env", None)
+
+    def test_a_server_that_fails_on_teams_is_reported_on_the_team_line(self, cli_runner):
+        """/auth/me answered, /teams did not: one /teams request, the
+        error on the team line, nothing more asked."""
+        flat, data, calls = self._down(cli_runner, me_fails=False)
+        assert calls["get_teams"].call_count == 2  # one per run
+        for name in ("get_team", "get_project", "get_pending_approvals"):
+            assert calls[name].call_count == 0, name
+        assert "Team: unknown. Could not connect to server at" in flat
+        assert "Project: unknown (server unreachable)" in flat
+        assert "connection refused" in data["team_error"]
+        assert data["team_error_code"] == data["project_error_code"] == "connect_error"
+
+    def test_status_logged_out_names_the_environments_team(self, cli_runner, monkeypatch):
+        """CHT-1954 review: CHAOTIC_TEAM is not ignored while logged out;
+        it is shown as not checked."""
+        from cli.main import cli
+
+        monkeypatch.setenv("CHAOTIC_TEAM", "ACME")
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'):
+            result = cli_runner.invoke(cli, ['status'])
+            json_result = cli_runner.invoke(cli, ['status', '--json'])
+
+        assert result.exit_code == 0, result.output
+        flat = _flat(result.output)
+        assert 'Team: CHAOTIC_TEAM=ACME (not checked: not logged in)' in flat
+        assert 'No team selected' not in flat
+        data = json.loads(json_result.output)
+        assert (data["team_source"], data["team_error_code"]) == ("env", "not_authenticated")
+
     def test_status_with_pending_approvals(self, cli_runner):
         """status shows pending approvals (gate and review)."""
         from cli.main import cli, client
@@ -353,3 +437,53 @@ class TestStatusGlobalConfigLabel:
              patch('cli.main.get_global_config_file', return_value=tmp_path / "h" / "config.json"):
             result = cli_runner.invoke(cli, ['status', '--json'])
         assert _j.loads(result.stdout)["global_config_dir"] == str(tmp_path / "h")
+
+
+class TestConfigPathText:
+    """How status names the file a saved team or project came from
+    (CHT-1954 review 6): never ./home/..., and the global file never
+    looks like a repository's .chaotic."""
+
+    @pytest.fixture
+    def home(self, tmp_path, monkeypatch):
+        home = tmp_path / "home" / "alice"
+        (home / ".chaotic").mkdir(parents=True)
+        (home / "work" / "repo" / "src").mkdir(parents=True)
+        monkeypatch.setattr("pathlib.Path.home", lambda: home)
+        return home
+
+    def _text(self, path, local):
+        from cli.main import _config_path_text
+        return _config_path_text(path, local)
+
+    def test_the_global_file_from_home_is_under_tilde(self, home, monkeypatch):
+        monkeypatch.chdir(home)
+        assert self._text(home / ".chaotic" / "config.json", False) == "~/.chaotic/config.json"
+
+    def test_the_global_file_from_the_root_is_under_tilde(self, home, monkeypatch):
+        monkeypatch.chdir("/")
+        assert self._text(home / ".chaotic" / "config.json", False) == "~/.chaotic/config.json"
+
+    def test_a_local_file_from_the_root_is_never_dot_slash(self, home, monkeypatch):
+        monkeypatch.chdir("/")
+        assert self._text(home / "work" / "repo" / ".chaotic", True) == "~/work/repo/.chaotic"
+
+    def test_a_local_file_in_the_current_directory_is_dot_slash(self, home, monkeypatch):
+        monkeypatch.chdir(home / "work" / "repo")
+        assert self._text(home / "work" / "repo" / ".chaotic", True) == "./.chaotic"
+
+    def test_a_local_file_above_the_current_directory_is_under_tilde(self, home, monkeypatch):
+        monkeypatch.chdir(home / "work" / "repo" / "src")
+        assert self._text(home / "work" / "repo" / ".chaotic", True) == "~/work/repo/.chaotic"
+
+    def test_a_symlinked_home_still_shortens(self, home, tmp_path, monkeypatch):
+        link = tmp_path / "home-link"
+        link.symlink_to(home)
+        monkeypatch.setattr("pathlib.Path.home", lambda: link)
+        monkeypatch.chdir("/")
+        assert self._text(home / "work" / "repo" / ".chaotic", True) == "~/work/repo/.chaotic"
+
+    def test_outside_home_is_absolute(self, tmp_path, home, monkeypatch):
+        monkeypatch.chdir("/")
+        other = tmp_path / "srv" / "config.json"
+        assert self._text(other, False) == str(other.resolve())

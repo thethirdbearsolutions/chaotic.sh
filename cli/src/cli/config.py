@@ -516,6 +516,9 @@ _process_projects: dict[tuple[str, str], str] = {}
 # process by cli.main.key_project (for the CLI and the stdio MCP server
 # alike): a project dict, or None when the key is not project-scoped.
 _key_projects: dict[tuple[str, str], dict | None] = {}
+# The /auth/me answer `chaotic status` already has for (server,
+# credential), when key_project would make the same request (CHT-1954).
+_known_me: dict[tuple[str, str], dict] = {}
 
 
 def set_process_project(project_id: str) -> None:
