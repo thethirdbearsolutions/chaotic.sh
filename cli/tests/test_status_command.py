@@ -153,6 +153,34 @@ class TestStatus:
         assert result.exit_code == 0
         assert 'claude' in result.output
 
+    def test_status_survives_a_failed_default_team_lookup(self, cli_runner):
+        """CHT-1954: with no team configured, status looks up the key's
+        default team; a server it cannot reach still leaves status
+        working, and says why there is no team."""
+        import httpx
+        from cli.main import cli, client
+
+        refused = httpx.ConnectError("connection refused")
+        # Scoped: the client mock can outlive this test (CHT-1825).
+        with patch.object(client, 'get_me', side_effect=refused), \
+             patch.object(client, 'get_teams', side_effect=refused), \
+             patch('cli.main.get_token', return_value='token-123'), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'):
+            result = cli_runner.invoke(cli, ['status'])
+            json_result = cli_runner.invoke(cli, ['status', '--json'])
+
+        assert result.exit_code == 0, result.output
+        assert 'connection refused' in result.output
+        assert 'No project selected' in result.output
+        assert json_result.exit_code == 0, json_result.output
+        data = json.loads(json_result.output)
+        assert data["team_id"] is None and data["team_source"] is None
+        assert 'connection refused' in data["team_error"]
+
     def test_status_with_pending_approvals(self, cli_runner):
         """status shows pending approvals (gate and review)."""
         from cli.main import cli, client

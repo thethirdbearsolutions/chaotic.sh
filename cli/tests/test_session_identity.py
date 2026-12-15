@@ -1665,6 +1665,74 @@ class TestCliDefaultScope:
         result = self._cli(monkeypatch, "team", "use", "team-eng")
         assert "overrides" not in result.output
 
+    def _status(self, monkeypatch, *args):
+        """`chaotic status`, with the team and project rows answered."""
+        teams = {t["id"]: t for t in self.TEAMS + [{"id": "team-ops", "name": "Operations", "key": "OPS"}]}
+        monkeypatch.setattr("cli.client.Client.get_team", lambda self, team_id: teams[team_id], raising=False)
+        monkeypatch.setattr("cli.client.Client.get_pending_approvals", lambda self, project_id: [],
+                            raising=False)
+        result = self._cli(monkeypatch, "status", *args)
+        assert result.exit_code == 0, result.output
+        return result
+
+    def test_status_shows_the_keys_only_team_and_project(self, mode, monkeypatch):
+        """CHT-1954: status shows the scope `issue list` uses, not "No
+        team selected", and says where it came from."""
+        mode.project_scope = "proj-app"
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "No team selected" not in flat
+        assert "Team: Engineering (ENG) (your key's only team)" in flat
+        assert "Project: App (APP) (your key's project)" in flat
+
+    def test_status_json_says_where_the_scope_came_from(self, mode, monkeypatch):
+        mode.project_scope = "proj-app"
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["team_id"], data["team_source"]) == ("team-eng", "key_only_team")
+        assert (data["project_id"], data["project_source"]) == ("proj-app", "key_project")
+        assert data["team"]["key"] == "ENG" and data["project"]["key"] == "APP"
+        assert "team_error" not in data and "project_error" not in data
+
+    def test_status_shows_the_environments_choice(self, mode, monkeypatch):
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        monkeypatch.setattr(cli_config, "load_local_config",
+                            lambda: {"current_team": "team-ops", "current_project": "proj-ops"})
+        monkeypatch.setenv(cli_config.TEAM_ENV, "eng")
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "Other")
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (from CHAOTIC_TEAM)" in flat
+        assert "Project: Other (OTH) (from CHAOTIC_PROJECT)" in flat
+
+    def test_status_shows_a_configured_scope_as_saved(self, mode, monkeypatch):
+        mode.project_scope = "proj-app"
+        monkeypatch.setattr(cli_config, "load_local_config",
+                            lambda: {"current_team": "team-eng", "current_project": "proj-oth"})
+        result = self._status(monkeypatch)
+        flat = " ".join(result.output.split())
+        assert "Team: Engineering (ENG) (saved with `team use`)" in flat
+        assert "Project: Other (OTH) (saved with `project use`)" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["team_source"], data["project_source"]) == ("config", "config")
+
+    def test_status_names_the_teams_to_choose_from(self, mode, monkeypatch):
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "several teams (Engineering (ENG), Operations (OPS))" in flat
+        assert "No project selected" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert data["team_id"] is None and data["team_source"] is None
+        assert "several teams" in data["team_error"]
+
+    def test_status_names_an_unknown_environment_team_and_still_succeeds(self, mode, monkeypatch):
+        monkeypatch.setenv(cli_config.TEAM_ENV, "NOPE")
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "CHAOTIC_TEAM='NOPE' matches no single team" in flat
+
+    def test_status_with_no_team_at_all_is_unchanged(self, mode, monkeypatch):
+        mode.teams = []
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "No team selected" in flat and "No project selected" in flat
+        assert "quickstart" not in flat
+
     async def test_chaotic_mcp_honours_the_environment_too(self, mode, monkeypatch):
         """The stdio MCP server reads the same variables, so the CLI and
         `chaotic mcp` in one container agree on the scope."""
