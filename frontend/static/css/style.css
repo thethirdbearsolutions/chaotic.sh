@@ -12551,3 +12551,19 @@ body.theme-light .lease-lapsed { color: #9a6700; }
     .sprint-issue-row { flex-wrap: wrap; }
     .sprint-issue-meta { flex-basis: 100%; flex-wrap: wrap; padding-left: 22px; }
 }
+
+/* A settled Inbox entry (CHT-1942): resolved elsewhere, nothing waits on
+   the reader. Dimmed, and marked so it does not read as still open. */
+.inbox-row-resolved .inbox-row-text,
+.inbox-row-resolved .inbox-row-avatar,
+.inbox-row-resolved .inbox-row-header .badge {
+    opacity: 0.6;
+}
+.inbox-row-resolved-tag {
+    font-size: var(--font-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    padding: 0 6px;
+}

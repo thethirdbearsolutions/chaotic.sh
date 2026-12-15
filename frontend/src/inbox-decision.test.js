@@ -69,6 +69,7 @@ import {
     renderInbox, toggleInboxEntryExpand, collapseInboxExpand, resetInboxLocalState,
     decideInboxEntry, submitInboxComment, showInboxCommentModal, setInboxKindFilter, loadInbox,
     markAllInboxRead, setInboxUnreadFilter, applyInboxKindFromUrl, archiveInboxEntryElement,
+    recordInboxEvent, openReassignInboxDialog, reassignInboxEntry,
 } from './inbox.js';
 
 const actions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
@@ -786,5 +787,123 @@ describe('the address picks the type filter (CHT-2032)', () => {
         }
         await loadInbox();
         expect(api.getInbox).toHaveBeenLastCalledWith('team-1', expect.objectContaining({ kinds: null }));
+    });
+});
+
+describe('a settled entry (CHT-1942)', () => {
+    const ASSIGNED = {
+        id: 'e-assign', kind: 'assignment', title: 'Ada assigned you APP-3', body: 'Fix the login page',
+        issue_id: 'issue-3', issue_identifier: 'APP-3', source_user_id: 'u-ada', source_user_name: 'Ada',
+        created_at: '2026-11-05T09:00:00Z', read_at: null, state: 'open',
+        actions: [{ kind: 'mark_read', path: '/r' }, { kind: 'archive', path: '/a' }],
+    };
+    const SETTLED = { ...ASSIGNED, state: 'resolved', resolved_at: '2026-11-05T10:00:00Z', read_at: '2026-11-05T10:00:00Z' };
+    const labels = (el) => [...el.querySelectorAll('.inbox-action-bar button')].map(b => b.textContent.trim());
+
+    function show(entry) {
+        setInboxEntries([entry]);
+        renderInbox();
+        toggleInboxEntryExpand(entry.id);
+        return row(entry.id);
+    }
+
+    it('leaves an open assignment as it was: unread, Reassign back offered, no Resolved mark', () => {
+        setInboxEntries([ASSIGNED]);
+        renderInbox();
+        const collapsed = row(ASSIGNED.id);
+        expect(collapsed.classList.contains('inbox-row-unread')).toBe(true);
+        expect(collapsed.classList.contains('inbox-row-resolved')).toBe(false);
+        expect(collapsed.querySelector('.inbox-row-resolved-tag')).toBeNull();
+        toggleInboxEntryExpand(ASSIGNED.id);
+        expect(labels(row(ASSIGNED.id))).toEqual(['Reassign back to Ada', 'Open APP-3', 'Archive']);
+    });
+
+    it('marks a resolved assignment as settled and offers no Reassign back', () => {
+        const el = show(SETTLED);
+        expect(el.classList.contains('inbox-row-resolved')).toBe(true);
+        expect(el.classList.contains('inbox-row-unread')).toBe(false);
+        expect(el.querySelector('.inbox-row-resolved-tag').textContent).toBe('Resolved');
+        expect(el.querySelector('[data-action="reassign-inbox-entry"]')).toBeNull();
+        expect(el.querySelector('[data-action="mark-inbox-read"]')).toBeNull();
+        expect(el.textContent).toContain('Nothing is waiting on you here');
+        expect(labels(el)).toEqual(['Open APP-3', 'Archive']);
+    });
+
+    it('takes resolved_at alone as settled', () => {
+        const el = show({ ...ASSIGNED, resolved_at: '2026-11-05T10:00:00Z' });
+        expect(el.classList.contains('inbox-row-resolved')).toBe(true);
+        expect(el.querySelector('[data-action="reassign-inbox-entry"]')).toBeNull();
+    });
+
+    it('offers a resolved review neither Approve, Send back nor Comment', async () => {
+        const el = await openRow(
+            { ...REVIEW, state: 'resolved', resolved_at: '2026-11-05T11:00:00Z', actions: [{ kind: 'archive', path: '/a' }] },
+            { pending_rituals: [RITUAL], completed_rituals: [] },
+        );
+        expect(el.querySelector('.inbox-row-resolved-tag')).not.toBeNull();
+        for (const a of ['approve-inbox-entry', 'sign-off-inbox-entry', 'send-back-inbox-entry', 'comment-inbox-entry']) {
+            expect(el.querySelector(`[data-action="${a}"]`)).toBeNull();
+        }
+        expect(labels(el)).toEqual(['Open PRJ-7', 'Archive']);
+    });
+
+    it('redraws an open row as settled when a resolved event names it', () => {
+        const el = show(ASSIGNED);
+        expect(el.querySelector('[data-action="reassign-inbox-entry"]')).not.toBeNull();
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [ASSIGNED.id], count: 1 });
+        const now = row(ASSIGNED.id);
+        expect(now.classList.contains('inbox-row-resolved')).toBe(true);
+        expect(now.classList.contains('inbox-row-expanded')).toBe(true);
+        expect(now.querySelector('[data-action="reassign-inbox-entry"]')).toBeNull();
+        expect(getInboxEntries()[0].actions).toEqual([{ kind: 'archive', path: '/a' }]);
+    });
+
+    it('withdraws a review decision when a resolved event names it', async () => {
+        const el = await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        expect(el.querySelector('[data-action="approve-inbox-entry"]')).not.toBeNull();
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        const now = row(REVIEW.id);
+        expect(now.querySelector('[data-action="approve-inbox-entry"]')).toBeNull();
+        expect(now.textContent).toContain('Already decided');
+    });
+
+    it('leaves rows the event does not name alone', () => {
+        const other = { ...ASSIGNED, id: 'e-other' };
+        setInboxEntries([ASSIGNED, other]);
+        renderInbox();
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [ASSIGNED.id], count: 1 });
+        expect(row(other.id).classList.contains('inbox-row-resolved')).toBe(false);
+        expect(row(ASSIGNED.id).classList.contains('inbox-row-resolved')).toBe(true);
+    });
+
+    it('keeps the open row, settled, when the refetch no longer lists it', async () => {
+        show(ASSIGNED);
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [ASSIGNED.id], count: 1 });
+        api.getInbox.mockResolvedValueOnce([]); // the server lists no settled entry (CHT-2031)
+        await loadInbox({ background: true });
+        const el = row(ASSIGNED.id);
+        expect(el).toBeDefined();
+        expect(el.classList.contains('inbox-row-resolved')).toBe(true);
+        expect(el.querySelector('[data-action="reassign-inbox-entry"]')).toBeNull();
+    });
+
+    it('drops a settled collapsed row that a stale fetch still lists', async () => {
+        const other = { ...ASSIGNED, id: 'e-other' };
+        setInboxEntries([ASSIGNED, other]);
+        renderInbox();
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [ASSIGNED.id], count: 1 });
+        api.getInbox.mockResolvedValueOnce([ASSIGNED, other]); // started before the resolve
+        await loadInbox({ background: true });
+        expect(row(ASSIGNED.id)).toBeUndefined();
+        expect(row(other.id)).toBeDefined();
+    });
+
+    it('will not open or send a reassign for a settled entry', async () => {
+        setInboxEntries([SETTLED]);
+        openReassignInboxDialog(SETTLED.id);
+        expect(document.getElementById('modal-content').innerHTML).toBe('');
+        expect(await reassignInboxEntry(SETTLED.id, 'Not mine')).toBe(false);
+        expect(api.createComment).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining('resolved'), 'error');
     });
 });
