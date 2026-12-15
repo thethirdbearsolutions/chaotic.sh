@@ -338,26 +338,31 @@ async def check_person_name(person: OxydeUser, name: str) -> None:
     is one of the agent's strong handles (its whole name, a session's
     tail handle). A first word the agent claims only weakly ("Claude"
     beside "Claude MCP") is not a clash: the @handle rules settle that
-    one (CHT-1740). Keeping the current name passes. 409
-    ``name_matches_agent``, naming the agent (it is in the person's
-    team directory)."""
+    one (CHT-1740). Only a clash the rename makes counts: keeping the
+    current name passes, and so does a change of case or spacing
+    ("Quill" to "quill") when an agent shares the name already (it was
+    reactivated, or the person joined its team): the person held that
+    name and those handles before. 409 ``name_matches_agent``, naming
+    the agent (it is in the person's team directory)."""
     from types import SimpleNamespace
 
     from app.oxyde_models.team import OxydeTeamMember
-    from app.services.mention_handles import agent_name_handles, handle_words
+    from app.services.mention_handles import handle_words
 
     if name == person.name:
         return
     team_ids = [m.team_id for m in await OxydeTeamMember.objects.filter(user_id=person.id).all()]
     if not team_ids:
         return
-    renamed = SimpleNamespace(is_agent=False, kind=None, name=name, email=person.email)
-    wanted, claims = normalize_name(name), handle_words(renamed)
     agents = await OxydeUser.objects.filter(
         agent_team_id__in=team_ids, is_agent=True, is_active=True,
     ).all()
+    renamed = SimpleNamespace(is_agent=False, kind=None, name=name, email=person.email)
+    held = normalize_name(person.name or "")
+    wanted = normalize_name(name)
+    new_claims = handle_words(renamed) - handle_words(person)
     for agent in sorted(agents, key=lambda a: (a.name or "", a.id)):
-        if normalize_name(agent.name or "") == wanted or not claims.isdisjoint(agent_name_handles(agent.name or "")):
+        if _person_name_clashes(agent, wanted, held, new_claims):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=name_matches_agent_detail(
@@ -365,6 +370,18 @@ async def check_person_name(person: OxydeUser, name: str) -> None:
                     "an @mention of it would stop reaching the agent. Choose another name.",
                 ),
             )
+
+
+def _person_name_clashes(agent: OxydeUser, wanted: str, held: str, new_claims: frozenset[str]) -> bool:
+    """Does a person's rename to a name normalized `wanted` (from one
+    normalized `held`), claiming handles `new_claims` they did not hold,
+    newly take `agent`'s name or a strong @handle of it?"""
+    from app.services.mention_handles import agent_name_handles
+
+    agents_name = normalize_name(agent.name or "")
+    if agents_name == wanted and agents_name != held:
+        return True
+    return not new_claims.isdisjoint(agent_name_handles(agent.name or ""))
 
 
 @router.patch("/agents/{agent_id}", response_model=AgentUpdated)

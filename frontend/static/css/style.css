@@ -7481,6 +7481,12 @@ body.theme-light .segmented-btn.active {
     resize: vertical;
 }
 
+form[data-action="save-profile"] .form-error {
+    font-size: var(--font-sm);
+    color: var(--error-color);
+    margin-top: 4px;
+}
+
 .inbox-reassign-form .form-error {
     font-size: var(--font-sm);
     color: var(--error-color);

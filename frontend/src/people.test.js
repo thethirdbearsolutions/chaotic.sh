@@ -379,6 +379,54 @@ describe('editing a profile', () => {
     expect(showMentionWarnings).toHaveBeenCalledWith(saved);
   });
 
+  it('shows a refused name under the Name field, not as a toast, until the next keystroke (CHT-1989)', async () => {
+    await loadPeople();
+    await showEditProfileModal('u-ada');
+    showApiError.mockClear();
+    showToast.mockClear();
+    const input = document.getElementById('profile-name');
+    input.value = 'Piper Bot';
+    const message = "'Piper Bot' is the name or @handle of the agent 'Piper Bot' in your team; "
+      + 'an @mention of it would stop reaching the agent. Choose another name.';
+    const refused = Object.assign(new Error(message), {
+      status: 409, detail: { error_code: 'name_matches_agent', message },
+    });
+    api.updateMe.mockRejectedValue(refused);
+
+    await handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+
+    const slot = document.getElementById('profile-name-error');
+    expect(slot.textContent).toBe(message);
+    expect(slot.classList.contains('hidden')).toBe(false);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.value).toBe('Piper Bot');
+    expect(showApiError).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+    expect(closeModal).not.toHaveBeenCalled();
+    expect(document.querySelector('#modal-content form button[type="submit"]').disabled).toBe(false);
+
+    input.value = 'Piper';
+    input.dispatchEvent(new Event('input'));
+
+    expect(slot.textContent).toBe('');
+    expect(slot.classList.contains('hidden')).toBe(true);
+    expect(input.hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('still toasts an error that is not about the name', async () => {
+    await loadPeople();
+    await showEditProfileModal('u-ada');
+    showApiError.mockClear();
+    document.getElementById('profile-tagline').value = 'Builder';
+    const failed = Object.assign(new Error('Boom'), { status: 500, detail: 'Boom' });
+    api.updateMe.mockRejectedValue(failed);
+
+    await handleSaveProfile({ preventDefault: vi.fn(), target: document.querySelector('#modal-content form') });
+
+    expect(showApiError).toHaveBeenCalledWith('save the profile', failed);
+    expect(document.getElementById('profile-name-error').classList.contains('hidden')).toBe(true);
+  });
+
   it('refetches everyone\'s @handles after a rename, not after other edits (CHT-1778)', async () => {
     await loadPeople();
     api.getTeamRoster.mockClear();

@@ -24,6 +24,10 @@ What it reports:
   Whoever made the change gets a warning in the response. The principal
   gets an inbox entry, and so does an agent's owner, unless they made
   the change themselves.
+- **Taken words** (renames only, CHT-1989). A token another principal
+  answered to without showing it as its handle, which the rename took:
+  an owner renamed "Piper" takes ``@piper`` from their agent "Piper
+  Bot", which keeps ``@piper-bot``. Warned and noticed as a lost handle.
 - **The renamed or joining principal's own handle**, when it is not its
   most readable candidate: the warning says who that candidate reaches
   instead. The principal and an agent's owner get an entry too, unless
@@ -184,10 +188,19 @@ class _Team:
                 state = f"@{handle_was} does not reach you: {what}. You are reached as @{now}."
             else:
                 state = f"@{handle_was} does not reach it: {what}. Mention it as @{now}."
-        title = (
-            f"Your @handle in {key} is now @{now}" if own
-            else f"Your agent {subject.name} is now @{now} in {key}"
-        )
+        named = self.after.directory.named_handles(subject.id)
+        if named and now == named[0] and handle_was != now:
+            # Its handle stayed its most readable one; it lost another
+            # token it answered to, a first word (CHT-1989).
+            title = (
+                f"@{handle_was} no longer reaches you in {key}" if own
+                else f"@{handle_was} no longer reaches your agent {subject.name} in {key}"
+            )
+        else:
+            title = (
+                f"Your @handle in {key} is now @{now}" if own
+                else f"Your agent {subject.name} is now @{now} in {key}"
+            )
         plan.write.append(dict(
             existing=existing, recipient_user_id=recipient_id, team_id=self.team.id,
             project_id=getattr(subject, "agent_project_id", None) if subject.is_agent else None,
@@ -354,6 +367,8 @@ class HandleWatch:
                 if recipient_id == actor.id or recipient_id not in after.users or (recipient_id, user_id) in kept:
                     continue
                 view.notice(plan, subject=user, recipient_id=recipient_id, handle_was=old)
+        if not joined:
+            cls._taken_words(view, before, plan, kept, subject=subject, actor=actor)
         own = cls._own_warning(before, after, subject, actor_namer)
         if own:
             plan.warnings.append(own)
@@ -372,6 +387,38 @@ class HandleWatch:
                 ),
             )
         return plan
+
+    @staticmethod
+    def _taken_words(view: _Team, before: _Snapshot, plan: _Plan, kept: set, *, subject, actor) -> None:
+        """A rename that takes a token another principal answered to but
+        did not show as its handle (CHT-1989): an owner renamed "Piper"
+        takes ``@piper`` from their agent "Piper Bot", which keeps
+        ``@piper-bot``. Its handle did not move, so the loop over lost
+        handles misses it; say so, and tell it (and its owner) too."""
+        after = view.after
+        namer = view.namer(actor.id)
+        for user_id, user in after.users.items():
+            if user_id == subject.id:
+                continue
+            old = before.directory.handle_for(user_id)
+            new = after.directory.handle_for(user_id)
+            if old is None or new is None or old != new:
+                continue  # a lost handle: reported above
+            for token in before.directory.named_handles(user_id):
+                if token == old or before.directory.resolve(token) != user_id:
+                    continue
+                if after.directory.resolve(token) == user_id:
+                    continue
+                reached = "You are" if user_id == actor.id else ("The agent is" if user.is_agent else "They are")
+                plan.warnings.append(
+                    f"@{token} no longer reaches {namer(user_id)}: {namer.now_names(token)}. "
+                    f"{reached} still reached as @{new}."
+                )
+                for recipient_id in _recipients(user):
+                    if recipient_id == actor.id or recipient_id not in after.users or (recipient_id, user_id) in kept:
+                        continue
+                    view.notice(plan, subject=user, recipient_id=recipient_id, handle_was=token)
+                    kept.add((recipient_id, user_id))
 
     @staticmethod
     def _own_warning(before: _Snapshot, after: _Snapshot, subject, namer: _Namer) -> str | None:

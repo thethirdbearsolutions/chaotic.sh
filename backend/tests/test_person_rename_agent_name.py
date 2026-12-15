@@ -153,3 +153,88 @@ async def test_an_agent_renaming_itself_keeps_its_own_message(client, auth_heade
         "error_code": "name_matches_agent",
         "message": "'Piper Bot' is the name or @handle of another agent in this team; choose another.",
     }
+
+
+async def test_a_change_of_case_or_spacing_keeps_a_name_already_shared(client, auth_headers, test_team, test_user):
+    """The agent came to share the person's name after it was taken (a
+    reactivation, a join): re-casing it claims nothing new, so it passes."""
+    from app.oxyde_models.user import OxydeUser
+
+    await _agent(client, auth_headers, test_team.id, "Quill")
+    await OxydeUser.objects.filter(id=test_user.id).update(name="Quill")
+
+    for name in ("quill", "QUILL", "Quill"):
+        renamed = await _rename(client, auth_headers, name)
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["name"] == name
+
+
+async def test_a_spacing_change_that_claims_an_agents_handle_is_refused(client, auth_headers, test_team, test_user):
+    """"Quill Bot" to "QuillBot" is the same name normalized, but it newly
+    claims @quillbot, the agent QuillBot's whole handle."""
+    from app.oxyde_models.user import OxydeUser
+
+    await _agent(client, auth_headers, test_team.id, "QuillBot")
+    await OxydeUser.objects.filter(id=test_user.id).update(name="Quill Bot")
+
+    refused = await _rename(client, auth_headers, "QuillBot")
+
+    assert refused.status_code == 409, refused.text
+    assert "'QuillBot'" in refused.json()["detail"]["message"]
+
+
+class TestTakingYourAgentsFirstWord:
+    """An owner renamed "Piper" takes @piper from their agent "Piper Bot"
+    (an agent never takes its owner's word, CHT-1740). The agent keeps
+    @piper-bot; the rename says so, and the agent is told (CHT-1989)."""
+
+    async def test_the_rename_warns_and_the_agent_is_told(self, client, auth_headers, test_team):
+        from app.enums import InboxEntryKind
+        from app.oxyde_models.inbox import OxydeInboxEntry
+
+        agent = await _agent(client, auth_headers, test_team.id, "Piper Bot")
+
+        renamed = await _rename(client, auth_headers, "Piper")
+
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["warnings"] == [
+            "In team TEST, @piper no longer reaches the agent Piper Bot: it now reaches you. "
+            "The agent is still reached as @piper-bot.",
+        ]
+        rows = await OxydeInboxEntry.objects.filter(
+            kind=InboxEntryKind.AGENT_STATUS.name, handle_user_id=agent["id"], resolved_at=None,
+        ).all()
+        # The owner made the change and has the warning; only the agent hears.
+        assert [(r.recipient_user_id, r.title, r.handle_was, r.handle_now) for r in rows] == [
+            (agent["id"], "@piper no longer reaches you in TEST", "piper", "piper-bot"),
+        ]
+        assert rows[0].body.startswith(
+            "@piper does not reach you: it now reaches Test User (now named Piper). You are reached as @piper-bot."
+        )
+
+    async def test_renaming_away_settles_the_agents_notice(self, client, auth_headers, test_team):
+        from app.oxyde_models.inbox import OxydeInboxEntry
+
+        agent = await _agent(client, auth_headers, test_team.id, "Piper Bot")
+        await _rename(client, auth_headers, "Piper")
+
+        back = await _rename(client, auth_headers, "Ada Lovelace")
+
+        assert back.status_code == 200, back.text
+        assert await OxydeInboxEntry.objects.filter(handle_user_id=agent["id"], resolved_at=None).all() == []
+
+    async def test_a_word_the_agent_keeps_warns_as_before(self, client, auth_headers, auth_headers2, test_team,
+                                                           test_user2):
+        """Someone else renamed "Piper" does not take it: the warning is
+        about their own handle, as since CHT-1778."""
+        from app.enums import TeamRole
+        from app.oxyde_models.team import OxydeTeamMember
+
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+        await _agent(client, auth_headers, test_team.id, "Piper Bot")
+
+        renamed = await _rename(client, auth_headers2, "Piper")
+
+        assert renamed.status_code == 200, renamed.text
+        [warning] = renamed.json()["warnings"]
+        assert warning.startswith("In team TEST, @piper reaches the agent Piper Bot, not you;")
