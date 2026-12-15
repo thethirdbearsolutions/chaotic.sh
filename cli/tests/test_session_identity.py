@@ -1755,10 +1755,75 @@ class TestCliDefaultScope:
         assert "CHAOTIC_TEAM='NOPE' matches no single team" in flat
 
     def test_status_with_no_team_at_all_is_unchanged(self, mode, monkeypatch):
+        """A regression pin: a key with no team gets the plain line it got
+        before CHT-1954, now that status asks for the default team. The
+        lookup is made (it would find one), and its NoTeamToDefault is not
+        shown as an error."""
         mode.teams = []
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "No team selected" in flat and "No project selected" in flat
         assert "quickstart" not in flat
+        assert [r for r in mode.requests if r[1] == "/teams"]
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert "team_error" not in data and data["team_source"] is None
+
+    def _counting(self, mode):
+        """Count every request by path."""
+        counts: dict[str, int] = {}
+        inner = mode.handler
+
+        def handler(req):
+            path = req.url.path.removeprefix("/api")
+            counts[path] = counts.get(path, 0) + 1
+            return inner(req)
+
+        mode.handler = handler
+        return counts
+
+    def test_status_reuses_what_it_looked_up(self, mode, monkeypatch):
+        """Review 7: a project-scoped key with no config: /auth/me, /teams
+        and the project once each (the base made one request; the first
+        version six)."""
+        mode.project_scope = "proj-app"
+        counts = self._counting(mode)
+        monkeypatch.setattr("cli.client.Client.get_pending_approvals", lambda self, project_id: [],
+                            raising=False)
+        result = self._cli(monkeypatch, "status")
+        assert result.exit_code == 0, result.output
+        assert "Project: App (APP) (your key's project)" in " ".join(result.output.split())
+        assert counts["/teams"] == 1 and counts["/projects/proj-app"] == 1
+        # Local: registering the session asks /auth/me as the registrar
+        # first, and the scope is asked as the registrar, not the session.
+        assert counts["/auth/me"] == (1 if mode.mode == "header" else 3)
+        assert "/teams/team-eng" not in counts
+
+    def test_status_notes_the_project_the_project_commands_use(self, mode, monkeypatch):
+        """Review 2: with only a team saved, the issue commands have no
+        project but sprint, ritual and epic use the key's: status says
+        both."""
+        mode.project_scope = "proj-app"
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "No project selected (sprint, ritual and epic commands use APP, your key's project)" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert data["project_id"] is None and data["key_project_id"] == "proj-app"
+
+    def test_status_shows_chaotic_project_unchecked_without_a_team(self, mode, monkeypatch):
+        """Review 4."""
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Project: CHAOTIC_PROJECT=APP (not checked: no team)" in flat
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["project_source"], data["project_id"], data["project_error_code"]) == ("env", None, "no_team")
+
+    def test_status_source_names_an_unresolved_variable(self, mode, monkeypatch):
+        """Review 5: `team_source` says what supplied the team even when it
+        names no team."""
+        monkeypatch.setenv(cli_config.TEAM_ENV, "NOPE")
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert (data["team_source"], data["team_id"]) == ("env", None)
+        assert "matches no single team" in data["team_error"]
 
     async def test_chaotic_mcp_honours_the_environment_too(self, mode, monkeypatch):
         """The stdio MCP server reads the same variables, so the CLI and
