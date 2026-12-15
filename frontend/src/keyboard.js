@@ -296,13 +296,29 @@ export function focusMainContent() {
 }
 
 /**
- * Whether a keypress is free of Cmd/Ctrl/Alt, so a list handler may act on it
- * (CHT-1966). Ctrl+J, Cmd/Ctrl+K and the like belong to the browser, the OS or
- * the command palette: the list handlers leave them alone and do not
- * preventDefault them. Shift is allowed, since it is part of the key itself.
+ * Whether a keypress is free of Cmd/Ctrl/Alt (CHT-1966). Ctrl+J, Cmd/Ctrl+K
+ * and the like belong to the browser, the OS or the command palette. Shift is
+ * not checked here: see isListKey.
  */
 export function isBareKey(e) {
     return !e.metaKey && !e.ctrlKey && !e.altKey;
+}
+
+// Named keys whose e.key does not change with Shift, and whose Shift form is
+// the browser's: Shift+Enter opens a link in a new window, Shift+Arrow/Home/
+// End extend a selection, Shift+Space scrolls up (CHT-1966 review).
+const SHIFT_BROWSER_KEYS = new Set(['Enter', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ']);
+
+/**
+ * Whether a list or sidebar handler may act on this keypress at all
+ * (CHT-1966). It may not when Cmd, Ctrl or Alt is held, nor when Shift is
+ * held with Enter, an arrow, Home/End or Space; those are left to the browser
+ * and not preventDefaulted. Shift with a printable key arrives as a different
+ * e.key ('J', '?'), so a handler matches it only if it asks for that key.
+ */
+export function isListKey(e) {
+    if (!isBareKey(e)) return false;
+    return !(e.shiftKey && SHIFT_BROWSER_KEYS.has(e.key));
 }
 
 /**
@@ -365,8 +381,8 @@ export function createListNavigationHandler(actions) {
 
     return function handleListNavigation(e) {
         if (actions.getCurrentView() !== 'issues') return;
-        // Cmd/Ctrl/Alt+key is never a list key (CHT-1966).
-        if (!isBareKey(e)) return;
+        // Cmd/Ctrl/Alt+key, Shift+Enter and the like are the browser's (CHT-1966).
+        if (!isListKey(e)) return;
         // CHT-1215 (review finding 1): opening a detail view hides the list
         // via CSS but leaves currentView === 'issues' and the .issue-row
         // elements in the DOM, so without this guard the handler stays live
@@ -408,6 +424,9 @@ export function createListNavigationHandler(actions) {
                 updateKeyboardSelection(selectedIndex - 1, actions.setSelectedIndex, selector);
                 break;
             case 'Enter':
+                // Enter on a focused link or button is that control's own,
+                // not the selected row's (CHT-1966 review, as the simple list).
+                if (e.target.closest?.('button, a[href], [role="button"]')) break;
                 if (selectedIndex >= 0 && items[selectedIndex]) {
                     e.preventDefault();
                     const issueId = items[selectedIndex].dataset.issueId;
@@ -465,8 +484,8 @@ export function createDocListNavigationHandler(actions) {
     const selector = '#documents-list .list-item, #documents-list .grid-item';
     return function handleDocListNavigation(e) {
         if (actions.getCurrentView() !== 'documents') return;
-        // Cmd/Ctrl/Alt+key is never a list key (CHT-1966).
-        if (!isBareKey(e)) return;
+        // Cmd/Ctrl/Alt+key, Shift+Enter and the like are the browser's (CHT-1966).
+        if (!isListKey(e)) return;
         // CHT-1215 (review finding 1): same disengage as the issues list —
         // document detail leaves currentView === 'documents' and the hidden
         // .list-item elements in the DOM.
@@ -495,6 +514,9 @@ export function createDocListNavigationHandler(actions) {
                 updateKeyboardSelection(selectedIndex - 1, actions.setSelectedIndex, selector);
                 break;
             case 'Enter':
+                // Enter on a focused link or button is that control's own,
+                // not the selected row's (CHT-1966 review, as the simple list).
+                if (e.target.closest?.('button, a[href], [role="button"]')) break;
                 if (selectedIndex >= 0 && items[selectedIndex]) {
                     e.preventDefault();
                     const docId = items[selectedIndex].dataset.documentId;
@@ -562,8 +584,8 @@ export function createInboxNavigationHandler(actions) {
     const selector = '#inbox-list .inbox-row';
     return function handleInboxNavigation(e) {
         if (actions.getCurrentView() !== 'inbox') return;
-        // Cmd/Ctrl/Alt+key is never a list key (CHT-1966).
-        if (!isBareKey(e)) return;
+        // Cmd/Ctrl/Alt+key, Shift+Enter and the like are the browser's (CHT-1966).
+        if (!isListKey(e)) return;
         // CHT-1513: "Open" in an expanded row shows the issue or document
         // detail over the inbox but leaves currentView === 'inbox' and the
         // rows in the DOM. Without this the handler stayed live behind the
@@ -691,8 +713,8 @@ export function createBoardNavigationHandler(actions) {
     const selector = '#kanban-board .kanban-card';
     return function handleBoardNavigation(e) {
         if (actions.getCurrentView() !== 'board') return;
-        // Cmd/Ctrl/Alt+key is never a list key (CHT-1966).
-        if (!isBareKey(e)) return;
+        // Cmd/Ctrl/Alt+key, Shift+Enter and the like are the browser's (CHT-1966).
+        if (!isListKey(e)) return;
         // CHT-1215 (review finding 1): same disengage as the issues list —
         // opening a card's issue detail leaves currentView === 'board' and
         // the hidden .kanban-card elements in the DOM; without this, Enter
@@ -758,6 +780,8 @@ export function createBoardNavigationHandler(actions) {
 export function createSidebarNavigationHandler() {
     const selector = '.sidebar-nav .nav-item';
     return function handleSidebarNavigation(e) {
+        // Cmd+ArrowDown, Shift+Arrow and the like stay the browser's (CHT-1966).
+        if (!isListKey(e)) return;
         const active = document.activeElement;
         if (!active || !active.classList.contains('nav-item')) return;
 
@@ -818,8 +842,8 @@ export function createSimpleListNavigationHandler(config) {
     const { view, selector, open } = config;
     return function handleSimpleListNavigation(e) {
         if (config.getCurrentView() !== view) return;
-        // Cmd/Ctrl/Alt+key is never a list key (CHT-1966).
-        if (!isBareKey(e)) return;
+        // Cmd/Ctrl/Alt+key, Shift+Enter and the like are the browser's (CHT-1966).
+        if (!isListKey(e)) return;
         if (config.isDetailViewActive?.()) return;
         if (isTextEntry(e.target)) return;
         if (yieldsToSidebar(e)) return;
