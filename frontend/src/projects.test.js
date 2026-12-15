@@ -34,6 +34,7 @@ import {
   projectUrlParam,
   projectIdFromUrlParam,
   looksLikeProjectId,
+  projectListState,
 } from './projects.js';
 import { api } from './api.js';
 import { showToast } from './ui.js';
@@ -288,6 +289,66 @@ describe('loadProjects', () => {
     expect(api.getProjects).toHaveBeenCalledWith('team-1');
     const filter = document.getElementById('project-switcher');
     expect(filter.innerHTML).toContain('Test Project');
+    expect(projectListState()).toEqual({ projects, teamId: 'team-1', failedTeamId: null });
+  });
+
+  // CHT-1976 review finding 1: a team with no projects kept the previous
+  // team's project current, which the document list now answers with 404.
+  describe('switching teams (CHT-1976)', () => {
+    beforeEach(() => {
+      vi.spyOn(Storage.prototype, 'getItem').mockReturnValue(null);
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      setCurrentProject(null);
+      vi.restoreAllMocks();
+    });
+
+    it("to a team with no projects clears the previous team's project", async () => {
+      api.getProjects.mockResolvedValue([{ id: 'eng', name: 'Engineering', team_id: 'team-1' }]);
+      await loadProjects();
+      expect(getCurrentProject()).toBe('eng');
+
+      setCurrentTeam({ id: 'team-2' });
+      api.getProjects.mockResolvedValue([]);
+      await loadProjects();
+
+      expect(getCurrentProject()).toBe(null);
+      expect(projectListState()).toEqual({ projects: [], teamId: 'team-2', failedTeamId: null });
+    });
+
+    it("when the team's last project is deleted, clears it", async () => {
+      api.getProjects.mockResolvedValue([{ id: 'eng', name: 'Engineering', team_id: 'team-1' }]);
+      await loadProjects();
+      api.getProjects.mockResolvedValue([]);
+      await loadProjects();
+      expect(getCurrentProject()).toBe(null);
+    });
+
+    // CHT-1976 review finding 2: a failed load kept the old team's list,
+    // shown under the new team's name.
+    it("a failed load for the new team drops the old team's list and says so", async () => {
+      api.getProjects.mockResolvedValue([{ id: 'eng', name: 'Engineering', team_id: 'team-1' }]);
+      await loadProjects();
+
+      setCurrentTeam({ id: 'team-2' });
+      api.getProjects.mockRejectedValue(new Error('offline'));
+      await loadProjects();
+
+      expect(getProjects()).toEqual([]);
+      expect(projectListState()).toEqual({ projects: [], teamId: null, failedTeamId: 'team-2' });
+      expect(document.getElementById('project-switcher').innerHTML).not.toContain('Engineering');
+    });
+
+    it("a failed refresh of the same team keeps its list", async () => {
+      const list = [{ id: 'eng', name: 'Engineering', team_id: 'team-1' }];
+      api.getProjects.mockResolvedValue(list);
+      await loadProjects();
+      api.getProjects.mockRejectedValue(new Error('offline'));
+      await loadProjects();
+      expect(projectListState()).toEqual({ projects: list, teamId: 'team-1', failedTeamId: null });
+    });
   });
 });
 
@@ -377,6 +438,9 @@ describe('updateProjectFilters', () => {
 
   it('selects first project by default', () => {
     setProjects([{ id: 'proj-1', name: 'First' }, { id: 'proj-2', name: 'Second' }]);
+    // It used to pass on a current project leaked from earlier tests.
+    setCurrentProject(null);
+    chooseCurrentProject();
     updateProjectFilters();
     expect(document.getElementById('project-switcher').value).toBe('proj-1');
   });

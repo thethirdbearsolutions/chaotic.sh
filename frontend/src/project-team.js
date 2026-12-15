@@ -5,23 +5,27 @@
  * list and the activity and comment feeds. During a team switch the
  * current team changes before the project list and the current project
  * follow it, so a load in that window would pair the new team with the
- * old project (or the other way round) and paint "Project not found".
+ * old project and paint "Project not found".
  *
- * True when there is no project, or when the loaded project list has it
- * in `teamId`. False when the list places it in another team, or when the
- * list (non-empty) does not have it at all. An empty list says nothing,
- * so it does not block the request.
+ * The list is trusted only for the team it was loaded for (`listTeamId`):
+ * an empty list loaded for this team is a team with no projects, while
+ * any list loaded for another team says nothing about this one.
  *
- * @param {Array<{id: string, team_id?: string}>} projects - the loaded project list
- * @param {string|null} projectId
- * @param {string} teamId
- * @returns {boolean}
+ * @param {string|null} projectId - the project filter, null for all
+ * @param {string} teamId - the team the request is for
+ * @param {{projects: Array<{id: string}>, teamId: (string|null), failedTeamId: (string|null)}} list
+ *   - projects.js projectListState()
+ * @returns {'ok'|'wait'|'missing'|'failed'} `ok`: send it. `wait`: the
+ *   project list for this team is still loading; the load that follows
+ *   it paints. `missing`: the list is this team's and the project is not
+ *   in it. `failed`: this team's project list could not be loaded, so
+ *   nothing follows until a retry.
  */
-export function projectFitsTeam(projects, projectId, teamId) {
-  if (!projectId) return true;
-  const list = Array.isArray(projects) ? projects : [];
-  if (list.length === 0) return true;
-  const project = list.find(p => p.id === projectId);
-  if (!project) return false;
-  return !project.team_id || project.team_id === teamId;
+export function projectFilterState(projectId, teamId, list) {
+  if (!projectId) return 'ok';
+  if (list?.teamId === teamId) {
+    return (list.projects || []).some(p => p.id === projectId) ? 'ok' : 'missing';
+  }
+  if (list?.failedTeamId === teamId) return 'failed';
+  return 'wait';
 }

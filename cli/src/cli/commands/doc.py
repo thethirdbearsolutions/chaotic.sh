@@ -15,31 +15,42 @@ def _main():
     return sys.modules['cli.main']
 
 
-PROJECT_NOT_IN_TEAM = "project_not_in_team"
+# The CLI's own code (cli/README.md), not the server's: the server says
+# only "Project not found" (CHT-1976).
+STALE_CURRENT_PROJECT = "stale_current_project"
 
 
-def _current_project_elsewhere(refused, team_id: str):
-    """``refused``, the server's 404 "Project not found" for the current
-    project, as an APIError that says why and what to do (CHT-1976): the
-    profile's current project is most likely another team's. Same class,
-    so `handle_error` prints it and ``--json`` gets ``error_code``."""
+def _stale_current_project(m, team_id: str):
+    """Say why the current project was not found and what to do, then
+    exit 1 (CHT-1976): the server answers a project of another team with
+    404 "Project not found", and the profile's current project is most
+    likely another team's. Under ``--json``, one error object with the
+    CLI's ``error_code``, as `require_project` emits ``no_project``."""
     try:
         team = _client().get_team(team_id)
-        team_name = team.get("key") or team.get("name") if isinstance(team, dict) else None
+        team_name = (team.get("key") or team.get("name")) if isinstance(team, dict) else None
     except Exception:  # only the wording depends on it
         team_name = None
     where = f"in team {team_name}" if team_name else "in the current team"
     message = (
         f"Project not found {where}: your current project may belong to another team. "
-        "Run `chaotic project use <key>`, or pass --project or --all."
+        "Run `chaotic project use <key>` to pick one of this team's projects, "
+        "`chaotic team use <team>` to switch to the project's team, or pass --project or --all."
     )
-    # Built without the class's own __init__, whose arguments differ
-    # between cli.client and the tests' stand-in (as issue_cmd._noted).
-    error = type(refused).__new__(type(refused))
-    Exception.__init__(error, message)
-    error.status_code = getattr(refused, "status_code", None)
-    error.detail = {"error_code": PROJECT_NOT_IN_TEAM, "message": message}
-    return error
+    if m.is_json_output():
+        m.output_json({"error": message, "error_code": STALE_CURRENT_PROJECT})
+    else:
+        console.print(f"[red]Error: {esc(message)}[/red]")
+    raise SystemExit(1)
+
+
+def _is_project_not_found(e) -> bool:
+    """The 404 the project filter answers, not another one the listing
+    can give (a sprint deleted since it was resolved: "Sprint not found")."""
+    if getattr(e, "status_code", None) != 404:
+        return False
+    detail = getattr(e, "detail", None)
+    return (detail if isinstance(detail, str) else str(e)) == "Project not found"
 
 
 def register(cli):
@@ -54,7 +65,7 @@ def register(cli):
     @click.option("--search", help="Search documents by title")
     @click.option("--project", help="Filter by project (ID, key, or name)")
     @click.option("--sprint", help="Filter by sprint (name, 'current', 'next', or ID)")
-    @click.option("--all", "show_all", is_flag=True, help="Show all docs (not just current project)")
+    @click.option("--all", "show_all", is_flag=True, help="Show all docs (not just current project); --sprint then needs --project")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
@@ -69,6 +80,10 @@ def register(cli):
             # Default to current project if set
             project_id = m.get_current_project()
 
+        if sprint and show_all and not project:
+            # A sprint is one project's: --all has no project to resolve it
+            # in, and the current project may be another team's (CHT-1976).
+            raise click.UsageError("--sprint names a sprint of one project: drop --all, or pass --project.")
         if sprint:
             proj = project_id or m.get_current_project()
             if proj:
@@ -85,9 +100,9 @@ def register(cli):
                 # A current project of another team answers 404 (CHT-1976).
                 # A --project is resolved in the current team, so only the
                 # profile's project gets this hint.
-                if project or getattr(e, "status_code", None) != 404:
+                if project or not _is_project_not_found(e):
                     raise
-                raise _current_project_elsewhere(e, m.get_current_team()) from None
+                _stale_current_project(m, m.get_current_team())
         else:
             # Team-wide, which a project-scoped agent is refused: it lists
             # its own project instead (CHT-1949).

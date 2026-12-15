@@ -1,36 +1,39 @@
 import { describe, it, expect } from 'vitest';
-import { projectFitsTeam } from './project-team.js';
+import { projectFilterState } from './project-team.js';
 
 // CHT-1976: a project filter is sent beside a team only when the loaded
-// project list places it in that team.
-describe('projectFitsTeam', () => {
-  const projects = [
-    { id: 'eng', team_id: 'acme' },
-    { id: 'ops', team_id: 'acme' },
-  ];
+// project list is that team's and has the project.
+describe('projectFilterState', () => {
+  const acme = { projects: [{ id: 'eng' }, { id: 'ops' }], teamId: 'acme', failedTeamId: null };
 
-  it('accepts no project', () => {
-    expect(projectFitsTeam(projects, null, 'other')).toBe(true);
+  it('sends no project whatever the list', () => {
+    expect(projectFilterState(null, 'other', acme)).toBe('ok');
+    expect(projectFilterState(null, 'other', null)).toBe('ok');
   });
 
-  it("accepts a project of the team", () => {
-    expect(projectFitsTeam(projects, 'eng', 'acme')).toBe(true);
+  it("sends a project of the team's own list", () => {
+    expect(projectFilterState('eng', 'acme', acme)).toBe('ok');
   });
 
-  it('refuses a project the list places in another team (mid switch)', () => {
-    expect(projectFitsTeam(projects, 'eng', 'other')).toBe(false);
+  it("waits while the list is another team's (mid switch)", () => {
+    expect(projectFilterState('eng', 'other', acme)).toBe('wait');
   });
 
-  it('refuses a project the loaded list does not have', () => {
-    expect(projectFitsTeam(projects, 'app', 'acme')).toBe(false);
+  it('waits before any list is loaded', () => {
+    expect(projectFilterState('eng', 'acme', { projects: [], teamId: null, failedTeamId: null })).toBe('wait');
   });
 
-  it('does not block when no list is loaded', () => {
-    expect(projectFitsTeam([], 'eng', 'acme')).toBe(true);
-    expect(projectFitsTeam(undefined, 'eng', 'acme')).toBe(true);
+  // Review finding 1: an empty list was taken as "not loaded" and the
+  // stale project sent. Loaded for this team, it is a team with none.
+  it("does not send a project an empty list of this team's lacks", () => {
+    expect(projectFilterState('eng', 'empty', { projects: [], teamId: 'empty', failedTeamId: null })).toBe('missing');
   });
 
-  it('accepts a listed project without a team_id', () => {
-    expect(projectFitsTeam([{ id: 'eng' }], 'eng', 'acme')).toBe(true);
+  it("does not send a project the team's list lacks", () => {
+    expect(projectFilterState('app', 'acme', acme)).toBe('missing');
+  });
+
+  it("reports a failed load of this team's list", () => {
+    expect(projectFilterState('eng', 'other', { projects: [], teamId: null, failedTeamId: 'other' })).toBe('failed');
   });
 });
