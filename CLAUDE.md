@@ -229,7 +229,7 @@ new route gets wrong:
   that only *keys on* `team_id` for team-wide data or the directory, and
   never loads the row, answers `team_hidden()`: one 403, one text, which
   a missing team gets too. A `project_id` beside a URL team goes through
-  `visible_project_in_team` (body) or `project_filter_in_team[_or_none]`
+  `visible_project_in_team` (body) or `project_filter_in_team`
   (query filter), which pin it to that team (CHT-1807).
 - **Pass confinement to services.** A team-wide query a project-scoped
   agent may make narrows to `confined_project_id(user)`; never branch on

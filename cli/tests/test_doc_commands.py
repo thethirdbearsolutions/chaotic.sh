@@ -94,6 +94,32 @@ class TestDocList:
         # With --all, project_id kwarg should be None
         assert call_args[1].get('project_id') is None
 
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_doc_list_project_of_another_team(self, cli_runner, as_json):
+        """A current project from another team (a stale profile) answers
+        404 "Project not found", as the comment and activity feeds do
+        (CHT-1976): the command reports it and exits 1, no traceback, and
+        does not retry team-wide (only a 403 does that)."""
+        from cli.main import cli, client, APIError
+
+        error = APIError("Project not found")
+        error.status_code = 404
+        client.get_documents = MagicMock(side_effect=error)
+        client.get_me = MagicMock()
+
+        result = cli_runner.invoke(cli, ['doc', 'list'] + (['--json'] if as_json else []))
+
+        assert result.exit_code == 1, result.output
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert 'Traceback' not in result.output
+        if as_json:
+            assert json.loads(result.stdout)["error"] == "Project not found"
+        else:
+            assert 'Error: Project not found' in result.output
+        client.get_documents.assert_called_once()
+        assert client.get_documents.call_args[1].get('project_id') == 'test-project-123'
+        client.get_me.assert_not_called()
+
 
 class TestDocCreate:
     """Tests for doc create command."""

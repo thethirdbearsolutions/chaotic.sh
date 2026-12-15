@@ -128,6 +128,28 @@ class TestTeamActivities:
 
 
 @pytest.mark.asyncio
+class TestTeamComments:
+    async def test_project_of_another_team(self, client, world):
+        def call(headers):
+            async def go(team, project):
+                return await client.get(
+                    f"/api/issues/comments?team_id={team}&project_id={project}", headers=headers,
+                )
+            return go
+
+        for caller in ("both_teams", "own_elsewhere"):
+            headers, team, project = world[caller]
+            response = await call(headers)(team, project)
+            assert response.status_code == 404, (caller, response.text)
+            assert response.json() == {"detail": "Project not found"}
+
+        for caller in ("a_agent", "b_only"):
+            headers, team, project = world[caller]
+            response = await _same_as_missing(client, call(headers), headers, team, project)
+            assert response.status_code == 403, (caller, response.text)
+
+
+@pytest.mark.asyncio
 class TestListDocuments:
     async def test_project_of_another_team(self, client, world):
         def call(headers):
@@ -135,12 +157,14 @@ class TestListDocuments:
                 return await client.get(f"/api/teams/{team}/documents?project_id={project}", headers=headers)
             return go
 
-        # A project the caller sees, named under another team, lists
-        # nothing: neither team's documents.
+        # A project the caller sees, named under another team, answers
+        # 404 as the comment and activity feeds do (CHT-1976; it used to
+        # be 200 [], which read as "this project has no documents").
         for caller in ("both_teams", "own_elsewhere"):
             headers, team, project = world[caller]
             response = await call(headers)(team, project)
-            assert response.status_code == 200 and response.json() == [], (caller, response.text)
+            assert response.status_code == 404, (caller, response.text)
+            assert response.json() == {"detail": "Project not found"}
 
         for caller in ("a_agent", "b_only"):
             headers, team, project = world[caller]

@@ -116,10 +116,10 @@ class TestRefused:
             # The comment feed answers like the activity feed (CHT-1952), a
             # 404 that does not rest on its SQL's team pin alone.
             f"/api/issues/comments?team_id={other.id}&project_id={test_project.id}",
+            # And the document list, which used to answer 200 [] (CHT-1976).
+            f"/api/teams/{other.id}/documents?project_id={test_project.id}",
         ):
             assert (await client.get(path, headers=headers)).status_code == 404, path
-        listed = await client.get(f"/api/teams/{other.id}/documents?project_id={test_project.id}", headers=headers)
-        assert listed.status_code == 200 and listed.json() == []
         assert (await client.get(f"/api/teams/{other.id}/projects", headers=headers)).status_code == 403
 
     async def test_team_level_document(self, client, proj_agent, test_document):

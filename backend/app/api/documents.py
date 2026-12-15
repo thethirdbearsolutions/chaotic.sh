@@ -7,7 +7,7 @@ from app.api.deps import (
 )
 from app.api.visibility import (
     team_data_refused,
-    can_see_label, can_see_project, not_found, project_filter_in_team_or_none, visible_document, visible_issue, visible_project_in_team, visible_sprint,
+    can_see_label, can_see_project, not_found, project_filter_in_team, visible_document, visible_issue, visible_project_in_team, visible_sprint,
 )
 from app.api.issues import ensure_utc, issues_to_responses
 from app.schemas.document import (
@@ -166,15 +166,16 @@ async def list_documents(
     document_service = DocumentService()
 
     # A project filter is the project-confined path: project access is
-    # enough, and a project the caller sees in another team lists nothing
-    # (CHT-1807 pins it here rather than leaving it to list_filtered's
-    # team filter). Without one the listing is team-wide, which a
-    # project-scoped agent may not read (CHT-1780). A sprint filter alone
-    # does not confine: a team-level document may carry any sprint.
+    # enough, pinned to the URL's team (CHT-1807). A project the caller
+    # sees in another team answers 404, as on the comment and activity
+    # feeds (CHT-1976; it used to list nothing). Without one the listing
+    # is team-wide, which a project-scoped agent may not read (CHT-1780).
+    # A sprint filter alone does not confine: a team-level document may
+    # carry any sprint.
     if project_id:
-        project = await project_filter_in_team_or_none(current_user, project_id, team_id)
-        if project is None:
-            return []
+        await project_filter_in_team(
+            current_user, project_id, team_id, elsewhere_detail="Project not found",
+        )
     elif not await can_read_team_data(current_user, team_id):
         raise await team_data_refused(current_user, team_id)
 
