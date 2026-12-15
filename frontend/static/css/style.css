@@ -12578,3 +12578,9 @@ body.theme-light .lease-lapsed { color: #9a6700; }
     line-height: 1.5;
 }
 .inbox-row-resolved-tag svg { width: 12px; height: 12px; }
+/* Phones: the title line is a block there; keep the pill on it, the
+   title giving way, so a settled row is no taller than its neighbours. */
+@media (max-width: 768px) {
+    .inbox-row-resolved .inbox-row-text { display: flex; align-items: center; gap: 6px; }
+    .inbox-row-resolved .inbox-row-title { min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; overflow: hidden; }
+}

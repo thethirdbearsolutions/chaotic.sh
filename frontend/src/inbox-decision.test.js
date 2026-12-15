@@ -20,6 +20,8 @@ vi.mock('./api.js', () => ({
         getLimboStatus: vi.fn(),
         approveAttestation: vi.fn(() => Promise.resolve({})),
         completeGateRitual: vi.fn(() => Promise.resolve({})),
+        getIssue: vi.fn(() => Promise.resolve({ id: 'issue' })),
+        getDocument: vi.fn(() => Promise.resolve({ id: 'doc' })),
     },
 }));
 vi.mock('./ui.js', () => ({
@@ -822,16 +824,49 @@ describe('a settled entry (CHT-1942)', () => {
         expect(labels(row(ASSIGNED.id))).toEqual(['Reassign back to Ada', 'Open APP-3', 'Archive']);
     });
 
-    it('marks a resolved assignment as settled and offers no Reassign back', () => {
+    it('marks a resolved assignment as settled and offers no Reassign back', async () => {
         const el = show(SETTLED);
         expect(el.classList.contains('inbox-row-resolved')).toBe(true);
         expect(el.classList.contains('inbox-row-unread')).toBe(false);
-        expect(el.querySelector('.inbox-row-resolved-tag').textContent).toBe('Resolved');
+        const tag = el.querySelector('.inbox-row-resolved-tag');
+        expect(tag.textContent).toBe('Resolved: nothing is waiting on you');
+        expect(tag.querySelector('.sr-only').textContent).toBe(': nothing is waiting on you');
         expect(el.querySelector('[data-action="reassign-inbox-entry"]')).toBeNull();
         expect(el.querySelector('[data-action="mark-inbox-read"]')).toBeNull();
-        // Only deleting the ticket settles an assignment: Open would 404.
+        const status = el.querySelector('.inbox-decision-status');
+        expect(status.getAttribute('role')).toBe('status');
+        expect(status.textContent).toBe('Resolved. Nothing is waiting on you here.');
+        // Open waits until the ticket is known to be there.
+        expect(labels(el)).toEqual(['Archive']);
+        expect(api.getIssue).toHaveBeenCalledWith('issue-3');
+        await flush();
+        expect(labels(row(SETTLED.id))).toEqual(['Open APP-3', 'Archive']);
+    });
+
+    it('says the ticket was deleted, with no Open, when it answers 404', async () => {
+        api.getIssue.mockRejectedValueOnce(Object.assign(new Error('Issue not found'), { status: 404 }));
+        show(SETTLED);
+        await flush();
+        const el = row(SETTLED.id);
         expect(el.querySelector('.inbox-decision-status').textContent).toBe('Resolved: the ticket was deleted.');
         expect(labels(el)).toEqual(['Archive']);
+    });
+
+    it('offers Open when the check fails for another reason', async () => {
+        api.getIssue.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503 }));
+        show(SETTLED);
+        await flush();
+        expect(labels(row(SETTLED.id))).toEqual(['Open APP-3', 'Archive']);
+    });
+
+    it('does not infer deletion from the kind (CHT-2279: a close may settle an assignment)', async () => {
+        // The server may one day settle an assignment when its ticket
+        // closes: a settled assignment whose ticket is there keeps Open.
+        show(SETTLED);
+        await flush();
+        const el = row(SETTLED.id);
+        expect(el.textContent).not.toContain('deleted');
+        expect(el.querySelector('[data-action="open-inbox-full"]')).not.toBeNull();
     });
 
     it('keeps the ticket id in the header, with the Resolved pill after the title', () => {
@@ -839,17 +874,21 @@ describe('a settled entry (CHT-1942)', () => {
         expect(el.querySelector('.inbox-row-source').textContent).toBe('APP-3');
         expect(el.querySelector('.inbox-row-header .inbox-row-resolved-tag')).toBeNull();
         const tag = el.querySelector('.inbox-row-text .inbox-row-resolved-tag');
-        expect(tag.textContent.trim()).toBe('Resolved');
+        expect(tag.textContent).toContain('Resolved');
         expect(tag.previousElementSibling.classList.contains('inbox-row-title')).toBe(true);
         const review = show({ ...REVIEW, state: 'resolved' });
         expect(review.querySelector('.inbox-row-source').textContent).toBe('PRJ-7');
     });
 
-    it('says a settled mention on a document was deleted, with no Open', () => {
-        const el = show({
+    it('says a settled mention on a deleted document was deleted, with no Open', async () => {
+        api.getDocument.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+        const doc = {
             ...SETTLED, id: 'e-doc', kind: 'mention', issue_id: null, issue_identifier: null,
             document_id: 'doc-1', document_title: 'Runbook',
-        });
+        };
+        show(doc);
+        await flush();
+        const el = row(doc.id);
         expect(el.querySelector('.inbox-decision-status').textContent).toBe('Resolved: the document was deleted.');
         expect(el.querySelector('[data-action="open-inbox-full"]')).toBeNull();
     });
@@ -893,7 +932,9 @@ describe('a settled entry (CHT-1942)', () => {
         const now = row(REVIEW.id);
         expect(now.querySelector('[data-action="approve-inbox-entry"]')).toBeNull();
         expect(now.querySelector('[data-action="send-back-inbox-entry"]')).toBeNull();
-        expect(now.textContent).toContain('Already decided.');
+        expect(now.textContent).toContain('Resolved. Nothing is waiting on you here.');
+        expect(now.textContent).not.toContain('Already decided');
+        expect(now.querySelector('.inbox-decision-status').getAttribute('role')).toBe('status');
         // The attestation, its note and what the ritual asks stay, read-only.
         expect(now.querySelector('.inbox-expanded-source').textContent).toContain('builder-bot attested');
         expect(now.querySelector('.inbox-expanded-body').textContent).toContain(NOTE);
@@ -919,7 +960,20 @@ describe('a settled entry (CHT-1942)', () => {
         const now = row(REVIEW.id);
         expect(now.querySelector('[data-action="retry-inbox-decision"]')).toBeNull();
         expect(now.querySelector('.inbox-expanded-body').textContent).toContain(NOTE);
-        expect(now.textContent).toContain('Already decided.');
+        expect(now.textContent).toContain('Resolved. Nothing is waiting on you here.');
+        // Not a 404: the ticket may well be there, so Open stays.
+        expect(now.querySelector('[data-action="open-inbox-full"]')).not.toBeNull();
+    });
+
+    it('hides Open on a settled review whose ticket was deleted', async () => {
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        api.getTicketRitualsStatus.mockRejectedValueOnce(Object.assign(new Error('Issue not found'), { status: 404 }));
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        await flush();
+        const now = row(REVIEW.id);
+        expect(now.querySelector('[data-action="open-inbox-full"]')).toBeNull();
+        expect(now.querySelector('.inbox-decision-status').textContent).toBe('Resolved: the ticket was deleted.');
+        expect(now.querySelector('.inbox-expanded-body').textContent).toContain(NOTE);
     });
 
     it('closes the Reassign back dialog when its entry is resolved', () => {
@@ -933,6 +987,118 @@ describe('a settled entry (CHT-1942)', () => {
         expect(closeModal).toHaveBeenCalled();
         expect(showToast).toHaveBeenCalledWith(expect.stringContaining('resolved in the meantime'), 'warning');
         isModalOpen.mockReturnValue(false);
+    });
+
+    it('says nothing about a Reassign back dialog that was already closed', () => {
+        setInboxEntries([ASSIGNED]);
+        renderInbox();
+        openReassignInboxDialog(ASSIGNED.id);
+        // Cancelled: the overlay is hidden, its form is still in the DOM.
+        expect(document.getElementById('inbox-reassign-form')).not.toBeNull();
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [ASSIGNED.id], count: 1 });
+        expect(closeModal).not.toHaveBeenCalled();
+        expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('closes the Comment dialog when its entry is resolved', async () => {
+        const { isModalOpen } = uiMocks;
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        showInboxCommentModal(REVIEW.id);
+        expect(document.getElementById('inbox-comment-form')).not.toBeNull();
+        isModalOpen.mockReturnValue(true);
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        expect(closeModal).toHaveBeenCalledTimes(1);
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining('resolved in the meantime'), 'warning');
+        isModalOpen.mockReturnValue(false);
+    });
+
+    it('closes the Send back dialog when its entry is resolved', async () => {
+        const { isModalOpen } = uiMocks;
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        showRejectTicketRitualModal.mockImplementationOnce(() => {
+            document.getElementById('modal-content').innerHTML = '<form id="reject-ticket-ritual-form"><button type="submit">Reject</button></form>';
+        });
+        press('send-back-inbox-entry', { entryId: REVIEW.id, ritualId: 'rit-1', issueId: 'issue-7', ritualName: 'design-review' });
+        isModalOpen.mockReturnValue(true);
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        expect(closeModal).toHaveBeenCalledTimes(1);
+        isModalOpen.mockReturnValue(false);
+    });
+
+    it('leaves a dialog whose own request is running to finish it', async () => {
+        const { isModalOpen } = uiMocks;
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        showRejectTicketRitualModal.mockImplementationOnce(() => {
+            document.getElementById('modal-content').innerHTML = '<form id="reject-ticket-ritual-form"><button type="submit" disabled>Reject</button></form>';
+        });
+        press('send-back-inbox-entry', { entryId: REVIEW.id, ritualId: 'rit-1', issueId: 'issue-7', ritualName: 'design-review' });
+        isModalOpen.mockReturnValue(true);
+        api.getTicketRitualsStatus.mockClear();
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        expect(closeModal).not.toHaveBeenCalled();
+        expect(showToast).not.toHaveBeenCalled();
+        expect(api.getTicketRitualsStatus).not.toHaveBeenCalled();
+        expect(row(REVIEW.id).classList.contains('inbox-row-resolved')).toBe(false);
+        isModalOpen.mockReturnValue(false);
+    });
+
+    it('lets the reader\'s own approve finish the row, not its resolved event', async () => {
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        let answer;
+        api.approveTicketRitual.mockReturnValueOnce(new Promise(r => { answer = r; }));
+        const deciding = decideInboxEntry(REVIEW.id);
+        api.getTicketRitualsStatus.mockClear();
+        // The server settles the entry and its event beats the HTTP answer.
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        const busy = row(REVIEW.id);
+        expect(busy.classList.contains('inbox-row-resolved')).toBe(false);
+        expect(busy.querySelector('[data-action="approve-inbox-entry"]').getAttribute('aria-busy')).toBe('true');
+        expect(api.getTicketRitualsStatus).not.toHaveBeenCalled();
+        api.getInbox.mockResolvedValueOnce([]); // the refetch the event starts
+        await loadInbox({ background: true });
+        expect(row(REVIEW.id).classList.contains('inbox-row-resolved')).toBe(false);
+        answer({});
+        expect(await deciding).toBe(true);
+        expect(api.archiveInbox).toHaveBeenCalledWith(REVIEW.id);
+        expect(showToast).toHaveBeenCalledTimes(1); // the approve's own, no second
+        expect(api.getTicketRitualsStatus).not.toHaveBeenCalled();
+    });
+
+    it('settles the row once the reader\'s own approve fails', async () => {
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        let fail;
+        api.approveTicketRitual.mockReturnValueOnce(new Promise((_, rej) => { fail = rej; }));
+        const deciding = decideInboxEntry(REVIEW.id);
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        const done = { ...RITUAL, attestation: { ...RITUAL.attestation, approved_at: 'x', approved_by_name: 'carol' } };
+        api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [], completed_rituals: [done] });
+        fail(Object.assign(new Error('Already decided'), { status: 409 }));
+        expect(await deciding).toBe(false);
+        await flush();
+        const el = row(REVIEW.id);
+        expect(el.classList.contains('inbox-row-resolved')).toBe(true);
+        expect(el.textContent).toContain('Already decided by carol');
+    });
+
+    it('keeps the open row, settled, when a capped resolved event did not name it', async () => {
+        show(ASSIGNED);
+        // 150 settled, 100 named, the open row not among them.
+        const ids = Array.from({ length: 100 }, (_, i) => `other-${i}`);
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids, count: 150 });
+        expect(row(ASSIGNED.id).classList.contains('inbox-row-resolved')).toBe(false); // as is until the refetch
+        api.getInbox.mockResolvedValueOnce([]);
+        await loadInbox({ background: true });
+        const el = row(ASSIGNED.id);
+        expect(el).toBeDefined();
+        expect(el.classList.contains('inbox-row-resolved')).toBe(true);
+        expect(el.querySelector('[data-action="reassign-inbox-entry"]')).toBeNull();
+    });
+
+    it('drops the open row a refetch no longer lists when no event was capped', async () => {
+        show(ASSIGNED);
+        api.getInbox.mockResolvedValueOnce([]);
+        await loadInbox({ background: true });
+        expect(row(ASSIGNED.id)).toBeUndefined();
     });
 
     it('leaves a Reassign back dialog open when another entry is resolved', () => {

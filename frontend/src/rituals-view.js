@@ -338,6 +338,11 @@ export async function handleRejectTicketRitual(event, ritualId, issueId, ritualN
         showToast('A rejection needs a reason.', 'error');
         return false;
     }
+    // One request at a time, as for a sign-off; the Inbox also reads the
+    // disabled button as the reader's own action running (CHT-1942).
+    const submit = event.target?.querySelector?.('button[type="submit"]');
+    if (submit?.disabled) return false;
+    if (submit) submit.disabled = true;
     try {
         await api.rejectTicketRitual(ritualId, issueId, note);
         showToast(`"${ritualName}" rejected. The attester has been told why.`, 'success');
@@ -345,6 +350,8 @@ export async function handleRejectTicketRitual(event, ritualId, issueId, ritualN
         if (onRejected) await onRejected();
     } catch (e) {
         showApiError('reject ritual', e);
+    } finally {
+        if (submit) submit.disabled = false;
     }
     return false;
 }
