@@ -1210,6 +1210,13 @@ class TestDocs:
         _, kwargs = client.get_documents.call_args
         assert kwargs["limit"] == 6  # limit+1 truncation probe
 
+    async def test_doc_list_project_of_another_team_is_an_error(self, mcp_mod):
+        """A current project from another team answers 404 (CHT-1976):
+        the tool returns the error envelope rather than an empty list."""
+        from cli.main import client
+        client.get_documents = MagicMock(side_effect=APIError("Project not found", status_code=404))
+        assert await mcp_mod.doc_list() == {"error": {"message": "Project not found", "http_status": 404}}
+
     async def test_doc_list_empty_returns_empty_list(self, mcp_mod):
         from cli.main import client
         client.get_documents = MagicMock(return_value=None)

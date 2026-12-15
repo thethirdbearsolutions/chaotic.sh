@@ -187,16 +187,6 @@ async def project_filter_in_team(user, project_id: str, team_id: str, *, elsewhe
     return project
 
 
-async def project_filter_in_team_or_none(user, project_id: str, team_id: str):
-    """``project_filter_in_team`` for a listing that answers a visible
-    project of another team with nothing: the project, None for that
-    case, ``team_hidden()`` when it is missing or hidden."""
-    project, here = await _project_in_team(user, project_id, team_id)
-    if project is None:
-        raise team_hidden()
-    return project if here else None
-
-
 async def _project_of(row):
     from app.services.project_service import ProjectService
 

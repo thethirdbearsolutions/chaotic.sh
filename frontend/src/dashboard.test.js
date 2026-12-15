@@ -12,6 +12,7 @@ vi.mock('./api.js', () => ({
         getTeamActivities: vi.fn(),
         getIssues: vi.fn(),
         getCurrentSprint: vi.fn(),
+        getProjects: vi.fn(),
     },
 }));
 
@@ -64,7 +65,7 @@ import { getCurrentUser, getCurrentTeam, getCurrentProject, getCurrentView, setD
 import { renderIssueRow } from './issue-list.js';
 import { formatActivityText, formatActivityActor, getActivityIcon } from './issue-detail-view.js';
 import { registerActions } from './event-delegation.js';
-import { setProjects } from './projects.js';
+import { setProjects, loadProjects } from './projects.js';
 import {
     getMyIssues,
     setMyIssues,
@@ -352,6 +353,105 @@ describe('dashboard module', () => {
             await loadDashboardActivity();
 
             expect(api.getTeamActivities).not.toHaveBeenCalled();
+        });
+
+        // CHT-1976: the feed answers a project of another team with 404.
+        describe('across a team switch', () => {
+            const html = () => document.getElementById('dashboard-activity-list').innerHTML;
+
+            afterEach(() => {
+                getCurrentProject.mockReturnValue(null);
+                setProjects([]);
+            });
+
+            it("sends nothing while the project list is still the old team's, and shows no old rows", async () => {
+                api.getTeamActivities.mockResolvedValue([{ id: 'a1', activity_type: 'updated', user_name: 'Alice' }]);
+                await loadDashboardActivity();
+
+                getCurrentTeam.mockReturnValue({ id: 'other' });
+                setProjects([{ id: 'eng' }], 'team-1'); // not yet replaced
+                getCurrentProject.mockReturnValue('eng');
+                api.getTeamActivities.mockClear();
+                await loadDashboardActivity();
+
+                expect(api.getTeamActivities).not.toHaveBeenCalled();
+                expect(getDashboardActivities()).toEqual([]);
+                expect(html()).toContain('Loading activity');
+                expect(html()).not.toContain('Failed to load activity');
+            });
+
+            // Review finding 1: an empty list read as "not loaded".
+            it("a team with no projects is not asked for the previous team's project", async () => {
+                getCurrentTeam.mockReturnValue({ id: 'empty' });
+                setProjects([], 'empty');
+                getCurrentProject.mockReturnValue('eng');
+
+                await loadDashboardActivity();
+
+                expect(api.getTeamActivities).not.toHaveBeenCalled();
+                expect(html()).toContain('Project not found in this team');
+            });
+
+            // Review finding 2: a failed project load kept the old list.
+            it('a failed project list empties the feed and Retry reloads projects first', async () => {
+                api.getTeamActivities.mockResolvedValue([{ id: 'a1', activity_type: 'updated', user_name: 'Alice' }]);
+                setProjects([{ id: 'eng' }], 'team-1');
+                getCurrentProject.mockReturnValue('eng');
+                await loadDashboardActivity();
+                expect(getDashboardActivities().map(a => a.id)).toEqual(['a1']);
+
+                getCurrentTeam.mockReturnValue({ id: 'other' });
+                api.getProjects.mockRejectedValue(new Error('offline'));
+                await loadProjects();
+                api.getTeamActivities.mockClear();
+                await loadDashboardActivity();
+
+                expect(api.getTeamActivities).not.toHaveBeenCalled();
+                expect(getDashboardActivities()).toEqual([]);
+                expect(html()).toContain('Failed to load activity');
+                expect(html()).toContain('data-action="retry-dashboard-activity"');
+
+                api.getProjects.mockClear();
+                await dashboardActions['retry-dashboard-activity']();
+                expect(api.getProjects).toHaveBeenCalledWith('other');
+            });
+
+            it("sends the project once the list is the team's own", async () => {
+                setProjects([{ id: 'eng' }], 'team-1');
+                getCurrentProject.mockReturnValue('eng');
+                api.getTeamActivities.mockResolvedValue([]);
+
+                await loadDashboardActivity();
+
+                expect(api.getTeamActivities).toHaveBeenCalledWith('team-1', 0, 10, { projectId: 'eng' });
+            });
+
+            it('a superseded failure for the team being left paints no error', async () => {
+                let rejectOld;
+                api.getTeamActivities.mockImplementationOnce(() => new Promise((_r, reject) => { rejectOld = reject; }));
+                const oldLoad = loadDashboardActivity();
+
+                api.getTeamActivities.mockResolvedValue([{ id: 'a2', activity_type: 'updated', user_name: 'Bob' }]);
+                await loadDashboardActivity();
+                rejectOld(new Error('Project not found'));
+                await oldLoad;
+
+                expect(html()).not.toContain('Failed to load activity');
+                expect(getDashboardActivities().map(a => a.id)).toEqual(['a2']);
+            });
+
+            it('drops a response that lands after the team changed', async () => {
+                let resolveOld;
+                api.getTeamActivities.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
+                const before = getDashboardActivities();
+                const oldLoad = loadDashboardActivity();
+
+                getCurrentTeam.mockReturnValue({ id: 'other' });
+                resolveOld([{ id: 'a1', activity_type: 'updated', user_name: 'Alice' }]);
+                await oldLoad;
+
+                expect(getDashboardActivities()).toBe(before);
+            });
         });
     });
 

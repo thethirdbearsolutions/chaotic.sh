@@ -13,7 +13,8 @@ import {
 } from './storage.js';
 import { getCurrentTeam, getCurrentProject, getCurrentView, setSelectedDocIndex, subscribe } from './state.js';
 import { registerActions } from './event-delegation.js';
-import { getProjects, getSavedProjectId } from './projects.js';
+import { getProjects, getSavedProjectId, projectListState, loadProjects } from './projects.js';
+import { projectFilterState } from './project-team.js';
 import { renderCommentContent, renderDescriptionContent } from './rich-text.js';
 import { marked } from 'marked';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
@@ -45,7 +46,6 @@ function stripMarkdown(text) {
 // Module state
 let documents = [];  // Raw documents from API
 let filteredDocs = [];  // After search/filter/sort
-let currentTeamId = null;  // Team ID for fetching
 let selectedDocIds = new Set();
 let currentViewMode = 'list';  // 'list' or 'grid'
 let isSelectionMode = false;  // Selection mode for bulk operations
@@ -269,20 +269,28 @@ let loadDocumentsRequestId = 0;
  * Re-fetch documents from server with current project filter, then re-render.
  */
 export async function fetchDocumentsForCurrentProject() {
-  const teamId = currentTeamId || getCurrentTeam()?.id;
+  // The current team, never the one the last loadDocuments() used: during
+  // a team switch the project subscriber fires before the view reloads,
+  // and pairing the old team with the new project answers 404 (CHT-1976).
+  const teamId = getCurrentTeam()?.id;
   if (!teamId) return;
 
+  // Bumped before the check below, so a skipped load still supersedes
+  // one in flight for the team being left.
   const requestId = ++loadDocumentsRequestId;
 
   const projectFilter = getCurrentProject() || null;
+  if (!projectFilterSendable(projectFilter, teamId)) return;
   try {
     const fetched = await api.getDocuments(teamId, projectFilter);
     if (requestId !== loadDocumentsRequestId) return; // a newer documents load has since started — drop this stale response
+    if (teamSwitchedFrom(teamId)) return; // the team changed under it (CHT-1976)
     rememberResult('documents', `${teamId}|${projectFilter ?? ''}`, fetched);
     documents = fetched;
     filterDocuments();
   } catch (e) {
     if (requestId !== loadDocumentsRequestId) return;
+    if (teamSwitchedFrom(teamId)) return;
     // CHT-1224: was showApiError-only — the stale skeleton/list stayed on
     // screen with no indication the refresh failed. Render a persistent
     // error + Retry cta like loadDocuments() does.
@@ -298,6 +306,59 @@ export async function fetchDocumentsForCurrentProject() {
     }
     showApiError('load documents', e);
   }
+}
+
+/** True when `teamId` is no longer the current team (CHT-1976). */
+function teamSwitchedFrom(teamId) {
+  return getCurrentTeam()?.id !== teamId;
+}
+
+const DOCUMENTS_SKELETON = Array(4).fill(0).map(() => `
+        <div class="skeleton-list-item">
+            <div style="width: 24px"><div class="skeleton" style="width: 24px; height: 24px; border-radius: 4px;"></div></div>
+            <div style="flex: 1">
+                <div class="skeleton skeleton-title"></div>
+                <div class="skeleton skeleton-meta" style="margin-top: 6px;"></div>
+            </div>
+        </div>
+    `).join('');
+
+/**
+ * Whether the document list may be asked for `projectId` beside `teamId`
+ * (CHT-1976): the server answers a project of another team with 404.
+ * When it may not, the list is emptied, so neither the rows nor keyboard
+ * selection are the previous team's, and the list says why:
+ * - the team's project list is still loading (mid team switch): the
+ *   skeleton, since the load that follows it paints;
+ * - the list is the team's and the project is not in it: an empty state;
+ * - the team's project list failed to load: the error state, whose Retry
+ *   reloads the projects first. loadProjects() already showed the toast.
+ */
+function projectFilterSendable(projectId, teamId) {
+  const state = projectFilterState(projectId, teamId, projectId ? projectListState() : null);
+  if (state === 'ok') return true;
+  documents = [];
+  filteredDocs = [];
+  const listEl = document.getElementById('documents-list');
+  if (!listEl) return false;
+  if (state === 'wait') {
+    listEl.innerHTML = DOCUMENTS_SKELETON;
+  } else if (state === 'missing') {
+    listEl.innerHTML = renderEmptyState({
+      icon: EMPTY_ICONS.documents,
+      heading: 'Project not found in this team',
+      description: 'Pick a project in the sidebar, or All projects',
+    });
+  } else {
+    listEl.innerHTML = renderEmptyState({
+      icon: EMPTY_ICONS.documents,
+      heading: 'Failed to load documents',
+      description: "This team's projects could not be loaded. Check your connection and try again",
+      cta: { label: 'Retry', action: 'retry-load-documents' },
+      variant: 'error',
+    });
+  }
+  return false;
 }
 
 // React to project changes when documents view is active (CHT-1083)
@@ -323,7 +384,6 @@ export async function loadDocuments(teamId, projectId = null, { fromMemory = fal
   }
   if (!teamId) return;
 
-  currentTeamId = teamId;
   setSelectedDocIndex(-1);
 
   const requestId = ++loadDocumentsRequestId;
@@ -332,6 +392,8 @@ export async function loadDocuments(teamId, projectId = null, { fromMemory = fal
   if (projectId === null) {
     projectId = getCurrentProject() || null;
   }
+  // A project of another team answers 404 (CHT-1976).
+  if (!projectFilterSendable(projectId, teamId)) return;
 
   // A revisit paints the documents shown last time for this team and
   // project at once, and the request below refreshes them (CHT-1973).
@@ -343,20 +405,13 @@ export async function loadDocuments(teamId, projectId = null, { fromMemory = fal
     documents = shown;
     filterDocuments();
   } else if (listEl) {
-    listEl.innerHTML = Array(4).fill(0).map(() => `
-        <div class="skeleton-list-item">
-            <div style="width: 24px"><div class="skeleton" style="width: 24px; height: 24px; border-radius: 4px;"></div></div>
-            <div style="flex: 1">
-                <div class="skeleton skeleton-title"></div>
-                <div class="skeleton skeleton-meta" style="margin-top: 6px;"></div>
-            </div>
-        </div>
-    `).join('');
+    listEl.innerHTML = DOCUMENTS_SKELETON;
   }
 
   try {
     const fetched = await api.getDocuments(teamId, projectId);
     if (requestId !== loadDocumentsRequestId) return; // a newer documents load has since started — drop this stale response
+    if (teamSwitchedFrom(teamId)) return;
     rememberResult('documents', key, fetched);
     // Unchanged since the paint above: skip a second render.
     const unchanged = shown && sameResult(documents, fetched);
@@ -373,6 +428,7 @@ export async function loadDocuments(teamId, projectId = null, { fromMemory = fal
     if (!unchanged) filterDocuments();  // Apply search/sort and render
   } catch (e) {
     if (requestId !== loadDocumentsRequestId) return;
+    if (teamSwitchedFrom(teamId)) return;
     // CHT-1224: was clearing the skeleton to '' (CHT-1047) — worse than the
     // skeleton, since it left no message at all once the 3s toast passed,
     // indistinguishable from a team with zero documents. Render a persistent
@@ -405,7 +461,7 @@ export function refreshDocumentsListIfActive() {
   // or every document/comment event while any detail is open would re-fetch
   // and rebuild the hidden list for nothing.
   if (!document.getElementById('document-detail-view')?.classList.contains('hidden')) return;
-  const teamId = currentTeamId || getCurrentTeam()?.id;
+  const teamId = getCurrentTeam()?.id;
   if (!teamId) return;
   loadDocuments(teamId).catch(e => console.error('Failed to refresh documents list:', e));
 }
@@ -1931,8 +1987,12 @@ registerActions({
     'set-doc-editor-mode': (_event, data) => {
         setDocEditorMode(data.target, data.mode);
     },
-    'retry-load-documents': () => {
-        loadDocuments(currentTeamId);
+    'retry-load-documents': async () => {
+        // A failed project list is what stopped the load (CHT-1976):
+        // reload it first, or the retry stops at the same place.
+        const teamId = getCurrentTeam()?.id;
+        if (teamId && projectListState().failedTeamId === teamId) await loadProjects();
+        loadDocuments(getCurrentTeam()?.id);
     },
     'retry-document-comments': (_event, data) => {
         // Simplest correct fix for the comments-fetch failure: re-run the

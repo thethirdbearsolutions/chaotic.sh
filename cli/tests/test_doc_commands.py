@@ -94,6 +94,121 @@ class TestDocList:
         # With --all, project_id kwarg should be None
         assert call_args[1].get('project_id') is None
 
+    STALE_HINT = (
+        "Project not found in team ENG: your current project may belong to another team. "
+        "Run `chaotic project use <key>` to pick one of this team's projects, "
+        "`chaotic team use <team>` to switch to the project's team, or pass --project or --all."
+    )
+
+    @staticmethod
+    def _not_found(message):
+        from cli.main import APIError
+        error = APIError(message)
+        error.status_code = 404
+        error.detail = message
+        return error
+
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_doc_list_project_of_another_team(self, cli_runner, as_json):
+        """A current project from another team (a stale profile) answers
+        404 "Project not found", as the comment and activity feeds do
+        (CHT-1976). The command says why and what to do, exits 1 with no
+        traceback, and does not retry team-wide (only a 403 does that)."""
+        from cli.main import cli, client
+
+        client.get_documents = MagicMock(side_effect=self._not_found("Project not found"))
+        client.get_team = MagicMock(return_value={"id": "test-team-123", "key": "ENG", "name": "Engineering"})
+        client.get_me = MagicMock()
+
+        result = cli_runner.invoke(cli, ['doc', 'list'] + (['--json'] if as_json else []))
+
+        assert result.exit_code == 1, result.output
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert 'Traceback' not in result.output
+        if as_json:
+            # The CLI's own code, not one the server sent (CHT-1976 review).
+            assert json.loads(result.stdout) == {"error": self.STALE_HINT, "error_code": "stale_current_project"}
+        else:
+            assert ' '.join(result.output.split()) == f"Error: {self.STALE_HINT}"
+        client.get_documents.assert_called_once()
+        assert client.get_documents.call_args[1].get('project_id') == 'test-project-123'
+        client.get_me.assert_not_called()
+
+    def test_doc_list_project_of_another_team_without_team_lookup(self, cli_runner):
+        """The hint does not depend on the team lookup succeeding."""
+        from cli.main import cli, client, APIError
+
+        client.get_documents = MagicMock(side_effect=self._not_found("Project not found"))
+        client.get_team = MagicMock(side_effect=APIError("boom"))
+
+        result = cli_runner.invoke(cli, ['doc', 'list'])
+
+        assert result.exit_code == 1
+        assert "Project not found in the current team" in ' '.join(result.output.split())
+
+    def test_doc_list_sprint_not_found_is_not_the_stale_project_hint(self, cli_runner):
+        """Only the project filter's 404 gets the hint: a sprint deleted
+        since it was resolved answers 404 "Sprint not found" (CHT-1976
+        review)."""
+        from cli.main import cli, client
+
+        client.get_documents = MagicMock(side_effect=self._not_found("Sprint not found"))
+        client.get_team = MagicMock()
+
+        with patch('cli.main.resolve_sprint_id', return_value='sprint-1'):
+            result = cli_runner.invoke(cli, ['doc', 'list', '--sprint', 'current', '--json'])
+
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == {"error": "Sprint not found"}
+        client.get_team.assert_not_called()
+
+    def test_doc_list_explicit_project_keeps_server_message(self, cli_runner):
+        """--project is resolved in the current team: a 404 there is not
+        about a stale profile, so it is passed through as is."""
+        from cli.main import cli, client
+
+        client.get_documents = MagicMock(side_effect=self._not_found("Project not found"))
+
+        with patch('cli.main.resolve_project_id', return_value='proj-eng'):
+            result = cli_runner.invoke(cli, ['doc', 'list', '--project', 'ENG'])
+
+        assert result.exit_code == 1
+        assert 'Error: Project not found' in result.output
+        assert 'current project' not in result.output
+
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_doc_list_all_with_sprint_needs_a_project(self, cli_runner, as_json):
+        """--all has no project to resolve --sprint in; it used to resolve it
+        against the current project, which may be another team's, and list
+        nothing (CHT-1976 review)."""
+        from cli.main import cli, client
+
+        client.get_documents = MagicMock(return_value=[])
+        resolve = MagicMock(return_value='sprint-1')
+
+        with patch('cli.main.resolve_sprint_id', resolve):
+            result = cli_runner.invoke(cli, ['doc', 'list', '--all', '--sprint', 'current'] + (['--json'] if as_json else []))
+
+        assert result.exit_code == 2, result.output
+        assert '--sprint names a sprint of one project: drop --all, or pass --project.' in result.output
+        if as_json:
+            assert json.loads(result.stdout)["error_code"] == "usage_error"
+        resolve.assert_not_called()
+        client.get_documents.assert_not_called()
+
+    def test_doc_list_all_with_sprint_and_project_resolves_in_that_project(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_documents = MagicMock(return_value=[])
+        resolve = MagicMock(return_value='sprint-1')
+
+        with patch('cli.main.resolve_project_id', return_value='proj-eng'), patch('cli.main.resolve_sprint_id', resolve):
+            result = cli_runner.invoke(cli, ['doc', 'list', '--all', '--project', 'ENG', '--sprint', 'current'])
+
+        assert result.exit_code == 0, result.output
+        resolve.assert_called_once_with('current', 'proj-eng')
+        assert client.get_documents.call_args[1] == {'project_id': 'proj-eng', 'sprint_id': 'sprint-1', 'search': None}
+
 
 class TestDocCreate:
     """Tests for doc create command."""

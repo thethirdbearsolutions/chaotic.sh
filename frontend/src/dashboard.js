@@ -11,7 +11,8 @@ import { renderIssueRow } from './issue-list.js';
 import { formatActivityText, formatActivityActor, getActivityIcon } from './issue-detail-view.js';
 import { navigateToIssueByIdentifier } from './router.js';
 import { registerActions } from './event-delegation.js';
-import { getProjects } from './projects.js';
+import { getProjects, projectListState, loadProjects } from './projects.js';
+import { projectFilterState } from './project-team.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 // State
 let myIssues = [];
@@ -177,28 +178,39 @@ export async function loadMyIssues() {
  * @param {Object} [options] - Options
  * @param {boolean} [options.showLoading=true] - Whether to show loading state (skip for WS updates to avoid FOUC)
  */
+let dashboardActivityRequestId = 0;
+
 export async function loadDashboardActivity({ showLoading = true } = {}) {
     const currentTeam = getCurrentTeam();
 
     if (!currentTeam) return;
 
+    // The feed answers a project of another team with 404 (CHT-1952).
+    // Mid team switch the current project can still be the old team's.
+    // The bump first makes a skipped load supersede one in flight, and a
+    // skip empties the feed and says why (CHT-1976).
+    const requestId = ++dashboardActivityRequestId;
+    const projectId = getCurrentProject();
     const container = document.getElementById('dashboard-activity-list');
+    const state = projectFilterState(projectId, currentTeam.id, projectId ? projectListState() : null);
+    if (state !== 'ok') {
+        dashboardActivities = [];
+        if (container) container.innerHTML = activityPlaceholder(state);
+        return;
+    }
     if (showLoading && container) {
-        container.innerHTML = `
-            <div class="activity-item">
-                <div class="activity-icon">⏳</div>
-                <div class="activity-content">
-                    <span class="activity-text">Loading activity...</span>
-                </div>
-            </div>
-        `;
+        container.innerHTML = ACTIVITY_LOADING;
     }
 
     try {
-        const projectId = getCurrentProject();
-        dashboardActivities = await api.getTeamActivities(currentTeam.id, 0, 10, { projectId });
+        const rows = await api.getTeamActivities(currentTeam.id, 0, 10, { projectId });
+        if (requestId !== dashboardActivityRequestId) return; // a newer load has started
+        if (getCurrentTeam()?.id !== currentTeam.id) return; // the team changed under it
+        dashboardActivities = rows;
         renderDashboardActivity();
     } catch {
+        if (requestId !== dashboardActivityRequestId) return;
+        if (getCurrentTeam()?.id !== currentTeam.id) return;
         if (container) {
             container.innerHTML = renderEmptyState({
                 icon: EMPTY_ICONS.activity,
@@ -208,6 +220,40 @@ export async function loadDashboardActivity({ showLoading = true } = {}) {
             });
         }
     }
+}
+
+const ACTIVITY_LOADING = `
+            <div class="activity-item">
+                <div class="activity-icon">⏳</div>
+                <div class="activity-content">
+                    <span class="activity-text">Loading activity...</span>
+                </div>
+            </div>
+        `;
+
+/**
+ * What the feed shows when its project filter cannot be sent (CHT-1976):
+ * loading while the team's project list loads, an empty state when the
+ * project is not the team's, the error with a Retry that reloads the
+ * projects when the list failed (loadProjects() already toasted).
+ * @param {'wait'|'missing'|'failed'} state - projectFilterState()
+ */
+function activityPlaceholder(state) {
+    if (state === 'wait') return ACTIVITY_LOADING;
+    if (state === 'missing') {
+        return renderEmptyState({
+            icon: EMPTY_ICONS.activity,
+            heading: 'Project not found in this team',
+            description: 'Pick a project in the sidebar, or All projects',
+        });
+    }
+    return renderEmptyState({
+        icon: EMPTY_ICONS.activity,
+        heading: 'Failed to load activity',
+        description: "This team's projects could not be loaded. Check your connection and try again",
+        cta: { label: 'Retry', action: 'retry-dashboard-activity' },
+        variant: 'error',
+    });
 }
 
 /**
@@ -639,6 +685,11 @@ registerActions({
         navigateToIssueByIdentifier(dataset.identifier);
     },
     'retry-load-my-issues': () => loadMyIssues(),
+    'retry-dashboard-activity': async () => {
+        const teamId = getCurrentTeam()?.id;
+        if (teamId && projectListState().failedTeamId === teamId) await loadProjects();
+        loadDashboardActivity();
+    },
     'dash-show-all': (event, dataset) => {
         expandedGroups.add(dataset.status);
         renderMyIssues();

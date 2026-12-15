@@ -126,7 +126,8 @@ Under `--json`:
   there is one: the server's (e.g. `sprint_in_arrears`), or the CLI's
   own `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
-  `not_authenticated`, `no_team`, `no_project`, `profile_not_found`,
+  `not_authenticated`, `no_team`, `no_project`, `stale_current_project`
+  (`doc list`: the current project is not in the current team), `profile_not_found`,
   `write_not_sent` and `write_outcome_unknown` (below). A batch command's failed items
   (`sprint add`, `sprint remove`) carry the same fields.
 - This holds even for errors Click raises before your command runs — an

@@ -17,6 +17,11 @@ import { renderConditionBuilder, collectConditions } from './rituals.js';
 
 // Module state
 let projects = [];
+// The team `projects` was loaded for, and the team whose load last failed
+// (CHT-1976). A project filter is sent beside a team only when the list
+// is that team's: mid team switch the list is still the old team's.
+let projectsTeamId = null;
+let projectsFailedTeamId = null;
 
 // The one project scope picker, in the sidebar (CHT-2058). Every view
 // follows currentProject; an empty value is "All projects".
@@ -173,8 +178,21 @@ export function getProjects() {
  * Set projects list (for external updates)
  * @param {Array} newProjects - New projects list
  */
-export function setProjects(newProjects) {
+export function setProjects(newProjects, teamId = getCurrentTeam()?.id ?? null) {
   projects = newProjects;
+  projectsTeamId = teamId;
+  projectsFailedTeamId = null;
+}
+
+/**
+ * The project list and the team it belongs to (CHT-1976):
+ * `{ projects, teamId, failedTeamId }`. `teamId` is the team the list was
+ * loaded for (null before any load); `failedTeamId` the team whose last
+ * load failed, which leaves the list empty.
+ * @returns {{projects: Array, teamId: (string|null), failedTeamId: (string|null)}}
+ */
+export function projectListState() {
+  return { projects, teamId: projectsTeamId, failedTeamId: projectsFailedTeamId };
 }
 
 /**
@@ -250,9 +268,21 @@ export async function loadProjects() {
     // A response for a team switched away from is dropped.
     if (getCurrentTeam()?.id !== teamId) return;
     projects = list;
+    projectsTeamId = teamId;
+    projectsFailedTeamId = null;
     updateProjectFilters();
     chooseCurrentProject();
   } catch (e) {
+    // Not the list of a team switched away from: keeping it would show
+    // the old team's projects under the new team's name, and its project
+    // filter would be sent beside the new team (CHT-1976). The views
+    // read the failure from projectListState() and offer a retry.
+    if (getCurrentTeam()?.id === teamId && projectsTeamId !== teamId) {
+      projects = [];
+      projectsTeamId = null;
+      projectsFailedTeamId = teamId;
+      updateProjectFilters();
+    }
     showApiError('load projects', e);
   }
 }
@@ -268,6 +298,12 @@ export function chooseCurrentProject() {
   canonicalizeProjectParam();
   const current = getCurrentProject();
   if (current && projects.some(p => p.id === current)) return;
+  // A team with no projects (new, or its last one deleted): no project
+  // filter, or the previous team's project would stay current (CHT-1976).
+  if (projects.length === 0) {
+    if (current) setCurrentProject(null);
+    return;
+  }
   const params = new URLSearchParams(window.location.search);
   const urlProject = projectIdFromUrlParam(params.get('project'));
   if (urlProject && projects.some(p => p.id === urlProject)) {
