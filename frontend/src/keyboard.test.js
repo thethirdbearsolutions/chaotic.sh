@@ -10,6 +10,7 @@ import {
     createSimpleListNavigationHandler,
     updateKeyboardSelection,
     yieldsToSidebar,
+    isBareKey,
     focusMainContent,
 } from './keyboard.js';
 
@@ -2493,5 +2494,96 @@ describe('Leaving the sidebar for the content (CHT-1959)', () => {
     it('never yields when focus is outside the sidebar', () => {
         const list = document.getElementById('issues-list');
         expect(yieldsToSidebar({ key: 'ArrowDown', target: list })).toBe(false);
+    });
+});
+
+describe('List handlers ignore Cmd/Ctrl/Alt+key (CHT-1966)', () => {
+    const LIST_KEYS = ['j', 'k', 'ArrowDown', 'ArrowUp', 'Enter', 'e', 's', 'p', 'a', 'Escape'];
+    const MODIFIERS = ['metaKey', 'ctrlKey', 'altKey'];
+
+    function common(view) {
+        return {
+            getCurrentView: vi.fn().mockReturnValue(view),
+            getSelectedIndex: vi.fn().mockReturnValue(0),
+            setSelectedIndex: vi.fn(),
+            isModalOpen: vi.fn().mockReturnValue(false),
+            isCommandPaletteOpen: vi.fn().mockReturnValue(false),
+            isDetailViewActive: vi.fn().mockReturnValue(false),
+            isInlineDropdownOpen: vi.fn().mockReturnValue(false),
+        };
+    }
+
+    // Every list handler, each with an action spy per thing it can do.
+    const HANDLERS = [
+        ['issues', () => {
+            const a = { ...common('issues'), viewIssue: vi.fn(), showEditIssueModal: vi.fn(), showInlineDropdown: vi.fn() };
+            return [createListNavigationHandler(a), a];
+        }],
+        ['documents', () => {
+            const a = { ...common('documents'), viewDocument: vi.fn(), showEditDocumentModal: vi.fn() };
+            return [createDocListNavigationHandler(a), a];
+        }],
+        ['inbox', () => {
+            const a = {
+                ...common('inbox'), toggleInboxExpand: vi.fn(),
+                collapseInboxExpand: vi.fn().mockReturnValue(false), archiveInboxEntry: vi.fn(),
+            };
+            return [createInboxNavigationHandler(a), a];
+        }],
+        ['board', () => {
+            const a = { ...common('board'), viewIssue: vi.fn() };
+            return [createBoardNavigationHandler(a), a];
+        }],
+        ['simple list', () => {
+            const a = { ...common('sprints'), view: 'sprints', selector: '#sprints-list .sprint-card', open: vi.fn() };
+            return [createSimpleListNavigationHandler(a), a];
+        }],
+    ];
+
+    beforeEach(() => {
+        Element.prototype.scrollIntoView = vi.fn();
+        const issueRow = (id) => `<div class="issue-row" data-issue-id="${id}">
+            <button class="status-btn"></button><button class="priority-btn"></button>
+            <button class="assignee-btn"></button></div>`;
+        document.body.innerHTML = `
+            <div id="issues-list">${issueRow('i-1')}${issueRow('i-2')}</div>
+            <div id="documents-list"><div class="list-item" data-document-id="d-1"></div>
+                <div class="list-item" data-document-id="d-2"></div></div>
+            <div id="inbox-list"><div class="inbox-row"></div><div class="inbox-row"></div></div>
+            <div id="kanban-board"><div class="kanban-card" data-id="c-1"></div>
+                <div class="kanban-card" data-id="c-2"></div></div>
+            <div id="sprints-list"><div class="sprint-card"></div><div class="sprint-card"></div></div>`;
+    });
+
+    it('isBareKey is false with Cmd, Ctrl or Alt held and true with Shift', () => {
+        expect(isBareKey(makeEvent('j'))).toBe(true);
+        expect(isBareKey(makeEvent('J', { shiftKey: true }))).toBe(true);
+        for (const mod of MODIFIERS) expect(isBareKey(makeEvent('j', { [mod]: true }))).toBe(false);
+    });
+
+    describe.each(HANDLERS)('%s handler', (_name, make) => {
+        it('acts on a bare j (the setup reaches the switch)', () => {
+            const [handler, actions] = make();
+            const e = makeEvent('j');
+            handler(e);
+            expect(e.preventDefault).toHaveBeenCalled();
+            expect(actions.setSelectedIndex).toHaveBeenCalled();
+        });
+
+        it.each(MODIFIERS)('ignores every list key with %s held and leaves its default', (mod) => {
+            const [handler, actions] = make();
+            for (const key of LIST_KEYS) {
+                const e = makeEvent(key, { [mod]: true });
+                handler(e);
+                expect(e.preventDefault, `${mod}+${key}`).not.toHaveBeenCalled();
+                expect(e.stopImmediatePropagation, `${mod}+${key}`).not.toHaveBeenCalled();
+            }
+            for (const [name, fn] of Object.entries(actions)) {
+                if (name === 'getCurrentView' || !vi.isMockFunction(fn)) continue;
+                if (name.startsWith('is') || name.startsWith('get')) continue;
+                expect(fn, name).not.toHaveBeenCalled();
+            }
+            expect(document.querySelector('.keyboard-selected')).toBeNull();
+        });
     });
 });
