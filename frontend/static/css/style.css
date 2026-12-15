@@ -12553,17 +12553,28 @@ body.theme-light .lease-lapsed { color: #9a6700; }
 }
 
 /* A settled Inbox entry (CHT-1942): resolved elsewhere, nothing waits on
-   the reader. Dimmed, and marked so it does not read as still open. */
-.inbox-row-resolved .inbox-row-text,
-.inbox-row-resolved .inbox-row-avatar,
-.inbox-row-resolved .inbox-row-header .badge {
-    opacity: 0.6;
+   the reader. The pill is the signal: a check in the success colour,
+   after the title so the header's ticket id keeps its room. The title
+   and preview go muted, a step below a read row's grey. */
+.inbox-row-resolved .inbox-row-title,
+.inbox-row-resolved .inbox-row-body {
+    color: var(--text-muted);
+}
+.inbox-row-resolved .inbox-row-avatar {
+    opacity: 0.4;
 }
 .inbox-row-resolved-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    align-self: center;
     font-size: var(--font-xs);
     font-weight: 600;
-    color: var(--text-secondary);
-    border: 1px solid var(--border-color);
+    color: var(--success-fg);
+    border: 1px solid currentColor;
     border-radius: 999px;
-    padding: 0 6px;
+    padding: 0 7px 0 5px;
+    line-height: 1.5;
 }
+.inbox-row-resolved-tag svg { width: 12px; height: 12px; }
