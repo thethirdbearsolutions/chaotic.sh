@@ -101,6 +101,106 @@ const asksOpen = new Set();
 const archivedLocally = new Map();
 // id -> { readAt, confirmedAfter } (confirmedAfter as above)
 const readLocally = new Map();
+// Entries a `resolved` event said were settled elsewhere (CHT-1942). GET
+// /inbox no longer lists a settled entry (CHT-2031), so a fetch that
+// started before the event is the only one that can bring it back. An
+// entry never comes unsettled, so these are kept until the next reset.
+const resolvedLocally = new Set();
+
+/**
+ * Whether what this entry asked for was settled elsewhere (CHT-1942): the
+ * gate was signed off, the review decided or sent back, the ritual or the
+ * ticket deleted. A settled entry offers nothing but archive (and Open,
+ * while its ticket or document is known to exist).
+ */
+export function isInboxEntrySettled(entry) {
+    return entry?.state === 'resolved' || !!entry?.resolved_at || resolvedLocally.has(entry?.id);
+}
+
+// entry id -> 'checking' | 'exists' | 'gone': whether a settled entry's
+// ticket or document is still there (CHT-1942). The server does not say
+// why it settled an entry, so the row asks: a 404 from the ticket (its
+// ritual status, for a decision row) or the document means deleted. A
+// settled row offers Open only once its referent is known to exist.
+const referentState = new Map();
+
+/** 'ticket' or 'document' when a settled entry's referent answered 404, else null. */
+function deletedReferent(entry) {
+    if (referentState.get(entry.id) !== 'gone') return null;
+    return entry.issue_id ? 'ticket' : 'document';
+}
+
+function noteReferent(entryId, error) {
+    referentState.set(entryId, error?.status === 404 ? 'gone' : 'exists');
+}
+
+/**
+ * Ask whether a settled non-decision entry's ticket or document still
+ * exists, once, then redraw its row (CHT-1942). Any answer but a 404
+ * counts as there: Open then shows whatever went wrong itself.
+ */
+async function checkReferent(entry) {
+    if (referentState.has(entry.id) || (!entry.issue_id && !entry.document_id)) return;
+    referentState.set(entry.id, 'checking');
+    try {
+        if (entry.issue_id) await api.getIssue(entry.issue_id);
+        else await api.getDocument(entry.document_id);
+        noteReferent(entry.id, null);
+    } catch (e) {
+        noteReferent(entry.id, e);
+    }
+    rerenderInboxRows([entry.id]);
+}
+
+// The Inbox dialog open on an entry (Reassign back, Comment, Send back, a
+// sign-off): { entryId, el }, el being the dialog's content when opened,
+// so a later dialog in the same modal is not mistaken for it (CHT-1942).
+let inboxDialog = null;
+
+function trackDialog(entryId) {
+    inboxDialog = { entryId, el: document.getElementById('modal-content')?.firstElementChild || null };
+}
+
+function dialogOpenFor(entryId) {
+    return !!inboxDialog && inboxDialog.entryId === entryId && !!inboxDialog.el && isModalOpen()
+        && document.getElementById('modal-content')?.firstElementChild === inboxDialog.el;
+}
+
+/** The dialog's own request is running: its submit button is disabled while it does. */
+function dialogBusyFor(entryId) {
+    return dialogOpenFor(entryId) && !!inboxDialog.el.querySelector('button[type="submit"]:disabled');
+}
+
+/**
+ * The reader's own action on this entry is in flight (CHT-1942): a
+ * decision, a reassign, or a dialog's submit. Deciding settles the entry,
+ * and its `resolved` event can beat the HTTP answer; the action's own
+ * result finishes the row then, not the event.
+ */
+function ownActionInFlight(entryId) {
+    return decisionInFlight.has(entryId) || reassignInFlight.has(entryId) || dialogBusyFor(entryId);
+}
+// Ids a `resolved` event named while the reader's own action on them was
+// in flight: settled once that action is over, if the row is still there.
+const settleAfterOwnAction = new Set();
+// A `resolved` event named fewer ids than it settled (the server caps the
+// list): the open row may be one of the unnamed (CHT-1942).
+let resolvedTruncated = false;
+
+/**
+ * The entry as settled, the way the server answers for one: state
+ * `resolved`, and of its actions archive only (CHT-1942).
+ */
+function settleEntry(entry) {
+    if (entry.state === 'resolved' && entry.resolved_at) return entry;
+    return {
+        ...entry,
+        state: 'resolved',
+        resolved_at: entry.resolved_at || new Date().toISOString(),
+        read_at: entry.read_at || entry.resolved_at || new Date().toISOString(),
+        actions: (entry.actions || []).filter(a => a.kind === 'archive'),
+    };
+}
 
 function confirmArchived(entryId) {
     if (archivedLocally.get(entryId) === null) archivedLocally.set(entryId, loadInboxRequestId);
@@ -141,6 +241,11 @@ export function resetInboxLocalState() {
     decisionInFlight.clear();
     decisionCommentPosted.clear();
     asksOpen.clear();
+    resolvedLocally.clear();
+    referentState.clear();
+    settleAfterOwnAction.clear();
+    resolvedTruncated = false;
+    inboxDialog = null;
     kindFilter = 'all';
     reassignCommentPosted.clear();
     surface = { id: INBOX_SURFACE };
@@ -154,6 +259,10 @@ export function resetInboxLocalState() {
 function overlayLocalState(entries) {
     return entries
         .filter(e => !archivedLocally.has(e.id))
+        // Settled since this fetch started (CHT-1942): gone, like the
+        // server now answers, unless it is the open row.
+        .filter(e => !resolvedLocally.has(e.id) || e.id === expandedEntryId)
+        .map(e => (resolvedLocally.has(e.id) ? settleEntry(e) : e))
         .map(e => {
             const read = readLocally.get(e.id);
             return (read && !e.read_at) ? { ...e, read_at: read.readAt } : e;
@@ -183,6 +292,10 @@ function pruneLocalState(requestId) {
  * filter). A `read` event confirms our own read (CHT-1514).
  */
 export function recordInboxEvent(type, data) {
+    if (type === 'resolved' && Array.isArray(data?.ids)) {
+        recordResolved(data.ids, data.count);
+        return;
+    }
     if (!data?.id) return;
     if (type === 'archived') {
         if (!archivedLocally.has(data.id)) archivedLocally.set(data.id, null);
@@ -190,6 +303,66 @@ export function recordInboxEvent(type, data) {
     } else if (type === 'read') {
         confirmRead(data.id);
     }
+}
+
+/**
+ * A `resolved` event (CHT-1927) names entries settled elsewhere. Redraw
+ * any of them on screen as settled at once (CHT-1942), so an open panel
+ * stops offering Reassign back or a decision before the refetch lands.
+ * An entry the reader is acting on right now is left to that action.
+ * `count` above the ids named means the server capped the list.
+ */
+function recordResolved(ids, count) {
+    const named = ids.filter(id => typeof id === 'string');
+    if (typeof count === 'number' && count > named.length) resolvedTruncated = true;
+    const now = [];
+    for (const id of named) {
+        if (ownActionInFlight(id)) settleAfterOwnAction.add(id);
+        else now.push(id);
+    }
+    applyResolved(now);
+    flushSettledAfterOwnActions();
+}
+
+/** Settle these ids here: the rows, the open panel and any dialog on them. */
+function applyResolved(ids, { quiet = false } = {}) {
+    const settled = new Set(ids);
+    if (!settled.size) return;
+    for (const id of settled) resolvedLocally.add(id);
+    if (!quiet) closeMootDialog(settled);
+    const entries = getInboxEntries();
+    if (!entries.some(e => settled.has(e.id))) return;
+    const next = entries.map(e => (settled.has(e.id) ? settleEntry(e) : e));
+    setInboxEntries(next);
+    // Its ritual context stays on screen, read-only; the open row asks
+    // the ticket who decided, or whether it is still there (CHT-1942).
+    rerenderInboxRows([...settled]);
+    const open = next.find(e => e.id === expandedEntryId && settled.has(e.id));
+    if (open) loadDecisionDetails(open, { settledRefresh: true });
+}
+
+/**
+ * Settle what a `resolved` event named during the reader's own action,
+ * once that action is over. Quietly: the action already said how it went.
+ */
+function flushSettledAfterOwnActions() {
+    const done = [...settleAfterOwnAction].filter(id => !ownActionInFlight(id));
+    for (const id of done) settleAfterOwnAction.delete(id);
+    applyResolved(done, { quiet: true });
+}
+
+/**
+ * An Inbox dialog open on an entry that just settled has nothing left to
+ * do (CHT-1942): close it and say why. Only one actually on screen, and
+ * not while its own request runs (that is the reader's own action).
+ */
+function closeMootDialog(settled) {
+    if (!inboxDialog || !settled.has(inboxDialog.entryId)) return;
+    const { entryId } = inboxDialog;
+    if (!dialogOpenFor(entryId) || dialogBusyFor(entryId)) return;
+    inboxDialog = null;
+    closeModal();
+    showToast('That was resolved in the meantime. Nothing is waiting on you there.', 'warning');
 }
 
 /**
@@ -388,10 +561,21 @@ function applyBackgroundRefresh(fresh, archivedIds) {
     let next = fresh;
     let refreshKept = null;
     if (expandedEntryId && !fresh.some(e => e.id === expandedEntryId)) {
-        const kept = old.find(e => e.id === expandedEntryId);
-        // Kept only when it merely stopped matching the filter; one archived
-        // here or in another tab really is gone (CHT-1514).
-        if (kept && showUnreadOnly && !archivedIds.has(expandedEntryId)) {
+        let kept = old.find(e => e.id === expandedEntryId);
+        // Kept when it merely stopped matching the filter, or was settled
+        // elsewhere while open: it stays under the reader, settled, until
+        // they move on (CHT-1942). While the reader's own action on it
+        // runs, it stays as it is; that action finishes it. Past the
+        // server's cap on a `resolved` event's ids, a row the refetch
+        // dropped with no filter to explain it was settled too. One
+        // archived here or in another tab really is gone (CHT-1514).
+        const busy = kept && ownActionInFlight(kept.id);
+        if (kept && !busy && resolvedTruncated && !showUnreadOnly && !archivedIds.has(kept.id)) {
+            resolvedLocally.add(kept.id);
+        }
+        const settled = kept && !busy && isInboxEntrySettled(kept);
+        if (kept && (showUnreadOnly || settled || busy) && !archivedIds.has(expandedEntryId)) {
+            if (settled) kept = settleEntry(kept);
             next = [...fresh];
             // By time, not by its old position: newer entries may have
             // arrived, and the day groups need the list in order (CHT-1962).
@@ -401,15 +585,19 @@ function applyBackgroundRefresh(fresh, archivedIds) {
             next = orderForFilter(next);
             // It may also have left because it was decided elsewhere:
             // ask the ritual, so the panel stops offering the decision.
-            if (DECISION_KINDS.has(kept.kind)) refreshKept = kept;
+            if (DECISION_KINDS.has(kept.kind) && !settled && !busy) refreshKept = kept;
         } else {
             expandedEntryId = null; // archived elsewhere: it really is gone
         }
     }
 
+    resolvedTruncated = false;
     setInboxEntries(next);
     renderInbox();
     if (refreshKept) loadDecisionDetails(refreshKept);
+    else if (next.some(e => e.id === expandedEntryId && isInboxEntrySettled(e))) {
+        loadDecisionDetails(next.find(e => e.id === expandedEntryId));
+    }
 
     let selectedIdx = -1;
     if (selectedId) {
@@ -653,7 +841,7 @@ function setReassignBusy(entryId, busy) {
 export function openReassignInboxDialog(entryId) {
     if (reassignInFlight.has(entryId)) return;
     const entry = getInboxEntries().find(e => e.id === entryId);
-    if (!entry || !entry.issue_id || !entry.source_user_id) return;
+    if (!entry || !entry.issue_id || !entry.source_user_id || isInboxEntrySettled(entry)) return;
     const back = entry.source_user_name || 'sender';
     const ref = entry.issue_identifier || 'this ticket';
     // A comment already posted for a reassign whose PATCH failed (review
@@ -664,7 +852,7 @@ export function openReassignInboxDialog(entryId) {
         : `Posted on ${escapeHtml(ref)} before it is reassigned, so ${escapeHtml(back)} knows why.`;
     document.getElementById('modal-title').textContent = `Reassign ${ref} back to ${back}`;
     document.getElementById('modal-content').innerHTML = `
-        <form id="inbox-reassign-form" class="inbox-reassign-form" novalidate>
+        <form id="inbox-reassign-form" class="inbox-reassign-form" data-entry-id="${escapeAttr(entryId)}" novalidate>
             <div class="form-group">
                 <label for="inbox-reassign-comment">Comment for ${escapeHtml(back)}</label>
                 <textarea id="inbox-reassign-comment" rows="4" required
@@ -727,11 +915,16 @@ export function openReassignInboxDialog(entryId) {
                     row?.querySelector('.inbox-row-toggle')?.focus({ preventScroll: true });
                 }
             }
+        } else if (isInboxEntrySettled(getInboxEntries().find(e => e.id === entryId) || entry)) {
+            // Settled while it was open: nothing to retry (CHT-1942).
+            if (ours) closeModal();
         } else if (submit && submit.isConnected) {
             submit.disabled = false;
         }
+        flushSettledAfterOwnActions();
     });
     showModal();
+    trackDialog(entryId);
 }
 
 /**
@@ -750,6 +943,12 @@ export async function reassignInboxEntry(entryId, comment) {
     if (reassignInFlight.has(entryId)) return false;
     const entry = getInboxEntries().find(e => e.id === entryId);
     if (!entry || !entry.issue_id || !entry.source_user_id) return false;
+    // Settled while the dialog was open (the ticket deleted, say): nothing to
+    // hand back any more (CHT-1942).
+    if (isInboxEntrySettled(entry)) {
+        showToast('This was resolved in the meantime. Nothing is waiting on you here.', 'error');
+        return false;
+    }
     const text = typeof comment === 'string' ? comment.trim() : '';
     if (!text) return false;
     const back = entry.source_user_name || 'sender';
@@ -760,6 +959,7 @@ export async function reassignInboxEntry(entryId, comment) {
         reassignInFlight.delete(entryId);
         setReassignBusy(entryId, false);
         showApiError(what, e);
+        flushSettledAfterOwnActions();
         return false;
     };
     if (reassignCommentPosted.get(entryId) !== text) {
@@ -856,9 +1056,14 @@ function syncKindControls() {
  * live on the ritual. Once per entry until it is decided from here; a
  * failed load can be retried from the row.
  */
-async function loadDecisionDetails(entry, { force = false } = {}) {
-    if (!entry || !isDecisionEntry(entry)) return;
-    if (entry.state === 'resolved') return; // its panel says so without the ritual
+async function loadDecisionDetails(entry, { force = false, settledRefresh = false } = {}) {
+    if (!entry) return;
+    if (isInboxEntrySettled(entry)) {
+        if (isDecisionEntry(entry)) await loadSettledDetails(entry, settledRefresh);
+        else await checkReferent(entry);
+        return;
+    }
+    if (!isDecisionEntry(entry)) return;
     // Every open refetches: someone else may have decided or sent it back
     // since (PR #532 review). A ready copy stays on screen meanwhile.
     const known = decisionDetails.get(entry.id);
@@ -889,6 +1094,36 @@ async function loadDecisionDetails(entry, { force = false } = {}) {
         next = known?.state === 'ready' && !force ? known : { state: 'error' };
     }
     if (decisionDetails.get(entry.id)?.token !== token) return; // superseded or decided
+    decisionDetails.set(entry.id, next);
+    rerenderInboxRows([entry.id]);
+}
+
+/**
+ * A settled ticket decision (CHT-1942): ask the ticket once who decided,
+ * keeping what the row already showed (`prior`) on screen meanwhile and
+ * if the ticket cannot say (deleted, say). A sprint ritual's limbo says
+ * nothing about who decided, so it is not asked.
+ */
+async function loadSettledDetails(entry, refresh) {
+    if (entry.kind === 'sprint_ritual' || !entry.issue_id) return;
+    const known = decisionDetails.get(entry.id);
+    if (known?.settled && !refresh) return;
+    const prior = known?.ritual || known?.prior || null;
+    const token = {};
+    decisionDetails.set(entry.id, { state: 'ready', ritual: null, decided: known?.decided || null, prior, settled: true, token });
+    let next;
+    try {
+        const status = await api.getTicketRitualsStatus(entry.issue_id);
+        const ritual = (status?.pending_rituals || []).find(r => r.id === entry.ritual_id) || null;
+        const decided = (status?.completed_rituals || []).find(r => r.id === entry.ritual_id) || null;
+        next = { state: 'ready', ritual, decided, prior, settled: true };
+        noteReferent(entry.id, null);
+    } catch (e) {
+        // A 404 is the ticket deleted; anything else leaves what was shown.
+        next = { state: 'ready', ritual: null, decided: known?.decided || null, prior, settled: true };
+        noteReferent(entry.id, e);
+    }
+    if (decisionDetails.get(entry.id)?.token !== token) return;
     decisionDetails.set(entry.id, next);
     rerenderInboxRows([entry.id]);
 }
@@ -941,9 +1176,7 @@ function canWrite(entry) {
  */
 function renderDecisionBody(entry) {
     const status = (text) => ({ meta: '', body: `<div class="inbox-decision-status">${text}</div>` });
-    if (entry.state === 'resolved') {
-        return status('Already decided. Nothing is waiting on you here.');
-    }
+    if (isInboxEntrySettled(entry)) return renderSettledDecisionBody(entry);
     const d = decisionDetails.get(entry.id);
     if (!d || d.state === 'loading') {
         return { meta: '', body: '<div class="inbox-decision-status" role="status">Loading the attestation…</div>' };
@@ -1012,6 +1245,58 @@ function renderDecisionBody(entry) {
     };
 }
 
+/**
+ * A settled decision row's panel (CHT-1942): the context it showed while
+ * open, read-only (who attested, the note, what the ritual asks, or a
+ * gate's prompt), so the panel does not collapse under the reader, then
+ * who decided when the ticket says so.
+ */
+function renderSettledDecisionBody(entry) {
+    const d = decisionDetails.get(entry.id);
+    const r = d?.decided || d?.ritual || d?.prior || null;
+    const by = d?.decided?.attestation?.approved_by_name;
+    const rej = d?.ritual?.last_rejection && !d.ritual.last_rejection.superseded_at ? d.ritual.last_rejection : null;
+    // Who decided only when the ticket says so: an entry also settles with
+    // no decision (its ritual removed, the ticket moved or deleted).
+    const gone = deletedReferent(entry);
+    let line;
+    if (gone) line = `Resolved: the ${gone} was deleted.`;
+    else if (by) line = `Already decided by ${escapeHtml(by)}. Nothing is waiting on you here.`;
+    else if (rej) line = `Sent back by ${escapeHtml(rej.rejected_by_name || 'someone')}. Nothing is waiting on you here.`;
+    else line = 'Resolved. Nothing is waiting on you here.';
+    const after = `<div class="inbox-decision-status" role="status">${line}</div>`;
+    if (!r) {
+        // Nothing fetched to show: the entry's own text stands in.
+        return {
+            meta: '',
+            body: entry.body ? `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>` : '',
+            after,
+        };
+    }
+    const asks = r.prompt
+        ? `<details class="inbox-decision-asks" data-entry-id="${escapeAttr(entry.id)}"${asksOpen.has(entry.id) ? ' open' : ''}><summary>What ${escapeHtml(r.name)} asks</summary>
+               <div class="inbox-decision-asks-text markdown-body">${renderMarkdown(r.prompt)}</div></details>`
+        : '';
+    const att = r.attestation;
+    if (decisionMode(entry, r) === 'review' && att) {
+        return {
+            meta: metaLine(att.attested_by_name || 'Someone', 'attested'),
+            body: `<div class="inbox-expanded-body inbox-expanded-markdown">
+                ${att.note ? `<div class="markdown-body">${renderMarkdown(att.note)}</div>` : '<div class="text-muted">No note.</div>'}
+                ${renderArtifact(att)}
+            </div>`,
+            after: asks + after,
+        };
+    }
+    return {
+        meta: '',
+        body: r.prompt
+            ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(r.prompt)}</div></div>`
+            : '',
+        after,
+    };
+}
+
 /** "Ada attested": who did what (CHT-2081). When is the row's own time. */
 function metaLine(who, verb) {
     return `${escapeHtml(who)} ${escapeHtml(verb)}`;
@@ -1041,6 +1326,7 @@ export function handleNoticeMeta(entry) {
 
 /** The ritual a decision row can still be decided on, or null. */
 function decidableRitual(entry) {
+    if (isInboxEntrySettled(entry)) return null; // nothing left to decide (CHT-1942)
     const d = decisionDetails.get(entry.id);
     const r = d?.state === 'ready' ? d.ritual : null;
     if (!r || !canDecide(entry)) return null;
@@ -1060,7 +1346,8 @@ function decidableRitual(entry) {
  * server says the viewer may decide and the ritual is still waiting.
  */
 function renderDecisionActions(entry) {
-    if (!isDecisionEntry(entry)) return [];
+    // Settled: nothing left to decide or to comment on from here (CHT-1942).
+    if (!isDecisionEntry(entry) || isInboxEntrySettled(entry)) return [];
     const r = decidableRitual(entry);
     if (entry.kind === 'sprint_ritual') {
         // No ticket to comment on, and a sprint ritual cannot be sent back.
@@ -1148,10 +1435,12 @@ export async function decideInboxEntry(entryId, { comment = null } = {}) {
         setDecisionBusy(entryId, false);
         showApiError(what, e);
         // The ritual may have moved (someone else decided): show what is true now.
-        loadDecisionDetails(entry, { force: true });
+        if (settleAfterOwnAction.has(entryId)) flushSettledAfterOwnActions();
+        else loadDecisionDetails(entry, { force: true });
         return false;
     }
     decisionInFlight.delete(entryId);
+    settleAfterOwnAction.delete(entryId); // archived just below
     decisionDetails.delete(entryId);
     decisionCommentPosted.delete(entryId);
     const ref = entry.issue_identifier ? ` on ${entry.issue_identifier}` : '';
@@ -1179,7 +1468,11 @@ function signOffInboxEntry(data) {
         completeGateRitual(data.ritualId, data.projectId, data.ritualName, data.ritualArtifact || '', () => {
             decisionDetails.delete(entryId);
             archiveInboxEntry(entryId);
-        }, !!sr?.note_required, () => loadDecisionDetails(entry, { force: true }));
+        }, !!sr?.note_required, () => {
+            if (settleAfterOwnAction.has(entryId)) flushSettledAfterOwnActions();
+            else loadDecisionDetails(entry, { force: true });
+        });
+        trackDialog(entryId);
         return;
     }
     // A ticket gate that needs a note (the default) or an artifact is signed
@@ -1194,8 +1487,10 @@ function signOffInboxEntry(data) {
             archiveInboxEntry(entryId);
         }, noteRequired, () => {
             // Refused (someone else decided, say): show the gate as it is now.
-            if (entry) loadDecisionDetails(entry, { force: true });
+            if (settleAfterOwnAction.has(entryId)) flushSettledAfterOwnActions();
+            else if (entry) loadDecisionDetails(entry, { force: true });
         });
+        trackDialog(entryId);
         return;
     }
     decideInboxEntry(data.entryId);
@@ -1206,8 +1501,10 @@ function sendBackInboxEntry(data) {
     if (decisionInFlight.has(entryId)) return;
     showRejectTicketRitualModal(data.ritualId, data.issueId, data.ritualName, () => {
         decisionDetails.delete(entryId);
+        settleAfterOwnAction.delete(entryId);
         archiveInboxEntry(entryId);
     });
+    trackDialog(entryId);
 }
 
 /**
@@ -1280,8 +1577,10 @@ export function showInboxCommentModal(entryId) {
         // offer only what is still possible.
         const current = getInboxEntries().find(x => x.id === entryId);
         if (!current || !decidableRitual(current)) form.querySelector('button[value="decide"]')?.remove();
+        flushSettledAfterOwnActions();
     });
     showModal();
+    trackDialog(entryId);
     textarea.focus();
 }
 
@@ -1322,7 +1621,9 @@ function avatarInitial(name) {
 }
 
 function renderInboxRow(entry) {
-    const isUnread = !entry.read_at;
+    const settled = isInboxEntrySettled(entry);
+    // A settled entry is read: resolving one marks it so (CHT-1942).
+    const isUnread = !entry.read_at && !settled;
     const isExpanded = entry.id === expandedEntryId;
     const kindLabel = entry.handle_user_id ? HANDLE_NOTICE_LABEL : (KIND_LABELS[entry.kind] || entry.kind);
     const badgeClass = `badge badge-inbox-${entry.kind}`;
@@ -1342,7 +1643,7 @@ function renderInboxRow(entry) {
     // region, so the action-bar buttons are not nested inside another
     // interactive element (PR #260 review finding 2: axe nested-interactive).
     return `
-        <div class="inbox-row${isUnread ? ' inbox-row-unread' : ''}${isExpanded ? ' inbox-row-expanded' : ''}"
+        <div class="inbox-row${isUnread ? ' inbox-row-unread' : ''}${isExpanded ? ' inbox-row-expanded' : ''}${settled ? ' inbox-row-resolved' : ''}"
              ${dataAttrs}>
             <div class="inbox-row-main">
                 <button type="button" class="inbox-row-toggle" data-action="toggle-inbox-expand"
@@ -1357,6 +1658,7 @@ function renderInboxRow(entry) {
                     </span>
                     <span class="inbox-row-text">
                         <span class="inbox-row-title">${escapeHtml(entry.title)}</span>
+                        ${settled ? `<span class="inbox-row-resolved-tag">${CHECK_ICON}Resolved<span class="sr-only">: nothing is waiting on you</span></span>` : ''}
                         ${!isExpanded && entry.body ? `<span class="inbox-row-body">${escapeHtml(entry.body)}</span>` : ''}
                     </span>
                 </button>
@@ -1383,8 +1685,15 @@ function renderInboxRow(entry) {
 function renderExpandedPanel(entry, sourceRef, panelId) {
     // Not on a review: its source is the attester, and Send back… is how
     // a review goes back to them (CHT-2031).
-    const canReassign = entry.kind === 'assignment' && entry.source_user_id && entry.issue_id;
-    const canOpen = entry.issue_id || entry.document_id;
+    // Nor once it is settled (the ticket deleted, say): there is nothing
+    // left to hand back (CHT-1942).
+    const settled = isInboxEntrySettled(entry);
+    const canReassign = !settled && entry.kind === 'assignment' && entry.source_user_id && entry.issue_id;
+    // Settled: Open only once the ticket or document is known to be
+    // there; a deleted one would only 404 (CHT-1942).
+    const gone = deletedReferent(entry);
+    const canOpen = (entry.issue_id || entry.document_id)
+        && (!settled || referentState.get(entry.id) === 'exists');
     const from = entry.source_user_name;
 
     const openLabel = sourceRef ? `Open ${escapeHtml(sourceRef)}` : 'Open';
@@ -1419,7 +1728,10 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
             : (fromSomeoneElse && verb ? metaLine(from, verb) : '');
     const body = decision
         ? decision.body
-        : (entry.body ? `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>` : '');
+        : (entry.body ? `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>` : '')
+            + (settled
+                ? `<div class="inbox-decision-status" role="status">${gone ? `Resolved: the ${gone} was deleted.` : 'Resolved. Nothing is waiting on you here.'}</div>`
+                : '');
     return `
         <div class="inbox-row-expanded-panel" id="${escapeAttr(panelId)}" role="region"
              aria-label="${escapeAttr(entry.title)}">
