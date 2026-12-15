@@ -28,7 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- Saving a project's settings page (General or Rules) or the Edit Project dialog in the web app now changes only what you edited, so it no longer undoes settings someone else changed while the page was open (CHT-1940).
+- Saving a project's settings page (General or Rules) in the web app now changes only what you edited, so it no longer undoes settings someone else changed while the page was open (CHT-1940).
 - Creating an issue already assigned to someone now puts "assigned you" in their Inbox, and an @mention in the new issue's description notifies that person, as a later reassignment or a comment does. This covers `chaotic issue create --assignee`, epics and sub-issues, the web New Issue dialog (including @handles a template fills in) and MCP `issue_create` (CHT-2201).
 - `chaotic system upgrade` no longer suggests `--fake-initial` for a database that already has recorded migrations, where it would erase every migration record after the first and leave the server refusing to start. It now names the failing migration and points at `oxyde showmigrations`, and refuses `--fake-initial` on such a database before stopping the server (CHT-2263).
 - In the web app, a comment, description or document can no longer draw over the rest of the page or dress itself up as the app's own sign-in box. Rendered markdown stays inside its box, keeps only text colour, background colour, emphasis and alignment styles, and drops dialogs, SVG, MathML and the app's CSS classes (CHT-2188).

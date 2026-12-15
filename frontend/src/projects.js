@@ -449,111 +449,6 @@ export async function handleCreateProject(event) {
 }
 
 /**
- * Show the edit project modal
- * @param {string} projectId - Project ID to edit
- */
-export function showEditProjectModal(projectId) {
-  const project = projects.find((p) => p.id === projectId);
-  if (!project) return;
-
-  const scaleOptions = [
-    { value: 'fibonacci', label: 'Fibonacci (1, 2, 3, 5, 8, 13, 21)' },
-    { value: 'linear', label: 'Linear (1-10)' },
-    { value: 'powers_of_2', label: 'Powers of 2 (1, 2, 4, 8, 16, 32, 64)' },
-    { value: 'tshirt', label: 'T-Shirt (XS, S, M, L, XL)' },
-  ];
-
-  document.getElementById('modal-title').textContent = 'Edit Project';
-  document.getElementById('modal-content').innerHTML = `
-        <form data-action="update-project" data-project-id="${escapeAttr(project.id)}">
-            <div class="form-group">
-                <label for="project-name">Name</label>
-                <input type="text" id="project-name" value="${escapeAttr(project.name)}" required>
-            </div>
-            <div class="form-group">
-                <label for="project-key">Key</label>
-                <input type="text" id="project-key" value="${project.key}" disabled class="input-disabled">
-                <small class="form-hint">Project key cannot be changed</small>
-            </div>
-            <div class="form-group">
-                <label for="project-description">Description</label>
-                <textarea id="project-description">${escapeHtml(project.description || '')}</textarea>
-            </div>
-            <div class="form-group">
-                <label for="project-color">Color</label>
-                <input type="color" id="project-color" value="${sanitizeColor(project.color)}">
-            </div>
-            <div class="form-group">
-                <label for="project-estimate-scale">Estimate Scale</label>
-                <select id="project-estimate-scale">
-                    ${scaleOptions
-                      .map(
-                        (opt) => `
-                        <option value="${opt.value}" ${project.estimate_scale === opt.value ? 'selected' : ''}>${opt.label}</option>
-                    `
-                      )
-                      .join('')}
-                </select>
-            </div>
-            <div class="form-group">
-                <label class="checkbox-label">
-                    <input type="checkbox" id="project-human-rituals-required" ${project.human_rituals_required ? 'checked' : ''}>
-                    Require humans to complete rituals
-                </label>
-                <small class="form-hint">When unchecked, humans can close tickets without completing rituals (agents must still complete rituals)</small>
-            </div>
-            <div class="form-actions">
-                <button type="submit" class="btn btn-primary">Save Changes</button>
-                <button type="button" class="btn btn-danger-outline" data-action="confirm-delete-project" data-project-id="${escapeAttr(project.id)}">Delete Project</button>
-            </div>
-        </form>
-    `;
-  showModal();
-  editModalLoaded = { projectId: project.id, values: readEditProjectModal() };
-}
-
-// What the edit modal showed when it opened (CHT-1940), as on the settings page.
-let editModalLoaded = null;
-
-function readEditProjectModal() {
-  return {
-    name: document.getElementById('project-name').value,
-    description: document.getElementById('project-description').value,
-    color: document.getElementById('project-color').value,
-    estimate_scale: document.getElementById('project-estimate-scale').value,
-    human_rituals_required: document.getElementById('project-human-rituals-required').checked,
-  };
-}
-
-/**
- * Handle update project form submission
- * @param {Event} event - Form submit event
- * @param {string} projectId - Project ID to update
- */
-export async function handleUpdateProject(event, projectId) {
-  event.preventDefault();
-  // Only what was edited (CHT-1940), so an old modal does not undo others' changes.
-  const loaded = editModalLoaded?.projectId === projectId ? editModalLoaded.values : null;
-  const data = changedSettings(readEditProjectModal(), loaded);
-  if (Object.keys(data).length === 0) {
-    closeModal();
-    showToast('No changes to save', 'info');
-    return false;
-  }
-
-  try {
-    await api.updateProject(projectId, data);
-    await loadProjects();
-    renderProjects();
-    closeModal();
-    showToast('Project updated!', 'success');
-  } catch (e) {
-    showApiError('update project', e);
-  }
-  return false;
-}
-
-/**
  * Confirm and delete a project
  * @param {string} projectId - Project ID to delete
  */
@@ -635,6 +530,62 @@ export function changedSettings(current, loaded) {
   return changed;
 }
 
+// The control behind each setting the forms show, but the default epic.
+const SETTINGS_CONTROLS = {
+  name: 'ps-name',
+  description: 'ps-description',
+  color: 'ps-color',
+  estimate_scale: 'ps-estimate-scale',
+  default_sprint_budget: 'ps-default-sprint-budget',
+  unestimated_handling: 'ps-unestimated-handling',
+  human_rituals_required: 'ps-human-rituals-required',
+  require_estimate_on_claim: 'ps-require-estimate-on-claim',
+  require_assignee_on_claim: 'ps-require-assignee-on-claim',
+  require_epic_on_close: 'ps-require-epic-on-close',
+};
+
+/**
+ * Show `project` in both settings forms and the header, and take it as
+ * what the forms loaded with (CHT-1940). With `keepEdits`, a field the
+ * person has edited and not saved keeps the edit (it then still counts as
+ * changed), unless it is among `sent`, which the server has just answered.
+ */
+function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
+  const unsaved = keepEdits
+    ? { ...changedSettings(readGeneralSettings(), loadedGeneral), ...changedSettings(readRulesSettings(), loadedRules) }
+    : {};
+  for (const key of Object.keys(sent)) delete unsaved[key];
+  const kept = {};
+  for (const key of Object.keys(unsaved)) {
+    const el = document.getElementById(SETTINGS_CONTROLS[key]);
+    if (el) kept[key] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+
+  document.getElementById('project-settings-title').textContent = `${project.name} Settings`;
+  document.getElementById('ps-name').value = project.name || '';
+  document.getElementById('ps-description').value = project.description || '';
+  document.getElementById('ps-color').value = project.color || '#6366f1';
+  document.getElementById('ps-estimate-scale').value = project.estimate_scale || 'fibonacci';
+  document.getElementById('ps-default-sprint-budget').value = project.default_sprint_budget ?? '';
+  document.getElementById('ps-unestimated-handling').value = project.unestimated_handling || 'default_one_point';
+  document.getElementById('ps-human-rituals-required').checked = project.human_rituals_required === true;
+  document.getElementById('ps-require-estimate-on-claim').checked = project.require_estimate_on_claim === true;
+  setCheckedIfPresent('ps-require-assignee-on-claim', project.require_assignee_on_claim === true);
+  setCheckedIfPresent('ps-require-epic-on-close', project.require_epic_on_close === true);
+
+  loadedGeneral = readGeneralSettings();
+  loadedRules = readRulesSettings();
+  // The epic select adds its value once its options load.
+  delete loadedRules.default_epic_id;
+
+  for (const [key, value] of Object.entries(kept)) {
+    const el = document.getElementById(SETTINGS_CONTROLS[key]);
+    if (el.type === 'checkbox') el.checked = value;
+    else el.value = value;
+  }
+  populateDefaultEpicSelect(project, 'default_epic_id' in unsaved ? { keep: unsaved.default_epic_id } : {});
+}
+
 function setCheckedIfPresent(id, checked) {
   const el = document.getElementById(id);
   if (el) el.checked = checked;
@@ -645,8 +596,10 @@ function setCheckedIfPresent(id, checked) {
  * The select stays disabled until they load, so a save made before then
  * leaves the setting alone. The current default is kept as an option even
  * if it has since closed, so saving other rules does not clear it.
+ * `keep` (an epic id, or null for None) is selected instead of the
+ * project's default when the list still offers it.
  */
-export async function populateDefaultEpicSelect(project) {
+export async function populateDefaultEpicSelect(project, { keep } = {}) {
   const select = document.getElementById('ps-default-epic');
   if (!select) return;
   select.disabled = true;
@@ -673,6 +626,10 @@ export async function populateDefaultEpicSelect(project) {
   select.disabled = false;
   // The save compares against this (CHT-1940): it is only known now.
   if (loadedRules) loadedRules.default_epic_id = select.value || null;
+  // An unsaved choice survives a refill, if it is still offered.
+  if (keep !== undefined && [...select.options].some(o => o.value === (keep || ''))) {
+    select.value = keep || '';
+  }
 }
 
 /**
@@ -714,27 +671,8 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
     return;
   }
 
-  // Update page title
-  document.getElementById('project-settings-title').textContent = `${project.name} Settings`;
-
-  // Populate General tab
-  document.getElementById('ps-name').value = project.name || '';
   document.getElementById('ps-key').value = project.key || '';
-  document.getElementById('ps-description').value = project.description || '';
-  document.getElementById('ps-color').value = project.color || '#6366f1';
-
-  // Populate Rules tab
-  document.getElementById('ps-estimate-scale').value = project.estimate_scale || 'fibonacci';
-  document.getElementById('ps-default-sprint-budget').value = project.default_sprint_budget || '';
-  document.getElementById('ps-unestimated-handling').value = project.unestimated_handling || 'default_one_point';
-  document.getElementById('ps-human-rituals-required').checked = project.human_rituals_required === true;
-  document.getElementById('ps-require-estimate-on-claim').checked = project.require_estimate_on_claim === true;
-  setCheckedIfPresent('ps-require-assignee-on-claim', project.require_assignee_on_claim === true);
-  setCheckedIfPresent('ps-require-epic-on-close', project.require_epic_on_close === true);
-  // Before the epic select fills, which adds its value to loadedRules.
-  loadedGeneral = readGeneralSettings();
-  loadedRules = readRulesSettings();
-  populateDefaultEpicSelect(project);
+  fillSettingsForms(project);
 
   // Show the view
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
@@ -839,20 +777,14 @@ export async function saveProjectSettingsGeneral() {
     return;
   }
 
+  let updated;
   try {
-    await api.updateProject(projectId, data);
-    if (projectId === currentSettingsProjectId && loadedGeneral) Object.assign(loadedGeneral, data);
-    await loadProjects(); // Refresh project list
-    showToast('Settings saved', 'success');
-
-    // Update page title with new name
-    const project = projects.find(p => p.id === currentSettingsProjectId);
-    if (project) {
-      document.getElementById('project-settings-title').textContent = `${project.name} Settings`;
-    }
+    updated = await api.updateProject(projectId, data);
   } catch (e) {
     showApiError('save project settings', e);
+    return;
   }
+  await afterSettingsSave(projectId, data, updated);
 }
 
 /**
@@ -869,14 +801,50 @@ export async function saveProjectSettingsRules() {
     return;
   }
 
+  let updated;
   try {
-    await api.updateProject(projectId, data);
-    if (projectId === currentSettingsProjectId && loadedRules) Object.assign(loadedRules, data);
-    await loadProjects(); // Refresh project list
-    showToast('Settings saved', 'success');
+    updated = await api.updateProject(projectId, data);
   } catch (e) {
     showApiError('save settings', e);
+    // A refused default epic has most likely closed since the list
+    // loaded: list the epics again. The other edits stay as they are.
+    if ('default_epic_id' in data) await refreshDefaultEpicSelect(projectId);
+    return;
   }
+  await afterSettingsSave(projectId, data, updated);
+}
+
+/**
+ * After a save, show the project as the server now has it (CHT-1940), so
+ * the page never goes on showing values it loaded earlier. Unsaved edits
+ * on the other tab stay.
+ */
+async function afterSettingsSave(projectId, sent, updated) {
+  const current = projectId === currentSettingsProjectId;
+  if (current && updated && updated.id === projectId) {
+    fillSettingsForms(updated, { keepEdits: true, sent });
+  } else if (current) {
+    // No project in the answer: take what was sent as saved.
+    for (const snapshot of [loadedGeneral, loadedRules]) {
+      if (!snapshot) continue;
+      for (const [key, value] of Object.entries(sent)) {
+        if (key in snapshot || (snapshot === loadedRules && key === 'default_epic_id')) snapshot[key] = value;
+      }
+    }
+  }
+  await loadProjects(); // Refresh project list
+  showToast('Settings saved', 'success');
+}
+
+async function refreshDefaultEpicSelect(projectId) {
+  if (projectId !== currentSettingsProjectId) return;
+  let project;
+  try {
+    project = await api.getProject(projectId);
+  } catch {
+    project = projects.find(p => p.id === projectId);
+  }
+  if (project && projectId === currentSettingsProjectId) await populateDefaultEpicSelect(project);
 }
 
 // ============================================================================
@@ -1400,9 +1368,6 @@ registerActions({
   },
   'create-project': (event) => {
     handleCreateProject(event);
-  },
-  'update-project': (event, dataset) => {
-    handleUpdateProject(event, dataset.projectId);
   },
   'confirm-delete-project': (event, dataset) => {
     confirmDeleteProject(dataset.projectId);

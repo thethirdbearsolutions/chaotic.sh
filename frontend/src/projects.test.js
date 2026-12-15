@@ -13,8 +13,6 @@ import {
   viewProject,
   showCreateProjectModal,
   handleCreateProject,
-  showEditProjectModal,
-  handleUpdateProject,
   confirmDeleteProject,
   viewProjectSettings,
   switchProjectSettingsTab,
@@ -36,12 +34,13 @@ import {
   looksLikeProjectId,
 } from './projects.js';
 import { api } from './api.js';
-import { showToast } from './ui.js';
+import { showToast, showApiError } from './ui.js';
 
 // Mock the api module
 vi.mock('./api.js', () => ({
   api: {
     getProjects: vi.fn(),
+    getProject: vi.fn(),
     createProject: vi.fn(),
     updateProject: vi.fn(),
     deleteProject: vi.fn(),
@@ -575,108 +574,6 @@ describe('handleCreateProject', () => {
       estimate_scale: 'fibonacci',
       human_rituals_required: false,
     });
-  });
-});
-
-describe('showEditProjectModal', () => {
-  beforeEach(() => {
-    document.body.innerHTML = `
-      <div id="modal-title"></div>
-      <div id="modal-content"></div>
-    `;
-  });
-
-  afterEach(() => {
-    setProjects([]);
-  });
-
-  it('returns early if project not found', () => {
-    setProjects([]);
-    showEditProjectModal('unknown');
-    expect(document.getElementById('modal-title').textContent).toBe('');
-  });
-
-  it('sets modal title and populates form', () => {
-    setProjects([{ id: 'proj-1', name: 'Test', key: 'TP', color: '#6366f1', description: 'Desc', estimate_scale: 'fibonacci', human_rituals_required: true }]);
-    showEditProjectModal('proj-1');
-    expect(document.getElementById('modal-title').textContent).toBe('Edit Project');
-    const content = document.getElementById('modal-content');
-    expect(content.innerHTML).toContain('Test');
-    expect(content.innerHTML).toContain('TP');
-  });
-
-  it('escapes project values in form', () => {
-    setProjects([{ id: 'proj-1', name: '<script>xss</script>', key: 'TP', color: '#6366f1', description: '<img onerror=alert(1)>', estimate_scale: 'fibonacci' }]);
-    showEditProjectModal('proj-1');
-    const content = document.getElementById('modal-content');
-    // Form values should be properly set as text
-    const nameInput = document.getElementById('project-name');
-    const descTextarea = document.getElementById('project-description');
-    expect(nameInput.value).toBe('<script>xss</script>');
-    expect(descTextarea.value).toBe('<img onerror=alert(1)>');
-    // Verify no script or img elements were created
-    expect(content.querySelector('script')).toBeNull();
-    expect(content.querySelector('img')).toBeNull();
-  });
-});
-
-describe('handleUpdateProject', () => {
-  beforeEach(() => {
-    document.body.innerHTML = `
-      <input id="project-name" value="Updated Project">
-      <textarea id="project-description">Updated desc</textarea>
-      <input type="color" id="project-color" value="#ff0000">
-      <select id="project-estimate-scale"><option value="linear" selected>L</option></select>
-      <input type="checkbox" id="project-human-rituals-required" checked>
-      <div id="projects-list"></div>
-      <select id="project-switcher"></select>
-    `;
-    vi.clearAllMocks();
-    setCurrentTeam({ id: 'team-1' });
-    setProjects([{ id: 'proj-1', name: 'Old' }]);
-  });
-
-  afterEach(() => {
-    setCurrentTeam(null);
-    setProjects([]);
-  });
-
-  it('prevents default form submission', async () => {
-    const event = { preventDefault: vi.fn() };
-    api.updateProject.mockResolvedValue({});
-    api.getProjects.mockResolvedValue([]);
-    await handleUpdateProject(event, 'proj-1');
-    expect(event.preventDefault).toHaveBeenCalled();
-  });
-
-  it('sends correct data to API', async () => {
-    const event = { preventDefault: vi.fn() };
-    api.updateProject.mockResolvedValue({});
-    api.getProjects.mockResolvedValue([]);
-    await handleUpdateProject(event, 'proj-1');
-    expect(api.updateProject).toHaveBeenCalledWith('proj-1', {
-      name: 'Updated Project',
-      description: 'Updated desc',
-      color: '#ff0000',
-      estimate_scale: 'linear',
-      human_rituals_required: true,
-    });
-  });
-
-  it('sends only what was edited since the modal opened (CHT-1940)', async () => {
-    document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div><div id="projects-list"></div><select id="project-switcher"></select>';
-    setProjects([{ id: 'proj-1', name: 'Old', key: 'ENG', color: '#112233', description: 'D', estimate_scale: 'fibonacci', human_rituals_required: false }]);
-    showEditProjectModal('proj-1');
-    api.updateProject.mockResolvedValue({});
-    api.getProjects.mockResolvedValue([]);
-    const event = { preventDefault: vi.fn() };
-
-    await handleUpdateProject(event, 'proj-1');
-    expect(api.updateProject).not.toHaveBeenCalled();
-
-    document.getElementById('project-name').value = 'New';
-    await handleUpdateProject(event, 'proj-1');
-    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { name: 'New' });
   });
 });
 
@@ -1627,6 +1524,76 @@ describe('project settings send only changed fields (CHT-1940)', () => {
     document.getElementById('ps-name').value = 'Beta';
     await saveProjectSettingsGeneral();
     expect(api.updateProject).toHaveBeenCalledWith('proj-1', { name: 'Beta' });
+  });
+
+  it('after a save the page shows the server state and takes it as loaded', async () => {
+    await openSettings();
+    // Meanwhile someone renamed the project and turned require_epic_on_close off.
+    const server = { ...loadedProject, name: 'Engineering', require_epic_on_close: false, require_estimate_on_claim: true };
+    api.updateProject.mockResolvedValue(server);
+    api.getProjects.mockResolvedValue([server]);
+    document.getElementById('ps-require-estimate-on-claim').checked = true;
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { require_estimate_on_claim: true });
+
+    expect(document.getElementById('project-settings-title').textContent).toBe('Engineering Settings');
+    expect(document.getElementById('ps-name').value).toBe('Engineering');
+    expect(document.getElementById('ps-require-epic-on-close').checked).toBe(false);
+    expect(document.getElementById('ps-require-estimate-on-claim').checked).toBe(true);
+    await vi.waitFor(() => expect(document.getElementById('ps-default-epic').disabled).toBe(false));
+    expect(document.getElementById('ps-default-epic').value).toBe('e-1');
+
+    // The server state is now what the forms loaded with.
+    api.updateProject.mockClear();
+    await saveProjectSettingsRules();
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).not.toHaveBeenCalled();
+  });
+
+  it('an unsaved edit on the other tab survives a save', async () => {
+    await openSettings();
+    const server = { ...loadedProject, description: 'Changed elsewhere', estimate_scale: 'linear' };
+    api.updateProject.mockResolvedValue(server);
+    api.getProjects.mockResolvedValue([server]);
+    document.getElementById('ps-description').value = 'My unsaved text';
+    document.getElementById('ps-estimate-scale').value = 'linear';
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { estimate_scale: 'linear' });
+    expect(document.getElementById('ps-description').value).toBe('My unsaved text');
+
+    // It is still an edit, measured against the server's value.
+    api.updateProject.mockClear();
+    api.updateProject.mockResolvedValue({ ...server, description: 'My unsaved text' });
+    await saveProjectSettingsGeneral();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { description: 'My unsaved text' });
+  });
+
+  it('a refused default epic lists the epics again and keeps the other edits', async () => {
+    await openSettings();
+    document.getElementById('ps-default-epic').value = 'e-2';
+    document.getElementById('ps-require-assignee-on-claim').checked = true;
+    const refused = Object.assign(new Error('Default epic must be an open epic in this project'), { status: 400 });
+    api.updateProject.mockRejectedValue(refused);
+    // e-2 closed meanwhile.
+    api.getIssues.mockResolvedValue([
+      { id: 'e-1', identifier: 'ENG-1', title: 'Goal', status: 'todo' },
+      { id: 'e-2', identifier: 'ENG-2', title: 'Other', status: 'done' },
+    ]);
+    api.getProject.mockResolvedValue({ ...loadedProject });
+    await saveProjectSettingsRules();
+
+    expect(showApiError).toHaveBeenCalledWith('save settings', refused);
+    const select = document.getElementById('ps-default-epic');
+    expect(select.disabled).toBe(false);
+    expect([...select.options].map(o => o.value)).toEqual(['', 'e-1']);
+    expect(select.value).toBe('e-1');
+    expect(document.getElementById('ps-require-assignee-on-claim').checked).toBe(true);
+
+    // Saving again sends the remaining edit, not the epic.
+    api.updateProject.mockReset();
+    api.updateProject.mockResolvedValue({ ...loadedProject, require_assignee_on_claim: true });
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { require_assignee_on_claim: true });
   });
 
   it('changedSettings compares normalised values', async () => {
