@@ -282,7 +282,7 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
     from chaotic_mcp_tools.query import simple_filter_rows
 
     if not all_projects and not m.get_current_project():
-        raise click.ClickException(
+        raise m.no_project_error(
             "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
         )
     if sprint and no_sprint:
@@ -471,7 +471,7 @@ def register(cli):
                 order=order, all_projects=all_projects,
             )
         if not all_projects and not m.get_current_project():
-            raise click.ClickException(
+            raise m.no_project_error(
                 "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
             )
         # Validate status values if provided (CHT-502)
@@ -659,7 +659,7 @@ def register(cli):
         if mine and include_assigned:
             raise click.UsageError("Cannot use both --mine and --include-assigned")
         if not all_projects and not m.get_current_project():
-            raise click.ClickException(
+            raise m.no_project_error(
                 "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
             )
 
@@ -825,7 +825,7 @@ def register(cli):
         else:
             project_id = m.get_current_project()
             if not project_id:
-                raise click.ClickException(
+                raise m.no_project_error(
                     "No project selected. Use --project or run 'chaotic project use <project_id>' first."
                 )
 

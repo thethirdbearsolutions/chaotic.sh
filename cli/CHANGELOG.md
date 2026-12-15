@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- With an API key whose project has been deleted, `chaotic issue list`, `issue create`, `issue ready` and `chaotic status` now say "This API key's scoped project no longer exists" (`--json` error code `scoped_project_gone`) instead of "No project selected" (CHT-1986).
 - `chaotic status` now shows the team and project `chaotic issue list` uses, including ones taken from `CHAOTIC_TEAM`, `CHAOTIC_PROJECT` or your only team, and says where each came from (the variable, or the config file it is saved in), instead of "No team selected" (CHT-1954).
 - Creating an issue already assigned to someone now puts "assigned you" in their Inbox, and an @mention in the new issue's description notifies that person, as a later reassignment or a comment does. This covers `chaotic issue create --assignee`, epics and sub-issues, the web New Issue dialog (including @handles a template fills in) and MCP `issue_create` (CHT-2201).
 - `chaotic system upgrade` no longer suggests `--fake-initial` for a database that already has recorded migrations, where it would erase every migration record after the first and leave the server refusing to start. It now names the failing migration and points at `oxyde showmigrations`, and refuses `--fake-initial` on such a database before stopping the server (CHT-2263).

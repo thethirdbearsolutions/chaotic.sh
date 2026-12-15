@@ -259,6 +259,20 @@ def resolve_env_project() -> str:
     return project["id"]
 
 
+class ScopedProjectGone(click.ClickException):
+    """The project this key is scoped to has been deleted (CHT-1950).
+    Team-wide commands still run; one that needs a project says this
+    rather than "No project selected" (CHT-1986). `--json` gives it
+    `error_code: scoped_project_gone`."""
+
+    error_code = "scoped_project_gone"
+
+    def __init__(self):
+        from . import config
+
+        super().__init__(config.PROJECT_SCOPE_GONE)
+
+
 def key_project() -> dict | None:
     """The project the key is confined to when it is a project-scoped
     agent's (a session identity registered by one inherits it), else
@@ -278,7 +292,7 @@ def key_project() -> dict | None:
             project = client.get_project(me["agent_project_id"])
         except APIError as exc:
             if getattr(exc, "status_code", None) == 404:
-                raise click.ClickException(config.PROJECT_SCOPE_GONE) from exc
+                raise ScopedProjectGone() from exc
             raise
     config._key_projects[slot] = project
     return project
@@ -397,18 +411,33 @@ def _default_scope() -> None:
     without requiring it. `chaotic status` (effective_scope) makes the
     same lookups one step at a time, so it can stop at the first server
     that does not answer (CHT-1954)."""
-    from . import config
 
     if not get_current_team():
         default_team()
     if not get_current_project() and wants_default_project():
         try:
             default_project()
-        except click.ClickException as exc:
-            # A deleted scoped project: commands that need a project say
-            # so through require_project; team-only ones still run.
-            if exc.format_message() != config.PROJECT_SCOPE_GONE:
-                raise
+        except ScopedProjectGone:
+            # Commands that need a project say so (require_project,
+            # no_project_error); team-only ones still run. Nothing else
+            # is swallowed (CHT-1986).
+            pass
+
+
+def no_project_error(message: str) -> click.ClickException:
+    """The error for a command that found no project: `message`, unless
+    the project it would have defaulted to is the key's scoped one and
+    that has been deleted, which is the real cause (CHT-1986). Only
+    asked when require_team would have looked that default up
+    (wants_default_project, no CHAOTIC_PROJECT)."""
+    from . import config
+
+    if not config.env_project() and wants_default_project():
+        try:
+            _key_project()
+        except ScopedProjectGone as exc:
+            return exc
+    return click.ClickException(message)
 
 
 def require_team(f):
@@ -469,7 +498,8 @@ def error_fields(e: Exception) -> dict:
     if isinstance(e, click.UsageError):
         return {"error": e.format_message(), "error_code": "usage_error"}
     if isinstance(e, click.ClickException):
-        return {"error": e.format_message(), "error_code": "command_error"}
+        # A subclass with its own stable code says so (ScopedProjectGone).
+        return {"error": e.format_message(), "error_code": getattr(e, "error_code", None) or "command_error"}
     if isinstance(e, httpx.ConnectError):
         return {
             "error": f"Could not connect to server at {get_api_url()}"
@@ -1586,14 +1616,16 @@ def effective_scope(server_down: Exception | None = None) -> dict:
         if not project_id and not env["project"]:
             try:
                 key_proj = key_project()
-            except click.ClickException:
-                key_proj = None  # A deleted scoped project (CHT-1986 says so).
+            except ScopedProjectGone:
+                key_proj = None  # Said below when it was the default.
         if not project_id and wants_default_project():
             try:
                 project_id = default_project()
-            except click.ClickException as exc:
-                if exc.format_message() != config.PROJECT_SCOPE_GONE:
-                    raise
+            except ScopedProjectGone as exc:
+                # The project line says the real cause, not "No project
+                # selected" (CHT-1986), as the issue commands do.
+                fail("project", exc)
+                return scope
             if project_id and not env["project"]:
                 scope["project_source"] = "key_project"
         scope["project_id"] = project_id
