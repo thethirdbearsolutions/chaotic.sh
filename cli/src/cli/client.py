@@ -396,6 +396,7 @@ class Client:
     def _request(
         self, method: str, path: str, data: dict = None, *, as_configured: bool = False,
         content: bytes | None = None, raw: bool = False, anonymous: bool = False,
+        timeout: httpx.Timeout | float | None = None,
     ) -> dict | None:
         """Make API request.
 
@@ -419,6 +420,8 @@ class Client:
         sets for bytes); `raw` returns a successful answer's body
         unparsed, as {"content": bytes, "content_type",
         "content_disposition"} (an attachment's bytes, CHT-1996).
+        `timeout` replaces the default one, for a read that only refines
+        an error (CHT-1986).
         """
         ref = credential = None
         if not as_configured:
@@ -450,7 +453,9 @@ class Client:
         method = method.upper()
         write = method in WRITE_METHODS
         idempotency_key = uuid.uuid4().hex if write else None
-        with httpx.Client(timeout=WRITE_TIMEOUT if write else READ_TIMEOUT) as client:
+        if timeout is None:
+            timeout = WRITE_TIMEOUT if write else READ_TIMEOUT
+        with httpx.Client(timeout=timeout) as client:
             send = getattr(client, method.lower())
 
             def _send(credential, timeout=None):
@@ -816,8 +821,8 @@ class Client:
     def login(self, email: str, password: str) -> dict:
         return self._request("POST", "/auth/login", {"email": email, "password": password})
 
-    def get_me(self, *, as_configured: bool = False) -> dict:
-        return self._request("GET", "/auth/me", as_configured=as_configured)
+    def get_me(self, *, as_configured: bool = False, **kwargs) -> dict:
+        return self._request("GET", "/auth/me", as_configured=as_configured, **kwargs)
 
     # Email verification (CHT-1790)
     def request_email_verification(self) -> dict:
@@ -952,8 +957,8 @@ class Client:
     def get_projects(self, team_id: str, limit: int | None = None, skip: int | None = None) -> list:
         return self._request("GET", self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit))
 
-    def get_project(self, project_id: str) -> dict:
-        return self._request("GET", f"/projects/{project_id}")
+    def get_project(self, project_id: str, **kwargs) -> dict:
+        return self._request("GET", f"/projects/{project_id}", **kwargs)
 
     def get_version(self) -> dict:
         """GET /api/version: git sha, app version, MCP toolset fingerprint

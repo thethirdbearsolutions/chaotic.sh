@@ -12,8 +12,13 @@ from __future__ import annotations
 class ToolInputError(Exception):
     """Bad input or missing context the caller can fix: an unknown issue
     type, no project selected, an ambiguous label name. Reported with
-    ``error_code: tool_input``. Raised by tool bodies and by adapters'
-    scope resolvers alike."""
+    ``error_code: tool_input``, or the ``error_code`` given, for a cause
+    with a stable name of its own (``scoped_project_gone``, CHT-1986).
+    Raised by tool bodies and by adapters' scope resolvers alike."""
+
+    def __init__(self, message: str = "", error_code: str | None = None):
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class BackendError(Exception):

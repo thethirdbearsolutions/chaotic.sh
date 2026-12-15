@@ -132,8 +132,7 @@ def register(cli):
         if project:
             project_id = m.get_current_project()
             if not project_id:
-                console.print("[red]No project selected. Run 'chaotic project use <project_id>' first.[/red]")
-                raise SystemExit(1)
+                raise m.no_project_error("No project selected. Run 'chaotic project use <project_id>' first.")
             result = _client().create_project_agent(project_id, name, can_register=registrar)
             scope_msg = f"project-scoped (project: {project_id[:8]}...)"
         else:

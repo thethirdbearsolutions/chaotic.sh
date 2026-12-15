@@ -147,7 +147,7 @@ async def call_guarded(tool, backend: Backend, *args, **kwargs) -> dict:
     try:
         return await tool(backend, *args, **kwargs)
     except ToolInputError as e:
-        return error_envelope(str(e), "tool_input")
+        return error_envelope(str(e), e.error_code or "tool_input")
     except BackendError as e:
         return {"error": backend_error_payload(e)}
     except TransportError as e:

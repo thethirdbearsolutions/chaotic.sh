@@ -448,7 +448,10 @@ MCP protocol-level error (ADR-0006): `message` is always a sentence you
 can show or reason over, `error_code` is present whenever the failure has
 a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
 `already_claimed`, `assignee_changed`, `tool_input`, `unknown_argument`,
-`scope_mismatch`, `validation_error`, `unexpected`, ...). One needs care: **`write_outcome_unknown`** (the
+`scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
+a project that has been deleted gets `scoped_project_gone` from the tools
+that need a project (both MCP transports, CHT-1986) rather than
+`tool_input`; team-wide tools still run. One needs care: **`write_outcome_unknown`** (the
 stdio MCP server and the CLI, CHT-1957) means a write went out and no
 answer came back, after the client had already resent it as far as is
 safe. It may have landed: look (`issue_view`) before you send it again,
@@ -456,7 +459,8 @@ or you may do it twice. The CLI's `--json` errors are the flat
 `{"error": "...", "error_code": "..."}`, and add `connect_error`,
 `timeout`, `network_error`, `usage_error`, `command_error`,
 `confirmation_required`, `aborted`, `internal_error`,
-`not_authenticated`, `no_team`, `no_project`, `profile_not_found` and
+`not_authenticated`, `no_team`, `no_project`, `scoped_project_gone` (the
+key's project was deleted), `profile_not_found` and
 `write_not_sent` (the time ran out before the write was sent; safe to
 resend). Governance
 errors keep their structure (`pending_rituals`, `arrears_by`, `override`

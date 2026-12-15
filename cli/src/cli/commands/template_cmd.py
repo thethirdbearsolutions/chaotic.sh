@@ -337,7 +337,7 @@ def register(cli):
         else:
             project_id = m.get_current_project()
             if not project_id:
-                raise click.ClickException(
+                raise m.no_project_error(
                     "No project selected. Pass --project <key> or run "
                     "'chaotic project use <key>' first."
                 )

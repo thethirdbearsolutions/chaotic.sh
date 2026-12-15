@@ -127,7 +127,8 @@ Under `--json`:
   own `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
   `not_authenticated`, `no_team`, `no_project`, `stale_current_project`
-  (`doc list`: the current project is not in the current team), `profile_not_found`,
+  (`doc list`: the current project is not in the current team), `scoped_project_gone`
+  (a project-scoped key whose project was deleted), `profile_not_found`,
   `write_not_sent` and `write_outcome_unknown` (below). A batch command's failed items
   (`sprint add`, `sprint remove`) carry the same fields.
 - This holds even for errors Click raises before your command runs — an

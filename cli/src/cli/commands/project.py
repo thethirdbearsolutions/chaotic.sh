@@ -200,7 +200,9 @@ def register(cli):
         else:
             project_id = m.get_current_project()
             if not project_id:
-                raise click.ClickException("No current project set. Use 'chaotic project use <key>' or provide an identifier.")
+                raise m.no_project_error(
+                    "No current project set. Use 'chaotic project use <key>' or provide an identifier."
+                )
             p = _client().get_project(project_id)
 
         if m.is_json_output():

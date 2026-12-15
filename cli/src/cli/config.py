@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 
@@ -438,8 +439,13 @@ _env_resolvers: dict[str, object] = {}
 _env_local = threading.local()
 _env_lock = threading.RLock()
 # A value that matched nothing, per (server, credential, kind, value...):
-# the message, raised again without asking (PR #496 re-review m1).
-_env_failures: dict[tuple, str] = {}
+# (the message, when it was found), raised again without asking (PR #496
+# re-review m1) for ENV_MISS_TTL seconds, then asked again: a long-running
+# `chaotic mcp` sees a team or project created after it started
+# (CHT-1986). _clock is patched by tests.
+_env_failures: dict[tuple, tuple[str, str | None, float]] = {}
+ENV_MISS_TTL = 60.0
+_clock = time.monotonic
 
 
 def set_env_resolvers(team, project) -> None:
@@ -461,7 +467,8 @@ def _env_resolved(kind: str, memo: dict, *parts) -> str | None:
     process: concurrent readers wait for the one lookup and get its
     answer. None with no credential to ask with, no resolver registered,
     or inside this thread's own lookup. A value that matches nothing
-    fails the same way on every later read without asking again."""
+    fails the same way on later reads without asking again, for
+    ENV_MISS_TTL seconds (CHT-1986)."""
     import click
 
     found = _env_choice(memo, *parts)
@@ -476,15 +483,23 @@ def _env_resolved(kind: str, memo: dict, *parts) -> str | None:
         found = _env_choice(memo, *parts)
         if found:
             return found
-        if failure_key in _env_failures:
-            raise click.ClickException(_env_failures[failure_key])
+        failure = _env_failures.get(failure_key)
+        if failure is not None:
+            message, code, found_at = failure
+            if _clock() - found_at < ENV_MISS_TTL:
+                replay = click.ClickException(message)
+                if code:
+                    # The first answer's own code, kept (CHT-1986).
+                    replay.error_code = code
+                raise replay
+            del _env_failures[failure_key]
         active.add(kind)
         try:
             return _env_resolvers[kind]()
         except click.ClickException as exc:
             # No match: an answer. A server or network error is not, and
             # is asked again.
-            _env_failures[failure_key] = exc.format_message()
+            _env_failures[failure_key] = (exc.format_message(), getattr(exc, "error_code", None), _clock())
             raise
         finally:
             active.discard(kind)

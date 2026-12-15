@@ -51,7 +51,9 @@ class ToolContextError(ToolInputError):
     (``chaotic_mcp_tools.registry.call_guarded``) reports it as
     ``error_code: tool_input`` -- these are the disambiguation prompts
     the `team`/`project` parameters exist for, not server bugs (PR #271
-    review, finding 1).
+    review, finding 1) -- or as the more specific ``error_code`` one is
+    raised with: ``scoped_project_gone`` for a project-scoped key whose
+    project was deleted (CHT-1986), as the stdio server and the CLI say.
     """
 
 
@@ -121,7 +123,7 @@ async def resolve_member_team(user: User, team: str | None) -> str:
             # (its project or that project's team was already gone,
             # CHT-1837), or one retired when its project or team was
             # deleted (CHT-1844). Its keys are dead anyway; fail closed.
-            raise ToolContextError("This API key's scoped project no longer exists.")
+            raise ToolContextError("This API key's scoped project no longer exists.", error_code="scoped_project_gone")
         if team:
             this_team = await TeamService().get_by_id(team_id)
             if not this_team or not _match([this_team], team):
@@ -138,7 +140,7 @@ async def resolve_project(user: User, project: str | None, team: str | None = No
     if user.is_agent and user.agent_project_id:
         this_project = await ProjectService().get_by_id(user.agent_project_id)
         if not this_project:
-            raise ToolContextError("This API key's scoped project no longer exists.")
+            raise ToolContextError("This API key's scoped project no longer exists.", error_code="scoped_project_gone")
         if project and not _match([this_project], project):
             raise ToolContextError(
                 f"This API key is scoped to project '{this_project.name}' ({this_project.key}); "
