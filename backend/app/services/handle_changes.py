@@ -178,7 +178,12 @@ class _Team:
         return _Namer(self.after, you=you, renamed_id=self.renamed_id, old_name=self.old_name)
 
     def notice(self, plan: _Plan, *, subject, recipient_id: str, handle_was: str | None, existing=None,
-               state: str | None = None) -> None:
+               state: str | None = None, taken: bool = False) -> None:
+        """Queue one notice. `taken`: from ``_taken_words``, a token the
+        subject answered to without showing it, so its handle did not
+        move and the title says what it lost instead (CHT-1989). A
+        rewrite in ``recompute`` happens only when the handle to use
+        changed, so it takes the usual title."""
         now = self.after.directory.handle_for(subject.id)
         key = self.team.key
         own = recipient_id == subject.id
@@ -188,10 +193,7 @@ class _Team:
                 state = f"@{handle_was} does not reach you: {what}. You are reached as @{now}."
             else:
                 state = f"@{handle_was} does not reach it: {what}. Mention it as @{now}."
-        named = self.after.directory.named_handles(subject.id)
-        if named and now == named[0] and handle_was != now:
-            # Its handle stayed its most readable one; it lost another
-            # token it answered to, a first word (CHT-1989).
+        if taken:
             title = (
                 f"@{handle_was} no longer reaches you in {key}" if own
                 else f"@{handle_was} no longer reaches your agent {subject.name} in {key}"
@@ -417,7 +419,7 @@ class HandleWatch:
                 for recipient_id in _recipients(user):
                     if recipient_id == actor.id or recipient_id not in after.users or (recipient_id, user_id) in kept:
                         continue
-                    view.notice(plan, subject=user, recipient_id=recipient_id, handle_was=token)
+                    view.notice(plan, subject=user, recipient_id=recipient_id, handle_was=token, taken=True)
                     kept.add((recipient_id, user_id))
 
     @staticmethod

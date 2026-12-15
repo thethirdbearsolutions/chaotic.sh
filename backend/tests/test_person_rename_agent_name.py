@@ -238,3 +238,173 @@ class TestTakingYourAgentsFirstWord:
         assert renamed.status_code == 200, renamed.text
         [warning] = renamed.json()["warnings"]
         assert warning.startswith("In team TEST, @piper reaches the agent Piper Bot, not you;")
+
+
+FILLERS = ["⠀", "ㅤ", "ﾠ", "ᅟ", "ᅠ", "­", "️", "͏"]
+
+
+@pytest.mark.parametrize("filler", FILLERS)
+async def test_a_blank_looking_character_for_the_space_is_still_the_agents_name(
+    client, auth_headers, test_team, filler,
+):
+    """Braille blank, Hangul fillers, soft hyphen, variation selectors:
+    "Piper<filler>Bot" looks like "Piper Bot" (PR #670 review)."""
+    await _agent(client, auth_headers, test_team.id, "Piper Bot")
+
+    refused = await _rename(client, auth_headers, f"Piper{filler}Bot")
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["error_code"] == "name_matches_agent"
+
+
+@pytest.mark.parametrize("filler", FILLERS)
+async def test_an_agent_may_not_take_a_persons_name_with_a_filler_either(client, auth_headers, test_team, filler):
+    created = await client.post(
+        f"/api/teams/{test_team.id}/agents", json={"name": f"Test{filler}User"}, headers=auth_headers,
+    )
+
+    assert created.status_code == 422, created.text
+    assert created.json()["detail"]["error_code"] == "name_matches_member"
+
+
+def test_normalize_name_folds_fillers_and_ignorables():
+    from app.services.registration_service import normalize_name
+
+    for filler in FILLERS + ["​", "⁠", "\U000e0041"]:
+        assert normalize_name(f"Piper{filler}Bot") == "piperbot", repr(filler)
+    assert normalize_name("Pi⠀per") == "piper"
+
+
+async def test_a_non_session_agent_is_not_credited_with_a_session_tail_handle(client, auth_headers, test_team):
+    """Only a session identity holds `<first word>-<tail>`: a team agent
+    named "Wren · x · Smith" does not hold @wren-smith (PR #670 review)."""
+    await _agent(client, auth_headers, test_team.id, "Wren · x · Smith")
+
+    renamed = await _rename(client, auth_headers, "Wren Smith")
+
+    assert renamed.status_code == 200, renamed.text
+
+
+class TestNamingRulesRunUnderTheWriterLock:
+    """The agent side's check of people's names and its write share one
+    transaction under SQLite's writer lock, as a person's rename does
+    (PR #670 review), so neither lands between the other's check and write."""
+
+    @staticmethod
+    def _record(monkeypatch):
+        import app.api.agents as agents_api
+
+        calls = []
+        real_lock, real_named = agents_api.take_writer_lock, agents_api.member_named
+
+        async def lock():
+            calls.append("lock")
+            await real_lock()
+
+        async def named(team_id, name):
+            calls.append("check")
+            return await real_named(team_id, name)
+
+        monkeypatch.setattr(agents_api, "take_writer_lock", lock)
+        monkeypatch.setattr(agents_api, "member_named", named)
+        return calls
+
+    async def test_creating_a_team_agent(self, client, auth_headers, test_team, monkeypatch):
+        calls = self._record(monkeypatch)
+
+        created = await client.post(f"/api/teams/{test_team.id}/agents", json={"name": "Wren"}, headers=auth_headers)
+
+        assert created.status_code == 201, created.text
+        assert calls == ["lock", "check"]
+
+    async def test_creating_a_project_agent(self, client, auth_headers, test_project, monkeypatch):
+        calls = self._record(monkeypatch)
+
+        created = await client.post(
+            f"/api/projects/{test_project.id}/agents", json={"name": "Wren"}, headers=auth_headers,
+        )
+
+        assert created.status_code == 201, created.text
+        assert calls == ["lock", "check"]
+
+    async def test_a_managers_rename(self, client, auth_headers, test_team, monkeypatch):
+        agent = await _agent(client, auth_headers, test_team.id, "Wren")
+        calls = self._record(monkeypatch)
+
+        renamed = await client.patch(f"/api/agents/{agent['id']}", json={"name": "Quill"}, headers=auth_headers)
+
+        assert renamed.status_code == 200, renamed.text
+        assert calls == ["lock", "check"]
+
+    async def test_a_refused_create_writes_nothing(self, client, auth_headers, test_team):
+        from app.oxyde_models.user import OxydeUser
+
+        refused = await client.post(
+            f"/api/teams/{test_team.id}/agents", json={"name": "Test User"}, headers=auth_headers,
+        )
+
+        assert refused.status_code == 422, refused.text
+        assert await OxydeUser.objects.filter(agent_team_id=test_team.id, name="Test User").all() == []
+
+
+async def test_a_person_is_checked_against_their_row_as_it_is_under_the_lock(client, auth_headers, test_team, test_user):
+    """A rename that committed after this request loaded the caller (the
+    grandfathered "Quill" became "Ada") does not lend its old name's
+    exemption: "quill" is a new claim on the agent Quill's name (PR #670
+    review)."""
+    from fastapi import HTTPException
+
+    from app.api.users import update_me
+    from app.oxyde_models.user import OxydeUser
+    from app.schemas.user import UserUpdate
+
+    await _agent(client, auth_headers, test_team.id, "Quill")
+    await OxydeUser.objects.filter(id=test_user.id).update(name="Quill")
+    stale = await OxydeUser.objects.get(id=test_user.id)
+    await OxydeUser.objects.filter(id=test_user.id).update(name="Ada")
+
+    with pytest.raises(HTTPException) as refused:
+        await update_me(UserUpdate(name="quill"), stale, None)
+
+    assert refused.value.status_code == 409
+    assert (await OxydeUser.objects.get(id=test_user.id)).name == "Ada"
+
+
+async def test_renaming_back_and_forth_reuses_one_notice(client, auth_headers, test_team):
+    """Piper, Ada, Piper, Ada, Piper beside the owner's agent "Piper Bot":
+    one notice row for the agent, reopened, not one per round trip, and
+    unread only the first time (PR #670 review)."""
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
+    agent = await _agent(client, auth_headers, test_team.id, "Piper Bot")
+
+    for name in ("Piper", "Ada", "Piper", "Ada", "Piper"):
+        r = await _rename(client, auth_headers, name)
+        assert r.status_code == 200, r.text
+
+    rows = await OxydeInboxEntry.objects.filter(handle_user_id=agent["id"]).all()
+    assert len(rows) == 1
+    assert rows[0].resolved_at is None and rows[0].handle_was == "piper"
+
+
+async def test_an_agent_rename_that_takes_another_agents_word_warns(client, auth_headers, test_team, test_user):
+    """`_taken_words` runs on an agent's rename too: a manager renaming
+    "Helper" to "Piper" makes @piper, which reached the agent "Piper
+    Bot" without being its handle, name both (CHT-1989)."""
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
+    piper_bot = await _agent(client, auth_headers, test_team.id, "Piper Bot")
+    helper = await _agent(client, auth_headers, test_team.id, "Helper")
+
+    renamed = await client.patch(f"/api/agents/{helper['id']}", json={"name": "Piper"}, headers=auth_headers)
+
+    assert renamed.status_code == 200, renamed.text
+    assert (
+        "In team TEST, @piper no longer reaches the agent Piper Bot: it now names the agent Helper "
+        "(now named Piper) and the agent Piper Bot, so it reaches no one. The agent is still reached as @piper-bot."
+    ) in renamed.json()["warnings"], renamed.json()["warnings"]
+    rows = await OxydeInboxEntry.objects.filter(handle_user_id=piper_bot["id"], resolved_at=None).all()
+    # Its owner made the change and has the warning: only the agent hears.
+    assert [(r.recipient_user_id, r.title) for r in rows] == [
+        (piper_bot["id"], "@piper no longer reaches you in TEST"),
+    ]

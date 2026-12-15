@@ -413,6 +413,30 @@ describe('editing a profile', () => {
     expect(input.hasAttribute('aria-invalid')).toBe(false);
   });
 
+  it('adds one input listener however many times the name is refused (PR #670 review)', async () => {
+    await loadPeople();
+    await showEditProfileModal('u-ada');
+    const input = document.getElementById('profile-name');
+    const added = vi.spyOn(input, 'addEventListener');
+    input.value = 'Piper Bot';
+    const refused = Object.assign(new Error('Taken'), {
+      status: 409, detail: { error_code: 'name_matches_agent', message: 'Taken' },
+    });
+    api.updateMe.mockRejectedValue(refused);
+    const form = document.querySelector('#modal-content form');
+
+    await handleSaveProfile({ preventDefault: vi.fn(), target: form });
+    await handleSaveProfile({ preventDefault: vi.fn(), target: form });
+
+    expect(added.mock.calls.filter(([type]) => type === 'input')).toHaveLength(1);
+    input.dispatchEvent(new Event('input'));
+    expect(document.getElementById('profile-name-error').classList.contains('hidden')).toBe(true);
+
+    await handleSaveProfile({ preventDefault: vi.fn(), target: form });
+    expect(added.mock.calls.filter(([type]) => type === 'input')).toHaveLength(2);
+    expect(document.getElementById('profile-name-error').textContent).toBe('Taken');
+  });
+
   it('still toasts an error that is not about the name', async () => {
     await loadPeople();
     await showEditProfileModal('u-ada');

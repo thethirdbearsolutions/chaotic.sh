@@ -24,6 +24,7 @@ from app.services.agent_service import (
     AgentHasAuthoredContentError, AgentInactiveError, AgentManageDeniedError, AgentService, is_idle,
 )
 from app.services.api_key_service import APIKeyService
+from app.services.handle_changes import take_writer_lock
 from app.services.mention_handles import MentionDirectory
 from app.services.team_service import TeamService
 from app.services.user_service import UserService
@@ -54,6 +55,21 @@ async def _refuse_member_name(team_id: str, name: str) -> None:
     not carry a person's name in its team (normalized, CHT-1498)."""
     if await member_named(team_id, name):
         raise HTTPException(status_code=422, detail=name_matches_member_detail(name))
+
+
+async def _create_named_agent(agent_in: AgentCreate, parent_user, *, team_id: str, project_id: str | None):
+    """``AgentService.create`` after the people's-names rule, both under
+    SQLite's writer lock in one transaction, so a person's rename
+    (PATCH /users/me, which checks agents under the same lock) cannot
+    land between the check and the insert (CHT-1989 review)."""
+    from app.db.transactions import atomic
+
+    async with atomic():
+        await take_writer_lock()
+        await _refuse_member_name(team_id, agent_in.name)
+        return await AgentService().create(
+            agent_in=agent_in, parent_user=parent_user, team_id=team_id, project_id=project_id,
+        )
 
 
 def agent_response(
@@ -132,13 +148,8 @@ async def create_team_agent(
     if not member:
         raise team_hidden()
 
-    await _refuse_member_name(team_id, agent_in.name)
-    agent_service = AgentService()
-    agent, api_key, api_key_id = await agent_service.create(
-        agent_in=agent_in,
-        parent_user=current_user,
-        team_id=team_id,
-        project_id=None,  # Team-scoped
+    agent, api_key, api_key_id = await _create_named_agent(
+        agent_in, current_user, team_id=team_id, project_id=None,  # Team-scoped
     )
 
     return AgentCreated(
@@ -190,13 +201,8 @@ async def create_project_agent(
     if not member:
         raise team_hidden()
 
-    await _refuse_member_name(project.team_id, agent_in.name)
-    agent_service = AgentService()
-    agent, api_key, api_key_id = await agent_service.create(
-        agent_in=agent_in,
-        parent_user=current_user,
-        team_id=project.team_id,
-        project_id=project_id,  # Project-scoped
+    agent, api_key, api_key_id = await _create_named_agent(
+        agent_in, current_user, team_id=project.team_id, project_id=project_id,  # Project-scoped
     )
 
     return AgentCreated(
@@ -376,12 +382,12 @@ def _person_name_clashes(agent: OxydeUser, wanted: str, held: str, new_claims: f
     """Does a person's rename to a name normalized `wanted` (from one
     normalized `held`), claiming handles `new_claims` they did not hold,
     newly take `agent`'s name or a strong @handle of it?"""
-    from app.services.mention_handles import agent_name_handles
+    from app.services.mention_handles import strong_handles
 
     agents_name = normalize_name(agent.name or "")
     if agents_name == wanted and agents_name != held:
         return True
-    return not new_claims.isdisjoint(agent_name_handles(agent.name or ""))
+    return not new_claims.isdisjoint(strong_handles(agent))
 
 
 @router.patch("/agents/{agent_id}", response_model=AgentUpdated)
@@ -408,7 +414,7 @@ async def update_agent(
     handle (its owner and that agent get an inbox entry too), or this
     one's, when its most readable handle reaches someone else."""
     from app.db.transactions import atomic
-    from app.services.handle_changes import HandleWatch, take_writer_lock
+    from app.services.handle_changes import HandleWatch
 
     if agent_in.can_register is not None:
         check_not_app_session(principal)
@@ -436,17 +442,21 @@ async def update_agent(
 
     if self_edit and agent_in.name is not None:
         agent_in.name = await check_own_agent_name(agent, agent_in.name)
-    elif agent_in.name is not None and agent_in.name != agent.name:
-        await _refuse_member_name(agent.agent_team_id, agent_in.name)
 
     old_name = agent.name
     renamed = agent_in.name is not None and agent_in.name != old_name
     warnings: list[str] = []
     if renamed:
         # The writer lock first, so no other write lands between the
-        # snapshots and is reported as this rename's doing (CHT-1778).
+        # snapshots and is reported as this rename's doing (CHT-1778),
+        # and no person's rename between the naming rules and this one
+        # (CHT-1989 review): they run under it.
         async with atomic():
             await take_writer_lock()
+            if self_edit:
+                await check_own_agent_name(agent, agent_in.name)
+            else:
+                await _refuse_member_name(agent.agent_team_id, agent_in.name)
             watch = await HandleWatch.for_user(agent)
             agent = await agent_service.update(agent, agent_in)
             warnings = await watch.finish(subject=agent, actor=current_user, old_name=old_name, new_name=agent.name)

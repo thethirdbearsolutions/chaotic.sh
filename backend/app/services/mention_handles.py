@@ -152,6 +152,14 @@ def agent_name_handles(name: str) -> frozenset[str]:
     return frozenset(h for h, weak in named_candidates(stub) if not weak)
 
 
+def strong_handles(user) -> frozenset[str]:
+    """The strong handles `user` itself claims, by its real kind: an
+    agent's whole name and, only for a session identity, its tail handle
+    (CHT-1989 review; ``agent_name_handles`` assumes the worst kind, for
+    a name not yet given to anyone)."""
+    return frozenset(h for h, weak in named_candidates(user) if not weak)
+
+
 def named_candidates(user) -> tuple[tuple[str, bool], ...]:
     """A principal's name-derived candidates as (handle, weak), most
     preferred first. The id handle is not among them (see id_handle)."""

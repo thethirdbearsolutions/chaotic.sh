@@ -94,15 +94,41 @@ class Registration:
     extra: dict = field(default_factory=dict)
 
 
+# Default_Ignorable_Code_Point (Unicode DerivedCoreProperties), which
+# `unicodedata` does not expose: code points that render as nothing.
+_DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+# Blank-looking characters that are not whitespace and not ignorable:
+# the Braille blank, and the Hangul fillers again (in case NFKC is
+# skipped by a caller) (CHT-1989 review).
+_BLANK_LOOKING = frozenset("\u2800\u3164\uffa0\u115f\u1160")
+
+
+def _is_ignorable(c: str) -> bool:
+    cp = ord(c)
+    return any(lo <= cp <= hi for lo, hi in _DEFAULT_IGNORABLE)
+
+
 def normalize_name(name: str) -> str:
     """The form two names are compared in (rule 8): NFKC (so full-width
     and compatibility letters fold to plain ones), every format character
-    dropped (zero-width spaces and joiners, bidi marks: Unicode category
-    Cf), all whitespace dropped (so "TestUser" and "Test User", which a
-    zero-width or missing space makes look alike, compare equal), case
-    folded. Homoglyphs across scripts are out of scope."""
+    (Unicode category Cf: zero-width spaces and joiners, bidi marks) and
+    every other default-ignorable code point (variation selectors, Hangul
+    fillers) dropped, blank-looking characters such as the Braille blank
+    taken as spaces, all whitespace dropped (so "TestUser", "Test User"
+    and "Test\u2800User", which look alike, compare equal), case folded
+    (CHT-1989 review). Homoglyphs across scripts are out of scope
+    (CHT-2286)."""
     folded = unicodedata.normalize("NFKC", name)
-    folded = "".join(c for c in folded if unicodedata.category(c) != "Cf")
+    folded = "".join(
+        " " if c in _BLANK_LOOKING else c
+        for c in folded
+        if c in _BLANK_LOOKING or not (unicodedata.category(c) == "Cf" or _is_ignorable(c))
+    )
     return "".join(folded.split()).casefold()
 
 

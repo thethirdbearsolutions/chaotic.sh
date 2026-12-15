@@ -64,11 +64,20 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
         user = await user_service.update(current_user, user_in)
         return ProfileUpdated(**UserResponse.model_validate(user).model_dump())
     # The writer lock first, so no other write lands between the
-    # snapshots and is reported as this rename's doing (CHT-1778), nor
-    # an agent between the person's name check and the rename (CHT-1989).
+    # snapshots and is reported as this rename's doing (CHT-1778). The
+    # naming rules run under it too, as the agent side's do (agent
+    # create and rename), so neither side's write lands between the
+    # other's check and write; and against the row as it is now, not as
+    # it was loaded before the lock (CHT-1989 review).
     async with atomic():
         await take_writer_lock()
-        if not current_user.is_agent:
+        await current_user.refresh()
+        old_name = current_user.name
+        if current_user.is_agent:
+            from app.api.agents import check_own_agent_name
+
+            await check_own_agent_name(current_user, user_in.name)
+        else:
             from app.api.agents import check_person_name
 
             await check_person_name(current_user, user_in.name)

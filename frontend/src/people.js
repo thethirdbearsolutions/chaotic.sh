@@ -696,11 +696,17 @@ export function showNameError(form, error) {
     slot.textContent = error.message;
     slot.classList.remove('hidden');
     input.setAttribute('aria-invalid', 'true');
-    input.addEventListener('input', () => {
-        slot.textContent = '';
-        slot.classList.add('hidden');
-        input.removeAttribute('aria-invalid');
-    }, { once: true });
+    // One pending listener at most, however many refusals come before
+    // the next keystroke (PR #670 review).
+    if (!input.dataset.nameErrorWatch) {
+        input.dataset.nameErrorWatch = '1';
+        input.addEventListener('input', () => {
+            delete input.dataset.nameErrorWatch;
+            slot.textContent = '';
+            slot.classList.add('hidden');
+            input.removeAttribute('aria-invalid');
+        }, { once: true });
+    }
     input.focus();
     return true;
 }
