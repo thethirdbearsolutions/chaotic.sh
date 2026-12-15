@@ -10,6 +10,8 @@ import {
     createSimpleListNavigationHandler,
     updateKeyboardSelection,
     yieldsToSidebar,
+    isBareKey,
+    isListKey,
     focusMainContent,
 } from './keyboard.js';
 
@@ -2493,5 +2495,167 @@ describe('Leaving the sidebar for the content (CHT-1959)', () => {
     it('never yields when focus is outside the sidebar', () => {
         const list = document.getElementById('issues-list');
         expect(yieldsToSidebar({ key: 'ArrowDown', target: list })).toBe(false);
+    });
+});
+
+describe('List handlers ignore Cmd/Ctrl/Alt+key (CHT-1966)', () => {
+    const LIST_KEYS = ['j', 'k', 'ArrowDown', 'ArrowUp', 'Enter', 'e', 's', 'p', 'a', 'Escape'];
+    const MODIFIERS = ['metaKey', 'ctrlKey', 'altKey'];
+
+    function common(view) {
+        return {
+            getCurrentView: vi.fn().mockReturnValue(view),
+            getSelectedIndex: vi.fn().mockReturnValue(0),
+            setSelectedIndex: vi.fn(),
+            isModalOpen: vi.fn().mockReturnValue(false),
+            isCommandPaletteOpen: vi.fn().mockReturnValue(false),
+            isDetailViewActive: vi.fn().mockReturnValue(false),
+            isInlineDropdownOpen: vi.fn().mockReturnValue(false),
+        };
+    }
+
+    // Every list handler, each with an action spy per thing it can do.
+    const HANDLERS = [
+        ['issues', () => {
+            const a = {
+                ...common('issues'), viewIssue: vi.fn(), showEditIssueModal: vi.fn(),
+                showInlineDropdown: vi.fn(), beforeNavigate: vi.fn(),
+            };
+            return [createListNavigationHandler(a), a];
+        }],
+        ['documents', () => {
+            const a = { ...common('documents'), viewDocument: vi.fn(), showEditDocumentModal: vi.fn() };
+            return [createDocListNavigationHandler(a), a];
+        }],
+        ['inbox', () => {
+            const a = {
+                ...common('inbox'), toggleInboxExpand: vi.fn(),
+                collapseInboxExpand: vi.fn().mockReturnValue(false), archiveInboxEntry: vi.fn(),
+            };
+            return [createInboxNavigationHandler(a), a];
+        }],
+        ['board', () => {
+            const a = { ...common('board'), viewIssue: vi.fn() };
+            return [createBoardNavigationHandler(a), a];
+        }],
+        ['simple list', () => {
+            const a = { ...common('sprints'), view: 'sprints', selector: '#sprints-list .sprint-card', open: vi.fn() };
+            return [createSimpleListNavigationHandler(a), a];
+        }],
+    ];
+
+    beforeEach(() => {
+        Element.prototype.scrollIntoView = vi.fn();
+        const issueRow = (id) => `<div class="issue-row" data-issue-id="${id}">
+            <button class="status-btn"></button><button class="priority-btn"></button>
+            <button class="assignee-btn"></button></div>`;
+        document.body.innerHTML = `
+            <div id="issues-list">${issueRow('i-1')}${issueRow('i-2')}</div>
+            <div id="documents-list"><div class="list-item" data-document-id="d-1"></div>
+                <div class="list-item" data-document-id="d-2"></div></div>
+            <div id="inbox-list"><div class="inbox-row"></div><div class="inbox-row"></div></div>
+            <div id="kanban-board"><div class="kanban-card" data-id="c-1"></div>
+                <div class="kanban-card" data-id="c-2"></div></div>
+            <div id="sprints-list"><div class="sprint-card"></div><div class="sprint-card"></div></div>`;
+    });
+
+    // The combinations a list or sidebar handler must leave to the browser.
+    const BROWSER_COMBOS = [
+        ...MODIFIERS.map((mod) => [mod, { [mod]: true }, LIST_KEYS]),
+        ['ctrlKey+altKey (AltGr)', { ctrlKey: true, altKey: true }, LIST_KEYS],
+        ['shiftKey', { shiftKey: true }, ['Enter', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' ']],
+    ];
+
+    it('isListKey refuses Cmd/Ctrl/Alt and Shift with Enter, arrows, Home/End and Space', () => {
+        for (const [label, mods, keys] of BROWSER_COMBOS) {
+            for (const key of keys) expect(isListKey(makeEvent(key, mods)), `${label}+${key}`).toBe(false);
+        }
+        for (const key of LIST_KEYS) expect(isListKey(makeEvent(key)), key).toBe(true);
+        // Shift with a printable key is a different key, not a browser chord.
+        expect(isListKey(makeEvent('?', { shiftKey: true }))).toBe(true);
+        expect(isListKey(makeEvent('J', { shiftKey: true }))).toBe(true);
+        expect(isListKey(makeEvent('Escape', { shiftKey: true }))).toBe(true);
+    });
+
+    it('isBareKey is false with Cmd, Ctrl or Alt held and true with Shift', () => {
+        expect(isBareKey(makeEvent('j'))).toBe(true);
+        expect(isBareKey(makeEvent('J', { shiftKey: true }))).toBe(true);
+        for (const mod of MODIFIERS) expect(isBareKey(makeEvent('j', { [mod]: true }))).toBe(false);
+    });
+
+    describe.each(HANDLERS)('%s handler', (_name, make) => {
+        it('acts on a bare j (the setup reaches the switch)', () => {
+            const [handler, actions] = make();
+            const e = makeEvent('j');
+            handler(e);
+            expect(e.preventDefault).toHaveBeenCalled();
+            expect(actions.setSelectedIndex).toHaveBeenCalled();
+        });
+
+        it.each(BROWSER_COMBOS)('ignores %s with its keys and leaves their default', (label, mods, keys) => {
+            const [handler, actions] = make();
+            for (const key of keys) {
+                const e = makeEvent(key, mods);
+                handler(e);
+                expect(e.preventDefault, `${label}+${key}`).not.toHaveBeenCalled();
+                expect(e.stopImmediatePropagation, `${label}+${key}`).not.toHaveBeenCalled();
+            }
+            for (const [name, fn] of Object.entries(actions)) {
+                if (name === 'getCurrentView' || !vi.isMockFunction(fn)) continue;
+                if (name.startsWith('is') || name.startsWith('get')) continue;
+                expect(fn, name).not.toHaveBeenCalled();
+            }
+            expect(document.querySelector('.keyboard-selected')).toBeNull();
+        });
+    });
+
+    describe('Enter on a focused link or button (Issues, Documents)', () => {
+        it.each([
+            ['issues', '#issues-list .issue-row', 'a'],
+            ['documents', '#documents-list .list-item', 'button'],
+        ])('%s: Enter on a focused control is the control\'s', (name, rowSel, tag) => {
+            const [handler, actions] = HANDLERS.find(([n]) => n === name)[1]();
+            const control = document.createElement(tag);
+            if (tag === 'a') control.setAttribute('href', '/x');
+            document.querySelector(rowSel).appendChild(control);
+            const e = makeEvent('Enter', { target: control });
+            handler(e);
+            expect(e.preventDefault).not.toHaveBeenCalled();
+            expect(actions.viewIssue ?? actions.viewDocument).not.toHaveBeenCalled();
+            // Enter elsewhere still opens the selected row.
+            const plain = makeEvent('Enter');
+            handler(plain);
+            expect(plain.preventDefault).toHaveBeenCalled();
+            expect(actions.viewIssue ?? actions.viewDocument).toHaveBeenCalled();
+        });
+    });
+
+    describe('sidebar handler', () => {
+        let handler;
+        beforeEach(() => {
+            document.body.innerHTML = `
+                <nav class="sidebar-nav">
+                    <a href="/a" class="nav-item">A</a><a href="/b" class="nav-item">B</a>
+                </nav>`;
+            handler = createSidebarNavigationHandler();
+            document.querySelector('.nav-item').focus();
+        });
+
+        it('moves focus on a bare ArrowDown', () => {
+            const e = makeEvent('ArrowDown');
+            handler(e);
+            expect(e.preventDefault).toHaveBeenCalled();
+            expect(document.activeElement).toBe(document.querySelectorAll('.nav-item')[1]);
+        });
+
+        it.each(BROWSER_COMBOS)('leaves %s with arrows and Home/End to the browser', (label, mods) => {
+            const first = document.querySelector('.nav-item');
+            for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+                const e = makeEvent(key, mods);
+                handler(e);
+                expect(e.preventDefault, `${label}+${key}`).not.toHaveBeenCalled();
+                expect(document.activeElement, `${label}+${key}`).toBe(first);
+            }
+        });
     });
 });
