@@ -30,6 +30,7 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
     load_global_config, save_global_config,
     get_profile, list_profiles, ProfileError,
 )
+from . import __version__
 from .client import client, APIError
 from .system import system
 from .markup import esc, link_text
@@ -753,7 +754,7 @@ class ProfileGroup(click.Group):
 
 # Main CLI group
 @click.group(cls=ProfileGroup, invoke_without_command=True)
-@click.version_option(package_name="chaotic-cli")
+@click.version_option(version=__version__)  # one source of truth (CHT-1968)
 @click.option(
     '--profile', '-p',
     envvar='CHAOTIC_PROFILE',
@@ -1181,7 +1182,6 @@ def _run_quickstart_wizard():
 @click.option("--dry-run", is_flag=True, help="Show what would be done without executing.")
 def upgrade(target_version, git, dry_run):
     """Upgrade the Chaotic CLI to the latest version."""
-    import importlib.metadata
     import re
 
     pkg = "chaotic-cli"
@@ -1197,10 +1197,7 @@ def upgrade(target_version, git, dry_run):
         raise SystemExit(1)
 
     # Get current version
-    try:
-        current = importlib.metadata.version(pkg)
-    except importlib.metadata.PackageNotFoundError:
-        current = "unknown"
+    current = __version__  # the same answer `chaotic --version` gives (CHT-1968)
     console.print(f"Current version: [bold]{esc(current)}[/bold]")
 
     # Detect install method
