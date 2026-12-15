@@ -379,7 +379,8 @@ def _default_scope() -> None:
     CHAOTIC_PROJECT themselves; this adds the key's defaults. The
     project is looked up when the environment names a team or project,
     or no config file names a team, since many commands read the project
-    without requiring it."""
+    without requiring it. `chaotic status` runs this too (effective_scope),
+    so it shows what these commands use (CHT-1954)."""
     from . import config
 
     if not get_current_team():
@@ -1390,63 +1391,142 @@ def _display_path(path) -> str:
 
 
 # Where `status` says the team or project came from (CHT-1954): the
-# `--json` value and the text shown after the name.
+# `--json` value and the text shown after the name. "config" names the
+# file instead (_saved_in).
 SCOPE_SOURCE_TEXT = {
     ("team", "env"): "from CHAOTIC_TEAM",
     ("project", "env"): "from CHAOTIC_PROJECT",
-    ("team", "config"): "saved with `team use`",
-    ("project", "config"): "saved with `project use`",
-    ("team", "key_only_team"): "your key's only team",
+    ("team", "only_team"): "your only team",
     ("project", "key_project"): "your key's project",
 }
+# error_fields codes for a server that could not be reached.
+UNREACHABLE_CODES = {"connect_error", "timeout", "network_error"}
+
+
+def _saved_in(field: str) -> Path:
+    """The config file `field` (current_team / current_project) comes
+    from: a .chaotic, which overrides the global file, else the global
+    file."""
+    from . import config
+
+    local = config.find_local_config()
+    if local and field in config.load_local_config():
+        return local
+    return config.get_global_config_file()
+
+
+def _config_path_text(path: Path) -> str:
+    """A config file as status names it: ./.chaotic under the current
+    directory, ~/... under home."""
+    try:
+        return "./" + str(Path(path).absolute().relative_to(Path.cwd().absolute()))
+    except (ValueError, OSError):
+        return _display_path(path)
 
 
 def _scope_failure(exc: Exception) -> str:
     return exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
 
 
+def _quiet(getter):
+    try:
+        return getter()
+    except Exception:
+        return None
+
+
 def effective_scope() -> dict:
-    """The team and project commands under require_team / require_project
-    would use, and where each came from (CHT-1954): CHAOTIC_TEAM /
-    CHAOTIC_PROJECT, the config files, or the key's defaults (CHT-1950).
-    Never raises: a lookup that fails (no single team, a CHAOTIC_TEAM that
-    matches nothing, the server unreachable) leaves that part None and
-    its message under team_error / project_error."""
+    """The team and project the issue commands would use, and where each
+    came from (CHT-1954): CHAOTIC_TEAM / CHAOTIC_PROJECT, a config file,
+    or the defaults (CHT-1950). It runs require_team's own _default_scope,
+    so it cannot disagree with `issue list` / `issue create`. Commands
+    under require_project (`sprint current`, budget) also take a
+    project-scoped key's project when a config file names only a team;
+    status, like the issue commands, does not.
+
+    Never raises: a lookup that fails (several teams, a CHAOTIC_TEAM that
+    matches nothing, the server unreachable) leaves that part None, with
+    its message and error_fields code under <kind>_error[_code]. Logged
+    out, nothing is looked up: a CHAOTIC_TEAM / CHAOTIC_PROJECT is
+    reported as not checked."""
     from . import config
 
-    scope = {"team_id": None, "team_source": None, "team_error": None,
-             "project_id": None, "project_source": None, "project_error": None}
-    try:
-        team_id = get_current_team()
-        if team_id:
-            scope["team_source"] = "env" if config.env_team() else "config"
-        elif has_credential():
-            team_id = default_team()
-            scope["team_source"] = "key_only_team"
-        scope["team_id"] = team_id
-    except Exception as exc:
-        # A key with no team at all is just "no team", as before.
-        if _scope_failure(exc) != NO_TEAM_TO_DEFAULT:
-            scope["team_error"] = _scope_failure(exc)
-        if config.env_team():
-            # A wrong CHAOTIC_TEAM: the project would be looked up in it.
-            return scope
-    try:
-        project_id = get_current_project()
-        if project_id:
-            scope["project_source"] = "env" if config.env_project() else "config"
-        elif has_credential() and scope["team_id"]:
-            project_id = default_project()
-            scope["project_source"] = "key_project" if project_id else None
-        scope["project_id"] = project_id
-    except Exception as exc:
-        scope["project_error"] = _scope_failure(exc)
+    scope = {}
+    for kind in ("team", "project"):
+        scope.update({f"{kind}_id": None, f"{kind}_source": None, f"{kind}_config_file": None,
+                      f"{kind}_error": None, f"{kind}_error_code": None})
+    env = {"team": config.env_team(), "project": config.env_project()}
+    failure = None
+    # A profile that cannot be read counts as logged out here; the auth
+    # line below says what is wrong with it.
+    logged_in = bool(_quiet(has_credential))
+    if logged_in:
+        try:
+            _default_scope()
+        except Exception as exc:
+            failure = exc
+    scope["team_id"] = _quiet(get_current_team)
+    scope["project_id"] = _quiet(get_current_project)
+
+    def fail(kind: str, exc: Exception) -> None:
+        fields = error_fields(exc)
+        scope[f"{kind}_error"], scope[f"{kind}_error_code"] = fields["error"], fields.get("error_code")
+
+    if not scope["team_id"]:
+        if failure is not None and _scope_failure(failure) != NO_TEAM_TO_DEFAULT:
+            # A key with no team at all is just "no team", as before.
+            fail("team", failure)
+            if scope["team_error_code"] in UNREACHABLE_CODES:
+                scope["project_error"] = "Server unreachable."
+                scope["project_error_code"] = scope["team_error_code"]
+    elif failure is not None and not scope["project_id"]:
+        fail("project", failure)
+
+    for kind in ("team", "project"):
+        if scope[f"{kind}_id"]:
+            saved = load_config().get(f"current_{kind}")
+            if env[kind]:
+                scope[f"{kind}_source"] = "env"
+            elif saved and saved == scope[f"{kind}_id"]:
+                scope[f"{kind}_source"] = "config"
+                scope[f"{kind}_config_file"] = str(_saved_in(f"current_{kind}").absolute())
+            else:
+                scope[f"{kind}_source"] = "only_team" if kind == "team" else "key_project"
+        elif env[kind] and not logged_in:
+            scope[f"{kind}_source"] = "env"
+            scope[f"{kind}_error"] = "Not checked: not logged in."
+            scope[f"{kind}_error_code"] = "not_authenticated"
     return scope
 
 
-def _source_markup(kind: str, source: str | None) -> str:
-    text = SCOPE_SOURCE_TEXT.get((kind, source))
+def _source_markup(kind: str, scope: dict) -> str:
+    source = scope[f"{kind}_source"]
+    if source == "config" and scope[f"{kind}_config_file"]:
+        text = f"saved in {_config_path_text(Path(scope[f'{kind}_config_file']))}"
+    else:
+        text = SCOPE_SOURCE_TEXT.get((kind, source))
     return f" [dim]({esc(text)})[/dim]" if text else ""
+
+
+def _missing_scope_markup(kind: str, scope: dict) -> str:
+    """The status line for a team or project that could not be chosen."""
+    from . import config
+
+    label = "Team" if kind == "team" else "Project"
+    error, code = scope[f"{kind}_error"], scope[f"{kind}_error_code"]
+    if code == "not_authenticated":
+        name, value = ((config.TEAM_ENV, config.env_team()) if kind == "team"
+                       else (config.PROJECT_ENV, config.env_project()))
+        return f"  [yellow]![/yellow] {esc(label)}: {esc(name)}={esc(value)} [dim](not checked: not logged in)[/dim]"
+    if code in UNREACHABLE_CODES:
+        if kind == "project" and scope["team_error_code"] in UNREACHABLE_CODES:
+            return f"  [yellow]![/yellow] {esc(label)}: unknown [dim](server unreachable)[/dim]"
+        return f"  [yellow]![/yellow] {esc(label)}: unknown. {esc(error)}"
+    if error:
+        # Several teams to choose from, or a CHAOTIC_TEAM / CHAOTIC_PROJECT
+        # that matches nothing: the message says what to run.
+        return f"  [yellow]![/yellow] {esc(error)}"
+    return f"  [dim]-[/dim] No {esc(kind)} selected"
 
 
 # Shortcut: 'status' to show current context
@@ -1471,18 +1551,23 @@ def status():
             "authenticated": has_credential(),
             "user": None,
             "team_id": scope["team_id"],
-            # Where each came from (CHT-1954): "env", "config",
-            # "key_only_team" / "key_project", or null.
+            # Where each came from (CHT-1954): "env", "config" (then
+            # <kind>_config_file is the file), "only_team" / "key_project",
+            # or null.
             "team_source": scope["team_source"],
+            "team_config_file": scope["team_config_file"],
             "team": None,
             "project_id": scope["project_id"],
             "project_source": scope["project_source"],
+            "project_config_file": scope["project_config_file"],
             "project": None,
         }
-        # Why the team or project could not be chosen (CHT-1954).
+        # Why the team or project could not be chosen (CHT-1954), with
+        # error_fields' code.
         for kind in ("team", "project"):
             if scope[f"{kind}_error"]:
                 result[f"{kind}_error"] = scope[f"{kind}_error"]
+                result[f"{kind}_error_code"] = scope[f"{kind}_error_code"]
         if result["authenticated"]:
             try:
                 user = client.get_me()
@@ -1547,7 +1632,7 @@ def status():
 
     # Team status
     team_id = scope["team_id"]
-    team_from_markup = _source_markup("team", scope["team_source"])
+    team_from_markup = _source_markup("team", scope)
     if team_id:
         try:
             team = client.get_team(team_id)
@@ -1555,16 +1640,11 @@ def status():
         except Exception:
             console.print(f"  [yellow]![/yellow] Team ID set: {esc(team_id[:8])}...{team_from_markup}")
     else:
-        if scope["team_error"]:
-            # Several teams to choose from, a CHAOTIC_TEAM that matches
-            # nothing, or the server unreachable: say which (CHT-1954).
-            console.print(f"  [yellow]![/yellow] {esc(scope['team_error'])}")
-        else:
-            console.print("  [dim]-[/dim] No team selected")
+        console.print(_missing_scope_markup("team", scope))
 
     # Project status
     project_id = scope["project_id"]
-    project_from_markup = _source_markup("project", scope["project_source"])
+    project_from_markup = _source_markup("project", scope)
     if project_id:
         try:
             project = client.get_project(project_id)
@@ -1573,10 +1653,7 @@ def status():
         except Exception:
             console.print(f"  [yellow]![/yellow] Project ID set: {esc(project_id[:8])}...{project_from_markup}")
     else:
-        if scope["project_error"]:
-            console.print(f"  [yellow]![/yellow] {esc(scope['project_error'])}")
-        else:
-            console.print("  [dim]-[/dim] No project selected")
+        console.print(_missing_scope_markup("project", scope))
 
     # CHT-1221: bare `chaotic` already points a zero-state user at quickstart
     # (main.py's no-subcommand branch) -- `status` gave the same information

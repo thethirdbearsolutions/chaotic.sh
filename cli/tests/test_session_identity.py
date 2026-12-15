@@ -1681,13 +1681,13 @@ class TestCliDefaultScope:
         mode.project_scope = "proj-app"
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "No team selected" not in flat
-        assert "Team: Engineering (ENG) (your key's only team)" in flat
+        assert "Team: Engineering (ENG) (your only team)" in flat
         assert "Project: App (APP) (your key's project)" in flat
 
     def test_status_json_says_where_the_scope_came_from(self, mode, monkeypatch):
         mode.project_scope = "proj-app"
         data = json.loads(self._status(monkeypatch, "--json").output)
-        assert (data["team_id"], data["team_source"]) == ("team-eng", "key_only_team")
+        assert (data["team_id"], data["team_source"]) == ("team-eng", "only_team")
         assert (data["project_id"], data["project_source"]) == ("proj-app", "key_project")
         assert data["team"]["key"] == "ENG" and data["project"]["key"] == "APP"
         assert "team_error" not in data and "project_error" not in data
@@ -1702,16 +1702,43 @@ class TestCliDefaultScope:
         assert "Team: Engineering (ENG) (from CHAOTIC_TEAM)" in flat
         assert "Project: Other (OTH) (from CHAOTIC_PROJECT)" in flat
 
-    def test_status_shows_a_configured_scope_as_saved(self, mode, monkeypatch):
+    def test_status_names_the_file_a_saved_scope_came_from(self, mode, monkeypatch, tmp_path):
+        """Review: `team create` and a hand-written .chaotic save it too,
+        so status names the file, not the command."""
         mode.project_scope = "proj-app"
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / ".chaotic").write_text("{}")
+        monkeypatch.chdir(repo)
+        monkeypatch.setattr(cli_config, "find_local_config", lambda: repo / ".chaotic")
+        monkeypatch.setattr("cli.main.find_local_config", lambda: repo / ".chaotic")
         monkeypatch.setattr(cli_config, "load_local_config",
                             lambda: {"current_team": "team-eng", "current_project": "proj-oth"})
-        result = self._status(monkeypatch)
-        flat = " ".join(result.output.split())
-        assert "Team: Engineering (ENG) (saved with `team use`)" in flat
-        assert "Project: Other (OTH) (saved with `project use`)" in flat
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (saved in ./.chaotic)" in flat
+        assert "Project: Other (OTH) (saved in ./.chaotic)" in flat
         data = json.loads(self._status(monkeypatch, "--json").output)
         assert (data["team_source"], data["project_source"]) == ("config", "config")
+        assert data["team_config_file"] == data["project_config_file"] == str(repo / ".chaotic")
+
+    def test_status_names_the_global_file_under_home(self, mode, monkeypatch, home):
+        monkeypatch.setattr("pathlib.Path.home", lambda: home)
+        (home / "config.json").write_text(json.dumps({"current_team": "team-eng"}))
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (saved in ~/config.json)" in flat
+
+    def test_status_agrees_with_issue_list_on_a_saved_team(self, mode, monkeypatch):
+        """Review: with a project-scoped key and a .chaotic naming only a
+        team, `issue list` has no project, so status must not show the
+        key's project either."""
+        mode.project_scope = "proj-app"
+        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "Team: Engineering (ENG) (saved in" in flat
+        assert "No project selected" in flat and "App (APP)" not in flat
+        self._new_process()
+        result = self._cli(monkeypatch, "issue", "list")
+        assert result.exit_code != 0 and "No project selected" in result.output
 
     def test_status_names_the_teams_to_choose_from(self, mode, monkeypatch):
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})

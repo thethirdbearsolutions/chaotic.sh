@@ -174,12 +174,36 @@ class TestStatus:
             json_result = cli_runner.invoke(cli, ['status', '--json'])
 
         assert result.exit_code == 0, result.output
-        assert 'connection refused' in result.output
-        assert 'No project selected' in result.output
+        flat = _flat(result.output)
+        assert 'Team: unknown. Could not connect to server at' in flat
+        assert 'Project: unknown (server unreachable)' in flat
         assert json_result.exit_code == 0, json_result.output
         data = json.loads(json_result.output)
         assert data["team_id"] is None and data["team_source"] is None
         assert 'connection refused' in data["team_error"]
+        assert data["team_error_code"] == data["project_error_code"] == "connect_error"
+
+    def test_status_logged_out_names_the_environments_team(self, cli_runner, monkeypatch):
+        """CHT-1954 review: CHAOTIC_TEAM is not ignored while logged out;
+        it is shown as not checked."""
+        from cli.main import cli
+
+        monkeypatch.setenv("CHAOTIC_TEAM", "ACME")
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'):
+            result = cli_runner.invoke(cli, ['status'])
+            json_result = cli_runner.invoke(cli, ['status', '--json'])
+
+        assert result.exit_code == 0, result.output
+        flat = _flat(result.output)
+        assert 'Team: CHAOTIC_TEAM=ACME (not checked: not logged in)' in flat
+        assert 'No team selected' not in flat
+        data = json.loads(json_result.output)
+        assert (data["team_source"], data["team_error_code"]) == ("env", "not_authenticated")
 
     def test_status_with_pending_approvals(self, cli_runner):
         """status shows pending approvals (gate and review)."""
