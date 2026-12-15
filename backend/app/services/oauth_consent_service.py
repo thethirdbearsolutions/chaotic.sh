@@ -62,6 +62,7 @@ from app.schemas.oauth import (
 )
 from app.services.agent_service import AgentService
 from app.services.oauth_client_service import OAuthClientService
+from app.services.handle_changes import take_writer_lock
 from app.services.registration_service import member_named, name_matches_member_detail
 from app.services.team_service import TeamService
 from app.services.token_service import TokenService, issuer, mcp_resource
@@ -375,14 +376,19 @@ class OAuthConsentService:
             new_name = (choice.agent_name or self._default_agent_name(identity.name, user)).strip()[:255]
             if not new_name:
                 raise ConsentError(422, "The agent needs a name")
-            if await member_named(choice.team_id, new_name):
-                raise ConsentError(422, name_matches_member_detail(new_name))
 
         # One transaction (review S3): consume, create the agent, mark the
         # client used and mint the code, or none of it. A failure part way
         # leaves no orphan agent and doesn't burn the request, so the
         # human can try again.
         async with atomic():
+            # SQLite's writer lock first, then the people's-names rule, so
+            # a person's rename (PATCH /users/me, which checks agents
+            # under the same lock) cannot land between this check and the
+            # agent's insert (CHT-1989 review).
+            await take_writer_lock()
+            if new_name is not None and await member_named(choice.team_id, new_name):
+                raise ConsentError(422, name_matches_member_detail(new_name))
             # Consume: of a concurrent approve and deny, exactly one wins.
             consumed = await OxydeOAuthAuthorizationRequest.objects.filter(
                 id=request.id, bound_user_id=user.id, consumed_at__isnull=True,
