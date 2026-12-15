@@ -1115,40 +1115,92 @@ UPGRADE_LOCK = GLOBAL_CONFIG_DIR / "upgrade.lock"
 
 _upgrade_lock_fd: int | None = None
 
+# What a holder writes on the lock file's second line: the command after
+# `chaotic system `. Read back only if it is one of these, so a garbled
+# or foreign file never ends up in the refusal message.
+UPGRADE_LOCK_LABELS = ("upgrade", "reconfigure", "install", "backup --restore",
+                       "config set", "config unset", "config adopt")
+# How many times a lock file deleted or replaced between our open and our
+# flock is reopened before giving up.
+_UPGRADE_LOCK_ATTEMPTS = 5
+
+
+class UpgradeLockError(Exception):
+    """The lock file cannot be opened or kept (not: someone holds it)."""
+
 
 def _upgrade_lock_holder() -> tuple[str | None, str | None]:
-    """(pid, command) the current holder wrote into UPGRADE_LOCK, best effort."""
+    """(pid, label) the current holder wrote into UPGRADE_LOCK, best effort."""
     try:
-        fields = UPGRADE_LOCK.read_text().split()
+        lines = UPGRADE_LOCK.read_text().splitlines()
     except (OSError, UnicodeDecodeError):
         return None, None
-    pid = fields[0] if fields and fields[0].isdigit() else None
-    command = fields[1] if len(fields) > 1 and fields[1].isalpha() else None
-    return pid, command
+    pid = lines[0].strip() if lines and lines[0].strip().isdigit() else None
+    label = lines[1].strip() if len(lines) > 1 and lines[1].strip() in UPGRADE_LOCK_LABELS else None
+    return pid, label
 
 
-def hold_upgrade_lock(command: str) -> bool:
+def _lock_file_owner(path: Path) -> str:
+    try:
+        uid = path.stat().st_uid
+    except OSError:
+        return ""
+    try:
+        import pwd
+        return f" (owned by {pwd.getpwuid(uid).pw_name})"
+    except (ImportError, KeyError):
+        return f" (owned by uid {uid})"
+
+
+def _open_upgrade_lock() -> int:
+    try:
+        UPGRADE_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        # Not O_TRUNC: the holder's pid must survive a refused open.
+        return os.open(UPGRADE_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    except OSError as e:
+        reason = e.strerror or type(e).__name__
+        raise UpgradeLockError(f"Cannot open the upgrade lock {UPGRADE_LOCK}{_lock_file_owner(UPGRADE_LOCK)}: "
+                               f"{reason}.") from e
+
+
+def hold_upgrade_lock(label: str) -> bool:
     """Take UPGRADE_LOCK without waiting. False if another process holds
-    it. Held until release_upgrade_lock() or this process exits."""
+    it; UpgradeLockError if the file cannot be opened. Held until
+    release_upgrade_lock() or this process exits."""
     global _upgrade_lock_fd
     if _upgrade_lock_fd is not None:
         return True
+    if label not in UPGRADE_LOCK_LABELS:
+        raise ValueError(f"unknown upgrade lock label {label!r}")
     import fcntl
-    UPGRADE_LOCK.parent.mkdir(parents=True, exist_ok=True)
-    # Not O_TRUNC: the holder's pid must survive a refused open.
-    fd = os.open(UPGRADE_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(fd)
-        return False
-    _upgrade_lock_fd = fd
-    try:
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, f"{os.getpid()} {command}\n".encode(), 0)
-    except OSError:
-        pass  # the flock alone still excludes; only the message loses the pid
-    return True
+    for _ in range(_UPGRADE_LOCK_ATTEMPTS):
+        fd = _open_upgrade_lock()
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        # A lock on a file no longer at UPGRADE_LOCK (deleted by hand, or
+        # replaced, between the open and the flock or before it) excludes
+        # nobody: the next run would create a fresh file and lock that.
+        # Hold only the file the path names now.
+        try:
+            held, named = os.fstat(fd), os.stat(UPGRADE_LOCK)
+            same = (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino)
+        except OSError:
+            same = False
+        if not same:
+            os.close(fd)
+            continue
+        _upgrade_lock_fd = fd
+        try:
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, f"{os.getpid()}\n{label}\n".encode(), 0)
+        except OSError:
+            pass  # the flock alone still excludes; only the message loses the pid
+        return True
+    raise UpgradeLockError(f"The upgrade lock {UPGRADE_LOCK} kept being deleted or replaced "
+                           "while this command tried to take it.")
 
 
 def release_upgrade_lock() -> None:
@@ -1161,20 +1213,34 @@ def release_upgrade_lock() -> None:
     except OSError:
         pass
     try:
-        os.close(fd)  # closing the only descriptor drops the flock
+        os.close(fd)  # closing the only descriptor drops the flock; the file stays
     except OSError:
         pass
 
 
-def _refuse_if_upgrade_locked(command: str) -> None:
-    """Take UPGRADE_LOCK for `command`, or say who holds it and exit 1."""
-    if hold_upgrade_lock(command):
-        return
+def _refuse_if_upgrade_locked(label: str) -> None:
+    """Take UPGRADE_LOCK for `label`, or say who holds it and exit 1.
+    Separate short lines, so the terminal does not wrap mid-sentence."""
+    try:
+        if hold_upgrade_lock(label):
+            return
+    except UpgradeLockError as e:
+        console.print(f"[red]{esc(e)}[/red]")
+        console.print("Fix its owner or permissions (it is a plain file, safe to remove while "
+                      "no chaotic system command is running).")
+        console.print("Nothing was changed.")
+        raise SystemExit(1)
     pid, holder = _upgrade_lock_holder()
-    who = f"chaotic system {holder}" if holder else "chaotic system upgrade"
+    who = f"chaotic system {holder or 'upgrade'}"
     running = f" (pid {pid})" if pid else ""
-    console.print(f"[red]Another `{esc(who)}` is running{esc(running)}; wait for it to finish. "
-                  "Nothing was changed.[/red]")
+    console.print(f"[red]Another `{esc(who)}` is running{esc(running)}.[/red]")
+    if pid:
+        console.print(f"If it is waiting at its prompt, answer it or stop it (`ps -p {esc(pid)}`).")
+    else:
+        console.print("If it is waiting at its prompt, answer it or stop it.")
+    console.print("The lock clears when that process exits; do not delete")
+    console.print(f"{esc(UPGRADE_LOCK)}.")
+    console.print("Nothing was changed.")
     raise SystemExit(1)
 
 
@@ -3503,10 +3569,6 @@ def system_reconfigure(host, port, yes, force):
         console.print("Use --host and/or --port to change settings.")
         return
 
-    # CHT-1977: rewriting the service file and restarting the server must
-    # not land in the middle of an upgrade, which does both.
-    _refuse_if_upgrade_locked("reconfigure")
-
     # Validate inputs before anything else
     if host is not None and not validate_host(host):
         console.print(f"[red]Invalid host: {esc(host)}[/red]")
@@ -3517,6 +3579,10 @@ def system_reconfigure(host, port, yes, force):
         console.print(f"[red]Invalid port: {esc(port)}[/red]")
         console.print("Port must be between 1024 and 65535.")
         raise SystemExit(1)
+
+    # CHT-1977: rewriting the service file and restarting the server must
+    # not land in the middle of an upgrade, which does both.
+    _refuse_if_upgrade_locked("reconfigure")
 
     server_info = load_server_json()
     # As it was, for a rollback if the restart fails (CHT-773).
@@ -4067,8 +4133,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     This command first asks for confirmation (unless --yes), before
     anything below happens, so a "no" or an unanswered prompt changes
     nothing. Only one upgrade runs at a time: a second one started while
-    another is running (or while reconfigure, install or a restore is) is
-    refused at once and changes nothing. Then it:
+    another is running (or while reconfigure with changes, config changes,
+    install or a restore is) is refused at once and changes nothing. Then it:
     1. Prepares the new version in a staging checkout (~/.chaotic/staging)
        while the server keeps running: syncs its dependencies, which warms
        the cache for step 4, and builds the frontend bundle there. If the
@@ -4110,9 +4176,16 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         console.print("Run 'chaotic system install' first.")
         raise SystemExit(1)
 
+    # Validate version if provided (security)
+    if target_version and not validate_git_ref(target_version):
+        console.print(f"[red]Invalid version: {esc(target_version)}[/red]")
+        console.print("Version must be a valid git tag or branch name.")
+        raise SystemExit(1)
+
     # CHT-1977: one upgrade at a time, from here to the end: the fetch, the
     # staging checkout, the stop, the backup, the checkout and the migrate
-    # all act on state a second run would share.
+    # all act on state a second run would share. After the argument check
+    # (a bad --version is reported as such), before anything reads state.
     _refuse_if_upgrade_locked("upgrade")
 
     if fake_initial:
@@ -4120,12 +4193,6 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         if blocker:
             console.print(f"[red]{escape(blocker)}[/red]")
             raise SystemExit(1)
-
-    # Validate version if provided (security)
-    if target_version and not validate_git_ref(target_version):
-        console.print(f"[red]Invalid version: {esc(target_version)}[/red]")
-        console.print("Version must be a valid git tag or branch name.")
-        raise SystemExit(1)
 
     # Get current version
     current_version = get_current_version()
@@ -4608,7 +4675,7 @@ def system_backup(list_mode, restore_timestamp):
 
     if restore_timestamp:
         # CHT-1977: never replace the database under an upgrade's migrate.
-        _refuse_if_upgrade_locked("backup")
+        _refuse_if_upgrade_locked("backup --restore")
         backups = list_backups()
         if not backups:
             console.print("[red]No backups found.[/red]")
@@ -5860,6 +5927,7 @@ def system_config_get(name):
 @click.argument("value")
 @click.option("--force", is_flag=True,
               help="Set a name this CLI does not know, or save despite errors the server would not start with")
+@_releases_upgrade_lock
 def system_config_set(name, value, force):
     """Set a server setting and write it into the service file.
 
@@ -5888,6 +5956,10 @@ def system_config_set(name, value, force):
     if problem:
         console.print(f"[red]{escape(problem)}[/red]")
         raise SystemExit(1)
+    # CHT-1977: server.json and the service file are what an upgrade's
+    # step 5 regenerates; read and write them only between upgrades.
+    _refuse_if_upgrade_locked("config set")
+    server_info = _require_installed()
     settings = stored_settings(server_info)
     settings[name] = value
     console.print(f"{esc(name)} = {escape(server_settings.display_value(name, value))}", highlight=False)
@@ -5897,9 +5969,12 @@ def system_config_set(name, value, force):
 @system_config.command("unset")
 @click.argument("name")
 @click.option("--force", is_flag=True, help="Remove it even though the server would not start without it")
+@_releases_upgrade_lock
 def system_config_unset(name, force):
     """Remove a setting, so the server uses its default again."""
     name = name.upper()
+    _require_installed()
+    _refuse_if_upgrade_locked("config unset")  # CHT-1977, as in config set
     server_info = _require_installed()
     settings = stored_settings(server_info)
     raw = server_info.get(SETTINGS_KEY)
@@ -5914,6 +5989,7 @@ def system_config_unset(name, force):
 @click.argument("names", nargs=-1)
 @click.option("--force", is_flag=True,
               help="Adopt a name this CLI does not know, or save despite errors the server would not start with")
+@_releases_upgrade_lock
 def system_config_adopt(names, force):
     """Move settings set by hand in the service file or a drop-in into server.json.
 
@@ -5931,6 +6007,8 @@ def system_config_adopt(names, force):
     again. Drop-ins are never edited; delete the adopted lines from them
     afterwards.
     """
+    _require_installed()
+    _refuse_if_upgrade_locked("config adopt")  # CHT-1977, as in config set
     server_info = _require_installed()
     settings = stored_settings(server_info)
     unit_env = _setting_env(_service_file_env() or {})
