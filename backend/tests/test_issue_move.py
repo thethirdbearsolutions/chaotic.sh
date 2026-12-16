@@ -330,3 +330,54 @@ async def test_a_moved_issues_old_sprint_is_unnamed_to_who_cannot_see_its_projec
     assert feed.status_code == 200, feed.text
     assert sprint_rows(feed.json())
     assert {row["sprint_name"] for row in sprint_rows(feed.json())} == {None}
+
+
+async def test_only_the_unseen_projects_sprint_loses_its_name(
+    client, auth_headers, test_project, target, test_sprint, test_team,
+):
+    """A page mixing the old project's sprint (moved_to and removed_from)
+    with one of the new project's: only the old one is unnamed, and the
+    epic overview drops the old sprint it closed in (CHT-2131 review)."""
+    from app.oxyde_models.sprint import OxydeSprint
+    from app.oxyde_models.user import OxydeUser
+    from app.utils.security import create_access_token
+
+    epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
+    a = await _mk(client, auth_headers, test_project, "A", sprint_id=test_sprint.id, parent_id=epic["id"])
+    done = await client.patch(f"/api/issues/{a['id']}", headers={**auth_headers, "X-Chaotic-Interactive": "1"},
+                              json={"status": "done"})
+    assert done.status_code == 200, done.text
+    # The charge a close in the old project's sprint leaves behind.
+    from app.oxyde_models.issue import OxydeBudgetTransaction
+    await OxydeBudgetTransaction.objects.create(
+        sprint_id=test_sprint.id, issue_id=a["id"], points=1,
+        issue_identifier=a["identifier"], issue_title="A", sprint_name=test_sprint.name,
+    )
+    r = await _move(client, auth_headers, epic["id"], target.id, with_children=True)
+    assert r.status_code == 200, r.text
+    new_sprint = await OxydeSprint.objects.create(project_id=target.id, name="Ops sprint", status="PLANNED")
+    moved = await client.patch(f"/api/issues/{a['id']}", headers=auth_headers, json={"sprint_id": new_sprint.id})
+    assert moved.status_code == 200, moved.text
+
+    agent = await OxydeUser.objects.create(
+        email="ops-only2@example.com", hashed_password="x", name="Ops only", is_agent=True,
+        agent_team_id=test_team.id, agent_project_id=target.id,
+    )
+    headers = {"Authorization": f"Bearer {create_access_token(data={'sub': agent.id})}"}
+    rows = (await client.get(f"/api/issues/{a['id']}/activities", headers=headers)).json()
+    named = {(row["activity_type"], row["sprint_name"]) for row in rows
+             if row["activity_type"] in ("moved_to_sprint", "removed_from_sprint")}
+    assert ("moved_to_sprint", "Ops sprint") in named
+    assert ("removed_from_sprint", None) in named
+    assert test_sprint.name not in {n for _, n in named}
+
+    overview = await client.get(f"/api/issues/{epic['id']}/epic-overview", headers=headers)
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["tickets"], overview.json()
+    closed = [t["closed_in"] for t in overview.json()["tickets"] if t["id"] == a["id"]]
+    assert closed == [None]
+    # The owner sees both projects: the old project's sprint it closed in
+    # (whichever was active then) is still named.
+    owner = await client.get(f"/api/issues/{epic['id']}/epic-overview", headers=auth_headers)
+    (owner_closed,) = [t["closed_in"] for t in owner.json()["tickets"] if t["id"] == a["id"]]
+    assert owner_closed == {"id": test_sprint.id, "name": test_sprint.name}

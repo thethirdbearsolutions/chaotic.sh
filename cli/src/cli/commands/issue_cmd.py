@@ -2310,7 +2310,7 @@ def register(cli):
             by_markup = principal_markup(a.get("user"), a.get("user_name") or a.get("user_email") or "-")
 
             # Build details
-            details = activity_details(a)
+            details = esc(activity_details(a))  # names are data, not markup
 
             table.add_row(date, ref, action, markup(by_markup), details)
 
@@ -2384,7 +2384,8 @@ def activity_details(a: dict) -> str:
     project the caller can't see (a moved issue's old one) or a deleted
     sprint comes with no name (CHT-2131)."""
     if a.get("activity_type") in ("moved_to_sprint", "removed_from_sprint"):
-        name = a.get("sprint_name") or "a sprint not shown to you"
+        # A null name: another project's sprint, or a deleted one.
+        name = a.get("sprint_name") or "a sprint not shown (another project's, or deleted)"
         return f"into {name}" if a["activity_type"] == "moved_to_sprint" else f"out of {name}"
     if a.get("field_name"):
         old = a.get("old_value") or ""
