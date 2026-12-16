@@ -74,7 +74,12 @@ class TestCloseOfNeverClaimedTicket:
         assert detail["pending_rituals"][0]["trigger"] == "ticket_claim"
         assert detail["unattested"] == ["design-review"]
         assert "Ticket has pending claim rituals: 1 unattested (design-review)" in detail["message"]
-        assert detail["message"].endswith("Attest the unattested ones before closing.")
+        assert "Attest the unattested ones before closing." in detail["message"]
+        # A review ritual: attesting is the request (CHT-2133).
+        assert detail["message"].endswith("it is what the human reviews.")
+        # The issue exists here (backlog -> done), so this is not the
+        # on_create path: the list is filled.
+        assert detail["review_unattested"] == ["design-review"]
         assert (await _issue(test_issue.id)).status == IssueStatus.BACKLOG
         assert await OxydeBudgetTransaction.objects.filter(issue_id=test_issue.id).count() == 0
 
@@ -549,3 +554,22 @@ class TestGatedTakeoverOfALapsedClaim:
         assert issue.status == IssueStatus.IN_PROGRESS
         assert issue.assignee_id == test_user.id
         assert issue.lease_expires_at is not None
+
+
+def test_review_unattested_leaves_out_a_freshly_rejected_ritual():
+    """After a human rejects, the refusal names the rejection; the review
+    hint does not push for an immediate re-attest (PR #678 review)."""
+    from types import SimpleNamespace as NS
+    from app.api.issues import _review_unattested
+    from app.enums import ApprovalMode
+
+    rows = [
+        NS(name="fresh", attestation=None, approval_mode=ApprovalMode.REVIEW, last_rejection=None),
+        NS(name="rejected", attestation=None, approval_mode=ApprovalMode.REVIEW,
+           last_rejection=NS(superseded_at=None)),
+        NS(name="asked-again", attestation=None, approval_mode=ApprovalMode.REVIEW,
+           last_rejection=NS(superseded_at="2026-12-01")),
+        NS(name="auto", attestation=None, approval_mode=ApprovalMode.AUTO, last_rejection=None),
+        NS(name="attested", attestation=object(), approval_mode=ApprovalMode.REVIEW, last_rejection=None),
+    ]
+    assert _review_unattested(rows) == ["fresh", "asked-again"]

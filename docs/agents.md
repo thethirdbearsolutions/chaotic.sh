@@ -479,9 +479,11 @@ errors keep their structure (`pending_rituals`, `arrears_by`, `override`
 hints) so you can act on them without parsing prose. A claim/close refused
 for pending ticket rituals lists each ritual with its `approval_mode` and
 any recorded `attestation` (the same rows `ritual_pending` returns), plus
-three name lists -- `unattested` (attest these), `awaiting_approval`
-(attested; a human approves) and `gate` (a human completes; attesting a
-gate ritual is refused) -- and its message says which you are looking at.
+four name lists -- `unattested` (attest these), `awaiting_approval`
+(attested; a human approves), `gate` (a human completes; attesting a
+gate ritual is refused) and `review_unattested` (the unattested ones a
+human approves after you attest, CHT-2133) -- and its message says which
+you are looking at.
 Re-attesting something that is only waiting on a human is never the right
 move (CHT-1360). Both transports
 produce the identical envelope. Successful writes can carry advisory
@@ -1495,6 +1497,16 @@ in the inbox and on the ticket. When a ritual's prompt asks several
 things (problem, approach, edge cases...), answer each on its own line
 or bullet rather than in one paragraph. From the CLI, pass a multi-line
 note as a file or on stdin: `--note @note.md` or `--note -`.
+
+**A `review` ritual is attested by you and approved by a human** (CHT-2133).
+Its prompt may ask whether someone signed off on a design. Attesting does
+not approve anything: your note becomes the request, and the ritual stays
+pending until a human approves or rejects it (a ticket ritual's
+attestation reaches the team's admins in their inbox at once). So answer
+the prompt truthfully in the note, including whether a person has seen
+the work; that answer is what the human reviews. The refusal lists such
+rituals under `review_unattested`, and `ritual_attest` answers with
+`next`: what happens until the approval.
 
 **Supply attestation notes inline when closing non-interactively**
 (CHT-1326 / ADR-0004). A bare `issue_update {status: "done"}` on a

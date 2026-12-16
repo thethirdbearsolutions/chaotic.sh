@@ -46,3 +46,19 @@ TEAM_FIELD_DESC = (
     "key's user has access to more than one team). Defaults to this API "
     "key's only accessible team, if there's exactly one."
 )
+
+
+# CHT-2133: after a review-mode attestation, say what happens next, so an
+# agent neither reads it as self-approval nor stalls waiting for one. A
+# ticket ritual's attestation tells the team's admins at once; a sprint
+# ritual's tells them only once the sprint is closed and waits on it.
+AWAITING_APPROVAL_NEXT = (
+    "Recorded as a request for approval; this approved nothing. A human approves (or "
+    "rejects) it next, and the team's admins are told in their inbox. Until then the "
+    "claim or close it gates stays refused; other work may go on."
+)
+AWAITING_APPROVAL_NEXT_SPRINT = (
+    "Recorded as a request for approval; this approved nothing. A human approves (or "
+    "rejects) it next; the team's admins are told in their inbox once the sprint is closed "
+    "and waits on its rituals. The sprint's rotation waits for that approval; other work may go on."
+)

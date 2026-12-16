@@ -842,3 +842,43 @@ class TestIssueNotFoundHint:
         body = backend.read_text().split("async def visible_issue_by_identifier", 1)[1]
         body = re.split(r"\n(?:async )?def ", body, maxsplit=1)[0]
         assert f'raise not_found("{ISSUE_NOT_FOUND_DETAIL}")' in body
+
+
+class TestReviewRitualRefusal:
+    """CHT-2133: the CLI builds its own refusal text from the rows, so a
+    review ritual's row says attesting is the request, not an approval."""
+
+    def test_review_ritual_says_attest_now(self):
+        detail = {
+            "issue_id": "ENG-1",
+            "pending_rituals": [{
+                "name": "design-review", "prompt": "Did you get sign-off? If not, wait.",
+                "approval_mode": "review", "attestation": None,
+            }],
+            "review_unattested": ["design-review"],
+        }
+        msg = Client()._format_error(detail)
+        assert "Pending ritual: design-review" in msg
+        assert "Review mode: attesting does not approve it" in msg
+        assert msg.index("Review mode") < msg.index("Usage: chaotic ritual attest design-review")
+
+    def test_a_rejected_review_ritual_shows_the_rejection_not_the_hint(self):
+        """After a rejection the answer is to address it (CHT-1606), so
+        the review-mode hint gives way to it (PR #678 review)."""
+        detail = {
+            "issue_id": "ENG-1",
+            "pending_rituals": [{
+                "name": "design-review", "prompt": "Signed off?", "approval_mode": "review", "attestation": None,
+                "last_rejection": {"rejected_by_name": "Ada", "note": "Not yet", "superseded_at": None},
+            }],
+        }
+        msg = Client()._format_error(detail)
+        assert "Rejected by Ada: Not yet" in msg
+        assert "Review mode" not in msg
+
+    def test_auto_ritual_has_no_review_line(self):
+        detail = {
+            "issue_id": "ENG-1",
+            "pending_rituals": [{"name": "run-tests", "prompt": "Ran them?", "approval_mode": "auto", "attestation": None}],
+        }
+        assert "approves nothing" not in Client()._format_error(detail)

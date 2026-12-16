@@ -1375,10 +1375,13 @@ class TestRitualBody:
     async def test_attest_dispatches_on_trigger(self, fake):
         result = await _tools(fake)["ritual_attest"](ritual="retro", note="did it")
         assert result["scope"] == "sprint" and result["approved"] is True
+        assert "next" not in result
         assert fake.calls_to("attest_ritual") == [(("r-sprint", "proj-1", "did it"), _NO_ARTIFACT)]
 
         result = await _tools(fake)["ritual_attest"](ritual="CLOSE-GATE", note="linked", identifier="CHT-1")
         assert result["scope"] == "ticket" and result["approved"] is False
+        # Not approved yet: say what happens next (CHT-2133).
+        assert "this approved nothing" in result["next"]
         assert fake.calls_to("attest_ritual_for_issue") == [(("r-ticket", "i1", "linked"), _NO_ARTIFACT)]
 
     async def test_ticket_ritual_without_identifier_is_refused(self, fake):
