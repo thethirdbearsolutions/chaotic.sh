@@ -1082,6 +1082,16 @@ class IssueService:
         )
 
     @staticmethod
+    async def _is_agent(user_id: str | None) -> bool:
+        """Is ``user_id`` an agent? False for None or an unknown id."""
+        if user_id is None:
+            return False
+        from app.oxyde_models.user import OxydeUser
+
+        user = await OxydeUser.objects.get_or_none(id=user_id)
+        return bool(user and user.is_agent)
+
+    @staticmethod
     async def _can_hold(user_id: str, project_id: str) -> bool:
         """May ``user_id`` be assigned work in ``project_id`` now? The
         API's assignee rule (``is_eligible_project_member``, CHT-1830)."""
@@ -1472,6 +1482,18 @@ class IssueService:
         max_retries = 5
         last_error = None
 
+        # An agent given a ticket that starts in progress holds it under a
+        # lease, as if it had claimed it, so it is released if the agent
+        # never works it (CHT-2011).
+        lease_expires_at = None
+        if (
+            issue_in.status == IssueStatus.IN_PROGRESS
+            and issue_in.issue_type != IssueType.EPIC
+            and await self._is_agent(issue_in.assignee_id)
+        ):
+            lease_expires_at = datetime.now(timezone.utc) + timedelta(
+                seconds=get_settings().default_lease_minutes * 60,
+            )
         for attempt in range(max_retries):
             try:
                 issue_number = await self._get_next_issue_number_for_key(project_key)
@@ -1495,6 +1517,7 @@ class IssueService:
                         due_date=issue_in.due_date,
                         completed_at=datetime.now(timezone.utc) if issue_in.status == IssueStatus.DONE else None,
                         claimed_at=datetime.now(timezone.utc) if issue_in.status == IssueStatus.IN_PROGRESS else None,
+                        lease_expires_at=lease_expires_at,
                         # An epic created with a status other than the
                         # default was given it by hand (CHT-1901).
                         status_pinned=(
@@ -1833,9 +1856,31 @@ class IssueService:
                 raise IssueAlreadyClaimedError(
                     issue.id, issue.identifier, issue.assignee_id,
                 )
-        elif issue.lease_expires_at is not None and (
-            final_status != IssueStatus.IN_PROGRESS or assignee_touched
+        elif (
+            final_status == IssueStatus.IN_PROGRESS
+            and (issue.status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id)
+            and issue.issue_type != IssueType.EPIC
+            and await self._is_agent(final_assignee_id)
         ):
+            # Someone other than the assignee moved an agent's ticket into
+            # in_progress (a status-only PATCH, `issue move`, a board drag),
+            # or handed an in-progress ticket to an agent. Without a lease
+            # nothing would ever expire, and the ticket would sit under that
+            # agent out of every ready queue (CHT-2011). The agent gets the
+            # lease a claim would give it. A person's ticket gets none: it
+            # is theirs until they move it, as before. Always the default
+            # length: lease_seconds is the claimer's own choice, and this is
+            # not the agent's claim. An epic gets none: its status follows
+            # its children, and a lapse would set it by hand (PR #673 review).
+            update_data["lease_expires_at"] = datetime.now(timezone.utc) + timedelta(
+                seconds=get_settings().default_lease_minutes * 60,
+            )
+        elif issue.lease_expires_at is not None and (
+            final_status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id
+        ):
+            # A new holder or a status off in_progress ends the lease. The
+            # same assignee sent again is no reassignment: it keeps its
+            # lease (CHT-2011).
             update_data["lease_expires_at"] = None
 
         # Apply field updates

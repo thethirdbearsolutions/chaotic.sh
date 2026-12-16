@@ -939,3 +939,179 @@ async def test_release_unassigns_an_owner_who_can_no_longer_hold_it(db, test_tea
     assert (released.status, released.assignee_id) == (IssueStatus.TODO, None)
     [expired] = await _lease_expired_activities(issue.id)
     assert expired.user_id == test_user2.id
+
+
+# ============================================================================
+# CHT-2011: an agent's ticket moved into in_progress by someone else
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_moving_an_agents_ticket_to_in_progress_grants_it_a_lease(
+    client, auth_headers, test_issue, agent_user, db,
+):
+    """A status-only move by someone else (a board drag, `issue move`) gives
+    the agent assignee a lease, so the ticket is released if it never
+    works it instead of staying out of every ready queue (CHT-2011)."""
+    test_issue.assignee_id = agent_user.id
+    test_issue.status = IssueStatus.TODO
+    await test_issue.save(update_fields={"assignee_id", "status"})
+
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"})
+    assert r.status_code == 200, r.text
+    assert r.json()["assignee_id"] == agent_user.id
+    assert r.json()["lease_expires_at"] is not None
+
+    row = await OxydeIssue.objects.get(id=test_issue.id)
+    assert row.lease_expires_at > datetime.now(timezone.utc) + timedelta(minutes=1)
+
+    # When that lease lapses the ticket goes back to todo, still the agent's.
+    row.lease_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    await row.save(update_fields={"lease_expires_at"})
+    released = await IssueService().release_expired_leases(project_id=test_issue.project_id)
+    assert test_issue.id in {i.id for i in released}
+    after = await OxydeIssue.objects.get(id=test_issue.id)
+    assert (after.status, after.assignee_id) == (IssueStatus.TODO, agent_user.id)
+
+
+@pytest.mark.asyncio
+async def test_handing_an_in_progress_ticket_to_an_agent_grants_it_a_lease(
+    client, auth_headers, test_issue, test_user, agent_user, db,
+):
+    test_issue.assignee_id = test_user.id
+    test_issue.status = IssueStatus.IN_PROGRESS
+    await test_issue.save(update_fields={"assignee_id", "status"})
+
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"assignee_id": agent_user.id})
+    assert r.status_code == 200, r.text
+    assert r.json()["lease_expires_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_moving_a_persons_ticket_to_in_progress_grants_no_lease(
+    client, auth_headers2, test_issue, test_user, test_user2, test_project, db,
+):
+    """A person's ticket stays theirs with no lease, as before (CHT-2011)."""
+    await _add_team_member(test_project, test_user2)
+    test_issue.assignee_id = test_user.id
+    test_issue.status = IssueStatus.TODO
+    await test_issue.save(update_fields={"assignee_id", "status"})
+
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers2, json={"status": "in_progress"})
+    assert r.status_code == 200, r.text
+    assert r.json()["lease_expires_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_editing_an_agents_in_progress_ticket_keeps_its_lease(
+    client, auth_headers, test_issue, agent_user, db,
+):
+    """Only entering in_progress, or a new assignee, starts a lease: an
+    edit of another field leaves the one the agent holds alone."""
+    held = datetime.now(timezone.utc) + timedelta(minutes=7)
+    test_issue.assignee_id = agent_user.id
+    test_issue.status = IssueStatus.IN_PROGRESS
+    test_issue.lease_expires_at = held
+    await test_issue.save(update_fields={"assignee_id", "status", "lease_expires_at"})
+
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"title": "renamed"})
+    assert r.status_code == 200, r.text
+    row = await OxydeIssue.objects.get(id=test_issue.id)
+    assert abs((row.lease_expires_at - held).total_seconds()) < 1
+
+
+@pytest.mark.asyncio
+async def test_creating_an_agents_ticket_in_progress_grants_it_a_lease(
+    client, auth_headers, test_project, agent_user, db,
+):
+    r = await client.post(
+        f"/api/projects/{test_project.id}/issues", headers=auth_headers,
+        json={"title": "started for an agent", "status": "in_progress", "assignee_id": agent_user.id, "estimate": 1},
+    )
+    assert r.status_code in (200, 201), r.text
+    assert r.json()["lease_expires_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_resending_the_same_agent_assignee_keeps_its_lease(
+    client, auth_headers, test_issue, agent_user, db,
+):
+    """The same assignee sent again is no reassignment: the lease the agent
+    holds neither restarts nor ends (CHT-2011 private loop)."""
+    held = datetime.now(timezone.utc) + timedelta(minutes=7)
+    test_issue.assignee_id = agent_user.id
+    test_issue.status = IssueStatus.IN_PROGRESS
+    test_issue.lease_expires_at = held
+    await test_issue.save(update_fields={"assignee_id", "status", "lease_expires_at"})
+
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"assignee_id": agent_user.id})
+    assert r.status_code == 200, r.text
+    row = await OxydeIssue.objects.get(id=test_issue.id)
+    assert row.lease_expires_at is not None
+    assert abs((row.lease_expires_at - held).total_seconds()) < 1
+
+
+@pytest.mark.asyncio
+async def test_the_granted_lease_is_the_default_length_whatever_lease_seconds_says(
+    client, auth_headers, test_issue, agent_user, db,
+):
+    """lease_seconds is a claimer's own choice: on someone else's move the
+    agent gets the default, never what the mover asked for (review I3)."""
+    from app.config import get_settings
+
+    test_issue.assignee_id = agent_user.id
+    test_issue.status = IssueStatus.TODO
+    await test_issue.save(update_fields={"assignee_id", "status"})
+
+    before = datetime.now(timezone.utc)
+    r = await client.patch(
+        f"/api/issues/{test_issue.id}", headers=auth_headers,
+        json={"status": "in_progress", "lease_seconds": 365 * 24 * 3600},
+    )
+    assert r.status_code == 200, r.text
+    row = await OxydeIssue.objects.get(id=test_issue.id)
+    expected = before + timedelta(minutes=get_settings().default_lease_minutes)
+    assert abs((row.lease_expires_at - expected).total_seconds()) < 30
+
+
+@pytest.mark.asyncio
+async def test_an_epic_moved_for_an_agent_gets_no_lease(
+    client, auth_headers, test_issue, agent_user, db,
+):
+    """An epic's status follows its children; a lapsed lease would set it
+    by hand (review I1)."""
+    test_issue.issue_type = IssueType.EPIC
+    test_issue.assignee_id = agent_user.id
+    test_issue.status = IssueStatus.TODO
+    await test_issue.save(update_fields={"issue_type", "assignee_id", "status"})
+
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"})
+    assert r.status_code == 200, r.text
+    assert r.json()["lease_expires_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_granted_lease_holds_like_a_claim_but_reassigning_still_works(
+    client, auth_headers, auth_headers2, test_issue, test_user2, test_project, agent_user, db,
+):
+    """Documented in docs/agents.md (review I2): another principal's
+    `issue start` is refused while the agent's lease is live; reassigning
+    the ticket is not."""
+    await _add_team_member(test_project, test_user2)
+    test_issue.assignee_id = agent_user.id
+    test_issue.status = IssueStatus.TODO
+    await test_issue.save(update_fields={"assignee_id", "status"})
+    moved = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"})
+    assert moved.status_code == 200, moved.text
+
+    start = await client.patch(
+        f"/api/issues/{test_issue.id}", headers=auth_headers2,
+        json={"status": "in_progress", "assignee_id": test_user2.id},
+    )
+    assert start.status_code == 409, start.text
+
+    reassign = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"assignee_id": test_user2.id})
+    assert reassign.status_code == 200, reassign.text
+    assert reassign.json()["assignee_id"] == test_user2.id
+    # A person now holds it, moved there by someone else: no lease.
+    assert reassign.json()["lease_expires_at"] is None
