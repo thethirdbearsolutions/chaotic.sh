@@ -4162,32 +4162,48 @@ def _on_window_interrupt(
     - nothing changed yet (the stop, the backup): the server is started
       again if it was running, and the gate opened if it was not;
     - the checkout or the migrations began: rolled back like any failure;
-    - a rollback was already running: it is not started again, since a
-      second Ctrl-C there means the operator wants out. The gate is opened
-      and the server started on whatever is checked out, so a request is
-      not held forever, and the state is printed.
-
-    A further interrupt in here is not caught: the operator asked twice."""
+    - a rollback was already running, or another interrupt arrives while
+      this one is handled (sshd sends SIGHUP, then SIGTERM): no second
+      rollback. The server is started on whatever is checked out, and the
+      gate is opened in any case, so a request is never held forever.
+    """
     console.print("\n[yellow]Interrupted (Ctrl-C, the terminal closed, or the process was told to stop).[/yellow]")
-    if window.get("rolling_back"):
-        console.print("[red]The rollback was interrupted. Starting the server on whatever is checked out; "
-                      "check it with 'chaotic system status'.[/red]")
+    try:
+        if window.get("rolling_back"):
+            console.print("[red]The rollback was interrupted.[/red]")
+            _start_after_interrupted_rollback(port, host)
+            return
+        if window.get("changed"):
+            console.print("Rolling back...")
+            _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+                       service_update=window.get("service_update"), cli=cli)
+            return
+        console.print("Nothing was changed.")
+        if was_running:
+            if not start_service():
+                console.print("[red]CRITICAL: Failed to restart the server. Manual intervention required.[/red]")
+        _print_service_state(port, host)
+    except KeyboardInterrupt:
+        console.print("\n[red]Interrupted again.[/red]")
+        _start_after_interrupted_rollback(port, host)
+    finally:
+        # Idempotent; a start above already opened it. Behind
+        # chaotic.socket an open gate lets the next request start the
+        # server even if every start here was cut short.
+        release_deploy_gate()
+
+
+def _start_after_interrupted_rollback(port: int | None, host: str) -> None:
+    """Start the server on whatever is checked out, once, and say what
+    state it is in; a further interrupt is swallowed (CHT-2054)."""
+    console.print("[red]Starting the server on whatever is checked out; check it with "
+                  "'chaotic system status' and 'chaotic system logs'.[/red]")
+    try:
         if not start_service():
             console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
         _print_service_state(port, host)
-        return
-    if window.get("changed"):
-        console.print("Rolling back...")
-        _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
-                   service_update=window.get("service_update"), cli=cli)
-        return
-    console.print("Nothing was changed.")
-    if was_running:
-        if not start_service():
-            console.print("[red]CRITICAL: Failed to restart the server. Manual intervention required.[/red]")
-    else:
-        release_deploy_gate()
-    _print_service_state(port, host)
+    except KeyboardInterrupt:
+        console.print("[red]The start was interrupted too. Run 'chaotic system start'.[/red]")
 
 
 def _resync_for_rollback(previous_commit: str, cli: str, abandoned_commit: str | None) -> None:
@@ -4618,7 +4634,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         except KeyboardInterrupt:
             # run_command has already stopped the command's whole process
             # group; undo the rest like any other failure (review M1).
-            success, message, interrupted = False, "Interrupted (Ctrl-C).", True
+            success, message, interrupted = False, (
+                "Interrupted (Ctrl-C, the terminal closed, or the process was told to stop)."), True
         except OSError as e:
             success, message = False, f"Could not run a command: {e}"
         if not success:
@@ -4660,7 +4677,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                     )
                 else:
                     console.print("No migration ran, so the database was not changed.")
-            console.print("Fix the issue above, then run 'chaotic system upgrade --yes' again.")
+            if not interrupted:
+                console.print("Fix the issue above, then run 'chaotic system upgrade --yes' again.")
             console.print("Rolling back...")
             _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
                        cli=_cli_state(progress))

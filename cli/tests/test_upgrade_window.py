@@ -403,3 +403,28 @@ class TestInterruptInsideTheWindow:
         assert "The rollback was interrupted" in out
         assert out.count("Rolling back...") == 1
         m["start_service"].assert_called_once()
+
+    def test_a_second_interrupt_during_the_rollback_still_starts_the_server(self):
+        """HUP at the bundle step, then TERM while the rollback checks out
+        the previous commit (sshd tearing the session down): no second
+        rollback, the server is started on what is checked out, the gate
+        is opened, and the exit is still 130 (private loop finding)."""
+        with patch("cli.system.release_deploy_gate") as release:
+            result, m = _upgrade(
+                install_prepared_frontend=dict(side_effect=system._HangupOrTerminate("signal 1")),
+                checkout_version=dict(side_effect=[(True, None), system._HangupOrTerminate("signal 15")]),
+            )
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "Interrupted again." in out and out.count("Rolling back...") == 1
+        m["start_service"].assert_called_once()
+        release.assert_called()
+
+    def test_an_interrupted_migration_does_not_say_fix_the_issue(self):
+        result, _ = _upgrade(run_migrations=dict(side_effect=KeyboardInterrupt))
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "the terminal closed" in out
+        assert "Fix the issue above" not in out
