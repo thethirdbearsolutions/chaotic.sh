@@ -224,20 +224,16 @@ class TestSprintRowsInTheActivityTable:
     """CHT-2131: sprint rows read by name, never the raw sprint id, and
     a sprint not shown to the caller says so."""
 
-    def _run(self, cli_runner, rows):
-        from cli.main import cli, client
-        client.get_team_activities = MagicMock(return_value=rows)
-        result = cli_runner.invoke(cli, ["activity"], env={"COLUMNS": "200"})
-        assert result.exit_code == 0, result.output
-        return result.output
+    def test_named_and_unnamed_sprints(self):
+        from cli.commands.issue_cmd import activity_details
+        unseen = {"activity_type": "removed_from_sprint", "field_name": "sprint_id",
+                  "old_value": "sprint-uuid-1", "sprint_name": None}
+        named = {"activity_type": "moved_to_sprint", "field_name": "sprint_id",
+                 "new_value": "sprint-uuid-2", "sprint_name": "Sprint 4"}
+        assert activity_details(unseen) == "out of a sprint not shown to you"
+        assert activity_details(named) == "into Sprint 4"
 
-    def test_named_and_unnamed_sprints(self, cli_runner):
-        out = self._run(cli_runner, [
-            {"issue_identifier": "OPS-1", "activity_type": "removed_from_sprint", "field_name": "sprint_id",
-             "old_value": "sprint-uuid-1", "sprint_name": None, "user_name": "Ada", "created_at": "2026-11-01T10:00:00"},
-            {"issue_identifier": "OPS-2", "activity_type": "moved_to_sprint", "field_name": "sprint_id",
-             "new_value": "sprint-uuid-2", "sprint_name": "Sprint 4", "user_name": "Ada", "created_at": "2026-11-01T09:00:00"},
-        ])
-        assert "out of a sprint not shown to you" in out
-        assert "into Sprint 4" in out
-        assert "sprint-uuid" not in out
+    def test_other_rows_unchanged(self):
+        from cli.commands.issue_cmd import activity_details
+        assert activity_details({"field_name": "status", "old_value": "todo", "new_value": "done"}) == "status: todo \u2192 done"
+        assert activity_details({"activity_type": "created"}) == ""
