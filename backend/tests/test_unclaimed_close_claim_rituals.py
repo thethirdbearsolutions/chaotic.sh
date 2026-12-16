@@ -74,7 +74,9 @@ class TestCloseOfNeverClaimedTicket:
         assert detail["pending_rituals"][0]["trigger"] == "ticket_claim"
         assert detail["unattested"] == ["design-review"]
         assert "Ticket has pending claim rituals: 1 unattested (design-review)" in detail["message"]
-        assert detail["message"].endswith("Attest the unattested ones before closing.")
+        assert "Attest the unattested ones before closing." in detail["message"]
+        # A review ritual: attesting is the request (CHT-2133).
+        assert detail["message"].endswith("do not wait for sign-off before attesting.")
         assert (await _issue(test_issue.id)).status == IssueStatus.BACKLOG
         assert await OxydeBudgetTransaction.objects.filter(issue_id=test_issue.id).count() == 0
 
