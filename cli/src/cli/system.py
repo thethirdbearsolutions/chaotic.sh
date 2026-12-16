@@ -21,6 +21,7 @@ import re
 import secrets
 import shlex
 import shutil
+import contextlib
 import signal
 import sqlite3
 import subprocess
@@ -4151,10 +4152,56 @@ def _roll_back(
     _print_service_state(port, host)
 
 
+_STOP_SIGNALS = tuple(s for s in (getattr(signal, "SIGHUP", None), signal.SIGTERM, signal.SIGINT) if s is not None)
+
+
+@contextlib.contextmanager
+def _signals_deferred():
+    """Hold SIGHUP, SIGTERM and SIGINT back for a step that must not be cut
+    in half; any that arrived are delivered when it ends (PR #674 review
+    I4: an interrupt between a unit file's write and the return of what
+    was written left the rollback unable to restore it). A platform or
+    thread without pthread_sigmask runs the step unprotected."""
+    try:
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
+    except (AttributeError, ValueError, OSError):
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextlib.contextmanager
+def _hangups_ignored():
+    """While recovering from an interrupt, ignore SIGHUP and SIGTERM: the
+    terminal is gone and sshd or logind follow a hang-up with SIGTERM,
+    which would cut the rollback short between the checkout and the
+    database restore (PR #674 review I1, I2). Ctrl-C still reaches it:
+    an operator who presses it again means it."""
+    previous = {}
+    for signum in _STOP_SIGNALS:
+        if signum == signal.SIGINT:
+            continue
+        try:
+            previous[signum] = signal.signal(signum, signal.SIG_IGN)
+        except (ValueError, OSError):
+            pass  # not the main thread
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            try:
+                signal.signal(signum, handler)
+            except (ValueError, OSError, TypeError):
+                pass
+
+
 def _on_window_interrupt(
     window: dict, current_commit: str | None, backup_path: Path | None,
     port: int | None = None, host: str = "127.0.0.1", was_running: bool = True,
-    cli: str = "unchanged",
+    progress: dict | None = None,
 ) -> None:
     """Ctrl-C, a hang-up or SIGTERM between the upgrade's stop and its start
     (CHT-2054, CHT-2055). Never leaves the server down behind deploy.hold:
@@ -4167,37 +4214,52 @@ def _on_window_interrupt(
       rollback. The server is started on whatever is checked out, and the
       gate is opened in any case, so a request is never held forever.
     """
-    console.print("\n[yellow]Interrupted (Ctrl-C, the terminal closed, or the process was told to stop).[/yellow]")
-    try:
-        if window.get("rolling_back"):
-            console.print("[red]The rollback was interrupted.[/red]")
-            _start_after_interrupted_rollback(port, host)
-            return
-        if window.get("changed"):
-            console.print("Rolling back...")
-            _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
-                       service_update=window.get("service_update"), cli=cli)
-            return
-        console.print("Nothing was changed.")
-        if was_running:
-            if not start_service():
-                console.print("[red]CRITICAL: Failed to restart the server. Manual intervention required.[/red]")
-        _print_service_state(port, host)
-    except KeyboardInterrupt:
-        console.print("\n[red]Interrupted again.[/red]")
-        _start_after_interrupted_rollback(port, host)
-    finally:
-        # Idempotent; a start above already opened it. Behind
-        # chaotic.socket an open gate lets the next request start the
-        # server even if every start here was cut short.
-        release_deploy_gate()
+    # The database backup is restored only once migrations may have
+    # touched the database (review M1): a checkout alone left it as it was.
+    restore = backup_path if window.get("migrating") else None
+    with _hangups_ignored():
+        try:
+            console.print("\n[yellow]Interrupted (Ctrl-C, the terminal closed, or the process was told to stop).[/yellow]")
+            if window.get("rolling_back"):
+                console.print("[red]The rollback was interrupted.[/red]")
+                _start_after_interrupted_rollback(port, host, restore)
+                return
+            if window.get("changed"):
+                console.print("Rolling back...")
+                window["rolling_back"] = True
+                _roll_back(current_commit, restore, port=port, host=host, was_running=was_running,
+                           service_update=window.get("service_update"), cli=_cli_state(progress or {}))
+                return
+            console.print("Nothing was changed.")
+            if was_running:
+                if not start_service():
+                    console.print("[red]CRITICAL: Failed to restart the server. Manual intervention required.[/red]")
+            _print_service_state(port, host)
+        except KeyboardInterrupt:
+            console.print("\n[red]Interrupted again.[/red]")
+            _start_after_interrupted_rollback(port, host, restore)
+        finally:
+            # A start above already opened the gate. Behind chaotic.socket
+            # an open gate lets the next request start the server even if
+            # every start here was cut short. Only a gate this upgrade
+            # holds is released: in classic-unit mode there is none to
+            # open, and releasing would create one (review M2).
+            if _deploy_gate_fd is not None:
+                release_deploy_gate()
 
 
-def _start_after_interrupted_rollback(port: int | None, host: str) -> None:
+def _start_after_interrupted_rollback(port: int | None, host: str, backup_path: Path | None = None) -> None:
     """Start the server on whatever is checked out, once, and say what
     state it is in; a further interrupt is swallowed (CHT-2054)."""
     console.print("[red]Starting the server on whatever is checked out; check it with "
                   "'chaotic system status' and 'chaotic system logs'.[/red]")
+    if backup_path is not None:
+        # The rollback may have stopped before the restore (review I3).
+        console.print(
+            f"[red]The database may not have been restored. The backup taken before this upgrade is "
+            f"{esc(backup_path)}: once the previous version is checked out, restore it with "
+            f"'chaotic system backup --restore {esc(backup_path.name)}'.[/red]"
+        )
     try:
         if not start_service():
             console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
@@ -4557,11 +4619,12 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # failure. A rollback already under way is not started twice.
     backup_path = None
     progress: dict = {}
-    window = {"changed": False, "rolling_back": False, "service_update": None}
+    window = {"changed": False, "migrating": False, "rolling_back": False, "service_update": None}
 
     def _window_roll_back(*args, **kwargs) -> None:
         window["rolling_back"] = True
         _roll_back(*args, **kwargs)
+        window["rolling_back"] = False  # finished: no later "rollback interrupted" (review M3)
 
     try:
         if must_stop:
@@ -4614,6 +4677,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 if err:
                     console.print(f"  [dim]{esc(err)}[/dim]")
                 # Rollback
+                window["rolling_back"] = True
                 if current_commit:
                     console.print("Rolling back...")
                     checkout_version(current_commit, force=True)
@@ -4627,7 +4691,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         # Sync dependencies and run database migrations. The CLI is
         # reinstalled once the new server is up, outside the window (CHT-2000).
         console.print("Syncing dependencies and running migrations...")
-        window["changed"] = True
+        window["changed"] = window["migrating"] = True
         interrupted = False
         try:
             success, message = run_migrations(fake_initial=fake_initial, progress=progress, reinstall=False)
@@ -4709,9 +4773,10 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         try:
             bad_settings = server_settings.invalid_settings(server_info)
             settings_errors, _ = server_settings.check(server_info)
-            service_update = window["service_update"] = reconcile_service_file(
-                port, host, server_info.get("secret_key", ""), settings=server_settings.valid_settings(server_info),
-                socket_ok=_justfile_serves_socket())
+            with _signals_deferred():
+                service_update = window["service_update"] = reconcile_service_file(
+                    port, host, server_info.get("secret_key", ""), settings=server_settings.valid_settings(server_info),
+                    socket_ok=_justfile_serves_socket())
         except Exception as e:  # noqa: BLE001
             bad_settings, settings_errors = [], []
             service_update = window["service_update"] = ServiceFileUpdate("skipped", reason=f"checking server settings failed ({type(e).__name__})")
@@ -4746,7 +4811,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             raise SystemExit(1)
     except KeyboardInterrupt:
         _on_window_interrupt(window, current_commit, backup_path, port=port, host=host,
-                             was_running=was_running, cli=_cli_state(progress))
+                             was_running=was_running, progress=progress)
         raise SystemExit(130)
     lap("start")
 
