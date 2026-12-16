@@ -293,3 +293,40 @@ async def test_a_unique_violation_on_update_is_retried(client, auth_headers, tes
     assert r.status_code == 200, r.text
     assert calls["n"] == 2
     assert await OxydeIssueAlias.objects.filter(issue_id=a["id"]).count() == 1
+
+
+async def test_a_moved_issues_old_sprint_is_unnamed_to_who_cannot_see_its_project(
+    client, auth_headers, test_project, target, test_sprint, test_team,
+):
+    """CHT-2131: the REMOVED_FROM_SPRINT activity names a sprint of the
+    project the issue left. A caller who sees only the new project gets
+    no sprint name; one who sees both still does."""
+    from app.oxyde_models.user import OxydeUser
+    from app.utils.security import create_access_token
+
+    a = await _mk(client, auth_headers, test_project, "A", sprint_id=test_sprint.id)
+    r = await _move(client, auth_headers, a["id"], target.id)
+    assert r.status_code == 200, r.text
+
+    def sprint_rows(rows):
+        return [row for row in rows if row["activity_type"] in ("moved_to_sprint", "removed_from_sprint")]
+
+    owner_rows = (await client.get(f"/api/issues/{a['id']}/activities", headers=auth_headers)).json()
+    assert {row["sprint_name"] for row in sprint_rows(owner_rows)} == {test_sprint.name}
+
+    agent = await OxydeUser.objects.create(
+        email="ops-only@example.com", hashed_password="x", name="Ops only", is_agent=True,
+        agent_team_id=test_team.id, agent_project_id=target.id,
+    )
+    headers = {"Authorization": f"Bearer {create_access_token(data={'sub': agent.id})}"}
+
+    rows = (await client.get(f"/api/issues/{a['id']}/activities", headers=headers)).json()
+    assert sprint_rows(rows), rows
+    assert {row["sprint_name"] for row in sprint_rows(rows)} == {None}
+
+    feed = await client.get(
+        "/api/issues/activities", headers=headers, params={"team_id": test_team.id, "project_id": target.id},
+    )
+    assert feed.status_code == 200, feed.text
+    assert sprint_rows(feed.json())
+    assert {row["sprint_name"] for row in sprint_rows(feed.json())} == {None}

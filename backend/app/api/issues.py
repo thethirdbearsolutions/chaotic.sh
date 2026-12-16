@@ -1142,11 +1142,7 @@ async def list_team_activities(
             sprint_ids.add(a.new_value)
         elif act_type == removed_from_sprint_val and a.old_value:
             sprint_ids.add(a.old_value)
-    sprint_names = {}
-    for sprint_id in sprint_ids:
-        sprint = await sprint_service.get_by_id(sprint_id)
-        if sprint:
-            sprint_names[sprint_id] = sprint.name
+    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
 
     def get_sprint_name(activity):
         """Get sprint name for sprint-related activities."""
@@ -1621,6 +1617,27 @@ async def list_activities(
     return await _activity_responses(current_user, activities)
 
 
+async def _visible_sprint_names(current_user, sprint_ids, sprint_service) -> dict[str, str]:
+    """Names of the sprints in ``sprint_ids`` whose project the caller can
+    see. A moved issue's sprint activity names a sprint of the project it
+    left (CHT-2131): a caller who can see the new project but not the old
+    one gets the activity with no sprint name, as for a deleted sprint."""
+    from app.services.project_service import ProjectService
+
+    names: dict[str, str] = {}
+    seen: dict[str, bool] = {}
+    for sprint_id in sprint_ids:
+        sprint = await sprint_service.get_by_id(sprint_id)
+        if not sprint:
+            continue
+        if sprint.project_id not in seen:
+            project = await ProjectService().get_by_id(sprint.project_id)
+            seen[sprint.project_id] = await can_see_project(current_user, project)
+        if seen[sprint.project_id]:
+            names[sprint_id] = sprint.name
+    return names
+
+
 async def _activity_responses(current_user, activities) -> list[IssueActivityResponse]:
     """Activity rows as the API answers them: sprint names filled in,
     addresses hidden as the caller may see them."""
@@ -1636,11 +1653,7 @@ async def _activity_responses(current_user, activities) -> list[IssueActivityRes
             sprint_ids.add(a.new_value)
         elif act_type == removed_val and a.old_value:
             sprint_ids.add(a.old_value)
-    sprint_names = {}
-    for sprint_id in sprint_ids:
-        sprint = await sprint_service.get_by_id(sprint_id)
-        if sprint:
-            sprint_names[sprint_id] = sprint.name
+    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
 
     def get_sprint_name(activity):
         """Get sprint name for sprint-related activities."""
