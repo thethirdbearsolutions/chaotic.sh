@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import Field
 
 from ..backend import Backend
-from ..constants import AWAITING_APPROVAL_NEXT, TEAM_FIELD_DESC
+from ..constants import AWAITING_APPROVAL_NEXT, AWAITING_APPROVAL_NEXT_SPRINT, TEAM_FIELD_DESC
 from ..errors import ToolInputError
 
 _TICKET_TRIGGERS = ("ticket_close", "ticket_claim")
@@ -266,7 +266,7 @@ async def ritual_attest(
         "attestation": result,
     }
     if not out["approved"]:
-        out["next"] = AWAITING_APPROVAL_NEXT
+        out["next"] = AWAITING_APPROVAL_NEXT_SPRINT
     return out
 
 

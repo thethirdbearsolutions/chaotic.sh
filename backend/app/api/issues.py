@@ -415,6 +415,17 @@ async def _limbo_detail(e: SprintInLimboError) -> dict:
     }
 
 
+def _review_unattested(rows) -> list[str]:
+    """Review-mode rituals the caller has yet to attest (CHT-2133). One a
+    human has just rejected is left out: the refusal already names the
+    rejection, which is what to answer (CHT-1606)."""
+    return [
+        r.name for r in rows
+        if r.attestation is None and r.approval_mode == ApprovalMode.REVIEW
+        and (r.last_rejection is None or r.last_rejection.superseded_at is not None)
+    ]
+
+
 async def _ritual_refusal_detail(
     e, error_code: str, lead: str, verb: str, on_create: str | None = None,
 ) -> dict:
@@ -492,15 +503,16 @@ async def _ritual_refusal_detail(
         )
     elif unattested:
         action = f"Attest the unattested ones before {verb}."
-        review = [r.name for r in rows if r.attestation is None and r.approval_mode == ApprovalMode.REVIEW]
+        review = _review_unattested(rows)
         if review:
             # CHT-2133: an agent read a review ritual's sign-off prompt as
-            # "wait for a human before you may attest", and stalled. The
-            # attestation is the request; it approves nothing.
+            # "wait for a human before you may attest", and stalled. Say
+            # how the mechanism works, not what to decide: the attestation
+            # is the request, and a human approves or rejects it.
             action += (
-                f" Attesting {', '.join(review)} approves nothing: it records your note as a "
-                "request, and a human approves it next. Attest now, saying what you did and "
-                "whether a person has seen it; do not wait for sign-off before attesting."
+                f" Attesting {', '.join(review)} does not approve it: your note becomes a request, "
+                "and a human approves or rejects it. If the prompt asks whether someone signed "
+                "off, answer that truthfully in the note; it is what the human reviews."
             )
     else:
         human = []
@@ -520,9 +532,7 @@ async def _ritual_refusal_detail(
         "rejections": rejections,
         # What to do next, per ritual (CHT-2133): review rituals are
         # attested by the caller and then approved by a human.
-        "review_unattested": [
-            r.name for r in rows if r.attestation is None and r.approval_mode == ApprovalMode.REVIEW
-        ],
+        "review_unattested": [] if on_create else _review_unattested(rows),
     }
 
 

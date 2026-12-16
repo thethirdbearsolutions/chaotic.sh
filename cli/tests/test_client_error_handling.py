@@ -859,8 +859,22 @@ class TestReviewRitualRefusal:
         }
         msg = Client()._format_error(detail)
         assert "Pending ritual: design-review" in msg
-        assert "attesting approves nothing" in msg and "Attest now" in msg
-        assert msg.index("Attest now") < msg.index("Usage: chaotic ritual attest design-review")
+        assert "Review mode: attesting does not approve it" in msg
+        assert msg.index("Review mode") < msg.index("Usage: chaotic ritual attest design-review")
+
+    def test_a_rejected_review_ritual_shows_the_rejection_not_the_hint(self):
+        """After a rejection the answer is to address it (CHT-1606), so
+        the review-mode hint gives way to it (PR #678 review)."""
+        detail = {
+            "issue_id": "ENG-1",
+            "pending_rituals": [{
+                "name": "design-review", "prompt": "Signed off?", "approval_mode": "review", "attestation": None,
+                "last_rejection": {"rejected_by_name": "Ada", "note": "Not yet", "superseded_at": None},
+            }],
+        }
+        msg = Client()._format_error(detail)
+        assert "Rejected by Ada: Not yet" in msg
+        assert "Review mode" not in msg
 
     def test_auto_ritual_has_no_review_line(self):
         detail = {
