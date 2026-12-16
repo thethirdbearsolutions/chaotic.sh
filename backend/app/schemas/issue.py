@@ -54,7 +54,9 @@ class IssueUpdate(BaseModel):
     # column -- IssueService.update() reads it off this schema and
     # excludes it from the generic field-diff/save path (same treatment
     # as label_ids). Only has an effect on a self-claim (assignee_id ==
-    # the acting principal, status -> IN_PROGRESS); ignored otherwise.
+    # the acting principal, status -> IN_PROGRESS); ignored otherwise,
+    # including when someone else moves an agent's ticket into progress,
+    # which gives the agent the default lease (CHT-2011).
     lease_seconds: int | None = Field(default=None, ge=1)
     # CHT-1901: an epic's status follows its children until set by hand;
     # true unpins it and takes the derived status at once. Not a column

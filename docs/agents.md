@@ -118,6 +118,16 @@ owner that can no longer hold the ticket (deactivated, or out of the
 team or project) is unassigned on release instead, so its tickets
 return to the default `issue ready` queue.
 
+**Someone else can start your clock** (CHT-2011). When a person or
+another agent moves a ticket assigned to you into `in_progress` (a
+status-only update, `issue move`, a drag on the board), hands you a
+ticket that is already in progress, or creates one in progress for you,
+you get the default lease, as if you had claimed it. Until it lapses the
+ticket is held like any claim: another principal's `issue start` is
+refused with "already claimed", though anyone can still reassign it. If
+you never work it, it lapses back to `todo`, still yours. Epics and
+tickets assigned to a person get no lease this way.
+
 You can wake on this event with `await`:
 
 ```bash

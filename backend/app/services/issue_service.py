@@ -1486,7 +1486,11 @@ class IssueService:
         # lease, as if it had claimed it, so it is released if the agent
         # never works it (CHT-2011).
         lease_expires_at = None
-        if issue_in.status == IssueStatus.IN_PROGRESS and await self._is_agent(issue_in.assignee_id):
+        if (
+            issue_in.status == IssueStatus.IN_PROGRESS
+            and issue_in.issue_type != IssueType.EPIC
+            and await self._is_agent(issue_in.assignee_id)
+        ):
             lease_expires_at = datetime.now(timezone.utc) + timedelta(
                 seconds=get_settings().default_lease_minutes * 60,
             )
@@ -1855,6 +1859,7 @@ class IssueService:
         elif (
             final_status == IssueStatus.IN_PROGRESS
             and (issue.status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id)
+            and issue.issue_type != IssueType.EPIC
             and await self._is_agent(final_assignee_id)
         ):
             # Someone other than the assignee moved an agent's ticket into
@@ -1863,11 +1868,13 @@ class IssueService:
             # nothing would ever expire, and the ticket would sit under that
             # agent out of every ready queue (CHT-2011). The agent gets the
             # lease a claim would give it. A person's ticket gets none: it
-            # is theirs until they move it, as before.
-            lease_seconds = issue_in.lease_seconds
-            if lease_seconds is None:
-                lease_seconds = get_settings().default_lease_minutes * 60
-            update_data["lease_expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)
+            # is theirs until they move it, as before. Always the default
+            # length: lease_seconds is the claimer's own choice, and this is
+            # not the agent's claim. An epic gets none: its status follows
+            # its children, and a lapse would set it by hand (PR #673 review).
+            update_data["lease_expires_at"] = datetime.now(timezone.utc) + timedelta(
+                seconds=get_settings().default_lease_minutes * 60,
+            )
         elif issue.lease_expires_at is not None and (
             final_status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id
         ):
