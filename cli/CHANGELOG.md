@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- An agent's ticket that someone else moves to in progress (a board drag, `chaotic issue move`, a status-only update), hands to an agent while in progress, or creates in progress for an agent now gets a claim lease. If the agent never works it, the lease lapses and the ticket returns to todo instead of sitting in progress forever. A person's ticket still gets no lease (CHT-2011).
 - With an API key whose project has been deleted, `issue list`, `issue create`, `issue ready`, `epic create`, `sprint close`/`update`/`add`, `template apply`, `agent create --project`, `project show` and `status` now say "This API key's scoped project no longer exists" instead of "No project selected". `--json` and both MCP servers give error code `scoped_project_gone` (CHT-1986).
 - A long-running `chaotic mcp` now finds a team or project named by `CHAOTIC_TEAM` or `CHAOTIC_PROJECT` that was created after it started, within 60 seconds, instead of only after a restart (CHT-1986).
 - Python code that reads `cli.__version__` now gets the installed CLI's real version, the same one `chaotic --version` prints, instead of a stale "1.0.0" (CHT-1968).
