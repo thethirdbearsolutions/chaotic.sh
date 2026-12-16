@@ -150,3 +150,23 @@ class TestProjectOption:
         assert result.exit_code == 1
         assert "Project not found: 'NOPE'" in result.output
         client.get_team_activities.assert_not_called()
+
+    def test_an_empty_project_is_refused(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_team_comments = MagicMock()
+        result = cli_runner.invoke(cli, ["comments", "--project", " "])
+
+        assert result.exit_code == 2
+        assert "--project needs a project key" in result.output
+        client.get_team_comments.assert_not_called()
+
+    def test_the_table_names_the_project(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_projects = MagicMock(return_value=self.PROJECTS)
+        client.get_team_comments = MagicMock(return_value=[COMMENT])
+        result = cli_runner.invoke(cli, ["comments", "--project", "OPS"])
+
+        assert result.exit_code == 0, result.output
+        assert "Recent Comments: OPS" in result.output

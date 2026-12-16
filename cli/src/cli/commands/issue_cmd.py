@@ -2241,6 +2241,15 @@ def register(cli):
     # Add 'ticket' as alias for 'issue' command group
     cli.add_command(issue, name="ticket")
 
+    def _feed_project(project_key):
+        """The project `--project` names for a feed, or None without it.
+        An empty value is refused rather than read as "no filter"."""
+        if project_key is None:
+            return None
+        if not project_key.strip():
+            raise click.UsageError("--project needs a project key, name or ID.")
+        return _main().resolve_project(project_key)
+
     @cli.command("activity")
     @click.option("--limit", "-n", type=int, default=20, help="Number of activities to show (default: 20)")
     @click.option("--project", "project_key", help="Only this project's activity (ID, key, or name)")
@@ -2250,15 +2259,17 @@ def register(cli):
     def activity_list(limit, project_key):
         """Show recent team activity (comments, status changes, etc.).
 
-        With --project, only that project's. A project-scoped identity sees
-        its own project's without it: the team-wide feed is refused to it.
+        With --project, shows only that project's activity (CHT-2069). The
+        current project does not narrow it. Without --project, a
+        project-scoped identity sees its own project's activity, since the
+        team-wide feed is refused to it (CHT-1955).
         """
         m = _main()
         team_id = m.get_current_team()
-        if project_key:
+        project = _feed_project(project_key)
+        if project:
             # One project's feed, as MCP activity_recent(project=...) (CHT-2069).
-            project_id = m.resolve_project_id(project_key)
-            activities = _client().get_team_activities(team_id, limit=limit, project_id=project_id)
+            activities = _client().get_team_activities(team_id, limit=limit, project_id=project["id"])
         else:
             # The team's feed; a project-scoped agent gets its own project's
             # (CHT-1955), as `await` already does.
@@ -2276,7 +2287,7 @@ def register(cli):
             console.print("[yellow]No recent activity.[/yellow]")
             return
 
-        table = Table(title="Recent Activity")
+        table = Table(title=f"Recent Activity: {project['key']}" if project else "Recent Activity")
         table.add_column("Date", style="dim")
         table.add_column("Issue/Doc")
         table.add_column("Action")
@@ -2319,17 +2330,17 @@ def register(cli):
     def comments_list(limit, project_key):
         """Show recent team comments (across issues and documents).
 
-        With --project, only that project's. A project-scoped identity sees
-        its own project's comments without it: the team-wide feed is
-        refused to it (CHT-1952).
+        With --project, shows only that project's comments (CHT-2069). The
+        current project does not narrow it. Without --project, a
+        project-scoped identity sees its own project's comments, since the
+        team-wide feed is refused to it (CHT-1952).
         """
         m = _main()
         team_id = m.get_current_team()
-        if project_key:
+        project = _feed_project(project_key)
+        if project:
             # CHT-2069
-            comments = _client().get_team_comments(
-                team_id, limit=limit, project_id=m.resolve_project_id(project_key),
-            )
+            comments = _client().get_team_comments(team_id, limit=limit, project_id=project["id"])
         else:
             comments = team_wide_or_agent_project(
                 team_id,
@@ -2344,7 +2355,7 @@ def register(cli):
             console.print("[yellow]No recent comments.[/yellow]")
             return
 
-        table = Table(title="Recent Comments")
+        table = Table(title=f"Recent Comments: {project['key']}" if project else "Recent Comments")
         table.add_column("Date", style="dim")
         table.add_column("Source")
         table.add_column("By")
