@@ -9,6 +9,7 @@ from urllib.parse import quote, unquote, urlencode
 from cli.config import get_api_url, get_token, get_api_key
 from cli import session_identity
 from cli.principals import principal_label
+from chaotic_mcp_tools.errors import ISSUE_NOT_FOUND_DETAIL
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +22,14 @@ class APIError(Exception):
     (4xx) failures should branch on `status_code`.
     """
 
-    def __init__(self, message: str, status_code: int | None = None, detail=None):
+    def __init__(self, message: str, status_code: int | None = None, detail=None,
+                 error_code: str | None = None):
         super().__init__(message)
         self.status_code = status_code
+        # A stable name the CLI gives a failure whose server detail is a
+        # plain string (`issue_not_found`, CHT-1958); a dict detail's own
+        # `error_code` wins.
+        self.error_code = error_code
         # The server's raw `detail` (dict for governance errors, list for
         # validation errors, str otherwise), kept so callers that speak to
         # machines (the MCP server, CHT-1350) can forward the structure the
@@ -62,6 +68,23 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 TEAM_HIDDEN_DETAIL = "Not authorized to access this team"
 # ...and of a route that loads the team row (visible_team), e.g. `team show`.
 TEAM_NOT_FOUND_DETAIL = "Team not found"
+# The server answers an issue the caller may not see exactly like a
+# missing one (CHT-1785), so the CLI cannot say which it was either. An
+# agent that sees only its own team or project is the usual cause, so
+# say that it may be out of reach and how to see what is in reach
+# (CHT-1958). The text (ISSUE_NOT_FOUND_DETAIL) is shared with the MCP
+# tools' error payload.
+
+
+def issue_not_found_message(identifier: str) -> str:
+    return (
+        f"Issue {identifier} not found. It may not exist, or it is in a team or project "
+        "this identity can't see: an agent sees only the teams it was added to, and a "
+        "project-scoped key only its project. Run `chaotic team list` and "
+        "`chaotic project list` to see what you can reach; for more, ask the owner of the team that holds it."
+    )
+
+
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 # Attempts at one write (the first one included), and the waits between
 # them when the server named none (Retry-After).
@@ -1095,7 +1118,15 @@ class Client:
         return self._request("GET", f"{path}?{query}" if query else path)
 
     def get_issue_by_identifier(self, identifier: str) -> dict:
-        return self._request("GET", f"/issues/identifier/{identifier}")
+        try:
+            return self._request("GET", f"/issues/identifier/{identifier}")
+        except APIError as exc:
+            if exc.status_code == 404 and exc.detail == ISSUE_NOT_FOUND_DETAIL:
+                raise APIError(
+                    issue_not_found_message(identifier), status_code=404, detail=exc.detail,
+                    error_code="issue_not_found",
+                ) from exc
+            raise
 
     def search_issues(
         self, team_id: str, query: str, project_id: str = None, limit: int = None, status: str = None,

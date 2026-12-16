@@ -28,7 +28,14 @@ from ..constants import (
     WHERE_DESC,
 )
 from ..query import simple_filter_rows
-from ..errors import BackendError, ToolInputError, TransportError, backend_error_payload
+from ..errors import (
+    ISSUE_NOT_FOUND_DETAIL,
+    ISSUE_OUT_OF_REACH_HINT,
+    BackendError,
+    ToolInputError,
+    TransportError,
+    backend_error_payload,
+)
 from ..estimates import off_scale_warning
 from ..shapes import (
     COMPACT_ISSUE_FIELDS,
@@ -430,6 +437,11 @@ async def _validate_new_parent(backend: Backend, iss: dict, identifier: str, par
     try:
         parent_row = await backend.get_issue(parent)
     except BackendError as e:
+        if e.http_status == 404 and e.detail == ISSUE_NOT_FOUND_DETAIL:
+            # Missing or out of reach: the server cannot say which (CHT-1958).
+            raise ToolInputError(
+                f"Parent issue {parent} not found. {ISSUE_OUT_OF_REACH_HINT}", error_code="issue_not_found",
+            ) from e
         if e.http_status == 404:
             raise ToolInputError(f"Parent issue {parent} not found.") from e
         raise

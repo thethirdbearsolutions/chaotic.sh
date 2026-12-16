@@ -525,6 +525,7 @@ def error_fields(e: Exception) -> dict:
     if isinstance(e, APIError):
         detail = getattr(e, "detail", None)
         code = detail.get("error_code") if isinstance(detail, dict) else None
+        code = code or getattr(e, "error_code", None)
         return {"error": str(e), **({"error_code": code} if code else {})}
     if isinstance(e, click.UsageError):
         return {"error": e.format_message(), "error_code": "usage_error"}
