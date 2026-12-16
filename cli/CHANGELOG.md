@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Moving an issue to another project (`chaotic issue rehome`, the MCP `issue_move` tool) no longer leaves behind a sub-issue someone created while the move ran, and two people moving the same issue at once no longer gets one of them a server error: the later move is refused with a message saying what changed, and nothing moves (CHT-2128).
 - When the CLI can't find an issue you named, it now says the issue may be in a team or project your identity can't see, and to run `chaotic team list` and `chaotic project list` to see what you can reach. The MCP tools say the same, pointing at `project_list`, with error code `issue_not_found` (also in the CLI's `--json`). Before, agents got a bare "Issue not found"; scripts that matched that MCP text should match the code instead (CHT-1958).
 - With an API key whose project has been deleted, `issue list`, `issue create`, `issue ready`, `epic create`, `sprint close`/`update`/`add`, `template apply`, `agent create --project`, `project show` and `status` now say "This API key's scoped project no longer exists" instead of "No project selected". `--json` and both MCP servers give error code `scoped_project_gone` (CHT-1986).
 - A long-running `chaotic mcp` now finds a team or project named by `CHAOTIC_TEAM` or `CHAOTIC_PROJECT` that was created after it started, within 60 seconds, instead of only after a restart (CHT-1986).

@@ -183,7 +183,8 @@ async def move_issue(
         if dry_run:
             return plan
         try:
-            await _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id)
+            await _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id,
+                         with_children=with_children)
             break
         except (_NumbersTaken, IntegrityError):
             # Another create or move took the same numbers; take fresh ones.
@@ -232,12 +233,45 @@ async def move_issue(
     return plan
 
 
-async def _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id):
+async def _unchanged_since_planned(issues, source, old_parent_id, *, with_children: bool) -> None:
+    """Inside the write transaction: refuse the move if what was planned
+    has changed since it was read (CHT-2128). A child created under the
+    tree would stay behind with a parent in another project; a concurrent
+    move of the same issue would make this one fail on its alias (a 500).
+    Both now get a clear refusal, and the transaction writes nothing."""
+    root = await OxydeIssue.objects.filter(id=issues[0].id).first()
+    if root is None:
+        raise IssueMoveError(f"{issues[0].identifier} was deleted while it was being moved.")
+    if root.project_id != source.id:
+        raise IssueMoveError(
+            f"{issues[0].identifier} was moved by someone else while this move ran ({root.identifier} now)."
+        )
+    if old_parent_id is None and root.parent_id is not None and root.parent_id not in {i.id for i in issues}:
+        raise IssueMoveError(f"{root.identifier} was given a parent while it was being moved. Try again.")
+    if with_children:
+        current = {i.id for i in await _subtree(root)}
+        planned = {i.id for i in issues}
+        if current != planned:
+            raise IssueMoveError(
+                f"{root.identifier}'s sub-issues changed while it was being moved. Try again."
+            )
+    elif await OxydeIssue.objects.filter(parent_id=root.id).exists():
+        raise IssueMoveError(
+            f"{root.identifier} was given sub-issues while it was being moved. Move them with it "
+            "(with_children), or re-parent them first."
+        )
+    stale = await OxydeIssue.objects.filter(id__in=[i.id for i in issues]).exclude(project_id=source.id).exists()
+    if stale:
+        raise IssueMoveError(f"Part of {root.identifier}'s tree was moved while this move ran. Try again.")
+
+
+async def _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id, *, with_children=False):
     from app.services.issue_service import IssueService
 
     service = IssueService()
     new_identifiers = [f"{target.key}-{start + n}" for n in range(len(issues))]
     async with atomic():
+        await _unchanged_since_planned(issues, source, old_parent_id, with_children=with_children)
         # Checked inside the write transaction, so a racing create or move
         # that took one of these numbers sends us back for fresh ones.
         if (

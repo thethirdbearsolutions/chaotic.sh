@@ -293,3 +293,75 @@ async def test_a_unique_violation_on_update_is_retried(client, auth_headers, tes
     assert r.status_code == 200, r.text
     assert calls["n"] == 2
     assert await OxydeIssueAlias.objects.filter(issue_id=a["id"]).count() == 1
+
+
+# CHT-2128: what was planned is re-read inside the write transaction.
+
+
+async def _during_the_move(monkeypatch, action):
+    """Run ``action`` after the move is planned and before it writes, the
+    way a concurrent request would land."""
+    from app.services import issue_move_service
+
+    real = issue_move_service.next_free_number
+
+    async def racing(key):
+        await action()
+        return await real(key)
+    monkeypatch.setattr(issue_move_service, "next_free_number", racing)
+
+
+async def test_a_child_created_during_the_move_refuses_it(client, auth_headers, test_project, target, monkeypatch):
+    epic, child, _ = await _three_level_epic(client, auth_headers, test_project)
+
+    async def add_child():
+        await _mk(client, auth_headers, test_project, "Late child", parent_id=epic["id"])
+    await _during_the_move(monkeypatch, add_child)
+
+    r = await _move(client, auth_headers, epic["id"], target.id, with_children=True)
+
+    assert r.status_code == 400, r.text
+    assert "sub-issues changed while it was being moved" in r.json()["detail"]
+    # Nothing moved.
+    assert (await OxydeIssue.objects.get(id=epic["id"])).project_id == test_project.id
+    assert (await OxydeIssue.objects.get(id=child["id"])).project_id == test_project.id
+    assert not await OxydeIssueAlias.objects.filter(issue_id=epic["id"]).exists()
+
+
+async def test_a_child_added_to_a_childless_issue_during_the_move_refuses_it(
+    client, auth_headers, test_project, target, monkeypatch,
+):
+    lone = await _mk(client, auth_headers, test_project, "Lone")
+
+    async def add_child():
+        await _mk(client, auth_headers, test_project, "Late child", parent_id=lone["id"])
+    await _during_the_move(monkeypatch, add_child)
+
+    r = await _move(client, auth_headers, lone["id"], target.id)
+
+    assert r.status_code == 400, r.text
+    assert "was given sub-issues while it was being moved" in r.json()["detail"]
+    assert (await OxydeIssue.objects.get(id=lone["id"])).project_id == test_project.id
+
+
+async def test_a_concurrent_move_of_the_same_issue_is_a_400_not_a_500(
+    client, auth_headers, test_project, target, test_team, monkeypatch,
+):
+    lone = await _mk(client, auth_headers, test_project, "Lone")
+    third = await OxydeProject.objects.create(team_id=test_team.id, name="Third", key="THR")
+    raced = {"done": False}
+
+    async def move_elsewhere_first():
+        if raced["done"]:
+            return
+        raced["done"] = True
+        monkeypatch.undo()  # the racing move itself runs unhindered
+        other = await _move(client, auth_headers, lone["id"], third.id)
+        assert other.status_code == 200, other.text
+    await _during_the_move(monkeypatch, move_elsewhere_first)
+
+    r = await _move(client, auth_headers, lone["id"], target.id)
+
+    assert r.status_code == 400, r.text
+    assert "was moved by someone else while this move ran" in r.json()["detail"]
+    assert (await OxydeIssue.objects.get(id=lone["id"])).project_id == third.id
