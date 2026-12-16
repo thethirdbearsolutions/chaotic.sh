@@ -1030,3 +1030,22 @@ async def test_creating_an_agents_ticket_in_progress_grants_it_a_lease(
     )
     assert r.status_code in (200, 201), r.text
     assert r.json()["lease_expires_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_resending_the_same_agent_assignee_keeps_its_lease(
+    client, auth_headers, test_issue, agent_user, db,
+):
+    """The same assignee sent again is no reassignment: the lease the agent
+    holds neither restarts nor ends (CHT-2011 private loop)."""
+    held = datetime.now(timezone.utc) + timedelta(minutes=7)
+    test_issue.assignee_id = agent_user.id
+    test_issue.status = IssueStatus.IN_PROGRESS
+    test_issue.lease_expires_at = held
+    await test_issue.save(update_fields={"assignee_id", "status", "lease_expires_at"})
+
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"assignee_id": agent_user.id})
+    assert r.status_code == 200, r.text
+    row = await OxydeIssue.objects.get(id=test_issue.id)
+    assert row.lease_expires_at is not None
+    assert abs((row.lease_expires_at - held).total_seconds()) < 1

@@ -1854,7 +1854,7 @@ class IssueService:
                 )
         elif (
             final_status == IssueStatus.IN_PROGRESS
-            and (issue.status != IssueStatus.IN_PROGRESS or assignee_touched)
+            and (issue.status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id)
             and await self._is_agent(final_assignee_id)
         ):
             # Someone other than the assignee moved an agent's ticket into
@@ -1869,8 +1869,11 @@ class IssueService:
                 lease_seconds = get_settings().default_lease_minutes * 60
             update_data["lease_expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)
         elif issue.lease_expires_at is not None and (
-            final_status != IssueStatus.IN_PROGRESS or assignee_touched
+            final_status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id
         ):
+            # A new holder or a status off in_progress ends the lease. The
+            # same assignee sent again is no reassignment: it keeps its
+            # lease (CHT-2011).
             update_data["lease_expires_at"] = None
 
         # Apply field updates
