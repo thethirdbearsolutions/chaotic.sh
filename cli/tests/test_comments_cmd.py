@@ -106,3 +106,47 @@ class TestCommentsFeed:
         assert result.exit_code != 0
         client.get_me.assert_not_called()
 
+
+
+class TestProjectOption:
+    """`--project` narrows either feed to one project, as MCP
+    activity_recent(project=...) does (CHT-2069)."""
+
+    PROJECTS = [{"id": "proj-ops", "key": "OPS", "name": "Operations"}]
+
+    def test_comments_for_one_project(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_projects = MagicMock(return_value=self.PROJECTS)
+        client.get_team_comments = MagicMock(return_value=[COMMENT])
+        client.get_me = MagicMock()
+
+        result = cli_runner.invoke(cli, ["comments", "--project", "ops", "--json"])
+
+        assert result.exit_code == 0, result.output
+        client.get_team_comments.assert_called_once_with("test-team-123", limit=20, project_id="proj-ops")
+        client.get_me.assert_not_called()
+
+    def test_activity_for_one_project(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_projects = MagicMock(return_value=self.PROJECTS)
+        client.get_team_activities = MagicMock(return_value=[])
+
+        result = cli_runner.invoke(cli, ["activity", "--project", "OPS", "-n", "3", "--json"])
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == []
+        client.get_team_activities.assert_called_once_with("test-team-123", limit=3, project_id="proj-ops")
+
+    def test_an_unknown_project_is_named(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_projects = MagicMock(return_value=self.PROJECTS)
+        client.get_team_activities = MagicMock()
+
+        result = cli_runner.invoke(cli, ["activity", "--project", "NOPE"])
+
+        assert result.exit_code == 1
+        assert "Project not found: 'NOPE'" in result.output
+        client.get_team_activities.assert_not_called()

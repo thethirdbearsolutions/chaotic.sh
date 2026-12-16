@@ -2243,20 +2243,30 @@ def register(cli):
 
     @cli.command("activity")
     @click.option("--limit", "-n", type=int, default=20, help="Number of activities to show (default: 20)")
+    @click.option("--project", "project_key", help="Only this project's activity (ID, key, or name)")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
-    def activity_list(limit):
-        """Show recent team activity (comments, status changes, etc.)."""
+    def activity_list(limit, project_key):
+        """Show recent team activity (comments, status changes, etc.).
+
+        With --project, only that project's. A project-scoped identity sees
+        its own project's without it: the team-wide feed is refused to it.
+        """
         m = _main()
         team_id = m.get_current_team()
-        # The team's feed; a project-scoped agent gets its own project's
-        # (CHT-1955), as `await` already does.
-        activities = team_wide_or_agent_project(
-            team_id, lambda confined_to: _client().get_team_activities(
-                team_id, limit=limit, **({"project_id": confined_to} if confined_to else {}),
-            ),
-        )
+        if project_key:
+            # One project's feed, as MCP activity_recent(project=...) (CHT-2069).
+            project_id = m.resolve_project_id(project_key)
+            activities = _client().get_team_activities(team_id, limit=limit, project_id=project_id)
+        else:
+            # The team's feed; a project-scoped agent gets its own project's
+            # (CHT-1955), as `await` already does.
+            activities = team_wide_or_agent_project(
+                team_id, lambda confined_to: _client().get_team_activities(
+                    team_id, limit=limit, **({"project_id": confined_to} if confined_to else {}),
+                ),
+            )
 
         if m.is_json_output():
             m.output_json(activities or [])
@@ -2302,21 +2312,29 @@ def register(cli):
 
     @cli.command("comments")
     @click.option("--limit", "-n", type=int, default=20, help="Number of comments to show (default: 20)")
+    @click.option("--project", "project_key", help="Only this project's comments (ID, key, or name)")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
-    def comments_list(limit):
+    def comments_list(limit, project_key):
         """Show recent team comments (across issues and documents).
 
-        A project-scoped identity sees its own project's comments: the
-        team-wide feed is refused to it (CHT-1952).
+        With --project, only that project's. A project-scoped identity sees
+        its own project's comments without it: the team-wide feed is
+        refused to it (CHT-1952).
         """
         m = _main()
         team_id = m.get_current_team()
-        comments = team_wide_or_agent_project(
-            team_id,
-            lambda project_id: _client().get_team_comments(team_id, limit=limit, project_id=project_id),
-        )
+        if project_key:
+            # CHT-2069
+            comments = _client().get_team_comments(
+                team_id, limit=limit, project_id=m.resolve_project_id(project_key),
+            )
+        else:
+            comments = team_wide_or_agent_project(
+                team_id,
+                lambda project_id: _client().get_team_comments(team_id, limit=limit, project_id=project_id),
+            )
 
         if m.is_json_output():
             m.output_json(comments or [])
