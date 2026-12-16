@@ -488,6 +488,20 @@ class TestRitualArtifact:
         result = cli_runner.invoke(cli, ["ritual", "update", "retro", "--artifact", "url"])
         assert client.update_ritual.call_args[1]["artifact"] == "url"
 
+    def test_a_review_attestation_says_what_happens_next(self, cli_runner):
+        """CHT-2133: attesting a review ritual is the request, not a
+        self-approval; the output says a human approves it next."""
+        from cli.main import cli, client
+        client.get_rituals = MagicMock(return_value=[
+            {"id": "r1", "name": "retro", "trigger": "every_sprint", "note_required": False, "approval_mode": "review"},
+        ])
+        client.attest_ritual = MagicMock(return_value={"approved_at": None})
+        result = cli_runner.invoke(cli, ["ritual", "attest", "retro"])
+        assert result.exit_code == 0, result.output
+        out = " ".join(result.output.split())
+        assert "pending human approval" in out
+        assert "this approved nothing" in out and "A human approves" in out
+
     def test_attest_resolves_document_like_every_document_argument(self, cli_runner):
         from cli.main import cli, client
         client.get_rituals = MagicMock(return_value=[

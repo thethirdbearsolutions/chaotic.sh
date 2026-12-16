@@ -46,3 +46,12 @@ TEAM_FIELD_DESC = (
     "key's user has access to more than one team). Defaults to this API "
     "key's only accessible team, if there's exactly one."
 )
+
+
+# CHT-2133: after a review-mode attestation, say what happens next, so an
+# agent neither reads it as self-approval nor stalls waiting for one.
+AWAITING_APPROVAL_NEXT = (
+    "Recorded as a request for approval; this approved nothing. A human approves (or "
+    "rejects) it next, and the project's approvers are told in their inbox. Until then the "
+    "claim, close or sprint rotation it gates stays refused; other work may go on."
+)

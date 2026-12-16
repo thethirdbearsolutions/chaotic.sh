@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import Field
 
 from ..backend import Backend
-from ..constants import TEAM_FIELD_DESC
+from ..constants import AWAITING_APPROVAL_NEXT, TEAM_FIELD_DESC
 from ..errors import ToolInputError
 
 _TICKET_TRIGGERS = ("ticket_close", "ticket_claim")
@@ -218,7 +218,10 @@ async def ritual_attest(
 
     If the ritual's approval_mode is `auto` this clears it outright.
     Under `review` it records the attestation and leaves it pending a
-    human; `approved` in the result says which happened.
+    human; `approved` in the result says which happened, and `next` what
+    happens then. Attesting a review ritual is the request for sign-off,
+    not a self-approval: attest it with an honest note, and a human
+    approves it (CHT-2133).
 
     Under `gate` this is REFUSED -- gate rituals are human-completion
     only and the server rejects an attestation outright rather than
@@ -241,17 +244,20 @@ async def ritual_attest(
         result = await backend.attest_ritual_for_issue(
             rit["id"], iss["id"], note, document_id=document_id, url=url,
         )
-        return {
+        out = {
             "scope": "ticket",
             "ritual": rit["name"],
             "identifier": identifier,
             "approved": bool(result.get("approved_at")),
             "attestation": result,
         }
+        if not out["approved"]:
+            out["next"] = AWAITING_APPROVAL_NEXT
+        return out
 
     result = await backend.attest_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
     status = await backend.get_limbo_status(project_id) or {}
-    return {
+    out = {
         "scope": "sprint",
         "ritual": rit["name"],
         "approved": bool(result.get("approved_at")),
@@ -259,6 +265,9 @@ async def ritual_attest(
         "remaining": [r["name"] for r in (status.get("pending_rituals") or [])],
         "attestation": result,
     }
+    if not out["approved"]:
+        out["next"] = AWAITING_APPROVAL_NEXT
+    return out
 
 
 async def ritual_complete(

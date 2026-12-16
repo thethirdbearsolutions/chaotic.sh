@@ -4301,6 +4301,10 @@ async def test_claim_refusal_reports_attestation_state(client, auth_headers, tes
     assert detail["gate"] == []
     assert "1 unattested (design-review)" in detail["message"]
     assert "Attest the unattested ones before claiming." in detail["message"]
+    # CHT-2133: a review ritual's attestation is the request, not an approval.
+    assert detail["review_unattested"] == ["design-review"]
+    assert "Attesting design-review approves nothing" in detail["message"]
+    assert "do not wait for sign-off before attesting" in detail["message"]
 
     # Attest (review mode records it and waits for a human)...
     attest = await client.post(

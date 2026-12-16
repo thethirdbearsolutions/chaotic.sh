@@ -1,6 +1,7 @@
 """Ritual management commands."""
 import json as json_module
 import sys
+from chaotic_mcp_tools.constants import AWAITING_APPROVAL_NEXT
 
 import click
 from rich.markup import escape
@@ -418,6 +419,7 @@ def register(cli):
                 console.print(f"[green]Ritual '{esc(ritual_name)}' cleared for {esc(ticket_id)}.[/green]")
             else:
                 console.print(f"[yellow]Ritual '{esc(ritual_name)}' attested for {esc(ticket_id)}, pending human approval.[/yellow]")
+                console.print(f"[dim]{esc(AWAITING_APPROVAL_NEXT)}[/dim]")
         else:
             # Sprint ritual
             if ticket_id:
@@ -436,6 +438,7 @@ def register(cli):
                     console.print("Run `chaotic ritual list` to continue.")
             else:
                 console.print(f"[yellow]Ritual '{esc(ritual_name)}' attested, pending human approval.[/yellow]")
+                console.print(f"[dim]{esc(AWAITING_APPROVAL_NEXT)}[/dim]")
 
     @ritual.command("create")
     @click.argument("name")

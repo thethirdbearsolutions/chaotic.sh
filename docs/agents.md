@@ -1496,6 +1496,15 @@ things (problem, approach, edge cases...), answer each on its own line
 or bullet rather than in one paragraph. From the CLI, pass a multi-line
 note as a file or on stdin: `--note @note.md` or `--note -`.
 
+**A `review` ritual is yours to attest; a human approves it** (CHT-2133).
+Its prompt may ask whether someone signed off on a design, but attesting
+is not approving: your note is the request, and the ritual stays pending
+until a human approves the attestation (they see it in their inbox). So
+attest on the first try, saying honestly what you did and whether a
+person has seen it, rather than stopping to ask for sign-off before you
+attest. The refusal lists such rituals under `review_unattested`, and
+`ritual_attest` answers with `next`: what happens until the approval.
+
 **Supply attestation notes inline when closing non-interactively**
 (CHT-1326 / ADR-0004). A bare `issue_update {status: "done"}` on a
 ticket with note-required close rituals is *blocked* with

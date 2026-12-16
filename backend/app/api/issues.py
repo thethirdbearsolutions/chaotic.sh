@@ -492,6 +492,16 @@ async def _ritual_refusal_detail(
         )
     elif unattested:
         action = f"Attest the unattested ones before {verb}."
+        review = [r.name for r in rows if r.attestation is None and r.approval_mode == ApprovalMode.REVIEW]
+        if review:
+            # CHT-2133: an agent read a review ritual's sign-off prompt as
+            # "wait for a human before you may attest", and stalled. The
+            # attestation is the request; it approves nothing.
+            action += (
+                f" Attesting {', '.join(review)} approves nothing: it records your note as a "
+                "request, and a human approves it next. Attest now, saying what you did and "
+                "whether a person has seen it; do not wait for sign-off before attesting."
+            )
     else:
         human = []
         if awaiting:
@@ -508,6 +518,11 @@ async def _ritual_refusal_detail(
         "awaiting_approval": awaiting,
         "gate": gate,
         "rejections": rejections,
+        # What to do next, per ritual (CHT-2133): review rituals are
+        # attested by the caller and then approved by a human.
+        "review_unattested": [
+            r.name for r in rows if r.attestation is None and r.approval_mode == ApprovalMode.REVIEW
+        ],
     }
 
 
