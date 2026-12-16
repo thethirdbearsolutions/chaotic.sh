@@ -170,3 +170,51 @@ class TestProjectOption:
 
         assert result.exit_code == 0, result.output
         assert "Recent Comments: OPS" in result.output
+
+    def test_a_refused_project_feed_never_falls_back(self, cli_runner):
+        """--project names the feed: a 403 on it is reported, not swapped
+        for the agent's own project's feed (review M5)."""
+        from cli.main import cli, client
+
+        client.get_projects = MagicMock(return_value=self.PROJECTS)
+        client.get_team_comments = MagicMock(side_effect=_refused())
+        client.get_me = MagicMock(return_value={"is_agent": True, "agent_project_id": "proj-1"})
+
+        result = cli_runner.invoke(cli, ["comments", "--project", "OPS"])
+
+        assert result.exit_code == 1
+        client.get_team_comments.assert_called_once()
+        client.get_me.assert_not_called()
+
+    def test_json_errors(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_projects = MagicMock(return_value=self.PROJECTS)
+        unknown = cli_runner.invoke(cli, ["activity", "--project", "NOPE", "--json"])
+        assert unknown.exit_code == 1
+        assert json.loads(unknown.output) == {"error": "Project not found: 'NOPE'", "error_code": "command_error"}
+
+        empty = cli_runner.invoke(cli, ["activity", "--project", "", "--json"])
+        assert empty.exit_code == 2
+        assert json.loads(empty.output)["error_code"] == "usage_error"
+
+    def test_the_current_project_does_not_narrow_the_feed(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_team_activities = MagicMock(return_value=[])
+        result = cli_runner.invoke(cli, ["activity", "--json"])
+
+        assert result.exit_code == 0, result.output
+        assert "project_id" not in client.get_team_activities.call_args.kwargs
+
+    def test_the_activity_table_names_the_project(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_projects = MagicMock(return_value=self.PROJECTS)
+        client.get_team_activities = MagicMock(return_value=[
+            {"issue_identifier": "OPS-1", "activity_type": "created", "user_name": "Ada", "created_at": "2026-11-01T10:00:00"},
+        ])
+        result = cli_runner.invoke(cli, ["activity", "--project", "OPS"])
+
+        assert result.exit_code == 0, result.output
+        assert "Recent Activity: OPS" in result.output

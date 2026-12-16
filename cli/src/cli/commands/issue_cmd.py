@@ -2259,11 +2259,12 @@ def register(cli):
     def activity_list(limit, project_key):
         """Show recent team activity (comments, status changes, etc.).
 
-        With --project, shows only that project's activity (CHT-2069). The
-        current project does not narrow it. Without --project, a
-        project-scoped identity sees its own project's activity, since the
-        team-wide feed is refused to it (CHT-1955).
+        With --project, shows only that project's activity. The current
+        project (`project use`, CHAOTIC_PROJECT) does not narrow it.
+        Without --project, a project-scoped identity sees its own
+        project's activity, since the team-wide feed is refused to it.
         """
+        # --project: CHT-2069. The scoped fallback: CHT-1955.
         m = _main()
         team_id = m.get_current_team()
         project = _feed_project(project_key)
@@ -2330,11 +2331,12 @@ def register(cli):
     def comments_list(limit, project_key):
         """Show recent team comments (across issues and documents).
 
-        With --project, shows only that project's comments (CHT-2069). The
-        current project does not narrow it. Without --project, a
-        project-scoped identity sees its own project's comments, since the
-        team-wide feed is refused to it (CHT-1952).
+        With --project, shows only that project's comments. The current
+        project (`project use`, CHAOTIC_PROJECT) does not narrow it.
+        Without --project, a project-scoped identity sees its own
+        project's comments, since the team-wide feed is refused to it.
         """
+        # --project: CHT-2069. The scoped fallback: CHT-1952.
         m = _main()
         team_id = m.get_current_team()
         project = _feed_project(project_key)
