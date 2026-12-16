@@ -4252,8 +4252,10 @@ def _opens_gate_on_handled_exit(func):
     rollback) has put the server back as it found it, so it must not leave
     the deploy gate's hold file closing the server to the next request
     (PR #510 re-review). Paths that start the server open it already; this
-    covers the ones that exit with the server left as it was. A crash or
-    Ctrl-C mid-window is not a handled exit and keeps the hold."""
+    covers the ones that exit with the server left as it was. A crash
+    mid-window is not a handled exit and keeps the hold; Ctrl-C, a hang-up
+    or SIGTERM there is, since the upgrade restarts or rolls back first
+    (CHT-2054)."""
     import functools
 
     @functools.wraps(func)
