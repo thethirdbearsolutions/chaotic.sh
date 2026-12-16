@@ -534,7 +534,7 @@ class TestFailedMigrationRollsBack:
         assert result.exit_code == 130
         assert isinstance(result.exception, SystemExit)
         out = _flat(result.output)
-        assert "Interrupted (Ctrl-C)" in out
+        assert "Interrupted (Ctrl-C, the terminal closed" in out
         assert m["checkout_version"].call_args_list[-1].args == (_COMMITS[0],)
         m["restore_backup"].assert_called_once()
         m["start_service"].assert_called_once()

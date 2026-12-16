@@ -325,3 +325,198 @@ class TestQueueAfterTheStart:
 
         assert result.exit_code == 130
         assert "Already on the latest version" in result.output
+
+
+class TestInterruptInsideTheWindow:
+    """CHT-2054, CHT-2055: Ctrl-C, SIGHUP (raised as a KeyboardInterrupt
+    subclass while the upgrade lock is held) or SIGTERM between the stop
+    and the start used to escape as an unhandled exception and leave the
+    server down behind deploy.hold."""
+
+    def test_during_the_stop_the_server_is_started_again_and_nothing_changes(self):
+        result, m = _upgrade(wait_for_service_stop=dict(side_effect=KeyboardInterrupt))
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "Interrupted" in out and "Nothing was changed." in out
+        m["start_service"].assert_called_once()
+        m["checkout_version"].assert_not_called()
+        m["run_migrations"].assert_not_called()
+
+    def test_during_the_backup_the_server_is_started_again(self, tmp_path):
+        db = tmp_path / "chaotic.db"
+        db.write_bytes(b"")
+        result, m = _upgrade(
+            args=(),
+            DATABASE_PATH=dict(new=db),
+            create_backup=dict(side_effect=KeyboardInterrupt),
+        )
+
+        assert result.exit_code == 130
+        assert "Nothing was changed." in _flat(result.output)
+        m["start_service"].assert_called_once()
+        m["checkout_version"].assert_not_called()
+
+    def test_a_server_that_was_not_running_is_left_stopped_with_the_gate_open(self):
+        with patch("cli.system.release_deploy_gate") as release, patch("cli.system._deploy_gate_fd", 99):
+            result, m = _upgrade(
+                is_service_running=dict(return_value=False),
+                service_state=dict(return_value="activating"),  # crash-looping: stopped anyway
+                wait_for_service_stop=dict(side_effect=KeyboardInterrupt),
+            )
+
+        assert result.exit_code == 130
+        m["start_service"].assert_not_called()
+        release.assert_called()
+
+    def test_during_the_checkout_the_upgrade_is_rolled_back(self):
+        result, m = _upgrade(checkout_version=dict(side_effect=[KeyboardInterrupt, (True, None)]))
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "Rolling back..." in out and "Nothing was changed." not in out
+        # The rollback checks the previous commit out again and restarts.
+        assert [c.args[0] for c in m["checkout_version"].call_args_list] == [_COMMITS[1], _COMMITS[0]]
+        m["start_service"].assert_called_once()
+
+    def test_after_the_migrations_the_upgrade_is_rolled_back(self):
+        """A hang-up while the bundle is being put in place: the migrations
+        already ran, so the backup goes back with the previous checkout."""
+        result, m = _upgrade(install_prepared_frontend=dict(side_effect=system._HangupOrTerminate("signal 1")))
+
+        assert result.exit_code == 130
+        assert "Rolling back..." in _flat(result.output)
+        assert [c.args[0] for c in m["checkout_version"].call_args_list][-1] == _COMMITS[0]
+        m["start_service"].assert_called_once()
+
+    def test_an_interrupted_rollback_is_not_started_twice(self):
+        """Ctrl-C during the rollback of a failed migration: the server is
+        started on what is checked out, and no second rollback runs."""
+        result, m = _upgrade(
+            run_migrations=dict(return_value=(False, "migration failed")),
+            resync_checkout=dict(side_effect=KeyboardInterrupt),
+            stop_service=dict(side_effect=[True, KeyboardInterrupt]),
+        )
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "The rollback was interrupted" in out
+        assert out.count("Rolling back...") == 1
+        m["start_service"].assert_called_once()
+
+    def test_a_second_interrupt_during_the_rollback_still_starts_the_server(self):
+        """HUP at the bundle step, then TERM while the rollback checks out
+        the previous commit (sshd tearing the session down): no second
+        rollback, the server is started on what is checked out, the gate
+        is opened, and the exit is still 130 (private loop finding)."""
+        with patch("cli.system.release_deploy_gate") as release, patch("cli.system._deploy_gate_fd", 99):
+            result, m = _upgrade(
+                install_prepared_frontend=dict(side_effect=system._HangupOrTerminate("signal 1")),
+                checkout_version=dict(side_effect=[(True, None), system._HangupOrTerminate("signal 15")]),
+            )
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "Interrupted again." in out and out.count("Rolling back...") == 1
+        m["start_service"].assert_called_once()
+        release.assert_called()
+
+    def test_an_interrupted_migration_does_not_say_fix_the_issue(self):
+        result, _ = _upgrade(run_migrations=dict(side_effect=KeyboardInterrupt))
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "the terminal closed" in out
+        assert "Fix the issue above" not in out
+
+
+class TestInterruptReviewFixes:
+    """PR #674 review."""
+
+    def test_an_interrupt_during_the_checkout_does_not_restore_the_backup(self, tmp_path):
+        """No migration ran, so the database is as it was (M1)."""
+        db = tmp_path / "chaotic.db"
+        db.write_bytes(b"")
+        result, m = _upgrade(
+            args=(),
+            DATABASE_PATH=dict(new=db),
+            create_backup=dict(return_value=tmp_path / "b"),
+            cleanup_old_backups=dict(return_value=None),
+            checkout_version=dict(side_effect=[KeyboardInterrupt, (True, None)]),
+        )
+
+        assert result.exit_code == 130
+        m["restore_backup"].assert_not_called()
+        m["start_service"].assert_called_once()
+
+    def test_an_interrupt_after_the_migrations_restores_the_backup(self, tmp_path):
+        db = tmp_path / "chaotic.db"
+        db.write_bytes(b"")
+        result, m = _upgrade(
+            args=(),
+            DATABASE_PATH=dict(new=db),
+            create_backup=dict(return_value=tmp_path / "b"),
+            cleanup_old_backups=dict(return_value=None),
+            install_prepared_frontend=dict(side_effect=KeyboardInterrupt),
+            wait_for_service_settled=dict(return_value="inactive"),
+            database_in_use=dict(return_value=False),
+        )
+
+        assert result.exit_code == 130
+        m["restore_backup"].assert_called_once()
+
+    def test_an_interrupt_in_the_checkout_failure_rollback_is_not_a_second_rollback(self):
+        """The inline rollback after a failed checkout counts as a
+        rollback (I5)."""
+        result, m = _upgrade(
+            checkout_version=dict(side_effect=[(False, "boom"), (True, None)]),
+            start_service=dict(side_effect=[KeyboardInterrupt, True]),
+        )
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "The rollback was interrupted" in out
+        assert out.count("Rolling back...") == 1
+        m["resync_checkout"].assert_not_called()
+
+    def test_the_unit_rewrite_is_not_cut_in_half(self):
+        """A signal during reconcile_service_file is held until it returns,
+        so the rollback knows what to restore (I4)."""
+        import os
+        import signal as _signal
+        seen = {}
+
+        def reconcile(*a, **k):
+            os.kill(os.getpid(), _signal.SIGINT)  # held back until the step ends
+            seen["finished"] = True
+            return system.ServiceFileUpdate("updated", backup="/tmp/unit.bak")
+        with patch("cli.system.restore_service_file", return_value=True) as restore:
+            result, m = _upgrade(reconcile_service_file=dict(side_effect=reconcile))
+
+        assert seen.get("finished") is True
+        assert result.exit_code == 130
+        restore.assert_called_once()
+
+    def test_hangups_are_ignored_while_recovering(self):
+        """SIGTERM right after SIGHUP no longer cuts the rollback short (I1, I2)."""
+        import os
+        import signal as _signal
+
+        def checkout(commit, force=False):
+            if commit == _COMMITS[0]:  # the rollback's checkout
+                os.kill(os.getpid(), _signal.SIGTERM)
+            return (True, None)
+        previous = _signal.signal(_signal.SIGTERM, system._upgrade_lock_signal)
+        try:
+            result, m = _upgrade(
+                install_prepared_frontend=dict(side_effect=system._HangupOrTerminate("signal 1")),
+                checkout_version=dict(side_effect=checkout),
+            )
+        finally:
+            _signal.signal(_signal.SIGTERM, previous)
+
+        assert result.exit_code == 130
+        out = _flat(result.output)
+        assert "Interrupted again" not in out
+        m["resync_checkout"].assert_called_once()
+        m["start_service"].assert_called_once()
