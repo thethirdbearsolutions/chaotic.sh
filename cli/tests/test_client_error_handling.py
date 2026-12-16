@@ -796,3 +796,32 @@ class TestStatusNamesAWrongUrl:
         assert result.exit_code != 0
         body = _json.loads(result.output)
         assert body["error_code"] == "not_the_api" and "127.0.0.1:24267/api" in body["error"]
+
+
+class TestIssueNotFoundHint:
+    """An issue out of reach answers like a missing one (CHT-1785); the CLI
+    says it may be out of reach and how to see what is in reach (CHT-1958)."""
+
+    def _get(self, status, detail):
+        client = Client()
+        with patch.object(client, "_request", side_effect=APIError(str(detail), status_code=status, detail=detail)):
+            with pytest.raises(APIError) as info:
+                client.get_issue_by_identifier("ENG-12")
+        return info.value
+
+    def test_not_found_names_the_issue_and_the_way_out(self):
+        err = self._get(404, "Issue not found")
+        msg = str(err)
+        assert msg.startswith("Issue ENG-12 not found.")
+        assert "team or project this identity can't see" in msg
+        assert "`chaotic team list`" in msg and "`chaotic project list`" in msg
+        assert err.status_code == 404 and err.detail == "Issue not found"
+
+    def test_other_errors_untouched(self):
+        assert str(self._get(403, "Not authorized")) == "Not authorized"
+        assert str(self._get(404, "Project not found")) == "Project not found"
+
+    def test_matches_backend_text(self):
+        from cli.client import ISSUE_NOT_FOUND_DETAIL
+        backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
+        assert f'detail: str = "{ISSUE_NOT_FOUND_DETAIL}"' in backend.read_text()

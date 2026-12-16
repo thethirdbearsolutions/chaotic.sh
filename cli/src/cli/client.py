@@ -62,6 +62,21 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 TEAM_HIDDEN_DETAIL = "Not authorized to access this team"
 # ...and of a route that loads the team row (visible_team), e.g. `team show`.
 TEAM_NOT_FOUND_DETAIL = "Team not found"
+# The server answers an issue the caller may not see exactly like a
+# missing one (CHT-1785), so the CLI cannot say which it was either. An
+# agent that sees only its own team or project is the usual cause, so
+# say that it may be out of reach and how to see what is in reach
+# (CHT-1958).
+ISSUE_NOT_FOUND_DETAIL = "Issue not found"
+
+
+def issue_not_found_message(identifier: str) -> str:
+    return (
+        f"Issue {identifier} not found. It may not exist, or it is in a team or project "
+        "this identity can't see: an agent sees only the teams it was added to, and a "
+        "project-scoped key only its project. Run `chaotic team list` and "
+        "`chaotic project list` to see what you can reach; for more, ask the team's owner."
+    )
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 # Attempts at one write (the first one included), and the waits between
 # them when the server named none (Retry-After).
@@ -1095,7 +1110,14 @@ class Client:
         return self._request("GET", f"{path}?{query}" if query else path)
 
     def get_issue_by_identifier(self, identifier: str) -> dict:
-        return self._request("GET", f"/issues/identifier/{identifier}")
+        try:
+            return self._request("GET", f"/issues/identifier/{identifier}")
+        except APIError as exc:
+            if exc.status_code == 404 and exc.detail == ISSUE_NOT_FOUND_DETAIL:
+                raise APIError(
+                    issue_not_found_message(identifier), status_code=404, detail=exc.detail,
+                ) from exc
+            raise
 
     def search_issues(
         self, team_id: str, query: str, project_id: str = None, limit: int = None, status: str = None,
