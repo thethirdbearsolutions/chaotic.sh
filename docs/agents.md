@@ -451,7 +451,9 @@ a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
 `scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
 a project that has been deleted gets `scoped_project_gone` from the tools
 that need a project (both MCP transports, CHT-1986) rather than
-`tool_input`; team-wide tools still run. One needs care: **`write_outcome_unknown`** (the
+`tool_input`; team-wide tools still run. An issue that does not exist or
+that your identity cannot see (the server will not say which) gets
+`issue_not_found` (CHT-1958). One needs care: **`write_outcome_unknown`** (the
 stdio MCP server and the CLI, CHT-1957) means a write went out and no
 answer came back, after the client had already resent it as far as is
 safe. It may have landed: look (`issue_view`) before you send it again,
@@ -460,7 +462,7 @@ or you may do it twice. The CLI's `--json` errors are the flat
 `timeout`, `network_error`, `usage_error`, `command_error`,
 `confirmation_required`, `aborted`, `internal_error`,
 `not_authenticated`, `no_team`, `no_project`, `scoped_project_gone` (the
-key's project was deleted), `profile_not_found` and
+key's project was deleted), `issue_not_found` (missing, or out of your reach), `profile_not_found` and
 `write_not_sent` (the time ran out before the write was sent; safe to
 resend). Governance
 errors keep their structure (`pending_rituals`, `arrears_by`, `override`

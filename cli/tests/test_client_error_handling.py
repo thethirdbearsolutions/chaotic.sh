@@ -821,7 +821,24 @@ class TestIssueNotFoundHint:
         assert str(self._get(403, "Not authorized")) == "Not authorized"
         assert str(self._get(404, "Project not found")) == "Project not found"
 
+    def test_json_carries_the_code(self):
+        from cli.main import error_fields
+        assert error_fields(self._get(404, "Issue not found"))["error_code"] == "issue_not_found"
+        assert "error_code" not in error_fields(self._get(404, "Project not found"))
+
+    def test_real_request_path(self, mock_client_request):
+        """Through _request itself, not a mocked lookup (review m4)."""
+        mock_client_request.method_response = MockResponse(404, {"detail": "Issue not found"})
+        with pytest.raises(APIError) as info:
+            Client().get_issue_by_identifier("ENG-12")
+        assert str(info.value).startswith("Issue ENG-12 not found.")
+        assert info.value.error_code == "issue_not_found"
+
     def test_matches_backend_text(self):
+        """The text the identifier route answers with (review I3)."""
+        import re
         from cli.client import ISSUE_NOT_FOUND_DETAIL
         backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
-        assert f'detail: str = "{ISSUE_NOT_FOUND_DETAIL}"' in backend.read_text()
+        body = backend.read_text().split("async def visible_issue_by_identifier", 1)[1]
+        body = re.split(r"\n(?:async )?def ", body, maxsplit=1)[0]
+        assert f'raise not_found("{ISSUE_NOT_FOUND_DETAIL}")' in body
