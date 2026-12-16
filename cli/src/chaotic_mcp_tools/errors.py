@@ -8,6 +8,15 @@ Identical on both transports because it is built in exactly one place.
 """
 from __future__ import annotations
 
+# The server's 404 text for an issue that is missing or out of reach
+# (backend app/api/visibility.py, visible_issue).
+ISSUE_NOT_FOUND_DETAIL = "Issue not found"
+ISSUE_OUT_OF_REACH_HINT = (
+    "It may not exist, or it is in a team or project this identity can't see: an agent sees "
+    "only the teams it was added to, and a project-scoped key only its project. project_list "
+    "shows the projects you can reach."
+)
+
 
 class ToolInputError(Exception):
     """Bad input or missing context the caller can fix: an unknown issue
@@ -105,6 +114,15 @@ def backend_error_payload(e: BackendError) -> dict:
         )
     elif isinstance(detail, list):
         payload = validation_payload(detail)
+    elif e.http_status == 404 and detail == ISSUE_NOT_FOUND_DETAIL:
+        # An issue the caller may not see answers exactly like a missing
+        # one (CHT-1785), so say it may be out of reach, the same way on
+        # both transports, and with a code to switch on (CHT-1958). The
+        # stdio adapter's message is the CLI's, which names CLI commands.
+        payload = {
+            "message": f"Issue not found. {ISSUE_OUT_OF_REACH_HINT}",
+            "error_code": "issue_not_found",
+        }
     else:
         payload = {"message": e.message if e.message is not None else str(detail)}
     if e.http_status is not None:

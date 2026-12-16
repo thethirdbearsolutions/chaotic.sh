@@ -191,8 +191,9 @@ class TestIssueUpdateParent:
 
     async def test_unknown_parent_names_the_parent(self, test_issue):
         result = await tools.issue_update(test_issue.identifier, parent="PROJ-9999")
-        assert result["error"]["error_code"] == "tool_input"
-        assert result["error"]["message"] == "Parent issue PROJ-9999 not found."
+        # Missing or out of reach, said alike on both transports (CHT-1958).
+        assert result["error"]["error_code"] == "issue_not_found"
+        assert result["error"]["message"].startswith("Parent issue PROJ-9999 not found. It may not exist")
 
     async def test_cross_project_parent_is_error(self, test_project, test_team, test_user):
         from app.oxyde_models.project import OxydeProject
