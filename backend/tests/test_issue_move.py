@@ -391,3 +391,71 @@ async def test_a_child_created_under_a_parent_moved_meanwhile_is_refused(
     assert r.status_code == 400, r.text
     assert "Parent issue does not belong to this project" in r.json()["detail"]
     assert not await OxydeIssue.objects.filter(parent_id=epic["id"]).exists()
+
+
+async def test_a_tree_already_split_across_projects_can_still_be_moved(
+    client, auth_headers, test_project, target,
+):
+    """A child left in another project (before CHT-2128) must not make the
+    tree unmovable: moving it reunites it (PR #676 review I1)."""
+    epic, child, _ = await _three_level_epic(client, auth_headers, test_project)
+    await OxydeIssue.objects.filter(id=epic["id"]).update(project_id=target.id)
+
+    r = await _move(client, auth_headers, epic["id"], test_project.id, with_children=True)
+
+    assert r.status_code == 200, r.text
+    assert (await OxydeIssue.objects.get(id=child["id"])).project_id == test_project.id
+
+
+async def test_reparenting_under_a_parent_moved_meanwhile_is_refused(
+    client, auth_headers, test_project, target, monkeypatch,
+):
+    """PATCH parent_id re-checks the parent's project under the writer
+    lock (PR #676 review I2)."""
+    from app.api import issues as issues_api
+
+    epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
+    lone = await _mk(client, auth_headers, test_project, "Lone")
+    real = issues_api._validate_parent
+
+    async def then_move(*args, **kwargs):
+        await real(*args, **kwargs)
+        await OxydeIssue.objects.filter(id=epic["id"]).update(project_id=target.id)
+    monkeypatch.setattr(issues_api, "_validate_parent", then_move)
+
+    r = await client.patch(f"/api/issues/{lone['id']}", headers=auth_headers, json={"parent_id": epic["id"]})
+
+    assert r.status_code == 400, r.text
+    assert "Parent issue does not belong to this project" in r.json()["detail"]
+    assert (await OxydeIssue.objects.get(id=lone["id"])).parent_id is None
+
+
+async def test_a_root_given_a_parent_during_the_move_refuses_it(
+    client, auth_headers, test_project, target, monkeypatch,
+):
+    lone = await _mk(client, auth_headers, test_project, "Lone")
+    epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
+
+    async def give_parent():
+        await OxydeIssue.objects.filter(id=lone["id"]).update(parent_id=epic["id"])
+    await _during_the_move(monkeypatch, give_parent)
+
+    r = await _move(client, auth_headers, lone["id"], target.id)
+
+    assert r.status_code == 400, r.text
+    assert "parent changed while it was being moved" in r.json()["detail"]
+
+
+async def test_a_claim_started_during_the_move_refuses_it(
+    client, auth_headers, test_project, target, test_user, monkeypatch,
+):
+    lone = await _mk(client, auth_headers, test_project, "Lone")
+
+    async def open_intent():
+        await OxydeTicketLimbo.objects.create(issue_id=lone["id"], limbo_type="CLAIM", requested_by_id=test_user.id)
+    await _during_the_move(monkeypatch, open_intent)
+
+    r = await _move(client, auth_headers, lone["id"], target.id)
+
+    assert r.status_code == 400, r.text
+    assert "A claim or close started" in r.json()["detail"]

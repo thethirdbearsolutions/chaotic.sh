@@ -1864,6 +1864,19 @@ class IssueService:
             setattr(issue, field, value)
 
         async with atomic():
+            if update_data.get("parent_id"):
+                # The API checked the new parent's project before this
+                # transaction; a move may have taken it elsewhere since
+                # (CHT-2128, PR #676 review I2). The writer lock first, then
+                # the re-read: a move either committed (seen here) or waits.
+                from app.services.handle_changes import take_writer_lock
+                await take_writer_lock()
+                parent_now = await OxydeIssue.objects.filter(id=update_data["parent_id"]).first()
+                if parent_now is None or parent_now.project_id != issue.project_id:
+                    raise ParentProjectChangedError(
+                        "Parent issue does not belong to this project (it was moved or deleted while "
+                        "this issue was being updated)."
+                    )
             if is_self_claim:
                 # Compare-and-set claim acquisition (PR #217 review
                 # finding 1, same shape as RitualService._approve_atomic):

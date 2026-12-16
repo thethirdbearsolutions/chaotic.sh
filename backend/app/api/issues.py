@@ -1413,6 +1413,8 @@ async def update_issue(
                 "assignee_id": e.assignee_id,
             },
         )
+    except ParentProjectChangedError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except AssigneeChangedError as e:
         # Another request changed the assignee between our read and our
         # write (CHT-1832); same body as already_claimed, naming the
