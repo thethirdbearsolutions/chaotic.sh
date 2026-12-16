@@ -2311,11 +2311,15 @@ def register(cli):
 
             # Build details
             details = ""
-            if a.get("field_name"):
+            if a.get("activity_type") in ("moved_to_sprint", "removed_from_sprint"):
+                # By name, never the raw sprint id: a sprint of a project you
+                # can't see (a moved issue's old one) or a deleted sprint
+                # comes with no name (CHT-2131).
+                name = a.get("sprint_name") or "a sprint not shown to you"
+                details = f"into {name}" if a["activity_type"] == "moved_to_sprint" else f"out of {name}"
+            elif a.get("field_name"):
                 old = a.get("old_value") or ""
                 new = a.get("new_value") or ""
-                if a.get("sprint_name"):
-                    new = a["sprint_name"]
                 details = f"{a['field_name']}: {old} \u2192 {new}" if old else f"{a['field_name']}: {new}"
 
             table.add_row(date, ref, action, markup(by_markup), details)
