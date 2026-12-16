@@ -77,6 +77,8 @@ def issue_not_found_message(identifier: str) -> str:
         "project-scoped key only its project. Run `chaotic team list` and "
         "`chaotic project list` to see what you can reach; for more, ask the team's owner."
     )
+
+
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 # Attempts at one write (the first one included), and the waits between
 # them when the server named none (Retry-After).

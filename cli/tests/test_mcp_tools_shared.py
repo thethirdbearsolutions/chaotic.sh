@@ -519,9 +519,25 @@ class TestBoundary:
         assert result == {"error": {**detail, "http_status": 409}}
 
     async def test_backend_error_string_detail(self):
+        fake = FakeBackend(fail_on={"update_issue": BackendError("Label not found", 404, "Label not found")})
+        result = await _tools(fake)["issue_update"]("CHT-1", status="done")
+        assert result == {"error": {"message": "Label not found", "http_status": 404}}
+
+    async def test_issue_not_found_says_it_may_be_out_of_reach(self):
+        """The same words and code on both transports, naming the MCP
+        tool rather than a CLI command (CHT-1958)."""
         fake = FakeBackend()
         result = await _tools(fake)["issue_view"]("CHT-404")
-        assert result == {"error": {"message": "Issue not found", "http_status": 404}}
+        error = result["error"]
+        assert error["error_code"] == "issue_not_found" and error["http_status"] == 404
+        assert error["message"].startswith("Issue not found. It may not exist")
+        assert "project_list" in error["message"] and "chaotic " not in error["message"]
+
+    def test_issue_not_found_text_matches_backend(self):
+        from pathlib import Path
+        from chaotic_mcp_tools.errors import ISSUE_NOT_FOUND_DETAIL
+        backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
+        assert f'detail: str = "{ISSUE_NOT_FOUND_DETAIL}"' in backend.read_text()
 
     async def test_transport_error(self):
         fake = FakeBackend(fail_on={"get_issue": TransportError("Could not connect.", "connect_error")})
@@ -1337,7 +1353,8 @@ class TestSprintBody:
     async def test_sprint_add_reports_partial_failure_in_the_envelope_shape(self, fake):
         result = await _tools(fake)["sprint_add"](identifiers=["CHT-1", "CHT-404"])
         assert result["updated"] == ["CHT-1"]
-        assert result["failed"] == [{"identifier": "CHT-404", "error": {"message": "Issue not found", "http_status": 404}}]
+        assert [f["identifier"] for f in result["failed"]] == ["CHT-404"]
+        assert result["failed"][0]["error"]["error_code"] == "issue_not_found"
         assert result["sprint"] == {"id": "sprint-current", "name": "Sprint 1"}
 
     async def test_sprint_name_lookup_failure_does_not_fail_the_batch(self):
