@@ -183,7 +183,8 @@ async def move_issue(
         if dry_run:
             return plan
         try:
-            await _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id)
+            await _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id,
+                         with_children=with_children)
             break
         except (_NumbersTaken, IntegrityError):
             # Another create or move took the same numbers; take fresh ones.
@@ -232,12 +233,71 @@ async def move_issue(
     return plan
 
 
-async def _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id):
+async def _unchanged_since_planned(issues, source, old_parent_id, *, with_children: bool) -> None:
+    """Inside the write transaction: refuse the move if what was planned
+    has changed since it was read (CHT-2128). A child created under the
+    tree would stay behind with a parent in another project; a concurrent
+    move of the same issue would make this one fail on its alias (a 500).
+    Both now get a clear refusal, and the transaction writes nothing."""
+    root = await OxydeIssue.objects.filter(id=issues[0].id).first()
+    if root is None:
+        raise IssueMoveError(f"{issues[0].identifier} was deleted while it was being moved.")
+    if root.project_id != source.id or root.identifier != issues[0].identifier:
+        # Naming the identifier it has now is safe: a move stays within one
+        # team, and whoever may move an issue sees every project of it (a
+        # project-scoped agent cannot move one anywhere).
+        raise IssueMoveError(
+            f"{issues[0].identifier} was moved by someone else while this move ran ({root.identifier} now)."
+        )
+    if root.parent_id != issues[0].parent_id:
+        raise IssueMoveError(f"{root.identifier}'s parent changed while it was being moved. Try again.")
+    if await OxydeProject.objects.filter(default_epic_id__in=[i.id for i in issues]).exists():
+        raise IssueMoveError(
+            f"Part of {root.identifier}'s tree became a project's default epic while it was being moved."
+        )
+    if with_children:
+        current = {i.id for i in await _subtree(root)}
+        planned = {i.id for i in issues}
+        if current != planned:
+            raise IssueMoveError(
+                f"{root.identifier}'s sub-issues changed while it was being moved. Try again."
+            )
+    elif await OxydeIssue.objects.filter(parent_id=root.id).exists():
+        raise IssueMoveError(
+            f"{root.identifier} was given sub-issues while it was being moved. Move them with it "
+            "(with_children), or re-parent them first."
+        )
+    # Compared with each issue as planned, not with the source: a tree that
+    # already holds a child in another project (left there before CHT-2128)
+    # must still move, which reunites it (PR #676 review I1).
+    planned = {i.id: (i.project_id, i.identifier) for i in issues}
+    rows = await OxydeIssue.objects.filter(id__in=list(planned)).values("id", "project_id", "identifier").all()
+    if len(rows) != len(planned) or any(planned[r["id"]] != (r["project_id"], r["identifier"]) for r in rows):
+        raise IssueMoveError(f"Part of {root.identifier}'s tree was moved or deleted while this move ran. Try again.")
+
+
+async def _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id, *, with_children=False):
     from app.services.issue_service import IssueService
 
     service = IssueService()
     new_identifiers = [f"{target.key}-{start + n}" for n in range(len(issues))]
     async with atomic():
+        # SQLite's writer lock as the transaction's first statement, so the
+        # re-read below sees every write committed before it, and a racing
+        # move or child create waits instead of both passing their checks on
+        # one snapshot (the second then failed with SQLITE_BUSY: a 500).
+        from app.services.handle_changes import take_writer_lock
+        await take_writer_lock()
+        await _unchanged_since_planned(issues, source, old_parent_id, with_children=with_children)
+        now_open = await OxydeTicketLimbo.objects.filter(
+            issue_id__in=[i.id for i in issues], cleared_at=None,
+        ).values("id").all()
+        if {r["id"] for r in now_open} != {li.id for li in open_intents}:
+            # A claim or close began on the tree after the move was planned:
+            # it would be left open under the old project's rituals.
+            raise IssueMoveError(
+                f"A claim or close started on {issues[0].identifier}'s tree while it was being moved. Try again."
+            )
         # Checked inside the write transaction, so a racing create or move
         # that took one of these numbers sends us back for fresh ones.
         if (

@@ -65,6 +65,7 @@ from app.services.issue_service import (
     UnclaimedCloseRitualsError,
     IntentInFlightError,
     RequirementMissingError,
+    ParentProjectChangedError,
     IssueAlreadyClaimedError,
     AssigneeChangedError,
 )
@@ -557,6 +558,8 @@ async def create_issue(
     # is DONE or IN_PROGRESS (CHT-536)
     try:
         issue = await issue_service.create(issue_in, project, current_user.id, is_human_request)
+    except ParentProjectChangedError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RequirementMissingError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1410,6 +1413,8 @@ async def update_issue(
                 "assignee_id": e.assignee_id,
             },
         )
+    except ParentProjectChangedError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except AssigneeChangedError as e:
         # Another request changed the assignee between our read and our
         # write (CHT-1832); same body as already_claimed, naming the

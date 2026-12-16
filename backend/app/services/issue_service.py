@@ -292,6 +292,12 @@ _PARENT_WALK_LIMIT = 1000
 CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 
 
+class ParentProjectChangedError(Exception):
+    """The new issue's parent was moved to another project after the
+    request checked it (CHT-2128): creating it would leave a child in one
+    project under a parent in another."""
+
+
 class IssueAlreadyClaimedError(Exception):
     """Raised when a self-claim loses to another claimant (CHT-1246,
     PR #217 review finding 1).
@@ -1500,6 +1506,20 @@ class IssueService:
                 identifier = f"{project_key}-{issue_number}"
 
                 async with atomic():
+                    if issue_in.parent_id:
+                        # The API checked the parent's project before this
+                        # transaction; an issue move can have taken the
+                        # parent elsewhere since. Under the writer lock the
+                        # move either committed (seen here) or waits for this
+                        # create and then finds the new child (CHT-2128).
+                        from app.services.handle_changes import take_writer_lock
+                        await take_writer_lock()
+                        parent_now = await OxydeIssue.objects.filter(id=issue_in.parent_id).first()
+                        if parent_now is None or parent_now.project_id != project_id:
+                            raise ParentProjectChangedError(
+                                "Parent issue does not belong to this project (it was moved or "
+                                "deleted while this issue was being created)."
+                            )
                     issue = await OxydeIssue.objects.create(
                         project_id=project_id,
                         identifier=identifier,
@@ -1889,6 +1909,19 @@ class IssueService:
             setattr(issue, field, value)
 
         async with atomic():
+            if update_data.get("parent_id"):
+                # The API checked the new parent's project before this
+                # transaction; a move may have taken it elsewhere since
+                # (CHT-2128, PR #676 review I2). The writer lock first, then
+                # the re-read: a move either committed (seen here) or waits.
+                from app.services.handle_changes import take_writer_lock
+                await take_writer_lock()
+                parent_now = await OxydeIssue.objects.filter(id=update_data["parent_id"]).first()
+                if parent_now is None or parent_now.project_id != issue.project_id:
+                    raise ParentProjectChangedError(
+                        "Parent issue does not belong to this project (it was moved or deleted while "
+                        "this issue was being updated)."
+                    )
             if is_self_claim:
                 # Compare-and-set claim acquisition (PR #217 review
                 # finding 1, same shape as RitualService._approve_atomic):
