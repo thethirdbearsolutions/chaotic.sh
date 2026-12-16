@@ -2310,7 +2310,7 @@ def register(cli):
             by_markup = principal_markup(a.get("user"), a.get("user_name") or a.get("user_email") or "-")
 
             # Build details
-            details = esc(activity_details(a))  # names are data, not markup
+            details = activity_details(a)  # a plain str: the table escapes it
 
             table.add_row(date, ref, action, markup(by_markup), details)
 
