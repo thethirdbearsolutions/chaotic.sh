@@ -65,6 +65,7 @@ from app.services.issue_service import (
     UnclaimedCloseRitualsError,
     IntentInFlightError,
     RequirementMissingError,
+    ParentProjectChangedError,
     IssueAlreadyClaimedError,
     AssigneeChangedError,
 )
@@ -557,6 +558,8 @@ async def create_issue(
     # is DONE or IN_PROGRESS (CHT-536)
     try:
         issue = await issue_service.create(issue_in, project, current_user.id, is_human_request)
+    except ParentProjectChangedError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RequirementMissingError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

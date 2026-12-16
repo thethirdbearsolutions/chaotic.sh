@@ -365,3 +365,29 @@ async def test_a_concurrent_move_of_the_same_issue_is_a_400_not_a_500(
     assert r.status_code == 400, r.text
     assert "was moved by someone else while this move ran" in r.json()["detail"]
     assert (await OxydeIssue.objects.get(id=lone["id"])).project_id == third.id
+
+
+async def test_a_child_created_under_a_parent_moved_meanwhile_is_refused(
+    client, auth_headers, test_project, target, monkeypatch,
+):
+    """The create side of the race (private loop): the API checked the
+    parent's project, then the parent moved before the insert. The create
+    re-checks under the writer lock and refuses (CHT-2128)."""
+    from app.api import issues as issues_api
+
+    epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
+    real = issues_api._validate_parent
+
+    async def then_move(*args, **kwargs):
+        await real(*args, **kwargs)
+        await OxydeIssue.objects.filter(id=epic["id"]).update(project_id=target.id)
+    monkeypatch.setattr(issues_api, "_validate_parent", then_move)
+
+    r = await client.post(
+        f"/api/projects/{test_project.id}/issues", headers=auth_headers,
+        json={"title": "Late child", "parent_id": epic["id"]},
+    )
+
+    assert r.status_code == 400, r.text
+    assert "Parent issue does not belong to this project" in r.json()["detail"]
+    assert not await OxydeIssue.objects.filter(parent_id=epic["id"]).exists()
