@@ -842,3 +842,29 @@ class TestIssueNotFoundHint:
         body = backend.read_text().split("async def visible_issue_by_identifier", 1)[1]
         body = re.split(r"\n(?:async )?def ", body, maxsplit=1)[0]
         assert f'raise not_found("{ISSUE_NOT_FOUND_DETAIL}")' in body
+
+
+class TestReviewRitualRefusal:
+    """CHT-2133: the CLI builds its own refusal text from the rows, so a
+    review ritual's row says attesting is the request, not an approval."""
+
+    def test_review_ritual_says_attest_now(self):
+        detail = {
+            "issue_id": "ENG-1",
+            "pending_rituals": [{
+                "name": "design-review", "prompt": "Did you get sign-off? If not, wait.",
+                "approval_mode": "review", "attestation": None,
+            }],
+            "review_unattested": ["design-review"],
+        }
+        msg = Client()._format_error(detail)
+        assert "Pending ritual: design-review" in msg
+        assert "attesting approves nothing" in msg and "Attest now" in msg
+        assert msg.index("Attest now") < msg.index("Usage: chaotic ritual attest design-review")
+
+    def test_auto_ritual_has_no_review_line(self):
+        detail = {
+            "issue_id": "ENG-1",
+            "pending_rituals": [{"name": "run-tests", "prompt": "Ran them?", "approval_mode": "auto", "attestation": None}],
+        }
+        assert "approves nothing" not in Client()._format_error(detail)

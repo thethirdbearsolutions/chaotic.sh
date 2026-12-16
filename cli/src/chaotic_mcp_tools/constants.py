@@ -52,6 +52,6 @@ TEAM_FIELD_DESC = (
 # agent neither reads it as self-approval nor stalls waiting for one.
 AWAITING_APPROVAL_NEXT = (
     "Recorded as a request for approval; this approved nothing. A human approves (or "
-    "rejects) it next, and the project's approvers are told in their inbox. Until then the "
+    "rejects) it next, and the team's admins are told in their inbox. Until then the "
     "claim, close or sprint rotation it gates stays refused; other work may go on."
 )

@@ -815,6 +815,14 @@ class Client:
                     lines.append(f"  {prompt}")
                 if _rejected(r):
                     lines.append(_rejected(r))
+                if r.get("approval_mode") == "review":
+                    # CHT-2133: a sign-off prompt must not read as "wait
+                    # for a human before attesting".
+                    lines.append(
+                        "  This ritual is in review mode: attesting approves nothing. Your note is the "
+                        "request; a human approves it next. Attest now, saying what you did and whether "
+                        "a person has seen it."
+                    )
                 lines.append(
                     f"\nUsage: chaotic ritual attest {name} --ticket {issue_id} --note @FILE (Markdown; or --note - for stdin)"
                 )
