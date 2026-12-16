@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `chaotic system upgrade` no longer leaves the server down when it is interrupted after stopping it: Ctrl-C, a dropped ssh session or SIGTERM during the stop, backup, checkout, migrations or start now starts the server again if nothing had changed, or rolls the upgrade back if something had (CHT-2054, CHT-2055).
 - When the CLI can't find an issue you named, it now says the issue may be in a team or project your identity can't see, and to run `chaotic team list` and `chaotic project list` to see what you can reach. The MCP tools say the same, pointing at `project_list`, with error code `issue_not_found` (also in the CLI's `--json`). Before, agents got a bare "Issue not found"; scripts that matched that MCP text should match the code instead (CHT-1958).
 - With an API key whose project has been deleted, `issue list`, `issue create`, `issue ready`, `epic create`, `sprint close`/`update`/`add`, `template apply`, `agent create --project`, `project show` and `status` now say "This API key's scoped project no longer exists" instead of "No project selected". `--json` and both MCP servers give error code `scoped_project_gone` (CHT-1986).
 - A long-running `chaotic mcp` now finds a team or project named by `CHAOTIC_TEAM` or `CHAOTIC_PROJECT` that was created after it started, within 60 seconds, instead of only after a restart (CHT-1986).

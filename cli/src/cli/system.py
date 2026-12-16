@@ -4151,6 +4151,45 @@ def _roll_back(
     _print_service_state(port, host)
 
 
+def _on_window_interrupt(
+    window: dict, current_commit: str | None, backup_path: Path | None,
+    port: int | None = None, host: str = "127.0.0.1", was_running: bool = True,
+    cli: str = "unchanged",
+) -> None:
+    """Ctrl-C, a hang-up or SIGTERM between the upgrade's stop and its start
+    (CHT-2054, CHT-2055). Never leaves the server down behind deploy.hold:
+
+    - nothing changed yet (the stop, the backup): the server is started
+      again if it was running, and the gate opened if it was not;
+    - the checkout or the migrations began: rolled back like any failure;
+    - a rollback was already running: it is not started again, since a
+      second Ctrl-C there means the operator wants out. The gate is opened
+      and the server started on whatever is checked out, so a request is
+      not held forever, and the state is printed.
+
+    A further interrupt in here is not caught: the operator asked twice."""
+    console.print("\n[yellow]Interrupted (Ctrl-C, the terminal closed, or the process was told to stop).[/yellow]")
+    if window.get("rolling_back"):
+        console.print("[red]The rollback was interrupted. Starting the server on whatever is checked out; "
+                      "check it with 'chaotic system status'.[/red]")
+        if not start_service():
+            console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
+        _print_service_state(port, host)
+        return
+    if window.get("changed"):
+        console.print("Rolling back...")
+        _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+                   service_update=window.get("service_update"), cli=cli)
+        return
+    console.print("Nothing was changed.")
+    if was_running:
+        if not start_service():
+            console.print("[red]CRITICAL: Failed to restart the server. Manual intervention required.[/red]")
+    else:
+        release_deploy_gate()
+    _print_service_state(port, host)
+
+
 def _resync_for_rollback(previous_commit: str, cli: str, abandoned_commit: str | None) -> None:
     """The upgrade synced the server's venv for the commit being abandoned;
     put it back for the previous one before it is restarted (CHT-1694),
@@ -4491,183 +4530,204 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         window_steps.append((step, now - lap_started[0]))
         lap_started[0] = now
 
-    if must_stop:
-        console.print("Stopping server..." if was_running else f"Stopping server (service state '{esc(state)}')...")
-        if gated:
-            console.print("  [dim]The port stays open: requests wait for the new version instead of failing.[/dim]")
-        if not stop_service(keep_socket=gated):
-            # CHT-1474: nothing has been changed yet; make sure the server
-            # is back up (or say plainly that it is not) before giving up.
-            _handle_failed_stop(port, host)
-            console.print("Nothing was changed. Retry the upgrade once the server can be stopped.")
-            raise SystemExit(1)
-        if not wait_for_service_stop(timeout=10):
-            console.print("[yellow]Warning: Service may still be stopping[/yellow]")
-    lap("stop")
-
-    console.print()
-
-    # Backup database (now safe since server is stopped)
+    # CHT-2054, CHT-2055: Ctrl-C, a closed terminal (SIGHUP, which the
+    # upgrade lock turns into a KeyboardInterrupt with output sent to
+    # /dev/null, CHT-1977) or SIGTERM anywhere from the stop to the start
+    # must not leave the server down behind deploy.hold. Before anything
+    # changed, the server is started again as it was; after the checkout
+    # or the migrations began, the upgrade is rolled back as on any
+    # failure. A rollback already under way is not started twice.
     backup_path = None
-    if not no_backup and DATABASE_PATH.exists():
-        console.print("Backing up database...")
-        try:
-            backup_path = create_backup(attachments=False)
-        except BackupError as e:
-            console.print(f"[red]{esc(e)}[/red]")
-            console.print("Nothing was changed. Fix the backup problem or pass --no-backup deliberately.")
-            if was_running:
-                start_service()
-            _print_service_state(port, host)
-            raise SystemExit(1)
-        if backup_path:
-            console.print(f"  [dim]{esc(backup_path)}[/dim]")
-            cleanup_old_backups()
-        else:
-            console.print("  [dim]No database to backup[/dim]")
-        lap("backup")
-
-    if already_current:
-        console.print("Already on latest code. Running migrations...")
-    else:
-        # Checkout new version (force to handle dirty state from uv sync etc.)
-        console.print(f"Checking out {esc(target_version)}...")
-        # The commit staging prepared, not the ref: a ref that moved since
-        # would check out code nobody synced or built (PR #504 review).
-        ok, err = checkout_version(target_commit, force=True)
-        if not ok:
-            console.print(f"[red]Failed to checkout version.[/red]")
-            if err:
-                console.print(f"  [dim]{esc(err)}[/dim]")
-            # Rollback
-            if current_commit:
-                console.print("Rolling back...")
-                checkout_version(current_commit, force=True)
-            if was_running:
-                if not start_service():
-                    console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
-            _print_service_state(port, host)
-            raise SystemExit(1)
-        lap("checkout")
-
-    # Sync dependencies and run database migrations. The CLI is
-    # reinstalled once the new server is up, outside the window (CHT-2000).
-    console.print("Syncing dependencies and running migrations...")
     progress: dict = {}
-    interrupted = False
+    window = {"changed": False, "rolling_back": False, "service_update": None}
+
+    def _window_roll_back(*args, **kwargs) -> None:
+        window["rolling_back"] = True
+        _roll_back(*args, **kwargs)
+
     try:
-        success, message = run_migrations(fake_initial=fake_initial, progress=progress, reinstall=False)
-    except KeyboardInterrupt:
-        # run_command has already stopped the command's whole process
-        # group; undo the rest like any other failure (review M1).
-        success, message, interrupted = False, "Interrupted (Ctrl-C).", True
-    except OSError as e:
-        success, message = False, f"Could not run a command: {e}"
-    if not success:
-        unrecorded = _UNRECORDED_MIGRATION in message
-        if unrecorded and backup_path is not None:
-            # The rollback below restores the backup, which undoes the
-            # migration as well, so its "record it with --fake" advice
-            # would record a migration the restored database never ran.
-            message = _without_record_advice(message)
-        # escape(): the message carries the command's own output.
-        console.print(f"[red]{escape(message)}[/red]")
-        if unrecorded and backup_path is not None:
-            console.print(
-                "The rollback below restores the database backup taken before this upgrade, which undoes "
-                "that migration too, so do not record it by hand. If the restore succeeds, fix the cause "
-                "and run the upgrade again; it applies the migration afresh."
-            )
-        # CHT-1477: a migration run that failed partway can leave the
-        # database between schemas (each migration is transactional, a run
-        # of several is not), and neither the new code nor the old one
-        # serves that. Undo it like any other post-checkout failure: the
-        # previous checkout, the backup (under _roll_back's guards), the
-        # previous code restarted and checked. What to do next is said
-        # first, so the last line is the server's state.
-        migrate_started = progress.get("migrate_started", False)
-        if backup_path is None and DATABASE_PATH.exists():
-            if migrate_started:
-                console.print(
-                    "[red]No database backup was taken (--no-backup), so the database will NOT be "
-                    "restored and may be partially migrated. The previous code refuses to start against "
-                    "migrations it does not know, and the new code against missing ones.[/red]"
-                )
-                console.print(
-                    "To recover, either restore a backup you trust "
-                    "('chaotic system backup --list', then 'chaotic system backup --restore <timestamp>'), "
-                    "or fix the cause above and run the upgrade again to finish migrating forward. "
-                    f"'uv run --frozen oxyde showmigrations' in {esc(PROJECT_DIR / 'backend')} "
-                    f"(with DATABASE_URL=sqlite+aiosqlite:///{esc(DATABASE_PATH)}) shows what was applied."
-                )
+        if must_stop:
+            console.print("Stopping server..." if was_running else f"Stopping server (service state '{esc(state)}')...")
+            if gated:
+                console.print("  [dim]The port stays open: requests wait for the new version instead of failing.[/dim]")
+            if not stop_service(keep_socket=gated):
+                # CHT-1474: nothing has been changed yet; make sure the server
+                # is back up (or say plainly that it is not) before giving up.
+                _handle_failed_stop(port, host)
+                console.print("Nothing was changed. Retry the upgrade once the server can be stopped.")
+                raise SystemExit(1)
+            if not wait_for_service_stop(timeout=10):
+                console.print("[yellow]Warning: Service may still be stopping[/yellow]")
+        lap("stop")
+
+        console.print()
+
+        # Backup database (now safe since server is stopped)
+        backup_path = None
+        if not no_backup and DATABASE_PATH.exists():
+            console.print("Backing up database...")
+            try:
+                backup_path = create_backup(attachments=False)
+            except BackupError as e:
+                console.print(f"[red]{esc(e)}[/red]")
+                console.print("Nothing was changed. Fix the backup problem or pass --no-backup deliberately.")
+                if was_running:
+                    start_service()
+                _print_service_state(port, host)
+                raise SystemExit(1)
+            if backup_path:
+                console.print(f"  [dim]{esc(backup_path)}[/dim]")
+                cleanup_old_backups()
             else:
-                console.print("No migration ran, so the database was not changed.")
-        console.print("Fix the issue above, then run 'chaotic system upgrade --yes' again.")
-        console.print("Rolling back...")
-        _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
-                   cli=_cli_state(progress))
-        raise SystemExit(130 if interrupted else 1)
-    console.print(f"  [dim]{escape(message)}[/dim]")
-    lap("sync+migrate")
+                console.print("  [dim]No database to backup[/dim]")
+            lap("backup")
 
-    # Put the frontend bundle in place so it matches the updated src/:
-    # copied from the staging build when there is one (CHT-1969), rebuilt
-    # here otherwise. Non-fatal: the committed bundle (if a PR remembered
-    # to commit it) is still served.
-    console.print("Installing frontend bundle...")
-    fe_ok, fe_msg = install_prepared_frontend(prepared)
-    if fe_ok:
-        console.print(f"  [dim]{esc(fe_msg)}[/dim]")
-    else:
-        console.print(f"  [yellow]{esc(fe_msg)}[/yellow]")
-        console.print("  [yellow]Continuing; UI may be stale until the next successful build.[/yellow]")
+        if already_current:
+            console.print("Already on latest code. Running migrations...")
+        else:
+            # Checkout new version (force to handle dirty state from uv sync etc.)
+            console.print(f"Checking out {esc(target_version)}...")
+            # The commit staging prepared, not the ref: a ref that moved since
+            # would check out code nobody synced or built (PR #504 review).
+            window["changed"] = True
+            ok, err = checkout_version(target_commit, force=True)
+            if not ok:
+                console.print(f"[red]Failed to checkout version.[/red]")
+                if err:
+                    console.print(f"  [dim]{esc(err)}[/dim]")
+                # Rollback
+                if current_commit:
+                    console.print("Rolling back...")
+                    checkout_version(current_commit, force=True)
+                if was_running:
+                    if not start_service():
+                        console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
+                _print_service_state(port, host)
+                raise SystemExit(1)
+            lap("checkout")
 
-    # Regenerate the service file while the server is down (CHT-1476):
-    # install and reconfigure were the only writers, so fixes to the unit
-    # never reached existing installs. No-op when nothing differs.
-    console.print("Checking service file...")
-    # Settings never stop an upgrade (PR #349 review): an entry the server
-    # would refuse is named and left out of the regenerated file (which
-    # then keeps the file as it is if that would drop it), and anything
-    # unexpected is reported by type, never value, before the start.
-    try:
-        bad_settings = server_settings.invalid_settings(server_info)
-        settings_errors, _ = server_settings.check(server_info)
-        service_update = reconcile_service_file(
-            port, host, server_info.get("secret_key", ""), settings=server_settings.valid_settings(server_info),
-            socket_ok=_justfile_serves_socket())
-    except Exception as e:  # noqa: BLE001
-        bad_settings, settings_errors = [], []
-        service_update = ServiceFileUpdate("skipped", reason=f"checking server settings failed ({type(e).__name__})")
-    _report_service_file_update(service_update)
-    if service_update.socket_change == "created":
-        console.print(f"  [dim]Added {esc(get_socket_file_path())}: from the next upgrade on, requests "
-                      "wait through the restart instead of failing.[/dim]")
-    elif service_update.socket_change == "updated" and _socket_active():
-        # Still bound to the old address (keep_socket left it running).
-        restart_socket()
-    if bad_settings:
-        console.print(f"  [yellow]Left out of the service file (invalid in server.json): "
-                      f"{escape(', '.join(bad_settings))}. See 'chaotic system config check'.[/yellow]")
-    # Including a setting saved with `system config set --force` the
-    # server cannot start with: say so before the start fails.
-    _print_problems(settings_errors, [])
-    lap("bundle+unit")
+        # Sync dependencies and run database migrations. The CLI is
+        # reinstalled once the new server is up, outside the window (CHT-2000).
+        console.print("Syncing dependencies and running migrations...")
+        window["changed"] = True
+        interrupted = False
+        try:
+            success, message = run_migrations(fake_initial=fake_initial, progress=progress, reinstall=False)
+        except KeyboardInterrupt:
+            # run_command has already stopped the command's whole process
+            # group; undo the rest like any other failure (review M1).
+            success, message, interrupted = False, "Interrupted (Ctrl-C).", True
+        except OSError as e:
+            success, message = False, f"Could not run a command: {e}"
+        if not success:
+            unrecorded = _UNRECORDED_MIGRATION in message
+            if unrecorded and backup_path is not None:
+                # The rollback below restores the backup, which undoes the
+                # migration as well, so its "record it with --fake" advice
+                # would record a migration the restored database never ran.
+                message = _without_record_advice(message)
+            # escape(): the message carries the command's own output.
+            console.print(f"[red]{escape(message)}[/red]")
+            if unrecorded and backup_path is not None:
+                console.print(
+                    "The rollback below restores the database backup taken before this upgrade, which undoes "
+                    "that migration too, so do not record it by hand. If the restore succeeds, fix the cause "
+                    "and run the upgrade again; it applies the migration afresh."
+                )
+            # CHT-1477: a migration run that failed partway can leave the
+            # database between schemas (each migration is transactional, a run
+            # of several is not), and neither the new code nor the old one
+            # serves that. Undo it like any other post-checkout failure: the
+            # previous checkout, the backup (under _roll_back's guards), the
+            # previous code restarted and checked. What to do next is said
+            # first, so the last line is the server's state.
+            migrate_started = progress.get("migrate_started", False)
+            if backup_path is None and DATABASE_PATH.exists():
+                if migrate_started:
+                    console.print(
+                        "[red]No database backup was taken (--no-backup), so the database will NOT be "
+                        "restored and may be partially migrated. The previous code refuses to start against "
+                        "migrations it does not know, and the new code against missing ones.[/red]"
+                    )
+                    console.print(
+                        "To recover, either restore a backup you trust "
+                        "('chaotic system backup --list', then 'chaotic system backup --restore <timestamp>'), "
+                        "or fix the cause above and run the upgrade again to finish migrating forward. "
+                        f"'uv run --frozen oxyde showmigrations' in {esc(PROJECT_DIR / 'backend')} "
+                        f"(with DATABASE_URL=sqlite+aiosqlite:///{esc(DATABASE_PATH)}) shows what was applied."
+                    )
+                else:
+                    console.print("No migration ran, so the database was not changed.")
+            console.print("Fix the issue above, then run 'chaotic system upgrade --yes' again.")
+            console.print("Rolling back...")
+            _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+                       cli=_cli_state(progress))
+            raise SystemExit(130 if interrupted else 1)
+        console.print(f"  [dim]{escape(message)}[/dim]")
+        lap("sync+migrate")
 
-    # Start server, whatever state the upgrade found it in (CHT-1475): an
-    # upgrade ends with the server running the new commit and verified, or
-    # it fails saying so. A server stopped by hand beforehand used to be
-    # left down behind an "Upgraded to" message.
-    if not was_running:
-        console.print("Starting server (it was not running before the upgrade)...")
-    else:
-        console.print("Starting server...")
-    if not start_service():
-        console.print("[red]Failed to start server.[/red]")
-        console.print("Rolling back...")
-        _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
-                   service_update=service_update, cli=_cli_state(progress))
-        raise SystemExit(1)
+        # Put the frontend bundle in place so it matches the updated src/:
+        # copied from the staging build when there is one (CHT-1969), rebuilt
+        # here otherwise. Non-fatal: the committed bundle (if a PR remembered
+        # to commit it) is still served.
+        console.print("Installing frontend bundle...")
+        fe_ok, fe_msg = install_prepared_frontend(prepared)
+        if fe_ok:
+            console.print(f"  [dim]{esc(fe_msg)}[/dim]")
+        else:
+            console.print(f"  [yellow]{esc(fe_msg)}[/yellow]")
+            console.print("  [yellow]Continuing; UI may be stale until the next successful build.[/yellow]")
+
+        # Regenerate the service file while the server is down (CHT-1476):
+        # install and reconfigure were the only writers, so fixes to the unit
+        # never reached existing installs. No-op when nothing differs.
+        console.print("Checking service file...")
+        # Settings never stop an upgrade (PR #349 review): an entry the server
+        # would refuse is named and left out of the regenerated file (which
+        # then keeps the file as it is if that would drop it), and anything
+        # unexpected is reported by type, never value, before the start.
+        try:
+            bad_settings = server_settings.invalid_settings(server_info)
+            settings_errors, _ = server_settings.check(server_info)
+            service_update = window["service_update"] = reconcile_service_file(
+                port, host, server_info.get("secret_key", ""), settings=server_settings.valid_settings(server_info),
+                socket_ok=_justfile_serves_socket())
+        except Exception as e:  # noqa: BLE001
+            bad_settings, settings_errors = [], []
+            service_update = window["service_update"] = ServiceFileUpdate("skipped", reason=f"checking server settings failed ({type(e).__name__})")
+        _report_service_file_update(service_update)
+        if service_update.socket_change == "created":
+            console.print(f"  [dim]Added {esc(get_socket_file_path())}: from the next upgrade on, requests "
+                          "wait through the restart instead of failing.[/dim]")
+        elif service_update.socket_change == "updated" and _socket_active():
+            # Still bound to the old address (keep_socket left it running).
+            restart_socket()
+        if bad_settings:
+            console.print(f"  [yellow]Left out of the service file (invalid in server.json): "
+                          f"{escape(', '.join(bad_settings))}. See 'chaotic system config check'.[/yellow]")
+        # Including a setting saved with `system config set --force` the
+        # server cannot start with: say so before the start fails.
+        _print_problems(settings_errors, [])
+        lap("bundle+unit")
+
+        # Start server, whatever state the upgrade found it in (CHT-1475): an
+        # upgrade ends with the server running the new commit and verified, or
+        # it fails saying so. A server stopped by hand beforehand used to be
+        # left down behind an "Upgraded to" message.
+        if not was_running:
+            console.print("Starting server (it was not running before the upgrade)...")
+        else:
+            console.print("Starting server...")
+        if not start_service():
+            console.print("[red]Failed to start server.[/red]")
+            console.print("Rolling back...")
+            _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+                       service_update=service_update, cli=_cli_state(progress))
+            raise SystemExit(1)
+    except KeyboardInterrupt:
+        _on_window_interrupt(window, current_commit, backup_path, port=port, host=host,
+                             was_running=was_running, cli=_cli_state(progress))
+        raise SystemExit(130)
     lap("start")
 
     # Health check
