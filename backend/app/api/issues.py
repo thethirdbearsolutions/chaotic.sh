@@ -1145,11 +1145,7 @@ async def list_team_activities(
             sprint_ids.add(a.new_value)
         elif act_type == removed_from_sprint_val and a.old_value:
             sprint_ids.add(a.old_value)
-    sprint_names = {}
-    for sprint_id in sprint_ids:
-        sprint = await sprint_service.get_by_id(sprint_id)
-        if sprint:
-            sprint_names[sprint_id] = sprint.name
+    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
 
     def get_sprint_name(activity):
         """Get sprint name for sprint-related activities."""
@@ -1569,6 +1565,15 @@ async def get_epic_overview(
     Works for any issue with children, not only an epic."""
     issue, project = await visible_issue(current_user, issue_id)
     tickets = await epic_overview_rows(issue.id, project.id)
+    # The sprint a ticket closed in comes from its budget transaction,
+    # which stays with a moved ticket: one of another project's sprints is
+    # left out for a caller who can't see that project (CHT-2131 review).
+    hidden = await _hidden_sprint_ids(current_user, {t.closed_in.id for t in tickets if t.closed_in})
+    if hidden:
+        tickets = [
+            t.model_copy(update={"closed_in": None}) if t.closed_in and t.closed_in.id in hidden else t
+            for t in tickets
+        ]
     ticket_ids = [t.id for t in tickets]
     full = []
     for start in range(0, len(ticket_ids), 500):  # bounded IN lists
@@ -1626,6 +1631,39 @@ async def list_activities(
     return await _activity_responses(current_user, activities)
 
 
+async def _sprint_visibility(current_user, sprint_ids, sprint_service=None) -> tuple[dict[str, str], set[str]]:
+    """``(names, hidden)`` for ``sprint_ids``: the names of the sprints
+    whose project the caller can see, and the ids of those that exist in a
+    project it can't. A moved issue's history names sprints of the project
+    it left (CHT-2131); a caller who can see the new project but not the
+    old one (an agent scoped to the new project) gets no name for them, as
+    for a deleted sprint. One project lookup per project, not per sprint."""
+    sprint_service = sprint_service or SprintService()
+    names: dict[str, str] = {}
+    hidden: set[str] = set()
+    seen: dict[str, bool] = {}
+    for sprint_id in sprint_ids:
+        sprint = await sprint_service.get_by_id(sprint_id)
+        if not sprint:
+            continue
+        if sprint.project_id not in seen:
+            project = await ProjectService().get_by_id(sprint.project_id)
+            seen[sprint.project_id] = await can_see_project(current_user, project)
+        if seen[sprint.project_id]:
+            names[sprint_id] = sprint.name
+        else:
+            hidden.add(sprint_id)
+    return names, hidden
+
+
+async def _visible_sprint_names(current_user, sprint_ids, sprint_service) -> dict[str, str]:
+    return (await _sprint_visibility(current_user, sprint_ids, sprint_service))[0]
+
+
+async def _hidden_sprint_ids(current_user, sprint_ids) -> set[str]:
+    return (await _sprint_visibility(current_user, sprint_ids))[1]
+
+
 async def _activity_responses(current_user, activities) -> list[IssueActivityResponse]:
     """Activity rows as the API answers them: sprint names filled in,
     addresses hidden as the caller may see them."""
@@ -1641,11 +1679,7 @@ async def _activity_responses(current_user, activities) -> list[IssueActivityRes
             sprint_ids.add(a.new_value)
         elif act_type == removed_val and a.old_value:
             sprint_ids.add(a.old_value)
-    sprint_names = {}
-    for sprint_id in sprint_ids:
-        sprint = await sprint_service.get_by_id(sprint_id)
-        if sprint:
-            sprint_names[sprint_id] = sprint.name
+    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
 
     def get_sprint_name(activity):
         """Get sprint name for sprint-related activities."""
