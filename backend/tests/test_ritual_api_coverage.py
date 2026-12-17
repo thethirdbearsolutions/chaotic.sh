@@ -1132,7 +1132,7 @@ class TestAttestRitualThatDoesNotApply:
 
         assert response.status_code == 400, response.text
         detail = response.json()["detail"]["message"]
-        assert "labels include all of ui; priority is one of high, urgent" in detail
+        assert "labels include ui; priority is one of high, urgent" in detail
         assert f"{test_issue.identifier} has no pending claim rituals" in detail
         assert "has no estimate" not in detail
 
@@ -1142,5 +1142,95 @@ def test_describe_conditions_forms():
 
     assert describe_conditions('{"estimate__isnull": true}') == "estimate is empty"
     assert describe_conditions({"estimate__isnull": False, "status__eq": "todo"}) == "estimate is set; status is todo"
+    assert describe_conditions({"labels__contains": ["a", "b"], "priority__eq": None}) == "labels include all of a, b; priority is null"
     assert describe_conditions("not json") == "its conditions (unreadable)"
     assert describe_conditions("{}") == "its conditions"
+
+
+
+@pytest.mark.asyncio
+class TestNotApplicableReview:
+    """PR #685 review."""
+
+    async def _ritual(self, project, name, conditions, **extra):
+        return await OxydeRitual.objects.create(
+            project_id=project.id, name=name, prompt="Do it?",
+            trigger=extra.pop("trigger", RitualTrigger.TICKET_CLOSE),
+            approval_mode=extra.pop("approval_mode", ApprovalMode.AUTO),
+            note_required=True, conditions=conditions, **extra,
+        )
+
+    async def test_said_before_asking_for_a_note(self, client, auth_headers, test_project, test_issue, db):
+        ritual = await self._ritual(test_project, "big", '{"estimate__gte": 5}')
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", headers=auth_headers, json={},
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"]["error_code"] == "ritual_not_applicable"
+
+    async def test_said_before_sending_a_gate_ritual_to_a_human(self, client, auth_headers, test_project, test_issue, db):
+        ritual = await self._ritual(test_project, "gate", '{"estimate__gte": 5}', approval_mode=ApprovalMode.GATE)
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", headers=auth_headers, json={"note": "x"},
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"]["error_code"] == "ritual_not_applicable"
+
+    async def test_complete_route_says_it_too(self, client, auth_headers, test_project, test_issue, db):
+        ritual = await self._ritual(test_project, "gate2", '{"estimate__gte": 5}', approval_mode=ApprovalMode.GATE)
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/complete-issue/{test_issue.id}", headers=auth_headers, json={"note": "x"},
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"]["error_code"] == "ritual_not_applicable"
+
+    async def test_unreadable_conditions_say_so(self, client, auth_headers, test_project, test_issue, db):
+        ritual = await self._ritual(test_project, "broken", '{"estimate__gte": "5"}')
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", headers=auth_headers, json={"note": "x"},
+        )
+
+        message = response.json()["detail"]["message"]
+        assert "applies to no ticket" in message and "needs a number" in message
+        assert "chaotic ritual update broken --conditions" in message
+
+    async def test_non_object_conditions_do_not_500(self, client, auth_headers, test_project, test_issue, db):
+        ritual = await self._ritual(test_project, "listy", '[1]')
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", headers=auth_headers, json={"note": "x"},
+        )
+
+        assert response.status_code == 400, response.text
+        assert "not a JSON object" in response.json()["detail"]["message"]
+
+    async def test_isnull_condition_does_not_say_no_estimate(self, client, auth_headers, test_project, test_issue, db):
+        ritual = await self._ritual(test_project, "nulls", '{"estimate__isnull": true, "priority__eq": "urgent"}')
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", headers=auth_headers, json={"note": "x"},
+        )
+
+        message = response.json()["detail"]["message"]
+        assert "estimate is empty; priority is urgent" in message
+        assert "has no estimate" not in message
+
+    async def test_claimed_ticket_says_claim_rituals_no_longer_gate(self, client, auth_headers, test_project, test_issue, db):
+        from datetime import datetime, timezone
+        from app.oxyde_models.issue import OxydeIssue
+
+        await OxydeIssue.objects.filter(id=test_issue.id).update(claimed_at=datetime.now(timezone.utc))
+        ritual = await self._ritual(test_project, "claimy", '{"estimate__gte": 5}', trigger=RitualTrigger.TICKET_CLAIM)
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", headers=auth_headers, json={"note": "x"},
+        )
+
+        assert "is already claimed" in response.json()["detail"]["message"]
