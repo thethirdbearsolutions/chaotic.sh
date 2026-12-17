@@ -227,6 +227,19 @@ describe('canEditProfile', () => {
     expect(canEditProfile({ ...PIPER, owner_id: 'u-ada' }, me)).toBe(true);
     expect(canEditProfile({ ...ADA }, me)).toBe(false);
   });
+
+  it('follows the server’s can_edit when the row carries it (CHT-2004)', () => {
+    const me = getCurrentUser();
+    // An admin here, but a guest agent is managed from its home team.
+    expect(canEditProfile({ ...PIPER, user_id: 'a-guest', owner_id: 'u-other', can_edit: false }, me)).toBe(false);
+    // Owner of a guest agent but outside its home team: the server says no.
+    expect(canEditProfile({ ...PIPER, user_id: 'a-guest', owner_id: me.id, can_edit: false }, me)).toBe(false);
+    expect(canEditProfile({ ...PIPER, user_id: 'a-x', owner_id: 'u-other', can_edit: true }, me)).toBe(true);
+    // A login that may not write (a registrar, a read-only token) is told
+    // so on its own row too.
+    expect(canEditProfile({ ...ADA, user_id: me.id, can_edit: false }, me)).toBe(false);
+    expect(canEditProfile({ ...ADA, user_id: me.id }, me)).toBe(true);
+  });
 });
 
 describe('viewPerson', () => {
@@ -683,6 +696,24 @@ describe('loadPersonIssues', () => {
     expect(document.getElementById('person-issues').textContent).toContain('Nothing open assigned.');
 
     api.getTeamIssues.mockRejectedValue(new Error('down'));
+    await viewPerson('u-sam');
+    await new Promise(r => setTimeout(r, 0));
+    expect(document.getElementById('person-issues').textContent).toContain('Couldn’t load');
+  });
+
+  it('says a project-scoped viewer cannot see team-wide work, on a 403 (CHT-2004)', async () => {
+    api.getTeamIssues.mockRejectedValue(Object.assign(new Error('Forbidden'), {
+      status: 403, detail: 'This identity is scoped to one project and cannot use team-wide data.',
+    }));
+    await viewPerson('u-sam');
+    await new Promise(r => setTimeout(r, 0));
+    const text = document.getElementById('person-issues').textContent;
+    expect(text).toContain('limited to one project');
+    expect(text).not.toContain('Couldn’t load');
+  });
+
+  it('says loading failed for any other 403', async () => {
+    api.getTeamIssues.mockRejectedValue(Object.assign(new Error('Forbidden'), { status: 403, detail: 'Not authorized to access this team' }));
     await viewPerson('u-sam');
     await new Promise(r => setTimeout(r, 0));
     expect(document.getElementById('person-issues').textContent).toContain('Couldn’t load');

@@ -4,7 +4,7 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, sanitizeColor, formatTimeAgo, renderPrincipalBadge } from './utils.js';
+import { escapeHtml, escapeAttr, sanitizeColor, formatTimeAgo, renderPrincipalBadge, avatarInitial } from './utils.js';
 import { showModal, closeModal, showToast, showApiError, showMentionWarnings, setModalDraftKeeps } from './ui.js';
 import {
     getDocViewMode, setDocViewMode as persistDocViewMode,
@@ -892,7 +892,7 @@ async function renderDocumentCommentsSection(doc) {
       ? '<div class="comments-empty">No comments yet</div>'
       : comments.map(comment => `
           <div class="comment" data-comment-id="${escapeAttr(comment.id)}">
-            <div class="comment-avatar">${comment.author_name?.charAt(0)?.toUpperCase() || 'U'}</div>
+            <div class="comment-avatar">${avatarInitial(comment.author_name)}</div>
             <div class="comment-body">
               <div class="comment-header">
                 <span class="comment-author">${escapeHtml(comment.author_name || 'Unknown')}</span>

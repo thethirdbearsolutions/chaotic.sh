@@ -100,6 +100,13 @@ describe('renderTimeline', () => {
         completed_rituals: [{ name: 'changelog', attestation: { approved_at: '2026-11-04T07:00:00Z' } }],
     };
 
+    it('escapes the letter avatar of a comment author whose name starts with < (CHT-2005)', () => {
+        const el = dom(renderTimeline({ comments: [{ ...comment, author_name: '<b>Bob' }], activities: [], ritualStatus: null, issueId: 'i1' }, fmt));
+        const avatar = el.querySelector('.comment-avatar');
+        expect(avatar.textContent).toBe('<');
+        expect(avatar.querySelector('b')).toBeNull();
+    });
+
     it('merges comments and activity in time order, without repeating comments', () => {
         const el = dom(renderTimeline({ comments: [comment], activities: [created, commented], ritualStatus: null, issueId: 'i1' }, fmt));
         const items = el.querySelectorAll('.timeline > li');

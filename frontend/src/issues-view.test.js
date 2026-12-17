@@ -1282,6 +1282,30 @@ describe('issues-view', () => {
                 expect(renderIssues).toHaveBeenCalledTimes(2);
             });
 
+            // CHT-2002: members or agents loading late repaint the rows shown
+            it('re-renders shown rows when the assignee list is rebuilt', async () => {
+                api.getIssues.mockResolvedValue(rowsV1);
+                await loadIssues();
+                renderIssues.mockClear();
+
+                buildAssignees(() => [{ user_id: 'u-9', user_name: 'Grace' }], () => []);
+                buildAssignees(() => [{ user_id: 'u-9', user_name: 'Grace' }], () => [{ id: 'a-1', name: 'Bot' }]);
+                await Promise.resolve();
+
+                expect(renderIssues).toHaveBeenCalledTimes(1);
+            });
+
+            it('does not paint over the skeleton when the assignee list is rebuilt', async () => {
+                api.getIssues.mockReturnValue(new Promise(() => {}));
+                loadIssues();
+                renderIssues.mockClear();
+
+                buildAssignees(() => [], () => []);
+                await Promise.resolve();
+
+                expect(renderIssues).not.toHaveBeenCalled();
+            });
+
             it('skips the re-render when the refresh brings the same rows', async () => {
                 api.getIssues.mockResolvedValue(rowsV1);
                 await loadIssues();
