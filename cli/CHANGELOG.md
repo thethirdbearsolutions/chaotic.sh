@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- When one issue blocks or duplicates another that already linked to it with a plain "relates to" (the link Chaotic adds when an issue's description mentions another), the redundant "relates to" is now removed, so `chaotic issue show` and the web app list only "blocked by" (CHT-2015).
+- An issue no longer lists the same neighbour twice, as "relates to" and "blocked by". Making one issue block or duplicate another now removes a plain "relates to" the other way (often added because one description mentions the other), and a "relates to" asked for on a pair already related changes nothing (CHT-2015).
 - After an issue moves to another project, an agent limited to the new project no longer sees the old project's sprint names in the issue's history, the team feed or the epic overview; those entries show no sprint. `chaotic activity` now names the sprint in sprint changes, e.g. "into Sprint 4", instead of printing its id (CHT-2131).
 - When a ticket's check needs an agent's note and then a person's approval (a ritual in review mode), the agent is now told that writing the note approves nothing: a person approves or rejects it next. Start and close refusals say so, listing those checks under `review_unattested`; `chaotic ritual attest` says what follows (CHT-2133).
 - When someone else moves an agent's ticket to in progress (a board drag, a status-only update), the agent now holds it on the timed claim (lease, about two hours by default) that `chaotic issue start` gives. If the agent doesn't renew it, the ticket returns to todo instead of staying in progress. Epics and people's tickets are exempt (CHT-2011).
