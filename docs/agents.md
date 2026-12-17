@@ -1397,7 +1397,10 @@ there's no local profile to fall back on the way the stdio server has:
   deactivated agent can't be assigned new issues; the ones it already
   holds stay assigned, so reassign its open work. `chaotic agent
   reactivate <agent>` undoes it, but its old keys stay revoked: mint a
-  new one with `chaotic agent keys create`. When someone other than the
+  new one with `chaotic agent keys create`. Reactivation is refused (409)
+  while another active agent or a person in the team has the agent's
+  name or @handle, often taken while it was deactivated: rename it first
+  with `chaotic agent update <id> --name NEW`. When someone other than the
   creator does either, the creator gets an inbox entry saying who.
 - An agent key belongs to whoever minted it: the creator holds the key
   `agent create` printed, and a key an admin mints with `chaotic agent

@@ -196,3 +196,107 @@ async def test_avatars_are_cleaned_and_blank_clears(client, auth_headers):
     await client.patch("/api/users/me", json={"avatar_url": "🦉"}, headers=auth_headers)
     nulled = await client.patch("/api/users/me", json={"avatar_url": None}, headers=auth_headers)
     assert nulled.json()["avatar_url"] is None
+
+
+# CHT-2004: can_edit says whether the caller may edit each profile, by the
+# same rule as PATCH /users/me and PATCH /agents/{id}.
+
+async def _roster_by_id(client, headers, team):
+    response = await client.get(f"/api/teams/{team.id}/roster", headers=headers)
+    assert response.status_code == 200, response.text
+    return {r["user_id"]: r for r in response.json()}
+
+
+async def test_can_edit_own_profile_and_own_agent_only(client, auth_headers, auth_headers2, test_team, test_user, test_user2):
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    mine = await _agent(client, auth_headers, test_team, "Mine")
+    theirs = await _agent(client, auth_headers2, test_team, "Theirs")
+
+    rows = await _roster_by_id(client, auth_headers2, test_team)
+
+    assert rows[test_user2.id]["can_edit"] is True
+    assert rows[test_user.id]["can_edit"] is False
+    assert rows[theirs["id"]]["can_edit"] is True
+    assert rows[mine["id"]]["can_edit"] is False
+
+
+async def test_a_team_admin_can_edit_every_agent_of_the_team(client, auth_headers, auth_headers2, test_team, test_user, test_user2):
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
+    owners = await _agent(client, auth_headers, test_team, "Owners")
+
+    rows = await _roster_by_id(client, auth_headers2, test_team)
+
+    assert rows[owners["id"]]["can_edit"] is True
+    assert rows[test_user.id]["can_edit"] is False  # a person edits only themselves
+
+
+async def test_guest_agent_follows_its_home_team(client, auth_headers, auth_headers2, test_team, test_user, test_user2):
+    """A guest agent (another team's, with a membership here) is managed
+    from its own team: this team's owner may not edit it, and its creator
+    may only while a member of its home team."""
+    from app.oxyde_models.team import OxydeTeam
+
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    home = await OxydeTeam.objects.create(name="Home", key="HOME")
+    guest = await OxydeUser.objects.create(
+        email="guest@agents.example.com", hashed_password="x", name="Guest", is_agent=True,
+        agent_team_id=home.id, parent_user_id=test_user2.id,
+    )
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=guest.id, role=TeamRole.MEMBER)
+
+    as_owner_here = await _roster_by_id(client, auth_headers, test_team)
+    as_creator_outside_home = await _roster_by_id(client, auth_headers2, test_team)
+    await OxydeTeamMember.objects.create(team_id=home.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    as_creator_in_home = await _roster_by_id(client, auth_headers2, test_team)
+
+    assert as_owner_here[guest.id]["can_edit"] is False
+    assert as_creator_outside_home[guest.id]["can_edit"] is False
+    assert as_creator_in_home[guest.id]["can_edit"] is True
+    # Agrees with the server: the edit is refused (the guest is not in this
+    # owner's visible agents, so it answers as missing).
+    refused = await client.patch(f"/api/agents/{guest.id}", json={"name": "Guest 2"}, headers=auth_headers)
+    assert refused.status_code == 404
+
+
+async def test_an_agent_can_edit_only_itself(client, auth_headers, test_team, test_user):
+    scout = await _agent(client, auth_headers, test_team, "Scout")
+    other = await _agent(client, auth_headers, test_team, "Other")
+
+    rows = await _roster_by_id(client, _bearer(scout["api_key"]), test_team)
+
+    assert rows[scout["id"]]["can_edit"] is True
+    assert rows[other["id"]]["can_edit"] is False
+    assert rows[test_user.id]["can_edit"] is False
+
+
+
+async def test_a_registrar_may_edit_nothing(client, auth_headers, test_team):
+    """PR #681 review: the credential can forbid what the user may do. A
+    registrar's key only registers and reads, so its own row is not
+    editable either, as PATCH /users/me answers."""
+    registrar = await _agent(client, auth_headers, test_team, "Registrar", can_register=True)
+
+    rows = await _roster_by_id(client, _bearer(registrar["api_key"]), test_team)
+    refused = await client.patch("/api/users/me", json={"tagline": "x"}, headers=_bearer(registrar["api_key"]))
+
+    assert rows[registrar["id"]]["can_edit"] is False
+    assert refused.status_code == 403
+
+
+async def test_guest_agent_editable_by_its_home_team_admin(client, auth_headers, auth_headers2, test_team, test_user, test_user2):
+    from app.oxyde_models.team import OxydeTeam
+
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    home = await OxydeTeam.objects.create(name="Home2", key="HOM2")
+    await OxydeTeamMember.objects.create(team_id=home.id, user_id=test_user2.id, role=TeamRole.ADMIN)
+    guest = await OxydeUser.objects.create(
+        email="guest2@agents.example.com", hashed_password="x", name="Guest Two", is_agent=True,
+        agent_team_id=home.id, parent_user_id=test_user.id,
+    )
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=guest.id, role=TeamRole.MEMBER)
+
+    rows = await _roster_by_id(client, auth_headers2, test_team)
+    edited = await client.patch(f"/api/agents/{guest.id}", json={"name": "Guest Two B"}, headers=auth_headers2)
+
+    assert rows[guest.id]["can_edit"] is True
+    assert edited.status_code == 200, edited.text

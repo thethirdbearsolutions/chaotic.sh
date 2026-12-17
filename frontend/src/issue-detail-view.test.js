@@ -52,6 +52,7 @@ vi.mock('./teams.js', () => ({
 vi.mock('./assignees.js', () => ({
     getAssigneeById: vi.fn(() => null),
     formatAssigneeName: vi.fn((a) => a?.name || ''),
+    onAssigneesChanged: vi.fn(),
 }));
 
 vi.mock('./utils.js', () => ({

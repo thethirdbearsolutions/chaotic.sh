@@ -18915,6 +18915,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Joined At"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit",
+            "default": false
           }
         },
         "type": "object",

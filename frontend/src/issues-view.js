@@ -26,6 +26,7 @@ import {
 import { getProjects } from './projects.js';
 import { ensureSprintCacheForIssues, getCachedCurrentSprintId, setCachedCurrentSprintId, getSprintCache } from './sprints.js';
 import { renderIssues } from './issue-list.js';
+import { onAssigneesChanged } from './assignees.js';
 import { withEditsInFlight } from './inline-dropdown.js';
 import { showApiError } from './ui.js';
 import { registerActions } from './event-delegation.js';
@@ -124,6 +125,14 @@ let _suppressProjectSubscriber = false;
 // ========================================
 // Reactive Subscriber
 // ========================================
+
+// Members or agents that load late or change live (CHT-2002): repaint the
+// rows already shown, so their assignees appear. Not over a skeleton, an
+// error or an empty state (`paintedKey` is null then).
+onAssigneesChanged(() => {
+    if (getCurrentView() !== 'issues' || paintedKey === null) return;
+    renderIssues();
+});
 
 // React to project changes when issues view is active (CHT-1083)
 subscribe((key) => {
