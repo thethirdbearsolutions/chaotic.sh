@@ -21,6 +21,7 @@ import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { viewIssue } from './issue-detail-view.js';
 import { viewDocument, showCreateSprintDocumentModal } from './documents.js';
 import { lastResult, rememberResult, resultKey, sameResult } from './last-result.js';
+import { describeSprintBudget } from './sprint-budget.js';
 
 // State
 let sprints = [];
@@ -160,10 +161,12 @@ export function renderSprints() {
 
     // Now Sprint (prominent)
     if (now) {
-        const budgetDisplay = now.budget
-            ? `${now.points_spent || 0} / ${now.budget} points`
+        // A budget of 0 is a real one: any spend is arrears (CHT-2035).
+        const nowBudget = describeSprintBudget(now);
+        const budgetDisplay = nowBudget.hasBudget
+            ? `${nowBudget.spent} / ${nowBudget.budget} points`
             : 'No budget set';
-        const arrears = now.budget && (now.points_spent || 0) > now.budget;
+        const arrears = nowBudget.overBudget;
 
         html += `
             <div class="sprint-card sprint-now ${now.limbo ? 'sprint-limbo' : ''} ${arrears ? 'sprint-arrears' : ''}"
@@ -178,7 +181,7 @@ export function renderSprints() {
                     ${budgetDisplay}
                 </div>
                 <div class="sprint-card-actions" data-action="stop-propagation">
-                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(now.id)}" data-sprint-name="${escapeAttr(now.name)}" data-budget="${now.budget || ''}" data-project-id="${escapeAttr(now.project_id)}">Edit Sprint</button>
+                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(now.id)}" data-sprint-name="${escapeAttr(now.name)}" data-budget="${now.budget ?? ''}" data-project-id="${escapeAttr(now.project_id)}">Edit Sprint</button>
                     ${now.limbo ? `
                         <button class="btn btn-primary btn-small" data-action="show-limbo-details-modal">View Rituals</button>
                     ` : `
@@ -198,7 +201,7 @@ export function renderSprints() {
         const budgetSource = next.budget_explicit === true ? 'set by hand'
             : next.budget_explicit === false ? 'follows project default'
             : '';
-        const budgetDisplay = (next.budget
+        const budgetDisplay = (describeSprintBudget(next).hasBudget
             ? `${next.budget} point budget`
             : 'No budget set')
             + (budgetSource ? ` <span class="text-muted">· ${budgetSource}</span>` : '');
@@ -211,7 +214,7 @@ export function renderSprints() {
                 <div class="sprint-card-title">${escapeHtml(next.name)}</div>
                 <div class="sprint-card-budget">${budgetDisplay}</div>
                 <div class="sprint-card-actions" data-action="stop-propagation">
-                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(next.id)}" data-sprint-name="${escapeAttr(next.name)}" data-budget="${next.budget || ''}" data-project-id="${escapeAttr(next.project_id)}">Edit Sprint</button>
+                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(next.id)}" data-sprint-name="${escapeAttr(next.name)}" data-budget="${next.budget ?? ''}" data-project-id="${escapeAttr(next.project_id)}">Edit Sprint</button>
                     ${next.budget_explicit === true ? `
                         <button class="btn btn-secondary btn-small" data-action="follow-default-budget" data-sprint-id="${escapeAttr(next.id)}" title="Drop the hand-set budget: this sprint takes the project default and follows later changes to it">Follow project default</button>
                     ` : ''}
@@ -229,7 +232,7 @@ export function renderSprints() {
                     ${completed.map(s => `
                         <div class="sprint-history-item" data-action="view-sprint" data-sprint-id="${escapeAttr(s.id)}" data-sprint-url="/sprint/${escapeAttr(s.id)}" style="cursor: pointer;">
                             <span class="sprint-history-name">${escapeHtml(s.name)}</span>
-                            <span class="sprint-history-budget">${s.points_spent || 0}${s.budget ? ` / ${s.budget}` : ''} pts</span>
+                            <span class="sprint-history-budget">${s.points_spent || 0}${describeSprintBudget(s).hasBudget ? ` / ${s.budget}` : ''} pts</span>
                         </div>
                     `).join('')}
                 </div>
@@ -276,7 +279,8 @@ export function renderSprintBurndown(sprint) {
     const total = sprint.budget;
     const spent = sprint.points_spent || 0;
     const remaining = Math.max(total - spent, 0);
-    const pct = Math.min(Math.round((spent / total) * 100), 100);
+    // describeSprintBudget handles a budget of 0 (0/0 is no NaN, CHT-2035).
+    const { pct } = describeSprintBudget(sprint);
     const stateClass = spent > total ? ' arrears' : (sprint.limbo ? ' limbo' : '');
     const stateNote = spent > total
         ? `in arrears by ${spent - total} pt${spent - total === 1 ? '' : 's'}: close the sprint to continue`
@@ -435,7 +439,7 @@ function renderSprintDetail() {
     }
 
     // Budget display
-    const budgetDisplay = sprint.budget
+    const budgetDisplay = describeSprintBudget(sprint).hasBudget
         ? `${sprint.points_spent || 0} / ${sprint.budget} points`
         : `${sprint.points_spent || 0} points spent`;
 
@@ -641,14 +645,14 @@ export function showEditBudgetModal(sprintId, sprintName, currentBudget, project
     const scaleHint = projectId ? getEstimateScaleHint(projectId) : '';
     document.getElementById('modal-title').textContent = `Edit Sprint: ${sprintName}`;
     document.getElementById('modal-content').innerHTML = `
-        <form data-action="handle-update-budget" data-sprint-id="${escapeAttr(sprintId)}" data-project-id="${escapeAttr(projectId)}" data-current-budget="${escapeAttr(currentBudget ?? '')}">
+        <form data-action="handle-update-budget" data-sprint-id="${escapeAttr(sprintId)}" data-project-id="${escapeAttr(projectId)}" data-current-budget="${escapeAttr(String(currentBudget ?? ''))}">
             <div class="form-group">
                 <label for="sprint-name">Name</label>
                 <input type="text" id="sprint-name" value="${escapeAttr(sprintName)}" placeholder="Sprint name">
             </div>
             <div class="form-group">
                 <label for="sprint-budget">Point Budget</label>
-                <input type="number" id="sprint-budget" min="1" value="${currentBudget || ''}" placeholder="Leave empty for unlimited">
+                <input type="number" id="sprint-budget" min="${currentBudget === 0 ? 0 : 1}" value="${currentBudget ?? ''}" placeholder="Leave empty for unlimited">
                 <small class="form-hint">Set a point budget to track velocity. When exceeded, sprint enters arrears.</small>
                 ${scaleHint ? `<small class="form-hint">${escapeHtml(scaleHint)}</small>` : ''}
             </div>
@@ -688,6 +692,13 @@ export async function handleUpdateBudget(event, sprintId, projectId) {
     const originalBudget = openedWith ? parseInt(openedWith) : null;
     const budgetChanged = budget !== originalBudget;
     const sprint = sprints.find(s => s.id === sprintId);
+    // A budget of 0 can only come from old data: the server takes 1 or
+    // more. Copying it to other sprints or the project default would be
+    // refused halfway through, after this sprint was saved (CHT-2035).
+    if (budget === 0 && scope !== 'this') {
+        showToast('A budget of 0 can\'t be given to other sprints or the project default; use 1 or more, or leave it empty for unlimited.', 'error');
+        return false;
+    }
 
     try {
         const updateData = {};
@@ -707,8 +718,11 @@ export async function handleUpdateBudget(event, sprintId, projectId) {
 
         if (scope === 'planned') {
             // An explicit choice to give the other planned sprints this
-            // budget by hand.
-            const plannedSprints = sprints.filter(s => s.status === 'planned' && s.id !== sprintId);
+            // budget by hand, even when this sprint's is unchanged. A
+            // sprint that already has it is left alone, so it is not
+            // marked set by hand for nothing (CHT-2035).
+            const plannedSprints = sprints.filter(s => s.status === 'planned' && s.id !== sprintId
+                && (s.budget ?? null) !== budget);
             for (const planned of plannedSprints) {
                 await api.updateSprint(planned.id, { budget });
             }
@@ -1140,7 +1154,8 @@ registerActions({
     // card's view-sprint action when clicking whitespace between buttons.
     'stop-propagation': () => {},
     'show-edit-budget-modal': (_event, data) => {
-        const budget = data.budget ? parseFloat(data.budget) : null;
+        // '' is no budget; "0" is a budget of 0 (CHT-2035).
+        const budget = data.budget !== undefined && data.budget !== '' ? parseFloat(data.budget) : null;
         showEditBudgetModal(data.sprintId, data.sprintName, budget, data.projectId);
     },
     'follow-default-budget': (_event, data, target) => {
