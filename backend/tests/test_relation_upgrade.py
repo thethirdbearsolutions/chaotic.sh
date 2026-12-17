@@ -144,10 +144,10 @@ async def test_upgrade_stores_the_enum_name(client, auth_headers, test_project, 
         assert rows[0]["relation_type"] == rtype.upper()
 
 
-async def test_reverse_direction_mention_keeps_both_rows(client, auth_headers, test_project, db):
-    """A names B, then B blocks A: a different (directional) pair, so the
-    block is a new row and the auto-link stays. Pinned so a later change
-    to drop the redundant link is a deliberate one."""
+async def test_reverse_direction_block_replaces_the_auto_link(client, auth_headers, test_project, db):
+    """A names B, then B blocks A: the block is a new row (the other
+    direction), and the auto-link A relates_to B, now redundant, is
+    removed (CHT-2015), so A's relations show only "blocked by B"."""
     a, b, auto = await _auto_linked_pair(client, auth_headers, test_project)
 
     r = await _relate(client, auth_headers, b["id"], a["id"], "blocks")
@@ -157,9 +157,43 @@ async def test_reverse_direction_mention_keeps_both_rows(client, auth_headers, t
     assert [IssueRelationType(x.relation_type) for x in await _rows(b["id"], a["id"])] == [
         IssueRelationType.BLOCKS,
     ]
-    assert [IssueRelationType(x.relation_type) for x in await _rows(a["id"], b["id"])] == [
-        IssueRelationType.RELATES_TO,
-    ]
+    assert await _rows(a["id"], b["id"]) == []
+    listed = await client.get(f"/api/issues/{a['id']}/relations", headers=auth_headers)
+    assert listed.status_code == 200, listed.text
+    assert [x["relation_type"] for x in listed.json()] == ["blocked_by"]
+
+
+async def test_reverse_direction_duplicate_replaces_the_auto_link(client, auth_headers, test_project, db):
+    a, b, _ = await _auto_linked_pair(client, auth_headers, test_project)
+
+    r = await _relate(client, auth_headers, b["id"], a["id"], "duplicates")
+
+    assert r.status_code == 201, r.text
+    assert await _rows(a["id"], b["id"]) == []
+
+
+async def test_upgrade_also_drops_a_reverse_relates_to(client, auth_headers, test_project, db):
+    """Relates-to both ways (one auto, one by hand), then the auto one is
+    upgraded to blocks: the reverse relates_to goes too."""
+    a, b, auto = await _auto_linked_pair(client, auth_headers, test_project)
+    assert (await _relate(client, auth_headers, b["id"], a["id"], "relates_to")).status_code == 201
+
+    r = await _relate(client, auth_headers, a["id"], b["id"], "blocks")
+
+    assert r.status_code == 201, r.text
+    assert r.json()["id"] == auto.id
+    assert await _rows(b["id"], a["id"]) == []
+
+
+async def test_reverse_relates_to_and_a_reverse_block_are_kept(client, auth_headers, test_project, db):
+    """Only a plain relates_to is dropped: a block the other way stays
+    beside a new relates_to, and a new relates_to drops nothing."""
+    a, b, auto = await _auto_linked_pair(client, auth_headers, test_project)
+
+    r = await _relate(client, auth_headers, b["id"], a["id"], "relates_to")
+
+    assert r.status_code == 201, r.text
+    assert [x.id for x in await _rows(a["id"], b["id"])] == [auto.id]
 
 
 async def test_upgrade_that_closes_a_cycle_is_refused(client, auth_headers, test_project, db):
@@ -170,5 +204,6 @@ async def test_upgrade_that_closes_a_cycle_is_refused(client, auth_headers, test
 
     assert r.status_code == 400, r.text
     assert "blocking cycle" in r.json()["detail"].lower()
-    row = await OxydeIssueRelation.objects.get(id=auto.id)
-    assert IssueRelationType(row.relation_type) == IssueRelationType.RELATES_TO
+    # B blocks A removed the auto-link (CHT-2015), and the refused block
+    # wrote nothing in its place.
+    assert await _rows(a["id"], b["id"]) == []
