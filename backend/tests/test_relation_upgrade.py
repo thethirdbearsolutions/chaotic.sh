@@ -176,7 +176,10 @@ async def test_upgrade_also_drops_a_reverse_relates_to(client, auth_headers, tes
     """Relates-to both ways (one auto, one by hand), then the auto one is
     upgraded to blocks: the reverse relates_to goes too."""
     a, b, auto = await _auto_linked_pair(client, auth_headers, test_project)
-    assert (await _relate(client, auth_headers, b["id"], a["id"], "relates_to")).status_code == 201
+    # Both directions, as rows written before CHT-2015 can be.
+    await OxydeIssueRelation.objects.create(
+        issue_id=b["id"], related_issue_id=a["id"], relation_type=IssueRelationType.RELATES_TO,
+    )
 
     r = await _relate(client, auth_headers, a["id"], b["id"], "blocks")
 
@@ -185,15 +188,29 @@ async def test_upgrade_also_drops_a_reverse_relates_to(client, auth_headers, tes
     assert await _rows(b["id"], a["id"]) == []
 
 
-async def test_reverse_relates_to_and_a_reverse_block_are_kept(client, auth_headers, test_project, db):
-    """Only a plain relates_to is dropped: a block the other way stays
-    beside a new relates_to, and a new relates_to drops nothing."""
+async def test_relates_to_on_a_pair_related_the_other_way_is_a_no_op(client, auth_headers, test_project, db):
+    """A relates_to is undirected: asked for B -> A when A -> B exists
+    (any type), it returns that row and adds none, so the pair is not
+    listed twice; and it deletes nothing (CHT-2015)."""
     a, b, auto = await _auto_linked_pair(client, auth_headers, test_project)
 
     r = await _relate(client, auth_headers, b["id"], a["id"], "relates_to")
 
     assert r.status_code == 201, r.text
+    assert r.json()["id"] == auto.id
+    assert await _rows(b["id"], a["id"]) == []
     assert [x.id for x in await _rows(a["id"], b["id"])] == [auto.id]
+
+
+async def test_relates_to_after_a_reverse_block_adds_nothing(client, auth_headers, test_project, db):
+    a, b, _ = await _auto_linked_pair(client, auth_headers, test_project)
+    block = await _relate(client, auth_headers, b["id"], a["id"], "blocks")
+
+    r = await _relate(client, auth_headers, a["id"], b["id"], "relates_to")
+
+    assert r.json()["id"] == block.json()["id"]
+    listed = await client.get(f"/api/issues/{a['id']}/relations", headers=auth_headers)
+    assert [x["relation_type"] for x in listed.json()] == ["blocked_by"]
 
 
 async def test_upgrade_that_closes_a_cycle_is_refused(client, auth_headers, test_project, db):

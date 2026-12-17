@@ -3319,7 +3319,9 @@ class IssueService:
         duplicates asked to become the other raises
         RelationConflictError (CHT-2013). A new or upgraded blocks or
         duplicates also removes a plain relates_to the other way round on
-        the same pair, which it makes redundant (CHT-2015).
+        the same pair, which it makes redundant, and a relates_to asked
+        for on a pair already related the other way is a no-op returning
+        that row (CHT-2015).
 
         The cycle check and the insert are one transaction that takes the
         writer lock before the check (CHT-1311): two concurrent inverse
@@ -3364,6 +3366,16 @@ class IssueService:
                 existing.relation_type = requested
                 await self._drop_reverse_relates_to(issue_id, relation_in.related_issue_id)
                 return existing
+            if requested == IssueRelationType.RELATES_TO:
+                # A relates_to is undirected: any relation the other way on
+                # the pair already says it, so adding one would only list
+                # the pair twice ("relates to" beside "blocked by",
+                # CHT-2015). A no-op, like the same-direction case above.
+                reverse = await OxydeIssueRelation.objects.filter(
+                    issue_id=relation_in.related_issue_id, related_issue_id=issue_id,
+                ).first()
+                if reverse is not None:
+                    return reverse
             if relation_in.relation_type == IssueRelationType.BLOCKS:
                 await self._reject_blocking_cycle(issue_id, relation_in.related_issue_id)
             try:
