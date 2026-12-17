@@ -656,7 +656,14 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
 
     retired = None
     if active:
-        agent = await agent_service.reactivate(agent, current_user)
+        from app.db.transactions import atomic
+
+        # Under the writer lock, so no rename lands between the check and
+        # the reactivation (as for a rename, CHT-1989 review).
+        async with atomic():
+            await take_writer_lock()
+            await _refuse_reactivation_name_clash(agent)
+            agent = await agent_service.reactivate(agent, current_user)
     else:
         agent, retired = await agent_service.deactivate_with_identities(agent, current_user)
     if agent is None:
@@ -677,6 +684,37 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
     )
     response.deactivated_identities = retired
     return response
+
+
+async def _refuse_reactivation_name_clash(agent: OxydeUser) -> None:
+    """Reactivating an agent may not leave two active principals sharing a
+    name or @handle in its team (CHT-1990). While it was deactivated,
+    another agent or a person could take its name (the naming rules check
+    active agents only, so dead agents do not reserve names); bringing it
+    back then would make the shared @handle reach nobody. Refused with
+    409 ``name_matches_agent``: rename one of them first. Reactivating an
+    already active agent stays a no-op."""
+    current = await OxydeUser.objects.filter(id=agent.id, is_agent=True).first()
+    if current is None or current.is_active:
+        return
+    name = current.name or ""
+    hint = f"Rename it first (chaotic agent update {current.id} --name NEW), then reactivate it."
+    if await member_named(current.agent_team_id, name):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=name_matches_agent_detail(
+                f"A person in this team now has the name or @handle of the agent {name!r}. {hint}",
+            ),
+        )
+    try:
+        await _refuse_agent_name(current, name)
+    except HTTPException as clash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=name_matches_agent_detail(
+                f"Another active agent in this team now has the name or @handle of {name!r}. {hint}",
+            ),
+        ) from clash
 
 
 @router.delete("/agents/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
