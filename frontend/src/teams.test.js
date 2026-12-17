@@ -389,7 +389,6 @@ describe('selectTeam', () => {
   });
 });
 
-<<<<<<< HEAD
 describe('members loaded event (CHT-2024)', () => {
   it('announces when the quiet member load lands', async () => {
     setCurrentTeam({ id: 'team-m', name: 'M' });
@@ -401,7 +400,10 @@ describe('members loaded event (CHT-2024)', () => {
 
     expect(heard).toHaveBeenCalledTimes(1);
     window.removeEventListener('chaotic:members-loaded', heard);
-=======
+    setCurrentTeam(null);
+  });
+});
+
 describe('unknown assignee (CHT-2002)', () => {
   it('does nothing while the team is still loading', async () => {
     setCurrentTeam({ id: 'team-u', name: 'U' });
@@ -411,7 +413,6 @@ describe('unknown assignee (CHT-2002)', () => {
     expect(await unknownAssignee.handler()).toBe(false);
     expect(api.getTeamMembers).not.toHaveBeenCalled();
     expect(mockLoadTeamAgentsQuiet).not.toHaveBeenCalled();
->>>>>>> main
     setCurrentTeam(null);
   });
 });
