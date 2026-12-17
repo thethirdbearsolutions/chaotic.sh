@@ -3289,6 +3289,21 @@ class IssueService:
             visited.add(node)
             frontier.extend(blocks.get(node, ()))
 
+    async def _drop_reverse_relates_to(self, issue_id: str, related_issue_id: str) -> None:
+        """A blocks or duplicates relation from `issue_id` to
+        `related_issue_id` makes a plain relates_to the other way
+        redundant (CHT-2015): usually the auto-link a mention in the other
+        issue's description made, which would otherwise show beside the
+        block as "relates to". Deleted in create_relation's transaction,
+        under its lock. While the stronger relation stands the pair loses
+        nothing (a relates_to is undirected); deleting that relation later
+        leaves the pair unrelated, and the mention link is not re-made."""
+        await OxydeIssueRelation.objects.filter(
+            issue_id=related_issue_id,
+            related_issue_id=issue_id,
+            relation_type=IssueRelationType.RELATES_TO,
+        ).delete()
+
     async def create_relation(
         self, issue_id: str, relation_in: IssueRelationCreate
     ) -> OxydeIssueRelation:
@@ -3304,7 +3319,11 @@ class IssueService:
         IntegrityError as a 500. A pre-existing relates_to is upgraded in
         place to a requested blocks/duplicates; a pre-existing blocks or
         duplicates asked to become the other raises
-        RelationConflictError (CHT-2013).
+        RelationConflictError (CHT-2013). A new or upgraded blocks or
+        duplicates also removes a plain relates_to the other way round on
+        the same pair, which it makes redundant, and a relates_to asked
+        for on a pair already related the other way is a no-op returning
+        that row (CHT-2015).
 
         The cycle check and the insert are one transaction that takes the
         writer lock before the check (CHT-1311): two concurrent inverse
@@ -3347,15 +3366,29 @@ class IssueService:
                     relation_type=requested,
                 )
                 existing.relation_type = requested
+                await self._drop_reverse_relates_to(issue_id, relation_in.related_issue_id)
                 return existing
+            if requested == IssueRelationType.RELATES_TO:
+                # A relates_to is undirected: any relation the other way on
+                # the pair already says it, so adding one would only list
+                # the pair twice ("relates to" beside "blocked by",
+                # CHT-2015). A no-op, like the same-direction case above.
+                reverse = await OxydeIssueRelation.objects.filter(
+                    issue_id=relation_in.related_issue_id, related_issue_id=issue_id,
+                ).first()
+                if reverse is not None:
+                    return reverse
             if relation_in.relation_type == IssueRelationType.BLOCKS:
                 await self._reject_blocking_cycle(issue_id, relation_in.related_issue_id)
             try:
-                return await OxydeIssueRelation.objects.create(
+                created = await OxydeIssueRelation.objects.create(
                     issue_id=issue_id,
                     related_issue_id=relation_in.related_issue_id,
                     relation_type=relation_in.relation_type,
                 )
+                if requested != IssueRelationType.RELATES_TO:
+                    await self._drop_reverse_relates_to(issue_id, relation_in.related_issue_id)
+                return created
             except IntegrityError:
                 # Under the writer lock, after the check above, the unique
                 # pair cannot fail; Oxyde retries nothing. Any
