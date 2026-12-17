@@ -644,7 +644,7 @@ export function showEditBudgetModal(sprintId, sprintName, currentBudget, project
     const scaleHint = projectId ? getEstimateScaleHint(projectId) : '';
     document.getElementById('modal-title').textContent = `Edit Sprint: ${sprintName}`;
     document.getElementById('modal-content').innerHTML = `
-        <form data-action="handle-update-budget" data-sprint-id="${escapeAttr(sprintId)}" data-project-id="${escapeAttr(projectId)}" data-current-budget="${escapeAttr(currentBudget ?? '')}">
+        <form data-action="handle-update-budget" data-sprint-id="${escapeAttr(sprintId)}" data-project-id="${escapeAttr(projectId)}" data-current-budget="${escapeAttr(String(currentBudget ?? ''))}">
             <div class="form-group">
                 <label for="sprint-name">Name</label>
                 <input type="text" id="sprint-name" value="${escapeAttr(sprintName)}" placeholder="Sprint name">

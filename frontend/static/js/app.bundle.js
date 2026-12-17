@@ -1028,7 +1028,7 @@ Please report this to https://github.com/markedjs/marked.`,e){const i="<p>An err
             </div>
         </div>
     `}function Qx(e){return e?new Date(e).toLocaleDateString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""}function Zx(e,t,n,i){const s=i?L_(i):"";document.getElementById("modal-title").textContent=`Edit Sprint: ${t}`,document.getElementById("modal-content").innerHTML=`
-        <form data-action="handle-update-budget" data-sprint-id="${f(e)}" data-project-id="${f(i)}" data-current-budget="${f(n??"")}">
+        <form data-action="handle-update-budget" data-sprint-id="${f(e)}" data-project-id="${f(i)}" data-current-budget="${f(String(n??""))}">
             <div class="form-group">
                 <label for="sprint-name">Name</label>
                 <input type="text" id="sprint-name" value="${f(t)}" placeholder="Sprint name">
