@@ -1034,8 +1034,9 @@ describe('handleUpdateBudget', () => {
 
         await handleUpdateBudget({ preventDefault: vi.fn() }, 's1', 'p1');
 
-        expect(api.updateSprint).toHaveBeenCalledTimes(1);
-        expect(api.updateSprint).toHaveBeenCalledWith('s1', { name: 'Sprint 1' });
+        // Copying 0 to planned sprints would be refused by the server: nothing is written.
+        expect(api.updateSprint).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining('budget of 0'), 'error');
     });
 
     it('planned scope still gives other planned sprints an unchanged budget, skipping those that have it (CHT-2035)', async () => {
