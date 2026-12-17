@@ -504,9 +504,13 @@ if (typeof window !== 'undefined') {
 export function renderTicketRituals(issueId, { quiet = false } = {}) {
     const panel = document.getElementById('ticket-gate');
     const bar = document.getElementById('ticket-gate-sticky');
-    const repaint = !quiet && !!panel && panel.dataset.issueId === issueId && paintedGateIssueId === issueId;
     const active = document.activeElement;
-    const focusWasHere = !!panel && !!active && (panel.contains(active) || active === document.body);
+    // Focus inside the gate or its sticky bar: a quiet repaint (members
+    // loaded) must still put it back and say what changed, or it would
+    // drop to <body> with nothing announced (PR #686 review).
+    const focusInside = !!active && ((!!panel && panel.contains(active)) || (!!bar && bar.contains(active)));
+    const repaint = (!quiet || focusInside) && !!panel && panel.dataset.issueId === issueId && paintedGateIssueId === issueId;
+    const focusWasHere = !!panel && !!active && (focusInside || active === document.body);
     const status = currentTicketRituals;
     const canAct = canApproveAttestations();
     paintedGateCanAct = canAct;
@@ -929,6 +933,7 @@ function paintDetailFromRow(row) {
     if (!content) return;
     disconnectGatePanel();
     paintedGateIssueId = null;
+    paintedGateCanAct = null;
     setCurrentDetailIssue(row);
     const nav = computeDetailNav(row.id);
     detailNavPrevId = nav.prevIssue ? nav.prevIssue.id : null;

@@ -53,6 +53,7 @@ export function getMembers() {
  */
 export function setMembers(newMembers) {
   members = newMembers;
+  announceMembersLoaded();
 }
 
 /**

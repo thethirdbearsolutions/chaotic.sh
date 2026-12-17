@@ -2238,6 +2238,22 @@ describe('issue-detail-view', () => {
             getMembers.mockReturnValue([]);
         });
 
+        it('keeps focus on the gate and announces when the button focused is removed (PR #686 review)', async () => {
+            getMembers.mockReturnValue([]);
+            api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting], completed_rituals: [] });
+            await viewIssue('issue-1');
+            gate().querySelector('[data-action="approve-ticket-ritual"]').focus();
+
+            getMembers.mockReturnValue([{ user_id: 'human-1', role: 'member' }]);
+            window.dispatchEvent(new CustomEvent('chaotic:members-loaded'));
+
+            expect(gate().querySelector('[data-action="approve-ticket-ritual"]')).toBeNull();
+            expect(document.activeElement).not.toBe(document.body);
+            expect(gate().contains(document.activeElement)).toBe(true);
+            expect(document.getElementById('ticket-gate-live')?.textContent || '').not.toBe('');
+            getMembers.mockReturnValue([]);
+        });
+
         it('leaves the gate alone when members load and the answer is the same (CHT-2024)', async () => {
             getMembers.mockReturnValue([]);
             api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting], completed_rituals: [] });

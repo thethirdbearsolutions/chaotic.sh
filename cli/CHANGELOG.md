@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, a team member who isn't an admin no longer sees "Waiting on you" and an Approve button on a ticket's ritual gate when they open it from a link: the gate updates as soon as the team's member list loads (CHT-2024).
+- In the web app, a team member who isn't an admin no longer sees "Waiting on you" and an Approve button on a ticket's ritual gate when the page was painted before the team's member list arrived (for example a reload): the gate updates as soon as the list loads (CHT-2024).
 - Attesting or completing a ritual whose conditions leave the ticket out now says the ritual doesn't apply, before asking for a note, names its conditions (e.g. "estimate >= 5") and lists the ticket's pending rituals of that kind, with error code `ritual_not_applicable`. It used to say "conditions do not match". Applies to `chaotic ritual attest` and the MCP `ritual_attest` tool (CHT-2016).
 - Making one issue block or duplicate another now removes a plain "relates to" between them the other way round (often added because a description mentions the other issue), so the issue no longer lists that neighbour twice. A "relates to" asked for on a pair already related changes nothing and answers with the existing relation (CHT-2015).
 - `chaotic issue update X --status todo --blocked-by A --blocked-by B` no longer drops the status change when a relation is refused (a cycle, a conflicting relation). Fields go first, then each relation; the command exits non-zero naming each refused one (`relation_refused` under `--json`). An unknown issue, parent, sprint or label now changes nothing (CHT-2014).

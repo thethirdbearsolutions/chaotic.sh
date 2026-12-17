@@ -402,6 +402,14 @@ describe('members loaded event (CHT-2024)', () => {
     window.removeEventListener('chaotic:members-loaded', heard);
     setCurrentTeam(null);
   });
+
+  it('announces on setMembers too (PR #686 review)', () => {
+    const heard = vi.fn();
+    window.addEventListener('chaotic:members-loaded', heard);
+    setMembers([{ user_id: 'u1', role: 'member' }]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('chaotic:members-loaded', heard);
+  });
 });
 
 describe('unknown assignee (CHT-2002)', () => {
