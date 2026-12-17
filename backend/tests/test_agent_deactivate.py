@@ -460,7 +460,7 @@ class TestReactivateNameClash:
 
         assert response.status_code == 409, response.text
         detail = response.json()["detail"]
-        assert detail["error_code"] == "name_matches_agent"
+        assert detail["error_code"] == "name_matches_member"
         assert "A person in this team" in detail["message"]
         assert (await AgentService().get_by_id(old.id)).is_active is False
 

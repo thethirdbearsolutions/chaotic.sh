@@ -692,19 +692,24 @@ async def _refuse_reactivation_name_clash(agent: OxydeUser) -> None:
     another agent or a person could take its name (the naming rules check
     active agents only, so dead agents do not reserve names); bringing it
     back then would make the shared @handle reach nobody. Refused with
-    409 ``name_matches_agent``: rename one of them first. Reactivating an
+    409, ``name_matches_member`` when a person holds the name and
+    ``name_matches_agent`` when another agent does: rename it first. Reactivating an
     already active agent stays a no-op."""
     current = await OxydeUser.objects.filter(id=agent.id, is_agent=True).first()
     if current is None or current.is_active:
         return
     name = current.name or ""
-    hint = f"Rename it first (chaotic agent update {current.id} --name NEW), then reactivate it."
+    hint = (
+        f"Rename this agent first (chaotic agent update {current.id} --name NEW), "
+        "to a name that does not start with the same word, then reactivate it."
+    )
     if await member_named(current.agent_team_id, name):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=name_matches_agent_detail(
-                f"A person in this team now has the name or @handle of the agent {name!r}. {hint}",
-            ),
+            detail={
+                "error_code": "name_matches_member",
+                "message": f"A person in this team now has the name or @handle of the agent {name!r}. {hint}",
+            },
         )
     try:
         await _refuse_agent_name(current, name)
@@ -712,7 +717,7 @@ async def _refuse_reactivation_name_clash(agent: OxydeUser) -> None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=name_matches_agent_detail(
-                f"Another active agent in this team now has the name or @handle of {name!r}. {hint}",
+                f"Another active agent in this team now has the name or @handle of the agent {name!r}. {hint}",
             ),
         ) from clash
 
