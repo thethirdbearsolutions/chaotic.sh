@@ -387,6 +387,21 @@ describe('selectTeam', () => {
   });
 });
 
+describe('members loaded event (CHT-2024)', () => {
+  it('announces when the quiet member load lands', async () => {
+    setCurrentTeam({ id: 'team-m', name: 'M' });
+    api.getTeamMembers.mockResolvedValue([{ user_id: 'u1', role: 'member' }]);
+    const heard = vi.fn();
+    window.addEventListener('chaotic:members-loaded', heard);
+
+    await loadTeamMembersQuiet();
+
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('chaotic:members-loaded', heard);
+    setCurrentTeam(null);
+  });
+});
+
 describe('toggleTeamDropdown', () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="team-dropdown" class="hidden"></div>';

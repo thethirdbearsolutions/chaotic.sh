@@ -2218,6 +2218,21 @@ describe('issue-detail-view', () => {
             getMembers.mockReturnValue([]);
         });
 
+        it('repaints when members load and the viewer is not an admin (CHT-2024)', async () => {
+            getMembers.mockReturnValue([]);
+            api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting], completed_rituals: [] });
+            await viewIssue('issue-1');
+            expect(needsYou().length).toBe(1);
+            expect(gate().querySelector('[data-action="approve-ticket-ritual"]')).not.toBeNull();
+
+            getMembers.mockReturnValue([{ user_id: 'human-1', role: 'member' }]);
+            window.dispatchEvent(new CustomEvent('chaotic:members-loaded'));
+
+            expect(needsYou().length).toBe(0);
+            expect(gate().querySelector('[data-action="approve-ticket-ritual"]')).toBeNull();
+            getMembers.mockReturnValue([]);
+        });
+
         it('offers one step at a time, with the next one named after it', async () => {
             const second = { ...awaiting, id: 'rit-2', name: 'docs-review' };
             api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting, second], completed_rituals: [] });

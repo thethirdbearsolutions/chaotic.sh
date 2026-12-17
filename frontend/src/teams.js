@@ -159,6 +159,15 @@ export function teamDataLoadedFor() {
   return loadedTeamId && loadedTeamId === getCurrentTeam()?.id ? loadedTeamId : null;
 }
 
+/**
+ * Tell views that decide on the viewer's role that the member list
+ * changed (CHT-2024): the ticket gate shows a human step to any human
+ * while the list is empty, and repaints when it arrives.
+ */
+function announceMembersLoaded() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('chaotic:members-loaded'));
+}
+
 /** Test hook. */
 export function resetTeamDataLoaded() {
   loadedTeamId = null;
@@ -201,6 +210,7 @@ function applyTeamSeed(seed) {
   setAgents(seed.agents);
   buildAssignees(getMembers, getAgents);
   updateAssigneeFilter();
+  announceMembersLoaded();
   importIssueStore(seed.issues);
 }
 
@@ -234,6 +244,7 @@ export async function loadTeamMembersQuiet({ silent = false } = {}) {
     members = list;
     buildAssignees(getMembers, getAgents);
     updateAssigneeFilter();
+    announceMembersLoaded();
   } catch (e) {
     // CHT-1224: console.error-only silently broke the assignee picker
     // app-wide until the next team switch, with zero user-visible signal.
@@ -275,6 +286,7 @@ export async function loadTeamMembers() {
     members = fetched;
     buildAssignees(getMembers, getAgents);
     updateAssigneeFilter();
+    announceMembersLoaded();
   } catch (e) {
     if (requestId !== loadTeamMembersRequestId) return;
     members = [];

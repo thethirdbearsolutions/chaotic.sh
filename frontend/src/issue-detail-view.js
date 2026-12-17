@@ -482,6 +482,20 @@ export function scrollToTicketGate() {
 // acts (approve, sign off, send back) can be told from a first paint.
 let paintedGateIssueId = null;
 
+// The member list decides whether the viewer may approve (an empty list
+// shows the step to any human): repaint the open ticket's gate when it
+// loads, so a non-admin on a deep link stops seeing an Approve button the
+// server would refuse (CHT-2024).
+function onMembersLoaded() {
+    const shown = getCurrentDetailIssue()?.id;
+    if (!shown || paintedGateIssueId !== shown) return;
+    renderTicketRituals(shown);
+}
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('chaotic:members-loaded', onMembersLoaded);
+}
+
 export function renderTicketRituals(issueId) {
     const panel = document.getElementById('ticket-gate');
     const bar = document.getElementById('ticket-gate-sticky');
