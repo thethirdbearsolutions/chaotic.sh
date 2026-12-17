@@ -955,6 +955,7 @@ class TestIssueUpdateRelationOrder:
         ])
 
         assert result.exit_code != 0
+        assert 'Issue not found' in result.output and 'nothing was updated' in result.output
         client.update_issue.assert_not_called()
         client.create_relation.assert_not_called()
 

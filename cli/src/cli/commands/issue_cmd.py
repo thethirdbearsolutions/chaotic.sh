@@ -1280,8 +1280,14 @@ def register(cli):
         # anything is written, and the relations are written after the
         # field update, so a refused relation (a cycle, a conflicting
         # relation) no longer leaves the fields unsent (CHT-2014).
-        blockers = [(ref, _client().get_issue_by_identifier(ref)) for ref in blocked_by]
-        related = [(ref, _client().get_issue_by_identifier(ref)) for ref in relates_to]
+        def resolve(ref):
+            try:
+                return ref, _client().get_issue_by_identifier(ref)
+            except m.APIError as e:
+                raise click.ClickException(f"{e} (nothing was updated).") from e
+
+        blockers = [resolve(ref) for ref in blocked_by]
+        related = [resolve(ref) for ref in relates_to]
         for ref, other in blockers + related:
             if other["id"] == iss["id"]:
                 raise click.ClickException(
