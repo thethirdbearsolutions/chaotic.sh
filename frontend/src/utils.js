@@ -272,6 +272,20 @@ export function shownAvatar(avatar) {
 }
 
 /**
+ * The letter a fallback avatar shows (CHT-2005): the name's first
+ * character, upper-cased and escaped for HTML, so a name starting with
+ * `<` or `&` cannot break the markup. A whole code point, so a name
+ * starting with an emoji shows the emoji rather than half of it.
+ * @param {string} name
+ * @param {string} [fallback]
+ * @returns {string} HTML-safe text
+ */
+export function avatarInitial(name, fallback = 'U') {
+    const first = Array.from(String(name || '').trim())[0] || fallback;
+    return escapeHtml(first.toUpperCase());
+}
+
+/**
  * Render an avatar element for an assignee
  * @param {Object} assignee - Assignee object with name, avatar_url, is_agent
  * @param {string} sizeClass - CSS class for avatar size
@@ -286,7 +300,7 @@ export function renderAvatar(assignee, sizeClass = 'avatar-small') {
         }
         return `<div class="${sizeClass} avatar-emoji">${escapeHtml(avatar)}</div>`;
     }
-    return `<div class="${sizeClass}">${name.charAt(0).toUpperCase()}</div>`;
+    return `<div class="${sizeClass}">${avatarInitial(name)}</div>`;
 }
 
 /**

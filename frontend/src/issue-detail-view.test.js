@@ -56,6 +56,7 @@ vi.mock('./assignees.js', () => ({
 
 vi.mock('./utils.js', () => ({
     formatStatus: vi.fn((s) => s),
+    avatarInitial: vi.fn((n) => (n || 'U').charAt(0).toUpperCase()),
     formatPriority: vi.fn((p) => p),
     formatIssueType: vi.fn((t) => t || 'task'),
     formatTimeAgo: vi.fn(() => '1h ago'),

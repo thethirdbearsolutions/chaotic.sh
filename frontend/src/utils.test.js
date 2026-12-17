@@ -763,3 +763,21 @@ describe('avatar sources (CHT-2003)', async () => {
     expect(html).toContain('>A<');
   });
 });
+
+describe('fallback avatar initial (CHT-2005)', async () => {
+  const { renderAvatar, avatarInitial } = await import('./utils.js');
+
+  it('escapes a name that starts with < or &', () => {
+    expect(renderAvatar({ name: '<b>Bob' })).toBe('<div class="avatar-small">&lt;</div>');
+    expect(renderAvatar({ name: '&Co' })).toBe('<div class="avatar-small">&amp;</div>');
+    expect(avatarInitial('"quoted')).toBe('&quot;');
+  });
+
+  it('upper-cases a letter, keeps a whole emoji, and falls back', () => {
+    expect(avatarInitial('ada')).toBe('A');
+    expect(avatarInitial('🦊 Fox')).toBe('🦊');
+    expect(avatarInitial('')).toBe('U');
+    expect(avatarInitial(null, 'A')).toBe('A');
+    expect(avatarInitial('  zed')).toBe('Z');
+  });
+});
