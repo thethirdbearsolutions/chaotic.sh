@@ -4,7 +4,7 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, formatDate, isImageAvatar, shownAvatar } from './utils.js';
+import { escapeHtml, escapeAttr, formatDate, isImageAvatar, shownAvatar, avatarInitial } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getCurrentTeam, getCurrentUser } from './state.js';
 import { registerActions } from './event-delegation.js';
@@ -53,7 +53,7 @@ export function renderAgentAvatar(agent) {
   return `
     <div class="agent-avatar agent-avatar-purple">
       <span class="agent-emoji">🤖</span>
-      <span class="agent-initial">${safeName.charAt(0).toUpperCase()}</span>
+      <span class="agent-initial">${avatarInitial(agent?.name, 'A')}</span>
     </div>
   `;
 }
@@ -61,25 +61,30 @@ export function renderAgentAvatar(agent) {
 /**
  * Load team agents quietly (no UI update except assignee filter)
  * @param {string} teamId - Team ID
+ * @param {{silent?: boolean}} [options] - silent: no error toast
+ * @returns {Promise<boolean>} whether the list was loaded
  */
-export async function loadTeamAgentsQuiet(teamId) {
+export async function loadTeamAgentsQuiet(teamId, { silent = false } = {}) {
   if (!teamId) {
     teamId = getCurrentTeam()?.id;
   }
-  if (!teamId) return;
+  if (!teamId) return false;
 
   try {
     const list = await api.getTeamAgents(teamId);
     // A response for a team switched away from is dropped.
-    if (getCurrentTeam()?.id !== teamId) return;
+    if (getCurrentTeam()?.id !== teamId) return false;
     agents = list;
     buildAssignees(getMembers, getAgents);
     updateAssigneeFilter();
+    return true;
   } catch (e) {
     // CHT-1224: console.error-only silently broke the assignee picker
     // app-wide until the next team switch, with zero user-visible signal.
+    // `silent`: a background reload nobody asked for (CHT-2002) only logs.
     console.error('Failed to load team agents:', e);
-    showApiError('load team agents', e);
+    if (!silent) showApiError('load team agents', e);
+    return false;
   }
 }
 

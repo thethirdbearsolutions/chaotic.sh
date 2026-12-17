@@ -1483,7 +1483,9 @@ Closing a ticket (moving it to `done`) as an agent can trigger
 gated by the ritual's own conditions (e.g. a `pr-review` ritual
 configured with `{"estimate__gte": 3}` only fires on tickets estimated
 ≥3 points; smaller tickets close without it). If a ritual's conditions
-don't match the issue, it's skipped ("conditions do not match").
+don't match the issue, it's skipped. Attesting it anyway is refused
+with 400 `ritual_not_applicable`, which names the conditions and the
+ticket's pending rituals: there is nothing to do for it.
 
 Conditions are `field__operator` keys: fields `estimate`, `priority`,
 `issue_type`, `status` and `labels`; operators `eq`, `in`, `gte`,
