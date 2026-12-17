@@ -1018,6 +1018,26 @@ describe('handleUpdateBudget', () => {
         expect(api.updateSprint).toHaveBeenCalledWith('s1', { name: 'Renamed' });
     });
 
+    it('a budget of 0 opens as 0 and an unchanged save keeps it, planned scope too (CHT-2035)', async () => {
+        showEditBudgetModal('s1', 'Sprint 1', 0, 'p1');
+        expect(document.getElementById('sprint-budget').value).toBe('0');
+        api.updateSprint.mockClear();
+        api.updateSprint.mockResolvedValue({});
+        api.getCurrentSprint.mockResolvedValue({});
+        api.getSprints.mockResolvedValue([]);
+        api.getLimboStatus.mockResolvedValue({ in_limbo: false });
+        setSprints([
+            { id: 's1', name: 'Sprint 1', status: 'active', budget: 0, project_id: 'p1' },
+            { id: 's2', name: 'Sprint 2', status: 'planned', budget: 0, project_id: 'p1' },
+        ]);
+        document.querySelector('input[name="budget-scope"][value="planned"]').checked = true;
+
+        await handleUpdateBudget({ preventDefault: vi.fn() }, 's1', 'p1');
+
+        expect(api.updateSprint).toHaveBeenCalledTimes(1);
+        expect(api.updateSprint).toHaveBeenCalledWith('s1', { name: 'Sprint 1' });
+    });
+
     it('unchanged unlimited budget is not sent', async () => {
         showEditBudgetModal('s1', 'Sprint 1', null, 'p1');
         api.updateSprint.mockResolvedValue({});

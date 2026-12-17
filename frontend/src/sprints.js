@@ -181,7 +181,7 @@ export function renderSprints() {
                     ${budgetDisplay}
                 </div>
                 <div class="sprint-card-actions" data-action="stop-propagation">
-                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(now.id)}" data-sprint-name="${escapeAttr(now.name)}" data-budget="${now.budget || ''}" data-project-id="${escapeAttr(now.project_id)}">Edit Sprint</button>
+                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(now.id)}" data-sprint-name="${escapeAttr(now.name)}" data-budget="${now.budget ?? ''}" data-project-id="${escapeAttr(now.project_id)}">Edit Sprint</button>
                     ${now.limbo ? `
                         <button class="btn btn-primary btn-small" data-action="show-limbo-details-modal">View Rituals</button>
                     ` : `
@@ -214,7 +214,7 @@ export function renderSprints() {
                 <div class="sprint-card-title">${escapeHtml(next.name)}</div>
                 <div class="sprint-card-budget">${budgetDisplay}</div>
                 <div class="sprint-card-actions" data-action="stop-propagation">
-                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(next.id)}" data-sprint-name="${escapeAttr(next.name)}" data-budget="${next.budget || ''}" data-project-id="${escapeAttr(next.project_id)}">Edit Sprint</button>
+                    <button class="btn btn-secondary btn-small" data-action="show-edit-budget-modal" data-sprint-id="${escapeAttr(next.id)}" data-sprint-name="${escapeAttr(next.name)}" data-budget="${next.budget ?? ''}" data-project-id="${escapeAttr(next.project_id)}">Edit Sprint</button>
                     ${next.budget_explicit === true ? `
                         <button class="btn btn-secondary btn-small" data-action="follow-default-budget" data-sprint-id="${escapeAttr(next.id)}" title="Drop the hand-set budget: this sprint takes the project default and follows later changes to it">Follow project default</button>
                     ` : ''}
@@ -651,7 +651,7 @@ export function showEditBudgetModal(sprintId, sprintName, currentBudget, project
             </div>
             <div class="form-group">
                 <label for="sprint-budget">Point Budget</label>
-                <input type="number" id="sprint-budget" min="1" value="${currentBudget || ''}" placeholder="Leave empty for unlimited">
+                <input type="number" id="sprint-budget" min="${currentBudget === 0 ? 0 : 1}" value="${currentBudget ?? ''}" placeholder="Leave empty for unlimited">
                 <small class="form-hint">Set a point budget to track velocity. When exceeded, sprint enters arrears.</small>
                 ${scaleHint ? `<small class="form-hint">${escapeHtml(scaleHint)}</small>` : ''}
             </div>
@@ -708,9 +708,11 @@ export async function handleUpdateBudget(event, sprintId, projectId) {
             await api.updateSprint(sprintId, updateData);
         }
 
-        if (scope === 'planned') {
+        if (scope === 'planned' && budgetChanged) {
             // An explicit choice to give the other planned sprints this
-            // budget by hand.
+            // budget by hand. Only a budget that changed: saving a name
+            // with this scope left selected must not overwrite theirs
+            // (CHT-2035: it cleared a budget of 0 to unlimited).
             const plannedSprints = sprints.filter(s => s.status === 'planned' && s.id !== sprintId);
             for (const planned of plannedSprints) {
                 await api.updateSprint(planned.id, { budget });
@@ -1143,7 +1145,8 @@ registerActions({
     // card's view-sprint action when clicking whitespace between buttons.
     'stop-propagation': () => {},
     'show-edit-budget-modal': (_event, data) => {
-        const budget = data.budget ? parseFloat(data.budget) : null;
+        // '' is no budget; "0" is a budget of 0 (CHT-2035).
+        const budget = data.budget !== undefined && data.budget !== '' ? parseFloat(data.budget) : null;
         showEditBudgetModal(data.sprintId, data.sprintName, budget, data.projectId);
     },
     'follow-default-budget': (_event, data, target) => {
