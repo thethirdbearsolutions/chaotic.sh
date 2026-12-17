@@ -21,6 +21,10 @@ describe('stripMarkdown (CHT-2048)', () => {
     expect(stripMarkdown('see test_relation_upgrade and 2 * 3')).toBe('see test_relation_upgrade and 2 * 3');
   });
 
+  it('keeps * and _ inside inline code', () => {
+    expect(stripMarkdown('Use `a*b` and `c*d`, or `snake_case_`')).toBe('Use a*b and c*d, or snake_case_');
+  });
+
   it('is empty for nothing', () => {
     expect(stripMarkdown('')).toBe('');
     expect(stripMarkdown(null)).toBe('');
