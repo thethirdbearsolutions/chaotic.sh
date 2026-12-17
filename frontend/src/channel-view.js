@@ -21,6 +21,7 @@
 
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, formatStatus, getStatusIcon, formatTimeAgo } from './utils.js';
+import { initialsOf } from './initials.js';
 import { showApiError, showMentionWarnings, showToast } from './ui.js';
 import { renderCommentContent } from './rich-text.js';
 import { subscribe } from './ws.js';
@@ -232,10 +233,7 @@ export function participants(comments) {
     return [...byId.values()].sort((a, b) => (b.lastAt || '').localeCompare(a.lastAt || ''));
 }
 
-function initials(name) {
-    const parts = String(name || '?').trim().split(/\s+/);
-    return ((parts[0]?.[0] || '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
-}
+const initials = (name) => initialsOf(name); // whole graphemes (CHT-2005)
 
 function avatar(id, name, { size = '' } = {}) {
     return `<span class="chat-avatar${size ? ` chat-avatar-${size}` : ''}" data-who="${identityOf(id)}" aria-hidden="true">${escapeHtml(initials(name))}</span>`;

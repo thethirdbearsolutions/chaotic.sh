@@ -1,9 +1,11 @@
 /**
  * Tests for assignees.js module (CHT-1033)
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
     buildAssignees,
+    onAssigneesChanged,
+    setUnknownAssigneeHandler,
     getAssigneeById,
     formatAssigneeName,
     formatAssigneeOptionLabel,
@@ -187,5 +189,106 @@ describe('assignees', () => {
             const select = document.getElementById('assignee-filter');
             expect(select.options.length).toBeGreaterThan(3); // All, me, unassigned + members
         });
+    });
+});
+
+describe('onAssigneesChanged (CHT-2002)', () => {
+    it('calls the listener once per burst of rebuilds, after the current task', async () => {
+        const listener = vi.fn();
+        const off = onAssigneesChanged(listener);
+        buildAssignees(() => [], () => []);
+        buildAssignees(() => [], () => []);
+        expect(listener).not.toHaveBeenCalled();
+        await Promise.resolve();
+        expect(listener).toHaveBeenCalledTimes(1);
+
+        buildAssignees(() => [], () => []);
+        await Promise.resolve();
+        expect(listener).toHaveBeenCalledTimes(2);
+        off();
+    });
+
+    it('stops after unsubscribing, and one failing listener does not stop the others', async () => {
+        const failing = vi.fn(() => { throw new Error('boom'); });
+        const other = vi.fn();
+        const offFailing = onAssigneesChanged(failing);
+        const offOther = onAssigneesChanged(other);
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        buildAssignees(() => [], () => []);
+        await Promise.resolve();
+        expect(other).toHaveBeenCalledTimes(1);
+        offFailing();
+        offOther();
+        buildAssignees(() => [], () => []);
+        await Promise.resolve();
+        expect(other).toHaveBeenCalledTimes(1);
+        errors.mockRestore();
+    });
+});
+
+describe('an unknown assignee asks for the lists again (CHT-2002)', () => {
+    beforeEach(() => resetAssignees());
+    const settle = () => new Promise(r => setTimeout(r, 0));
+
+    it('calls the handler once per burst, and once per id after a reload', async () => {
+        const handler = vi.fn(async () => true);
+        setUnknownAssigneeHandler(handler);
+        buildAssignees(() => [{ user_id: 'u-1', user_name: 'Ada' }], () => []);
+        expect(getAssigneeById('u-1')).not.toBeNull();
+        expect(getAssigneeById('a-new')).toBeNull();
+        expect(getAssigneeById('a-other')).toBeNull();
+        await settle();
+        expect(handler).toHaveBeenCalledTimes(1);
+
+        getAssigneeById('a-new');
+        await settle();
+        expect(handler).toHaveBeenCalledTimes(1);
+        setUnknownAssigneeHandler(null);
+    });
+
+    it('does not ask before the lists first load', async () => {
+        const handler = vi.fn(async () => true);
+        setUnknownAssigneeHandler(handler);
+        expect(getAssigneeById('a-new')).toBeNull();
+        await settle();
+        expect(handler).not.toHaveBeenCalled();
+        setUnknownAssigneeHandler(null);
+    });
+
+    it('asks again after a reload that failed or was skipped (PR #680 review I1)', async () => {
+        const handler = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('down')).mockResolvedValue(true);
+        setUnknownAssigneeHandler(handler);
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        buildAssignees(() => [{ user_id: 'u-1', user_name: 'Ada' }], () => []);
+
+        getAssigneeById('a-new');
+        await settle();
+        getAssigneeById('a-new');
+        await settle();
+        getAssigneeById('a-new');
+        await settle();
+        getAssigneeById('a-new');
+        await settle();
+
+        expect(handler).toHaveBeenCalledTimes(3);
+        setUnknownAssigneeHandler(null);
+        console.error.mockRestore();
+    });
+
+    it('starts no second reload while one is in flight (PR #680 review M2)', async () => {
+        let finish;
+        const handler = vi.fn(() => new Promise(r => { finish = r; }));
+        setUnknownAssigneeHandler(handler);
+        buildAssignees(() => [{ user_id: 'u-1', user_name: 'Ada' }], () => []);
+
+        getAssigneeById('a-1');
+        await settle();
+        getAssigneeById('a-2');
+        getAssigneeById('a-3');
+        await settle();
+        expect(handler).toHaveBeenCalledTimes(1);
+        finish(true);
+        await settle();
+        setUnknownAssigneeHandler(null);
     });
 });

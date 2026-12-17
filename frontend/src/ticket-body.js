@@ -19,7 +19,7 @@
  * Pure render functions; issue-detail-view.js owns the data and wiring.
  */
 
-import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
+import { escapeHtml, escapeAttr, formatTimeAgo, avatarInitial } from './utils.js';
 import { getStatusIcon } from './issue-list.js';
 import { renderCommentContent } from './rich-text.js';
 
@@ -117,7 +117,7 @@ const authorTitle = (author) => (author && author.is_agent
     : '');
 
 function renderComment(comment) {
-    const initial = escapeHtml((comment.author_name || 'U').charAt(0).toUpperCase());
+    const initial = avatarInitial(comment.author_name);
     return `
         <li class="comment timeline-comment">
             <div class="comment-avatar">${initial}</div>
