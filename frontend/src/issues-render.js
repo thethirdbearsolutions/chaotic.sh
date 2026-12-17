@@ -757,7 +757,8 @@ export function updateSprintBudgetBar(activeSprint) {
         return;
     }
 
-    const pct = budget > 0 ? Math.min((spent / budget) * 100, 100) : 0;
+    // A budget of 0 is in arrears as soon as anything is spent (CHT-2035).
+    const pct = budget > 0 ? Math.min((spent / budget) * 100, 100) : (spent > 0 ? 100 : 0);
     const isArrears = spent > budget;
     const isWarning = pct >= 80 && !isArrears;
     const fillClass = isArrears ? 'budget-over' : isWarning ? 'budget-warning' : '';

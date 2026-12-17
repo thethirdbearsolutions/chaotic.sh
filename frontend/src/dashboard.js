@@ -14,6 +14,7 @@ import { registerActions } from './event-delegation.js';
 import { getProjects, projectListState, loadProjects } from './projects.js';
 import { projectFilterState } from './project-team.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
+import { describeSprintBudget } from './sprint-budget.js';
 // State
 let myIssues = [];
 let dashboardActivities = [];
@@ -487,19 +488,7 @@ let sprintRowsExpanded = false;
 
 const SPRINT_STATUS_ORDER = ['done', 'in_review', 'in_progress', 'todo', 'backlog'];
 
-/**
- * Budget facts for one sprint. A null budget is unlimited; 0 is a real
- * budget (any spend is arrears), matching Sprint.in_arrears on the server.
- */
-export function describeSprintBudget(sprint) {
-    const spent = sprint.points_spent || 0;
-    const hasBudget = sprint.budget !== null && sprint.budget !== undefined;
-    const budget = hasBudget ? sprint.budget : null;
-    const overBudget = hasBudget && spent > budget;
-    const pct = hasBudget ? (budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : (spent > 0 ? 100 : 0)) : null;
-    const state = sprint.limbo ? 'limbo' : overBudget ? 'arrears' : (hasBudget && pct >= 80) ? 'near' : '';
-    return { spent, budget, hasBudget, overBudget, pct, state };
-}
+export { describeSprintBudget } from './sprint-budget.js';
 
 /**
  * Order sprints by how much they need someone: limbo, then arrears, then
