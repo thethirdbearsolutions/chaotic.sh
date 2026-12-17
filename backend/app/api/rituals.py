@@ -36,6 +36,7 @@ from app.oxyde_models.ritual import OxydeRitualRejection
 from app.services.ritual_service import (
     NothingToRejectError,
     RitualAlreadyResolvedError,
+    RitualNotApplicableError,
     RitualService,
 )
 from app.services.team_service import TeamService
@@ -537,6 +538,17 @@ async def attest_ritual_for_issue(
             detail="Ritual is not a ticket-level ritual (must be TICKET_CLOSE or TICKET_CLAIM)",
         )
 
+    # Whether it applies at all comes first (PR #685 review): asking for a
+    # note, or a human, for a ritual this ticket never needed sends an
+    # agent off to do work that counts for nothing.
+    try:
+        await ritual_service.check_applies(ritual, issue)
+    except RitualNotApplicableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": e.error_code, "message": str(e)},
+        )
+
     if ritual.approval_mode == ApprovalMode.GATE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -561,6 +573,11 @@ async def attest_ritual_for_issue(
             note=attestation_in.note,
             document_id=attestation_in.document_id,
             url=attestation_in.url,
+        )
+    except RitualNotApplicableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": e.error_code, "message": str(e)},
         )
     except ValueError as e:
         raise HTTPException(
@@ -628,6 +645,11 @@ async def complete_gate_ritual_for_issue(
             note=attestation_in.note,
             document_id=attestation_in.document_id,
             url=attestation_in.url,
+        )
+    except RitualNotApplicableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": e.error_code, "message": str(e)},
         )
     except ValueError as e:
         raise HTTPException(

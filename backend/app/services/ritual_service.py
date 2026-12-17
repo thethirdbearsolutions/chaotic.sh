@@ -89,6 +89,68 @@ class NothingToRejectError(Exception):
     no open request on a GATE (CHT-1606). The API answers 404."""
 
 
+_CONDITION_OPS = {"eq": "is", "in": "is one of", "gte": ">=", "lte": "<=", "contains": "include"}
+
+
+class RitualNotApplicableError(ValueError):
+    """Attesting a ticket ritual whose conditions leave the ticket out
+    (CHT-2016): not a failure to work around; the ritual was never
+    required there. The API answers 400 ``ritual_not_applicable``."""
+
+    error_code = "ritual_not_applicable"
+
+
+def _shown(value) -> str:
+    """A condition value as its author wrote it: JSON spelling for
+    true/false/null, a list as "a, b"."""
+    if isinstance(value, list):
+        return ", ".join(_shown(v) for v in value)
+    if isinstance(value, (bool, type(None))):
+        return json.dumps(value)
+    return str(value)
+
+
+def describe_conditions(raw) -> str:
+    """A ritual's stored conditions in words, for messages (CHT-2016):
+    {"estimate__gte": 5, "labels__contains": "ui"} reads
+    "estimate >= 5; labels include ui"."""
+    try:
+        conditions = json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except json.JSONDecodeError:
+        return "its conditions (unreadable)"
+    if not isinstance(conditions, dict) or not conditions:
+        return "its conditions"
+    parts = []
+    for key, value in conditions.items():
+        field, _, op = key.partition("__")
+        if op == "isnull":
+            parts.append(f"{field} is {'empty' if value else 'set'}")
+        elif op == "contains" and isinstance(value, list) and len(value) > 1:
+            parts.append(f"{field} include all of {_shown(value)}")
+        else:
+            parts.append(f"{field} {_CONDITION_OPS.get(op, op)} {_shown(value)}")
+    return "; ".join(parts)
+
+
+def unreadable_conditions(raw, fields, operators) -> str | None:
+    """Why stored conditions cannot be evaluated, or None (PR #685
+    review). Such a ritual applies to no ticket (it fails closed), which
+    reads like a condition the ticket fails unless it is said."""
+    try:
+        conditions = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return "they are not valid JSON"
+    if not isinstance(conditions, dict):
+        return "they are not a JSON object"
+    for key, value in conditions.items():
+        field, sep, op = key.partition("__")
+        if not sep or field not in fields or op not in operators:
+            return f"{key!r} is not a field__operator the server knows"
+        if op in ("gte", "lte") and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            return f"{key!r} needs a number, not {json.dumps(value)}"
+    return None
+
+
 class RitualService:
     """Service for ritual operations."""
 
@@ -239,6 +301,14 @@ class RitualService:
             since=since, since_label="the sprint's activation", scope=("sprint_id", sprint_id),
         )
 
+    async def check_applies(self, ritual: "OxydeRitual", issue: "OxydeIssue") -> None:
+        """Raise ``RitualNotApplicableError`` unless `ritual`'s conditions
+        hold for `issue`. Routes call it before asking for a note or a
+        human (PR #685 review): an agent should not do a ritual's work and
+        only then learn it never applied."""
+        loaded = await OxydeIssue.objects.prefetch("labels").filter(id=issue.id).first()
+        await self._validate_conditions_match(ritual, loaded or issue)
+
     async def _validate_conditions_match(
         self, ritual: "OxydeRitual", issue: "OxydeIssue"
     ) -> None:
@@ -249,9 +319,37 @@ class RitualService:
             return
         # _evaluate_conditions is a sync method that returns bool; do NOT await.
         if not self._evaluate_conditions(ritual, issue):
-            raise ValueError(
-                f"Ritual '{ritual.name}' conditions do not match issue "
-                f"{issue.identifier}; cannot attest."
+            # Not a failure to fix: the ritual does not apply to this
+            # ticket, so it never needed attesting. Say so, with what does
+            # (CHT-2016); "conditions do not match" sent agents looking for
+            # a workaround.
+            broken = unreadable_conditions(ritual.conditions, self.CONDITION_FIELDS, self.CONDITION_OPERATORS)
+            if broken:
+                raise RitualNotApplicableError(
+                    f"Ritual '{ritual.name}' applies to no ticket: its conditions cannot be read ({broken}), "
+                    f"so there is nothing to attest on {issue.identifier}. Fix them with "
+                    f"`chaotic ritual update {ritual.name} --conditions '...'`."
+                )
+            when = "close" if ritual.trigger == RitualTrigger.TICKET_CLOSE else "claim"
+            if ritual.trigger == RitualTrigger.TICKET_CLAIM and getattr(issue, "claimed_at", None):
+                still = f"{issue.identifier} is already claimed, so no claim ritual gates it now."
+            else:
+                pending = await self._pending_ticket_rituals(ritual.project_id, issue.id, ritual.trigger)
+                still = (
+                    f"{issue.identifier}'s pending {when} rituals are: {', '.join(r.name for r in pending)}."
+                    if pending else f"{issue.identifier} has no pending {when} rituals."
+                )
+            conditions = json.loads(ritual.conditions)
+            unestimated = (
+                f" {issue.identifier} has no estimate."
+                if issue.estimate is None and any(
+                    k.startswith("estimate__") and not k.endswith("__isnull") for k in conditions
+                ) else ""
+            )
+            raise RitualNotApplicableError(
+                f"Ritual '{ritual.name}' does not apply to {issue.identifier} "
+                f"(it applies only to tickets where {describe_conditions(ritual.conditions)}), "
+                f"so there is nothing to attest.{unestimated} {still}"
             )
 
     async def _validate_group_selection(
@@ -966,6 +1064,10 @@ class RitualService:
 
         if not conditions:
             return True
+        if not isinstance(conditions, dict):
+            # Not a field__operator map: applies to no ticket (fails
+            # closed, like an unknown field) instead of a 500.
+            return False
 
         # Get label names — labels are loaded via prefetch or manual attachment
         labels = getattr(issue, 'labels', []) or []
@@ -1256,8 +1358,9 @@ class RitualService:
                 f"Ritual '{ritual.name}' is GATE mode. "
                 "Use complete_gate_ritual_for_issue to perform it."
             )
-        self._validate_note(ritual, note)
+        # Whether it applies comes before the note (PR #685 review).
         await self._validate_conditions_match(ritual, issue)
+        self._validate_note(ritual, note)
         await self._validate_group_selection(ritual, issue_id, issue)
         artifact_ref = await self._validate_artifact(
             ritual, user_id, document_id=document_id, url=url,
@@ -1551,8 +1654,9 @@ class RitualService:
                 "Use attest_for_issue instead."
             )
         await self._validate_not_agent_for_gate(ritual, user_id)
-        self._validate_note(ritual, note)
+        # Whether it applies comes before the note (PR #685 review).
         await self._validate_conditions_match(ritual, issue)
+        self._validate_note(ritual, note)
         await self._validate_group_selection(ritual, issue_id, issue)
         artifact_ref = await self._validate_artifact(
             ritual, user_id, document_id=document_id, url=url,
