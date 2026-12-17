@@ -1018,7 +1018,7 @@ describe('handleUpdateBudget', () => {
         expect(api.updateSprint).toHaveBeenCalledWith('s1', { name: 'Renamed' });
     });
 
-    it('a budget of 0 opens as 0 and an unchanged save keeps it, planned scope too (CHT-2035)', async () => {
+    it('a budget of 0 opens as 0 and an unchanged save with the planned scope writes nothing (CHT-2035)', async () => {
         showEditBudgetModal('s1', 'Sprint 1', 0, 'p1');
         expect(document.getElementById('sprint-budget').value).toBe('0');
         api.updateSprint.mockClear();
@@ -1036,6 +1036,40 @@ describe('handleUpdateBudget', () => {
 
         expect(api.updateSprint).toHaveBeenCalledTimes(1);
         expect(api.updateSprint).toHaveBeenCalledWith('s1', { name: 'Sprint 1' });
+    });
+
+    it('planned scope still gives other planned sprints an unchanged budget, skipping those that have it (CHT-2035)', async () => {
+        showEditBudgetModal('s1', 'Sprint 1', 20, 'p1');
+        api.updateSprint.mockClear();
+        api.updateSprint.mockResolvedValue({});
+        api.getCurrentSprint.mockResolvedValue({});
+        api.getSprints.mockResolvedValue([]);
+        api.getLimboStatus.mockResolvedValue({ in_limbo: false });
+        setSprints([
+            { id: 's1', name: 'Sprint 1', status: 'active', budget: 20, project_id: 'p1' },
+            { id: 's2', name: 'Sprint 2', status: 'planned', budget: 15, project_id: 'p1' },
+            { id: 's3', name: 'Sprint 3', status: 'planned', budget: 20, project_id: 'p1' },
+        ]);
+        document.querySelector('input[name="budget-scope"][value="planned"]').checked = true;
+
+        await handleUpdateBudget({ preventDefault: vi.fn() }, 's1', 'p1');
+
+        expect(api.updateSprint).toHaveBeenCalledWith('s2', { budget: 20 });
+        expect(api.updateSprint).not.toHaveBeenCalledWith('s3', expect.anything());
+    });
+
+    it('refuses to copy a budget of 0 to the project default, before saving anything (CHT-2035)', async () => {
+        showEditBudgetModal('s1', 'Sprint 1', 0, 'p1');
+        api.updateSprint.mockClear();
+        api.updateProject.mockClear();
+        document.getElementById('sprint-name').value = 'Renamed';
+        document.querySelector('input[name="budget-scope"][value="default"]').checked = true;
+
+        await handleUpdateBudget({ preventDefault: vi.fn() }, 's1', 'p1');
+
+        expect(api.updateSprint).not.toHaveBeenCalled();
+        expect(api.updateProject).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining('budget of 0'), 'error');
     });
 
     it('unchanged unlimited budget is not sent', async () => {
@@ -1435,6 +1469,16 @@ describe('describeSprintSpan / renderSprintBurndown (CHT-1366)', () => {
     it('describes an open sprint as days so far, never fewer than one', () => {
         const justNow = new Date(Date.now() - 60_000).toISOString();
         expect(describeSprintSpan({ activated_at: justNow, closed_at: null })).toMatch(/1 day so far$/);
+    });
+
+    it('renders a budget of 0 without NaN: full bar, in arrears once spent (CHT-2035)', () => {
+        const spent = renderSprintBurndown({ budget: 0, points_spent: 1, limbo: false, activated_at: null });
+        expect(spent).not.toContain('NaN');
+        expect(spent).toContain('width: 100%');
+        expect(spent).toContain('in arrears by 1 pt');
+        const empty = renderSprintBurndown({ budget: 0, points_spent: 0, limbo: false, activated_at: null });
+        expect(empty).not.toContain('NaN');
+        expect(empty).toContain('width: 0%');
     });
 
     it('renders points against budget as a progress bar, not a chart', () => {

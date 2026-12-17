@@ -279,7 +279,8 @@ export function renderSprintBurndown(sprint) {
     const total = sprint.budget;
     const spent = sprint.points_spent || 0;
     const remaining = Math.max(total - spent, 0);
-    const pct = Math.min(Math.round((spent / total) * 100), 100);
+    // describeSprintBudget handles a budget of 0 (0/0 is no NaN, CHT-2035).
+    const { pct } = describeSprintBudget(sprint);
     const stateClass = spent > total ? ' arrears' : (sprint.limbo ? ' limbo' : '');
     const stateNote = spent > total
         ? `in arrears by ${spent - total} pt${spent - total === 1 ? '' : 's'}: close the sprint to continue`
@@ -691,6 +692,13 @@ export async function handleUpdateBudget(event, sprintId, projectId) {
     const originalBudget = openedWith ? parseInt(openedWith) : null;
     const budgetChanged = budget !== originalBudget;
     const sprint = sprints.find(s => s.id === sprintId);
+    // A budget of 0 can only come from old data: the server takes 1 or
+    // more. Copying it to other sprints or the project default would be
+    // refused halfway through, after this sprint was saved (CHT-2035).
+    if (budget === 0 && scope !== 'this') {
+        showToast('A budget of 0 can\'t be given to other sprints or the project default; use 1 or more, or leave it empty for unlimited.', 'error');
+        return false;
+    }
 
     try {
         const updateData = {};
@@ -708,12 +716,13 @@ export async function handleUpdateBudget(event, sprintId, projectId) {
             await api.updateSprint(sprintId, updateData);
         }
 
-        if (scope === 'planned' && budgetChanged) {
+        if (scope === 'planned') {
             // An explicit choice to give the other planned sprints this
-            // budget by hand. Only a budget that changed: saving a name
-            // with this scope left selected must not overwrite theirs
-            // (CHT-2035: it cleared a budget of 0 to unlimited).
-            const plannedSprints = sprints.filter(s => s.status === 'planned' && s.id !== sprintId);
+            // budget by hand, even when this sprint's is unchanged. A
+            // sprint that already has it is left alone, so it is not
+            // marked set by hand for nothing (CHT-2035).
+            const plannedSprints = sprints.filter(s => s.status === 'planned' && s.id !== sprintId
+                && (s.budget ?? null) !== budget);
             for (const planned of plannedSprints) {
                 await api.updateSprint(planned.id, { budget });
             }
