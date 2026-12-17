@@ -2220,6 +2220,54 @@ describe('issue-detail-view', () => {
             getMembers.mockReturnValue([]);
         });
 
+        it('repaints when members load and the viewer is not an admin (CHT-2024)', async () => {
+            getMembers.mockReturnValue([]);
+            api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting], completed_rituals: [] });
+            await viewIssue('issue-1');
+            expect(needsYou().length).toBe(1);
+            expect(gate().querySelector('[data-action="approve-ticket-ritual"]')).not.toBeNull();
+
+            getMembers.mockReturnValue([{ user_id: 'human-1', role: 'member' }]);
+            window.dispatchEvent(new CustomEvent('chaotic:members-loaded'));
+
+            expect(needsYou().length).toBe(0);
+            expect(gate().querySelector('[data-action="approve-ticket-ritual"]')).toBeNull();
+            // Quiet: the viewer did nothing, so focus and the live region stay put.
+            expect(gate().contains(document.activeElement)).toBe(false);
+            expect(document.getElementById('ticket-gate-live')?.textContent || '').toBe('');
+            getMembers.mockReturnValue([]);
+        });
+
+        it('keeps focus on the gate and announces when the button focused is removed (PR #686 review)', async () => {
+            getMembers.mockReturnValue([]);
+            api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting], completed_rituals: [] });
+            await viewIssue('issue-1');
+            gate().querySelector('[data-action="approve-ticket-ritual"]').focus();
+
+            getMembers.mockReturnValue([{ user_id: 'human-1', role: 'member' }]);
+            window.dispatchEvent(new CustomEvent('chaotic:members-loaded'));
+
+            expect(gate().querySelector('[data-action="approve-ticket-ritual"]')).toBeNull();
+            expect(document.activeElement).not.toBe(document.body);
+            expect(gate().contains(document.activeElement)).toBe(true);
+            expect(document.getElementById('ticket-gate-live')?.textContent || '').not.toBe('');
+            getMembers.mockReturnValue([]);
+        });
+
+        it('leaves the gate alone when members load and the answer is the same (CHT-2024)', async () => {
+            getMembers.mockReturnValue([]);
+            api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting], completed_rituals: [] });
+            await viewIssue('issue-1');
+            const approve = gate().querySelector('[data-action="approve-ticket-ritual"]');
+
+            getMembers.mockReturnValue([{ user_id: 'human-1', role: 'admin' }]);
+            window.dispatchEvent(new CustomEvent('chaotic:members-loaded'));
+
+            expect(gate().querySelector('[data-action="approve-ticket-ritual"]')).toBe(approve);
+            expect(document.activeElement).not.toBe(approve);
+            getMembers.mockReturnValue([]);
+        });
+
         it('offers one step at a time, with the next one named after it', async () => {
             const second = { ...awaiting, id: 'rit-2', name: 'docs-review' };
             api.getTicketRitualsStatus.mockResolvedValue({ pending_rituals: [awaiting, second], completed_rituals: [] });
