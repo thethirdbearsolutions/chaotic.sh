@@ -80,9 +80,43 @@ export function onAssigneesChanged(render) {
     return () => assigneeListeners.delete(render);
 }
 
+let unknownAssigneeHandler = null;
+const askedAbout = new Set();
+let unknownQueued = false;
+
+/**
+ * What to do when an issue names an assignee the loaded list lacks: an
+ * agent created or a person who joined since it loaded (CHT-2002).
+ * teams.js reloads the members and agents, which rebuilds the list and
+ * repaints the views through onAssigneesChanged.
+ * @param {Function|null} handler
+ */
+export function setUnknownAssigneeHandler(handler) {
+    unknownAssigneeHandler = handler;
+}
+
+function noteUnknownAssignee(assigneeId) {
+    // Not before the list first loads (that load is on its way), and once
+    // per id, so an assignee the server no longer lists cannot loop.
+    if (!unknownAssigneeHandler || !assignees.length || askedAbout.has(assigneeId)) return;
+    askedAbout.add(assigneeId);
+    if (unknownQueued) return;
+    unknownQueued = true;
+    queueMicrotask(() => {
+        unknownQueued = false;
+        try {
+            unknownAssigneeHandler?.();
+        } catch (e) {
+            console.error('Unknown-assignee handler error:', e);
+        }
+    });
+}
+
 export function getAssigneeById(assigneeId) {
     if (!assigneeId) return null;
-    return assignees.find(a => a.id === assigneeId) || null;
+    const found = assignees.find(a => a.id === assigneeId) || null;
+    if (!found) noteUnknownAssignee(assigneeId);
+    return found;
 }
 
 export function formatAssigneeName(assignee) {
@@ -203,4 +237,5 @@ export function selectAssigneeFilter(assigneeId) {
  */
 export function resetAssignees() {
     assignees = [];
+    askedAbout.clear();
 }

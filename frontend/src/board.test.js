@@ -29,6 +29,7 @@ vi.mock('./assignees.js', () => ({
     getAssigneeById: vi.fn((id) => assigneeState.known[id] || null),
     formatAssigneeName: vi.fn((a) => a?.name || null),
     onAssigneesChanged: vi.fn((fn) => { assigneeState.listeners.push(fn); return () => {}; }),
+    setUnknownAssigneeHandler: vi.fn(),
 }));
 
 vi.mock('./url-helpers.js', () => ({

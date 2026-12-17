@@ -102,9 +102,11 @@ vi.mock('./ws.js', () => ({
 
 const mockUpdateAssigneeFilter = vi.fn();
 const mockBuildAssignees = vi.fn();
+const unknownAssignee = vi.hoisted(() => ({ handler: null }));
 vi.mock('./assignees.js', () => ({
   updateAssigneeFilter: (...args) => mockUpdateAssigneeFilter(...args),
   buildAssignees: (...args) => mockBuildAssignees(...args),
+  setUnknownAssigneeHandler: (fn) => { unknownAssignee.handler = fn; },
 }));
 
 vi.mock('./inbox.js', () => ({
@@ -384,6 +386,22 @@ describe('selectTeam', () => {
     await selectTeam({ id: 'team-1', name: 'Test' }, false);
     expect(mockNavigateTo).toHaveBeenCalledWith('my-issues');
     expect(mockHandleRoute).not.toHaveBeenCalled();
+  });
+});
+
+describe('unknown assignee (CHT-2002)', () => {
+  it('reloads the members and agents, quietly', async () => {
+    setCurrentTeam({ id: 'team-u', name: 'U' });
+    api.getTeamMembers.mockResolvedValue([]);
+    mockLoadTeamAgentsQuiet.mockClear();
+    api.getTeamMembers.mockClear();
+
+    unknownAssignee.handler();
+    await Promise.resolve();
+
+    expect(api.getTeamMembers).toHaveBeenCalledWith('team-u');
+    expect(mockLoadTeamAgentsQuiet).toHaveBeenCalled();
+    setCurrentTeam(null);
   });
 });
 

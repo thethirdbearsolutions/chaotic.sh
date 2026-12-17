@@ -13,7 +13,7 @@ import { loadProjects, setProjects, updateProjectFilters, chooseCurrentProject }
 import { loadTeamAgentsQuiet, setAgents } from './agents.js';
 import { importIssueStore } from './issue-store.js';
 import { connectWebSocket } from './ws.js';
-import { buildAssignees, updateAssigneeFilter } from './assignees.js';
+import { buildAssignees, updateAssigneeFilter, setUnknownAssigneeHandler } from './assignees.js';
 import { getAgents } from './agents.js';
 import { refreshInboxUnreadCount } from './inbox.js';
 
@@ -158,6 +158,14 @@ let loadedTeamId = null;
 export function teamDataLoadedFor() {
   return loadedTeamId && loadedTeamId === getCurrentTeam()?.id ? loadedTeamId : null;
 }
+
+// An issue assigned to someone the loaded list lacks (an agent created, a
+// person who joined, since it loaded): reload both lists, quietly, and the
+// views repaint with them (CHT-2002).
+setUnknownAssigneeHandler(() => {
+  loadTeamMembersQuiet({ silent: true });
+  loadTeamAgentsQuiet();
+});
 
 /** Test hook. */
 export function resetTeamDataLoaded() {

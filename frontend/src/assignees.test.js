@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
     buildAssignees,
     onAssigneesChanged,
+    setUnknownAssigneeHandler,
     getAssigneeById,
     formatAssigneeName,
     formatAssigneeOptionLabel,
@@ -222,5 +223,34 @@ describe('onAssigneesChanged (CHT-2002)', () => {
         await Promise.resolve();
         expect(other).toHaveBeenCalledTimes(1);
         errors.mockRestore();
+    });
+});
+
+describe('an unknown assignee asks for the lists again (CHT-2002)', () => {
+    beforeEach(() => resetAssignees());
+
+    it('calls the handler once per burst, and once per id', async () => {
+        const handler = vi.fn();
+        setUnknownAssigneeHandler(handler);
+        buildAssignees(() => [{ user_id: 'u-1', user_name: 'Ada' }], () => []);
+        expect(getAssigneeById('u-1')).not.toBeNull();
+        expect(getAssigneeById('a-new')).toBeNull();
+        expect(getAssigneeById('a-other')).toBeNull();
+        await Promise.resolve();
+        expect(handler).toHaveBeenCalledTimes(1);
+
+        getAssigneeById('a-new');
+        await Promise.resolve();
+        expect(handler).toHaveBeenCalledTimes(1);
+        setUnknownAssigneeHandler(null);
+    });
+
+    it('does not ask before the lists first load', async () => {
+        const handler = vi.fn();
+        setUnknownAssigneeHandler(handler);
+        expect(getAssigneeById('a-new')).toBeNull();
+        await Promise.resolve();
+        expect(handler).not.toHaveBeenCalled();
+        setUnknownAssigneeHandler(null);
     });
 });
