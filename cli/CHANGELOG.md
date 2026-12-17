@@ -29,7 +29,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, the Sprints page now shows a sprint budget of 0 as "0 / 0 points" and marks it in arrears once anything is spent, as the server and the Dashboard already did, instead of "No budget set". Saving Edit Sprint with "planned sprints" selected no longer resets their budgets when you didn't change it (CHT-2035).
+- In the web app, the Sprints page now shows a sprint budget of 0 as "0 / 0 points" and marks the sprint in arrears (over budget) once anything is spent, as the Dashboard does. It used to say "No budget set" (CHT-2035).
+- In the web app, saving the Edit Sprint dialog with "This sprint + planned sprints" chosen no longer resets the planned sprints' budgets when you left the budget field unchanged (CHT-2035).
 - Attesting or completing a ritual whose conditions leave the ticket out now says the ritual doesn't apply, before asking for a note, names its conditions (e.g. "estimate >= 5") and lists the ticket's pending rituals of that kind, with error code `ritual_not_applicable`. It used to say "conditions do not match". Applies to `chaotic ritual attest` and the MCP `ritual_attest` tool (CHT-2016).
 - Making one issue block or duplicate another now removes a plain "relates to" between them the other way round (often added because a description mentions the other issue), so the issue no longer lists that neighbour twice. A "relates to" asked for on a pair already related changes nothing and answers with the existing relation (CHT-2015).
 - `chaotic issue update X --status todo --blocked-by A --blocked-by B` no longer drops the status change when a relation is refused (a cycle, a conflicting relation). Fields go first, then each relation; the command exits non-zero naming each refused one (`relation_refused` under `--json`). An unknown issue, parent, sprint or label now changes nothing (CHT-2014).
