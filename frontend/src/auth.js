@@ -207,7 +207,8 @@ export function updateUserInfo() {
     } else {
       // Default: first letter of name
       avatarEl.className = 'avatar-small';
-      avatarEl.textContent = user.name.charAt(0).toUpperCase();
+      // A whole code point, so an emoji-first name shows the emoji (CHT-2005).
+      avatarEl.textContent = Array.from(user.name || 'U')[0].toUpperCase();
     }
   }
 }
