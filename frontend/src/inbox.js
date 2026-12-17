@@ -26,6 +26,7 @@ import { renderArtifact, earlierRejection, isAwaitingApproval } from './ticket-g
 import { renderApprovalActions } from './components/approval-actions.js';
 import { showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
 import { loadLimboStatus } from './sprints.js';
+import { stripMarkdown } from './plain-text.js';
 
 const KIND_LABELS = {
     gate_pending: 'Gate pending',
@@ -1659,7 +1660,7 @@ function renderInboxRow(entry) {
                     <span class="inbox-row-text">
                         <span class="inbox-row-title">${escapeHtml(entry.title)}</span>
                         ${settled ? `<span class="inbox-row-resolved-tag">${CHECK_ICON}Resolved<span class="sr-only">: nothing is waiting on you</span></span>` : ''}
-                        ${!isExpanded && entry.body ? `<span class="inbox-row-body">${escapeHtml(entry.body)}</span>` : ''}
+                        ${!isExpanded && entry.body ? `<span class="inbox-row-body">${escapeHtml(stripMarkdown(entry.body))}</span>` : ''}
                     </span>
                 </button>
                 ${isExpanded ? renderExpandedPanel(entry, sourceRef, panelId) : ''}

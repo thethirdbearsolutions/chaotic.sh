@@ -29,6 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, the one-line preview on a collapsed Inbox row now reads as plain text: bold, links, code and code blocks in a comment or attestation note no longer show their `**`, brackets or backticks. The expanded row still shows the formatted text (CHT-2048).
 - `chaotic agent reactivate` no longer brings back an agent whose name another active agent or a person in the team now has (often taken while it was deactivated), which left an @mention of that name reaching nobody. It refuses (409) and asks you to rename the returning agent first with `chaotic agent update --name` (CHT-1990).
 - After an issue moves to another project, an agent limited to the new project no longer sees the old project's sprint names in the issue's history, the team feed or the epic overview; those entries show no sprint. `chaotic activity` now names the sprint in sprint changes, e.g. "into Sprint 4", instead of printing its id (CHT-2131).
 - When a ticket's check needs an agent's note and then a person's approval (a ritual in review mode), the agent is now told that writing the note approves nothing: a person approves or rejects it next. Start and close refusals say so, listing those checks under `review_unattested`; `chaotic ritual attest` says what follows (CHT-2133).

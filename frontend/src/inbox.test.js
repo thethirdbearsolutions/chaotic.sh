@@ -192,6 +192,13 @@ describe('renderInbox', () => {
         expect(html).toContain('inbox-row-unread');
     });
 
+    it('previews a markdown body as plain text (CHT-2048)', () => {
+        getInboxEntries.mockReturnValue([{ ...ENTRY, body: '**Ran** `just ci`: see [the log](https://example.com/log)\n```\nok\n```' }]);
+        renderInbox();
+        const preview = document.querySelector('#inbox-list .inbox-row-body').textContent;
+        expect(preview).toBe('Ran just ci: see the log ok');
+    });
+
     it('does not mark read entries as unread', () => {
         getInboxEntries.mockReturnValue([{ ...ENTRY, read_at: '2026-07-06T13:00:00Z' }]);
         renderInbox();
