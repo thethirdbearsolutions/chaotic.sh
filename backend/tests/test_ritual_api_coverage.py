@@ -1108,11 +1108,14 @@ class TestAttestRitualThatDoesNotApply:
         )
 
         assert response.status_code == 400, response.text
-        detail = response.json()["detail"]
+        body = response.json()["detail"]
+        assert body["error_code"] == "ritual_not_applicable"
+        detail = body["message"]
         assert f"'design-review' does not apply to {test_issue.identifier}" in detail
         assert "estimate >= 5" in detail
         assert "nothing to attest" in detail
-        assert "pending close rituals are: write-tests" in detail
+        assert f"{test_issue.identifier} has no estimate." in detail
+        assert f"{test_issue.identifier}'s pending close rituals are: write-tests" in detail
         assert "conditions do not match" not in detail
 
     async def test_no_pending_claim_rituals(self, client, auth_headers, test_project, test_issue, db):
@@ -1128,15 +1131,16 @@ class TestAttestRitualThatDoesNotApply:
         )
 
         assert response.status_code == 400, response.text
-        detail = response.json()["detail"]
-        assert "labels includes ui and priority is one of high, urgent" in detail
-        assert "no pending claim rituals" in detail
+        detail = response.json()["detail"]["message"]
+        assert "labels include all of ui; priority is one of high, urgent" in detail
+        assert f"{test_issue.identifier} has no pending claim rituals" in detail
+        assert "has no estimate" not in detail
 
 
 def test_describe_conditions_forms():
     from app.services.ritual_service import describe_conditions
 
     assert describe_conditions('{"estimate__isnull": true}') == "estimate is empty"
-    assert describe_conditions({"estimate__isnull": False, "status__eq": "todo"}) == "estimate is set and status is todo"
+    assert describe_conditions({"estimate__isnull": False, "status__eq": "todo"}) == "estimate is set; status is todo"
     assert describe_conditions("not json") == "its conditions (unreadable)"
     assert describe_conditions("{}") == "its conditions"

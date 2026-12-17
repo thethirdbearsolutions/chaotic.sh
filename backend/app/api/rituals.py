@@ -36,6 +36,7 @@ from app.oxyde_models.ritual import OxydeRitualRejection
 from app.services.ritual_service import (
     NothingToRejectError,
     RitualAlreadyResolvedError,
+    RitualNotApplicableError,
     RitualService,
 )
 from app.services.team_service import TeamService
@@ -562,6 +563,11 @@ async def attest_ritual_for_issue(
             document_id=attestation_in.document_id,
             url=attestation_in.url,
         )
+    except RitualNotApplicableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": e.error_code, "message": str(e)},
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -628,6 +634,11 @@ async def complete_gate_ritual_for_issue(
             note=attestation_in.note,
             document_id=attestation_in.document_id,
             url=attestation_in.url,
+        )
+    except RitualNotApplicableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": e.error_code, "message": str(e)},
         )
     except ValueError as e:
         raise HTTPException(

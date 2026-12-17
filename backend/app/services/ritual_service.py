@@ -89,13 +89,21 @@ class NothingToRejectError(Exception):
     no open request on a GATE (CHT-1606). The API answers 404."""
 
 
-_CONDITION_OPS = {"eq": "is", "in": "is one of", "gte": ">=", "lte": "<=", "contains": "includes"}
+_CONDITION_OPS = {"eq": "is", "in": "is one of", "gte": ">=", "lte": "<=", "contains": "include all of"}
+
+
+class RitualNotApplicableError(ValueError):
+    """Attesting a ticket ritual whose conditions leave the ticket out
+    (CHT-2016): not a failure to work around; the ritual was never
+    required there. The API answers 400 ``ritual_not_applicable``."""
+
+    error_code = "ritual_not_applicable"
 
 
 def describe_conditions(raw) -> str:
     """A ritual's stored conditions in words, for messages (CHT-2016):
     {"estimate__gte": 5, "labels__contains": "ui"} reads
-    "estimate >= 5 and labels includes ui"."""
+    "estimate >= 5; labels include all of ui"."""
     try:
         conditions = json.loads(raw) if isinstance(raw, str) else (raw or {})
     except json.JSONDecodeError:
@@ -110,7 +118,7 @@ def describe_conditions(raw) -> str:
             parts.append(f"{field} is {'empty' if value else 'set'}")
         else:
             parts.append(f"{field} {_CONDITION_OPS.get(op, op)} {shown}")
-    return " and ".join(parts)
+    return "; ".join(parts)
 
 
 class RitualService:
@@ -280,13 +288,17 @@ class RitualService:
             pending = await self._pending_ticket_rituals(ritual.project_id, issue.id, ritual.trigger)
             when = "close" if ritual.trigger == RitualTrigger.TICKET_CLOSE else "claim"
             still = (
-                f"Its pending {when} rituals are: {', '.join(r.name for r in pending)}."
-                if pending else f"It has no pending {when} rituals."
+                f"{issue.identifier}'s pending {when} rituals are: {', '.join(r.name for r in pending)}."
+                if pending else f"{issue.identifier} has no pending {when} rituals."
             )
-            raise ValueError(
+            unestimated = (
+                f" {issue.identifier} has no estimate." if issue.estimate is None and "estimate__" in (ritual.conditions or "")
+                else ""
+            )
+            raise RitualNotApplicableError(
                 f"Ritual '{ritual.name}' does not apply to {issue.identifier} "
                 f"(it applies only to tickets where {describe_conditions(ritual.conditions)}), "
-                f"so there is nothing to attest. {still}"
+                f"so there is nothing to attest.{unestimated} {still}"
             )
 
     async def _validate_group_selection(
