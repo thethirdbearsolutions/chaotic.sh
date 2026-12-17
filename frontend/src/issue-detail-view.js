@@ -481,6 +481,8 @@ export function scrollToTicketGate() {
 // The ticket whose gate is painted now, so a re-render after the viewer
 // acts (approve, sign off, send back) can be told from a first paint.
 let paintedGateIssueId = null;
+// Whether that paint offered the viewer the human step (CHT-2024).
+let paintedGateCanAct = null;
 
 // The member list decides whether the viewer may approve (an empty list
 // shows the step to any human): repaint the open ticket's gate when it
@@ -489,21 +491,25 @@ let paintedGateIssueId = null;
 function onMembersLoaded() {
     const shown = getCurrentDetailIssue()?.id;
     if (!shown || paintedGateIssueId !== shown) return;
-    renderTicketRituals(shown);
+    // Only when the answer changed, and quietly: the viewer did nothing,
+    // so focus stays where it is and nothing is announced (PR loop).
+    if (canApproveAttestations() === paintedGateCanAct) return;
+    renderTicketRituals(shown, { quiet: true });
 }
 
 if (typeof window !== 'undefined') {
     window.addEventListener('chaotic:members-loaded', onMembersLoaded);
 }
 
-export function renderTicketRituals(issueId) {
+export function renderTicketRituals(issueId, { quiet = false } = {}) {
     const panel = document.getElementById('ticket-gate');
     const bar = document.getElementById('ticket-gate-sticky');
-    const repaint = !!panel && panel.dataset.issueId === issueId && paintedGateIssueId === issueId;
+    const repaint = !quiet && !!panel && panel.dataset.issueId === issueId && paintedGateIssueId === issueId;
     const active = document.activeElement;
     const focusWasHere = !!panel && !!active && (panel.contains(active) || active === document.body);
     const status = currentTicketRituals;
     const canAct = canApproveAttestations();
+    paintedGateCanAct = canAct;
     const issue = getCurrentDetailIssue();
     const shown = issue && issue.id === issueId ? issue : null;
     const assignee = shown?.assignee_id ? getAssigneeById(shown.assignee_id) : null;
