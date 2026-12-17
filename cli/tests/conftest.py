@@ -26,8 +26,15 @@ os.environ.pop("CHAOTIC_HOME", None)
 
 
 class _FakeAPIError(Exception):
-    """Fake APIError for testing when cli.client is mocked."""
-    pass
+    """Fake APIError for testing when cli.client is mocked. Takes the real
+    one's keyword arguments, so code that re-raises an APIError with more
+    context works under it too."""
+
+    def __init__(self, message="", status_code=None, detail=None, error_code=None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
+        self.error_code = error_code
 
 
 @pytest.fixture(autouse=True)
