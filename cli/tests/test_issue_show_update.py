@@ -883,6 +883,96 @@ class TestIssueUpdateRelations:
         assert 'Related to' in result.output
 
 
+class TestIssueUpdateRelationOrder:
+    """CHT-2014: identifiers resolve before any write, the field update goes
+    first, and a refused relation is reported without losing the rest."""
+
+    def _issues(self, mock_issue, *others):
+        return MagicMock(side_effect=[mock_issue, *others])
+
+    def test_fields_are_sent_before_relations(self, cli_runner, mock_issue):
+        from cli.main import cli, client
+
+        calls = []
+        client.get_issue_by_identifier = self._issues(mock_issue, {"id": "b-50", "identifier": "CHT-50"})
+        client.update_issue = MagicMock(side_effect=lambda *a, **k: calls.append("update") or {})
+        client.create_relation = MagicMock(side_effect=lambda *a: calls.append("relation"))
+
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-100', '--blocked-by', 'CHT-50', '--status', 'todo'])
+
+        assert result.exit_code == 0, result.output
+        assert calls == ["update", "relation"]
+
+    def test_a_refused_relation_keeps_the_field_update_and_the_others(self, cli_runner, mock_issue):
+        from cli.main import cli, client, APIError
+
+        client.get_issue_by_identifier = self._issues(
+            mock_issue, {"id": "b-a", "identifier": "CHT-1"}, {"id": "b-b", "identifier": "CHT-2"},
+        )
+        client.update_issue = MagicMock(return_value={})
+
+        def relate(blocker, blocked, kind):
+            if blocker == "b-a":
+                raise APIError("Creating this relation would form a cycle")
+
+        client.create_relation = MagicMock(side_effect=relate)
+
+        result = cli_runner.invoke(cli, [
+            'issue', 'update', 'CHT-100', '--blocked-by', 'CHT-1', '--blocked-by', 'CHT-2', '--status', 'todo',
+        ])
+
+        assert result.exit_code != 0
+        client.update_issue.assert_called_once_with('issue-uuid-123', status='todo')
+        assert client.create_relation.call_count == 2
+        assert 'was updated, but this relation was refused' in result.output
+        assert 'blocked by CHT-1' in result.output and 'cycle' in result.output
+        assert 'Blocked by CHT-2' in result.output
+
+    def test_only_a_refused_relation_says_nothing_changed(self, cli_runner, mock_issue):
+        from cli.main import cli, client, APIError
+
+        client.get_issue_by_identifier = self._issues(mock_issue, {"id": "r-60", "identifier": "CHT-60"})
+        client.update_issue = MagicMock()
+        client.create_relation = MagicMock(side_effect=APIError("conflict"))
+
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-100', '--relates-to', 'CHT-60'])
+
+        assert result.exit_code != 0
+        assert 'was not changed' in result.output
+        client.update_issue.assert_not_called()
+
+    def test_an_unknown_identifier_writes_nothing(self, cli_runner, mock_issue):
+        from cli.main import cli, client, APIError
+
+        client.get_issue_by_identifier = self._issues(
+            mock_issue, {"id": "b-a", "identifier": "CHT-1"}, APIError("Issue not found"),
+        )
+        client.update_issue = MagicMock()
+        client.create_relation = MagicMock()
+
+        result = cli_runner.invoke(cli, [
+            'issue', 'update', 'CHT-100', '--blocked-by', 'CHT-1', '--blocked-by', 'CHT-404', '--status', 'todo',
+        ])
+
+        assert result.exit_code != 0
+        client.update_issue.assert_not_called()
+        client.create_relation.assert_not_called()
+
+    def test_itself_is_refused_before_any_write(self, cli_runner, mock_issue):
+        from cli.main import cli, client
+
+        client.get_issue_by_identifier = self._issues(mock_issue, mock_issue)
+        client.update_issue = MagicMock()
+        client.create_relation = MagicMock()
+
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-100', '--blocked-by', 'CHT-100', '--status', 'todo'])
+
+        assert result.exit_code != 0
+        assert 'itself' in result.output
+        client.update_issue.assert_not_called()
+        client.create_relation.assert_not_called()
+
+
 class TestIssueUpdateRituals:
     """Tests for issue update --unceremoniously-attest-all-rituals (CHT-887)."""
 

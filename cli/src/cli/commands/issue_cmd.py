@@ -1276,20 +1276,19 @@ def register(cli):
                     raise click.ClickException("No project context. Set a project with 'chaotic project use <id>' or specify a sprint ID directly.")
                 data["sprint_id"] = m.resolve_sprint_id(sprint, project_id)
 
-        # Create relations if specified (CHT-843, CHT-844)
-        relations_modified = False
-        for blocker_id in blocked_by:
-            blocker = _client().get_issue_by_identifier(blocker_id)
-            _client().create_relation(blocker["id"], iss["id"], "blocks")
-            console.print(f"[dim]  Blocked by {esc(blocker_id)}[/dim]")
-            relations_modified = True
-        for related_id in relates_to:
-            related = _client().get_issue_by_identifier(related_id)
-            _client().create_relation(iss["id"], related["id"], "relates_to")
-            console.print(f"[dim]  Related to {esc(related_id)}[/dim]")
-            relations_modified = True
+        # Relations (CHT-843, CHT-844): every identifier is resolved before
+        # anything is written, and the relations are written after the
+        # field update, so a refused relation (a cycle, a conflicting
+        # relation) no longer leaves the fields unsent (CHT-2014).
+        blockers = [(ref, _client().get_issue_by_identifier(ref)) for ref in blocked_by]
+        related = [(ref, _client().get_issue_by_identifier(ref)) for ref in relates_to]
+        for ref, other in blockers + related:
+            if other["id"] == iss["id"]:
+                raise click.ClickException(
+                    f"An issue cannot be related to itself ({ref}); nothing was updated."
+                )
 
-        if not data and not labels_modified and not relations_modified:
+        if not data and not labels_modified and not blockers and not related:
             if attest_specs:
                 # Attestation-only invocation (CHT-1326): the attests above
                 # already did the work (and may have fired the one-step
@@ -1303,6 +1302,30 @@ def register(cli):
         if data:
             _report_close_followups(_client().update_issue(iss["id"], **data))
             _warn_off_scale_estimate(iss.get("project_id"), data.get("estimate"))
+
+        refused = []
+        for ref, blocker in blockers:
+            try:
+                _client().create_relation(blocker["id"], iss["id"], "blocks")
+            except m.APIError as e:
+                refused.append(f"blocked by {ref}: {e}")
+                continue
+            console.print(f"[dim]  Blocked by {esc(ref)}[/dim]")
+        for ref, other in related:
+            try:
+                _client().create_relation(iss["id"], other["id"], "relates_to")
+            except m.APIError as e:
+                refused.append(f"related to {ref}: {e}")
+                continue
+            console.print(f"[dim]  Related to {esc(ref)}[/dim]")
+        if refused:
+            what = "this relation was" if len(refused) == 1 else "these relations were"
+            if data or labels_modified or len(refused) < len(blockers) + len(related):
+                head = f"Issue {identifier} was updated, but {what} refused:"
+            else:
+                head = f"Issue {identifier} was not changed: {what} refused:"
+            raise click.ClickException(head + "\n  " + "\n  ".join(refused))
+
         if m.is_json_output():
             updated = _client().get_issue_by_identifier(identifier)
             m.output_json(updated)
