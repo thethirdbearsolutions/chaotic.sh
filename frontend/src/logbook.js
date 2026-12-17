@@ -15,6 +15,7 @@
 
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, formatStatus, getStatusIcon, formatTimeAgo } from './utils.js';
+import { initialsOf } from './initials.js';
 import { renderCommentContent } from './rich-text.js';
 import { subscribe } from './ws.js';
 import { getCurrentTeam } from './state.js';
@@ -402,10 +403,7 @@ export function nowHtml(now = serverNow()) {
     return `<div class="logbook-now" aria-label="Open tickets">${cards}</div>`;
 }
 
-function initials(name) {
-    const parts = String(name || '?').trim().split(/\s+/);
-    return ((parts[0]?.[0] || '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
-}
+const initials = (name) => initialsOf(name); // whole graphemes (CHT-2005)
 
 function render() {
     const view = viewEl();

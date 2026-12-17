@@ -6,6 +6,7 @@
 import { api } from './api.js';
 import { showToast, showApiError } from './ui.js';
 import { escapeAttr, renderAgentBadge } from './utils.js';
+import { initialOf } from './initials.js';
 import { getCurrentUser, setCurrentUser, setCurrentTeam } from './state.js';
 import { initApp } from './init.js';
 
@@ -207,8 +208,8 @@ export function updateUserInfo() {
     } else {
       // Default: first letter of name
       avatarEl.className = 'avatar-small';
-      // A whole code point, so an emoji-first name shows the emoji (CHT-2005).
-      avatarEl.textContent = Array.from(user.name || 'U')[0].toUpperCase();
+      // A whole grapheme, so an emoji-first name shows the emoji (CHT-2005).
+      avatarEl.textContent = initialOf(user.name);
     }
   }
 }

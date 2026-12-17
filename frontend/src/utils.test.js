@@ -771,6 +771,7 @@ describe('fallback avatar initial (CHT-2005)', async () => {
     expect(renderAvatar({ name: '<b>Bob' })).toBe('<div class="avatar-small">&lt;</div>');
     expect(renderAvatar({ name: '&Co' })).toBe('<div class="avatar-small">&amp;</div>');
     expect(avatarInitial('>arrow')).toBe('&gt;');
+    expect(avatarInitial('<script>')).toBe('&lt;');
   });
 
   it('upper-cases a letter, keeps a whole emoji, and falls back', () => {
@@ -779,5 +780,10 @@ describe('fallback avatar initial (CHT-2005)', async () => {
     expect(avatarInitial('')).toBe('U');
     expect(avatarInitial(null, 'A')).toBe('A');
     expect(avatarInitial('  zed')).toBe('Z');
+    expect(avatarInitial('🇬🇧 Team')).toBe('🇬🇧');
+  });
+
+  it('uses the email when the name is only whitespace', () => {
+    expect(renderAvatar({ name: '   ', email: 'bob@example.com' })).toBe('<div class="avatar-small">B</div>');
   });
 });

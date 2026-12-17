@@ -3,6 +3,8 @@
  * Extracted from app.js for testability
  */
 
+import { initialOf } from './initials.js';
+
 /**
  * Format status string for display
  * @param {string} status - Status like 'in_progress', 'todo', etc.
@@ -273,16 +275,14 @@ export function shownAvatar(avatar) {
 
 /**
  * The letter a fallback avatar shows (CHT-2005): the name's first
- * character, upper-cased and escaped for HTML, so a name starting with
- * `<` or `&` cannot break the markup. A whole code point, so a name
- * starting with an emoji shows the emoji rather than half of it.
+ * character (a whole grapheme, see initials.js), upper-cased and escaped
+ * for HTML text content (not for an attribute).
  * @param {string} name
  * @param {string} [fallback]
- * @returns {string} HTML-safe text
+ * @returns {string}
  */
 export function avatarInitial(name, fallback = 'U') {
-    const first = Array.from(String(name || '').trim())[0] || fallback;
-    return escapeHtml(first.toUpperCase());
+    return escapeHtml(initialOf(name, fallback));
 }
 
 /**
@@ -292,7 +292,7 @@ export function avatarInitial(name, fallback = 'U') {
  * @returns {string} HTML string for the avatar
  */
 export function renderAvatar(assignee, sizeClass = 'avatar-small') {
-    const name = assignee?.name || assignee?.email || 'User';
+    const name = assignee?.name?.trim() || assignee?.email || 'User';
     const avatar = shownAvatar(assignee?.avatar_url);
     if (avatar) {
         if (isImageAvatar(avatar)) {
