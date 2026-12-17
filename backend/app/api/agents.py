@@ -346,8 +346,9 @@ async def check_person_name(person: OxydeUser, name: str) -> None:
     beside "Claude MCP") is not a clash: the @handle rules settle that
     one (CHT-1740). Only a clash the rename makes counts: keeping the
     current name passes, and so does a change of case or spacing
-    ("Quill" to "quill") when an agent shares the name already (it was
-    reactivated, or the person joined its team): the person held that
+    ("Quill" to "quill") when an agent shares the name already (the
+    person joined its team, or the agent predates these rules;
+    reactivation refuses a clash since CHT-1990): the person held that
     name and those handles before. 409 ``name_matches_agent``, naming
     the agent (it is in the person's team directory)."""
     from types import SimpleNamespace
@@ -688,38 +689,52 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
 
 async def _refuse_reactivation_name_clash(agent: OxydeUser) -> None:
     """Reactivating an agent may not leave two active principals sharing a
-    name or @handle in its team (CHT-1990). While it was deactivated,
-    another agent or a person could take its name (the naming rules check
-    active agents only, so dead agents do not reserve names); bringing it
-    back then would make the shared @handle reach nobody. Refused with
-    409, ``name_matches_member`` when a person holds the name and
-    ``name_matches_agent`` when another agent does: rename it first. Reactivating an
-    already active agent stays a no-op."""
+    name or strong @handle in its team (CHT-1990): the shared @handle would
+    reach nobody. Usually the name was taken while the agent was
+    deactivated (the naming rules check active agents only, so a
+    deactivated agent reserves no name); any clash counts, since
+    reactivating would make it. Refused with 409, ``name_matches_member``
+    when a person holds the name and ``name_matches_agent`` when another
+    active agent does: rename this agent first. Each side's handles are
+    taken by its real kind (``strong_handles``), so a first word, which
+    is weak, is no clash. Reactivating an already active agent stays a
+    no-op."""
+    from app.oxyde_models.team import OxydeTeamMember
+    from app.services.mention_handles import handle_words, strong_handles
+
     current = await OxydeUser.objects.filter(id=agent.id, is_agent=True).first()
     if current is None or current.is_active:
         return
     name = current.name or ""
+    wanted, claims = normalize_name(name), strong_handles(current)
     hint = (
-        f"Rename this agent first (chaotic agent update {current.id} --name NEW), "
-        "to a name that does not start with the same word, then reactivate it."
+        f"Rename this agent first (chaotic agent update {current.id} --name NEW), then reactivate it. "
+        "A name that does not start with the same word also leaves the other its short @handle."
     )
-    if await member_named(current.agent_team_id, name):
+    member_ids = [m.user_id for m in await OxydeTeamMember.objects.filter(team_id=current.agent_team_id).all()]
+    people = await OxydeUser.objects.filter(id__in=member_ids, is_agent=False, is_active=True).all() if member_ids else []
+    if any(normalize_name(p.name or "") == wanted or not claims.isdisjoint(handle_words(p)) for p in people):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
                 "error_code": "name_matches_member",
-                "message": f"A person in this team now has the name or @handle of the agent {name!r}. {hint}",
+                "message": f"A person in this team has the name or @handle of the agent {name!r}. {hint}",
             },
         )
-    try:
-        await _refuse_agent_name(current, name)
-    except HTTPException as clash:
+    others = await OxydeUser.objects.filter(
+        agent_team_id=current.agent_team_id, is_agent=True, is_active=True,
+    ).all()
+    if any(
+        other.id != current.id
+        and (normalize_name(other.name or "") == wanted or not claims.isdisjoint(strong_handles(other)))
+        for other in others
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=name_matches_agent_detail(
-                f"Another active agent in this team now has the name or @handle of the agent {name!r}. {hint}",
+                f"Another active agent in this team has the name or @handle of the agent {name!r}. {hint}",
             ),
-        ) from clash
+        )
 
 
 @router.delete("/agents/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
