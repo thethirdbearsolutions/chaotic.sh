@@ -1081,3 +1081,62 @@ async def test_select_percentage_zero_excludes(db, test_project):
     )
 
     assert r1 not in select_by_percentage([r1], seed=None)
+
+
+@pytest.mark.asyncio
+class TestAttestRitualThatDoesNotApply:
+    """CHT-2016: attesting a ritual whose conditions leave this ticket out
+    says the ritual does not apply, names its conditions and lists what is
+    pending, instead of reading as a failure."""
+
+    async def test_message_names_conditions_and_pending(
+        self, client, auth_headers, test_project, test_issue, db
+    ):
+        big = await OxydeRitual.objects.create(
+            project_id=test_project.id, name="design-review", prompt="Design?",
+            trigger=RitualTrigger.TICKET_CLOSE, approval_mode=ApprovalMode.AUTO,
+            conditions='{"estimate__gte": 5}',
+        )
+        await OxydeRitual.objects.create(
+            project_id=test_project.id, name="write-tests", prompt="Tests?",
+            trigger=RitualTrigger.TICKET_CLOSE, approval_mode=ApprovalMode.AUTO,
+        )
+
+        response = await client.post(
+            f"/api/rituals/{big.id}/attest-issue/{test_issue.id}",
+            headers=auth_headers, json={"note": "approved"},
+        )
+
+        assert response.status_code == 400, response.text
+        detail = response.json()["detail"]
+        assert f"'design-review' does not apply to {test_issue.identifier}" in detail
+        assert "estimate >= 5" in detail
+        assert "nothing to attest" in detail
+        assert "pending close rituals are: write-tests" in detail
+        assert "conditions do not match" not in detail
+
+    async def test_no_pending_claim_rituals(self, client, auth_headers, test_project, test_issue, db):
+        ritual = await OxydeRitual.objects.create(
+            project_id=test_project.id, name="branch", prompt="Branch?",
+            trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.AUTO,
+            conditions='{"labels__contains": ["ui"], "priority__in": ["high", "urgent"]}',
+        )
+
+        response = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}",
+            headers=auth_headers, json={"note": "x"},
+        )
+
+        assert response.status_code == 400, response.text
+        detail = response.json()["detail"]
+        assert "labels includes ui and priority is one of high, urgent" in detail
+        assert "no pending claim rituals" in detail
+
+
+def test_describe_conditions_forms():
+    from app.services.ritual_service import describe_conditions
+
+    assert describe_conditions('{"estimate__isnull": true}') == "estimate is empty"
+    assert describe_conditions({"estimate__isnull": False, "status__eq": "todo"}) == "estimate is set and status is todo"
+    assert describe_conditions("not json") == "its conditions (unreadable)"
+    assert describe_conditions("{}") == "its conditions"

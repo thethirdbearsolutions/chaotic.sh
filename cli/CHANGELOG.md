@@ -29,6 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Attesting a ritual that doesn't apply to a ticket (its conditions leave the ticket out) now says so: "Ritual 'design-review' does not apply to ENG-4 (it applies only to tickets where estimate >= 5), so there is nothing to attest", followed by the ticket's pending rituals. It used to say "conditions do not match", which read like an error to work around. Applies to `chaotic ritual attest` and the MCP `ritual_attest` tool (CHT-2016).
 - After an issue moves to another project, an agent limited to the new project no longer sees the old project's sprint names in the issue's history, the team feed or the epic overview; those entries show no sprint. `chaotic activity` now names the sprint in sprint changes, e.g. "into Sprint 4", instead of printing its id (CHT-2131).
 - When a ticket's check needs an agent's note and then a person's approval (a ritual in review mode), the agent is now told that writing the note approves nothing: a person approves or rejects it next. Start and close refusals say so, listing those checks under `review_unattested`; `chaotic ritual attest` says what follows (CHT-2133).
 - When someone else moves an agent's ticket to in progress (a board drag, a status-only update), the agent now holds it on the timed claim (lease, about two hours by default) that `chaotic issue start` gives. If the agent doesn't renew it, the ticket returns to todo instead of staying in progress. Epics and people's tickets are exempt (CHT-2011).

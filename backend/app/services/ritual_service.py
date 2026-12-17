@@ -89,6 +89,30 @@ class NothingToRejectError(Exception):
     no open request on a GATE (CHT-1606). The API answers 404."""
 
 
+_CONDITION_OPS = {"eq": "is", "in": "is one of", "gte": ">=", "lte": "<=", "contains": "includes"}
+
+
+def describe_conditions(raw) -> str:
+    """A ritual's stored conditions in words, for messages (CHT-2016):
+    {"estimate__gte": 5, "labels__contains": "ui"} reads
+    "estimate >= 5 and labels includes ui"."""
+    try:
+        conditions = json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except json.JSONDecodeError:
+        return "its conditions (unreadable)"
+    if not isinstance(conditions, dict) or not conditions:
+        return "its conditions"
+    parts = []
+    for key, value in conditions.items():
+        field, _, op = key.partition("__")
+        shown = ", ".join(map(str, value)) if isinstance(value, list) else value
+        if op == "isnull":
+            parts.append(f"{field} is {'empty' if value else 'set'}")
+        else:
+            parts.append(f"{field} {_CONDITION_OPS.get(op, op)} {shown}")
+    return " and ".join(parts)
+
+
 class RitualService:
     """Service for ritual operations."""
 
@@ -249,9 +273,20 @@ class RitualService:
             return
         # _evaluate_conditions is a sync method that returns bool; do NOT await.
         if not self._evaluate_conditions(ritual, issue):
+            # Not a failure to fix: the ritual does not apply to this
+            # ticket, so it never needed attesting. Say so, with what does
+            # (CHT-2016); "conditions do not match" sent agents looking for
+            # a workaround.
+            pending = await self._pending_ticket_rituals(ritual.project_id, issue.id, ritual.trigger)
+            when = "close" if ritual.trigger == RitualTrigger.TICKET_CLOSE else "claim"
+            still = (
+                f"Its pending {when} rituals are: {', '.join(r.name for r in pending)}."
+                if pending else f"It has no pending {when} rituals."
+            )
             raise ValueError(
-                f"Ritual '{ritual.name}' conditions do not match issue "
-                f"{issue.identifier}; cannot attest."
+                f"Ritual '{ritual.name}' does not apply to {issue.identifier} "
+                f"(it applies only to tickets where {describe_conditions(ritual.conditions)}), "
+                f"so there is nothing to attest. {still}"
             )
 
     async def _validate_group_selection(
