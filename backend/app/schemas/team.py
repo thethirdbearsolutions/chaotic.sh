@@ -112,6 +112,11 @@ class RosterEntry(BaseModel):
     idle: bool = False
     # When they joined: a person's membership, an agent's creation.
     joined_at: DateTimeUTC
+    # May the caller edit this teammate's profile (CHT-2004)? Their own;
+    # an agent they may manage (its creator while in the agent's own team,
+    # that team's admins). For a guest agent that is its home team, not
+    # this one. Clients show an edit button exactly when this is true.
+    can_edit: bool = False
 
     @field_validator("role", mode="before")
     @classmethod
