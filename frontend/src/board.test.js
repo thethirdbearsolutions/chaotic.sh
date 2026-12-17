@@ -144,6 +144,21 @@ describe('board', () => {
             delete assigneeState.known.u2;
         });
 
+        it('does not repaint mid-drag (PR #680 review M4)', async () => {
+            api.getIssues.mockResolvedValue([{ id: '1', title: 'One', status: 'todo', assignee_id: 'u2' }]);
+            setState('currentProject', 'project-2002d');
+            await loadBoard();
+            const card = document.querySelector('.kanban-card');
+            handleDragStart({ dataTransfer: { setData: vi.fn() } }, card);
+            assigneeState.known.u2 = { id: 'u2', name: 'Grace' };
+
+            fireAssigneesChanged();
+
+            expect(document.querySelector('.kanban-card')).toBe(card);
+            handleDragEnd({}, card);
+            delete assigneeState.known.u2;
+        });
+
         it('leaves a skeleton alone while the board is loading', () => {
             api.getIssues.mockReturnValue(new Promise(() => {}));
             setState('currentProject', 'project-2002b');

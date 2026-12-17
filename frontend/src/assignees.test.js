@@ -228,29 +228,67 @@ describe('onAssigneesChanged (CHT-2002)', () => {
 
 describe('an unknown assignee asks for the lists again (CHT-2002)', () => {
     beforeEach(() => resetAssignees());
+    const settle = () => new Promise(r => setTimeout(r, 0));
 
-    it('calls the handler once per burst, and once per id', async () => {
-        const handler = vi.fn();
+    it('calls the handler once per burst, and once per id after a reload', async () => {
+        const handler = vi.fn(async () => true);
         setUnknownAssigneeHandler(handler);
         buildAssignees(() => [{ user_id: 'u-1', user_name: 'Ada' }], () => []);
         expect(getAssigneeById('u-1')).not.toBeNull();
         expect(getAssigneeById('a-new')).toBeNull();
         expect(getAssigneeById('a-other')).toBeNull();
-        await Promise.resolve();
+        await settle();
         expect(handler).toHaveBeenCalledTimes(1);
 
         getAssigneeById('a-new');
-        await Promise.resolve();
+        await settle();
         expect(handler).toHaveBeenCalledTimes(1);
         setUnknownAssigneeHandler(null);
     });
 
     it('does not ask before the lists first load', async () => {
-        const handler = vi.fn();
+        const handler = vi.fn(async () => true);
         setUnknownAssigneeHandler(handler);
         expect(getAssigneeById('a-new')).toBeNull();
-        await Promise.resolve();
+        await settle();
         expect(handler).not.toHaveBeenCalled();
+        setUnknownAssigneeHandler(null);
+    });
+
+    it('asks again after a reload that failed or was skipped (PR #680 review I1)', async () => {
+        const handler = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('down')).mockResolvedValue(true);
+        setUnknownAssigneeHandler(handler);
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        buildAssignees(() => [{ user_id: 'u-1', user_name: 'Ada' }], () => []);
+
+        getAssigneeById('a-new');
+        await settle();
+        getAssigneeById('a-new');
+        await settle();
+        getAssigneeById('a-new');
+        await settle();
+        getAssigneeById('a-new');
+        await settle();
+
+        expect(handler).toHaveBeenCalledTimes(3);
+        setUnknownAssigneeHandler(null);
+        console.error.mockRestore();
+    });
+
+    it('starts no second reload while one is in flight (PR #680 review M2)', async () => {
+        let finish;
+        const handler = vi.fn(() => new Promise(r => { finish = r; }));
+        setUnknownAssigneeHandler(handler);
+        buildAssignees(() => [{ user_id: 'u-1', user_name: 'Ada' }], () => []);
+
+        getAssigneeById('a-1');
+        await settle();
+        getAssigneeById('a-2');
+        getAssigneeById('a-3');
+        await settle();
+        expect(handler).toHaveBeenCalledTimes(1);
+        finish(true);
+        await settle();
         setUnknownAssigneeHandler(null);
     });
 });

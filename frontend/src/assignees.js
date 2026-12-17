@@ -83,12 +83,15 @@ export function onAssigneesChanged(render) {
 let unknownAssigneeHandler = null;
 const askedAbout = new Set();
 let unknownQueued = false;
+let reloadInFlight = null;
 
 /**
  * What to do when an issue names an assignee the loaded list lacks: an
  * agent created or a person who joined since it loaded (CHT-2002).
  * teams.js reloads the members and agents, which rebuilds the list and
- * repaints the views through onAssigneesChanged.
+ * repaints the views through onAssigneesChanged. The handler returns (or
+ * resolves to) true when it reloaded; false or a failure lets the ids it
+ * was asked about be asked about again later (PR #680 review I1, I2).
  * @param {Function|null} handler
  */
 export function setUnknownAssigneeHandler(handler) {
@@ -100,16 +103,29 @@ function noteUnknownAssignee(assigneeId) {
     // per id, so an assignee the server no longer lists cannot loop.
     if (!unknownAssigneeHandler || !assignees.length || askedAbout.has(assigneeId)) return;
     askedAbout.add(assigneeId);
-    if (unknownQueued) return;
+    // One reload at a time: it fetches the whole lists, so ids met while
+    // it runs (a long list painting in chunks) are covered by it.
+    if (unknownQueued || reloadInFlight) return;
     unknownQueued = true;
-    queueMicrotask(() => {
-        unknownQueued = false;
+    queueMicrotask(runUnknownAssigneeHandler);
+}
+
+async function runUnknownAssigneeHandler() {
+    unknownQueued = false;
+    const batch = [...askedAbout].filter(id => !assignees.some(a => a.id === id));
+    let reloaded = false;
+    reloadInFlight = (async () => {
         try {
-            unknownAssigneeHandler?.();
+            reloaded = (await unknownAssigneeHandler?.()) === true;
         } catch (e) {
             console.error('Unknown-assignee handler error:', e);
         }
-    });
+    })();
+    await reloadInFlight;
+    reloadInFlight = null;
+    // Not reloaded (a team still loading, a failed request): those ids
+    // may be asked about again.
+    if (!reloaded) batch.forEach(id => askedAbout.delete(id));
 }
 
 export function getAssigneeById(assigneeId) {

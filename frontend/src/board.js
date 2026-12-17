@@ -74,6 +74,9 @@ onAssigneesChanged(() => {
     if (getCurrentView() !== 'board') return;
     const board = document.getElementById('kanban-board');
     if (!board?.querySelector('.kanban-card, .kanban-column-empty')) return;
+    // Not mid-drag: replacing the dragged card's node can lose its
+    // dragend (PR #680 review M4). The drop reloads the board anyway.
+    if (draggingIssueId) return;
     renderBoard();
 });
 

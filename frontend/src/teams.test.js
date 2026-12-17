@@ -390,17 +390,14 @@ describe('selectTeam', () => {
 });
 
 describe('unknown assignee (CHT-2002)', () => {
-  it('reloads the members and agents, quietly', async () => {
+  it('does nothing while the team is still loading', async () => {
     setCurrentTeam({ id: 'team-u', name: 'U' });
-    api.getTeamMembers.mockResolvedValue([]);
-    mockLoadTeamAgentsQuiet.mockClear();
     api.getTeamMembers.mockClear();
+    mockLoadTeamAgentsQuiet.mockClear();
 
-    unknownAssignee.handler();
-    await Promise.resolve();
-
-    expect(api.getTeamMembers).toHaveBeenCalledWith('team-u');
-    expect(mockLoadTeamAgentsQuiet).toHaveBeenCalled();
+    expect(await unknownAssignee.handler()).toBe(false);
+    expect(api.getTeamMembers).not.toHaveBeenCalled();
+    expect(mockLoadTeamAgentsQuiet).not.toHaveBeenCalled();
     setCurrentTeam(null);
   });
 });
