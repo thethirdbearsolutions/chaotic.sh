@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, the one-line preview on a collapsed Inbox row now reads as plain text: bold, links, code and code blocks in a comment or attestation note no longer show their `**`, brackets or backticks. The expanded row still shows the formatted text (CHT-2048).
+- In the web app, the one-line preview on a collapsed Inbox row now reads as plain text: bold, links, code and code blocks in a comment or attestation note no longer show their `**`, brackets or backticks. Document cards' previews strip the same way, and keep `*` and `_` inside code (CHT-2048).
 - In the web app, the Sprints page now shows a sprint budget of 0 as "0 / 0 points" and marks the sprint in arrears (over budget) once anything is spent, as the Dashboard does. It used to say "No budget set" (CHT-2035).
 - In the web app, editing a sprint whose budget is 0 (left by older data) no longer clears that budget, or the planned sprints' budgets, to unlimited when you save: the dialog now shows the 0 (CHT-2035).
 - In the web app, a team member who isn't an admin no longer sees "Waiting on you" and an Approve button on a ticket's ritual gate when the page was painted before the team's member list arrived (for example a reload): the gate updates as soon as the list loads (CHT-2024).

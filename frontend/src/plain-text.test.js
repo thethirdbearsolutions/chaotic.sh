@@ -30,3 +30,42 @@ describe('stripMarkdown (CHT-2048)', () => {
     expect(stripMarkdown(null)).toBe('');
   });
 });
+
+describe('stripMarkdown review cases (PR #688)', () => {
+  it('stays fast on adversarial bodies', () => {
+    const start = Date.now();
+    stripMarkdown('\n'.repeat(80000));
+    stripMarkdown(' \n'.repeat(40000));
+    stripMarkdown('`'.repeat(40000));
+    stripMarkdown('*a'.repeat(40000));
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it('reads only the start of a long body', () => {
+    expect(stripMarkdown('a'.repeat(5000)).length).toBe(2000);
+  });
+
+  it('strips nested emphasis', () => {
+    expect(stripMarkdown('**bold *nested* text**')).toBe('bold nested text');
+  });
+
+  it('leaves globs, handles and escaped characters as written', () => {
+    expect(stripMarkdown('*.log and *.tmp')).toBe('*.log and *.tmp');
+    expect(stripMarkdown('ping @_bot_ now')).toBe('ping @_bot_ now');
+    expect(stripMarkdown('\\*not italic\\*')).toBe('*not italic*');
+  });
+
+  it('drops rules made of spaced markers and setext underlines', () => {
+    expect(stripMarkdown('above\n- - -\nbelow')).toBe('above below');
+    expect(stripMarkdown('Title\n=====\nbody')).toBe('Title body');
+  });
+
+  it('does not join emphasis across paragraphs', () => {
+    expect(stripMarkdown('a *b\n\nc* d')).toBe('a *b c* d');
+  });
+
+  it('handles double-backtick code and a marker character already in the text', () => {
+    expect(stripMarkdown('use ``a `b` c`` here')).toBe('use a `b` c here');
+    expect(stripMarkdown('x\uE0000\uE000y')).toBe('x0y');
+  });
+});
