@@ -1158,6 +1158,24 @@ def register(cli):
             raise click.UsageError("Pass either --status or --follow-children, not both.")
         iss = _client().get_issue_by_identifier(identifier)
 
+        # Relations (CHT-843, CHT-844): every identifier is resolved before
+        # anything is written, and the relations are written after the
+        # field update, so a refused relation (a cycle, a conflicting
+        # relation) no longer leaves the fields unsent (CHT-2014).
+        def resolve(ref):
+            try:
+                return ref, _client().get_issue_by_identifier(ref)
+            except m.APIError as e:
+                raise click.ClickException(f"{e} (nothing was updated).") from e
+
+        blockers = [resolve(ref) for ref in blocked_by]
+        related = [resolve(ref) for ref in relates_to]
+        for ref, other in blockers + related:
+            if other["id"] == iss["id"]:
+                raise click.ClickException(
+                    f"An issue cannot be related to itself ({ref}); nothing was updated."
+                )
+
         # Warn if --note used without --unceremoniously-attest-all-rituals
         if note and not unceremonious:
             console.print("[yellow]Note: --note has no effect without --unceremoniously-attest-all-rituals[/yellow]")
@@ -1275,24 +1293,6 @@ def register(cli):
                 if not project_id:
                     raise click.ClickException("No project context. Set a project with 'chaotic project use <id>' or specify a sprint ID directly.")
                 data["sprint_id"] = m.resolve_sprint_id(sprint, project_id)
-
-        # Relations (CHT-843, CHT-844): every identifier is resolved before
-        # anything is written, and the relations are written after the
-        # field update, so a refused relation (a cycle, a conflicting
-        # relation) no longer leaves the fields unsent (CHT-2014).
-        def resolve(ref):
-            try:
-                return ref, _client().get_issue_by_identifier(ref)
-            except m.APIError as e:
-                raise click.ClickException(f"{e} (nothing was updated).") from e
-
-        blockers = [resolve(ref) for ref in blocked_by]
-        related = [resolve(ref) for ref in relates_to]
-        for ref, other in blockers + related:
-            if other["id"] == iss["id"]:
-                raise click.ClickException(
-                    f"An issue cannot be related to itself ({ref}); nothing was updated."
-                )
 
         if not data and not labels_modified and not blockers and not related:
             if attest_specs:
