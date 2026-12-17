@@ -11,6 +11,7 @@ import {
     showApiError, isModalOpen, showModal, closeModal, showMentionWarnings, showToast,
 } from './ui.js';
 import { escapeHtml, escapeAttr } from './utils.js';
+import { initialOf } from './initials.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { registerActions } from './event-delegation.js';
 import {
@@ -1616,10 +1617,8 @@ export async function submitInboxComment(entryId, text, { decide = false } = {})
 const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>';
 const ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v6.5a1 1 0 001 1h8a1 1 0 001-1V6M6.5 9h3"/></svg>';
 
-function avatarInitial(name) {
-    const ch = [...(name || '').trim()][0]; // whole code point, not half a pair
-    return ch ? ch.toUpperCase() : '•';
-}
+// Raw text (the caller escapes it): one grapheme, or a dot (CHT-2005).
+const inboxInitial = (name) => initialOf(name, '•');
 
 function renderInboxRow(entry) {
     const settled = isInboxEntrySettled(entry);
@@ -1651,7 +1650,7 @@ function renderInboxRow(entry) {
                         data-entry-id="${escapeAttr(entry.id)}"
                         aria-expanded="${isExpanded ? 'true' : 'false'}"${isExpanded ? ` aria-controls="${escapeAttr(panelId)}"` : ''}>
                     ${isUnread ? '<span class="inbox-row-unread-dot" title="Unread"></span>' : '<span class="inbox-row-dot-spacer" aria-hidden="true"></span>'}
-                    <span class="inbox-row-avatar" aria-hidden="true">${escapeHtml(avatarInitial(entry.source_user_name))}</span>
+                    <span class="inbox-row-avatar" aria-hidden="true">${escapeHtml(inboxInitial(entry.source_user_name))}</span>
                     <span class="inbox-row-header">
                         <span class="${escapeAttr(badgeClass)}">${escapeHtml(kindLabel)}</span>
                         ${sourceRef ? `<span class="inbox-row-source">${escapeHtml(sourceRef)}</span>` : ''}

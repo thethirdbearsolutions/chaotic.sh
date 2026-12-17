@@ -610,6 +610,12 @@ describe('updateUserInfo', () => {
     expect(el.textContent).toBe('A');
   });
 
+  it('shows a whole emoji when the name starts with one (CHT-2005)', () => {
+    setCurrentUser({ name: '🦊 Fox', avatar_url: null });
+    updateUserInfo();
+    expect(document.getElementById('user-avatar').textContent).toBe('🦊');
+  });
+
   it('shows first letter of name as default avatar', () => {
     setCurrentUser({ name: 'Test User', avatar_url: null });
     updateUserInfo();

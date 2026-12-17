@@ -2109,16 +2109,23 @@ async def create_relation(
     )
     # Fill in the related-issue fields and "direction" that list_relations
     # already computes, so create and list return the same shape (CHT-1223).
+    # A relates_to asked for on a pair already related the other way is a
+    # no-op returning that row (CHT-2015): seen from this issue it is
+    # incoming, labelled as the list labels it ("blocked_by").
+    relation_type = (relation.relation_type if isinstance(relation.relation_type, str) else relation.relation_type.name).lower()
+    incoming = relation.issue_id != issue_id
+    if incoming and relation_type == "blocks":
+        relation_type = "blocked_by"
     return IssueRelationResponse(
         id=relation.id,
-        issue_id=relation.issue_id,
-        related_issue_id=relation.related_issue_id,
-        relation_type=(relation.relation_type if isinstance(relation.relation_type, str) else relation.relation_type.name).lower(),
+        issue_id=issue_id,
+        related_issue_id=related_issue.id,
+        relation_type=relation_type,
         created_at=relation.created_at,
         related_issue_identifier=related_issue.identifier,
         related_issue_title=related_issue.title,
         related_issue_status=related_issue.status,
-        direction="outgoing",
+        direction="incoming" if incoming else "outgoing",
     )
 
 

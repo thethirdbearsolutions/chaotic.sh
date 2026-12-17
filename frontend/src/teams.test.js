@@ -102,9 +102,11 @@ vi.mock('./ws.js', () => ({
 
 const mockUpdateAssigneeFilter = vi.fn();
 const mockBuildAssignees = vi.fn();
+const unknownAssignee = vi.hoisted(() => ({ handler: null }));
 vi.mock('./assignees.js', () => ({
   updateAssigneeFilter: (...args) => mockUpdateAssigneeFilter(...args),
   buildAssignees: (...args) => mockBuildAssignees(...args),
+  setUnknownAssigneeHandler: (fn) => { unknownAssignee.handler = fn; },
 }));
 
 vi.mock('./inbox.js', () => ({
@@ -384,6 +386,42 @@ describe('selectTeam', () => {
     await selectTeam({ id: 'team-1', name: 'Test' }, false);
     expect(mockNavigateTo).toHaveBeenCalledWith('my-issues');
     expect(mockHandleRoute).not.toHaveBeenCalled();
+  });
+});
+
+describe('members loaded event (CHT-2024)', () => {
+  it('announces when the quiet member load lands', async () => {
+    setCurrentTeam({ id: 'team-m', name: 'M' });
+    api.getTeamMembers.mockResolvedValue([{ user_id: 'u1', role: 'member' }]);
+    const heard = vi.fn();
+    window.addEventListener('chaotic:members-loaded', heard);
+
+    await loadTeamMembersQuiet();
+
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('chaotic:members-loaded', heard);
+    setCurrentTeam(null);
+  });
+
+  it('announces on setMembers too (PR #686 review)', () => {
+    const heard = vi.fn();
+    window.addEventListener('chaotic:members-loaded', heard);
+    setMembers([{ user_id: 'u1', role: 'member' }]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('chaotic:members-loaded', heard);
+  });
+});
+
+describe('unknown assignee (CHT-2002)', () => {
+  it('does nothing while the team is still loading', async () => {
+    setCurrentTeam({ id: 'team-u', name: 'U' });
+    api.getTeamMembers.mockClear();
+    mockLoadTeamAgentsQuiet.mockClear();
+
+    expect(await unknownAssignee.handler()).toBe(false);
+    expect(api.getTeamMembers).not.toHaveBeenCalled();
+    expect(mockLoadTeamAgentsQuiet).not.toHaveBeenCalled();
+    setCurrentTeam(null);
   });
 });
 
