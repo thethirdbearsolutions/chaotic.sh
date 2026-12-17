@@ -8,7 +8,7 @@ import { api } from './api.js';
 import { showToast, showApiError } from './ui.js';
 import { escapeHtml, escapeAttr, formatPriority, debounce, renderAvatar, sanitizeColor } from './utils.js';
 import { getPriorityIcon } from './issue-list.js';
-import { getAssigneeById, formatAssigneeName } from './assignees.js';
+import { getAssigneeById, formatAssigneeName, onAssigneesChanged } from './assignees.js';
 import { registerActions } from './event-delegation.js';
 import { viewIssue } from './issue-detail-view.js';
 import { getCurrentProject, getCurrentView, subscribe, getSelectedBoardIndex, setSelectedBoardIndex, setDetailNavContext } from './state.js';
@@ -65,6 +65,16 @@ subscribe((key) => {
     if (key !== 'currentProject') return;
     if (getCurrentView() !== 'board') return;
     loadBoard();
+});
+
+// Members or agents that load late or change live (CHT-2002): repaint the
+// cards already shown, so their assignees appear. Not over a skeleton, an
+// error or an empty state: the load in flight paints those.
+onAssigneesChanged(() => {
+    if (getCurrentView() !== 'board') return;
+    const board = document.getElementById('kanban-board');
+    if (!board?.querySelector('.kanban-card, .kanban-column-empty')) return;
+    renderBoard();
 });
 
 /**

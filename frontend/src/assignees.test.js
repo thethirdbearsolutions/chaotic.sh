@@ -1,9 +1,10 @@
 /**
  * Tests for assignees.js module (CHT-1033)
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
     buildAssignees,
+    onAssigneesChanged,
     getAssigneeById,
     formatAssigneeName,
     formatAssigneeOptionLabel,
@@ -187,5 +188,39 @@ describe('assignees', () => {
             const select = document.getElementById('assignee-filter');
             expect(select.options.length).toBeGreaterThan(3); // All, me, unassigned + members
         });
+    });
+});
+
+describe('onAssigneesChanged (CHT-2002)', () => {
+    it('calls the listener once per burst of rebuilds, after the current task', async () => {
+        const listener = vi.fn();
+        const off = onAssigneesChanged(listener);
+        buildAssignees(() => [], () => []);
+        buildAssignees(() => [], () => []);
+        expect(listener).not.toHaveBeenCalled();
+        await Promise.resolve();
+        expect(listener).toHaveBeenCalledTimes(1);
+
+        buildAssignees(() => [], () => []);
+        await Promise.resolve();
+        expect(listener).toHaveBeenCalledTimes(2);
+        off();
+    });
+
+    it('stops after unsubscribing, and one failing listener does not stop the others', async () => {
+        const failing = vi.fn(() => { throw new Error('boom'); });
+        const other = vi.fn();
+        const offFailing = onAssigneesChanged(failing);
+        const offOther = onAssigneesChanged(other);
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        buildAssignees(() => [], () => []);
+        await Promise.resolve();
+        expect(other).toHaveBeenCalledTimes(1);
+        offFailing();
+        offOther();
+        buildAssignees(() => [], () => []);
+        await Promise.resolve();
+        expect(other).toHaveBeenCalledTimes(1);
+        errors.mockRestore();
     });
 });

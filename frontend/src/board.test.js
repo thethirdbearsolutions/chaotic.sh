@@ -24,9 +24,11 @@ vi.mock('./projects.js', () => ({
     looksLikeProjectId: vi.fn((v) => /^[0-9a-f-]{36}$/i.test(v || '')),
 }));
 
+const assigneeState = vi.hoisted(() => ({ listeners: [], known: { u1: { id: 'u1', name: 'Ada' } } }));
 vi.mock('./assignees.js', () => ({
-    getAssigneeById: vi.fn((id) => (id === 'u1' ? { id: 'u1', name: 'Ada' } : null)),
+    getAssigneeById: vi.fn((id) => assigneeState.known[id] || null),
     formatAssigneeName: vi.fn((a) => a?.name || null),
+    onAssigneesChanged: vi.fn((fn) => { assigneeState.listeners.push(fn); return () => {}; }),
 }));
 
 vi.mock('./url-helpers.js', () => ({
@@ -121,6 +123,50 @@ describe('board', () => {
             setBoardIssues(issues);
 
             expect(getBoardIssues()).toEqual(issues);
+        });
+    });
+
+    describe('assignees loading late (CHT-2002)', () => {
+        const fireAssigneesChanged = () => assigneeState.listeners.forEach(fn => fn());
+
+        it('repaints the cards when an assignee becomes known', async () => {
+            api.getIssues.mockResolvedValue([{ id: '1', title: 'One', status: 'todo', assignee_id: 'u2' }]);
+            setState('currentProject', 'project-2002');
+            await loadBoard();
+            const board = document.getElementById('kanban-board');
+            expect(board.innerHTML).not.toContain('Grace');
+
+            assigneeState.known.u2 = { id: 'u2', name: 'Grace' };
+            fireAssigneesChanged();
+
+            expect(board.innerHTML).toContain('Grace');
+            delete assigneeState.known.u2;
+        });
+
+        it('leaves a skeleton alone while the board is loading', () => {
+            api.getIssues.mockReturnValue(new Promise(() => {}));
+            setState('currentProject', 'project-2002b');
+            loadBoard();
+            const board = document.getElementById('kanban-board');
+            const skeleton = board.innerHTML;
+            expect(skeleton).toContain('skeleton');
+
+            fireAssigneesChanged();
+
+            expect(board.innerHTML).toBe(skeleton);
+        });
+
+        it('does nothing when another view is showing', async () => {
+            api.getIssues.mockResolvedValue([{ id: '1', title: 'One', status: 'todo', assignee_id: 'u2' }]);
+            setState('currentProject', 'project-2002c');
+            await loadBoard();
+            setState('currentView', 'issues');
+            assigneeState.known.u2 = { id: 'u2', name: 'Grace' };
+
+            fireAssigneesChanged();
+
+            expect(document.getElementById('kanban-board').innerHTML).not.toContain('Grace');
+            delete assigneeState.known.u2;
         });
     });
 

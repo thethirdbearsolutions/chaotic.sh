@@ -44,6 +44,40 @@ export function buildAssignees(getMembers, getAgents) {
     const memberAssignees = getMembers().map(normalizeMemberAssignee);
     const agentAssignees = getAgents().map(normalizeAgentAssignee);
     assignees = [...memberAssignees, ...agentAssignees];
+    // Views that show assignees (board, issue list) re-render on this, so
+    // members or agents that load late or change live show up (CHT-2002).
+    notifyAssigneesChanged();
+}
+
+const assigneeListeners = new Set();
+let notifyQueued = false;
+
+function notifyAssigneesChanged() {
+    if (notifyQueued) return;
+    notifyQueued = true;
+    // After the current task: a team switch rebuilds the list several
+    // times in a row (members, then agents), and those coalesce.
+    queueMicrotask(() => {
+        notifyQueued = false;
+        assigneeListeners.forEach(listener => {
+            try {
+                listener();
+            } catch (e) {
+                console.error('Assignee listener error:', e);
+            }
+        });
+    });
+}
+
+/**
+ * Call `render` whenever the assignee list is rebuilt (CHT-2002), once
+ * per burst of rebuilds.
+ * @param {Function} render
+ * @returns {Function} unsubscribe
+ */
+export function onAssigneesChanged(render) {
+    assigneeListeners.add(render);
+    return () => assigneeListeners.delete(render);
 }
 
 export function getAssigneeById(assigneeId) {
