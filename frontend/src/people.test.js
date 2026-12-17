@@ -227,6 +227,17 @@ describe('canEditProfile', () => {
     expect(canEditProfile({ ...PIPER, owner_id: 'u-ada' }, me)).toBe(true);
     expect(canEditProfile({ ...ADA }, me)).toBe(false);
   });
+
+  it('follows the server’s can_edit when the row carries it (CHT-2004)', () => {
+    const me = getCurrentUser();
+    // An admin here, but a guest agent is managed from its home team.
+    expect(canEditProfile({ ...PIPER, user_id: 'a-guest', owner_id: 'u-other', can_edit: false }, me)).toBe(false);
+    // Owner of a guest agent but outside its home team: the server says no.
+    expect(canEditProfile({ ...PIPER, user_id: 'a-guest', owner_id: me.id, can_edit: false }, me)).toBe(false);
+    expect(canEditProfile({ ...PIPER, user_id: 'a-x', owner_id: 'u-other', can_edit: true }, me)).toBe(true);
+    // Your own profile stays yours.
+    expect(canEditProfile({ ...ADA, user_id: me.id, can_edit: false }, me)).toBe(true);
+  });
 });
 
 describe('viewPerson', () => {
@@ -686,6 +697,15 @@ describe('loadPersonIssues', () => {
     await viewPerson('u-sam');
     await new Promise(r => setTimeout(r, 0));
     expect(document.getElementById('person-issues').textContent).toContain('Couldn’t load');
+  });
+
+  it('says a project-scoped viewer cannot see team-wide work, on a 403 (CHT-2004)', async () => {
+    api.getTeamIssues.mockRejectedValue(Object.assign(new Error('Forbidden'), { status: 403 }));
+    await viewPerson('u-sam');
+    await new Promise(r => setTimeout(r, 0));
+    const text = document.getElementById('person-issues').textContent;
+    expect(text).toContain('limited to one project');
+    expect(text).not.toContain('Couldn’t load');
   });
 });
 

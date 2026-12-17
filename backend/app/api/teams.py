@@ -174,6 +174,25 @@ async def list_team_members(
 _ROLE_ORDER = {TeamRole.OWNER: 0, TeamRole.ADMIN: 1, TeamRole.MEMBER: 2}
 
 
+async def _agents_manageable_by(user: OxydeUser, agents) -> set[str]:
+    """The ids of `agents` that `user` may manage, by the rule of
+    ``AgentService.can_manage`` (CHT-2004), with one membership query for
+    all of them rather than one per agent: admins of an agent's own team,
+    and its creator while a member of that team. Agents manage no agent."""
+    if user.is_agent or not agents:
+        return set()
+    team_ids = list({a.agent_team_id for a in agents if a.agent_team_id})
+    roles = {
+        m.team_id: m.role
+        for m in await OxydeTeamMember.objects.filter(user_id=user.id, team_id__in=team_ids).all()
+    }
+    return {
+        a.id for a in agents
+        if a.agent_team_id in roles
+        and (roles[a.agent_team_id] in (TeamRole.OWNER, TeamRole.ADMIN) or a.parent_user_id == user.id)
+    }
+
+
 @router.get("/{team_id}/roster", response_model=list[RosterEntry])
 @reads
 async def team_roster(
@@ -224,12 +243,14 @@ async def team_roster(
         team_agents,  # deactivated ones too: they date a word's claim (CHT-1740)
     )
     roles = {m.user_id: m for m in members}
+    manageable = await _agents_manageable_by(current_user, agents)
 
     def entry(user, **extra) -> RosterEntry:
         return RosterEntry(
             user_id=user.id, name=user.name, avatar_url=user.avatar_url,
             pronouns=user.pronouns, tagline=user.tagline, bio=user.bio,
-            mention_handle=directory.handle_for(user.id), is_agent=bool(user.is_agent), **extra,
+            mention_handle=directory.handle_for(user.id), is_agent=bool(user.is_agent),
+            can_edit=user.id == current_user.id or user.id in manageable, **extra,
         )
 
     # The id breaks ties, so two teammates of one name keep their order.

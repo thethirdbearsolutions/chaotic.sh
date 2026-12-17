@@ -289,11 +289,14 @@ function viewerIsTeamAdmin(me) {
     return role === 'admin' || role === 'owner';
 }
 
-/** May the viewer edit this entry? Their own, an agent they own, or
- * (as the server allows) any agent of a team they administer. */
+/** May the viewer edit this entry? The server says so on each roster row
+ * (`can_edit`, CHT-2004), by the rule it enforces on the edit itself.
+ * Without it (an older server, or an entry built from the agent list):
+ * their own, an agent they own, or any agent of a team they administer. */
 export function canEditProfile(entry, me = getCurrentUser()) {
     if (!entry || !me) return false;
     if (entry.user_id === me.id) return true;
+    if (typeof entry.can_edit === 'boolean' && (me.id === getCurrentUser()?.id)) return entry.can_edit;
     return !!entry.is_agent && (entry.owner_id === me.id || viewerIsTeamAdmin(me));
 }
 
@@ -497,12 +500,18 @@ export async function loadPersonIssues(userId) {
             assignee_id: userId, status: WORKING_STATUSES, sort_by: 'status', order: 'asc', limit: 20,
         });
     } catch (e) {
-        issues = null;
-        console.error('Failed to load their issues:', e);
+        // 403: a viewer confined to one project may not list the team's
+        // issues (CHT-2004); say so rather than that loading failed.
+        issues = e?.status === 403 ? 'forbidden' : null;
+        if (issues === null) console.error('Failed to load their issues:', e);
     }
     if (requestId !== issuesRequestId) return;
     const box = document.getElementById('person-issues');
     if (!box) return;
+    if (issues === 'forbidden') {
+        box.innerHTML = '<p class="person-bio-empty">Your access is limited to one project, so their work across the team isn’t shown.</p>';
+        return;
+    }
     if (issues === null) {
         box.innerHTML = '<p class="person-bio-empty">Couldn’t load their issues.</p>';
         return;
