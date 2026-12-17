@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- `chaotic issue update X --status todo --blocked-by A --blocked-by B` no longer drops the status change when one of the relations is refused (a cycle, a conflicting relation). The fields are sent first, the other relations are still added, and the error names each refused relation. An unknown identifier now changes nothing (CHT-2014).
+- `chaotic issue update X --status todo --blocked-by A --blocked-by B` no longer drops the status change when a relation is refused (a cycle, a conflicting relation). Fields go first, then each relation; the command exits non-zero naming each refused one (`relation_refused` under `--json`). An unknown issue, parent, sprint or label now changes nothing (CHT-2014).
 - In the web app, a person or agent whose name starts with `<` or `&` now gets that character in their letter avatar, instead of broken markup or a stray `&`. A name starting with an emoji, a flag or an accented letter shows it whole, in letter avatars, the chat view and the Logbook (CHT-2005).
 - In the web app, a profile's Edit button now shows exactly when the server would allow the edit: a visiting agent from another team is editable only by those who manage it there, and a key that may not write (a registrar's, a read-only token) sees no Edit at all. `GET /teams/{id}/roster` rows carry `can_edit` (CHT-2004).
 - In the web app, someone whose access is limited to one project now reads why a teammate's open work isn't shown on their profile, instead of "Couldn't load their issues" (CHT-2004).

@@ -974,6 +974,108 @@ class TestIssueUpdateRelationOrder:
         client.create_relation.assert_not_called()
 
 
+class TestIssueUpdateRelationOrderReview:
+    """PR #683 review: what each failure says was applied."""
+
+    def test_unknown_parent_writes_no_label(self, cli_runner, mock_issue):
+        from cli.main import cli, client, APIError
+
+        client.get_issue_by_identifier = MagicMock(side_effect=[mock_issue, APIError("Issue not found")])
+        client.add_label_to_issue = MagicMock()
+        client.update_issue = MagicMock()
+
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-100', '--label', 'bug', '--parent', 'CHT-9'])
+
+        assert result.exit_code != 0
+        assert '--parent CHT-9' in result.output and 'nothing was updated' in result.output
+        client.add_label_to_issue.assert_not_called()
+        client.update_issue.assert_not_called()
+
+    def test_attested_then_refused_relation_says_updated(self, cli_runner, mock_issue):
+        from cli.main import cli, client, APIError
+
+        client.get_issue_by_identifier = MagicMock(side_effect=[mock_issue, {"id": "b-2", "identifier": "CHT-2"}])
+        client.get_pending_issue_rituals = MagicMock(return_value={
+            "pending_rituals": [{"id": "r1", "name": "run-tests", "approval_mode": "auto"}],
+        })
+        client.attest_ritual_for_issue = MagicMock()
+        client.create_relation = MagicMock(side_effect=APIError("would close a blocking cycle"))
+
+        result = cli_runner.invoke(cli, [
+            'issue', 'update', 'CHT-100', '--blocked-by', 'CHT-2',
+            '--unceremoniously-attest-all-rituals', '--note', 'n',
+        ])
+
+        assert result.exit_code != 0
+        assert 'was updated, but this relation was refused' in result.output
+        assert 'was not changed' not in result.output
+
+    def test_a_refused_field_update_names_what_was_applied(self, cli_runner, mock_issue):
+        from cli.main import cli, client, APIError
+
+        client.get_issue_by_identifier = MagicMock(side_effect=[mock_issue, {"id": "b-2", "identifier": "CHT-2"}])
+        client.get_labels = MagicMock(return_value=[{"id": "l-1", "name": "bug"}])
+        client.add_label_to_issue = MagicMock()
+        client.update_issue = MagicMock(side_effect=APIError("Sprint is in arrears"))
+        client.create_relation = MagicMock()
+
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-100', '--label', 'bug', '--status', 'done', '--blocked-by', 'CHT-2'])
+
+        assert result.exit_code != 0
+        assert 'arrears' in result.output
+        assert 'no relation was sent' in result.output
+        client.create_relation.assert_not_called()
+
+    def test_a_network_error_mid_loop_is_reported_not_hidden(self, cli_runner, mock_issue):
+        import httpx
+        from cli.main import cli, client
+
+        client.get_issue_by_identifier = MagicMock(side_effect=[
+            mock_issue, {"id": "b-1", "identifier": "CHT-1"}, {"id": "b-2", "identifier": "CHT-2"},
+        ])
+        client.update_issue = MagicMock(return_value={})
+
+        def relate(blocker, blocked, kind):
+            if blocker == "b-1":
+                raise httpx.ConnectError("down")
+
+        client.create_relation = MagicMock(side_effect=relate)
+
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-100', '--status', 'todo', '--blocked-by', 'CHT-1', '--blocked-by', 'CHT-2'])
+
+        assert result.exit_code != 0
+        assert 'was updated, but not confirmed' in result.output
+        assert 'CHT-1: not sent (ConnectError' in result.output
+        assert client.create_relation.call_count == 2
+
+    def test_the_same_target_twice_is_sent_once(self, cli_runner, mock_issue):
+        from cli.main import cli, client
+
+        target = {"id": "b-1", "identifier": "CHT-1"}
+        client.get_issue_by_identifier = MagicMock(side_effect=[mock_issue, target, target])
+        client.create_relation = MagicMock()
+
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-100', '--blocked-by', 'CHT-1', '--blocked-by', 'OLD-1'])
+
+        assert result.exit_code == 0, result.output
+        client.create_relation.assert_called_once_with('b-1', 'issue-uuid-123', 'blocks')
+
+    def test_json_partial_refusal_has_a_code(self, cli_runner, mock_issue):
+        import json
+        from cli.main import cli, client, APIError
+
+        client.get_issue_by_identifier = MagicMock(side_effect=[mock_issue, {"id": "r-6", "identifier": "CHT-6"}])
+        client.update_issue = MagicMock(return_value={})
+        client.create_relation = MagicMock(side_effect=APIError("conflict"))
+
+        result = cli_runner.invoke(cli, ['--json', 'issue', 'update', 'CHT-100', '--status', 'todo', '--relates-to', 'CHT-6'])
+
+        assert result.exit_code != 0
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "relation_refused"
+        assert 'related to CHT-6' in body["error"]
+
+
 class TestIssueUpdateRituals:
     """Tests for issue update --unceremoniously-attest-all-rituals (CHT-887)."""
 

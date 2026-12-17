@@ -1156,25 +1156,107 @@ def register(cli):
         m = _main()
         if follow_children and status:
             raise click.UsageError("Pass either --status or --follow-children, not both.")
+        if parent and clear_parent:
+            raise click.UsageError("Cannot use --parent and --no-parent together.")
+        if sprint is not None and clear_sprint:
+            raise click.UsageError("Cannot use --sprint and --no-sprint together.")
+        if unceremonious and (not note or not note.strip()):
+            raise click.ClickException(
+                "--unceremoniously-attest-all-rituals requires --note to explain why rituals are being skipped.\n"
+                "Example: --note 'Trivial fix, rituals not warranted'"
+            )
         iss = _client().get_issue_by_identifier(identifier)
 
-        # Relations (CHT-843, CHT-844): every identifier is resolved before
-        # anything is written, and the relations are written after the
-        # field update, so a refused relation (a cycle, a conflicting
-        # relation) no longer leaves the fields unsent (CHT-2014).
-        def resolve(ref):
+        # Everything is looked up before anything is written (CHT-2014):
+        # relation targets, the parent, the sprint and the labels. An
+        # unknown name then changes nothing, and says so.
+        def nothing_written(flag, e):
+            note_ = f"{flag}: {e} (nothing was updated)."
+            if isinstance(e, m.APIError):
+                return m.APIError(note_, status_code=getattr(e, "status_code", None),
+                                  detail=getattr(e, "detail", None), error_code=getattr(e, "error_code", None))
+            return click.ClickException(note_)
+
+        def resolve(flag, ref):
             try:
                 return ref, _client().get_issue_by_identifier(ref)
             except m.APIError as e:
-                raise click.ClickException(f"{e} (nothing was updated).") from e
+                raise nothing_written(f"{flag} {ref}", e) from e
 
-        blockers = [resolve(ref) for ref in blocked_by]
-        related = [resolve(ref) for ref in relates_to]
+        def once_per_issue(pairs):
+            seen, out = set(), []
+            for ref, other in pairs:
+                if other["id"] not in seen:
+                    seen.add(other["id"])
+                    out.append((ref, other))
+            return out
+
+        blockers = once_per_issue([resolve("--blocked-by", ref) for ref in blocked_by])
+        related = once_per_issue([resolve("--relates-to", ref) for ref in relates_to])
         for ref, other in blockers + related:
             if other["id"] == iss["id"]:
                 raise click.ClickException(
                     f"An issue cannot be related to itself ({ref}); nothing was updated."
                 )
+
+        data = {}
+        if title is not None:
+            data["title"] = title
+        if description is not None:
+            data["description"] = description
+        if status:
+            data["status"] = status
+        if follow_children:
+            data["status_follows_children"] = True
+        if priority:
+            data["priority"] = priority
+        if issue_type:
+            data["issue_type"] = issue_type
+        if estimate is not None:
+            data["estimate"] = estimate
+        if parent:
+            parent_issue = resolve("--parent", parent)[1]
+            if parent_issue["id"] == iss["id"]:
+                raise click.ClickException("An issue cannot be its own parent; nothing was updated.")
+            data["parent_id"] = parent_issue["id"]
+        if clear_parent:
+            data["parent_id"] = None
+        if clear_sprint:
+            data["sprint_id"] = None
+        elif sprint is not None:
+            if sprint.lower() == "none" or sprint == "":
+                data["sprint_id"] = None
+            else:
+                project_id = iss.get("project_id") or m.get_current_project()
+                if not project_id:
+                    raise click.ClickException("No project context. Set a project with 'chaotic project use <id>' or specify a sprint ID directly.")
+                data["sprint_id"] = m.resolve_sprint_id(sprint, project_id)
+
+        # Labels (CHT-697): resolved among the labels of the issue's own
+        # project team (CHT-1711), before anything is written.
+        label_adds, label_removes = [], []
+        if add_labels or remove_labels:
+            # An issue in the current project is in the current team, so
+            # the common case skips the project lookup.
+            team_id = (
+                m.get_current_team() if iss["project_id"] == m.get_current_project()
+                else _client().get_project(iss["project_id"])["team_id"]
+            )
+            all_labels = fetch_all_labels(team_id)
+            label_lookup = {l["name"].lower(): l["id"] for l in all_labels}
+
+            def label_id(name):
+                found = label_lookup.get(name.lower())
+                if not found:
+                    raise click.ClickException(
+                        f"Label '{name}' not found; nothing was updated. "
+                        f"Available labels: {', '.join(l['name'] for l in all_labels)}"
+                    )
+                return found
+
+            # A name given twice, in any case, counts once (CHT-1806).
+            label_adds = [(n, label_id(n)) for n in _once_each(add_labels)]
+            label_removes = [(n, label_id(n)) for n in _once_each(remove_labels)]
 
         # Warn if --note used without --unceremoniously-attest-all-rituals
         if note and not unceremonious:
@@ -1184,15 +1266,10 @@ def register(cli):
         # change so a non-interactive `--status done` never opens an
         # intent it cannot attest.
         apply_ritual_attestations(iss, attest_specs)
+        attested = bool(attest_specs)
 
         # Handle unceremonious ritual attestation
         if unceremonious:
-            if not note or not note.strip():
-                raise click.ClickException(
-                    "--unceremoniously-attest-all-rituals requires --note to explain why rituals are being skipped.\n"
-                    "Example: --note 'Trivial fix, rituals not warranted'"
-                )
-
             # Get and attest all pending rituals for this issue
             ritual_status = _client().get_pending_issue_rituals(iss["id"])
             pending = ritual_status.get("pending_rituals", [])
@@ -1211,88 +1288,19 @@ def register(cli):
                 for rit in attestable:
                     _client().attest_ritual_for_issue(rit["id"], iss["id"], note)
                     console.print(f"  [dim]\u2713 {esc(rit['name'])}[/dim]")
+                attested = True
             elif not gate_rituals:
                 console.print("[dim]No pending rituals to attest.[/dim]")
 
-        # Handle label add/remove operations (CHT-697)
         labels_modified = False
-        if add_labels or remove_labels:
-            # Resolve names among the labels of the issue's own project
-            # team (CHT-1711): the identifier can name an issue in another
-            # team than the current one, and the server only accepts a
-            # label from the issue's team.
-            # An issue in the current project is in the current team, so
-            # the common case skips the project lookup.
-            team_id = (
-                m.get_current_team() if iss["project_id"] == m.get_current_project()
-                else _client().get_project(iss["project_id"])["team_id"]
-            )
-            all_labels = fetch_all_labels(team_id)
-            label_lookup = {l["name"].lower(): l["id"] for l in all_labels}
-
-            # A name given twice, in any case, counts once (CHT-1806).
-            add_labels = _once_each(add_labels)
-            remove_labels = _once_each(remove_labels)
-            # Add labels
-            for label_name in add_labels:
-                label_id = label_lookup.get(label_name.lower())
-                if not label_id:
-                    raise click.ClickException(
-                        f"Label '{label_name}' not found. Available labels: {', '.join(l['name'] for l in all_labels)}"
-                    )
-                _client().add_label_to_issue(iss["id"], label_id)
-                console.print(f"[dim]Added label: {esc(label_name)}[/dim]")
-                labels_modified = True
-
-            # Remove labels
-            for label_name in remove_labels:
-                label_id = label_lookup.get(label_name.lower())
-                if not label_id:
-                    raise click.ClickException(
-                        f"Label '{label_name}' not found. Available labels: {', '.join(l['name'] for l in all_labels)}"
-                    )
-                _client().remove_label_from_issue(iss["id"], label_id)
-                console.print(f"[dim]Removed label: {esc(label_name)}[/dim]")
-                labels_modified = True
-
-        # Validate parent flags before building update data
-        if parent and clear_parent:
-            raise click.ClickException("Cannot use --parent and --no-parent together.")
-
-        data = {}
-        if title is not None:
-            data["title"] = title
-        if description is not None:
-            data["description"] = description
-        if status:
-            data["status"] = status
-        if follow_children:
-            data["status_follows_children"] = True
-        if priority:
-            data["priority"] = priority
-        if issue_type:
-            data["issue_type"] = issue_type
-        if estimate is not None:
-            data["estimate"] = estimate
-        if parent:
-            parent_issue = _client().get_issue_by_identifier(parent)
-            if parent_issue["id"] == iss["id"]:
-                raise click.ClickException("An issue cannot be its own parent.")
-            data["parent_id"] = parent_issue["id"]
-        if clear_parent:
-            data["parent_id"] = None
-        if sprint is not None and clear_sprint:
-            raise click.ClickException("Cannot use --sprint and --no-sprint together.")
-        if clear_sprint:
-            data["sprint_id"] = None
-        elif sprint is not None:
-            if sprint.lower() == "none" or sprint == "":
-                data["sprint_id"] = None
-            else:
-                project_id = iss.get("project_id") or m.get_current_project()
-                if not project_id:
-                    raise click.ClickException("No project context. Set a project with 'chaotic project use <id>' or specify a sprint ID directly.")
-                data["sprint_id"] = m.resolve_sprint_id(sprint, project_id)
+        for label_name, lid in label_adds:
+            _client().add_label_to_issue(iss["id"], lid)
+            console.print(f"[dim]Added label: {esc(label_name)}[/dim]")
+            labels_modified = True
+        for label_name, lid in label_removes:
+            _client().remove_label_from_issue(iss["id"], lid)
+            console.print(f"[dim]Removed label: {esc(label_name)}[/dim]")
+            labels_modified = True
 
         if not data and not labels_modified and not blockers and not related:
             if attest_specs:
@@ -1306,31 +1314,58 @@ def register(cli):
             return
 
         if data:
-            _report_close_followups(_client().update_issue(iss["id"], **data))
+            try:
+                _report_close_followups(_client().update_issue(iss["id"], **data))
+            except m.APIError as e:
+                # Say what already happened, and that no relation was sent.
+                done = [w for w, did in (("rituals were attested", attested), ("labels changed", labels_modified)) if did]
+                if done or blockers or related:
+                    tail = (f" ({' and '.join(done)} before this" if done else " (")
+                    tail += ("; no relation was sent)" if blockers or related else ")")
+                    raise m.APIError(f"{e}{tail}", status_code=getattr(e, "status_code", None),
+                                     detail=getattr(e, "detail", None), error_code=getattr(e, "error_code", None)) from e
+                raise
             _warn_off_scale_estimate(iss.get("project_id"), data.get("estimate"))
 
-        refused = []
+        # Relations last (CHT-843, CHT-844, CHT-2014): a refused one (a
+        # cycle, a conflicting relation) no longer leaves the fields unsent
+        # or stops the others.
+        refused, unknown = [], []
+
+        def relate(label, ref, fn):
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 -- say what was and wasn't done
+                detail = getattr(e, "detail", None)
+                if isinstance(detail, dict) and detail.get("error_code") == "write_outcome_unknown":
+                    unknown.append(f"{label} {ref}: {e}")  # may have landed
+                elif isinstance(e, m.APIError):
+                    refused.append(f"{label} {ref}: {e}")
+                else:  # a network error before an answer
+                    unknown.append(f"{label} {ref}: not sent ({type(e).__name__}: {e})")
+                return
+            console.print(f"[dim]  {label.capitalize()} {esc(ref)}[/dim]")
+
         for ref, blocker in blockers:
-            try:
-                _client().create_relation(blocker["id"], iss["id"], "blocks")
-            except m.APIError as e:
-                refused.append(f"blocked by {ref}: {e}")
-                continue
-            console.print(f"[dim]  Blocked by {esc(ref)}[/dim]")
+            relate("blocked by", ref, lambda b=blocker: _client().create_relation(b["id"], iss["id"], "blocks"))
         for ref, other in related:
-            try:
-                _client().create_relation(iss["id"], other["id"], "relates_to")
-            except m.APIError as e:
-                refused.append(f"related to {ref}: {e}")
-                continue
-            console.print(f"[dim]  Related to {esc(ref)}[/dim]")
-        if refused:
-            what = "this relation was" if len(refused) == 1 else "these relations were"
-            if data or labels_modified or len(refused) < len(blockers) + len(related):
-                head = f"Issue {identifier} was updated, but {what} refused:"
-            else:
-                head = f"Issue {identifier} was not changed: {what} refused:"
-            raise click.ClickException(head + "\n  " + "\n  ".join(refused))
+            relate("related to", ref, lambda o=other: _client().create_relation(iss["id"], o["id"], "relates_to"))
+        if refused or unknown:
+            applied = data or labels_modified or attested or (
+                len(refused) + len(unknown) < len(blockers) + len(related)
+            )
+            head = f"Issue {identifier} was updated, but" if applied else f"Issue {identifier} was not changed:"
+            lines = []
+            if refused:
+                lines.append(f"{head} {'this relation was' if len(refused) == 1 else 'these relations were'} refused:")
+                lines += [f"  {r}" for r in refused]
+            if unknown:
+                lines.append(("Not confirmed" if refused else f"{head} not confirmed") + " (check `chaotic issue relations` before retrying):")
+                lines += [f"  {u}" for u in unknown]
+            raise m.APIError("\n".join(lines), detail={
+                "error_code": "relation_refused" if refused else "write_outcome_unknown",
+                "message": "\n".join(lines),
+            })
 
         if m.is_json_output():
             updated = _client().get_issue_by_identifier(identifier)
