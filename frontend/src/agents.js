@@ -61,25 +61,30 @@ export function renderAgentAvatar(agent) {
 /**
  * Load team agents quietly (no UI update except assignee filter)
  * @param {string} teamId - Team ID
+ * @param {{silent?: boolean}} [options] - silent: no error toast
+ * @returns {Promise<boolean>} whether the list was loaded
  */
-export async function loadTeamAgentsQuiet(teamId) {
+export async function loadTeamAgentsQuiet(teamId, { silent = false } = {}) {
   if (!teamId) {
     teamId = getCurrentTeam()?.id;
   }
-  if (!teamId) return;
+  if (!teamId) return false;
 
   try {
     const list = await api.getTeamAgents(teamId);
     // A response for a team switched away from is dropped.
-    if (getCurrentTeam()?.id !== teamId) return;
+    if (getCurrentTeam()?.id !== teamId) return false;
     agents = list;
     buildAssignees(getMembers, getAgents);
     updateAssigneeFilter();
+    return true;
   } catch (e) {
     // CHT-1224: console.error-only silently broke the assignee picker
     // app-wide until the next team switch, with zero user-visible signal.
+    // `silent`: a background reload nobody asked for (CHT-2002) only logs.
     console.error('Failed to load team agents:', e);
-    showApiError('load team agents', e);
+    if (!silent) showApiError('load team agents', e);
+    return false;
   }
 }
 
