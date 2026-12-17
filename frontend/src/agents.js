@@ -4,7 +4,7 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, formatDate, isImageAvatar, shownAvatar } from './utils.js';
+import { escapeHtml, escapeAttr, formatDate, isImageAvatar, shownAvatar, avatarInitial } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getCurrentTeam, getCurrentUser } from './state.js';
 import { registerActions } from './event-delegation.js';
@@ -53,7 +53,7 @@ export function renderAgentAvatar(agent) {
   return `
     <div class="agent-avatar agent-avatar-purple">
       <span class="agent-emoji">🤖</span>
-      <span class="agent-initial">${safeName.charAt(0).toUpperCase()}</span>
+      <span class="agent-initial">${avatarInitial(agent?.name, 'A')}</span>
     </div>
   `;
 }

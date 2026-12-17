@@ -3,6 +3,8 @@
  * Extracted from app.js for testability
  */
 
+import { initialOf } from './initials.js';
+
 /**
  * Format status string for display
  * @param {string} status - Status like 'in_progress', 'todo', etc.
@@ -272,13 +274,25 @@ export function shownAvatar(avatar) {
 }
 
 /**
+ * The letter a fallback avatar shows (CHT-2005): the name's first
+ * character (a whole grapheme, see initials.js), upper-cased and escaped
+ * for HTML text content (not for an attribute).
+ * @param {string} name
+ * @param {string} [fallback]
+ * @returns {string}
+ */
+export function avatarInitial(name, fallback = 'U') {
+    return escapeHtml(initialOf(name, fallback));
+}
+
+/**
  * Render an avatar element for an assignee
  * @param {Object} assignee - Assignee object with name, avatar_url, is_agent
  * @param {string} sizeClass - CSS class for avatar size
  * @returns {string} HTML string for the avatar
  */
 export function renderAvatar(assignee, sizeClass = 'avatar-small') {
-    const name = assignee?.name || assignee?.email || 'User';
+    const name = assignee?.name?.trim() || assignee?.email || 'User';
     const avatar = shownAvatar(assignee?.avatar_url);
     if (avatar) {
         if (isImageAvatar(avatar)) {
@@ -286,7 +300,7 @@ export function renderAvatar(assignee, sizeClass = 'avatar-small') {
         }
         return `<div class="${sizeClass} avatar-emoji">${escapeHtml(avatar)}</div>`;
     }
-    return `<div class="${sizeClass}">${name.charAt(0).toUpperCase()}</div>`;
+    return `<div class="${sizeClass}">${avatarInitial(name)}</div>`;
 }
 
 /**
