@@ -1344,7 +1344,7 @@ def register(cli):
                 else:  # a network error before an answer
                     unknown.append(f"{label} {ref}: not sent ({type(e).__name__}: {e})")
                 return
-            console.print(f"[dim]  {label.capitalize()} {esc(ref)}[/dim]")
+            console.print(f"[dim]  {esc(label.capitalize())} {esc(ref)}[/dim]")
 
         for ref, blocker in blockers:
             relate("blocked by", ref, lambda b=blocker: _client().create_relation(b["id"], iss["id"], "blocks"))
