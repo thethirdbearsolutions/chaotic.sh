@@ -290,13 +290,16 @@ function viewerIsTeamAdmin(me) {
 }
 
 /** May the viewer edit this entry? The server says so on each roster row
- * (`can_edit`, CHT-2004), by the rule it enforces on the edit itself.
- * Without it (an older server, or an entry built from the agent list):
- * their own, an agent they own, or any agent of a team they administer. */
+ * (`can_edit`, CHT-2004), by the rules it enforces on the edit itself.
+ * Without it (an entry built from the agent list, for a deactivated
+ * agent): their own, an agent they own, or any agent of a team they
+ * administer. */
 export function canEditProfile(entry, me = getCurrentUser()) {
     if (!entry || !me) return false;
+    // The server's answer for this login wins, own row included: a
+    // registrar's key or a read-only token may not edit even itself.
+    if (typeof entry.can_edit === 'boolean') return entry.can_edit;
     if (entry.user_id === me.id) return true;
-    if (typeof entry.can_edit === 'boolean' && (me.id === getCurrentUser()?.id)) return entry.can_edit;
     return !!entry.is_agent && (entry.owner_id === me.id || viewerIsTeamAdmin(me));
 }
 
@@ -502,7 +505,10 @@ export async function loadPersonIssues(userId) {
     } catch (e) {
         // 403: a viewer confined to one project may not list the team's
         // issues (CHT-2004); say so rather than that loading failed.
-        issues = e?.status === 403 ? 'forbidden' : null;
+        // Only that refusal: another 403 (removed from the team meanwhile)
+        // is a plain failure to load.
+        const scoped = e?.status === 403 && typeof e.detail === 'string' && e.detail.includes('scoped to one project');
+        issues = scoped ? 'forbidden' : null;
         if (issues === null) console.error('Failed to load their issues:', e);
     }
     if (requestId !== issuesRequestId) return;

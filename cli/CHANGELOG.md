@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, a person's or agent's profile now shows the edit button exactly when you are allowed to edit it: team admins see it on every agent of their team, and nobody sees it on a visiting agent from another team unless that team lets them manage it. `GET /teams/{id}/roster` rows carry `can_edit` (CHT-2004).
+- In the web app, a profile's Edit button now shows exactly when the server would allow the edit: a visiting agent from another team is editable only by those who manage it there, and a key that may not write (a registrar's, a read-only token) sees no Edit at all. `GET /teams/{id}/roster` rows carry `can_edit` (CHT-2004).
 - In the web app, someone whose access is limited to one project now reads why a teammate's open work isn't shown on their profile, instead of "Couldn't load their issues" (CHT-2004).
 - In the web app, the Board and the Issues list now show an assignee's avatar as soon as the team's people and agents finish loading, and when an issue is assigned to an agent or person created since the page loaded, instead of leaving the card looking unassigned until you navigate away and back (CHT-2002).
 - `chaotic agent reactivate` no longer brings back an agent whose name another active agent or a person in the team now has (often taken while it was deactivated), which left an @mention of that name reaching nobody. It refuses (409) and asks you to rename the returning agent first with `chaotic agent update --name` (CHT-1990).

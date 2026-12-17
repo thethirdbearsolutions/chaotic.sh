@@ -267,3 +267,36 @@ async def test_an_agent_can_edit_only_itself(client, auth_headers, test_team, te
     assert rows[scout["id"]]["can_edit"] is True
     assert rows[other["id"]]["can_edit"] is False
     assert rows[test_user.id]["can_edit"] is False
+
+
+
+async def test_a_registrar_may_edit_nothing(client, auth_headers, test_team):
+    """PR #681 review: the credential can forbid what the user may do. A
+    registrar's key only registers and reads, so its own row is not
+    editable either, as PATCH /users/me answers."""
+    registrar = await _agent(client, auth_headers, test_team, "Registrar", can_register=True)
+
+    rows = await _roster_by_id(client, _bearer(registrar["api_key"]), test_team)
+    refused = await client.patch("/api/users/me", json={"tagline": "x"}, headers=_bearer(registrar["api_key"]))
+
+    assert rows[registrar["id"]]["can_edit"] is False
+    assert refused.status_code == 403
+
+
+async def test_guest_agent_editable_by_its_home_team_admin(client, auth_headers, auth_headers2, test_team, test_user, test_user2):
+    from app.oxyde_models.team import OxydeTeam
+
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    home = await OxydeTeam.objects.create(name="Home2", key="HOM2")
+    await OxydeTeamMember.objects.create(team_id=home.id, user_id=test_user2.id, role=TeamRole.ADMIN)
+    guest = await OxydeUser.objects.create(
+        email="guest2@agents.example.com", hashed_password="x", name="Guest Two", is_agent=True,
+        agent_team_id=home.id, parent_user_id=test_user.id,
+    )
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=guest.id, role=TeamRole.MEMBER)
+
+    rows = await _roster_by_id(client, auth_headers2, test_team)
+    edited = await client.patch(f"/api/agents/{guest.id}", json={"name": "Guest Two B"}, headers=auth_headers2)
+
+    assert rows[guest.id]["can_edit"] is True
+    assert edited.status_code == 200, edited.text

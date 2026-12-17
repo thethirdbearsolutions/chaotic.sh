@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from app.auth.access import reads, writes
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
-from app.api.deps import CurrentUser, NotAppSession, can_read_team_data, is_in_team_directory
+from app.api.deps import CurrentPrincipal, CurrentUser, NotAppSession, can_read_team_data, is_in_team_directory
 from app.api.visibility import team_hidden, visible_team
 from app.schemas.team import (
     TeamCreate,
@@ -174,6 +174,27 @@ async def list_team_members(
 _ROLE_ORDER = {TeamRole.OWNER: 0, TeamRole.ADMIN: 1, TeamRole.MEMBER: 2}
 
 
+def _profile_writes_allowed(principal) -> tuple[bool, bool]:
+    """May this login edit its own profile (PATCH /users/me), and agents'
+    (PATCH /agents/{id})? Whatever the user may do, the credential can
+    forbid it (PR #681 review): a registrar's key only registers and
+    reads, a built-in app's session may not change the account, and a
+    read-only token's scopes allow no write. Asked of the same checks the
+    edit routes run, so the roster's ``can_edit`` cannot drift from them."""
+    from app.api.agents import update_agent
+    from app.api.users import update_me
+    from app.auth.access import authorize
+
+    def allowed(fn) -> bool:
+        try:
+            authorize(principal, fn)
+        except HTTPException:
+            return False
+        return True
+
+    return allowed(update_me) and not principal.is_app_session, allowed(update_agent)
+
+
 async def _agents_manageable_by(user: OxydeUser, agents) -> set[str]:
     """The ids of `agents` that `user` may manage, by the rule of
     ``AgentService.can_manage`` (CHT-2004), with one membership query for
@@ -198,6 +219,7 @@ async def _agents_manageable_by(user: OxydeUser, agents) -> set[str]:
 async def team_roster(
     team_id: str,
     current_user: CurrentUser,
+    principal: CurrentPrincipal,
     include_idle: Annotated[bool, Query(
         description="Also list idle session identities (keys unused for 7 days); left out by default.",
     )] = False,
@@ -243,14 +265,16 @@ async def team_roster(
         team_agents,  # deactivated ones too: they date a word's claim (CHT-1740)
     )
     roles = {m.user_id: m for m in members}
-    manageable = await _agents_manageable_by(current_user, agents)
+    may_edit_self, may_edit_agents = _profile_writes_allowed(principal)
+    manageable = await _agents_manageable_by(current_user, agents) if may_edit_agents else set()
 
     def entry(user, **extra) -> RosterEntry:
+        own = user.id == current_user.id
         return RosterEntry(
             user_id=user.id, name=user.name, avatar_url=user.avatar_url,
             pronouns=user.pronouns, tagline=user.tagline, bio=user.bio,
             mention_handle=directory.handle_for(user.id), is_agent=bool(user.is_agent),
-            can_edit=user.id == current_user.id or user.id in manageable, **extra,
+            can_edit=(own and may_edit_self) or (not own and user.id in manageable), **extra,
         )
 
     # The id breaks ties, so two teammates of one name keep their order.
