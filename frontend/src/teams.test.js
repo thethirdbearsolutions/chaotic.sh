@@ -389,6 +389,29 @@ describe('selectTeam', () => {
   });
 });
 
+describe('members loaded event (CHT-2024)', () => {
+  it('announces when the quiet member load lands', async () => {
+    setCurrentTeam({ id: 'team-m', name: 'M' });
+    api.getTeamMembers.mockResolvedValue([{ user_id: 'u1', role: 'member' }]);
+    const heard = vi.fn();
+    window.addEventListener('chaotic:members-loaded', heard);
+
+    await loadTeamMembersQuiet();
+
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('chaotic:members-loaded', heard);
+    setCurrentTeam(null);
+  });
+
+  it('announces on setMembers too (PR #686 review)', () => {
+    const heard = vi.fn();
+    window.addEventListener('chaotic:members-loaded', heard);
+    setMembers([{ user_id: 'u1', role: 'member' }]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('chaotic:members-loaded', heard);
+  });
+});
+
 describe('unknown assignee (CHT-2002)', () => {
   it('does nothing while the team is still loading', async () => {
     setCurrentTeam({ id: 'team-u', name: 'U' });

@@ -481,15 +481,39 @@ export function scrollToTicketGate() {
 // The ticket whose gate is painted now, so a re-render after the viewer
 // acts (approve, sign off, send back) can be told from a first paint.
 let paintedGateIssueId = null;
+// Whether that paint offered the viewer the human step (CHT-2024).
+let paintedGateCanAct = null;
 
-export function renderTicketRituals(issueId) {
+// The member list decides whether the viewer may approve (an empty list
+// shows the step to any human): repaint the open ticket's gate when it
+// loads, so a non-admin on a deep link stops seeing an Approve button the
+// server would refuse (CHT-2024).
+function onMembersLoaded() {
+    const shown = getCurrentDetailIssue()?.id;
+    if (!shown || paintedGateIssueId !== shown) return;
+    // Only when the answer changed, and quietly: the viewer did nothing,
+    // so focus stays where it is and nothing is announced (PR loop).
+    if (canApproveAttestations() === paintedGateCanAct) return;
+    renderTicketRituals(shown, { quiet: true });
+}
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('chaotic:members-loaded', onMembersLoaded);
+}
+
+export function renderTicketRituals(issueId, { quiet = false } = {}) {
     const panel = document.getElementById('ticket-gate');
     const bar = document.getElementById('ticket-gate-sticky');
-    const repaint = !!panel && panel.dataset.issueId === issueId && paintedGateIssueId === issueId;
     const active = document.activeElement;
-    const focusWasHere = !!panel && !!active && (panel.contains(active) || active === document.body);
+    // Focus inside the gate or its sticky bar: a quiet repaint (members
+    // loaded) must still put it back and say what changed, or it would
+    // drop to <body> with nothing announced (PR #686 review).
+    const focusInside = !!active && ((!!panel && panel.contains(active)) || (!!bar && bar.contains(active)));
+    const repaint = (!quiet || focusInside) && !!panel && panel.dataset.issueId === issueId && paintedGateIssueId === issueId;
+    const focusWasHere = !!panel && !!active && (focusInside || active === document.body);
     const status = currentTicketRituals;
     const canAct = canApproveAttestations();
+    paintedGateCanAct = canAct;
     const issue = getCurrentDetailIssue();
     const shown = issue && issue.id === issueId ? issue : null;
     const assignee = shown?.assignee_id ? getAssigneeById(shown.assignee_id) : null;
@@ -909,6 +933,7 @@ function paintDetailFromRow(row) {
     if (!content) return;
     disconnectGatePanel();
     paintedGateIssueId = null;
+    paintedGateCanAct = null;
     setCurrentDetailIssue(row);
     const nav = computeDetailNav(row.id);
     detailNavPrevId = nav.prevIssue ? nav.prevIssue.id : null;
