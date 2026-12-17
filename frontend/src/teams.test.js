@@ -102,9 +102,11 @@ vi.mock('./ws.js', () => ({
 
 const mockUpdateAssigneeFilter = vi.fn();
 const mockBuildAssignees = vi.fn();
+const unknownAssignee = vi.hoisted(() => ({ handler: null }));
 vi.mock('./assignees.js', () => ({
   updateAssigneeFilter: (...args) => mockUpdateAssigneeFilter(...args),
   buildAssignees: (...args) => mockBuildAssignees(...args),
+  setUnknownAssigneeHandler: (fn) => { unknownAssignee.handler = fn; },
 }));
 
 vi.mock('./inbox.js', () => ({
@@ -387,6 +389,7 @@ describe('selectTeam', () => {
   });
 });
 
+<<<<<<< HEAD
 describe('members loaded event (CHT-2024)', () => {
   it('announces when the quiet member load lands', async () => {
     setCurrentTeam({ id: 'team-m', name: 'M' });
@@ -398,6 +401,17 @@ describe('members loaded event (CHT-2024)', () => {
 
     expect(heard).toHaveBeenCalledTimes(1);
     window.removeEventListener('chaotic:members-loaded', heard);
+=======
+describe('unknown assignee (CHT-2002)', () => {
+  it('does nothing while the team is still loading', async () => {
+    setCurrentTeam({ id: 'team-u', name: 'U' });
+    api.getTeamMembers.mockClear();
+    mockLoadTeamAgentsQuiet.mockClear();
+
+    expect(await unknownAssignee.handler()).toBe(false);
+    expect(api.getTeamMembers).not.toHaveBeenCalled();
+    expect(mockLoadTeamAgentsQuiet).not.toHaveBeenCalled();
+>>>>>>> main
     setCurrentTeam(null);
   });
 });

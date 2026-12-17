@@ -44,11 +44,95 @@ export function buildAssignees(getMembers, getAgents) {
     const memberAssignees = getMembers().map(normalizeMemberAssignee);
     const agentAssignees = getAgents().map(normalizeAgentAssignee);
     assignees = [...memberAssignees, ...agentAssignees];
+    // Views that show assignees (board, issue list) re-render on this, so
+    // members or agents that load late or change live show up (CHT-2002).
+    notifyAssigneesChanged();
+}
+
+const assigneeListeners = new Set();
+let notifyQueued = false;
+
+function notifyAssigneesChanged() {
+    if (notifyQueued) return;
+    notifyQueued = true;
+    // After the current task: a team switch rebuilds the list several
+    // times in a row (members, then agents), and those coalesce.
+    queueMicrotask(() => {
+        notifyQueued = false;
+        assigneeListeners.forEach(listener => {
+            try {
+                listener();
+            } catch (e) {
+                console.error('Assignee listener error:', e);
+            }
+        });
+    });
+}
+
+/**
+ * Call `render` whenever the assignee list is rebuilt (CHT-2002), once
+ * per burst of rebuilds.
+ * @param {Function} render
+ * @returns {Function} unsubscribe
+ */
+export function onAssigneesChanged(render) {
+    assigneeListeners.add(render);
+    return () => assigneeListeners.delete(render);
+}
+
+let unknownAssigneeHandler = null;
+const askedAbout = new Set();
+let unknownQueued = false;
+let reloadInFlight = null;
+
+/**
+ * What to do when an issue names an assignee the loaded list lacks: an
+ * agent created or a person who joined since it loaded (CHT-2002).
+ * teams.js reloads the members and agents, which rebuilds the list and
+ * repaints the views through onAssigneesChanged. The handler returns (or
+ * resolves to) true when it reloaded; false or a failure lets the ids it
+ * was asked about be asked about again later (PR #680 review I1, I2).
+ * @param {Function|null} handler
+ */
+export function setUnknownAssigneeHandler(handler) {
+    unknownAssigneeHandler = handler;
+}
+
+function noteUnknownAssignee(assigneeId) {
+    // Not before the list first loads (that load is on its way), and once
+    // per id, so an assignee the server no longer lists cannot loop.
+    if (!unknownAssigneeHandler || !assignees.length || askedAbout.has(assigneeId)) return;
+    askedAbout.add(assigneeId);
+    // One reload at a time: it fetches the whole lists, so ids met while
+    // it runs (a long list painting in chunks) are covered by it.
+    if (unknownQueued || reloadInFlight) return;
+    unknownQueued = true;
+    queueMicrotask(runUnknownAssigneeHandler);
+}
+
+async function runUnknownAssigneeHandler() {
+    unknownQueued = false;
+    const batch = [...askedAbout].filter(id => !assignees.some(a => a.id === id));
+    let reloaded = false;
+    reloadInFlight = (async () => {
+        try {
+            reloaded = (await unknownAssigneeHandler?.()) === true;
+        } catch (e) {
+            console.error('Unknown-assignee handler error:', e);
+        }
+    })();
+    await reloadInFlight;
+    reloadInFlight = null;
+    // Not reloaded (a team still loading, a failed request): those ids
+    // may be asked about again.
+    if (!reloaded) batch.forEach(id => askedAbout.delete(id));
 }
 
 export function getAssigneeById(assigneeId) {
     if (!assigneeId) return null;
-    return assignees.find(a => a.id === assigneeId) || null;
+    const found = assignees.find(a => a.id === assigneeId) || null;
+    if (!found) noteUnknownAssignee(assigneeId);
+    return found;
 }
 
 export function formatAssigneeName(assignee) {
@@ -169,4 +253,5 @@ export function selectAssigneeFilter(assigneeId) {
  */
 export function resetAssignees() {
     assignees = [];
+    askedAbout.clear();
 }

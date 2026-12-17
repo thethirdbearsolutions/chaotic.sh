@@ -70,6 +70,11 @@ describe('renderAgentAvatar', () => {
     expect(html).toContain('T');
   });
 
+  it('shows the real first character of a name starting with & (CHT-2005)', () => {
+    const html = renderAgentAvatar({ name: '&Bot' });
+    expect(html).toContain('<span class="agent-initial">&amp;</span>');
+  });
+
   it('renders emoji avatar', () => {
     const agent = { name: 'TestBot', avatar_url: '🎉' };
     const html = renderAgentAvatar(agent);

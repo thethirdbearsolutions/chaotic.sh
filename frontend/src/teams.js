@@ -13,7 +13,7 @@ import { loadProjects, setProjects, updateProjectFilters, chooseCurrentProject }
 import { loadTeamAgentsQuiet, setAgents } from './agents.js';
 import { importIssueStore } from './issue-store.js';
 import { connectWebSocket } from './ws.js';
-import { buildAssignees, updateAssigneeFilter } from './assignees.js';
+import { buildAssignees, updateAssigneeFilter, setUnknownAssigneeHandler } from './assignees.js';
 import { getAgents } from './agents.js';
 import { refreshInboxUnreadCount } from './inbox.js';
 
@@ -167,6 +167,18 @@ export function teamDataLoadedFor() {
 function announceMembersLoaded() {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('chaotic:members-loaded'));
 }
+// An issue assigned to someone the loaded list lacks (an agent created, a
+// person who joined, since it loaded): reload both lists, quietly, and the
+// views repaint with them (CHT-2002).
+setUnknownAssigneeHandler(async () => {
+  // While a team's data is still loading, that load brings the lists.
+  if (!teamDataLoadedFor()) return false;
+  const [membersOk, agentsOk] = await Promise.all([
+    loadTeamMembersQuiet({ silent: true }),
+    loadTeamAgentsQuiet(undefined, { silent: true }),
+  ]);
+  return membersOk === true && agentsOk === true;
+});
 
 /** Test hook. */
 export function resetTeamDataLoaded() {
@@ -245,11 +257,13 @@ export async function loadTeamMembersQuiet({ silent = false } = {}) {
     buildAssignees(getMembers, getAgents);
     updateAssigneeFilter();
     announceMembersLoaded();
+    return true;
   } catch (e) {
     // CHT-1224: console.error-only silently broke the assignee picker
     // app-wide until the next team switch, with zero user-visible signal.
     console.error('Failed to load team members:', e);
     if (!silent) showApiError('load team members', e);
+    return false;
   }
 }
 

@@ -424,3 +424,126 @@ class TestDeactivatedAgentCannotBeAssigned:
         rows = (await client.get(f"/api/teams/{test_team.id}/agents", headers=auth_headers)).json()
 
         assert [(r["id"], r["is_active"]) for r in rows] == [(agent.id, False)]
+
+
+@pytest.mark.asyncio
+class TestReactivateNameClash:
+    """CHT-1990: while an agent is deactivated its name is free, so another
+    agent or a person may take it; reactivating it then is refused (409)
+    rather than leaving two principals sharing a name and @handle."""
+
+    async def _retired(self, client, auth_headers, test_user, test_team, name="Quill"):
+        agent, _, _ = await AgentService().create(AgentCreate(name=name), test_user, test_team.id)
+        response = await client.post(f"/api/agents/{agent.id}/deactivate", headers=auth_headers)
+        assert response.status_code == 200, response.text
+        return agent
+
+    async def test_another_agent_took_the_name(self, client, auth_headers, test_user, test_team):
+        old = await self._retired(client, auth_headers, test_user, test_team)
+        await AgentService().create(AgentCreate(name="Quill"), test_user, test_team.id)
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["error_code"] == "name_matches_agent"
+        assert "Another active agent" in detail["message"]
+        assert f"chaotic agent update {old.id} --name" in detail["message"]
+        assert (await AgentService().get_by_id(old.id)).is_active is False
+
+    async def test_a_person_took_the_name(self, client, auth_headers, test_user, test_team):
+        old = await self._retired(client, auth_headers, test_user, test_team)
+        renamed = await client.patch("/api/users/me", json={"name": "Quill"}, headers=auth_headers)
+        assert renamed.status_code == 200, renamed.text
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["error_code"] == "name_matches_member"
+        assert "A person in this team" in detail["message"]
+        assert (await AgentService().get_by_id(old.id)).is_active is False
+
+    async def test_renaming_first_then_reactivating_works(self, client, auth_headers, test_user, test_team):
+        old = await self._retired(client, auth_headers, test_user, test_team)
+        await AgentService().create(AgentCreate(name="Quill"), test_user, test_team.id)
+        renamed = await client.patch(f"/api/agents/{old.id}", json={"name": "Quill Old"}, headers=auth_headers)
+        assert renamed.status_code == 200, renamed.text
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["is_active"] is True
+
+    async def test_no_clash_reactivates(self, client, auth_headers, test_user, test_team):
+        old = await self._retired(client, auth_headers, test_user, test_team)
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 200 and response.json()["is_active"] is True
+
+    async def test_an_inactive_namesake_is_no_clash(self, client, auth_headers, test_user, test_team):
+        old = await self._retired(client, auth_headers, test_user, test_team)
+        await self._retired(client, auth_headers, test_user, test_team)
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+class TestReactivateNameClashReview:
+    """PR #679 review: handle-only and case clashes, twins, scoped agents."""
+
+    async def _retire(self, client, headers, agent_id):
+        response = await client.post(f"/api/agents/{agent_id}/deactivate", headers=headers)
+        assert response.status_code == 200, response.text
+
+    async def test_case_only_clash_is_refused(self, client, auth_headers, test_user, test_team):
+        old, _, _ = await AgentService().create(AgentCreate(name="Fern"), test_user, test_team.id)
+        await self._retire(client, auth_headers, old.id)
+        await AgentService().create(AgentCreate(name="FERN"), test_user, test_team.id)
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+
+    async def test_handle_only_clash_is_refused(self, client, auth_headers, test_user, test_team):
+        old, _, _ = await AgentService().create(AgentCreate(name="Moss Bot"), test_user, test_team.id)
+        await self._retire(client, auth_headers, old.id)
+        await AgentService().create(AgentCreate(name="moss-bot"), test_user, test_team.id)
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+
+    async def test_a_shared_first_word_is_no_clash(self, client, auth_headers, test_user, test_team):
+        """The first word is a weak handle: "Quill Old" beside "Quill"."""
+        old, _, _ = await AgentService().create(AgentCreate(name="Quill Old"), test_user, test_team.id)
+        await self._retire(client, auth_headers, old.id)
+        await AgentService().create(AgentCreate(name="Quill"), test_user, test_team.id)
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+
+    async def test_reactivating_an_active_twin_stays_a_no_op(self, client, auth_headers, test_user, test_team):
+        one, _, _ = await AgentService().create(AgentCreate(name="Twin"), test_user, test_team.id)
+        await AgentService().create(AgentCreate(name="Twin"), test_user, test_team.id)
+
+        response = await client.post(f"/api/agents/{one.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 200 and response.json()["is_active"] is True
+
+    async def test_project_scoped_agent_is_checked_in_its_team(
+        self, client, auth_headers, test_user, test_team, test_project,
+    ):
+        old, _, _ = await AgentService().create(
+            AgentCreate(name="Scoped"), test_user, test_team.id, project_id=test_project.id,
+        )
+        await self._retire(client, auth_headers, old.id)
+        await AgentService().create(AgentCreate(name="Scoped"), test_user, test_team.id)
+
+        response = await client.post(f"/api/agents/{old.id}/reactivate", headers=auth_headers)
+
+        assert response.status_code == 409, response.text
