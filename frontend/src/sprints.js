@@ -21,6 +21,7 @@ import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { viewIssue } from './issue-detail-view.js';
 import { viewDocument, showCreateSprintDocumentModal } from './documents.js';
 import { lastResult, rememberResult, resultKey, sameResult } from './last-result.js';
+import { describeSprintBudget } from './sprint-budget.js';
 
 // State
 let sprints = [];
@@ -160,10 +161,12 @@ export function renderSprints() {
 
     // Now Sprint (prominent)
     if (now) {
-        const budgetDisplay = now.budget
-            ? `${now.points_spent || 0} / ${now.budget} points`
+        // A budget of 0 is a real one: any spend is arrears (CHT-2035).
+        const nowBudget = describeSprintBudget(now);
+        const budgetDisplay = nowBudget.hasBudget
+            ? `${nowBudget.spent} / ${nowBudget.budget} points`
             : 'No budget set';
-        const arrears = now.budget && (now.points_spent || 0) > now.budget;
+        const arrears = nowBudget.overBudget;
 
         html += `
             <div class="sprint-card sprint-now ${now.limbo ? 'sprint-limbo' : ''} ${arrears ? 'sprint-arrears' : ''}"
@@ -198,7 +201,7 @@ export function renderSprints() {
         const budgetSource = next.budget_explicit === true ? 'set by hand'
             : next.budget_explicit === false ? 'follows project default'
             : '';
-        const budgetDisplay = (next.budget
+        const budgetDisplay = (describeSprintBudget(next).hasBudget
             ? `${next.budget} point budget`
             : 'No budget set')
             + (budgetSource ? ` <span class="text-muted">· ${budgetSource}</span>` : '');
@@ -229,7 +232,7 @@ export function renderSprints() {
                     ${completed.map(s => `
                         <div class="sprint-history-item" data-action="view-sprint" data-sprint-id="${escapeAttr(s.id)}" data-sprint-url="/sprint/${escapeAttr(s.id)}" style="cursor: pointer;">
                             <span class="sprint-history-name">${escapeHtml(s.name)}</span>
-                            <span class="sprint-history-budget">${s.points_spent || 0}${s.budget ? ` / ${s.budget}` : ''} pts</span>
+                            <span class="sprint-history-budget">${s.points_spent || 0}${describeSprintBudget(s).hasBudget ? ` / ${s.budget}` : ''} pts</span>
                         </div>
                     `).join('')}
                 </div>
@@ -435,7 +438,7 @@ function renderSprintDetail() {
     }
 
     // Budget display
-    const budgetDisplay = sprint.budget
+    const budgetDisplay = describeSprintBudget(sprint).hasBudget
         ? `${sprint.points_spent || 0} / ${sprint.budget} points`
         : `${sprint.points_spent || 0} points spent`;
 

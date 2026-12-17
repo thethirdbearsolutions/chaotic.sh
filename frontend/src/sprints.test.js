@@ -391,6 +391,31 @@ describe('renderSprints', () => {
         expect(html).toContain('10 / 20 points');
     });
 
+    it('treats a budget of 0 as a real budget, in arrears once anything is spent (CHT-2035)', () => {
+        setSprints([
+            { id: 's1', name: 'Zero', status: 'active', budget: 0, points_spent: 1, project_id: 'p1' },
+            { id: 's2', name: 'Zero next', status: 'planned', budget: 0, project_id: 'p1' },
+        ]);
+        renderSprints();
+
+        const html = document.getElementById('sprints-list').innerHTML;
+        expect(html).toContain('1 / 0 points');
+        expect(html).toContain('budget-arrears');
+        expect(html).toContain('0 point budget');
+        expect(html).not.toContain('No budget set');
+    });
+
+    it('still says No budget set for a null budget', () => {
+        setSprints([
+            { id: 's1', name: 'Open', status: 'active', budget: null, points_spent: 3, project_id: 'p1' },
+        ]);
+        renderSprints();
+
+        const html = document.getElementById('sprints-list').innerHTML;
+        expect(html).toContain('No budget set');
+        expect(html).not.toContain('budget-arrears');
+    });
+
     it('renders planned sprint with NEXT label', () => {
         setSprints([
             { id: 's2', name: 'Next Sprint', status: 'planned', budget: 15, project_id: 'p1' },
