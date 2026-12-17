@@ -22,26 +22,7 @@ import { lastResult, rememberResult, sameResult } from './last-result.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
-
-/**
- * Strip markdown syntax from text for plain preview display
- */
-function stripMarkdown(text) {
-  if (!text) return '';
-  return text
-    .replace(/^#{1,6}\s+/gm, '')  // Headers
-    .replace(/\*\*([^*]+)\*\*/g, '$1')  // Bold
-    .replace(/\*([^*]+)\*/g, '$1')  // Italic
-    .replace(/__([^_]+)__/g, '$1')  // Bold alt
-    .replace(/_([^_]+)_/g, '$1')  // Italic alt
-    .replace(/`([^`]+)`/g, '$1')  // Inline code
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')  // Links
-    .replace(/^[-*+]\s+/gm, '')  // Unordered lists
-    .replace(/^\d+\.\s+/gm, '')  // Ordered lists
-    .replace(/^>\s+/gm, '')  // Blockquotes
-    .replace(/\n+/g, ' ')  // Collapse newlines
-    .trim();
-}
+import { stripMarkdown } from './plain-text.js';
 
 // Module state
 let documents = [];  // Raw documents from API
