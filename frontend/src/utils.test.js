@@ -770,7 +770,7 @@ describe('fallback avatar initial (CHT-2005)', async () => {
   it('escapes a name that starts with < or &', () => {
     expect(renderAvatar({ name: '<b>Bob' })).toBe('<div class="avatar-small">&lt;</div>');
     expect(renderAvatar({ name: '&Co' })).toBe('<div class="avatar-small">&amp;</div>');
-    expect(avatarInitial('"quoted')).toBe('&quot;');
+    expect(avatarInitial('>arrow')).toBe('&gt;');
   });
 
   it('upper-cases a letter, keeps a whole emoji, and falls back', () => {
