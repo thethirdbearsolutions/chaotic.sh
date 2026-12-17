@@ -3295,7 +3295,9 @@ class IssueService:
         redundant (CHT-2015): usually the auto-link a mention in the other
         issue's description made, which would otherwise show beside the
         block as "relates to". Deleted in create_relation's transaction,
-        under its lock. A relates_to is undirected, so nothing is lost."""
+        under its lock. While the stronger relation stands the pair loses
+        nothing (a relates_to is undirected); deleting that relation later
+        leaves the pair unrelated, and the mention link is not re-made."""
         await OxydeIssueRelation.objects.filter(
             issue_id=related_issue_id,
             related_issue_id=issue_id,

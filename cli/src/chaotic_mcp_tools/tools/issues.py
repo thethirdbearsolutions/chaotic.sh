@@ -1024,7 +1024,10 @@ async def issue_block(
     Re-relating a pair with the same relation_type is a no-op that
     returns the existing relation. A plain relates_to on the pair (such
     as the auto-link made when one issue's text names the other) is
-    upgraded to the 'blocks' or 'duplicates' you ask for. A 'blocks'
+    upgraded to the 'blocks' or 'duplicates' you ask for, and one the
+    other way round is removed (CHT-2015). A 'relates_to' on a pair
+    already related either way returns that relation, seen from
+    `identifier` (e.g. 'blocked_by'). A 'blocks'
     pair asked to become 'duplicates' (or the reverse) is refused with a
     conflict naming the existing relation: issue_unblock it first.
     """

@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- An issue no longer lists the same neighbour twice, as "relates to" and "blocked by". Making one issue block or duplicate another now removes a plain "relates to" the other way (often added because one description mentions the other), and a "relates to" asked for on a pair already related changes nothing (CHT-2015).
+- Making one issue block or duplicate another now removes a plain "relates to" between them the other way round (often added because a description mentions the other issue), so the issue no longer lists that neighbour twice. A "relates to" asked for on a pair already related changes nothing and answers with the existing relation (CHT-2015).
 - `chaotic issue update X --status todo --blocked-by A --blocked-by B` no longer drops the status change when a relation is refused (a cycle, a conflicting relation). Fields go first, then each relation; the command exits non-zero naming each refused one (`relation_refused` under `--json`). An unknown issue, parent, sprint or label now changes nothing (CHT-2014).
 - In the web app, a person or agent whose name starts with `<` or `&` now gets that character in their letter avatar, instead of broken markup or a stray `&`. A name starting with an emoji, a flag or an accented letter shows it whole, in letter avatars, the chat view and the Logbook (CHT-2005).
 - In the web app, a profile's Edit button now shows exactly when the server would allow the edit: a visiting agent from another team is editable only by those who manage it there, and a key that may not write (a registrar's, a read-only token) sees no Edit at all. `GET /teams/{id}/roster` rows carry `can_edit` (CHT-2004).

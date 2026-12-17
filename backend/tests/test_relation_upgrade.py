@@ -209,6 +209,11 @@ async def test_relates_to_after_a_reverse_block_adds_nothing(client, auth_header
     r = await _relate(client, auth_headers, a["id"], b["id"], "relates_to")
 
     assert r.json()["id"] == block.json()["id"]
+    # Seen from A, the row it got back is B blocking it (PR #684 review).
+    body = r.json()
+    assert (body["issue_id"], body["related_issue_id"]) == (a["id"], b["id"])
+    assert body["relation_type"] == "blocked_by" and body["direction"] == "incoming"
+    assert body["related_issue_identifier"] == b["identifier"]
     listed = await client.get(f"/api/issues/{a['id']}/relations", headers=auth_headers)
     assert [x["relation_type"] for x in listed.json()] == ["blocked_by"]
 
@@ -224,3 +229,17 @@ async def test_upgrade_that_closes_a_cycle_is_refused(client, auth_headers, test
     # B blocks A removed the auto-link (CHT-2015), and the refused block
     # wrote nothing in its place.
     assert await _rows(a["id"], b["id"]) == []
+
+
+async def test_a_refused_block_keeps_the_reverse_relates_to(client, auth_headers, test_project, db):
+    """PR #684 review: the drop runs after the cycle check, so a refused
+    block deletes nothing. A blocks C blocks B, B auto-linked from A..."""
+    a, b, auto = await _auto_linked_pair(client, auth_headers, test_project)
+    c = (await client.post(f"/api/projects/{test_project.id}/issues", json={"title": "C"}, headers=auth_headers)).json()
+    assert (await _relate(client, auth_headers, a["id"], c["id"], "blocks")).status_code == 201
+    assert (await _relate(client, auth_headers, c["id"], b["id"], "blocks")).status_code == 201
+
+    r = await _relate(client, auth_headers, b["id"], a["id"], "blocks")
+
+    assert r.status_code == 400, r.text
+    assert [x.id for x in await _rows(a["id"], b["id"])] == [auto.id]
