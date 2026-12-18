@@ -65,6 +65,10 @@ KNOWN: dict[str, Setting] = {
     "SMTP_USER": Setting("text", "", "Outgoing mail user name."),
     "SMTP_PASSWORD": Setting("text", "", "Outgoing mail password.", secret=True),
     "SMTP_FROM": Setting("text", "noreply@chaotic.sh", "From address of outgoing mail."),
+    "CHAOTIC_ATTACHMENTS_DIR": Setting(
+        "text", "",
+        "Where the server keeps attachment files. Empty: attachments/ beside the database. "
+        "`system backup` archives this directory and `system restore` puts files back into it."),
     "PUSH_ALLOW_PRIVATE_ENDPOINTS": Setting(
         "bool", "false",
         "Accept push endpoints on loopback, private and link-local hosts (an ntfy on this machine or LAN)."),

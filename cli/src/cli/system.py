@@ -1694,11 +1694,43 @@ def get_backup_path(timestamp: str | None = None) -> Path:
     return DATA_DIR / f"chaotic.db.backup-{timestamp}"
 
 
+ATTACHMENTS_DIR_SETTING = "CHAOTIC_ATTACHMENTS_DIR"
+
+
+def _configured_attachments_dir() -> str:
+    """CHAOTIC_ATTACHMENTS_DIR as the installed server sees it, or "" when
+    nothing sets it (CHT-2062). Read where the server's environment comes
+    from, in the order that wins there: the last systemd drop-in, then the
+    service file (written from server.json's settings), then server.json
+    itself when there is no service file to read, then backend/.env (the
+    server's fallback for a variable its environment leaves unset)."""
+    dropins = _dropin_env()
+    if ATTACHMENTS_DIR_SETTING in dropins:
+        return dropins[ATTACHMENTS_DIR_SETTING][0]
+    unit_env = _service_file_env()
+    if unit_env is not None:
+        if ATTACHMENTS_DIR_SETTING in unit_env:
+            return unit_env[ATTACHMENTS_DIR_SETTING]
+    else:
+        settings = server_settings.valid_settings(load_server_json())
+        if ATTACHMENTS_DIR_SETTING in settings:
+            return settings[ATTACHMENTS_DIR_SETTING]
+    return _dotenv_settings().get(ATTACHMENTS_DIR_SETTING, "")
+
+
 def attachments_dir() -> Path:
-    """The server's attachment blob store (CHT-1996): `attachments/`
-    beside the database, where the server keeps it unless
-    CHAOTIC_ATTACHMENTS_DIR says otherwise (a store set elsewhere that
-    way is not backed up here)."""
+    """The server's attachment blob store (CHT-1996): the directory
+    CHAOTIC_ATTACHMENTS_DIR names when the installed server is configured
+    with one (CHT-2062), else `attachments/` beside the database. A
+    relative path is taken from `backend/`, the directory `just
+    serve-prod` runs the server in, and `~` is expanded, as the server
+    does (app.services.attachment_service.default_root)."""
+    configured = _configured_attachments_dir()
+    if configured:
+        path = Path(configured).expanduser()
+        if not path.is_absolute():
+            path = PROJECT_DIR / "backend" / path
+        return path.resolve()
     return DATABASE_PATH.parent / "attachments"
 
 

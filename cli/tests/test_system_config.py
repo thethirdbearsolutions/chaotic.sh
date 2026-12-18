@@ -60,7 +60,9 @@ class TestNames:
         default is the one shown (backend/app/config.py)."""
         config = (Path(__file__).parents[2] / "backend" / "app" / "config.py").read_text()
         for name, setting in ss.KNOWN.items():
-            assert f"    {name.lower()}: " in config, name
+            # A field read under another name declares it as an alias
+            # (CHAOTIC_ATTACHMENTS_DIR is attachments_dir).
+            assert f"    {name.lower()}: " in config or f'AliasChoices("{name}"' in config, name
 
     def test_secrets(self):
         assert ss.is_secret("SMTP_PASSWORD")
