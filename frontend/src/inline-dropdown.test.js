@@ -1249,4 +1249,37 @@ describe('CHT-2149: dropdowns stay on screen, and the assignee picker can be sea
         search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         expect(clicked).toHaveBeenCalledTimes(1);
     });
+
+    it('a letter typed on an option goes to the search box, not to the page shortcuts', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const pageShortcut = vi.fn();
+        document.addEventListener('keydown', pageShortcut);
+        try {
+            const grove = dropdown.querySelector('.dropdown-option[data-value="u-1"]');
+            grove.focus();
+            const ev = new KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true });
+            grove.dispatchEvent(ev);
+            expect(pageShortcut).not.toHaveBeenCalled();
+            expect(ev.defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(search);
+            expect(search.value).toBe('g');
+            expect(dropdown.querySelector('.dropdown-option[data-value="u-2"]').hidden).toBe(true);
+            // Space on an option still reaches it (activates the button).
+            grove.focus();
+            grove.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+            expect(document.activeElement).toBe(grove);
+        } finally {
+            document.removeEventListener('keydown', pageShortcut);
+        }
+    });
+
+    it('ArrowUp from the first option returns to the search box', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const first = dropdown.querySelector('.dropdown-option[data-action]');
+        first.focus();
+        first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+        expect(document.activeElement).toBe(search);
+    });
 });

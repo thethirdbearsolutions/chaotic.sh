@@ -441,6 +441,12 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
 
     if (search) {
         search.addEventListener('input', () => filterDropdownOptions(dropdown, search.value));
+        // On the dropdown itself, so it runs before the page's shortcut
+        // handler on document: from an option, a typed character goes back
+        // to the search box and ArrowUp from the first option returns
+        // there, instead of a letter setting off go-to navigation behind
+        // the open dropdown (CHT-2149 loop).
+        dropdown.addEventListener('keydown', (e) => backToSearch(e, dropdown, search));
         search.focus();
     } else {
         // Focus the first option so Arrow/Enter work immediately (CHT-1290)
@@ -449,6 +455,24 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
 
     // Close on click outside
     registerDropdownClickOutside(dropdown);
+}
+
+function backToSearch(e, dropdown, search) {
+    if (e.target === search || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (e.key === 'ArrowUp') {
+        const first = dropdown.querySelector('.dropdown-option[data-action]:not([hidden])');
+        if (e.target !== first) return;
+        e.preventDefault();
+        e.stopPropagation();
+        search.focus();
+        return;
+    }
+    if (e.key.length !== 1 || e.key === ' ') return; // Space still activates the option
+    e.preventDefault();
+    e.stopPropagation();
+    search.focus();
+    search.value += e.key;
+    search.dispatchEvent(new Event('input'));
 }
 
 /**

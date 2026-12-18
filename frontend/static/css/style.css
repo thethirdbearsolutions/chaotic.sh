@@ -3614,6 +3614,10 @@ input[type="checkbox"] {
 }
 
 .inline-dropdown .dropdown-search {
+    /* Stays in view while a capped list scrolls (CHT-2149). */
+    position: sticky;
+    top: 6px;
+    z-index: 1;
     display: block;
     width: calc(100% - 16px);
     margin: 6px 8px;
