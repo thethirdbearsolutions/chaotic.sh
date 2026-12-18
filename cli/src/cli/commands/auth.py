@@ -144,7 +144,8 @@ def register(cli):
     @click.option("--email", required=True)
     @click.option(
         "--password", default=None, callback=_signup_password,
-        help="Asked for, twice, when left out in a terminal.",
+        help="At least 8 characters, at most 72 bytes (fewer characters with accents or emoji). "
+             "Asked for, twice, when left out in a terminal.",
     )
     @click.option(
         "--code", default=None,
@@ -442,7 +443,8 @@ def register(cli):
     @click.option("--current-password", prompt="Current password", hide_input=True,
                   help="Your account's current password (prompted for when not given).")
     @click.option("--new-password", prompt="New password", hide_input=True, confirmation_prompt=True,
-                  help="The new password, 8 characters or more (prompted for, twice, when not given).")
+                  help="The new password: at least 8 characters, at most 72 bytes (fewer characters with "
+                       "accents or emoji). Prompted for, twice, when not given.")
     @_main().json_option
     @_main().require_auth
     @_main().handle_error

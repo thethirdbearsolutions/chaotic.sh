@@ -10,6 +10,10 @@ from app.utils import DateTimeUTC
 
 # bcrypt hashes at most this many bytes of a password's UTF-8.
 BCRYPT_MAX_BYTES = 72
+PASSWORD_RULE = (
+    "At least 8 characters and at most 72 bytes of UTF-8: 72 plain letters and digits, "
+    "fewer with accented letters, symbols or emoji."
+)
 
 
 def _fits_bcrypt(value: str) -> str:
@@ -31,9 +35,10 @@ class UserCreate(BaseModel):
     email: EmailStr
     # bcrypt reads at most 72 bytes of UTF-8 and ignores the rest, so a
     # longer password would be cut without a word (CHT-2139, as
-    # PasswordChange since CHT-2136). Checked in bytes below; the
-    # character ceiling only bounds what is read, like UserLogin's.
-    password: str = Field(min_length=8, max_length=1024)
+    # PasswordChange since CHT-2136). Checked in bytes below, with no
+    # character ceiling of its own, so every over-long password gets
+    # the same message (PR #693 review).
+    password: str = Field(min_length=8, description=PASSWORD_RULE)
     name: str = Field(min_length=1, max_length=255)
     # The code mailed to an address another account holds (CHT-1793):
     # with it, a signup replaces that account when it never verified the
@@ -291,10 +296,8 @@ class PasswordChange(BaseModel):
     """A person's new password, confirmed with their current one (CHT-2136)."""
 
     current_password: str = Field(min_length=1, max_length=1024)
-    # Same floor as signup. The ceiling is bcrypt's: it reads at most 72
-    # bytes of UTF-8 and ignores the rest, so a longer password would be
-    # cut without a word. Checked in bytes below, not characters.
-    new_password: str = Field(min_length=8, max_length=1024)
+    # Same floor and ceiling as signup (UserCreate.password).
+    new_password: str = Field(min_length=8, description=PASSWORD_RULE)
 
     @field_validator("new_password")
     @classmethod

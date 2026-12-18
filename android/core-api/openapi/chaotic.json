@@ -12,7 +12,7 @@
           "auth"
         ],
         "summary": "Signup",
-        "description": "Register a new user.\n\nAn address another account holds, ignoring case, gets 400 \"Email\nalready registered\" on a server without SMTP. With SMTP (CHT-1793),\nit gets 400 ``email_registered_mailed`` and the address is mailed:\nwhen the holding account never verified it and holds nothing, the\nmail has a code, and the same signup sent again with it as\n``verification_code`` deletes that account and returns the new one,\nalready verified. Otherwise the mail says to sign in or ask an admin\nto release the address. The answer is the same either way. A wrong\nor expired code is 400 ``invalid_verification_code``; 409\n``address_not_releasable`` when the holding account verified or\ngained data after the code was mailed; 429\n``email_verification_rate_limited`` (Retry-After) past one mail a\nminute or five an hour to the address; 502 ``email_send_failed``.",
+        "description": "Register a new user.\n\nThe password is at least 8 characters and at most 72 bytes of UTF-8,\nbcrypt's limit; a longer one is a 422 (CHT-2139).\n\nAn address another account holds, ignoring case, gets 400 \"Email\nalready registered\" on a server without SMTP. With SMTP (CHT-1793),\nit gets 400 ``email_registered_mailed`` and the address is mailed:\nwhen the holding account never verified it and holds nothing, the\nmail has a code, and the same signup sent again with it as\n``verification_code`` deletes that account and returns the new one,\nalready verified. Otherwise the mail says to sign in or ask an admin\nto release the address. The answer is the same either way. A wrong\nor expired code is 400 ``invalid_verification_code``; 409\n``address_not_releasable`` when the holding account verified or\ngained data after the code was mailed; 429\n``email_verification_rate_limited`` (Retry-After) past one mail a\nminute or five an hour to the address; 502 ``email_send_failed``.",
         "operationId": "signup_api_auth_signup_post",
         "requestBody": {
           "content": {
@@ -16071,9 +16071,9 @@
           },
           "new_password": {
             "type": "string",
-            "maxLength": 1024,
             "minLength": 8,
-            "title": "New Password"
+            "title": "New Password",
+            "description": "At least 8 characters and at most 72 bytes of UTF-8: 72 plain letters and digits, fewer with accented letters, symbols or emoji."
           }
         },
         "type": "object",
@@ -20327,9 +20327,9 @@
           },
           "password": {
             "type": "string",
-            "maxLength": 1024,
             "minLength": 8,
-            "title": "Password"
+            "title": "Password",
+            "description": "At least 8 characters and at most 72 bytes of UTF-8: 72 plain letters and digits, fewer with accented letters, symbols or emoji."
           },
           "name": {
             "type": "string",

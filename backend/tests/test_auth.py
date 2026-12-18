@@ -54,7 +54,7 @@ async def test_signup_invalid_password(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("password", ["x" * 73, "\u20ac" * 25])  # 73 bytes; 25 characters, 75 bytes
+@pytest.mark.parametrize("password", ["x" * 73, "\u20ac" * 25, "x" * 5000])  # 73 B; 25 chars, 75 B; very long
 async def test_signup_refuses_a_password_bcrypt_would_cut(client, password):
     """bcrypt reads only the first 72 bytes of UTF-8, so anything past
     them would be ignored without a word (CHT-2139)."""

@@ -37,7 +37,7 @@ import kotlinx.serialization.encoding.Encoder
  * Schema for creating a user.
  *
  * @param email 
- * @param password 
+ * @param password At least 8 characters and at most 72 bytes of UTF-8: 72 plain letters and digits, fewer with accented letters, symbols or emoji.
  * @param name 
  * @param verificationCode 
  */
@@ -48,6 +48,7 @@ data class UserCreate (
     @SerialName(value = "email")
     val email: kotlin.String,
 
+    /* At least 8 characters and at most 72 bytes of UTF-8: 72 plain letters and digits, fewer with accented letters, symbols or emoji. */
     @SerialName(value = "password")
     val password: kotlin.String,
 

@@ -96,8 +96,12 @@ class TestChangePassword:
     async def test_multibyte_password_over_72_bytes_is_refused(self, client, auth_headers, test_user, no_smtp):
         """bcrypt reads 72 bytes: 25 three-byte characters (75 bytes) would
         be cut silently, so they are refused though only 25 characters."""
-        response = await _change(client, auth_headers, new="\u20ac" * 25)
+        new = "\u20ac" * 25
+        response = await _change(client, auth_headers, new=new)
         assert response.status_code == 422
+        # One plain message, as on signup, and never the password (CHT-2139).
+        assert response.json()["detail"][0]["msg"].startswith("Password is too long: use at most 72 bytes")
+        assert new not in response.text
         assert verify_password(PASSWORD, (await _fresh(test_user)).hashed_password)
 
     async def test_multibyte_password_within_72_bytes_is_taken(self, client, auth_headers, test_user, no_smtp):
