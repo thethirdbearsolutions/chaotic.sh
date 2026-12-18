@@ -832,9 +832,10 @@ class ProfileGroup(click.Group):
             sys.exit(rv if isinstance(rv, int) and not isinstance(rv, bool) else 0)
 
 
-class ProfileAmbiguousUsage(click.ClickException):
+class ProfileAmbiguousError(click.ClickException):
     """Several profiles and none chosen (CHT-2153): exit 1, with
-    error_code profile_ambiguous under --json."""
+    error_code profile_ambiguous under --json. A ClickException, not a
+    UsageError: that would make it exit 2 with error_code usage_error."""
 
     error_code = "profile_ambiguous"
 
@@ -885,7 +886,7 @@ def cli(ctx, profile, json_output, yes):
             # before or after the subcommand: one JSON object on stdout,
             # the explanation on stderr (CHT-2153). This runs before the
             # subcommand parses its own --json, so ctx cannot tell.
-            raise ProfileAmbiguousUsage(str(e)) from e
+            raise ProfileAmbiguousError(str(e)) from e
 
     if ctx.invoked_subcommand is None:
         # No subcommand - check auth status and show appropriate message

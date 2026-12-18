@@ -677,6 +677,11 @@ class TestAmbiguityUnderJson:
         ["auth", "whoami", "--json"],
         ["--json", "auth", "whoami"],
         ["issue", "list", "--json"],
+        ["--json"],
+        # The profile shortcuts check on their own (the group skips
+        # `profile`): the same error (PR #696 review).
+        ["profile", "update", "--json", "--bio", "x"],
+        ["--json", "profile", "update", "--bio", "x"],
     ])
     def test_one_json_error_on_stdout(self, two_profiles, args):
         import json
@@ -690,6 +695,15 @@ class TestAmbiguityUnderJson:
         assert body["error_code"] == "profile_ambiguous"
         assert "Multiple profiles found" in body["error"] and "claude" in body["error"]
         assert "Multiple profiles found" in result.stderr
+
+    def test_in_process_callers_get_the_exception(self, two_profiles):
+        """standalone_mode=False propagates it, with its code, rather
+        than a bare SystemExit."""
+        from cli.main import cli, ProfileAmbiguousError
+
+        with pytest.raises(ProfileAmbiguousError) as exc:
+            cli.main(["auth", "whoami"], standalone_mode=False)
+        assert exc.value.exit_code == 1 and exc.value.error_code == "profile_ambiguous"
 
     def test_without_json_the_error_goes_to_stderr(self, two_profiles):
         from click.testing import CliRunner
