@@ -38,7 +38,6 @@ from pydantic import ValidationError
 
 from app.enums import IssueRelationType, IssueType, SprintStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueLabel
-from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
@@ -880,18 +879,23 @@ class _Compiler:
         each of ``idents`` that is an old identifier of an issue now in a
         project the caller can name. The scope is the issue's current
         project, never the alias's old one, so an alias cannot reach an
-        issue that moved out of the caller's reach."""
-        if not idents:
-            return {}
-        aliases = await OxydeIssueAlias.objects.filter(identifier__in=idents).values(
-            "identifier", "issue_id").all()
-        if not aliases:
-            return {}
+        issue that moved out of the caller's reach.
+
+        One scoped statement, run whatever the data (PR #692 review): an
+        unscoped alias read followed by a second query only when a row
+        turned up anywhere would time out whether another team had ever
+        moved an issue (the leak CHT-1805 closed for single lookups)."""
         project_ids = [p.id for p in await self._team_projects()]
-        in_scope = {r["id"] for r in await OxydeIssue.objects.filter(
-            Q(project_id__in=project_ids) & Q(id__in=[a["issue_id"] for a in aliases])
-        ).values("id").all()}
-        return {a["identifier"]: a["issue_id"] for a in aliases if a["issue_id"] in in_scope}
+        if not idents or not project_ids:
+            return {}
+        rows = await execute_raw(
+            f"SELECT a.identifier AS identifier, a.issue_id AS issue_id FROM issue_aliases a "
+            f"JOIN issues i ON a.issue_id = i.id "
+            f"WHERE a.identifier IN ({','.join('?' for _ in idents)}) "
+            f"AND i.project_id IN ({','.join('?' for _ in project_ids)})",
+            [*idents, *project_ids],
+        )
+        return {r["identifier"]: r["issue_id"] for r in rows}
 
     # -- labels -------------------------------------------------------------
     #

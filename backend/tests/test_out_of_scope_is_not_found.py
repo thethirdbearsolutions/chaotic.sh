@@ -39,6 +39,7 @@ from app.enums import ApprovalMode, RitualArtifact, RitualTrigger, TeamActivityA
 from app.mcp_server import tools
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
+from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment, OxydeIssueRelation
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
@@ -82,12 +83,18 @@ async def _project_rows(project, team, author):
     )
     doc_comment = await OxydeDocumentComment.objects.create(document_id=document.id, author_id=author.id, content="c")
     # A row only: no probe gets as far as its blob (CHT-1996).
+    # An identifier the issue had before a move (CHT-2127): the query
+    # language resolves it, scoped by the issue's project now.
+    old = await OxydeIssueAlias.objects.create(
+        issue_id=issue.id, identifier=f"OLD{project.key}-7", project_id=project.id, number=7,
+    )
     attachment = await OxydeAttachment.objects.create(
         issue_id=issue.id, comment_id=comment.id, uploader_id=author.id, sha256="0" * 64, size=1,
         content_type="text/plain", filename="secret.txt",
     )
     return {
         "project": project.id, "issue": issue.id, "identifier": issue.identifier,
+        "old_identifier": old.identifier,
         "comment": comment.id, "relation": relation.id, "sprint": sprint.id, "ritual": ritual.id,
         "group": group.id, "document": document.id, "doc_comment": doc_comment.id,
         "attachment": attachment.id,
@@ -637,8 +644,8 @@ def _fill(template, values):
 def _missing(values, placeholder):
     """``values`` with ``placeholder`` pointing at a row that does not exist."""
     gone = dict(values)
-    if placeholder == "identifier":
-        gone["identifier"] = values["identifier"].split("-")[0] + "-9999"
+    if placeholder in ("identifier", "old_identifier"):
+        gone[placeholder] = values[placeholder].split("-")[0] + "-9999"
     else:
         gone[placeholder] = str(uuid.uuid4())
     return gone
@@ -1118,6 +1125,11 @@ MCP_PROBES = [
     ("issue_list", {"where": "blocks={identifier}"}, "identifier"),
     ("issue_list", {"where": "blocked_by={identifier}"}, "identifier"),
     ("issue_list", {"where": "related={identifier}"}, "identifier"),
+    # An issue's identifier from before a move (CHT-2127).
+    *[
+        ("issue_list", {"where": f"{field}={{old_identifier}}"}, "old_identifier")
+        for field in ("parent", "blocks", "blocked_by", "related")
+    ],
     ("issue_list", {"where": 'label="{label_name}"'}, "label_name"),
     # Ritual arguments, in the caller's own project.
     *[

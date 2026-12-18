@@ -605,3 +605,31 @@ async def test_an_old_identifier_does_not_reach_an_issue_moved_out_of_reach(clie
     # The team-wide member still reaches it.
     r = await _where(client, auth_headers, f"teams/{test_team.id}", f"parent={old}")
     assert r.status_code == 200 and {i["title"] for i in r.json()["issues"]} == {"Child"}
+
+
+async def test_blocks_related_and_a_twice_moved_issue_resolve(client, auth_headers, test_project, target, test_team):
+    """blocks= and related= take an old identifier too, and an issue moved
+    twice answers to both of its old identifiers (PR #692 review)."""
+    a = await _mk(client, auth_headers, test_project, "A")
+    b = await _mk(client, auth_headers, test_project, "B")
+    c = await _mk(client, auth_headers, test_project, "C")
+    for src, dst, kind in [(a, b, "blocks"), (c, b, "relates_to")]:
+        r = await client.post(f"/api/issues/{src['id']}/relations", headers=auth_headers,
+                              json={"related_issue_id": dst["id"], "relation_type": kind})
+        assert r.status_code in (200, 201), r.text
+    first_old = b["identifier"]
+    r = await _move(client, auth_headers, b["id"], target.id)
+    assert r.status_code == 200, r.text
+    second_old = r.json()["moved"][0]["new"]
+    assert (await _move(client, auth_headers, b["id"], test_project.id)).status_code == 200
+
+    team = f"teams/{test_team.id}"
+    for where, titles in [
+        (f"blocks={first_old}", {"A"}),
+        (f"blocks={second_old}", {"A"}),
+        (f"related={first_old}", {"C"}),
+        (f"identifier={first_old},{second_old}", {"B"}),
+    ]:
+        r = await _where(client, auth_headers, team, where)
+        assert r.status_code == 200, (where, r.text)
+        assert {i["title"] for i in r.json()["issues"]} == titles, where
