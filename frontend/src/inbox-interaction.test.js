@@ -214,6 +214,19 @@ describe('clicks on an expanded row (CHT-1320)', () => {
         expect(isExpanded()).toBe(true);
     });
 
+    it('offers Archive once: in the action bar, not also as the hover icon (CHT-2082)', () => {
+        const archives = row().querySelectorAll('[data-action="archive-inbox-entry"]');
+        expect(archives.length).toBe(1);
+        expect(archives[0].closest('.inbox-action-bar')).not.toBeNull();
+        expect(archives[0].textContent.trim()).toBe('Archive');
+        // Collapsed again, the hover icon is back.
+        click(row().querySelector('.inbox-row-header'));
+        expect(isExpanded()).toBe(false);
+        const collapsed = row().querySelectorAll('[data-action="archive-inbox-entry"]');
+        expect(collapsed.length).toBe(1);
+        expect(collapsed[0].classList.contains('inbox-row-archive')).toBe(true);
+    });
+
     it('a click on the header still collapses it', () => {
         click(row().querySelector('.inbox-row-header'));
         expect(isExpanded()).toBe(false);

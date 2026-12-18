@@ -1665,10 +1665,12 @@ function renderInboxRow(entry) {
                 ${isExpanded ? renderExpandedPanel(entry, sourceRef, panelId) : ''}
             </div>
             <div class="inbox-row-meta">
+                <!-- An expanded row's Archive is the action bar's button, so
+                     the hover icon is left out there (CHT-2082). -->
                 <span class="inbox-row-hover-actions">
                     ${isUnread ? `<button type="button" class="inbox-row-action" data-action="mark-inbox-read"
                         data-entry-id="${escapeAttr(entry.id)}" title="Mark read" aria-label="Mark read">${CHECK_ICON}</button>` : ''}
-                    ${entry.archived_at ? '' : `<button type="button" class="inbox-row-archive inbox-row-action" data-action="archive-inbox-entry"
+                    ${entry.archived_at || isExpanded ? '' : `<button type="button" class="inbox-row-archive inbox-row-action" data-action="archive-inbox-entry"
                         data-entry-id="${escapeAttr(entry.id)}" title="Archive (e)" aria-label="Archive">${ARCHIVE_ICON}</button>`}
                 </span>
                 <span class="inbox-row-time">${escapeHtml(formatRelativeTime(entry.created_at))}</span>

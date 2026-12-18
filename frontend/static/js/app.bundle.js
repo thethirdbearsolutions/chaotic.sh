@@ -2383,10 +2383,12 @@ Follow the project default anyway?`))return;const s=c=>c==null?"unlimited":`${c}
                 ${i?CT(e,r,c):""}
             </div>
             <div class="inbox-row-meta">
+                <!-- An expanded row's Archive is the action bar's button, so
+                     the hover icon is left out there (CHT-2082). -->
                 <span class="inbox-row-hover-actions">
                     ${n?`<button type="button" class="inbox-row-action" data-action="mark-inbox-read"
                         data-entry-id="${f(e.id)}" title="Mark read" aria-label="Mark read">${Ub}</button>`:""}
-                    ${e.archived_at?"":`<button type="button" class="inbox-row-archive inbox-row-action" data-action="archive-inbox-entry"
+                    ${e.archived_at||i?"":`<button type="button" class="inbox-row-archive inbox-row-action" data-action="archive-inbox-entry"
                         data-entry-id="${f(e.id)}" title="Archive (e)" aria-label="Archive">${LT}</button>`}
                 </span>
                 <span class="inbox-row-time">${u(N_(e.created_at))}</span>
