@@ -522,6 +522,18 @@ class TestConfiguredAttachmentsDir:
             "ATTACHMENTS_DIR": str(tmp_path / "second"), self.NAME: str(tmp_path / "first")})
         assert system.attachments_dir() == (tmp_path / "first").resolve()
 
+    def test_the_preferred_name_in_the_unit_beats_the_other_name_in_a_drop_in(self, live_db, tmp_path, monkeypatch):
+        """systemd merges unit and drop-ins per variable; the server then
+        prefers CHAOTIC_ATTACHMENTS_DIR wherever it came from."""
+        monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(tmp_path / "a")})
+        monkeypatch.setattr(system, "_dropin_env", lambda: {"ATTACHMENTS_DIR": (str(tmp_path / "b"), "old.conf")})
+        assert system.attachments_dir() == (tmp_path / "a").resolve()
+
+    def test_the_exact_case_name_wins(self, live_db, tmp_path, monkeypatch):
+        monkeypatch.setattr(system, "_service_file_env", lambda: {
+            "chaotic_attachments_dir": str(tmp_path / "lower"), self.NAME: str(tmp_path / "exact")})
+        assert system.attachments_dir() == (tmp_path / "exact").resolve()
+
     def test_an_empty_drop_in_value_overrides_the_unit(self, live_db, tmp_path, monkeypatch):
         db, _ = live_db
         monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(tmp_path / "unit")})

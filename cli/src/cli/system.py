@@ -1704,10 +1704,12 @@ _ATTACHMENTS_DIR_NAMES = (ATTACHMENTS_DIR_SETTING, "ATTACHMENTS_DIR")
 def _attachments_setting_in(env: dict) -> str | None:
     """The store `env` sets under any name the server reads it by, or
     None when it sets none of them."""
-    by_name = {str(k).upper(): v for k, v in env.items()}
     for name in _ATTACHMENTS_DIR_NAMES:
-        if name in by_name:
-            return by_name[name]
+        if name in env:  # the exact name first, as the server prefers it
+            return env[name]
+        for key, value in env.items():
+            if str(key).upper() == name:
+                return value
     return None
 
 
@@ -1718,14 +1720,13 @@ def _configured_attachments_dir() -> str:
     service file (written from server.json's settings), then server.json
     itself when there is no service file to read, then backend/.env (the
     server's fallback for a variable its environment leaves unset)."""
-    found = _attachments_setting_in({k: v for k, (v, _) in _dropin_env().items()})
-    if found is not None:
-        return found
+    # systemd merges the unit and its drop-ins variable by variable (the
+    # last drop-in winning); only then does the server choose among the
+    # names, so merge first and choose once (PR #689 re-review).
     unit_env = _service_file_env()
-    if unit_env is not None:
-        found = _attachments_setting_in(unit_env)
-    else:
-        found = _attachments_setting_in(server_settings.valid_settings(load_server_json()))
+    env = dict(unit_env) if unit_env is not None else dict(server_settings.valid_settings(load_server_json()))
+    env.update({k: v for k, (v, _) in _dropin_env().items()})
+    found = _attachments_setting_in(env)
     if found is not None:
         return found
     return _attachments_setting_in(_dotenv_settings()) or ""
