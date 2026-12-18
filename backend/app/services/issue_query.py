@@ -759,7 +759,13 @@ class _Compiler:
         elif kind == "issue":
             ids = await self._issues(vals)
         elif kind == "identifier":
-            ids = [v.upper() for v in vals]
+            # An old identifier names the issue it moved to (CHT-2127).
+            idents = [v.upper() for v in vals]
+            q = _in(column, idents)
+            moved = await self._moved_issues(idents)
+            if moved:
+                q = q | _in("id", moved.values())
+            return q if op == "is" else ~q
         else:  # pragma: no cover - FIELDS and this method change together
             raise QueryError(f"unsupported field {row.field}")
         return _in(column, ids) if op == "is" else _not_in(column, ids)
@@ -856,10 +862,40 @@ class _Compiler:
             Q(project_id__in=project_ids) & (Q(identifier__in=idents) | Q(id__in=list(values)))
         ).values("id", "identifier").all()
         known = {r["identifier"] for r in found} | {r["id"] for r in found}
+        ids = [r["id"] for r in found]
         missing = [v for v in values if v not in known and v.upper() not in known]
         if missing:
+            # An identifier an issue had before it moved (CHT-2127), as
+            # IssueService.find_id_by_identifier_in_scope resolves it.
+            moved = await self._moved_issues([v.upper() for v in missing])
+            ids += [i for i in moved.values() if i not in ids]
+            missing = [v for v in missing if v.upper() not in moved]
+        if missing:
             raise QueryError(f"no issue {', '.join(missing)} in this team")
-        return [r["id"] for r in found]
+        return ids
+
+    async def _moved_issues(self, idents: list[str]) -> dict[str, str]:
+        """Old identifier -> id of the issue it moved to (CHT-2106), for
+        each of ``idents`` that is an old identifier of an issue now in a
+        project the caller can name. The scope is the issue's current
+        project, never the alias's old one, so an alias cannot reach an
+        issue that moved out of the caller's reach.
+
+        One scoped statement, run whatever the data (PR #692 review): an
+        unscoped alias read followed by a second query only when a row
+        turned up anywhere would time out whether another team had ever
+        moved an issue (the leak CHT-1805 closed for single lookups)."""
+        project_ids = [p.id for p in await self._team_projects()]
+        if not idents or not project_ids:
+            return {}
+        rows = await execute_raw(
+            f"SELECT a.identifier AS identifier, a.issue_id AS issue_id FROM issue_aliases a "
+            f"JOIN issues i ON a.issue_id = i.id "
+            f"WHERE a.identifier IN ({','.join('?' for _ in idents)}) "
+            f"AND i.project_id IN ({','.join('?' for _ in project_ids)})",
+            [*idents, *project_ids],
+        )
+        return {r["identifier"]: r["issue_id"] for r in rows}
 
     # -- labels -------------------------------------------------------------
     #
