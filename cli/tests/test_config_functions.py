@@ -398,3 +398,54 @@ class TestListProfiles:
             profiles = list_profiles()
 
         assert profiles == []
+
+
+class TestChaoticHomeIsExpanded:
+    """CHAOTIC_HOME="~/x" from systemd, docker -e or a .env file reaches
+    the CLI unexpanded; it must mean the home directory, not ./~/x
+    (CHT-2154)."""
+
+    def test_tilde_is_the_home_directory(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CHAOTIC_HOME", "~/alt")
+        monkeypatch.chdir(tmp_path)
+        assert config.get_chaotic_home() == tmp_path / "home" / "alt"
+
+    def test_a_relative_value_is_made_absolute_once(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("CHAOTIC_HOME", "rel/dir")
+        monkeypatch.chdir(tmp_path)
+        home = config.get_chaotic_home()
+        assert home.is_absolute() and home == tmp_path / "rel" / "dir"
+
+    def test_an_absolute_value_is_kept(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("CHAOTIC_HOME", str(tmp_path / "abs"))
+        assert config.get_chaotic_home() == tmp_path / "abs"
+
+    def test_status_works_with_an_unexpanded_tilde(self, tmp_path):
+        """It used to fail with internal_error: FileNotFoundError."""
+        import json
+        import os
+        import subprocess
+        import sys
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CHAOTIC_") and k != "CLAUDE_CODE_SESSION_ID"}
+        env.update(HOME=str(tmp_path / "home"), CHAOTIC_HOME="~/alt",
+                   CHAOTIC_API_URL="http://127.0.0.1:9/api")
+        (tmp_path / "work").mkdir()
+        (tmp_path / "home").mkdir()
+        out = subprocess.run([sys.executable, "-c", "from cli.main import cli; cli()", "status", "--json"], cwd=tmp_path / "work",
+                             env=env, capture_output=True, text=True, timeout=60)
+        assert "internal_error" not in out.stdout + out.stderr, out.stdout + out.stderr
+        assert not (tmp_path / "work" / "~").exists()
+        data = json.loads(out.stdout)
+        assert "alt" in json.dumps(data)
+        assert (tmp_path / "home" / "alt").is_dir()
+
+    def test_missing_parents_are_created(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path / "srv" / "chaotic" / "cli")
+        config.ensure_global_config_dir()
+        assert (tmp_path / "srv" / "chaotic" / "cli").is_dir()

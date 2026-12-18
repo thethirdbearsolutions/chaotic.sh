@@ -40,10 +40,14 @@ def get_profile() -> str | None:
 def get_chaotic_home() -> Path:
     """Get the Chaotic home directory.
 
-    Respects CHAOTIC_HOME env var for testing/alternate installs.
+    Respects CHAOTIC_HOME env var for testing/alternate installs. Its `~`
+    is expanded and a relative value made absolute once, here (CHT-2154):
+    systemd `Environment=`, `docker -e`, .env files and quoted shell
+    assignments pass `~` through unexpanded, and the CLI then used a
+    directory literally named `~` under whatever directory it ran in.
     """
     if home := os.environ.get("CHAOTIC_HOME"):
-        return Path(home)
+        return Path(home).expanduser().absolute()
     return Path.home() / ".chaotic"
 
 
@@ -195,8 +199,9 @@ def get_local_config_path() -> Path:
 
 
 def ensure_global_config_dir():
-    """Ensure global config directory exists."""
-    GLOBAL_CONFIG_DIR.mkdir(exist_ok=True)
+    """Ensure global config directory exists, with any missing parents
+    (a CHAOTIC_HOME of /srv/chaotic/cli, say: CHT-2154)."""
+    GLOBAL_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def load_global_config() -> dict:
