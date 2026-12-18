@@ -336,8 +336,8 @@ class InProcessBackend:
         return _dump(comment)
 
     @_translated(issues_api.list_comments)
-    async def list_comments(self, issue_id: str, limit: int) -> list:
-        return _dump_list(await issues_api.list_comments(issue_id, self._user, limit=limit))
+    async def list_comments(self, issue_id: str, limit: int, skip: int = 0) -> list:
+        return _dump_list(await issues_api.list_comments(issue_id, self._user, skip=skip, limit=limit))
 
     # -- attachments (CHT-1996) ----------------------------------------------
 

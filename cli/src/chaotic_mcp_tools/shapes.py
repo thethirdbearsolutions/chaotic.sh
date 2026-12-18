@@ -49,6 +49,7 @@ ISSUE_VIEW_COMMENT_CAP = 20
 # issue_view fetches comments/sub-issues with this limit so the counts it
 # reports are real: the REST defaults are 100, oldest-first, which would
 # make "newest 20 of comment_count" silently wrong past 100 comments.
+# Comments are paged at this size past it (CHT-2073).
 ISSUE_VIEW_FETCH_LIMIT = 10_000
 # issue_list sort keys the service orders in Python AFTER a SQL
 # `LIMIT ... ORDER BY created_at DESC` (IssueService._SORT_PYTHON_KEYS).

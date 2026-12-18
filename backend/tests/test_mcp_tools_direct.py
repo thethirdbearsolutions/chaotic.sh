@@ -2422,3 +2422,16 @@ class TestProfileUpdate:
 
         message = result["error"]["message"]
         assert set(result) == {"error"} and "photo_base64" in message and "content_base64" not in message, result
+
+
+class TestIssueViewComments:
+    async def test_comment_count_and_newest_past_one_page(self, test_issue, monkeypatch):
+        """In process, issue_view pages the comments too (CHT-2073)."""
+        from chaotic_mcp_tools.tools import issues as issue_tools
+
+        monkeypatch.setattr(issue_tools, "ISSUE_VIEW_FETCH_LIMIT", 3)
+        for n in range(7):
+            await tools.issue_comment(test_issue.identifier, f"comment {n}")
+        result = await tools.issue_view(test_issue.identifier)
+        assert result["comment_count"] == 7
+        assert [c["content"] for c in result["comments"]] == [f"comment {n}" for n in range(7)]

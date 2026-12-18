@@ -408,7 +408,9 @@ class RestBackend:
     async def create_comment(self, issue_id: str, content: str) -> dict:
         return await self._call(self._client().create_comment, issue_id, content)
 
-    async def list_comments(self, issue_id: str, limit: int) -> list:
+    async def list_comments(self, issue_id: str, limit: int, skip: int = 0) -> list:
+        if skip:
+            return await self._call(self._client().get_comments, issue_id, limit=limit, skip=skip)
         return await self._call(self._client().get_comments, issue_id, limit=limit)
 
     # -- attachments (CHT-1996) ---------------------------------------------
