@@ -547,7 +547,10 @@ def fetch_all_comments(issue_id: str) -> list:
     ticket with more than 100 comments that was the OLDEST 100, with
     nothing saying so, so a reader catching up missed everything recent.
     Pages until one comes back short, or until a page adds nothing new
-    (a server that ignored ``skip`` would otherwise loop forever).
+    (a server that ignored ``skip`` would otherwise loop forever). The
+    MCP issue_view pages the same way
+    (``chaotic_mcp_tools.tools.issues._all_comments``, CHT-2073); a fix
+    to one belongs in both.
     """
     comments: list = []
     seen: set = set()

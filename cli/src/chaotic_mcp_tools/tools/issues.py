@@ -297,7 +297,9 @@ async def _all_comments(backend: Backend, issue_id: str) -> list:
     ISSUE_VIEW_FETCH_LIMIT (CHT-2073): one request for almost every issue,
     and past that many comments the count and the newest ones stay right.
     Stops at a short page, or at a page with nothing new (a server that
-    ignored `skip` would otherwise loop forever)."""
+    ignored `skip` would otherwise loop forever). The CLI's
+    `cli.commands.shared.fetch_all_comments` pages the same way; a fix
+    to one belongs in both."""
     comments: list = []
     seen: set = set()
     while True:

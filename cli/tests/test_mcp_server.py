@@ -462,6 +462,28 @@ class TestIssueView:
         ]
         assert result["sub_issues"][0]["identifier"] == "CHT-101"
 
+    async def test_view_pages_comments_over_rest(self, mcp_mod, mock_issue, monkeypatch):
+        """The REST backend forwards `skip`, so a second page really is
+        the next one (PR #690 review): dropping it would be hidden by the
+        no-fresh-rows guard and cap the count at one page again."""
+        from cli.main import client
+        from chaotic_mcp_tools.tools import issues as issue_tools
+
+        monkeypatch.setattr(issue_tools, "ISSUE_VIEW_FETCH_LIMIT", 3)
+        rows = [{"id": f"c{i}"} for i in range(7)]
+        client.get_issue_by_identifier = MagicMock(return_value=dict(mock_issue))
+        client.get_comments = MagicMock(
+            side_effect=lambda issue_id, limit, skip=0: rows[skip:skip + limit])
+        client.get_sub_issues = MagicMock(return_value=[])
+        client.list_attachments = MagicMock(return_value=[])
+
+        result = await mcp_mod.issue_view(identifier="CHT-100")
+
+        assert result["comment_count"] == 7
+        assert result["comments"][-1] == {"id": "c6"}
+        assert [c.kwargs for c in client.get_comments.call_args_list] == [
+            {"limit": 3}, {"limit": 3, "skip": 3}, {"limit": 3, "skip": 6}]
+
     async def test_view_caps_comments_to_newest(self, mcp_mod, mock_issue):
         from cli.main import client
         client.get_issue_by_identifier = MagicMock(return_value=dict(mock_issue))
