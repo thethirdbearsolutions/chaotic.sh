@@ -1695,6 +1695,20 @@ def get_backup_path(timestamp: str | None = None) -> Path:
 
 
 ATTACHMENTS_DIR_SETTING = "CHAOTIC_ATTACHMENTS_DIR"
+# Every name the server reads the store from (app.config.Settings:
+# AliasChoices on attachments_dir), in its order of preference;
+# pydantic-settings matches them in any case (PR #689 review).
+_ATTACHMENTS_DIR_NAMES = (ATTACHMENTS_DIR_SETTING, "ATTACHMENTS_DIR")
+
+
+def _attachments_setting_in(env: dict) -> str | None:
+    """The store `env` sets under any name the server reads it by, or
+    None when it sets none of them."""
+    by_name = {str(k).upper(): v for k, v in env.items()}
+    for name in _ATTACHMENTS_DIR_NAMES:
+        if name in by_name:
+            return by_name[name]
+    return None
 
 
 def _configured_attachments_dir() -> str:
@@ -1704,18 +1718,17 @@ def _configured_attachments_dir() -> str:
     service file (written from server.json's settings), then server.json
     itself when there is no service file to read, then backend/.env (the
     server's fallback for a variable its environment leaves unset)."""
-    dropins = _dropin_env()
-    if ATTACHMENTS_DIR_SETTING in dropins:
-        return dropins[ATTACHMENTS_DIR_SETTING][0]
+    found = _attachments_setting_in({k: v for k, (v, _) in _dropin_env().items()})
+    if found is not None:
+        return found
     unit_env = _service_file_env()
     if unit_env is not None:
-        if ATTACHMENTS_DIR_SETTING in unit_env:
-            return unit_env[ATTACHMENTS_DIR_SETTING]
+        found = _attachments_setting_in(unit_env)
     else:
-        settings = server_settings.valid_settings(load_server_json())
-        if ATTACHMENTS_DIR_SETTING in settings:
-            return settings[ATTACHMENTS_DIR_SETTING]
-    return _dotenv_settings().get(ATTACHMENTS_DIR_SETTING, "")
+        found = _attachments_setting_in(server_settings.valid_settings(load_server_json()))
+    if found is not None:
+        return found
+    return _attachments_setting_in(_dotenv_settings()) or ""
 
 
 def attachments_dir() -> Path:
@@ -1754,7 +1767,7 @@ def _blob_member(name: str) -> tuple[str, str] | None:
     return None
 
 
-def backup_attachments(backup_path: Path) -> Path | None:
+def backup_attachments(backup_path: Path, store: Path | None = None) -> Path | None:
     """Archive the blob store beside `backup_path` (attachments_backup_for);
     None when there is no store. Only blobs go in, never the store's
     `tmp/` uploads in progress.
@@ -1763,8 +1776,9 @@ def backup_attachments(backup_path: Path) -> Path | None:
     blob in the archive: an upload puts its blob in place before its row
     commits, and the sweep keeps a blob no row names for 30 days, so a
     blob is not deleted in between. A blob the sweep deletes while this
-    runs was one no row named."""
-    store = attachments_dir()
+    runs was one no row named. `store` is attachments_dir() unless the
+    caller resolved it already (so what it reports is what was read)."""
+    store = attachments_dir() if store is None else store
     if not store.is_dir():
         return None
     target = attachments_backup_for(backup_path)
@@ -1794,7 +1808,7 @@ def backup_attachments(backup_path: Path) -> Path | None:
     return target
 
 
-def restore_attachments(archive: Path) -> tuple[int, int]:
+def restore_attachments(archive: Path, store: Path | None = None) -> tuple[int, int]:
     """Put the blobs in `archive` back into the store: each one missing
     there, or there at another size than the archive's (truncated or
     damaged on disk), checked against its sha256 name first. A blob
@@ -1807,8 +1821,9 @@ def restore_attachments(archive: Path) -> tuple[int, int]:
 
     Each blob is written to `<store>/tmp/<random>.part` first and moved
     into place, so a restore that is killed leaves only `.part` files,
-    which the server's sweep deletes once they are a day old."""
-    store = attachments_dir()
+    which the server's sweep deletes once they are a day old. `store` is
+    attachments_dir() unless the caller resolved it already."""
+    store = attachments_dir() if store is None else store
     restored = skipped = 0
     with tarfile.open(archive, "r") as tar:
         for member in tar:
@@ -1871,7 +1886,8 @@ class BackupError(RuntimeError):
 BACKUP_TIMEOUT = 60.0
 
 
-def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True) -> Path | None:
+def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
+                  store: Path | None = None) -> Path | None:
     """Create a backup of the database. Returns backup path or None if no db.
 
     With `attachments` (CHT-1996), the attachment blob store is archived
@@ -1934,7 +1950,7 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True) -> 
         raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
     if attachments:
         try:
-            backup_attachments(backup_path)
+            backup_attachments(backup_path, store)
         except BaseException:
             backup_path.unlink(missing_ok=True)
             raise
@@ -5015,9 +5031,19 @@ def system_backup(list_mode, restore_timestamp):
         # still stopped, so it never serves a row whose blob is on its way.
         attachments_failed = False
         archive = attachments_backup_for(backup_path)
-        if archive.exists():
+        store = attachments_dir()
+        if archive.exists() and _configured_attachments_dir() and not store.is_dir():
+            # A moved store that is not there is a typo or an unmounted
+            # disk: filling a new directory there would hide the files
+            # once the disk mounts (PR #689 review).
+            attachments_failed = True
+            console.print(
+                f"[red]Attachments not restored: {esc(ATTACHMENTS_DIR_SETTING)} names {esc(store)}, "
+                "which is not a directory. Create or mount it, then run this restore again.[/red]"
+            )
+        elif archive.exists():
             try:
-                restored, skipped = restore_attachments(archive)
+                restored, skipped = restore_attachments(archive, store)
             except (OSError, tarfile.TarError) as e:
                 attachments_failed = True
                 console.print(
@@ -5028,7 +5054,7 @@ def system_backup(list_mode, restore_timestamp):
             else:
                 note = f" ({skipped} archive entries skipped: not attachment files, or damaged)" if skipped else ""
                 console.print(f"[green]Attachments restored: {esc(restored)} file(s) put back into "
-                              f"{esc(attachments_dir())}{esc(note)}.[/green]")
+                              f"{esc(store)}{esc(note)}.[/green]")
         else:
             console.print("[dim]This backup has no attachments archive; the attachments on disk were left as they are.[/dim]")
 
@@ -5055,8 +5081,11 @@ def system_backup(list_mode, restore_timestamp):
         console.print("[dim]Server is running; taking a consistent snapshot with SQLite's online backup.[/dim]")
 
     console.print("Creating backup...")
+    # Resolved once, so the archive and the message name the same store.
+    store = attachments_dir()
+    store_missing = bool(_configured_attachments_dir()) and not store.is_dir()
     try:
-        backup_path = create_backup()
+        backup_path = create_backup(store=store)
     except BackupError as e:
         console.print(f"[red]{esc(e)}[/red]")
         raise SystemExit(1)
@@ -5067,13 +5096,15 @@ def system_backup(list_mode, restore_timestamp):
         if archive.exists():
             files_mb = archive.stat().st_size / (1024 * 1024)
             console.print(f"[green]Attachments archived: {esc(archive.name)} ({files_mb:.1f} MB) "
-                          f"from {esc(attachments_dir())}[/green]")
-        elif _configured_attachments_dir():
-            # A moved store that is not there is most likely a mistyped
-            # setting: say so rather than back up nothing silently (CHT-2062).
-            console.print(f"[yellow]No attachments archived: {esc(ATTACHMENTS_DIR_SETTING)} names "
-                          f"{esc(attachments_dir())}, which is not a directory.[/yellow]")
+                          f"from {esc(store)}[/green]")
         cleanup_old_backups()
+        if store_missing:
+            # A moved store that is not there is most likely a mistyped
+            # setting or an unmounted disk: fail, so a scheduled backup
+            # shows it, rather than back up no attachments (CHT-2062).
+            console.print(f"[red]No attachments archived: {esc(ATTACHMENTS_DIR_SETTING)} names "
+                          f"{esc(store)}, which is not a directory. The database backup was kept.[/red]")
+            raise SystemExit(1)
     else:
         console.print("[red]Failed to create backup.[/red]")
         raise SystemExit(1)

@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- `chaotic system backup` now archives your attachments when `CHAOTIC_ATTACHMENTS_DIR` keeps them outside the data directory, and `backup --restore` puts them back there. Before, such backups silently had no attachments. Both commands name the directory they used, and `system config set CHAOTIC_ATTACHMENTS_DIR /srv/blobs` no longer needs `--force` (CHT-2062).
+- `chaotic system backup` now archives your attachments when `CHAOTIC_ATTACHMENTS_DIR` keeps them outside the data directory, and `backup --restore` puts them back there. Before, such backups silently had no attachments. Both commands name that directory and fail if it is missing. `system config set CHAOTIC_ATTACHMENTS_DIR` no longer needs `--force` (CHT-2062).
 - In the web app, the one-line preview on a collapsed Inbox row now reads as plain text: bold, links, code and code blocks in a comment or attestation note no longer show their `**`, brackets or backticks. Document cards' previews strip the same way, and keep `*` and `_` inside code (CHT-2048).
 - In the web app, the Sprints page now shows a sprint budget of 0 (only older data has one) as "0 / 0 points" and in arrears once anything is spent. Only the display changed: the server already treated such a sprint as over budget and blocked work, while the page said "No budget set" (CHT-2035).
 - In the web app, the Edit Sprint dialog now shows a budget of 0 as 0 instead of an empty field, so saving it no longer turns that budget, or the planned sprints' budgets when "This sprint + planned sprints" is chosen, into unlimited. A budget the old dialog cleared is not restored (CHT-2035).

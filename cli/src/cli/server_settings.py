@@ -68,7 +68,8 @@ KNOWN: dict[str, Setting] = {
     "CHAOTIC_ATTACHMENTS_DIR": Setting(
         "text", "",
         "Where the server keeps attachment files. Empty: attachments/ beside the database. "
-        "`system backup` archives this directory and `system restore` puts files back into it."),
+        "`system backup` archives this directory and `system backup --restore` puts files back into it. "
+        "Changing it does not move the files already stored: move them yourself before the restart."),
     "PUSH_ALLOW_PRIVATE_ENDPOINTS": Setting(
         "bool", "false",
         "Accept push endpoints on loopback, private and link-local hosts (an ntfy on this machine or LAN)."),

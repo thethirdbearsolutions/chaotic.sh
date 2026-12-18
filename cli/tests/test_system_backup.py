@@ -16,6 +16,10 @@ import pytest
 
 from cli import system
 
+# The real readers, before any fixture stubs them (test_a_real_unit_file_is_read).
+_REAL_SERVICE_FILE_ENV = system._service_file_env
+_REAL_DROPIN_ENV = system._dropin_env
+
 
 @pytest.fixture
 def live_db(tmp_path, monkeypatch):
@@ -455,8 +459,11 @@ class TestConfiguredAttachmentsDir:
 
         made = CliRunner(env={"COLUMNS": "400"}).invoke(system.system, ["backup"])
 
-        assert made.exit_code == 0, made.output
+        # Exit 1, so a scheduled backup shows it; the database backup stays.
+        assert made.exit_code == 1, made.output
         assert "No attachments archived" in made.output and str(missing) in made.output
+        db, _ = live_db
+        assert list(db.parent.glob("chaotic.db.backup-*"))
 
     def test_a_missing_default_store_stays_quiet(self, live_db, installed):
         from click.testing import CliRunner
@@ -465,6 +472,74 @@ class TestConfiguredAttachmentsDir:
 
         assert made.exit_code == 0, made.output
         assert "No attachments archived" not in made.output
+
+    def test_the_restore_command_names_the_store(self, live_db, installed, tmp_path, monkeypatch):
+        from click.testing import CliRunner
+
+        db, writer = live_db
+        elsewhere = tmp_path / "blobs"
+        monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(elsewhere)})
+        _, path = _blob(elsewhere, b"evidence")
+        system.create_backup()
+        path.unlink()
+        writer.close()
+
+        result = CliRunner(env={"COLUMNS": "400"}).invoke(system.system, ["backup", "--restore", "latest"])
+
+        assert result.exit_code == 0, result.output
+        assert f"put back into {elsewhere.resolve()}" in result.output
+        assert path.read_bytes() == b"evidence"
+
+    def test_restore_does_not_create_a_missing_configured_store(self, live_db, installed, tmp_path, monkeypatch):
+        """An unmounted disk or a typo: filling a new directory there
+        would hide the files once the disk mounts (PR #689 review)."""
+        from click.testing import CliRunner
+
+        db, writer = live_db
+        elsewhere = tmp_path / "blobs"
+        monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(elsewhere)})
+        _blob(elsewhere, b"evidence")
+        system.create_backup()
+        writer.close()
+        missing = tmp_path / "unmounted"
+        monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(missing)})
+
+        result = CliRunner(env={"COLUMNS": "400"}).invoke(system.system, ["backup", "--restore", "latest"])
+
+        assert result.exit_code == 1, result.output
+        assert "Database restored" in result.output
+        assert "Attachments not restored" in result.output and str(missing) in result.output
+        assert not missing.exists()
+
+    @pytest.mark.parametrize("name", ["ATTACHMENTS_DIR", "chaotic_attachments_dir", "attachments_dir"])
+    def test_every_name_the_server_reads_counts(self, live_db, tmp_path, monkeypatch, name):
+        """The server takes the store under either alias, in any case."""
+        monkeypatch.setattr(system, "_service_file_env", lambda: {name: str(tmp_path / "aliased")})
+        assert system.attachments_dir() == (tmp_path / "aliased").resolve()
+
+    def test_the_servers_preferred_name_wins_within_one_source(self, live_db, tmp_path, monkeypatch):
+        monkeypatch.setattr(system, "_service_file_env", lambda: {
+            "ATTACHMENTS_DIR": str(tmp_path / "second"), self.NAME: str(tmp_path / "first")})
+        assert system.attachments_dir() == (tmp_path / "first").resolve()
+
+    def test_an_empty_drop_in_value_overrides_the_unit(self, live_db, tmp_path, monkeypatch):
+        db, _ = live_db
+        monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(tmp_path / "unit")})
+        monkeypatch.setattr(system, "_dropin_env", lambda: {self.NAME: ("", "x.conf")})
+        assert system.attachments_dir() == db.parent / "attachments"
+
+    def test_a_real_unit_file_is_read(self, live_db, tmp_path, monkeypatch):
+        """Through the service-file parser, not a stub: the unit install
+        writes from server.json's settings."""
+        unit = tmp_path / "chaotic.service"
+        unit.write_text(system.generate_systemd_service(
+            24267, "s" * 64, "127.0.0.1", {self.NAME: str(tmp_path / "from-unit")}))
+        monkeypatch.setattr(system, "_service_file_env", _REAL_SERVICE_FILE_ENV)
+        monkeypatch.setattr(system, "_dropin_env", _REAL_DROPIN_ENV)
+        monkeypatch.setattr(system, "get_os", lambda: "linux")
+        monkeypatch.setattr(system, "get_service_file_path", lambda: unit)
+        monkeypatch.setattr(system, "_read_dropins", lambda: [])
+        assert system.attachments_dir() == (tmp_path / "from-unit").resolve()
 
     @pytest.fixture
     def installed(self, monkeypatch):
