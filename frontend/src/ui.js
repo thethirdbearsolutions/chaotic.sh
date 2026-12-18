@@ -379,11 +379,16 @@ export function getDropdownKeyHandler() {
  * @returns {Function} Cleanup function to remove the handler
  */
 export function registerDropdownClickOutside(dropdown, options = {}) {
-  const { multiSelect = false } = options;
+  const { multiSelect = false, ignore = null } = options;
 
   const handler = (e) => {
     // For multi-select dropdowns, don't close when clicking inside
     if (multiSelect && dropdown.contains(e.target)) {
+      return;
+    }
+    // Nor for a click in an element that takes input, such as a search
+    // box (CHT-2149).
+    if (ignore && ignore.contains(e.target)) {
       return;
     }
     closeAllDropdowns();

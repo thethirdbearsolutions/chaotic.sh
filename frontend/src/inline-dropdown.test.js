@@ -1,6 +1,8 @@
 /**
  * Tests for inline-dropdown.js module (CHT-667)
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock all dependencies before importing the module under test
@@ -114,6 +116,8 @@ import {
     getCreateIssueLabelIds,
     setCreateIssueLabelIds,
     renderCreateIssueLabelDropdown,
+    positionDropdown,
+    filterDropdownOptions,
 } from './inline-dropdown.js';
 
 describe('inline-dropdown', () => {
@@ -1144,5 +1148,199 @@ describe('inline-dropdown', () => {
             expect(dropdown.innerHTML).toContain('Bug');
             expect(dropdown.innerHTML).not.toContain("Couldn't load labels");
         });
+    });
+});
+
+
+describe('CHT-2149: dropdowns stay on screen, and the assignee picker can be searched', () => {
+    const sized = (height, width = 220) => {
+        const el = document.createElement('div');
+        el.getBoundingClientRect = () => ({ width, height: el.style.maxHeight ? parseFloat(el.style.maxHeight) : height });
+        return el;
+    };
+
+    beforeEach(() => {
+        document.querySelectorAll('.inline-dropdown').forEach(d => d.remove());
+        document.body.innerHTML = '';
+        Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+        Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    });
+
+    it('opens below the anchor when it fits', () => {
+        const el = sized(300);
+        positionDropdown(el, { left: 100, right: 200, top: 50, bottom: 70 });
+        expect(el.style.top).toBe('74px');
+        expect(el.style.maxHeight).toBe('');
+    });
+
+    it('opens above only when it fits above', () => {
+        const el = sized(300);
+        positionDropdown(el, { left: 100, right: 200, top: 700, bottom: 720 });
+        expect(el.style.top).toBe('396px');
+        expect(el.style.maxHeight).toBe('');
+    });
+
+    it('a list too tall for either side goes on the roomier side, capped to scroll, never off-screen', () => {
+        // Near the top: the old code flipped it above, to a negative top.
+        const el = sized(1000);
+        positionDropdown(el, { left: 100, right: 200, top: 120, bottom: 140 });
+        expect(el.style.top).toBe('144px');
+        expect(el.style.maxHeight).toBe(`${800 - 8 - 144}px`);
+
+        const low = sized(1000);
+        positionDropdown(low, { left: 100, right: 200, top: 600, bottom: 620 });
+        expect(low.style.top).toBe('8px');
+        expect(low.style.maxHeight).toBe(`${600 - 4 - 8}px`);
+    });
+
+    it('keeps to the right edge', () => {
+        const el = sized(100, 300);
+        positionDropdown(el, { left: 1200, right: 1260, top: 50, bottom: 70 });
+        expect(el.style.left).toBe('960px');
+    });
+
+    async function openAssignee() {
+        getAssigneeOptionList.mockReturnValue([
+            { assignee: { id: 'u-1', name: 'Grove', email: 'grove@example.com' }, indent: false },
+            { assignee: { id: 'u-2', name: 'Ada Lovelace', email: 'ada@example.com' }, indent: false },
+        ]);
+        await showInlineDropdown({
+            preventDefault: vi.fn(),
+            currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }) },
+        }, 'assignee', 'issue-1');
+        return document.querySelector('.inline-dropdown');
+    }
+
+    it('focuses a search box, so typed letters never reach the page shortcuts', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        expect(document.activeElement).toBe(search);
+        expect(search.tagName).toBe('INPUT');
+        // No number hints: no number key picks an assignee.
+        expect(dropdown.querySelector('.dropdown-shortcut')).toBeNull();
+    });
+
+    it('typing filters by name or email, and says when nothing matches', async () => {
+        const dropdown = await openAssignee();
+        const visible = () => [...dropdown.querySelectorAll('.dropdown-option:not([hidden])')].map(o => o.dataset.value);
+        filterDropdownOptions(dropdown, 'gro');
+        expect(visible()).toEqual(['u-1']);
+        filterDropdownOptions(dropdown, 'ada@');
+        expect(visible()).toEqual(['u-2']);
+        filterDropdownOptions(dropdown, 'unass');
+        expect(visible()).toEqual(['__null__']);
+        expect(dropdown.querySelector('[data-dropdown-no-match]').hidden).toBe(true);
+        filterDropdownOptions(dropdown, 'zzz');
+        expect(visible()).toEqual([]);
+        expect(dropdown.querySelector('[data-dropdown-no-match]').hidden).toBe(false);
+        filterDropdownOptions(dropdown, '');
+        expect(visible()).toEqual(['__null__', 'u-1', 'u-2']);
+    });
+
+    it('Enter in the search box picks the first match; arrows move into the list', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        search.value = 'ada';
+        search.dispatchEvent(new Event('input'));
+        const ada = dropdown.querySelector('.dropdown-option[data-value="u-2"]');
+        const clicked = vi.fn();
+        ada.addEventListener('click', clicked);
+        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        expect(document.activeElement).toBe(ada);
+        search.focus();
+        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(clicked).toHaveBeenCalledTimes(1);
+    });
+
+    it('a letter typed on an option goes to the search box, not to the page shortcuts', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const pageShortcut = vi.fn();
+        document.addEventListener('keydown', pageShortcut);
+        try {
+            const grove = dropdown.querySelector('.dropdown-option[data-value="u-1"]');
+            grove.focus();
+            const ev = new KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true });
+            grove.dispatchEvent(ev);
+            expect(pageShortcut).not.toHaveBeenCalled();
+            expect(ev.defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(search);
+            expect(search.value).toBe('g');
+            expect(dropdown.querySelector('.dropdown-option[data-value="u-2"]').hidden).toBe(true);
+            // Space on an option still reaches it (activates the button).
+            grove.focus();
+            grove.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+            expect(document.activeElement).toBe(grove);
+        } finally {
+            document.removeEventListener('keydown', pageShortcut);
+        }
+    });
+
+    it('a filtered-out option is really hidden: the CSS lets [hidden] win over display: flex', () => {
+        // jsdom loads no CSS, so check the rule itself (PR #694 review: in
+        // a browser, .dropdown-option's display: flex kept every row shown).
+        const css = readFileSync(resolve(__dirname, '../static/css/style.css'), 'utf8');
+        expect(css).toMatch(/\.inline-dropdown \[hidden\]\s*\{\s*display:\s*none !important;/);
+    });
+
+    it('matches handles, owners and accents, and "none" finds Unassigned', async () => {
+        getAssigneeOptionList.mockReturnValue([
+            { assignee: { id: 'u-3', name: 'Zoë Quinn', email: null, mention_handle: 'zq' }, indent: false },
+            { assignee: { id: 'a-1', name: 'Scout', is_agent: true, parent_user_name: 'Ada Lovelace' }, indent: true },
+        ]);
+        await showInlineDropdown({
+            preventDefault: vi.fn(),
+            currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }) },
+        }, 'assignee', 'issue-1');
+        const dropdown = document.querySelector('.inline-dropdown');
+        const visible = () => [...dropdown.querySelectorAll('.dropdown-option:not([hidden])')].map(o => o.dataset.value);
+        filterDropdownOptions(dropdown, 'zoe');
+        expect(visible()).toEqual(['u-3']);
+        filterDropdownOptions(dropdown, 'zq');
+        expect(visible()).toEqual(['u-3']);
+        filterDropdownOptions(dropdown, '@zq');
+        expect(visible()).toEqual(['u-3']);
+        filterDropdownOptions(dropdown, 'lovelace');
+        expect(visible()).toEqual(['a-1']);
+        filterDropdownOptions(dropdown, 'none');
+        expect(visible()).toEqual(['__null__']);
+    });
+
+    it('Enter picks nothing with an empty box, with a modifier, or while an IME composes', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const clicked = vi.fn();
+        dropdown.querySelectorAll('.dropdown-option').forEach(o => o.addEventListener('click', clicked));
+        const enter = (init) => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }));
+        enter({});
+        search.value = 'ada';
+        search.dispatchEvent(new Event('input'));
+        enter({ isComposing: true });
+        enter({ shiftKey: true });
+        expect(clicked).not.toHaveBeenCalled();
+        enter({});
+        expect(clicked).toHaveBeenCalledTimes(1);
+    });
+
+    it('an AltGr character typed on an option still goes to the search box', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const grove = dropdown.querySelector('.dropdown-option[data-value="u-1"]');
+        grove.focus();
+        grove.dispatchEvent(new KeyboardEvent('keydown', { key: '@', ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+        expect(search.value).toBe('@');
+        // Ctrl alone is a shortcut, not a character.
+        grove.focus();
+        grove.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
+        expect(search.value).toBe('@');
+    });
+
+    it('ArrowUp from the first option returns to the search box', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const first = dropdown.querySelector('.dropdown-option[data-action]');
+        first.focus();
+        first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+        expect(document.activeElement).toBe(search);
     });
 });

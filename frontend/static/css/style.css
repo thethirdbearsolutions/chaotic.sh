@@ -3606,8 +3606,39 @@ input[type="checkbox"] {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
-    overflow: hidden;
+    /* Scrolls when positionDropdown caps its height to the room on
+       screen (CHT-2149). */
+    overflow-x: hidden;
+    overflow-y: auto;
     animation: dropdownEnter 0.15s ease;
+}
+
+/* A filtered-out option: .dropdown-option's display: flex would
+   otherwise win over the browser's [hidden] rule (CHT-2149 review). */
+.inline-dropdown [hidden] {
+    display: none !important;
+}
+
+.inline-dropdown .dropdown-search {
+    /* Stays in view while a capped list scrolls (CHT-2149); the shadow
+       paints the margin around it, so rows don't show through. */
+    position: sticky;
+    top: 6px;
+    box-shadow: 0 0 0 6px var(--bg-secondary);
+    z-index: 1;
+    display: block;
+    width: calc(100% - 16px);
+    margin: 6px 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-sm);
+}
+
+.inline-dropdown .dropdown-search:focus {
+    border-color: var(--accent-color);
 }
 
 /* Hide dropdown during async positioning to prevent jump */

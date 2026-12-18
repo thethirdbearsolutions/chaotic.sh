@@ -606,6 +606,18 @@ describe('registerDropdownClickOutside', () => {
     expect(document.querySelector('.inline-dropdown')).toBeNull();
   });
 
+  it('keeps it open for a click in the ignored element, and closes for another click inside (CHT-2149)', () => {
+    const dropdown = document.getElementById('test-dropdown');
+    registerDropdownClickOutside(dropdown, { ignore: document.getElementById('dropdown-input') });
+
+    vi.advanceTimersByTime(0);
+    document.getElementById('dropdown-input').click();
+    expect(document.querySelector('.inline-dropdown')).not.toBeNull();
+
+    document.getElementById('dropdown-button').click();
+    expect(document.querySelector('.inline-dropdown')).toBeNull();
+  });
+
   it('keeps dropdown open when clicking inside with multiSelect=true', () => {
     const dropdown = document.getElementById('test-dropdown');
     registerDropdownClickOutside(dropdown, { multiSelect: true });
