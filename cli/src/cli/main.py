@@ -832,6 +832,13 @@ class ProfileGroup(click.Group):
             sys.exit(rv if isinstance(rv, int) and not isinstance(rv, bool) else 0)
 
 
+class ProfileAmbiguousUsage(click.ClickException):
+    """Several profiles and none chosen (CHT-2153): exit 1, with
+    error_code profile_ambiguous under --json."""
+
+    error_code = "profile_ambiguous"
+
+
 # Main CLI group
 @click.group(cls=ProfileGroup, invoke_without_command=True)
 @click.version_option(version=__version__)  # one source of truth (CHT-1968)
@@ -874,8 +881,11 @@ def cli(ctx, profile, json_output, yes):
         try:
             check_profile_ambiguity()
         except ProfileAmbiguityError as e:
-            console.print(f"[red]Error: {esc(e)}[/red]")
-            raise SystemExit(1)
+            # A ClickException, so main() reports it the same with --json
+            # before or after the subcommand: one JSON object on stdout,
+            # the explanation on stderr (CHT-2153). This runs before the
+            # subcommand parses its own --json, so ctx cannot tell.
+            raise ProfileAmbiguousUsage(str(e)) from e
 
     if ctx.invoked_subcommand is None:
         # No subcommand - check auth status and show appropriate message
