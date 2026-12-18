@@ -434,6 +434,44 @@ class TestConfiguredAttachmentsDir:
         monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(tmp_path / "unit")})
         assert system.attachments_dir() == (tmp_path / "unit").resolve()
 
+    def test_the_backup_command_names_the_store(self, live_db, installed, tmp_path, monkeypatch):
+        from click.testing import CliRunner
+
+        elsewhere = tmp_path / "blobs"
+        monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(elsewhere)})
+        _blob(elsewhere, b"evidence")
+
+        made = CliRunner(env={"COLUMNS": "400"}).invoke(system.system, ["backup"])
+
+        assert made.exit_code == 0, made.output
+        assert f"from {elsewhere.resolve()}" in made.output
+
+    def test_a_configured_store_that_is_missing_is_reported(self, live_db, installed, tmp_path, monkeypatch):
+        """A mistyped setting must not back up nothing in silence."""
+        from click.testing import CliRunner
+
+        missing = tmp_path / "typo"
+        monkeypatch.setattr(system, "_service_file_env", lambda: {self.NAME: str(missing)})
+
+        made = CliRunner(env={"COLUMNS": "400"}).invoke(system.system, ["backup"])
+
+        assert made.exit_code == 0, made.output
+        assert "No attachments archived" in made.output and str(missing) in made.output
+
+    def test_a_missing_default_store_stays_quiet(self, live_db, installed):
+        from click.testing import CliRunner
+
+        made = CliRunner(env={"COLUMNS": "400"}).invoke(system.system, ["backup"])
+
+        assert made.exit_code == 0, made.output
+        assert "No attachments archived" not in made.output
+
+    @pytest.fixture
+    def installed(self, monkeypatch):
+        monkeypatch.setattr(system, "is_server_installed", lambda: True)
+        monkeypatch.setattr(system, "_socket_active", lambda: False)
+        monkeypatch.setattr(system, "is_port_in_use", lambda port, host="127.0.0.1": False)
+
     def test_it_is_a_setting_system_config_knows(self):
         from cli import server_settings as ss
         assert ss.name_problem(self.NAME) is None

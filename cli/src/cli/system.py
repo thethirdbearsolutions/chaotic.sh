@@ -5027,7 +5027,8 @@ def system_backup(list_mode, restore_timestamp):
                 )
             else:
                 note = f" ({skipped} archive entries skipped: not attachment files, or damaged)" if skipped else ""
-                console.print(f"[green]Attachments restored: {esc(restored)} file(s) put back{esc(note)}.[/green]")
+                console.print(f"[green]Attachments restored: {esc(restored)} file(s) put back into "
+                              f"{esc(attachments_dir())}{esc(note)}.[/green]")
         else:
             console.print("[dim]This backup has no attachments archive; the attachments on disk were left as they are.[/dim]")
 
@@ -5065,7 +5066,13 @@ def system_backup(list_mode, restore_timestamp):
         archive = attachments_backup_for(backup_path)
         if archive.exists():
             files_mb = archive.stat().st_size / (1024 * 1024)
-            console.print(f"[green]Attachments archived: {esc(archive.name)} ({files_mb:.1f} MB)[/green]")
+            console.print(f"[green]Attachments archived: {esc(archive.name)} ({files_mb:.1f} MB) "
+                          f"from {esc(attachments_dir())}[/green]")
+        elif _configured_attachments_dir():
+            # A moved store that is not there is most likely a mistyped
+            # setting: say so rather than back up nothing silently (CHT-2062).
+            console.print(f"[yellow]No attachments archived: {ATTACHMENTS_DIR_SETTING} names "
+                          f"{esc(attachments_dir())}, which is not a directory.[/yellow]")
         cleanup_old_backups()
     else:
         console.print("[red]Failed to create backup.[/red]")
