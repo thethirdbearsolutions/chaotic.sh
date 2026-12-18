@@ -7,6 +7,7 @@ of the unit. They now live in server.json's "settings" and every service
 file writer renders them, so they survive both. Values of secret
 settings never reach the terminal.
 """
+import re
 import json
 import plistlib
 from pathlib import Path
@@ -60,7 +61,10 @@ class TestNames:
         default is the one shown (backend/app/config.py)."""
         config = (Path(__file__).parents[2] / "backend" / "app" / "config.py").read_text()
         for name, setting in ss.KNOWN.items():
-            assert f"    {name.lower()}: " in config, name
+            # A field read under another name declares it as an alias
+            # (CHAOTIC_ATTACHMENTS_DIR is attachments_dir).
+            # ...on the field's own line, not anywhere in the file.
+            assert re.search(rf"^    ({name.lower()}: |\w+: .*AliasChoices\(\"{name}\")", config, re.M), name
 
     def test_secrets(self):
         assert ss.is_secret("SMTP_PASSWORD")
