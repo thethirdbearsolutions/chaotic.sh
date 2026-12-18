@@ -655,3 +655,62 @@ class TestProfileShowBranches:
 
         assert result.exit_code == 0
         assert 'auth login' in result.output.lower()
+
+
+class TestAmbiguityUnderJson:
+    """With several profiles and none chosen, `--json` in either position
+    gets one JSON error on stdout and the explanation on stderr
+    (CHT-2153)."""
+
+    @pytest.fixture
+    def two_profiles(self, temp_chaotic_home):
+        from cli.config import set_profile
+        (temp_chaotic_home / "config.json").write_text('{}')
+        (temp_chaotic_home / "claude.json").write_text('{}')
+        set_profile(None)
+        with patch('cli.config.get_chaotic_home', return_value=temp_chaotic_home), \
+             patch.dict(os.environ, {}, clear=True):
+            yield
+        set_profile(None)
+
+    @pytest.mark.parametrize("args", [
+        ["auth", "whoami", "--json"],
+        ["--json", "auth", "whoami"],
+        ["issue", "list", "--json"],
+        ["--json"],
+        # The profile shortcuts check on their own (the group skips
+        # `profile`): the same error (PR #696 review).
+        ["profile", "update", "--json", "--bio", "x"],
+        ["--json", "profile", "update", "--bio", "x"],
+    ])
+    def test_one_json_error_on_stdout(self, two_profiles, args):
+        import json
+        from click.testing import CliRunner
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_ambiguous"
+        assert "Multiple profiles found" in body["error"] and "claude" in body["error"]
+        assert "Multiple profiles found" in result.stderr
+
+    def test_in_process_callers_get_the_exception(self, two_profiles):
+        """standalone_mode=False propagates it, with its code, rather
+        than a bare SystemExit."""
+        from cli.main import cli, ProfileAmbiguousError
+
+        with pytest.raises(ProfileAmbiguousError) as exc:
+            cli.main(["auth", "whoami"], standalone_mode=False)
+        assert exc.value.exit_code == 1 and exc.value.error_code == "profile_ambiguous"
+
+    def test_without_json_the_error_goes_to_stderr(self, two_profiles):
+        from click.testing import CliRunner
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, ["auth", "whoami"])
+
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert "Multiple profiles found" in result.stderr

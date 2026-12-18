@@ -668,8 +668,9 @@ def _unambiguous(callback):
         try:
             m.check_profile_ambiguity()
         except m.ProfileAmbiguityError as e:
-            console.print(f"[red]Error: {escape(str(e))}[/red]")
-            raise SystemExit(1)
+            # The same error as the group check (CHT-2153): one JSON object
+            # under --json, the text on stderr.
+            raise m.ProfileAmbiguousError(str(e)) from e
         return callback(**kwargs)
     return run
 
