@@ -8,16 +8,35 @@ from app.enums import AgentKind
 from app.utils import DateTimeUTC
 
 
+# bcrypt hashes at most this many bytes of a password's UTF-8.
+BCRYPT_MAX_BYTES = 72
+
+
+def _fits_bcrypt(value: str) -> str:
+    """Refuse a password bcrypt would truncate (CHT-2136, CHT-2139)."""
+    if len(value.encode("utf-8")) > BCRYPT_MAX_BYTES:
+        raise ValueError(f"must be at most {BCRYPT_MAX_BYTES} bytes of UTF-8")
+    return value
+
+
 class UserCreate(BaseModel):
     """Schema for creating a user."""
 
     email: EmailStr
-    password: str = Field(min_length=8)
+    # bcrypt reads at most 72 bytes of UTF-8 and ignores the rest, so a
+    # longer password would be cut without a word (CHT-2139, as
+    # PasswordChange since CHT-2136). Checked in bytes below.
+    password: str = Field(min_length=8, max_length=72)
     name: str = Field(min_length=1, max_length=255)
     # The code mailed to an address another account holds (CHT-1793):
     # with it, a signup replaces that account when it never verified the
     # address and holds nothing. Ignored when the address is free.
     verification_code: str | None = Field(default=None, min_length=1, max_length=32)
+
+    @field_validator("password")
+    @classmethod
+    def _fits_bcrypt(cls, value: str) -> str:
+        return _fits_bcrypt(value)
 
 
 # The longest each self-written profile field may be (CHT-1979).
@@ -273,9 +292,7 @@ class PasswordChange(BaseModel):
     @field_validator("new_password")
     @classmethod
     def _fits_bcrypt(cls, value: str) -> str:
-        if len(value.encode("utf-8")) > 72:
-            raise ValueError("must be at most 72 bytes of UTF-8")
-        return value
+        return _fits_bcrypt(value)
 
 
 class UserLogin(BaseModel):
