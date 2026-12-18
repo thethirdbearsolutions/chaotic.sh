@@ -51,7 +51,7 @@ def get_chaotic_home() -> Path:
         try:
             path = Path(home).expanduser()
         except RuntimeError:  # "~nosuchuser/x", or no home directory to expand to
-            sys.stderr.write(
+            _warn_once(
                 f"Warning: CHAOTIC_HOME={home!r}: its '~' cannot be expanded here, so it is used as "
                 "a folder named '~' under the current directory. Set CHAOTIC_HOME to an absolute path.\n"
             )
@@ -63,6 +63,17 @@ def get_chaotic_home() -> Path:
     return Path.home() / ".chaotic"
 
 
+_warned: set[str] = set()
+
+
+def _warn_once(message: str) -> None:
+    """get_chaotic_home() runs at import and again from list_profiles and
+    the MCP attachment check: say each thing once per process."""
+    if message not in _warned:
+        _warned.add(message)
+        sys.stderr.write(message)
+
+
 def _warn_stray_tilde_home(home: str, path: Path) -> None:
     """An older CLI took an unexpanded CHAOTIC_HOME="~/x" as ./~/x under the
     current directory (CHT-2154). If that folder is here, say where the
@@ -70,10 +81,10 @@ def _warn_stray_tilde_home(home: str, path: Path) -> None:
     a git checkout it could be committed."""
     if not home.startswith("~"):
         return
-    stray = Path.cwd() / home
     try:
+        stray = Path.cwd() / home  # a deleted cwd raises: no crash at import
         if stray.is_dir() and stray.resolve() != path.resolve():
-            sys.stderr.write(
+            _warn_once(
                 f"Warning: {stray} is a config folder an older chaotic made from CHAOTIC_HOME={home!r} "
                 f"without expanding '~'. This version uses {path}. Move what you need from it, "
                 "then delete it (it may hold credentials).\n"

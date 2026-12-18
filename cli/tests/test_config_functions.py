@@ -455,6 +455,7 @@ class TestChaoticHomeIsExpanded:
         """'~nosuchuser/x' cannot be expanded; every command (--help too)
         used to crash at import with a traceback (PR #695 review)."""
         from cli import config
+        monkeypatch.setattr(config, "_warned", set())
         monkeypatch.setenv("CHAOTIC_HOME", "~nosuchuser-cht2154/x")
         monkeypatch.chdir(tmp_path)
         assert config.get_chaotic_home() == tmp_path / "~nosuchuser-cht2154" / "x"
@@ -462,6 +463,7 @@ class TestChaoticHomeIsExpanded:
 
     def test_a_stray_folder_from_an_older_cli_is_pointed_out(self, tmp_path, monkeypatch, capsys):
         from cli import config
+        monkeypatch.setattr(config, "_warned", set())
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
         monkeypatch.setenv("CHAOTIC_HOME", "~/alt")
         (tmp_path / "work" / "~" / "alt").mkdir(parents=True)
@@ -469,7 +471,20 @@ class TestChaoticHomeIsExpanded:
         assert config.get_chaotic_home() == tmp_path / "home" / "alt"
         err = capsys.readouterr().err
         assert str(tmp_path / "work" / "~" / "alt") in err and "may hold credentials" in err
+        # Once per process, however often the home is looked up.
+        config.get_chaotic_home()
+        assert capsys.readouterr().err == ""
         # None there, nothing said.
         monkeypatch.chdir(tmp_path)
         config.get_chaotic_home()
         assert capsys.readouterr().err == ""
+
+    def test_a_deleted_current_directory_does_not_crash(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CHAOTIC_HOME", "~/alt")
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        monkeypatch.chdir(gone)
+        gone.rmdir()
+        assert config.get_chaotic_home() == tmp_path / "home" / "alt"
