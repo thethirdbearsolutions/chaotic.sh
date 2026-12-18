@@ -5071,7 +5071,7 @@ def system_backup(list_mode, restore_timestamp):
         elif _configured_attachments_dir():
             # A moved store that is not there is most likely a mistyped
             # setting: say so rather than back up nothing silently (CHT-2062).
-            console.print(f"[yellow]No attachments archived: {ATTACHMENTS_DIR_SETTING} names "
+            console.print(f"[yellow]No attachments archived: {esc(ATTACHMENTS_DIR_SETTING)} names "
                           f"{esc(attachments_dir())}, which is not a directory.[/yellow]")
         cleanup_old_backups()
     else:
