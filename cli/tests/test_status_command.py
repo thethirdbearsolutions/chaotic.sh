@@ -412,8 +412,9 @@ class TestStatusGlobalConfigLabel:
         assert f"(global {tmp_path / 'srv' / 'chaotic'})" in result.output
 
     def test_a_relative_or_tilde_home_prints_absolute(self, cli_runner, tmp_path, monkeypatch):
-        """CHAOTIC_HOME="~/alt" is not expanded: it is ./~/alt, and must
-        not print as if it were under the home directory."""
+        """A relative path (a literal "~" directory included) must not
+        print as if it were under the home directory. CHAOTIC_HOME itself
+        is expanded since CHT-2154; this guards the display alone."""
         from pathlib import Path
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "somebody")

@@ -16,6 +16,7 @@ Profile support:
 import hashlib
 import json
 import os
+import sys
 import subprocess
 import threading
 import time
@@ -40,11 +41,56 @@ def get_profile() -> str | None:
 def get_chaotic_home() -> Path:
     """Get the Chaotic home directory.
 
-    Respects CHAOTIC_HOME env var for testing/alternate installs.
+    Respects CHAOTIC_HOME env var for testing/alternate installs. Its `~`
+    is expanded and a relative value made absolute once, here (CHT-2154):
+    systemd `Environment=`, `docker -e`, .env files and quoted shell
+    assignments pass `~` through unexpanded, and the CLI then used a
+    directory literally named `~` under whatever directory it ran in.
     """
     if home := os.environ.get("CHAOTIC_HOME"):
-        return Path(home)
+        try:
+            path = Path(home).expanduser()
+        except RuntimeError:  # "~nosuchuser/x", or no home directory to expand to
+            _warn_once(
+                f"Warning: CHAOTIC_HOME={home!r}: its '~' cannot be expanded here, so it is used as "
+                "a folder named '~' under the current directory. Set CHAOTIC_HOME to an absolute path.\n"
+            )
+            path = Path(home)
+        # absolute(), not resolve(): a symlinked home stays as written.
+        path = path.absolute()
+        _warn_stray_tilde_home(home, path)
+        return path
     return Path.home() / ".chaotic"
+
+
+_warned: set[str] = set()
+
+
+def _warn_once(message: str) -> None:
+    """get_chaotic_home() runs at import and again from list_profiles and
+    the MCP attachment check: say each thing once per process."""
+    if message not in _warned:
+        _warned.add(message)
+        sys.stderr.write(message)
+
+
+def _warn_stray_tilde_home(home: str, path: Path) -> None:
+    """An older CLI took an unexpanded CHAOTIC_HOME="~/x" as ./~/x under the
+    current directory (CHT-2154). If that folder is here, say where the
+    config lives now: it may hold a login this CLI no longer reads, and in
+    a git checkout it could be committed."""
+    if not home.startswith("~"):
+        return
+    try:
+        stray = Path.cwd() / home  # a deleted cwd raises: no crash at import
+        if stray.is_dir() and stray.resolve() != path.resolve():
+            _warn_once(
+                f"Warning: {stray} is a config folder an older chaotic made from CHAOTIC_HOME={home!r} "
+                f"without expanding '~'. This version uses {path}. Move what you need from it, "
+                "then delete it (it may hold credentials).\n"
+            )
+    except OSError:
+        pass
 
 
 GLOBAL_CONFIG_DIR = get_chaotic_home()
@@ -195,8 +241,12 @@ def get_local_config_path() -> Path:
 
 
 def ensure_global_config_dir():
-    """Ensure global config directory exists."""
-    GLOBAL_CONFIG_DIR.mkdir(exist_ok=True)
+    """Ensure global config directory exists, with any missing parents
+    (a CHAOTIC_HOME of /srv/chaotic/cli, say: CHT-2154)."""
+    # Private, like the files in it: profile names, sessions and the
+    # server's files live here. Parents get the umask's mode.
+    GLOBAL_CONFIG_DIR.parent.mkdir(parents=True, exist_ok=True)
+    GLOBAL_CONFIG_DIR.mkdir(mode=0o700, exist_ok=True)
 
 
 def load_global_config() -> dict:

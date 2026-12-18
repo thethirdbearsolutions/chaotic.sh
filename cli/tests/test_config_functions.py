@@ -398,3 +398,93 @@ class TestListProfiles:
             profiles = list_profiles()
 
         assert profiles == []
+
+
+class TestChaoticHomeIsExpanded:
+    """CHAOTIC_HOME="~/x" from systemd, docker -e or a .env file reaches
+    the CLI unexpanded; it must mean the home directory, not ./~/x
+    (CHT-2154)."""
+
+    def test_tilde_is_the_home_directory(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CHAOTIC_HOME", "~/alt")
+        monkeypatch.chdir(tmp_path)
+        assert config.get_chaotic_home() == tmp_path / "home" / "alt"
+
+    def test_a_relative_value_is_made_absolute_once(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("CHAOTIC_HOME", "rel/dir")
+        monkeypatch.chdir(tmp_path)
+        home = config.get_chaotic_home()
+        assert home.is_absolute() and home == tmp_path / "rel" / "dir"
+
+    def test_an_absolute_value_is_kept(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("CHAOTIC_HOME", str(tmp_path / "abs"))
+        assert config.get_chaotic_home() == tmp_path / "abs"
+
+    def test_status_works_with_an_unexpanded_tilde(self, tmp_path):
+        """It used to fail with internal_error: FileNotFoundError."""
+        import json
+        import os
+        import subprocess
+        import sys
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CHAOTIC_") and k != "CLAUDE_CODE_SESSION_ID"}
+        env.update(HOME=str(tmp_path / "home"), CHAOTIC_HOME="~/alt",
+                   CHAOTIC_API_URL="http://127.0.0.1:9/api")
+        (tmp_path / "work").mkdir()
+        (tmp_path / "home").mkdir()
+        out = subprocess.run([sys.executable, "-c", "from cli.main import cli; cli()", "status", "--json"], cwd=tmp_path / "work",
+                             env=env, capture_output=True, text=True, timeout=60)
+        assert "internal_error" not in out.stdout + out.stderr, out.stdout + out.stderr
+        assert not (tmp_path / "work" / "~").exists()
+        data = json.loads(out.stdout)
+        assert data["global_config_dir"] == str(tmp_path / "home" / "alt")
+
+    def test_missing_parents_are_created_and_the_folder_is_private(self, tmp_path, monkeypatch):
+        import stat
+        from cli import config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path / "srv" / "chaotic" / "cli")
+        config.ensure_global_config_dir()
+        assert (tmp_path / "srv" / "chaotic" / "cli").is_dir()
+        assert stat.S_IMODE((tmp_path / "srv" / "chaotic" / "cli").stat().st_mode) == 0o700
+
+    def test_an_unexpandable_tilde_warns_instead_of_crashing(self, tmp_path, monkeypatch, capsys):
+        """'~nosuchuser/x' cannot be expanded; every command (--help too)
+        used to crash at import with a traceback (PR #695 review)."""
+        from cli import config
+        monkeypatch.setattr(config, "_warned", set())
+        monkeypatch.setenv("CHAOTIC_HOME", "~nosuchuser-cht2154/x")
+        monkeypatch.chdir(tmp_path)
+        assert config.get_chaotic_home() == tmp_path / "~nosuchuser-cht2154" / "x"
+        assert "cannot be expanded" in capsys.readouterr().err
+
+    def test_a_stray_folder_from_an_older_cli_is_pointed_out(self, tmp_path, monkeypatch, capsys):
+        from cli import config
+        monkeypatch.setattr(config, "_warned", set())
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CHAOTIC_HOME", "~/alt")
+        (tmp_path / "work" / "~" / "alt").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path / "work")
+        assert config.get_chaotic_home() == tmp_path / "home" / "alt"
+        err = capsys.readouterr().err
+        assert str(tmp_path / "work" / "~" / "alt") in err and "may hold credentials" in err
+        # Once per process, however often the home is looked up.
+        config.get_chaotic_home()
+        assert capsys.readouterr().err == ""
+        # None there, nothing said.
+        monkeypatch.chdir(tmp_path)
+        config.get_chaotic_home()
+        assert capsys.readouterr().err == ""
+
+    def test_a_deleted_current_directory_does_not_crash(self, tmp_path, monkeypatch):
+        from cli import config
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CHAOTIC_HOME", "~/alt")
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        monkeypatch.chdir(gone)
+        gone.rmdir()
+        assert config.get_chaotic_home() == tmp_path / "home" / "alt"

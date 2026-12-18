@@ -1453,9 +1453,9 @@ def me():
 
 def _display_path(path) -> str:
     """``path`` made absolute, with the home directory written as ``~``
-    (CHT-1196). Absolute first: CHAOTIC_HOME is not ~-expanded, so a
-    CHAOTIC_HOME of "~/alt" is a directory named "~" under the current
-    directory, and must not print as if it were under home."""
+    (CHT-1196). Absolute first, so a relative path never prints as if
+    it were under home (CHAOTIC_HOME itself is expanded and made
+    absolute since CHT-2154)."""
     path = Path(path).absolute()
     try:
         return str(Path("~") / path.relative_to(Path.home()))
