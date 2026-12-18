@@ -15,7 +15,13 @@ BCRYPT_MAX_BYTES = 72
 def _fits_bcrypt(value: str) -> str:
     """Refuse a password bcrypt would truncate (CHT-2136, CHT-2139)."""
     if len(value.encode("utf-8")) > BCRYPT_MAX_BYTES:
-        raise ValueError(f"must be at most {BCRYPT_MAX_BYTES} bytes of UTF-8")
+        # One message whether the password is long or merely has letters
+        # that take several bytes each, and in words a person can act on.
+        raise PydanticCustomError(
+            "password_too_long",
+            "Password is too long: use at most 72 bytes, which is 72 plain letters and digits, "
+            "or fewer if it has accented letters, symbols or emoji.",
+        )
     return value
 
 
@@ -25,8 +31,9 @@ class UserCreate(BaseModel):
     email: EmailStr
     # bcrypt reads at most 72 bytes of UTF-8 and ignores the rest, so a
     # longer password would be cut without a word (CHT-2139, as
-    # PasswordChange since CHT-2136). Checked in bytes below.
-    password: str = Field(min_length=8, max_length=72)
+    # PasswordChange since CHT-2136). Checked in bytes below; the
+    # character ceiling only bounds what is read, like UserLogin's.
+    password: str = Field(min_length=8, max_length=1024)
     name: str = Field(min_length=1, max_length=255)
     # The code mailed to an address another account holds (CHT-1793):
     # with it, a signup replaces that account when it never verified the
@@ -287,7 +294,7 @@ class PasswordChange(BaseModel):
     # Same floor as signup. The ceiling is bcrypt's: it reads at most 72
     # bytes of UTF-8 and ignores the rest, so a longer password would be
     # cut without a word. Checked in bytes below, not characters.
-    new_password: str = Field(min_length=8, max_length=72)
+    new_password: str = Field(min_length=8, max_length=1024)
 
     @field_validator("new_password")
     @classmethod

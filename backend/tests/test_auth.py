@@ -64,6 +64,8 @@ async def test_signup_refuses_a_password_bcrypt_would_cut(client, password):
     )
     assert response.status_code == 422
     assert password not in response.text
+    # The same words for both, saying what to do (CHT-2139 loop).
+    assert response.json()["detail"][0]["msg"].startswith("Password is too long: use at most 72 bytes")
     login = await client.post("/api/auth/login", json={"email": "long@example.com", "password": password})
     assert login.status_code == 401
 
