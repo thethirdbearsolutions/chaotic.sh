@@ -37,7 +37,7 @@ import kotlinx.serialization.encoding.Encoder
  * A person's new password, confirmed with their current one (CHT-2136).
  *
  * @param currentPassword 
- * @param newPassword 
+ * @param newPassword At least 8 characters and at most 72 bytes of UTF-8: 72 plain letters and digits, fewer with accented letters, symbols or emoji.
  */
 @Serializable
 
@@ -46,6 +46,7 @@ data class PasswordChange (
     @SerialName(value = "current_password")
     val currentPassword: kotlin.String,
 
+    /* At least 8 characters and at most 72 bytes of UTF-8: 72 plain letters and digits, fewer with accented letters, symbols or emoji. */
     @SerialName(value = "new_password")
     val newPassword: kotlin.String
 

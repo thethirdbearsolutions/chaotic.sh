@@ -54,6 +54,35 @@ async def test_signup_invalid_password(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("password", ["x" * 73, "\u20ac" * 25, "x" * 5000])  # 73 B; 25 chars, 75 B; very long
+async def test_signup_refuses_a_password_bcrypt_would_cut(client, password):
+    """bcrypt reads only the first 72 bytes of UTF-8, so anything past
+    them would be ignored without a word (CHT-2139)."""
+    response = await client.post(
+        "/api/auth/signup",
+        json={"name": "User", "email": "long@example.com", "password": password},
+    )
+    assert response.status_code == 422
+    assert password not in response.text
+    # The same words for both, saying what to do (CHT-2139 loop).
+    assert response.json()["detail"][0]["msg"].startswith("Password is too long: use at most 72 bytes")
+    login = await client.post("/api/auth/login", json={"email": "long@example.com", "password": password})
+    assert login.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_signup_takes_a_password_of_exactly_72_bytes(client):
+    password = "\u20ac" * 24  # 72 bytes
+    response = await client.post(
+        "/api/auth/signup",
+        json={"name": "User", "email": "edge@example.com", "password": password},
+    )
+    assert response.status_code == 201, response.text
+    login = await client.post("/api/auth/login", json={"email": "edge@example.com", "password": password})
+    assert login.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_login_success(client, test_user):
     """Test successful login."""
     response = await client.post(

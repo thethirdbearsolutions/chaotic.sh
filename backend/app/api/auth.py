@@ -31,6 +31,9 @@ router = APIRouter()
 async def signup(user_in: UserCreate) -> UserResponse:
     """Register a new user.
 
+    The password is at least 8 characters and at most 72 bytes of UTF-8,
+    bcrypt's limit; a longer one is a 422 (CHT-2139).
+
     An address another account holds, ignoring case, gets 400 "Email
     already registered" on a server without SMTP. With SMTP (CHT-1793),
     it gets 400 ``email_registered_mailed`` and the address is mailed:
