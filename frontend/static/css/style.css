@@ -3606,8 +3606,27 @@ input[type="checkbox"] {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
-    overflow: hidden;
+    /* Scrolls when positionDropdown caps its height to the room on
+       screen (CHT-2149). */
+    overflow-x: hidden;
+    overflow-y: auto;
     animation: dropdownEnter 0.15s ease;
+}
+
+.inline-dropdown .dropdown-search {
+    display: block;
+    width: calc(100% - 16px);
+    margin: 6px 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-sm);
+}
+
+.inline-dropdown .dropdown-search:focus {
+    border-color: var(--accent-color);
 }
 
 /* Hide dropdown during async positioning to prevent jump */

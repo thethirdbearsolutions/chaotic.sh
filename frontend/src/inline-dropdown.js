@@ -86,7 +86,7 @@ const DROPDOWN_TYPE_FOR_FIELD = {
 function handleDropdownArrowKeys(e, dropdown) {
     const step = { ArrowDown: 1, ArrowUp: -1, Home: 'first', End: 'last' }[e.key];
     if (step === undefined) return false;
-    const opts = Array.from(dropdown.querySelectorAll('.dropdown-option[data-action]'));
+    const opts = Array.from(dropdown.querySelectorAll('.dropdown-option[data-action]:not([hidden])'));
     if (opts.length === 0) return false;
 
     e.preventDefault();
@@ -98,6 +98,37 @@ function handleDropdownArrowKeys(e, dropdown) {
     else target = opts[idx < 0 ? opts.length - 1 : Math.max(0, idx - 1)];
     if (target) target.focus();
     return true;
+}
+
+/**
+ * Place a dropdown by its anchor's rect (CHT-2149): below it when it fits,
+ * else above it when it fits there, else on the roomier side with its
+ * height capped to that space so it scrolls. Never past a window edge:
+ * flipping a tall list above an anchor near the top used to put it
+ * off-screen, out of reach.
+ */
+export function positionDropdown(dropdown, rect) {
+    const margin = 8;
+    dropdown.style.maxHeight = '';
+    const { width, height } = dropdown.getBoundingClientRect();
+    const below = window.innerHeight - margin - (rect.bottom + 4);
+    const above = rect.top - 4 - margin;
+    let top;
+    if (height <= below) {
+        top = rect.bottom + 4;
+    } else if (height <= above) {
+        top = rect.top - 4 - height;
+    } else if (below >= above) {
+        top = rect.bottom + 4;
+        dropdown.style.maxHeight = `${Math.max(0, below)}px`;
+    } else {
+        top = margin;
+        dropdown.style.maxHeight = `${Math.max(0, above)}px`;
+    }
+    let left = rect.left;
+    if (left + width > window.innerWidth - margin) left = rect.right - width;
+    dropdown.style.top = `${Math.max(margin, top)}px`;
+    dropdown.style.left = `${Math.max(margin, left)}px`;
 }
 
 /**
@@ -179,23 +210,28 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         const issue = getIssues().find(i => i.id === issueId) || getMyIssues().find(i => i.id === issueId)
             || (detail?.id === issueId ? detail : null) || extraIssue(issueId);
         const assigneeOptions = getAssigneeOptionList({ keepId: issue?.assignee_id || null });
+        // A search box, focused on open (CHT-2149): typing filters the
+        // list, and keys typed there never reach the page's shortcuts (a
+        // "g" used to start go-to navigation). The options carry no number
+        // hints: no number key picks an assignee.
         dropdown.innerHTML = `
             <div class="dropdown-header">Assign to...</div>
-            <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="__null__">
+            <input type="text" class="dropdown-search" data-dropdown-search placeholder="Search people and agents…"
+                   aria-label="Search people and agents" autocomplete="off" spellcheck="false">
+            <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="__null__" data-search-text="unassigned">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
                 <span>Unassigned</span>
-                <span class="dropdown-shortcut">0</span>
             </button>
             ${assigneeOptions.length === 0 ? `
                 <div class="dropdown-empty">No team members or agents found</div>
-            ` : assigneeOptions.map(({ assignee, indent }, i) => {
+            ` : assigneeOptions.map(({ assignee, indent }) => {
                 return `
-                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="${escapeAttr(assignee.id)}">
+                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="${escapeAttr(assignee.id)}" data-search-text="${escapeAttr([assignee.name, assignee.email, assignee.handle].filter(Boolean).join(' ').toLowerCase())}">
                     ${renderAvatar(assignee, 'avatar-small')}
                     <span>${formatAssigneeOptionLabel(assignee, indent)}</span>
-                    ${i < 9 ? `<span class="dropdown-shortcut">${i + 1}</span>` : ''}
                 </button>
             `}).join('')}
+            <div class="dropdown-empty" data-dropdown-no-match hidden>No one matches</div>
         `;
     } else if (type === 'estimate') {
         // Get project_id from issue row or detail view
@@ -223,13 +259,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         dropdown.classList.add('dropdown-positioning');
         document.body.appendChild(dropdown);
 
-        const dropdownRect = dropdown.getBoundingClientRect();
-        let top = rect.bottom + 4;
-        let left = rect.left;
-        if (left + dropdownRect.width > window.innerWidth - 8) left = rect.right - dropdownRect.width;
-        if (top + dropdownRect.height > window.innerHeight - 8) top = rect.top - dropdownRect.height - 4;
-        dropdown.style.top = `${top}px`;
-        dropdown.style.left = `${Math.max(8, left)}px`;
+        positionDropdown(dropdown, rect);
 
         // Multi-select: only close when clicking outside the dropdown
         registerDropdownClickOutside(dropdown, { multiSelect: true });
@@ -249,13 +279,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         renderLabelDropdownContent(dropdown, issueId, teamLabels, currentLabelIds);
 
         // Reposition after content
-        const finalRect = dropdown.getBoundingClientRect();
-        let topFinal = rect.bottom + 4;
-        let leftFinal = rect.left;
-        if (leftFinal + finalRect.width > window.innerWidth - 8) leftFinal = rect.right - finalRect.width;
-        if (topFinal + finalRect.height > window.innerHeight - 8) topFinal = rect.top - finalRect.height - 4;
-        dropdown.style.top = `${topFinal}px`;
-        dropdown.style.left = `${Math.max(8, leftFinal)}px`;
+        positionDropdown(dropdown, rect);
         dropdown.classList.remove('dropdown-positioning');
 
         return; // already appended and positioned
@@ -272,13 +296,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         dropdown.classList.add('dropdown-positioning');
         document.body.appendChild(dropdown);
 
-        const dropdownRect = dropdown.getBoundingClientRect();
-        let top = rect.bottom + 4;
-        let left = rect.left;
-        if (left + dropdownRect.width > window.innerWidth - 8) left = rect.right - dropdownRect.width;
-        if (top + dropdownRect.height > window.innerHeight - 8) top = rect.top - dropdownRect.height - 4;
-        dropdown.style.top = `${top}px`;
-        dropdown.style.left = `${Math.max(8, left)}px`;
+        positionDropdown(dropdown, rect);
 
         registerDropdownClickOutside(dropdown);
 
@@ -313,13 +331,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         `;
 
         // Reposition after content loaded (size may have changed)
-        const finalRect = dropdown.getBoundingClientRect();
-        let topFinal = rect.bottom + 4;
-        let leftFinal = rect.left;
-        if (leftFinal + finalRect.width > window.innerWidth - 8) leftFinal = rect.right - finalRect.width;
-        if (topFinal + finalRect.height > window.innerHeight - 8) topFinal = rect.top - finalRect.height - 4;
-        dropdown.style.top = `${topFinal}px`;
-        dropdown.style.left = `${Math.max(8, leftFinal)}px`;
+        positionDropdown(dropdown, rect);
         dropdown.classList.remove('dropdown-positioning');
 
         // Register keyboard handler for sprint dropdown
@@ -364,30 +376,25 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
     dropdown.classList.add('dropdown-positioning');
     document.body.appendChild(dropdown);
 
-    // Position dropdown - check if it goes off-screen
-    const dropdownRect = dropdown.getBoundingClientRect();
-    let top = rect.bottom + 4;
-    let left = rect.left;
-
-    // If dropdown goes off right edge, align to right of button instead
-    if (left + dropdownRect.width > window.innerWidth - 8) {
-        left = rect.right - dropdownRect.width;
-    }
-
-    // If dropdown goes off bottom, show above button
-    if (top + dropdownRect.height > window.innerHeight - 8) {
-        top = rect.top - dropdownRect.height - 4;
-    }
-
-    dropdown.style.top = `${top}px`;
-    dropdown.style.left = `${Math.max(8, left)}px`;
+    positionDropdown(dropdown, rect);
 
     // Show dropdown now that it's positioned
     dropdown.classList.remove('dropdown-positioning');
 
     // Keyboard shortcut handler
+    const search = dropdown.querySelector('[data-dropdown-search]');
     const keyHandler = (e) => {
         const key = e.key;
+        // In the search box, Home/End move the caret and Enter picks the
+        // first match (CHT-2149).
+        if (search && e.target === search) {
+            if (key === 'Home' || key === 'End') return;
+            if (key === 'Enter') {
+                e.preventDefault();
+                dropdown.querySelector('.dropdown-option[data-action]:not([hidden])')?.click();
+                return;
+            }
+        }
         // Escape cancels; Tab moves on — either way the popup shouldn't be
         // left open. Don't preventDefault Tab so focus still advances. (CHT-1215)
         if (key === 'Escape' || key === 'Tab') {
@@ -432,11 +439,33 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
     setDropdownKeyHandler(keyHandler);
     document.addEventListener('keydown', keyHandler);
 
-    // Focus the first option so Arrow/Enter work immediately (CHT-1290)
-    dropdown.querySelector('.dropdown-option[data-action]')?.focus();
+    if (search) {
+        search.addEventListener('input', () => filterDropdownOptions(dropdown, search.value));
+        search.focus();
+    } else {
+        // Focus the first option so Arrow/Enter work immediately (CHT-1290)
+        dropdown.querySelector('.dropdown-option[data-action]')?.focus();
+    }
 
     // Close on click outside
     registerDropdownClickOutside(dropdown);
+}
+
+/**
+ * Show only the options whose `data-search-text` contains every word of
+ * `query` (CHT-2149); "No one matches" when none does.
+ */
+export function filterDropdownOptions(dropdown, query) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    dropdown.querySelectorAll('.dropdown-option[data-search-text]').forEach(opt => {
+        const text = opt.dataset.searchText;
+        const match = words.every(w => text.includes(w));
+        opt.hidden = !match;
+        if (match) shown += 1;
+    });
+    const none = dropdown.querySelector('[data-dropdown-no-match]');
+    if (none) none.hidden = shown > 0;
 }
 
 /**
