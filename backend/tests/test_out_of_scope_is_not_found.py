@@ -83,18 +83,12 @@ async def _project_rows(project, team, author):
     )
     doc_comment = await OxydeDocumentComment.objects.create(document_id=document.id, author_id=author.id, content="c")
     # A row only: no probe gets as far as its blob (CHT-1996).
-    # An identifier the issue had before a move (CHT-2127): the query
-    # language resolves it, scoped by the issue's project now.
-    old = await OxydeIssueAlias.objects.create(
-        issue_id=issue.id, identifier=f"OLD{project.key}-7", project_id=project.id, number=7,
-    )
     attachment = await OxydeAttachment.objects.create(
         issue_id=issue.id, comment_id=comment.id, uploader_id=author.id, sha256="0" * 64, size=1,
         content_type="text/plain", filename="secret.txt",
     )
     return {
         "project": project.id, "issue": issue.id, "identifier": issue.identifier,
-        "old_identifier": old.identifier,
         "comment": comment.id, "relation": relation.id, "sprint": sprint.id, "ritual": ritual.id,
         "group": group.id, "document": document.id, "doc_comment": doc_comment.id,
         "attachment": attachment.id,
@@ -207,7 +201,21 @@ async def world(db, test_user, test_user2, test_team, test_project):
     # see (templates are team-wide data, CHT-1780): its ``own_template`` is
     # its team's, and a probe that needs one reaches only the template's
     # own 404 for it, which is the same either way.
-    b_view = {**a_sib, **{k: v for k, v in a_team.items() if not k.startswith("_")}, **own(b_q, team_b, b_team, b_q_rituals)}
+    # Identifiers SIB's issue had before a move (CHT-2127), each from a
+    # project the prober CAN see: the issue's project now is what scopes
+    # an old identifier, never the old one, and only an old project in
+    # reach tells the two apart (PR #692 re-review).
+    for prober_project, view in ((test_project, a_sib), (project_q, None)):
+        old = await OxydeIssueAlias.objects.create(
+            issue_id=a_sib["issue"], identifier=f"{prober_project.key}-777",
+            project_id=prober_project.id, number=777,
+        )
+        if view is not None:
+            view["old_identifier"] = old.identifier
+        else:
+            b_old_identifier = old.identifier
+    b_view = {**a_sib, **{k: v for k, v in a_team.items() if not k.startswith("_")}, **own(b_q, team_b, b_team, b_q_rituals),
+              "old_identifier": b_old_identifier}
     return {
         "project_agent": (
             {"Authorization": f"Bearer {project_key}"},
