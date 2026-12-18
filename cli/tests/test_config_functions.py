@@ -441,11 +441,35 @@ class TestChaoticHomeIsExpanded:
         assert "internal_error" not in out.stdout + out.stderr, out.stdout + out.stderr
         assert not (tmp_path / "work" / "~").exists()
         data = json.loads(out.stdout)
-        assert "alt" in json.dumps(data)
-        assert (tmp_path / "home" / "alt").is_dir()
+        assert data["global_config_dir"] == str(tmp_path / "home" / "alt")
 
-    def test_missing_parents_are_created(self, tmp_path, monkeypatch):
+    def test_missing_parents_are_created_and_the_folder_is_private(self, tmp_path, monkeypatch):
+        import stat
         from cli import config
         monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path / "srv" / "chaotic" / "cli")
         config.ensure_global_config_dir()
         assert (tmp_path / "srv" / "chaotic" / "cli").is_dir()
+        assert stat.S_IMODE((tmp_path / "srv" / "chaotic" / "cli").stat().st_mode) == 0o700
+
+    def test_an_unexpandable_tilde_warns_instead_of_crashing(self, tmp_path, monkeypatch, capsys):
+        """'~nosuchuser/x' cannot be expanded; every command (--help too)
+        used to crash at import with a traceback (PR #695 review)."""
+        from cli import config
+        monkeypatch.setenv("CHAOTIC_HOME", "~nosuchuser-cht2154/x")
+        monkeypatch.chdir(tmp_path)
+        assert config.get_chaotic_home() == tmp_path / "~nosuchuser-cht2154" / "x"
+        assert "cannot be expanded" in capsys.readouterr().err
+
+    def test_a_stray_folder_from_an_older_cli_is_pointed_out(self, tmp_path, monkeypatch, capsys):
+        from cli import config
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CHAOTIC_HOME", "~/alt")
+        (tmp_path / "work" / "~" / "alt").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path / "work")
+        assert config.get_chaotic_home() == tmp_path / "home" / "alt"
+        err = capsys.readouterr().err
+        assert str(tmp_path / "work" / "~" / "alt") in err and "may hold credentials" in err
+        # None there, nothing said.
+        monkeypatch.chdir(tmp_path)
+        config.get_chaotic_home()
+        assert capsys.readouterr().err == ""
