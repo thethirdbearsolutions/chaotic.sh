@@ -1,6 +1,8 @@
 /**
  * Tests for inline-dropdown.js module (CHT-667)
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock all dependencies before importing the module under test
@@ -1272,6 +1274,63 @@ describe('CHT-2149: dropdowns stay on screen, and the assignee picker can be sea
         } finally {
             document.removeEventListener('keydown', pageShortcut);
         }
+    });
+
+    it('a filtered-out option is really hidden: the CSS lets [hidden] win over display: flex', () => {
+        // jsdom loads no CSS, so check the rule itself (PR #694 review: in
+        // a browser, .dropdown-option's display: flex kept every row shown).
+        const css = readFileSync(resolve(__dirname, '../static/css/style.css'), 'utf8');
+        expect(css).toMatch(/\.inline-dropdown \[hidden\]\s*\{\s*display:\s*none !important;/);
+    });
+
+    it('matches handles, owners and accents, and "none" finds Unassigned', async () => {
+        getAssigneeOptionList.mockReturnValue([
+            { assignee: { id: 'u-3', name: 'Zoë Quinn', email: null, mention_handle: 'zq' }, indent: false },
+            { assignee: { id: 'a-1', name: 'Scout', is_agent: true, parent_user_name: 'Ada Lovelace' }, indent: true },
+        ]);
+        await showInlineDropdown({
+            preventDefault: vi.fn(),
+            currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 200, top: 50, bottom: 70 }) },
+        }, 'assignee', 'issue-1');
+        const dropdown = document.querySelector('.inline-dropdown');
+        const visible = () => [...dropdown.querySelectorAll('.dropdown-option:not([hidden])')].map(o => o.dataset.value);
+        filterDropdownOptions(dropdown, 'zoe');
+        expect(visible()).toEqual(['u-3']);
+        filterDropdownOptions(dropdown, 'zq');
+        expect(visible()).toEqual(['u-3']);
+        filterDropdownOptions(dropdown, 'lovelace');
+        expect(visible()).toEqual(['a-1']);
+        filterDropdownOptions(dropdown, 'none');
+        expect(visible()).toEqual(['__null__']);
+    });
+
+    it('Enter picks nothing with an empty box, with a modifier, or while an IME composes', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const clicked = vi.fn();
+        dropdown.querySelectorAll('.dropdown-option').forEach(o => o.addEventListener('click', clicked));
+        const enter = (init) => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }));
+        enter({});
+        search.value = 'ada';
+        search.dispatchEvent(new Event('input'));
+        enter({ isComposing: true });
+        enter({ shiftKey: true });
+        expect(clicked).not.toHaveBeenCalled();
+        enter({});
+        expect(clicked).toHaveBeenCalledTimes(1);
+    });
+
+    it('an AltGr character typed on an option still goes to the search box', async () => {
+        const dropdown = await openAssignee();
+        const search = dropdown.querySelector('[data-dropdown-search]');
+        const grove = dropdown.querySelector('.dropdown-option[data-value="u-1"]');
+        grove.focus();
+        grove.dispatchEvent(new KeyboardEvent('keydown', { key: '@', ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+        expect(search.value).toBe('@');
+        // Ctrl alone is a shortcut, not a character.
+        grove.focus();
+        grove.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
+        expect(search.value).toBe('@');
     });
 
     it('ArrowUp from the first option returns to the search box', async () => {

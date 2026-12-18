@@ -107,6 +107,10 @@ function handleDropdownArrowKeys(e, dropdown) {
  * flipping a tall list above an anchor near the top used to put it
  * off-screen, out of reach.
  */
+// A capped dropdown is never shorter than this: a few rows to scroll,
+// not a sliver (CHT-2149 review).
+const MIN_DROPDOWN_HEIGHT = 120;
+
 export function positionDropdown(dropdown, rect) {
     const margin = 8;
     dropdown.style.maxHeight = '';
@@ -120,13 +124,16 @@ export function positionDropdown(dropdown, rect) {
         top = rect.top - 4 - height;
     } else if (below >= above) {
         top = rect.bottom + 4;
-        dropdown.style.maxHeight = `${Math.max(0, below)}px`;
+        dropdown.style.maxHeight = `${Math.max(MIN_DROPDOWN_HEIGHT, below)}px`;
     } else {
         top = margin;
-        dropdown.style.maxHeight = `${Math.max(0, above)}px`;
+        dropdown.style.maxHeight = `${Math.max(MIN_DROPDOWN_HEIGHT, above)}px`;
     }
     let left = rect.left;
     if (left + width > window.innerWidth - margin) left = rect.right - width;
+    // With the floor, a cap can overshoot a tiny window: keep it on screen.
+    const shown = Math.min(parseFloat(dropdown.style.maxHeight) || height, height);
+    top = Math.min(top, window.innerHeight - margin - shown);
     dropdown.style.top = `${Math.max(margin, top)}px`;
     dropdown.style.left = `${Math.max(margin, left)}px`;
 }
@@ -218,7 +225,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
             <div class="dropdown-header">Assign to...</div>
             <input type="text" class="dropdown-search" data-dropdown-search placeholder="Search people and agents…"
                    aria-label="Search people and agents" autocomplete="off" spellcheck="false">
-            <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="__null__" data-search-text="unassigned">
+            <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="__null__" data-search-text="unassigned none nobody">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
                 <span>Unassigned</span>
             </button>
@@ -226,12 +233,12 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
                 <div class="dropdown-empty">No team members or agents found</div>
             ` : assigneeOptions.map(({ assignee, indent }) => {
                 return `
-                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="${escapeAttr(assignee.id)}" data-search-text="${escapeAttr([assignee.name, assignee.email, assignee.handle].filter(Boolean).join(' ').toLowerCase())}">
+                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="${escapeAttr(assignee.id)}" data-search-text="${escapeAttr(searchText([assignee.name, assignee.email, assignee.mention_handle, assignee.parent_user_name]))}">
                     ${renderAvatar(assignee, 'avatar-small')}
                     <span>${formatAssigneeOptionLabel(assignee, indent)}</span>
                 </button>
             `}).join('')}
-            <div class="dropdown-empty" data-dropdown-no-match hidden>No one matches</div>
+            <div class="dropdown-empty" data-dropdown-no-match role="status" aria-live="polite" hidden>No one matches</div>
         `;
     } else if (type === 'estimate') {
         // Get project_id from issue row or detail view
@@ -387,10 +394,16 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         const key = e.key;
         // In the search box, Home/End move the caret and Enter picks the
         // first match (CHT-2149).
+        // An IME composing a character owns Enter and Escape (CHT-2149
+        // review): confirming a conversion must not pick an assignee.
+        if (e.isComposing || e.keyCode === 229) return;
         if (search && e.target === search) {
-            if (key === 'Home' || key === 'End') return;
+            if (key === 'Home' || key === 'End' || key === 'ArrowUp') return;
             if (key === 'Enter') {
                 e.preventDefault();
+                // Only with something typed, and no modifier: Enter on an
+                // empty box would silently pick "Unassigned".
+                if (!search.value.trim() || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
                 dropdown.querySelector('.dropdown-option[data-action]:not([hidden])')?.click();
                 return;
             }
@@ -447,18 +460,37 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         // there, instead of a letter setting off go-to navigation behind
         // the open dropdown (CHT-2149 loop).
         dropdown.addEventListener('keydown', (e) => backToSearch(e, dropdown, search));
-        search.focus();
+        // Not on a touch screen: focusing would raise the on-screen
+        // keyboard over a list placed for the full window. A tap on the
+        // box searches there (CHT-2149 review).
+        if (window.matchMedia?.('(pointer: coarse)').matches) {
+            dropdown.querySelector('.dropdown-option[data-action]')?.focus();
+        } else {
+            search.focus();
+        }
     } else {
         // Focus the first option so Arrow/Enter work immediately (CHT-1290)
         dropdown.querySelector('.dropdown-option[data-action]')?.focus();
     }
 
-    // Close on click outside
-    registerDropdownClickOutside(dropdown);
+    // Close on click outside (a click in the search box is not one)
+    registerDropdownClickOutside(dropdown, { ignore: search });
+}
+
+/** Lower-cased, accents folded, for matching what a person types. */
+function fold(text) {
+    return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+function searchText(parts) {
+    return fold(parts.filter(Boolean).join(' '));
 }
 
 function backToSearch(e, dropdown, search) {
-    if (e.target === search || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (e.target === search || e.metaKey || e.isComposing || e.keyCode === 229) return;
+    // Ctrl+Alt is AltGr on Windows (an "@" on many layouts): a character
+    // still. Ctrl or Alt alone is a shortcut.
+    if ((e.ctrlKey || e.altKey) && !(e.ctrlKey && e.altKey)) return;
     if (e.key === 'ArrowUp') {
         const first = dropdown.querySelector('.dropdown-option[data-action]:not([hidden])');
         if (e.target !== first) return;
@@ -480,7 +512,7 @@ function backToSearch(e, dropdown, search) {
  * `query` (CHT-2149); "No one matches" when none does.
  */
 export function filterDropdownOptions(dropdown, query) {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = fold(query).split(/\s+/).filter(Boolean);
     let shown = 0;
     dropdown.querySelectorAll('.dropdown-option[data-search-text]').forEach(opt => {
         const text = opt.dataset.searchText;
