@@ -545,3 +545,63 @@ async def test_only_the_unseen_projects_sprint_loses_its_name(
     owner = await client.get(f"/api/issues/{epic['id']}/epic-overview", headers=auth_headers)
     (owner_closed,) = [t["closed_in"] for t in owner.json()["tickets"] if t["id"] == a["id"]]
     assert owner_closed == {"id": test_sprint.id, "name": test_sprint.name}
+
+
+async def _where(client, headers, scope, where):
+    return await client.get(f"/api/{scope}/issues/query", params={"where": where}, headers=headers)
+
+
+async def test_query_filters_resolve_old_identifiers(client, auth_headers, test_project, target, test_team):
+    """parent=, the relation fields and identifier= take an identifier an
+    issue had before it moved, as every other lookup does (CHT-2127)."""
+    epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
+    child = await _mk(client, auth_headers, test_project, "Child", parent_id=epic["id"])
+    blocked = await _mk(client, auth_headers, test_project, "Blocked")
+    r = await client.post(f"/api/issues/{epic['id']}/relations", headers=auth_headers,
+                          json={"related_issue_id": blocked["id"], "relation_type": "blocks"})
+    assert r.status_code in (200, 201), r.text
+    old = epic["identifier"]
+    assert (await _move(client, auth_headers, epic["id"], target.id, with_children=True)).status_code == 200
+
+    team = f"teams/{test_team.id}"
+    for where, titles in [
+        (f"parent={old}", {"Child"}),
+        (f"blocked_by={old}", {"Blocked"}),
+        (f"identifier={old}", {"Epic"}),
+        (f"identifier={old.lower()},{child['identifier']}", {"Epic", "Child"}),
+    ]:
+        r = await _where(client, auth_headers, team, where)
+        assert r.status_code == 200, (where, r.text)
+        assert {i["title"] for i in r.json()["issues"]} == titles, where
+    r = await _where(client, auth_headers, team, f"identifier!={old}")
+    assert r.status_code == 200, r.text
+    assert "Epic" not in {i["title"] for i in r.json()["issues"]}
+    # A name that never existed is still an error.
+    r = await _where(client, auth_headers, team, f"parent={test_project.key}-999")
+    assert r.status_code == 400 and "no issue" in r.text
+
+
+async def test_an_old_identifier_does_not_reach_an_issue_moved_out_of_reach(client, auth_headers, test_project, target, test_team):
+    """The scope is the issue's project now, not the alias's: an agent
+    confined to the old project cannot name the moved issue by its old
+    identifier, and is answered as for an issue that never existed."""
+    from app.oxyde_models.user import OxydeUser
+    from app.utils.security import create_access_token
+
+    moved = await _mk(client, auth_headers, test_project, "Moved")
+    await _mk(client, auth_headers, test_project, "Child", parent_id=moved["id"])
+    old = moved["identifier"]
+    assert (await _move(client, auth_headers, moved["id"], target.id, with_children=True)).status_code == 200
+    agent = await OxydeUser.objects.create(
+        email="scoped-move@example.com", hashed_password="x", name="ScopedMove", is_agent=True,
+        agent_team_id=test_team.id, agent_project_id=test_project.id,
+    )
+    headers = {"Authorization": f"Bearer {create_access_token(data={'sub': agent.id})}"}
+
+    r = await _where(client, headers, f"projects/{test_project.id}", f"parent={old}")
+    assert r.status_code == 400 and f"no issue {old}" in r.text
+    missing = await _where(client, headers, f"projects/{test_project.id}", f"parent={test_project.key}-999")
+    assert missing.status_code == 400
+    # The team-wide member still reaches it.
+    r = await _where(client, auth_headers, f"teams/{test_team.id}", f"parent={old}")
+    assert r.status_code == 200 and {i["title"] for i in r.json()["issues"]} == {"Child"}
