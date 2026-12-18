@@ -292,6 +292,28 @@ async def issue_list(
     return result
 
 
+async def _all_comments(backend: Backend, issue_id: str) -> list:
+    """Every comment on an issue, oldest first, in pages of
+    ISSUE_VIEW_FETCH_LIMIT (CHT-2073): one request for almost every issue,
+    and past that many comments the count and the newest ones stay right.
+    Stops at a short page, or at a page with nothing new (a server that
+    ignored `skip` would otherwise loop forever). The CLI's
+    `cli.commands.shared.fetch_all_comments` pages the same way; a fix
+    to one belongs in both."""
+    comments: list = []
+    seen: set = set()
+    while True:
+        if comments:
+            page = await backend.list_comments(issue_id, ISSUE_VIEW_FETCH_LIMIT, skip=len(comments)) or []
+        else:
+            page = await backend.list_comments(issue_id, ISSUE_VIEW_FETCH_LIMIT) or []
+        fresh = [c for c in page if c.get("id") not in seen]
+        comments.extend(fresh)
+        seen.update(c.get("id") for c in fresh)
+        if len(page) < ISSUE_VIEW_FETCH_LIMIT or not fresh:
+            return comments
+
+
 async def issue_view(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
@@ -300,7 +322,7 @@ async def issue_view(
     (up to 20, with `comment_count`), and compact rows for its sub-issues
     (with `sub_issue_count`)."""
     iss = dict(await backend.get_issue(identifier))
-    comments = await backend.list_comments(iss["id"], ISSUE_VIEW_FETCH_LIMIT) or []
+    comments = await _all_comments(backend, iss["id"])
     iss["comment_count"] = len(comments)
     iss["comments"] = list(comments[-ISSUE_VIEW_COMMENT_CAP:])
     try:

@@ -67,6 +67,7 @@ class FakeBackend:
         ]
         self.pending_issue_rituals = {"pending_rituals": [], "completed_rituals": []}
         self.limbo = {"in_limbo": False, "pending_rituals": []}
+        self.comment_total = 25
         self.estimate_scale = "fibonacci"
         self.inbox = [
             {"id": "in-1", "kind": "mention", "title": "ethan mentioned you on CHT-1", "team_id": "team-1",
@@ -188,9 +189,12 @@ class FakeBackend:
         self._rec("create_comment", issue_id, content)
         return {"id": "c1", "content": content}
 
-    async def list_comments(self, issue_id, limit):
-        self._rec("list_comments", issue_id, limit)
-        return [{"id": f"c{n}"} for n in range(25)]
+    async def list_comments(self, issue_id, limit, skip=0):
+        if skip:
+            self._rec("list_comments", issue_id, limit, skip=skip)
+        else:
+            self._rec("list_comments", issue_id, limit)
+        return [{"id": f"c{n}"} for n in range(self.comment_total)][skip:skip + limit]
 
     async def list_sub_issues(self, issue_id, limit):
         self._rec("list_sub_issues", issue_id, limit)
@@ -763,6 +767,43 @@ class TestIssueViewBody:
         assert fake.calls_to("list_comments") == [(("i1", RESPONSE_SHAPES["issue_view_fetch_limit"]), {})]
         assert result["sub_issue_count"] == 1
         assert set(result["sub_issues"][0]) == set(RESPONSE_SHAPES["compact_issue_fields"])
+
+    async def test_pages_past_the_fetch_limit(self, fake, monkeypatch):
+        """Past one page the count and the newest comments stay right
+        (CHT-2073): it used to stop at the first ISSUE_VIEW_FETCH_LIMIT."""
+        from chaotic_mcp_tools.tools import issues as issue_tools
+
+        monkeypatch.setattr(issue_tools, "ISSUE_VIEW_FETCH_LIMIT", 10)
+        fake.comment_total = 25
+        result = await _tools(fake)["issue_view"]("CHT-1")
+        assert result["comment_count"] == 25
+        assert result["comments"][-1] == {"id": "c24"}
+        assert [c["id"] for c in result["comments"]] == [f"c{n}" for n in range(5, 25)]
+        assert fake.calls_to("list_comments") == [
+            (("i1", 10), {}), (("i1", 10), {"skip": 10}), (("i1", 10), {"skip": 20})]
+
+    async def test_an_exact_multiple_of_the_limit_asks_once_more(self, fake, monkeypatch):
+        from chaotic_mcp_tools.tools import issues as issue_tools
+
+        monkeypatch.setattr(issue_tools, "ISSUE_VIEW_FETCH_LIMIT", 10)
+        fake.comment_total = 20
+        result = await _tools(fake)["issue_view"]("CHT-1")
+        assert result["comment_count"] == 20
+        assert len(fake.calls_to("list_comments")) == 3  # the last one comes back empty
+
+    async def test_a_server_that_ignores_skip_does_not_loop(self, fake, monkeypatch):
+        from chaotic_mcp_tools.tools import issues as issue_tools
+
+        monkeypatch.setattr(issue_tools, "ISSUE_VIEW_FETCH_LIMIT", 10)
+
+        async def first_page_always(issue_id, limit, skip=0):
+            fake._rec("list_comments", issue_id, limit, skip=skip)
+            return [{"id": f"c{n}"} for n in range(limit)]
+
+        monkeypatch.setattr(fake, "list_comments", first_page_always)
+        result = await _tools(fake)["issue_view"]("CHT-1")
+        assert result["comment_count"] == 10
+        assert len(fake.calls_to("list_comments")) == 2
 
     async def test_failed_sub_issue_fetch_is_tolerated(self):
         fake = FakeBackend(fail_on={"list_sub_issues": BackendError("nope", 403, "nope")})
