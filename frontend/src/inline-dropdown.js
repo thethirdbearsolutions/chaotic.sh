@@ -512,7 +512,8 @@ function backToSearch(e, dropdown, search) {
  * `query` (CHT-2149); "No one matches" when none does.
  */
 export function filterDropdownOptions(dropdown, query) {
-    const words = fold(query).split(/\s+/).filter(Boolean);
+    // "@zq" finds the handle zq, as it is written everywhere else.
+    const words = fold(query).split(/\s+/).map(w => w.replace(/^@+/, '')).filter(Boolean);
     let shown = 0;
     dropdown.querySelectorAll('.dropdown-option[data-search-text]').forEach(opt => {
         const text = opt.dataset.searchText;

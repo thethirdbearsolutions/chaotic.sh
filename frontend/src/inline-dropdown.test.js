@@ -1298,6 +1298,8 @@ describe('CHT-2149: dropdowns stay on screen, and the assignee picker can be sea
         expect(visible()).toEqual(['u-3']);
         filterDropdownOptions(dropdown, 'zq');
         expect(visible()).toEqual(['u-3']);
+        filterDropdownOptions(dropdown, '@zq');
+        expect(visible()).toEqual(['u-3']);
         filterDropdownOptions(dropdown, 'lovelace');
         expect(visible()).toEqual(['a-1']);
         filterDropdownOptions(dropdown, 'none');
