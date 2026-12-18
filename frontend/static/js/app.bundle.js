@@ -2383,8 +2383,6 @@ Follow the project default anyway?`))return;const s=c=>c==null?"unlimited":`${c}
                 ${i?CT(e,r,c):""}
             </div>
             <div class="inbox-row-meta">
-                <!-- An expanded row's Archive is the action bar's button, so
-                     the hover icon is left out there (CHT-2082). -->
                 <span class="inbox-row-hover-actions">
                     ${n?`<button type="button" class="inbox-row-action" data-action="mark-inbox-read"
                         data-entry-id="${f(e.id)}" title="Mark read" aria-label="Mark read">${Ub}</button>`:""}
@@ -2399,7 +2397,7 @@ Follow the project default anyway?`))return;const s=c=>c==null?"unlimited":`${c}
                     data-entry-id="${f(e.id)}"
                     ${e.issue_id?`data-issue-id="${f(e.issue_id)}"`:""}
                     ${e.document_id?`data-document-id="${f(e.document_id)}"`:""}>${l}</button>`:"",e.archived_at?"":`<button type="button" class="inbox-action-btn" data-action="archive-inbox-entry"
-                data-entry-id="${f(e.id)}">Archive</button>`].filter(Boolean).join(""),p=c?bT(e):null,m=wT[e.kind],h=r&&e.source_user_id!==e.recipient_user_id,v=p?p.meta:e.handle_user_id?u(kT(e)):h&&m?wp(r,m):"",y=p?p.body:(e.body?`<div class="inbox-expanded-body">${u(e.body)}</div>`:"")+(i?`<div class="inbox-decision-status" role="status">${o?`Resolved: the ${o} was deleted.`:"Resolved. Nothing is waiting on you here."}</div>`:"");return`
+                data-entry-id="${f(e.id)}" title="Archive (e)" aria-keyshortcuts="e">Archive</button>`].filter(Boolean).join(""),p=c?bT(e):null,m=wT[e.kind],h=r&&e.source_user_id!==e.recipient_user_id,v=p?p.meta:e.handle_user_id?u(kT(e)):h&&m?wp(r,m):"",y=p?p.body:(e.body?`<div class="inbox-expanded-body">${u(e.body)}</div>`:"")+(i?`<div class="inbox-decision-status" role="status">${o?`Resolved: the ${o} was deleted.`:"Resolved. Nothing is waiting on you here."}</div>`:"");return`
         <div class="inbox-row-expanded-panel" id="${f(n)}" role="region"
              aria-label="${f(e.title)}">
             ${v?`<div class="inbox-expanded-source">${v}</div>`:""}

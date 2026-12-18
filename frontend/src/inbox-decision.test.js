@@ -706,6 +706,15 @@ describe('sprint close rituals (CHT-2032)', () => {
         expect(getInboxEntries().map(e => e.id)).toEqual(['review-1', 'sprint-1']);
     });
 
+    it('an expanded decision offers Archive once, naming its key (CHT-2082)', async () => {
+        const r = await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        const archives = r.querySelectorAll('[data-action="archive-inbox-entry"]');
+        expect(archives).toHaveLength(1);
+        expect(archives[0].closest('.inbox-action-bar')).not.toBeNull();
+        expect(archives[0].getAttribute('aria-keyshortcuts')).toBe('e');
+        expect(archives[0].title).toBe('Archive (e)');
+    });
+
     it('marks an archived decision and offers no Archive for it', async () => {
         setInboxEntries([{ ...REVIEW, archived_at: '2026-11-05T11:00:00Z' }]);
         renderInbox();

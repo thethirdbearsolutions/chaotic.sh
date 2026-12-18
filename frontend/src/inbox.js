@@ -1642,6 +1642,8 @@ function renderInboxRow(entry) {
     // collapsed) the one-line preview. The expanded panel is its sibling
     // region, so the action-bar buttons are not nested inside another
     // interactive element (PR #260 review finding 2: axe nested-interactive).
+    // An expanded row's Archive is its action bar's button, so the hover
+    // icon is left out there (CHT-2082).
     return `
         <div class="inbox-row${isUnread ? ' inbox-row-unread' : ''}${isExpanded ? ' inbox-row-expanded' : ''}${settled ? ' inbox-row-resolved' : ''}"
              ${dataAttrs}>
@@ -1665,8 +1667,6 @@ function renderInboxRow(entry) {
                 ${isExpanded ? renderExpandedPanel(entry, sourceRef, panelId) : ''}
             </div>
             <div class="inbox-row-meta">
-                <!-- An expanded row's Archive is the action bar's button, so
-                     the hover icon is left out there (CHT-2082). -->
                 <span class="inbox-row-hover-actions">
                     ${isUnread ? `<button type="button" class="inbox-row-action" data-action="mark-inbox-read"
                         data-entry-id="${escapeAttr(entry.id)}" title="Mark read" aria-label="Mark read">${CHECK_ICON}</button>` : ''}
@@ -1713,7 +1713,7 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
                     ${entry.document_id ? `data-document-id="${escapeAttr(entry.document_id)}"` : ''}>${openLabel}</button>`
             : '',
         entry.archived_at ? '' : `<button type="button" class="inbox-action-btn" data-action="archive-inbox-entry"
-                data-entry-id="${escapeAttr(entry.id)}">Archive</button>`,
+                data-entry-id="${escapeAttr(entry.id)}" title="Archive (e)" aria-keyshortcuts="e">Archive</button>`,
     ].filter(Boolean).join('');
 
     // One layout for every kind (CHT-2081): a meta line saying who did
