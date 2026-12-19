@@ -593,7 +593,9 @@ export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) 
             issue = await api.getIssue(identifier);
         }
         if (issue) {
-            await viewIssue(issue.id, false, { scrollToTop });
+            // pathRef: the address may name the issue as typed, or by an
+            // identifier it had before it moved (CHT-2158).
+            await viewIssue(issue.id, false, { scrollToTop, pathRef: identifier });
             return true;
         }
         markDetailLoading(false);
@@ -935,8 +937,6 @@ function paintDetailFromRow(row) {
     paintedGateIssueId = null;
     paintedGateCanAct = null;
     setCurrentDetailIssue(row);
-    // The switcher shows this issue's project (CHT-2158).
-    followDetailProject(row.project_id);
     const nav = computeDetailNav(row.id);
     detailNavPrevId = nav.prevIssue ? nav.prevIssue.id : null;
     detailNavNextId = nav.nextIssue ? nav.nextIssue.id : null;
@@ -993,7 +993,9 @@ function paintDetailFromRow(row) {
 /**
  * @param {string} issueId
  * @param {boolean} [pushHistory=true]
- * @param {{refresh?: boolean}} [options] refresh: a background re-render of
+ * @param {{refresh?: boolean, scrollToTop?: boolean, pathRef?: string|null}} [options]
+ *   pathRef: the ref the address names the issue by, when opened from it
+ *   (CHT-2158). refresh: a background re-render of
  *   the issue already on screen, triggered by a websocket event
  *   (ws-handlers.js). Remote refreshes became live with CHT-1237, which
  *   exposed two things this guards against:
@@ -1011,7 +1013,7 @@ function paintDetailFromRow(row) {
  * @returns {Promise<'rendered'|'dropped'|'deferred'|'retry'|'failed'>} what
  *   happened; ws-handlers.js retries a refresh that returns 'retry'.
  */
-export async function viewIssue(issueId, pushHistory = true, { refresh = false, scrollToTop = false } = {}) {
+export async function viewIssue(issueId, pushHistory = true, { refresh = false, scrollToTop = false, pathRef = null } = {}) {
     const navigationId = refresh ? viewIssueNavigationId : ++viewIssueNavigationId;
     // A different issue from the one on screen opens at its top, once its
     // own history entry exists, so the scroll recorded for the page being
@@ -1150,9 +1152,12 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         // Store current issue for inline editing
         setCurrentDetailIssue(issue);
         setCurrentDetailSprints(projectSprints);
-        // The switcher shows this issue's project, which Back to its
-        // address (no ?project=) cannot restore (CHT-2158).
-        followDetailProject(issue.project_id);
+        // This issue's project becomes the current one, which Back to its
+        // address (no ?project=) cannot restore (CHT-2158). Only here,
+        // once the load is known current, never on the row paint (PR #703
+        // review I2). Also on a live refresh: an issue moved to another
+        // project takes the switcher with it.
+        followDetailProject(issue.project_id, { kind: 'issue', refs: [issue.identifier, issue.id, pathRef] });
 
         // A full render is by definition up to date — clear any remote
         // activity stashed while an editor was open (CHT-1214).

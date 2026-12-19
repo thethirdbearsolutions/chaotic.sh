@@ -161,7 +161,7 @@ export async function viewChannel(kind, ref, { push = true } = {}) {
     // A ticket's chat shows its project in the switcher, as its page does
     // (CHT-2158). After the push, so a stale ?project= is taken off the
     // chat's address, not the page being left.
-    if (kind === 'issue') followDetailProject(target.projectId);
+    if (kind === 'issue') followDetailProject(target.projectId, { kind: 'issue', refs: [ref, target.key, target.id] });
     if (!subscribed) {
         subscribed = true;
         subscribe('comment', onComment);

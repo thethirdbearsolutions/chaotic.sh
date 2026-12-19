@@ -1860,7 +1860,7 @@ describe('followDetailProject (CHT-2158)', () => {
   it('takes ?project= off a ticket\'s chat address too', () => {
     setCurrentProject('p-a');
     history.replaceState(null, '', '/issue/ENG-2/chat?project=APP');
-    followDetailProject('p-b');
+    followDetailProject('p-b', { kind: 'issue', refs: ['ENG-2'] });
     expect(window.location.pathname + window.location.search).toBe('/issue/ENG-2/chat');
     history.replaceState(null, '', '/');
   });
@@ -1872,7 +1872,8 @@ describe('followDetailProject (CHT-2158)', () => {
     history.replaceState({ keep: 1 }, '', '/issue/ENG-2?project=APP&comment=c1#c1');
     replace.mockClear();
 
-    followDetailProject('p-b');
+    // As typed in the address: refs match case-insensitively.
+    followDetailProject('p-b', { kind: 'issue', refs: ['eng-2', 'issue-uuid'] });
 
     expect(getCurrentProject()).toBe('p-b');
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/issue/ENG-2?comment=c1#c1');
@@ -1883,17 +1884,31 @@ describe('followDetailProject (CHT-2158)', () => {
     expect(getSavedProjectId()).toBe('p-b');
   });
 
-  it('does the same on an epic page, and leaves the list\'s address alone on the row paint', () => {
+  it('does the same on an epic page', () => {
     setCurrentProject('p-b');
     history.replaceState(null, '', '/epic/APP-4?project=ENG');
-    followDetailProject('p-a');
+    followDetailProject('p-a', { kind: 'epic', refs: ['APP-4'] });
     expect(window.location.pathname + window.location.search).toBe('/epic/APP-4');
+    history.replaceState(null, '', '/');
+  });
 
-    // The row paint runs before the issue's entry is pushed.
-    history.replaceState(null, '', '/issues?project=APP');
-    followDetailProject('p-b');
-    expect(getCurrentProject()).toBe('p-b');
-    expect(window.location.search).toBe('?project=APP');
+  // PR #703 review M1: only the shown page's own address is rewritten.
+  it('never touches an address that is not the shown page\'s own', () => {
+    const cases = [
+      ['/issues?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      // j/k from APP-1: the previous issue's entry.
+      ['/issue/APP-1?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      ['/epic/ENG-2?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      ['/issue/ENG-2/other?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      ['/issue/ENG-2?project=APP', {}],
+    ];
+    for (const [url, page] of cases) {
+      setCurrentProject('p-a');
+      history.replaceState(null, '', url);
+      followDetailProject('p-b', page);
+      expect(getCurrentProject()).toBe('p-b');
+      expect(window.location.pathname + window.location.search).toBe(url);
+    }
     history.replaceState(null, '', '/');
   });
 

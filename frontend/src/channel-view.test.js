@@ -139,7 +139,7 @@ describe('viewChannel', () => {
         api.getCommentsPage.mockResolvedValueOnce([]);
         const push = vi.spyOn(history, 'pushState');
         await viewChannel('issue', 'APP-1');
-        expect(followDetailProject).toHaveBeenCalledWith('p-1');
+        expect(followDetailProject).toHaveBeenCalledWith('p-1', { kind: 'issue', refs: ['APP-1', 'APP-1', 'iss-1'] });
         expect(push.mock.invocationCallOrder[0]).toBeLessThan(followDetailProject.mock.invocationCallOrder[0]);
         push.mockRestore();
     });

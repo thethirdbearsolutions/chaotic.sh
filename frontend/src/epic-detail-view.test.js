@@ -441,7 +441,10 @@ describe('epic-detail-view (CHT-2097)', () => {
     it('shows the epic\'s own project in the switcher', async () => {
         const { followDetailProject } = await import('./projects.js');
         await viewEpic('epic-1', false);
-        expect(followDetailProject).toHaveBeenCalledWith('proj-1');
+        expect(followDetailProject).toHaveBeenCalledWith('proj-1', { kind: 'epic', refs: ['CHT-100', 'epic-1', null] });
+        // Opened by its address: the ref as typed is its own too.
+        await viewEpicByPath('cht-100');
+        expect(followDetailProject).toHaveBeenLastCalledWith('proj-1', { kind: 'epic', refs: ['CHT-100', 'epic-1', 'cht-100'] });
     });
 
     describe('viewEpicByPath', () => {
