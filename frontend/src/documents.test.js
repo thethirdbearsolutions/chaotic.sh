@@ -7,6 +7,7 @@ import {
   renderDocuments,
   viewDocument,
   showCreateDocumentModal,
+  showCreateSprintDocumentModal,
   handleCreateDocument,
   showEditDocumentModal,
   handleUpdateDocument,
@@ -23,7 +24,7 @@ import {
 } from './documents.js';
 import { api } from './api.js';
 import { showToast, showMentionWarnings, showApiError } from './ui.js';
-import { projectListState, loadProjects } from './projects.js';
+import { projectListState, loadProjects, getProjects, getSavedProjectId } from './projects.js';
 import { getDocumentDraft, getDocumentDraftBase, setDocumentDraft, getCommentDraft, setCommentDraft } from './storage.js';
 import { registerActions } from './event-delegation.js';
 import { forgetResults } from './last-result.js';
@@ -48,6 +49,7 @@ vi.mock('./api.js', () => ({
     getDocumentComments: vi.fn().mockResolvedValue([]),
     getDocumentIssues: vi.fn().mockResolvedValue([]),
     getSprint: vi.fn(),
+    getSprints: vi.fn().mockResolvedValue([]),
     createDocument: vi.fn(),
     updateDocument: vi.fn(),
     deleteDocument: vi.fn(),
@@ -684,6 +686,102 @@ describe('showCreateDocumentModal', () => {
     expect(content.innerHTML).toContain('doc-title');
     expect(content.innerHTML).toContain('doc-content');
     expect(content.innerHTML).toContain('doc-icon');
+  });
+});
+
+describe('Create Document dialog sprint field (CHT-2171)', () => {
+  const sprints = [
+    { id: 'sprint-old', name: 'Sprint 1', status: 'closed' },
+    { id: 'sprint-act', name: 'Sprint 2', status: 'active' },
+    { id: 'sprint-next', name: 'Sprint 3', status: 'planned' },
+  ];
+
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div>';
+    getProjects.mockReturnValue([{ id: 'proj-1', name: 'ENG' }]);
+    getSavedProjectId.mockReturnValue('proj-1');
+    api.getSprints.mockResolvedValue(sprints);
+  });
+
+  afterEach(() => {
+    getProjects.mockReturnValue([]);
+    getSavedProjectId.mockReturnValue('');
+    api.getSprints.mockResolvedValue([]);
+  });
+
+  it('starts at None, not the active sprint', async () => {
+    await showCreateDocumentModal();
+    const select = document.getElementById('doc-sprint');
+    expect(api.getSprints).toHaveBeenCalledWith('proj-1');
+    expect(select.disabled).toBe(false);
+    expect(select.value).toBe('');
+    expect(select.options[select.selectedIndex].textContent).toBe('None');
+    expect([...select.options].map(o => o.value)).toContain('sprint-act');
+  });
+
+  it('the sprint page dialog still preselects its sprint', async () => {
+    await showCreateSprintDocumentModal('sprint-old', 'proj-1');
+    expect(document.getElementById('doc-sprint').value).toBe('sprint-old');
+  });
+});
+
+describe('sprint document badges name the sprint (CHT-2171)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="documents-list"></div>';
+    setCurrentTeam({ id: 'team-1' });
+  });
+
+  afterEach(() => {
+    setCurrentTeam(null);
+    api.getSprints.mockResolvedValue([]);
+  });
+
+  const flush = () => new Promise(r => setTimeout(r, 0));
+
+  it('shows the sprint name on the list row and in the sprint group header', async () => {
+    api.getSprints.mockResolvedValue([{ id: 'sp-named-1', name: 'Sprint 7', status: 'active' }]);
+    api.getDocuments.mockResolvedValue([
+      { id: 'd1', title: 'Plan', content: '', project_id: 'proj-9', sprint_id: 'sp-named-1', updated_at: '2024-01-01' },
+      { id: 'd2', title: 'Notes', content: '', project_id: 'proj-9', sprint_id: null, updated_at: '2024-01-01' },
+    ]);
+    await loadDocuments('team-1');
+    await flush();
+    const badge = document.querySelector('.document-list-badges [data-sprint-id="sp-named-1"]');
+    expect(badge.textContent).toBe('Sprint 7');
+    expect(api.getSprints).toHaveBeenCalledWith('proj-9');
+
+    renderDocuments('sprint', 'grid');
+    const header = document.querySelector('.doc-group-title[data-sprint-id="sp-named-1"]');
+    expect(header.textContent).toBe('Sprint 7');
+    const card = document.querySelector('.grid-item-footer [data-sprint-id="sp-named-1"]');
+    expect(card.textContent).toBe('Sprint 7');
+    expect(document.body.textContent).toContain('No Sprint');
+  });
+
+  it('falls back to "Sprint" when the sprint cannot be named, and does not refetch it every render', async () => {
+    api.getSprints.mockResolvedValue([]);
+    api.getDocuments.mockResolvedValue([
+      { id: 'd1', title: 'Plan', content: '', project_id: 'proj-8', sprint_id: 'sp-gone', updated_at: '2024-01-01' },
+    ]);
+    await loadDocuments('team-1');
+    await flush();
+    expect(document.querySelector('[data-sprint-id="sp-gone"]').textContent).toBe('Sprint');
+    const calls = api.getSprints.mock.calls.length;
+    renderDocuments();
+    await flush();
+    expect(api.getSprints.mock.calls.length).toBe(calls);
+  });
+
+  it('escapes a sprint name', async () => {
+    api.getSprints.mockResolvedValue([{ id: 'sp-xss', name: '<img src=x>', status: 'active' }]);
+    api.getDocuments.mockResolvedValue([
+      { id: 'd1', title: 'Plan', content: '', project_id: 'proj-7', sprint_id: 'sp-xss', updated_at: '2024-01-01' },
+    ]);
+    await loadDocuments('team-1');
+    await flush();
+    renderDocuments('', 'grid');
+    expect(document.querySelector('#documents-list img')).toBeNull();
+    expect(document.querySelector('[data-sprint-id="sp-xss"]').textContent).toBe('<img src=x>');
   });
 });
 
