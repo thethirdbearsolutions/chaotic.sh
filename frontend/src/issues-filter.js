@@ -187,8 +187,15 @@ export function loadFiltersFromUrl(setSuppressProjectSubscriber) {
     const hasFilterParams = FILTER_KEYS.some(k => params.has(k));
     if (!hasFilterParams) {
         const saved = getIssueFilters(getCurrentTeam()?.id);
-        if (saved) {
-            params = new URLSearchParams(saved);
+        // The saved filters are shared by every tab of the team; the project
+        // is this tab's own (null for "All projects"), so a saved one never
+        // moves it (CHT-2160).
+        const restored = new URLSearchParams(saved || '');
+        restored.delete('project');
+        const current = getCurrentProject();
+        if (current) restored.set('project', projectUrlParam(current));
+        if (saved && restored.toString()) {
+            params = restored;
             const newUrl = `/issues?${params.toString()}`;
             history.replaceState({ ...(history.state || {}), view: 'issues' }, '', newUrl);
         }
