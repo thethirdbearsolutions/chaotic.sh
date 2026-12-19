@@ -69,9 +69,11 @@ vi.mock('./event-delegation.js', () => ({
 
 const mockNavigateTo = vi.fn();
 const mockSaveScrollPosition = vi.fn();
+const mockSyncAllNavHrefs = vi.fn();
 vi.mock('./router.js', () => ({
   navigateTo: (...args) => mockNavigateTo(...args),
   saveScrollPosition: (...args) => mockSaveScrollPosition(...args),
+  syncAllNavHrefs: (...args) => mockSyncAllNavHrefs(...args),
 }));
 
 vi.mock('./gate-approvals.js', () => ({
@@ -1806,6 +1808,7 @@ describe('adoptProjectFromHistory (CHT-1233)', () => {
     expect(getSavedProjectId()).toBe('p-a');
     expect(seen).not.toContain('currentProject');
     expect(replace).not.toHaveBeenCalled();
+    expect(mockSyncAllNavHrefs).toHaveBeenCalled();
     replace.mockRestore();
     if (typeof unsubscribe === 'function') unsubscribe();
     document.body.innerHTML = '';
@@ -1840,6 +1843,7 @@ describe('followDetailProject (CHT-2158)', () => {
     setCurrentProject('p-b');
     seen.length = 0;
     replace.mockClear();
+    mockSyncAllNavHrefs.mockClear();
 
     followDetailProject('p-a');
 
@@ -1849,6 +1853,16 @@ describe('followDetailProject (CHT-2158)', () => {
     // No list reload, and the issue's address gets no ?project=.
     expect(seen).not.toContain('currentProject');
     expect(replace).not.toHaveBeenCalled();
+    // The sidebar links name the issue's project before any hover.
+    expect(mockSyncAllNavHrefs).toHaveBeenCalled();
+  });
+
+  it('takes ?project= off a ticket\'s chat address too', () => {
+    setCurrentProject('p-a');
+    history.replaceState(null, '', '/issue/ENG-2/chat?project=APP');
+    followDetailProject('p-b');
+    expect(window.location.pathname + window.location.search).toBe('/issue/ENG-2/chat');
+    history.replaceState(null, '', '/');
   });
 
   // A full load of /issue/ENG-2 with APP saved: boot wrote ?project=APP

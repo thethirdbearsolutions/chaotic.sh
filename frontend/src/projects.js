@@ -10,7 +10,7 @@ import { getSavedProject, setSavedProject } from './storage.js';
 import { getCurrentTeam, getCurrentProject, setCurrentProject, setCurrentProjectQuietly, getCurrentView, setCurrentView, subscribe } from './state.js';
 import { updateUrlWithProject, canonicalizeProjectParam } from './url-helpers.js';
 import { registerActions } from './event-delegation.js';
-import { navigateTo, saveScrollPosition } from './router.js';
+import { navigateTo, saveScrollPosition, syncAllNavHrefs } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { renderConditionBuilder, collectConditions } from './rituals.js';
@@ -86,6 +86,9 @@ export function adoptProjectFromHistory(projectId) {
   setCurrentProjectQuietly(projectId);
   if (projectId) setSavedProject(projectId);
   syncProjectSwitcher(projectId);
+  // What app.js's project subscriber does, which a quiet set skips: the
+  // sidebar links' hrefs name the new project before a hover (CHT-2158).
+  syncAllNavHrefs();
 }
 
 /**
@@ -108,7 +111,7 @@ export function followDetailProject(projectId) {
 }
 
 /**
- * Take `?project=` off an issue or epic address, in place. Their addresses
+ * Take `?project=` off an issue or epic address (its chat's too), in place. Their addresses
  * are pushed without one, but on a full load boot's project subscriber
  * writes the saved project onto it. Left there after followDetailProject()
  * moved on, the stale project leaked into the next link (Issues, Home),

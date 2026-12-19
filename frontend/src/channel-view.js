@@ -33,6 +33,7 @@ import { getAgents } from './agents.js';
 import { viewIssueByPath, formatActivityText, formatActivityActor } from './issue-detail-view.js';
 import { viewDocument } from './documents.js';
 import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.js';
+import { followDetailProject } from './projects.js';
 
 const PAGE = 1000;
 // Ticket events shown between the messages: the newest this many.
@@ -157,6 +158,10 @@ export async function viewChannel(kind, ref, { push = true } = {}) {
     if (stale()) return false;
     channel = { kind, ref, ...target, lastRead: readMark(target.id) };
     if (push) history.pushState({ channel: { kind, ref } }, '', channelPath(kind, ref));
+    // A ticket's chat shows its project in the switcher, as its page does
+    // (CHT-2158). After the push, so a stale ?project= is taken off the
+    // chat's address, not the page being left.
+    if (kind === 'issue') followDetailProject(target.projectId);
     if (!subscribed) {
         subscribed = true;
         subscribe('comment', onComment);
