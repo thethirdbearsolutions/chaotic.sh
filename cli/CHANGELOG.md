@@ -29,7 +29,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, the Create Agent dialog now keeps the whole avatar you type or paste: an emoji (flags and combined emoji included) or an https image URL, as on a profile. Before, it silently cut the value to two characters, so a URL saved as "ht". A value the server refuses now shows its error (CHT-2172).
+- In the web app, the Create Agent dialog now keeps the whole avatar you type or paste: an emoji (flags and combined emoji included) or an https image URL, as on a profile. Before, it silently cut the value to two characters, so a URL saved as "ht". The server checks it as it checks a profile avatar (CHT-2172).
 - `chaotic system backup` now archives your attachments when `CHAOTIC_ATTACHMENTS_DIR` keeps them outside the data directory, and `backup --restore` puts them back there. Before, such backups silently had no attachments. Both print that directory, and fail if it doesn't exist. `system config set CHAOTIC_ATTACHMENTS_DIR` no longer needs `--force` (CHT-2062).
 - The MCP `issue_view` tool now reports the right `comment_count` and the real newest 20 comments on an issue with more than 10,000 comments. Before, it counted only the first 10,000 and showed the newest of those (CHT-2073).
 - In the web app's Inbox, an opened row shows one Archive button, in its action bar, instead of also showing the archive icon at the row's edge. A closed row keeps the icon (CHT-2082).
