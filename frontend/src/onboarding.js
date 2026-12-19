@@ -69,7 +69,7 @@ export function hasPendingOnboarding() {
  * again; a marker whose team is gone, or now has a project, is dropped.
  *
  * A team asked for by name (``requestedTeamId``, e.g. the one an
- * invitation just joined) wins: the wizard is not resumed and its
+ * invitation just joined) that is in ``teams`` wins: the wizard is not resumed and its
  * marker is dropped, since the user has moved on to another team and a
  * kept marker would bring the wizard back on every later reload.
  * @param {Array<{id: string}>} teams - the user's teams, freshly loaded
@@ -80,7 +80,10 @@ export function hasPendingOnboarding() {
 export async function resumeOnboardingIfPending(teams, { requestedTeamId } = {}) {
     const teamId = pendingOnboardingTeamId();
     if (!teamId) return false;
-    if (requestedTeamId && requestedTeamId !== teamId) {
+    // Only a requested team the user is actually in: otherwise initApp
+    // falls back to the first team, which may be the wizard's own.
+    if (requestedTeamId && requestedTeamId !== teamId
+        && (teams || []).some((t) => t.id === requestedTeamId)) {
         clearOnboardingTeam();
         return false;
     }

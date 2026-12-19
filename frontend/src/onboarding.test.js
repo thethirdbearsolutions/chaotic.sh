@@ -374,6 +374,18 @@ describe('resuming the wizard after a reload (CHT-2170)', () => {
         expect(hasPendingOnboarding()).toBe(false);
     });
 
+    // PR #701 review M4: initApp falls back to the first team when the
+    // requested one is not in the list, so that is no reason to skip.
+    it('is resumed when the team asked for is not among the user\'s teams', async () => {
+        await createTeamInWizard();
+        reload();
+        api.getProjects.mockResolvedValue([]);
+
+        expect(await resumeOnboardingIfPending([ENG], { requestedTeamId: 'not-mine' })).toBe(true);
+        expect(document.getElementById('onboarding-overlay').innerHTML).toContain('Create Your First Project');
+        expect(hasPendingOnboarding()).toBe(true);
+    });
+
     it('is resumed when the team asked for is the wizard team', async () => {
         await createTeamInWizard();
         reload();
