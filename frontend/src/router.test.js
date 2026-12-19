@@ -52,6 +52,7 @@ describe('router', () => {
         resetRouter();
         vi.clearAllMocks();
         mockView = 'my-issues';
+        mockProject = null;
 
         // Mock history
         pushStateSpy = vi.spyOn(history, 'pushState').mockImplementation(() => {});
@@ -184,6 +185,7 @@ describe('router', () => {
         });
 
         it('preserves query params for issues view', () => {
+            window.location.pathname = '/issues';
             window.location.search = '?status=todo&priority=high';
             navigateTo('issues');
             expect(pushStateSpy).toHaveBeenCalledWith(
@@ -194,7 +196,7 @@ describe('router', () => {
         });
 
         it('includes project param for project-filtered views', () => {
-            getProjectFromUrl.mockReturnValue('proj-123');
+            mockProject = 'proj-123';
             navigateTo('board');
             expect(pushStateSpy).toHaveBeenCalledWith(
                 { view: 'board' },
@@ -204,7 +206,7 @@ describe('router', () => {
         });
 
         it('includes project param for sprints view', () => {
-            getProjectFromUrl.mockReturnValue('proj-456');
+            mockProject = 'proj-456';
             registerViews({ 'sprints': vi.fn() });
             navigateTo('sprints');
             expect(pushStateSpy).toHaveBeenCalledWith(
@@ -223,14 +225,14 @@ describe('router', () => {
             ['rituals', '/rituals?project=proj-789'],
             ['query', '/query?project=proj-789'], // CHT-1810
         ])('includes project param for %s view', (view, expectedUrl) => {
-            getProjectFromUrl.mockReturnValue('proj-789');
+            mockProject = 'proj-789';
             registerViews({ [view]: vi.fn() });
             navigateTo(view);
             expect(pushStateSpy).toHaveBeenCalledWith({ view }, '', expectedUrl);
         });
 
         it('names the project by key, not id (CHT-2204)', () => {
-            getProjectFromUrl.mockReturnValue('proj-eng');
+            mockProject = 'proj-eng';
             registerViews({ 'sprints': vi.fn() });
             navigateTo('sprints');
             expect(pushStateSpy).toHaveBeenCalledWith({ view: 'sprints' }, '', '/sprints?project=ENG');
@@ -239,7 +241,7 @@ describe('router', () => {
         });
 
         it('includes project param for my-issues (served at /) URL', () => {
-            getProjectFromUrl.mockReturnValue('proj-999');
+            mockProject = 'proj-999';
             navigateTo('my-issues');
             expect(pushStateSpy).toHaveBeenCalledWith(
                 { view: 'my-issues' },
@@ -249,7 +251,7 @@ describe('router', () => {
         });
 
         it('uses plain / for my-issues when no project is set', () => {
-            getProjectFromUrl.mockReturnValue(null);
+            mockProject = null;
             navigateTo('my-issues');
             expect(pushStateSpy).toHaveBeenCalledWith(
                 { view: 'my-issues' },
@@ -258,8 +260,70 @@ describe('router', () => {
             );
         });
 
+        describe('one address for a click and a link (CHT-2160)', () => {
+            it('drops another page\'s query string on the way to Issues', () => {
+                window.location.pathname = '/inbox';
+                window.location.search = '?kind=approvals';
+                navigateTo('issues');
+                expect(pushStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues');
+            });
+
+            it('names this tab\'s project, not the one in the address or the saved one', () => {
+                window.location.pathname = '/inbox';
+                window.location.search = '?kind=approvals&project=theirs';
+                getProjectFromUrl.mockReturnValue('theirs');
+                mockProject = 'proj-eng';
+                navigateTo('issues');
+                expect(pushStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?project=ENG');
+                navigateTo('epics');
+                expect(pushStateSpy).toHaveBeenLastCalledWith({ view: 'epics' }, '', '/epics?project=ENG');
+            });
+
+            it('keeps "All projects" bare even when another tab saved a project', () => {
+                window.location.pathname = '/epics';
+                getProjectFromUrl.mockReturnValue('theirs');
+                mockProject = null;
+                navigateTo('issues');
+                expect(pushStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues');
+                navigateTo('my-issues');
+                expect(pushStateSpy).toHaveBeenLastCalledWith({ view: 'my-issues' }, '', '/');
+            });
+
+            it('keeps the Issues filters from Issues and Board, with this tab\'s project', () => {
+                mockProject = 'proj-eng';
+                window.location.pathname = '/issues';
+                window.location.search = '?status=todo&project=APP&label=l1&label=l2&kind=approvals';
+                navigateTo('issues');
+                expect(pushStateSpy).toHaveBeenLastCalledWith(
+                    { view: 'issues' }, '', '/issues?project=ENG&status=todo&label=l1&label=l2');
+                window.location.pathname = '/board';
+                window.location.search = '?project=APP&sort=priority';
+                navigateTo('issues');
+                expect(pushStateSpy).toHaveBeenLastCalledWith({ view: 'issues' }, '', '/issues?project=ENG&sort=priority');
+            });
+
+            it('drops the filters of a detail page\'s address', () => {
+                mockProject = 'proj-eng';
+                window.location.pathname = '/issue/ENG-1';
+                window.location.search = '?status=todo';
+                navigateTo('issues');
+                expect(pushStateSpy).toHaveBeenLastCalledWith({ view: 'issues' }, '', '/issues?project=ENG');
+            });
+
+            it.each(['issues', 'board', 'my-issues', 'epics', 'settings', 'inbox'])(
+                'pushes exactly navHref(%s)', (view) => {
+                    registerViews({ [view]: vi.fn() });
+                    mockProject = 'p 1';
+                    window.location.pathname = '/issues';
+                    window.location.search = '?priority=high&project=other';
+                    const href = navHref(view);
+                    navigateTo(view);
+                    expect(pushStateSpy).toHaveBeenLastCalledWith({ view }, '', href);
+                });
+        });
+
         it('does not include project param for non-filtered views', () => {
-            getProjectFromUrl.mockReturnValue('proj-123');
+            mockProject = 'proj-123';
             navigateTo('settings');
             expect(pushStateSpy).toHaveBeenCalledWith(
                 { view: 'settings' },
@@ -973,6 +1037,17 @@ describe('router', () => {
         it('names the project by key (CHT-2204)', () => {
             mockProject = 'proj-eng';
             expect(navHref('issues')).toBe('/issues?project=ENG');
+        });
+
+        it('keeps the Issues filters only on Issues and Board (CHT-2160)', () => {
+            mockProject = 'p1';
+            window.location.pathname = '/board';
+            window.location.search = '?project=p9&status=done';
+            expect(navHref('issues')).toBe('/issues?project=p1&status=done');
+            expect(navHref('board')).toBe('/board?project=p1');
+            window.location.pathname = '/inbox';
+            window.location.search = '?kind=approvals&status=done';
+            expect(navHref('issues')).toBe('/issues?project=p1');
         });
 
         it('leaves team-wide views bare', () => {
