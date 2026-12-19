@@ -6,7 +6,8 @@
  */
 
 import { getCurrentView, setCurrentView, getCurrentProject } from './state.js';
-import { getProjectFromUrl, projectUrlParam } from './url-helpers.js';
+import { projectUrlParam } from './url-helpers.js';
+import { ISSUES_FILTER_PARAMS } from './issue-filter-keys.js';
 
 // View handler registry: { viewName: loadFunction }
 const viewHandlers = {};
@@ -116,15 +117,32 @@ const detailRouteSection = {
 const navItemFor = { board: 'issues', rituals: 'projects' };
 
 /**
- * The address a link to `view` should open in a new tab: the path, plus
+ * The address of `view`, for a plain click (navigateTo) and for a link's
+ * href (a new tab, a copied link) alike (CHT-2160): the path, plus
  * ?project= for a project-scoped view. The project is this tab's current
  * one (null for "All projects"), not the saved one, which every tab
- * shares (PR #567 review).
+ * shares (PR #567 review). Issues also keeps its own filters when the
+ * address is Issues or Board, the two layouts of one list; from any other
+ * page it keeps none of that page's query string (/inbox?kind=approvals
+ * must not become /issues?kind=approvals).
  */
 export function navHref(view) {
     const path = view === 'my-issues' ? '/' : `/${view}`;
     const projectId = viewsWithProject.includes(view) ? getCurrentProject() : null;
-    return projectId ? `${path}?project=${encodeURIComponent(projectUrlParam(projectId))}` : path;
+    const parts = projectId ? [`project=${encodeURIComponent(projectUrlParam(projectId))}`] : [];
+    if (view === 'issues') {
+        const filters = currentIssuesFilters();
+        if (filters) parts.push(filters);
+    }
+    return parts.length ? `${path}?${parts.join('&')}` : path;
+}
+
+/** The Issues filters in this address, if it is Issues or Board; else ''. */
+function currentIssuesFilters() {
+    const { pathname, search } = window.location;
+    if (pathname !== '/issues' && pathname !== '/board') return '';
+    const kept = [...new URLSearchParams(search)].filter(([key]) => ISSUES_FILTER_PARAMS.includes(key));
+    return new URLSearchParams(kept).toString();
 }
 
 /**
@@ -188,26 +206,9 @@ export function navigateTo(view, pushHistory = true, { transition = false } = {}
 
     setCurrentView(view);
 
-    // Update URL (preserve project param across views)
+    // Update URL: the same address the link's href names (CHT-2160)
     if (pushHistory) {
-        let url;
-        const projectId = getProjectFromUrl();
-        // The address names the project by key (CHT-2204).
-        const projectParam = projectId ? encodeURIComponent(projectUrlParam(projectId)) : null;
-
-        if (view === 'my-issues') {
-            // my-issues (Dashboard) is served at '/' — still round-trip
-            // ?project= for it like the other project-scoped views (CHT-1211)
-            url = (projectId) ? `/?project=${projectParam}` : '/';
-        } else if (view === 'issues' && window.location.search) {
-            // Preserve existing query params when navigating to issues
-            url = `/issues${window.location.search}`;
-        } else if (viewsWithProject.includes(view) && projectId) {
-            // Include project param for views that use project filtering
-            url = `/${view}?project=${projectParam}`;
-        } else {
-            url = `/${view}`;
-        }
+        const url = navHref(view);
         history.pushState({ view }, '', url);
     }
 
