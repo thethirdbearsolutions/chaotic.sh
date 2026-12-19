@@ -853,16 +853,91 @@ describe('issues-view', () => {
                 writable: true,
                 configurable: true,
             });
-            localStorage.setItem('chaotic_issues_filters_team-1', 'project=proj-1');
+            localStorage.setItem('chaotic_issues_filters_team-1', 'status=todo&priority=high&project=proj-1');
+            getCurrentProject.mockReturnValue('proj-2');
 
             loadFiltersFromUrl();
 
-            expect(setCurrentProject).toHaveBeenCalledWith('proj-1');
+            // The other filters come back; the project stays this tab's (CHT-2160).
+            expect(setCurrentProject).not.toHaveBeenCalledWith('proj-1');
             expect(replaceStateSpy).toHaveBeenCalledWith(
                 { view: 'issues' },
                 '',
-                '/issues?project=proj-1'
+                '/issues?status=todo&priority=high&project=proj-2'
             );
+            expect(document.querySelector('#priority-filter-dropdown input[value="high"]').checked).toBe(true);
+            localStorage.removeItem('chaotic_issues_filters_team-1');
+        });
+
+        it('keeps a tab on All projects when another tab saved a project (CHT-2160)', () => {
+            Object.defineProperty(window, 'location', {
+                value: { search: '', pathname: '/issues', href: 'http://localhost/issues' },
+                writable: true,
+                configurable: true,
+            });
+            // Another tab of the team chose ENG's project and saved its filters.
+            localStorage.setItem('chaotic_issues_filters_team-1', 'status=todo&project=proj-1');
+            getCurrentProject.mockReturnValue(null);
+
+            loadFiltersFromUrl();
+
+            expect(setCurrentProject).not.toHaveBeenCalled();
+            expect(replaceStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?status=todo');
+            localStorage.removeItem('chaotic_issues_filters_team-1');
+        });
+
+        describe('a saved sprint belongs to its project (PR #705 M2)', () => {
+            beforeEach(() => {
+                Object.defineProperty(window, 'location', {
+                    value: { search: '', pathname: '/issues', href: 'http://localhost/issues' },
+                    writable: true,
+                    configurable: true,
+                });
+            });
+            afterEach(() => localStorage.removeItem('chaotic_issues_filters_team-1'));
+
+            it('drops it when the tab is on another project', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'status=todo&sprint=s-1&project=proj-1');
+                getCurrentProject.mockReturnValue('proj-2');
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?status=todo&project=proj-2');
+            });
+
+            it('drops it when the tab is on All projects', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'sprint=s-1&project=proj-1');
+                getCurrentProject.mockReturnValue(null);
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).not.toHaveBeenCalled();
+            });
+
+            it('drops a sprint saved on All projects when the tab has a project', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'status=todo&sprint=s-1');
+                getCurrentProject.mockReturnValue('proj-2');
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?status=todo&project=proj-2');
+            });
+
+            it('keeps it when the tab is on the project it was saved with', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'sprint=s-1&project=proj-1');
+                getCurrentProject.mockReturnValue('proj-1');
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?sprint=s-1&project=proj-1');
+            });
+        });
+
+        it('restores nothing from a saved filter set that is only a project, on All projects (CHT-2160)', () => {
+            Object.defineProperty(window, 'location', {
+                value: { search: '', pathname: '/issues', href: 'http://localhost/issues' },
+                writable: true,
+                configurable: true,
+            });
+            localStorage.setItem('chaotic_issues_filters_team-1', 'project=proj-1');
+            getCurrentProject.mockReturnValue(null);
+
+            loadFiltersFromUrl();
+
+            expect(setCurrentProject).not.toHaveBeenCalled();
+            expect(replaceStateSpy).not.toHaveBeenCalled();
             localStorage.removeItem('chaotic_issues_filters_team-1');
         });
 
@@ -948,7 +1023,8 @@ describe('issues-view', () => {
                 localStorage.setItem('chaotic_issues_filters_team-1', 'status=all&project=proj-1');
                 loadFiltersFromUrl();
                 expect(checkedStatuses()).toEqual([]);
-                expect(setCurrentProject).toHaveBeenCalledWith('proj-1');
+                // Not the saved project: the tab's own decides (CHT-2160).
+                expect(setCurrentProject).not.toHaveBeenCalled();
                 localStorage.removeItem('chaotic_issues_filters_team-1');
             });
 
