@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { captureFieldFocus, restoreFieldFocus } from './focus-keep.js';
+import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition } from './focus-keep.js';
 
 describe('captureFieldFocus / restoreFieldFocus (CHT-2157)', () => {
     beforeEach(() => {
@@ -34,7 +34,7 @@ describe('captureFieldFocus / restoreFieldFocus (CHT-2157)', () => {
     it('keeps focus on a field without a selection', () => {
         document.getElementById('check').focus();
         const snap = captureFieldFocus(document.getElementById('page'));
-        expect(snap).toEqual({ id: 'check', start: null, end: null });
+        expect(snap).toEqual({ id: 'check', start: null, end: null, value: null });
         rerender();
         expect(restoreFieldFocus(snap)).toBe(true);
         expect(document.activeElement.id).toBe('check');
@@ -57,5 +57,44 @@ describe('captureFieldFocus / restoreFieldFocus (CHT-2157)', () => {
         expect(restoreFieldFocus(snap)).toBe(false);
         expect(restoreFieldFocus(null)).toBe(false);
         expect(document.activeElement).toBe(document.body);
+    });
+});
+
+describe('the typed text and a busy comment box (CHT-2157 review)', () => {
+    beforeEach(() => {
+        document.body.innerHTML = `
+            <div id="page"><textarea id="box"></textarea><div id="list" class="hidden"></div></div>
+        `;
+    });
+
+    it('puts the typed text back when the rebuilt field came back without it', () => {
+        const box = document.getElementById('box');
+        box.value = 'typed, not saved';
+        box.focus();
+        box.setSelectionRange(5, 5);
+        const snap = captureFieldFocus(document.getElementById('page'));
+        document.getElementById('page').innerHTML = '<textarea id="box"></textarea>';
+
+        restoreFieldFocus(snap);
+
+        const after = document.getElementById('box');
+        expect(after.value).toBe('typed, not saved');
+        expect(after.selectionStart).toBe(5);
+    });
+
+    it('is busy while the @mention list is open or an IME composition runs', () => {
+        const box = document.getElementById('box');
+        trackComposition(box);
+        expect(commentBoxBusy('box', 'list')).toBe(false);
+
+        document.getElementById('list').classList.remove('hidden');
+        expect(commentBoxBusy('box', 'list')).toBe(true);
+        document.getElementById('list').classList.add('hidden');
+
+        box.dispatchEvent(new Event('compositionstart'));
+        expect(commentBoxBusy('box', 'list')).toBe(true);
+        box.dispatchEvent(new Event('compositionend'));
+        expect(commentBoxBusy('box', 'list')).toBe(false);
+        expect(commentBoxBusy('missing', 'missing')).toBe(false);
     });
 });

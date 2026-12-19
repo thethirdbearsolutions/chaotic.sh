@@ -5,15 +5,22 @@
  * focus drops to <body> and the next keystrokes go nowhere.
  *
  * Only a focused element with an id inside `container` is kept: the id is
- * what finds its replacement. The text itself is the page's business (the
- * comment boxes restore it from their saved draft), so restore after that.
+ * what finds its replacement. The comment boxes restore their text from a
+ * saved draft; the text captured here is the fallback for when that draft
+ * could not be saved (storage blocked), so restore after the page's own.
+ *
+ * Some moments must not be re-rendered at all: see commentBoxBusy().
  */
 
 /**
- * Where focus and the caret are, if focus is on an id'd element inside
- * `container`; null otherwise.
+ * @typedef {{id: string, start: number|null, end: number|null, value: string|null}} FieldFocus
+ */
+
+/**
+ * Where focus and the caret are, and the field's text, if focus is on an
+ * id'd element inside `container`; null otherwise.
  * @param {Element|null} container
- * @returns {{id: string, start: number|null, end: number|null}|null}
+ * @returns {FieldFocus|null}
  */
 export function captureFieldFocus(container) {
     const active = document.activeElement;
@@ -29,20 +36,27 @@ export function captureFieldFocus(container) {
     } catch {
         // No selection to keep.
     }
-    return { id: active.id, start, end };
+    // Only text the viewer types (a field with a caret) is worth keeping.
+    const value = start !== null && typeof active.value === 'string' ? active.value : null;
+    return { id: active.id, start, end, value };
 }
 
 /**
- * Put focus and the caret back on the element that now has the captured id,
- * without scrolling. Call it synchronously after the re-render. Does nothing
- * if no element has that id any more.
- * @param {{id: string, start: number|null, end: number|null}|null} snapshot
+ * Put focus, the text and the caret back on the element that now has the
+ * captured id, without scrolling. Call it synchronously after the
+ * re-render. Does nothing if no element has that id any more.
+ * @param {FieldFocus|null} snapshot
  * @returns {boolean} true if focus was restored
  */
 export function restoreFieldFocus(snapshot) {
     if (!snapshot) return false;
     const el = document.getElementById(snapshot.id);
     if (!el) return false;
+    // The rebuilt field lost what was typed (no saved draft): put it back.
+    // No input event: that would reopen @mention suggestions.
+    if (snapshot.value !== null && typeof el.value === 'string' && el.value !== snapshot.value) {
+        el.value = snapshot.value;
+    }
     el.focus({ preventScroll: true });
     if (typeof snapshot.start === 'number' && typeof el.setSelectionRange === 'function') {
         try {
@@ -52,4 +66,29 @@ export function restoreFieldFocus(snapshot) {
         }
     }
     return document.activeElement === el;
+}
+
+/**
+ * Mark `textarea` as mid-composition while an IME composition is in
+ * progress, for commentBoxBusy(). Dies with the element on a re-render.
+ * @param {HTMLElement} textarea
+ * @param {AbortSignal} [signal]
+ */
+export function trackComposition(textarea, signal) {
+    textarea.addEventListener('compositionstart', () => { textarea.dataset.composing = 'true'; }, { signal });
+    textarea.addEventListener('compositionend', () => { delete textarea.dataset.composing; }, { signal });
+}
+
+/**
+ * True while a re-render would interrupt typing in a comment box: its
+ * @mention list is open (the re-render would wipe it) or an IME
+ * composition is in progress (it would be aborted). A refresh should wait
+ * and try again shortly; both end on their own.
+ * @param {string} textareaId
+ * @param {string} suggestionsId - the box's @mention list
+ */
+export function commentBoxBusy(textareaId, suggestionsId) {
+    const list = document.getElementById(suggestionsId);
+    if (list && !list.classList.contains('hidden')) return true;
+    return document.getElementById(textareaId)?.dataset.composing === 'true';
 }

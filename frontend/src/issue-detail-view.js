@@ -26,7 +26,7 @@ import { renderRelatedWork, renderTimeline } from './ticket-body.js';
 import { showEditIssueModal, deleteIssue } from './issue-edit.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
 import { attachRichComposer, focusComposer, isRichComposerBusy, captureComposerFocus } from './rich-composer.js';
-import { captureFieldFocus, restoreFieldFocus } from './focus-keep.js';
+import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition } from './focus-keep.js';
 // Markdown post-processing (issue-link/mention rendering) lives in rich-text.js
 // (CHT-1213) so documents.js can share it without depending on this module.
 // Re-exported here too so existing imports of these from issue-detail-view.js
@@ -834,9 +834,6 @@ let viewIssueRefreshSeq = 0;
 // navigation to that issue which started before it holds older data, so it
 // renders nothing over it (CHT-1492).
 let lastRefreshRender = { seq: 0, issueId: null };
-// True between compositionstart and compositionend on #new-comment: replacing
-// the textarea mid-composition aborts the IME input (PR #318 review 5).
-let commentComposing = false;
 
 /**
  * Why a background refresh of the open issue must wait right now, or null.
@@ -857,9 +854,9 @@ export function detailRefreshBlocker() {
     if (detailView?.querySelector('details.related-add[open]')) return 'transient';
     // An opened "N updates" run would re-render closed (CHT-2093).
     if (detailView?.querySelector('.timeline-run details[open]')) return 'transient';
-    const mentions = document.getElementById('mention-suggestions');
-    if (mentions && !mentions.classList.contains('hidden')) return 'transient';
-    if (commentComposing) return 'transient';
+    // Shared with the document page (CHT-2157). Replacing the textarea
+    // mid-composition aborts the IME input (PR #318 review 5).
+    if (commentBoxBusy('new-comment', 'mention-suggestions')) return 'transient';
     if (isRichComposerBusy()) return 'transient';
     return null;
 }
@@ -1358,10 +1355,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
 
         // Cmd/Ctrl+Enter to submit comment + draft persistence (CHT-1041)
         const commentTextarea = document.getElementById('new-comment');
-        commentComposing = false;
         if (commentTextarea) {
-            commentTextarea.addEventListener('compositionstart', () => { commentComposing = true; }, { signal: detailSignal });
-            commentTextarea.addEventListener('compositionend', () => { commentComposing = false; }, { signal: detailSignal });
+            trackComposition(commentTextarea, detailSignal);
             // Restore draft comment if available
             const savedDraft = getCommentDraft(issue.id);
             if (savedDraft) {

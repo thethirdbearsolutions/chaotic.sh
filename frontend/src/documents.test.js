@@ -20,6 +20,8 @@ import {
   enterSelectionMode,
   toggleDocSelection,
   handleAddDocumentComment,
+  resetDocumentRefreshRetry,
+  DOCUMENT_REFRESH_RETRY_MS,
 } from './documents.js';
 import { api } from './api.js';
 import { showToast, showMentionWarnings, showApiError } from './ui.js';
@@ -1445,9 +1447,13 @@ describe('refreshDocumentsListIfActive / refreshDocumentDetailIfViewing (CHT-121
     `;
     vi.clearAllMocks();
     vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    // jsdom doesn't implement scrollTo; a refresh calls it (CHT-2157).
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   });
 
   afterEach(() => {
+    resetDocumentRefreshRetry();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     setCurrentView('my-issues');
     setCurrentTeam(null);
@@ -1637,6 +1643,106 @@ describe('refreshDocumentsListIfActive / refreshDocumentDetailIfViewing (CHT-121
         expect(after.selectionEnd).toBe(9);
         // Focusing must not scroll the page to the box.
         expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+      });
+
+      it('puts the reader back where they were on the page', async () => {
+        await open();
+        const scrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
+        Object.defineProperty(window, 'scrollY', { value: 320, configurable: true });
+        try {
+          window.scrollTo.mockClear();
+          await viewDocument('doc-1', false, { refresh: true });
+          expect(window.scrollTo).toHaveBeenCalledWith(0, 320);
+        } finally {
+          if (scrollY) Object.defineProperty(window, 'scrollY', scrollY);
+          else delete window.scrollY;
+        }
+      });
+
+      it('keeps the typed text when the draft could not be saved (storage blocked)', async () => {
+        await open();
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+        typeInto('not in storage', 3, 3);
+        expect(getCommentDraft('doc-1')).toBeNull();
+
+        await viewDocument('doc-1', false, { refresh: true });
+
+        const after = document.getElementById('new-doc-comment');
+        expect(after.value).toBe('not in storage');
+        expect(document.activeElement).toBe(after);
+        expect(after.selectionStart).toBe(3);
+      });
+
+      describe('waits while the comment box is busy, then refreshes', () => {
+        const flush = async () => {
+          for (let i = 0; i < 20; i++) await Promise.resolve();
+        };
+
+        beforeEach(() => {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        });
+
+        const expectRetryRenders = async () => {
+          api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Fresh title', updated_at: '2024-01-03' });
+          await vi.advanceTimersByTimeAsync(DOCUMENT_REFRESH_RETRY_MS);
+          await flush();
+          expect(document.getElementById('document-detail-content').innerHTML).toContain('Fresh title');
+        };
+
+        it('while the @mention list is open', async () => {
+          await open();
+          const box = typeInto('hi @al', 6, 6);
+          document.getElementById('doc-mention-suggestions').classList.remove('hidden');
+          api.getDocument.mockClear();
+
+          refreshDocumentDetailIfViewing('doc-1');
+          await flush();
+
+          expect(api.getDocument).not.toHaveBeenCalled();
+          expect(document.getElementById('new-doc-comment')).toBe(box);
+
+          // Still open when the retry comes round: it waits again.
+          await vi.advanceTimersByTimeAsync(DOCUMENT_REFRESH_RETRY_MS);
+          await flush();
+          expect(api.getDocument).not.toHaveBeenCalled();
+
+          document.getElementById('doc-mention-suggestions').classList.add('hidden');
+          await expectRetryRenders();
+          expect(document.activeElement).toBe(document.getElementById('new-doc-comment'));
+        });
+
+        it('during an IME composition', async () => {
+          await open();
+          const box = typeInto('kan', 3, 3);
+          box.dispatchEvent(new Event('compositionstart'));
+          api.getDocument.mockClear();
+
+          refreshDocumentDetailIfViewing('doc-1');
+          await flush();
+
+          expect(api.getDocument).not.toHaveBeenCalled();
+          expect(document.getElementById('new-doc-comment')).toBe(box);
+
+          box.dispatchEvent(new Event('compositionend'));
+          await expectRetryRenders();
+        });
+
+        it('when the box gets busy while the refresh is fetching', async () => {
+          await open();
+          const box = typeInto('hi @al', 6, 6);
+          let release;
+          api.getDocument.mockImplementationOnce(() => new Promise(r => { release = r; }));
+          const refresh = viewDocument('doc-1', false, { refresh: true });
+          document.getElementById('doc-mention-suggestions').classList.remove('hidden');
+          release({ id: 'doc-1', title: 'Stale title', updated_at: '2024-01-02' });
+          await refresh;
+
+          expect(document.getElementById('new-doc-comment')).toBe(box);
+          expect(document.getElementById('document-detail-content').innerHTML).not.toContain('Stale title');
+
+          document.getElementById('doc-mention-suggestions').classList.add('hidden');
+          await expectRetryRenders();
+        });
       });
 
       it('a refresh does not focus the box when the viewer was not in it', async () => {
