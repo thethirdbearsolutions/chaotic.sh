@@ -1767,6 +1767,54 @@ describe('bulk actions identify failed documents (CHT-1224)', () => {
 });
 
 // CHT-1743: the comment-create response's @mention warnings reach the author.
+describe('handleAddDocumentComment clears the posted draft (CHT-2157)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div class="view"></div>
+      <div id="document-detail-view" class="hidden">
+        <div id="document-detail-content"></div>
+      </div>
+    `;
+    vi.clearAllMocks();
+    vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Test', updated_at: '2024-01-01' });
+    api.getDocumentComments.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  const typeComment = async (text) => {
+    await viewDocument('doc-1');
+    const box = document.getElementById('new-doc-comment');
+    box.value = text;
+    box.dispatchEvent(new Event('input'));  // saves the draft
+    expect(getCommentDraft('doc-1')).toBe(text);
+  };
+
+  it('a posted comment does not come back in the box after the re-render', async () => {
+    await typeComment('posted once');
+    api.createDocumentComment.mockResolvedValue({ id: 'c1', content: 'posted once' });
+
+    await handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+
+    expect(getCommentDraft('doc-1')).toBeNull();
+    expect(document.getElementById('new-doc-comment').value).toBe('');
+  });
+
+  it('a failed post keeps the draft', async () => {
+    await typeComment('not sent');
+    api.createDocumentComment.mockRejectedValue(new Error('down'));
+
+    await handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+
+    expect(getCommentDraft('doc-1')).toBe('not sent');
+    expect(document.getElementById('new-doc-comment').value).toBe('not sent');
+  });
+});
+
 describe('handleAddDocumentComment mention warnings (CHT-1743)', () => {
   beforeEach(() => {
     document.body.innerHTML = `

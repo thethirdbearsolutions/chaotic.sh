@@ -1882,6 +1882,9 @@ export async function handleAddDocumentComment(event, documentId) {
   try {
     const created = await api.createDocumentComment(documentId, content);
     textarea.value = '';
+    // Posted: drop the saved draft, or the re-render below would put the
+    // comment just sent back in the box (CHT-2157).
+    setCommentDraft(documentId, null);
     showToast('Comment added!', 'success');
     // @handles that reached nobody (CHT-1743)
     showMentionWarnings(created);
