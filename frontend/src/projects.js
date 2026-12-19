@@ -104,6 +104,25 @@ export function followDetailProject(projectId) {
   if (!projectId || !current || current === projectId) return;
   if (!projects.some(p => p.id === projectId)) return;
   adoptProjectFromHistory(projectId);
+  dropDetailProjectParam();
+}
+
+/**
+ * Take `?project=` off an issue or epic address, in place. Their addresses
+ * are pushed without one, but on a full load boot's project subscriber
+ * writes the saved project onto it. Left there after followDetailProject()
+ * moved on, the stale project leaked into the next link (Issues, Home),
+ * which keep the address's project. Without it they take the saved
+ * project, which is now the issue's. Only on the detail page itself: the
+ * row paint runs before the issue's entry is pushed, on the list's.
+ */
+function dropDetailProjectParam() {
+  if (!/^\/(issue|epic)\//.test(window.location.pathname)) return;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has('project')) return;
+  params.delete('project');
+  const query = params.toString();
+  history.replaceState(history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
 }
 
 // Central subscriber: sync the switcher + localStorage when currentProject changes

@@ -37,6 +37,7 @@ import {
 } from './projects.js';
 import { api } from './api.js';
 import { showToast, showApiError } from './ui.js';
+import { getProjectFromUrl } from './url-helpers.js';
 
 // Mock the api module
 vi.mock('./api.js', () => ({
@@ -1821,6 +1822,9 @@ describe('followDetailProject (CHT-2158)', () => {
     const { subscribe } = await import('./state.js');
     document.body.innerHTML = '<select id="project-switcher"><option value="">All</option><option value="p-a">A</option><option value="p-b">B</option></select>';
     setProjects([{ id: 'p-a', key: 'APP' }, { id: 'p-b', key: 'ENG' }]);
+    // Earlier tests stub these as own properties: use the real ones.
+    delete window.history.replaceState;
+    delete window.history.pushState;
     seen = [];
     unsubscribe = subscribe((key) => seen.push(key));
     replace = vi.spyOn(history, 'replaceState');
@@ -1845,6 +1849,38 @@ describe('followDetailProject (CHT-2158)', () => {
     // No list reload, and the issue's address gets no ?project=.
     expect(seen).not.toContain('currentProject');
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  // A full load of /issue/ENG-2 with APP saved: boot wrote ?project=APP
+  // onto the issue's address, which Issues and Home then kept.
+  it('on a full load, takes the saved project off the issue\'s address', () => {
+    setCurrentProject('p-a');
+    history.replaceState({ keep: 1 }, '', '/issue/ENG-2?project=APP&comment=c1#c1');
+    replace.mockClear();
+
+    followDetailProject('p-b');
+
+    expect(getCurrentProject()).toBe('p-b');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe('/issue/ENG-2?comment=c1#c1');
+    expect(history.state).toEqual({ keep: 1 });
+    expect(replace).toHaveBeenCalledTimes(1);
+    // What Issues and Home build their links from now names the issue's project.
+    expect(getProjectFromUrl()).toBe('p-b');
+    expect(getSavedProjectId()).toBe('p-b');
+  });
+
+  it('does the same on an epic page, and leaves the list\'s address alone on the row paint', () => {
+    setCurrentProject('p-b');
+    history.replaceState(null, '', '/epic/APP-4?project=ENG');
+    followDetailProject('p-a');
+    expect(window.location.pathname + window.location.search).toBe('/epic/APP-4');
+
+    // The row paint runs before the issue's entry is pushed.
+    history.replaceState(null, '', '/issues?project=APP');
+    followDetailProject('p-b');
+    expect(getCurrentProject()).toBe('p-b');
+    expect(window.location.search).toBe('?project=APP');
+    history.replaceState(null, '', '/');
   });
 
   it('leaves All projects, the same project, and an unknown project alone', () => {
