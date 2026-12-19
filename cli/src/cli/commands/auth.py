@@ -514,12 +514,15 @@ def register(cli):
              "Omit for a non-expiring key. Recommended for keys embedded "
              "in URLs (the /mcp/<key> capability URL, see docs/agents.md).",
     )
+    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_keys_create(name, expires_in):
         """Create a new API key.
 
-        The API key is displayed only once - save it immediately!
+        The API key is displayed only once - save it immediately! Under
+        --json it is the created key object on stdout, secret in `key`,
+        and nothing about it on stderr (CHT-2155).
         """
         expires_at = None
         seconds = parse_duration(expires_in, flag_name="--expires-in")
@@ -527,6 +530,9 @@ def register(cli):
             expires_at = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
 
         result = _client().create_api_key(name, expires_at=expires_at)
+        if _main().is_json_output():
+            _main().output_json(result)
+            return
         console.print(f"[green]API key '{escape(result['name'])}' created.[/green]")
         if result.get("expires_at"):
             console.print(f"Expires: {escape(result['expires_at'][:19])}Z")
