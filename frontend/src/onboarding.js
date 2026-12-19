@@ -4,7 +4,11 @@
  */
 
 import { api } from './api.js';
-import { isOnboardingComplete, setOnboardingComplete, clearOnboarding } from './storage.js';
+import {
+    isOnboardingComplete, setOnboardingComplete, clearOnboarding,
+    getOnboardingTeam, setOnboardingTeam, clearOnboardingTeam,
+} from './storage.js';
+import { getCurrentUser } from './state.js';
 import { registerActions } from './event-delegation.js';
 import { initApp } from './init.js';
 
@@ -15,12 +19,92 @@ let createdProject = null;
 let createdIssue = null;
 let tourMode = false;
 
+// The id of the "Create Your First Project" step in getSetupSteps(),
+// where a reload resumes the wizard (CHT-2170).
+const PROJECT_STEP_ID = 'project';
+
 export function hasCompletedOnboarding() {
     return isOnboardingComplete();
 }
 
 export function markOnboardingComplete() {
     setOnboardingComplete();
+    clearOwnOnboardingTeam();
+}
+
+function currentUserId() {
+    return getCurrentUser()?.id ?? null;
+}
+
+/**
+ * Forget the resume marker if it is the current user's. Another user's
+ * marker on this browser stays theirs to resume (CHT-2170).
+ */
+function clearOwnOnboardingTeam() {
+    const pending = getOnboardingTeam();
+    if (pending && pending.userId === currentUserId()) clearOnboardingTeam();
+}
+
+/**
+ * The team this user created in the wizard before a reload cut it short
+ * at the project step (CHT-2170), or null. A marker left by another
+ * user of this browser is not theirs to resume.
+ */
+function pendingOnboardingTeamId() {
+    if (isOnboardingComplete()) return null;
+    const pending = getOnboardingTeam();
+    if (!pending || pending.userId !== currentUserId()) return null;
+    return pending.teamId;
+}
+
+/** True while a reload should bring the wizard back (CHT-2170). */
+export function hasPendingOnboarding() {
+    return pendingOnboardingTeamId() !== null;
+}
+
+/**
+ * Bring the setup wizard back at its project step when the user created
+ * a team in it and reloaded before creating a project (CHT-2170). A user
+ * who skipped the wizard has it marked complete and is never shown it
+ * again; a marker whose team is gone, or now has a project, is dropped.
+ *
+ * A team asked for by name (``requestedTeamId``, e.g. the one an
+ * invitation just joined) that is in ``teams`` wins: the wizard is not resumed and its
+ * marker is dropped, since the user has moved on to another team and a
+ * kept marker would bring the wizard back on every later reload.
+ * @param {Array<{id: string}>} teams - the user's teams, freshly loaded
+ * @param {object} [options]
+ * @param {string} [options.requestedTeamId] - the team initApp was asked to open
+ * @returns {Promise<boolean>} whether the wizard is now showing
+ */
+export async function resumeOnboardingIfPending(teams, { requestedTeamId } = {}) {
+    const teamId = pendingOnboardingTeamId();
+    if (!teamId) return false;
+    // Only a requested team the user is actually in: otherwise initApp
+    // falls back to the first team, which may be the wizard's own.
+    if (requestedTeamId && requestedTeamId !== teamId
+        && (teams || []).some((t) => t.id === requestedTeamId)) {
+        clearOnboardingTeam();
+        return false;
+    }
+    const team = (teams || []).find((t) => t.id === teamId);
+    if (!team) {
+        clearOnboardingTeam();
+        return false;
+    }
+    let projects;
+    try {
+        projects = await api.getProjects(team.id);
+    } catch {
+        // Unknown: boot the app as usual, and keep the marker for next time.
+        return false;
+    }
+    if (Array.isArray(projects) && projects.length > 0) {
+        clearOnboardingTeam();
+        return false;
+    }
+    openWizard({ step: setupStepIndex(PROJECT_STEP_ID), team });
+    return true;
 }
 
 function suggestKey(name) {
@@ -65,6 +149,7 @@ function getSetupSteps() {
     return [
         // Step 1: Welcome
         {
+            id: 'welcome',
             html: `
                 <h2>Welcome to Chaotic!</h2>
                 <p class="onboarding-subtitle">A lightweight issue tracker built for teams that ship from the command line.</p>
@@ -79,6 +164,7 @@ function getSetupSteps() {
         },
         // Step 2: Create Team
         {
+            id: 'team',
             html: `
                 <h2>Create Your Team</h2>
                 <p class="onboarding-subtitle">Teams organize your people and projects.</p>
@@ -116,6 +202,7 @@ function getSetupSteps() {
         },
         // Step 3: Create Project
         {
+            id: 'project',
             html: `
                 <h2>Create Your First Project</h2>
                 <p class="onboarding-subtitle">Projects group related issues. One per repo or component.</p>
@@ -153,6 +240,7 @@ function getSetupSteps() {
         },
         // Step 4: Create First Issue
         {
+            id: 'issue',
             html: `
                 <h2>Create Your First Issue</h2>
                 <p class="onboarding-subtitle">What's the first thing your team needs to work on?</p>
@@ -176,6 +264,7 @@ function getSetupSteps() {
         },
         // Step 5: Done
         {
+            id: 'done',
             html: `
                 <h2>You're all set!</h2>
                 <div class="onboarding-summary">
@@ -212,6 +301,12 @@ function getSetupSteps() {
             }
         }
     ];
+}
+
+function setupStepIndex(id) {
+    const index = getSetupSteps().findIndex((step) => step.id === id);
+    if (index < 0) throw new Error(`No onboarding step "${id}"`);
+    return index;
 }
 
 function getTourSteps() {
@@ -325,6 +420,7 @@ async function onboardingCreateTeam(event) {
 
     try {
         createdTeam = await api.createTeam({ name, key });
+        setOnboardingTeam(currentUserId(), createdTeam.id);
         currentStep++;
         renderStep();
     } catch (e) {
@@ -343,6 +439,7 @@ async function onboardingCreateProject(event) {
 
     try {
         createdProject = await api.createProject(createdTeam.id, { name, key });
+        clearOwnOnboardingTeam();
         currentStep++;
         renderStep();
     } catch (e) {
@@ -369,9 +466,13 @@ async function onboardingCreateIssue(event) {
 }
 
 export function showOnboarding(isTourMode = false) {
-    tourMode = isTourMode;
-    currentStep = 0;
-    createdTeam = null;
+    openWizard({ tour: isTourMode });
+}
+
+function openWizard({ tour = false, step = 0, team = null } = {}) {
+    tourMode = tour;
+    currentStep = step;
+    createdTeam = team;
     createdProject = null;
     createdIssue = null;
     createOverlay();

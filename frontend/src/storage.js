@@ -79,6 +79,27 @@ export function clearOnboarding() {
     remove('onboarding_complete');
 }
 
+// The team the setup wizard created, while its project step is still to
+// come (CHT-2170): a reload resumes the wizard there.
+export function getOnboardingTeam() {
+    const raw = get('onboarding_team');
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && parsed.teamId ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+export function setOnboardingTeam(userId, teamId) {
+    set('onboarding_team', JSON.stringify({ userId: userId ?? null, teamId }));
+}
+
+export function clearOnboardingTeam() {
+    remove('onboarding_team');
+}
+
 // --- Issue filters (team-scoped) ---
 
 export function getIssueFilters(teamId) {
