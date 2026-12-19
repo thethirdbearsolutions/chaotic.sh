@@ -75,10 +75,15 @@ def register(cli):
     def profile_list():
         """List all available profiles."""
         m = _main()
-        profiles = m.list_profiles()
+        # A {name}.json that is not a file is listed too, marked, so
+        # `profile show` saying it cannot be read is no surprise (CHT-2156).
+        readable = m.list_profiles()
+        unreadable = set(m.unreadable_profiles()) - set(readable)
+        profiles = sorted(set(readable) | unreadable)
         if m.is_json_output():
             current = m.get_effective_profile()
-            m.output_json([{"name": p, "active": p == current} for p in profiles])
+            m.output_json([{"name": p, "active": p == current, "readable": p not in unreadable}
+                           for p in profiles])
             return
         if not profiles:
             console.print("[yellow]No profiles found in ~/.chaotic/[/yellow]")
@@ -88,10 +93,11 @@ def register(cli):
         current = m.get_effective_profile()
         console.print("[bold]Available profiles:[/bold]\n")
         for p in profiles:
-            if p == current:
-                console.print(f"  [green]* {esc(p)}[/green] [dim](active)[/dim]")
+            row_markup = f"  [green]* {esc(p)}[/green] [dim](active)[/dim]" if p == current else f"    {esc(p)}"
+            if p in unreadable:
+                console.print(f"{row_markup} [red](unreadable: not a file)[/red]")
             else:
-                console.print(f"    {esc(p)}")
+                console.print(row_markup)
         console.print()
         console.print(f"[dim]Set profile with: CHAOTIC_PROFILE=<name> or --profile <name>[/dim]")
 
@@ -186,7 +192,9 @@ def register(cli):
 
         # Check profile exists
         existing = m.list_profiles()
-        if name not in existing:
+        # One whose path is not a file exists, but cannot be read: loading
+        # it below says so (config_unreadable), not "not found" (CHT-2156).
+        if name not in existing and name not in m.unreadable_profiles():
             if m.is_json_output():
                 m.output_json({"error": f"Profile '{name}' not found.", "error_code": "profile_not_found"})
             console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")

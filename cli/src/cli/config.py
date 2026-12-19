@@ -263,26 +263,42 @@ class ConfigFileError(click.ClickException, RuntimeError):
         self.error_code = error_code
 
 
-def _read_config_file(path: Path, invalid_code: str) -> dict:
+def _read_config_file(path: Path, invalid_code: str, recover: str) -> dict:
     """The JSON object in `path`, or ConfigFileError: `invalid_code` when
     the file holds something else, `config_unreadable` when it cannot be
-    read at all."""
+    read at all. `recover` ends the message: how to get going again, in the
+    message itself so --json stays one object."""
     try:
         with open(path) as f:
             data = json.load(f)
     except json.JSONDecodeError as e:
-        raise ConfigFileError(f"Invalid JSON in {path}: {e}", invalid_code) from e
+        raise ConfigFileError(f"Invalid JSON in {path}: {e}. {recover}", invalid_code) from e
     except UnicodeDecodeError as e:
-        raise ConfigFileError(f"Invalid JSON in {path}: not UTF-8 text", invalid_code) from e
+        raise ConfigFileError(f"Invalid JSON in {path}: not UTF-8 text. {recover}", invalid_code) from e
     except PermissionError as e:
-        raise ConfigFileError(f"Permission denied reading {path}", "config_unreadable") from e
+        raise ConfigFileError(
+            f"Permission denied reading {path}. Check its permissions, or: {recover}",
+            "config_unreadable",
+        ) from e
     except IsADirectoryError as e:
-        raise ConfigFileError(f"Expected file but found directory: {path}", "config_unreadable") from e
+        raise ConfigFileError(
+            f"Expected file but found directory: {path}. Move or remove that directory.",
+            "config_unreadable",
+        ) from e
     except OSError as e:
-        raise ConfigFileError(f"Cannot read config file {path}: {e}", "config_unreadable") from e
+        raise ConfigFileError(f"Cannot read config file {path}: {e}. {recover}", "config_unreadable") from e
     if not isinstance(data, dict):
-        raise ConfigFileError(f"Invalid config in {path}: expected a JSON object", invalid_code)
+        raise ConfigFileError(f"Invalid config in {path}: expected a JSON object. {recover}", invalid_code)
     return data
+
+
+def _profile_recovery() -> str:
+    """How to recover from a broken profile file (CHT-2156)."""
+    profile = get_profile()
+    if not profile:
+        return "Fix or remove this file, then log in again with 'chaotic auth login'."
+    return (f"Fix or remove this file, or run 'chaotic profile delete {profile}' "
+            f"and log in again.")
 
 
 def load_global_config() -> dict:
@@ -299,7 +315,7 @@ def load_global_config() -> dict:
     ensure_global_config_dir()
     config_file = get_global_config_file()  # May raise ProfileError
     if config_file.exists():
-        return _read_config_file(config_file, "profile_invalid")
+        return _read_config_file(config_file, "profile_invalid", _profile_recovery())
     return {}
 
 
@@ -324,7 +340,7 @@ def load_local_config() -> dict:
     config_path = find_local_config()
     if config_path:
         # ConfigFileError `config_invalid` when it is not a JSON object.
-        return _read_config_file(config_path, "config_invalid")
+        return _read_config_file(config_path, "config_invalid", "Fix or remove this file.")
     return {}
 
 
@@ -784,6 +800,24 @@ def list_profiles() -> list[str]:
             # Return empty list if we can't read the directory
             return []
     return sorted(profiles)
+
+
+def unreadable_profiles() -> list[str]:
+    """Profile names whose ~/.chaotic/{name}.json exists but is not a
+    regular file (a directory, say), which list_profiles() leaves out
+    (CHT-2156). `profile show` and `profile list` name them so the user
+    learns why, rather than being told the profile does not exist. Not
+    counted by the ambiguity check, which only counts usable profiles."""
+    names = set()
+    config_dir = get_chaotic_home()
+    try:
+        for f in config_dir.iterdir():
+            if f.suffix != ".json" or f.stem == "server" or f.is_symlink() or f.is_file():
+                continue
+            names.add("default" if f.stem in ("config", "default") else f.stem)
+    except OSError:
+        return []
+    return sorted(names)
 
 
 def get_effective_profile() -> str:

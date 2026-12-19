@@ -198,10 +198,12 @@ class TestProfiles:
     def test_list_json(self, cli_runner):
         from cli.main import cli
         with patch("cli.main.list_profiles", return_value=["default", "ops"]), \
+             patch("cli.main.unreadable_profiles", return_value=[]), \
              patch("cli.main.get_effective_profile", return_value="ops"):
             result = cli_runner.invoke(cli, ["profile", "list", "--json"])
         assert result.exit_code == 0, result.output
-        assert _json(result) == [{"name": "default", "active": False}, {"name": "ops", "active": True}]
+        assert _json(result) == [{"name": "default", "active": False, "readable": True},
+                                 {"name": "ops", "active": True, "readable": True}]
 
     def test_show_json_masks_the_key(self, cli_runner):
         from cli.main import cli
@@ -218,7 +220,8 @@ class TestProfiles:
 
     def test_show_missing_is_a_json_error(self, cli_runner):
         from cli.main import cli
-        with patch("cli.main.list_profiles", return_value=[]):
+        with patch("cli.main.list_profiles", return_value=[]), \
+             patch("cli.main.unreadable_profiles", return_value=[]):
             result = cli_runner.invoke(cli, ["profile", "show", "nope", "--json"])
         assert result.exit_code == 1
         assert _json(result)["error_code"] == "profile_not_found"
@@ -308,10 +311,11 @@ class TestReviewFollowUps:
     def test_profile_list_global_flag(self, cli_runner):
         from cli.main import cli
         with patch("cli.main.list_profiles", return_value=["default"]), \
+             patch("cli.main.unreadable_profiles", return_value=[]), \
              patch("cli.main.get_effective_profile", return_value="default"):
             result = cli_runner.invoke(cli, ["--json", "profile", "list"])
         assert result.exit_code == 0, result.output
-        assert _json(result) == [{"name": "default", "active": True}]
+        assert _json(result) == [{"name": "default", "active": True, "readable": True}]
 
     def test_template_export_to_a_file_says_where(self, cli_runner, tmp_path):
         from cli.main import cli

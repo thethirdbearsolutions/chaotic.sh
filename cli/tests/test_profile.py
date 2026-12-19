@@ -815,3 +815,113 @@ class TestCorruptProfileFile:
             load_local_config()
         assert exc.value.error_code == "config_invalid"
         assert str(project / ".chaotic") in exc.value.format_message()
+
+    def test_message_says_how_to_recover(self, corrupt):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, ["profile", "show", "alice", "--json"])
+
+        assert json.loads(result.stdout)["error"].endswith(
+            "Fix or remove this file, or run 'chaotic profile delete alice' and log in again.")
+
+    def test_default_profile_recovery_is_log_in_again(self, corrupt):
+        from cli.main import cli
+
+        (corrupt / "config.json").write_text("{")
+        (corrupt / "alice.json").unlink()
+        result = CliRunner().invoke(cli, ["profile", "current", "--json"])
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_invalid"
+        assert str(corrupt / "config.json") in body["error"]
+        assert body["error"].endswith(
+            "Fix or remove this file, then log in again with 'chaotic auth login'.")
+
+    def test_local_config_recovery(self, corrupt, tmp_path, monkeypatch):
+        from cli.config import ConfigFileError, load_local_config
+
+        project = tmp_path / "proj"
+        project.mkdir()
+        (project / ".git").mkdir()
+        (project / ".chaotic").write_text("[1]")
+        monkeypatch.chdir(project)
+        with pytest.raises(ConfigFileError) as exc:
+            load_local_config()
+        assert exc.value.error_code == "config_invalid"
+        assert exc.value.format_message().endswith("expected a JSON object. Fix or remove this file.")
+
+
+class TestProfilePathNotAFile:
+    """A ~/.chaotic/{name}.json that is a directory is reported as
+    unreadable by every profile command, never as "not found"
+    (CHT-2156)."""
+
+    @pytest.fixture
+    def bob_dir(self, temp_chaotic_home):
+        from cli.config import set_profile
+        (temp_chaotic_home / "config.json").write_text('{}')
+        (temp_chaotic_home / "bob.json").mkdir()
+        set_profile(None)
+        with patch('cli.config.get_chaotic_home', return_value=temp_chaotic_home), \
+             patch('cli.config.GLOBAL_CONFIG_DIR', temp_chaotic_home), \
+             patch.dict(os.environ, {}, clear=True):
+            yield temp_chaotic_home
+        set_profile(None)
+
+    @pytest.mark.parametrize("args", [
+        ["profile", "show", "bob", "--json"],
+        ["--json", "profile", "show", "bob"],
+        ["-p", "bob", "profile", "current", "--json"],
+    ])
+    def test_show_and_current_say_unreadable(self, bob_dir, args):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "config_unreadable"
+        assert body["error"] == (f"Expected file but found directory: {bob_dir / 'bob.json'}. "
+                                 "Move or remove that directory.")
+
+    def test_show_text_is_one_line(self, bob_dir):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, ["profile", "show", "bob"])
+
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error: Expected file but found directory: ")
+        assert "not found" not in result.stderr
+
+    def test_list_marks_it(self, bob_dir):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, ["profile", "list", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == [
+            {"name": "bob", "active": False, "readable": False},
+            {"name": "default", "active": True, "readable": True},
+        ]
+
+        result = CliRunner().invoke(cli, ["profile", "list"])
+        assert result.exit_code == 0
+        assert "bob (unreadable: not a file)" in result.output
+
+    def test_not_counted_as_a_second_profile(self, bob_dir):
+        """The ambiguity check counts usable profiles only: a stray
+        directory does not make every command demand --profile."""
+        from cli.config import check_profile_ambiguity, list_profiles, unreadable_profiles
+
+        assert list_profiles() == ["default"]
+        assert unreadable_profiles() == ["bob"]
+        check_profile_ambiguity()  # does not raise
+
+    def test_unknown_name_is_still_not_found(self, bob_dir):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, ["profile", "show", "carol", "--json"])
+
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "profile_not_found"
