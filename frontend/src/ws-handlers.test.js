@@ -101,6 +101,7 @@ vi.mock('./documents.js', () => ({
     refreshDocumentDetailIfViewing: vi.fn(),
     handleRemoteDocumentDeleted: vi.fn(),
     openDetailDocumentId: vi.fn(() => null),
+    noteSprintChanged: vi.fn(),
 }));
 
 // Mock epics.js (CHT-1226)
@@ -130,7 +131,7 @@ import { loadBoard, scheduleBoardRefresh } from './board.js';
 import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds } from './sprints.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
-import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted } from './documents.js';
+import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, noteSprintChanged } from './documents.js';
 import { loadEpics } from './epics.js';
 import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent } from './inbox.js';
 import { navigateTo } from './router.js';
@@ -950,6 +951,13 @@ describe('ws-handlers.js', () => {
     });
 
     describe('sprint', () => {
+        it('passes a renamed sprint to the Documents list on any view (CHT-2171)', () => {
+            getCurrentView.mockReturnValue('documents');
+            const sprint = { id: 's1', name: 'Renamed' };
+            dispatch({ type: 'updated', entity: 'sprint', data: sprint });
+            expect(noteSprintChanged).toHaveBeenCalledWith(sprint);
+        });
+
         it('reloads sprints list when on sprints view with no detail open', () => {
             getCurrentView.mockReturnValue('sprints');
             getCurrentSprintDetail.mockReturnValue(null);

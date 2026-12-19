@@ -35,6 +35,91 @@ let docDetailAbortController = null;  // Cleanup for document detail listeners (
 let detailNavPrevId = null;  // Prev document id for keyboard nav (CHT-1213)
 let detailNavNextId = null;  // Next document id for keyboard nav (CHT-1213)
 
+// Sprint names by id, so a sprint document's badge and its group header
+// show the sprint's name, not a bare "Sprint": the document list response
+// carries only sprint_id (CHT-2171). Filled from every sprint list this
+// module fetches and from sprint websocket events; sprintIdsLooked records
+// the ids being looked up or known to be gone, so such an id is not
+// fetched again on every render.
+const sprintNames = new Map();
+const sprintIdsLooked = new Set();
+
+function rememberSprintNames(sprints) {
+  if (!Array.isArray(sprints)) return;
+  for (const s of sprints) {
+    if (s?.id && s.name) sprintNames.set(s.id, s.name);
+  }
+}
+
+function sprintLabel(sprintId) {
+  return sprintNames.get(sprintId) || 'Sprint';
+}
+
+function paintSprintNames() {
+  document.querySelectorAll('#documents-list [data-sprint-id]').forEach(el => {
+    const name = sprintNames.get(el.dataset.sprintId);
+    if (name) el.textContent = name;
+  });
+}
+
+/**
+ * A sprint was created, renamed or closed elsewhere (the sprint websocket
+ * event, whose payload is the sprint): keep its name current, and rename
+ * it in the Documents list if shown (CHT-2171).
+ * @param {{id?: string, name?: string}} sprint
+ */
+export function noteSprintChanged(sprint) {
+  if (!sprint?.id || !sprint.name) return;
+  sprintNames.set(sprint.id, sprint.name);
+  sprintIdsLooked.delete(sprint.id);
+  paintSprintNames();
+}
+
+/** Test-only: forget every sprint name and lookup (CHT-2171). */
+export function _resetSprintNamesForTest() {
+  sprintNames.clear();
+  sprintIdsLooked.clear();
+}
+
+/**
+ * Name the sprints of the shown sprint documents that have no known name,
+ * then write the names into the rendered badges and group headers in place
+ * (no re-render, so a selection made meanwhile is kept) (CHT-2171).
+ * One sprint list per project first; the list holds only a project's
+ * newest sprints, so an id it does not name is fetched by itself, and only
+ * a 404 for it marks it as gone. Any other failure is retried on the next
+ * render.
+ */
+async function resolveSprintNames(docs) {
+  const wanted = new Map(); // project_id ('' if none) -> sprint ids to name
+  for (const doc of docs) {
+    const sid = doc.sprint_id;
+    if (!sid || sprintNames.has(sid) || sprintIdsLooked.has(sid)) continue;
+    const pid = doc.project_id || '';
+    if (!wanted.has(pid)) wanted.set(pid, new Set());
+    wanted.get(pid).add(sid);
+    sprintIdsLooked.add(sid);
+  }
+  if (wanted.size === 0) return;
+  await Promise.all([...wanted.entries()].map(async ([projectId, ids]) => {
+    if (projectId) {
+      try {
+        rememberSprintNames(await api.getSprints(projectId));
+      } catch {
+        // Fall through: each id is fetched by itself below.
+      }
+    }
+    await Promise.all([...ids].filter(id => !sprintNames.has(id)).map(async id => {
+      try {
+        rememberSprintNames([await api.getSprint(id)]);
+      } catch (e) {
+        if (e?.status !== 404) sprintIdsLooked.delete(id); // try again next render
+      }
+    }));
+  }));
+  paintSprintNames();
+}
+
 // Which document is currently open in the detail view, if any (CHT-1213).
 // Used by ws-handlers.js to decide whether to live-refresh the open detail
 // on a remote change, WITHOUT the getCurrentView() === '<x>-detail' dead-code
@@ -519,7 +604,7 @@ function renderDocumentCard(doc) {
       ${labelsHtml}
       <div class="grid-item-description">${doc.content ? escapeHtml(stripMarkdown(doc.content).substring(0, 100)) + '...' : 'No content'}</div>
       <div class="grid-item-footer">
-        <span>${doc.project_id ? '' : '<span class="badge badge-secondary" title="Team-wide document">Global</span> '}${doc.sprint_id ? '<span class="badge badge-info" title="Sprint document">Sprint</span> ' : ''}${doc.author_name ? `By ${escapeHtml(doc.author_name)} \u00B7 ` : ''}Updated ${new Date(doc.updated_at).toLocaleDateString()}</span>
+        <span>${doc.project_id ? '' : '<span class="badge badge-secondary" title="Team-wide document">Global</span> '}${doc.sprint_id ? `<span class="badge badge-info" title="Sprint document" data-sprint-id="${escapeAttr(doc.sprint_id)}">${escapeHtml(sprintLabel(doc.sprint_id))}</span> ` : ''}${doc.author_name ? `By ${escapeHtml(doc.author_name)} \u00B7 ` : ''}Updated ${new Date(doc.updated_at).toLocaleDateString()}</span>
       </div>
     </div>
   `;
@@ -540,7 +625,7 @@ function renderDocumentListItem(doc) {
     scopeBadges.push('<span class="badge badge-secondary badge-small">Global</span>');
   }
   if (doc.sprint_id) {
-    scopeBadges.push('<span class="badge badge-info badge-small">Sprint</span>');
+    scopeBadges.push(`<span class="badge badge-info badge-small" title="Sprint document" data-sprint-id="${escapeAttr(doc.sprint_id)}">${escapeHtml(sprintLabel(doc.sprint_id))}</span>`);
   }
 
   const snippet = doc.content ? stripMarkdown(doc.content).substring(0, 80) : 'No content';
@@ -611,6 +696,7 @@ export function renderDocuments(groupBy = '', viewMode = 'list') {
   if (!groupBy) {
     // No grouping - render flat list or grid
     list.innerHTML = `<div class="${containerClass}">${docsToRender.map(renderItem).join('')}</div>`;
+    void resolveSprintNames(docsToRender);
     return;
   }
 
@@ -619,7 +705,7 @@ export function renderDocuments(groupBy = '', viewMode = 'list') {
   const projects = getProjects();
 
   docsToRender.forEach(doc => {
-    let groupKey, groupLabel;
+    let groupKey, groupLabel, groupSprintId = null;
     if (groupBy === 'project') {
       groupKey = doc.project_id || '__global__';
       if (groupKey === '__global__') {
@@ -630,10 +716,11 @@ export function renderDocuments(groupBy = '', viewMode = 'list') {
       }
     } else if (groupBy === 'sprint') {
       groupKey = doc.sprint_id || '__no_sprint__';
-      groupLabel = doc.sprint_id ? `Sprint` : 'No Sprint';
+      groupLabel = doc.sprint_id ? sprintLabel(doc.sprint_id) : 'No Sprint';
+      groupSprintId = doc.sprint_id || null;
     }
     if (!groups[groupKey]) {
-      groups[groupKey] = { label: groupLabel, docs: [] };
+      groups[groupKey] = { label: groupLabel, sprintId: groupSprintId, docs: [] };
     }
     groups[groupKey].docs.push(doc);
   });
@@ -645,7 +732,7 @@ export function renderDocuments(groupBy = '', viewMode = 'list') {
     html += `
       <div class="doc-group">
         <div class="doc-group-header">
-          <span class="doc-group-title">${escapeHtml(group.label)}</span>
+          <span class="doc-group-title"${group.sprintId ? ` data-sprint-id="${escapeAttr(group.sprintId)}"` : ''}>${escapeHtml(group.label)}</span>
           <span class="doc-group-count">${group.docs.length}</span>
         </div>
         <div class="${groupContentClass}">
@@ -655,6 +742,7 @@ export function renderDocuments(groupBy = '', viewMode = 'list') {
     `;
   }
   list.innerHTML = html;
+  void resolveSprintNames(docsToRender);
 }
 
 /**
@@ -1256,7 +1344,7 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
  * @param {string} projectId - The selected project ID
  * @param {string} selectedSprintId - Optional: pre-select this sprint
  */
-async function updateSprintDropdown(selectId, projectId, selectedSprintId = null, selectActiveSprint = false) {
+async function updateSprintDropdown(selectId, projectId, selectedSprintId = null) {
   const sprintSelect = document.getElementById(selectId);
   if (!sprintSelect) return;
 
@@ -1268,14 +1356,11 @@ async function updateSprintDropdown(selectId, projectId, selectedSprintId = null
 
   try {
     const sprints = await api.getSprints(projectId);
-    // If selectActiveSprint is true and no selectedSprintId provided, find the active sprint
-    let sprintToSelect = selectedSprintId;
-    if (selectActiveSprint && !selectedSprintId) {
-      const activeSprint = sprints.find(s => s.status === 'active');
-      if (activeSprint) {
-        sprintToSelect = activeSprint.id;
-      }
-    }
+    rememberSprintNames(sprints);
+    // Only an explicitly passed sprint is preselected: the field is
+    // optional, so the plain Create Document dialog starts at None rather
+    // than the active sprint (CHT-2171).
+    const sprintToSelect = selectedSprintId;
     const sprintOptions = sprints.map(s =>
       `<option value="${s.id}" ${s.id === sprintToSelect ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
     ).join('');
@@ -1457,9 +1542,11 @@ export async function showCreateDocumentModal() {
   showModal();
   wireDocumentModalDraft('new');
 
-  // If a project is pre-selected, load its sprints with active sprint selected
+  // If a project is pre-selected, load its sprints; none is selected, since
+  // the field is optional (CHT-2171). The sprint page's Create Sprint
+  // Document dialog is the one that preselects a sprint.
   if (currentProjectId) {
-    await updateSprintDropdown('doc-sprint', currentProjectId, null, true);
+    await updateSprintDropdown('doc-sprint', currentProjectId);
   }
 }
 
