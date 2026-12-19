@@ -714,3 +714,104 @@ class TestAmbiguityUnderJson:
         assert result.exit_code == 1
         assert result.stdout == ""
         assert "Multiple profiles found" in result.stderr
+
+
+class TestCorruptProfileFile:
+    """A profile file that is not a JSON object is one error naming the
+    file, exit 1, from every profile command: never a traceback, and never
+    reported as an unconfigured profile (CHT-2156)."""
+
+    @pytest.fixture
+    def corrupt(self, temp_chaotic_home):
+        from cli.config import set_profile
+        (temp_chaotic_home / "config.json").write_text('{}')
+        (temp_chaotic_home / "alice.json").write_text('{"api_key": ')
+        set_profile(None)
+        with patch('cli.config.get_chaotic_home', return_value=temp_chaotic_home), \
+             patch('cli.config.GLOBAL_CONFIG_DIR', temp_chaotic_home), \
+             patch.dict(os.environ, {}, clear=True):
+            yield temp_chaotic_home
+        set_profile(None)
+
+    TEXT_COMMANDS = [
+        ["profile", "show", "alice"],
+        ["-p", "alice", "profile", "current"],
+        ["-p", "alice", "profile", "update", "--bio", "x"],
+    ]
+
+    @pytest.mark.parametrize("args", TEXT_COMMANDS)
+    def test_text_is_one_line_naming_the_file(self, corrupt, args):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)  # not the RuntimeError
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error: Invalid JSON in ")
+        assert str(corrupt / "alice.json") in result.stderr
+        assert "Auth: Not configured" not in result.output
+
+    @pytest.mark.parametrize("args", [
+        ["profile", "show", "alice", "--json"],
+        ["--json", "profile", "show", "alice"],
+        ["-p", "alice", "profile", "current", "--json"],
+        ["--json", "-p", "alice", "profile", "current"],
+        ["-p", "alice", "profile", "update", "--json", "--bio", "x"],
+    ])
+    def test_json_is_one_error_object(self, corrupt, args):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_invalid"
+        assert str(corrupt / "alice.json") in body["error"]
+        assert "auth" not in body
+
+    def test_json_array_is_invalid_too(self, corrupt):
+        """Valid JSON that is not an object used to crash on `.get`."""
+        from cli.main import cli
+
+        (corrupt / "alice.json").write_text('[]')
+        result = CliRunner().invoke(cli, ["profile", "show", "alice", "--json"])
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_invalid"
+        assert "expected a JSON object" in body["error"]
+
+    def test_unreadable_profile_has_its_own_code(self, corrupt):
+        from cli.main import cli
+
+        (corrupt / "alice.json").unlink()
+        (corrupt / "alice.json").mkdir()  # exists, but cannot be read as a file
+        result = CliRunner().invoke(cli, ["-p", "alice", "profile", "current", "--json"])
+
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "config_unreadable"
+
+    def test_in_process_callers_get_a_specific_exception(self, corrupt):
+        """Still a RuntimeError for old callers, but its own type, with
+        its code."""
+        from cli.config import ConfigFileError, load_global_config, set_profile
+
+        set_profile("alice")
+        with pytest.raises(ConfigFileError) as exc:
+            load_global_config()
+        assert isinstance(exc.value, RuntimeError)
+        assert exc.value.exit_code == 1 and exc.value.error_code == "profile_invalid"
+
+    def test_corrupt_local_config_is_config_invalid(self, corrupt, tmp_path, monkeypatch):
+        from cli.config import ConfigFileError, load_local_config
+
+        project = tmp_path / "proj"
+        project.mkdir()
+        (project / ".git").mkdir()
+        (project / ".chaotic").write_text("not json")
+        monkeypatch.chdir(project)
+        with pytest.raises(ConfigFileError) as exc:
+            load_local_config()
+        assert exc.value.error_code == "config_invalid"
+        assert str(project / ".chaotic") in exc.value.format_message()

@@ -22,6 +22,8 @@ import threading
 import time
 from pathlib import Path
 
+import click
+
 
 # Module-level profile setting (set by CLI --profile flag)
 _current_profile: str | None = None
@@ -249,6 +251,40 @@ def ensure_global_config_dir():
     GLOBAL_CONFIG_DIR.mkdir(mode=0o700, exist_ok=True)
 
 
+class ConfigFileError(click.ClickException, RuntimeError):
+    """A config or profile file that exists but cannot be used: not JSON,
+    not a JSON object, or unreadable (CHT-2156). A ClickException, so every
+    command reports it as one line naming the file and exits 1, and under
+    --json as one object with `error_code`, wherever it is raised; never a
+    traceback. Still a RuntimeError for callers written against the old type."""
+
+    def __init__(self, message: str, error_code: str):
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def _read_config_file(path: Path, invalid_code: str) -> dict:
+    """The JSON object in `path`, or ConfigFileError: `invalid_code` when
+    the file holds something else, `config_unreadable` when it cannot be
+    read at all."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except json.JSONDecodeError as e:
+        raise ConfigFileError(f"Invalid JSON in {path}: {e}", invalid_code) from e
+    except UnicodeDecodeError as e:
+        raise ConfigFileError(f"Invalid JSON in {path}: not UTF-8 text", invalid_code) from e
+    except PermissionError as e:
+        raise ConfigFileError(f"Permission denied reading {path}", "config_unreadable") from e
+    except IsADirectoryError as e:
+        raise ConfigFileError(f"Expected file but found directory: {path}", "config_unreadable") from e
+    except OSError as e:
+        raise ConfigFileError(f"Cannot read config file {path}: {e}", "config_unreadable") from e
+    if not isinstance(data, dict):
+        raise ConfigFileError(f"Invalid config in {path}: expected a JSON object", invalid_code)
+    return data
+
+
 def load_global_config() -> dict:
     """Load global configuration.
 
@@ -257,22 +293,13 @@ def load_global_config() -> dict:
 
     Raises:
         ProfileError: If profile name is invalid.
-        RuntimeError: If config file exists but cannot be read or parsed.
+        ConfigFileError: If the file exists but cannot be read
+            (`config_unreadable`) or is not a JSON object (`profile_invalid`).
     """
     ensure_global_config_dir()
     config_file = get_global_config_file()  # May raise ProfileError
     if config_file.exists():
-        try:
-            with open(config_file) as f:
-                return json.load(f)
-        except json.JSONDecodeError as e:
-            raise RuntimeError(f"Invalid JSON in {config_file}: {e}")
-        except PermissionError:
-            raise RuntimeError(f"Permission denied reading {config_file}")
-        except IsADirectoryError:
-            raise RuntimeError(f"Expected file but found directory: {config_file}")
-        except OSError as e:
-            raise RuntimeError(f"Cannot read config file {config_file}: {e}")
+        return _read_config_file(config_file, "profile_invalid")
     return {}
 
 
@@ -296,11 +323,8 @@ def load_local_config() -> dict:
     """Load local (project) configuration by walking up directory tree."""
     config_path = find_local_config()
     if config_path:
-        try:
-            with open(config_path) as f:
-                return json.load(f)
-        except json.JSONDecodeError as e:
-            raise RuntimeError(f"Invalid JSON in {config_path}: {e}")
+        # ConfigFileError `config_invalid` when it is not a JSON object.
+        return _read_config_file(config_path, "config_invalid")
     return {}
 
 
