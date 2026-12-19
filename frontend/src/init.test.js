@@ -15,7 +15,10 @@ vi.mock('./boot-cache.js', () => ({
     userIdFromToken: vi.fn((t) => t),
 }));
 vi.mock('./storage.js', () => ({ getToken: vi.fn(() => null) }));
-vi.mock('./onboarding.js', () => ({ showOnboarding: vi.fn(), hasCompletedOnboarding: vi.fn(() => true) }));
+vi.mock('./onboarding.js', () => ({
+    showOnboarding: vi.fn(), hasCompletedOnboarding: vi.fn(() => true),
+    hasPendingOnboarding: vi.fn(() => false), resumeOnboardingIfPending: vi.fn(() => Promise.resolve(false)),
+}));
 vi.mock('./router.js', () => ({ initRouter: vi.fn(), primeRoute: vi.fn() }));
 vi.mock('./oauth-consent.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -47,7 +50,7 @@ import { getCurrentUser, setCurrentUser, setCurrentView, getCurrentView } from '
 import { loadTeams, getTeams, selectTeam } from './teams.js';
 import { showConsent } from './oauth-consent.js';
 import { initRouter, primeRoute } from './router.js';
-import { showOnboarding, hasCompletedOnboarding } from './onboarding.js';
+import { showOnboarding, hasCompletedOnboarding, hasPendingOnboarding, resumeOnboardingIfPending } from './onboarding.js';
 
 describe('initApp', () => {
     beforeEach(() => {
@@ -129,6 +132,24 @@ describe('initApp', () => {
             await initApp();
             expect(showOnboarding).toHaveBeenCalled();
             expect(initRouter).not.toHaveBeenCalled();
+        });
+
+        // CHT-2170: a reload after the wizard's team step resumes it.
+        it('waits while the wizard resumes at its project step', async () => {
+            getTeams.mockReturnValue([{ id: 't1' }]);
+            resumeOnboardingIfPending.mockResolvedValueOnce(true);
+            await initApp();
+            expect(resumeOnboardingIfPending).toHaveBeenCalledWith([{ id: 't1' }]);
+            expect(selectTeam).not.toHaveBeenCalled();
+            expect(initRouter).not.toHaveBeenCalled();
+        });
+
+        it('boots into the team when there is no wizard to resume', async () => {
+            getTeams.mockReturnValue([{ id: 't1' }]);
+            resumeOnboardingIfPending.mockResolvedValueOnce(false);
+            await initApp();
+            expect(selectTeam).toHaveBeenCalledWith({ id: 't1' }, true);
+            expect(initRouter).toHaveBeenCalledTimes(1);
         });
 
         it('is not installed on the consent page', async () => {
@@ -371,6 +392,16 @@ describe('boot cache (CHT-1972)', () => {
         await initApp({ teamId: 't1', snapshot });
         expect(loadTeams).toHaveBeenCalled();
         expect(selectTeam).not.toHaveBeenCalledWith(expect.anything(), true, expect.anything());
+    });
+
+    it('is not painted from while the wizard waits to resume (CHT-2170)', async () => {
+        hasPendingOnboarding.mockReturnValue(true);
+        getTeams.mockReturnValue(teams);
+        resumeOnboardingIfPending.mockResolvedValueOnce(true);
+        await initApp({ snapshot });
+        expect(loadTeams).toHaveBeenCalled();
+        expect(selectTeam).not.toHaveBeenCalled();
+        expect(resumeOnboardingIfPending).toHaveBeenCalledWith(teams);
     });
 
     it('saves the user, teams and team data', async () => {

@@ -4,7 +4,11 @@
  */
 
 import { api } from './api.js';
-import { isOnboardingComplete, setOnboardingComplete, clearOnboarding } from './storage.js';
+import {
+    isOnboardingComplete, setOnboardingComplete, clearOnboarding,
+    getOnboardingTeam, setOnboardingTeam, clearOnboardingTeam,
+} from './storage.js';
+import { getCurrentUser } from './state.js';
 import { registerActions } from './event-delegation.js';
 import { initApp } from './init.js';
 
@@ -15,12 +19,68 @@ let createdProject = null;
 let createdIssue = null;
 let tourMode = false;
 
+// Index of the "Create Your First Project" step in getSetupSteps().
+const PROJECT_STEP = 2;
+
 export function hasCompletedOnboarding() {
     return isOnboardingComplete();
 }
 
 export function markOnboardingComplete() {
     setOnboardingComplete();
+    clearOnboardingTeam();
+}
+
+function currentUserId() {
+    return getCurrentUser()?.id ?? null;
+}
+
+/**
+ * The team this user created in the wizard before a reload cut it short
+ * at the project step (CHT-2170), or null. A marker left by another
+ * user of this browser is not theirs to resume.
+ */
+function pendingOnboardingTeamId() {
+    if (isOnboardingComplete()) return null;
+    const pending = getOnboardingTeam();
+    if (!pending || pending.userId !== currentUserId()) return null;
+    return pending.teamId;
+}
+
+/** True while a reload should bring the wizard back (CHT-2170). */
+export function hasPendingOnboarding() {
+    return pendingOnboardingTeamId() !== null;
+}
+
+/**
+ * Bring the setup wizard back at its project step when the user created
+ * a team in it and reloaded before creating a project (CHT-2170). A user
+ * who skipped the wizard has it marked complete and is never shown it
+ * again; a marker whose team is gone, or now has a project, is dropped.
+ * @param {Array<{id: string}>} teams - the user's teams, freshly loaded
+ * @returns {Promise<boolean>} whether the wizard is now showing
+ */
+export async function resumeOnboardingIfPending(teams) {
+    const teamId = pendingOnboardingTeamId();
+    if (!teamId) return false;
+    const team = (teams || []).find((t) => t.id === teamId);
+    if (!team) {
+        clearOnboardingTeam();
+        return false;
+    }
+    let projects;
+    try {
+        projects = await api.getProjects(team.id);
+    } catch {
+        // Unknown: boot the app as usual, and keep the marker for next time.
+        return false;
+    }
+    if (Array.isArray(projects) && projects.length > 0) {
+        clearOnboardingTeam();
+        return false;
+    }
+    openWizard({ step: PROJECT_STEP, team });
+    return true;
 }
 
 function suggestKey(name) {
@@ -325,6 +385,7 @@ async function onboardingCreateTeam(event) {
 
     try {
         createdTeam = await api.createTeam({ name, key });
+        setOnboardingTeam(currentUserId(), createdTeam.id);
         currentStep++;
         renderStep();
     } catch (e) {
@@ -343,6 +404,7 @@ async function onboardingCreateProject(event) {
 
     try {
         createdProject = await api.createProject(createdTeam.id, { name, key });
+        clearOnboardingTeam();
         currentStep++;
         renderStep();
     } catch (e) {
@@ -369,9 +431,13 @@ async function onboardingCreateIssue(event) {
 }
 
 export function showOnboarding(isTourMode = false) {
-    tourMode = isTourMode;
-    currentStep = 0;
-    createdTeam = null;
+    openWizard({ tour: isTourMode });
+}
+
+function openWizard({ tour = false, step = 0, team = null } = {}) {
+    tourMode = tour;
+    currentStep = step;
+    createdTeam = team;
     createdProject = null;
     createdIssue = null;
     createOverlay();

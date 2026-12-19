@@ -18,7 +18,7 @@ import { getAgents } from './agents.js';
 import { exportIssueStore, onQueryWritten } from './issue-store.js';
 import { clearSnapshot, writeSnapshot, userIdFromToken } from './boot-cache.js';
 import { getToken } from './storage.js';
-import { showOnboarding, hasCompletedOnboarding } from './onboarding.js';
+import { showOnboarding, hasCompletedOnboarding, hasPendingOnboarding, resumeOnboardingIfPending } from './onboarding.js';
 import { consentRequestId, showConsent } from './oauth-consent.js';
 import { hideInvite, isInviteAddress, showInvite, showMissingToken, takeInviteToken } from './invite.js';
 import { initRouter, primeRoute } from './router.js';
@@ -111,7 +111,10 @@ export async function initApp({ teamId, teamsRequest = null, snapshot = null } =
     updateUserInfo();
     startSavingSnapshots();
 
-    const cachedTeam = !teamId && snapshot?.teams?.find?.((t) => t.id === snapshot.teamId);
+    // A wizard cut short by a reload (CHT-2170) resumes from fresh
+    // teams, not the boot cache.
+    const cachedTeam = !teamId && !hasPendingOnboarding()
+        && snapshot?.teams?.find?.((t) => t.id === snapshot.teamId);
     if (cachedTeam) {
         await bootFromSnapshot(snapshot, cachedTeam, teamsRequest);
         return;
@@ -123,6 +126,9 @@ export async function initApp({ teamId, teamsRequest = null, snapshot = null } =
         showOnboarding();
         return;
     }
+    // Reloaded after the wizard's team step: back to its project step
+    // (CHT-2170). Finishing or skipping calls initApp again.
+    if (teams.length > 0 && await resumeOnboardingIfPending(teams)) return;
     // primeRoute() left no view current; with no team to load, nothing
     // routes, so restore the old default (PR #506 review M3).
     if (teams.length === 0) setCurrentView('my-issues');
