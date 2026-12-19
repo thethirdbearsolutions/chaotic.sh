@@ -8,7 +8,7 @@ import { escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getSavedProject, setSavedProject } from './storage.js';
 import { getCurrentTeam, getCurrentProject, setCurrentProject, setCurrentProjectQuietly, getCurrentView, setCurrentView, subscribe } from './state.js';
-import { updateUrlWithProject, canonicalizeProjectParam } from './url-helpers.js';
+import { updateUrlWithProject, canonicalizeProjectParam, ENTRY_PROJECT_KEY } from './url-helpers.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo, saveScrollPosition, syncAllNavHrefs } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
@@ -124,12 +124,6 @@ export function followDetailProject(projectId, { kind, refs = [] } = {}) {
   }
 }
 
-/**
- * The history state key an entry's project is kept under (CHT-2161):
- * the project id, or null for "All projects".
- */
-export const ENTRY_PROJECT_KEY = 'project';
-
 function isPlainState(state) {
   return state !== null && typeof state === 'object' && !Array.isArray(state);
 }
@@ -240,8 +234,11 @@ subscribe((key, newValue) => {
 
   // Update URL
   updateUrlWithProject(newValue || '');
-  // And the entry's record of it, which Back restores (CHT-2161).
-  recordEntryProject(newValue);
+  // And the entry's record of it, which Back restores (CHT-2161). A null
+  // is recorded only when it is "All projects" chosen on purpose, not one
+  // set while a team's projects load: that one would win over the saved
+  // project once they have loaded (chooseCurrentProject).
+  if (newValue || getSavedProject() === ALL_PROJECTS) recordEntryProject(newValue);
 });
 
 /**
@@ -430,7 +427,7 @@ export async function loadProjects() {
 
 /**
  * Initialize currentProject from the projects list: keep it if valid,
- * else URL > saved > first. A saved "All projects" keeps it empty. Also
+ * else the history entry's recorded project > URL > saved > first. A saved "All projects" keeps it empty. Also
  * used when the boot cache (CHT-1972) supplies the list.
  */
 export function chooseCurrentProject() {
@@ -442,6 +439,19 @@ export function chooseCurrentProject() {
   // A team with no projects (new, or its last one deleted): no project
   // filter, or the previous team's project would stay current (CHT-1976).
   if (projects.length === 0) {
+    if (current) setCurrentProject(null);
+    return;
+  }
+  // A full load of an entry that recorded its project (a reload, Back
+  // across documents) restores that project, All included, instead of
+  // recording the saved one over it (CHT-2161).
+  const recorded = recordedEntryProject(history.state);
+  if (recorded) {
+    setCurrentProject(recorded);
+    return;
+  }
+  if (recorded === null) {
+    setSavedProject(ALL_PROJECTS);
     if (current) setCurrentProject(null);
     return;
   }

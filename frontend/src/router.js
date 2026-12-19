@@ -6,7 +6,7 @@
  */
 
 import { getCurrentView, setCurrentView, getCurrentProject } from './state.js';
-import { projectUrlParam } from './url-helpers.js';
+import { projectUrlParam, keepEntryProject } from './url-helpers.js';
 import { ISSUES_FILTER_PARAMS } from './issue-filter-keys.js';
 
 // View handler registry: { viewName: loadFunction }
@@ -311,7 +311,7 @@ export function handleRoute() {
         if (routeAliases[view]) {
             if (parts.length === 1 && rewrittenAliases.has(view)) {
                 const query = aliasQuery[view] || window.location.search.slice(1);
-                history.replaceState({ view: routeAliases[view] }, '', `/${routeAliases[view]}${query ? `?${query}` : ''}`);
+                history.replaceState(keepEntryProject({ view: routeAliases[view] }), '', `/${routeAliases[view]}${query ? `?${query}` : ''}`);
             }
             view = routeAliases[view];
         }

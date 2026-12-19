@@ -154,7 +154,7 @@ vi.mock('./select-picker.js', () => ({
     isSelectPickerOpen: vi.fn(() => false),
     closeSelectPicker: vi.fn(() => false),
 }));
-vi.mock('./url-helpers.js', () => ({ getProjectFromUrl: vi.fn() }));
+vi.mock('./url-helpers.js', () => ({ getProjectFromUrl: vi.fn(), keepEntryProject: (s) => s }));
 vi.mock('./onboarding.js', () => ({ resetOnboarding: vi.fn() }));
 vi.mock('./sprints.js', () => ({
     loadSprints: vi.fn(),
@@ -486,6 +486,38 @@ describe('app.js router configuration', () => {
                 getCurrentProject.mockReturnValue(null);
                 routerConfig.restoreProject({ fromHistory: true });
                 expect(adoptProjectFromHistory).not.toHaveBeenCalled();
+            } finally {
+                recordedEntryProject.mockImplementation(() => undefined);
+                history.replaceState(null, '', '/');
+            }
+        });
+
+        it('on a full load of an entry that recorded its project, adopts it instead of overwriting it (CHT-2161)', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects, adoptProjectFromHistory, recordedEntryProject, recordEntryProject, chooseAllProjects } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            // Back across documents into an entry left on All: boot chose
+            // the saved project (ENG) and the address names none.
+            getProjectFromUrl.mockReturnValue('p-eng');
+            getCurrentProject.mockReturnValue('p-eng');
+            getProjects.mockReturnValue([{ id: 'p-app' }, { id: 'p-eng' }]);
+            recordedEntryProject.mockImplementation((state) => state?.project);
+            setCurrentProject.mockClear();
+            adoptProjectFromHistory.mockClear();
+            recordEntryProject.mockClear();
+            chooseAllProjects.mockClear();
+            try {
+                history.replaceState({ view: 'board', project: null }, '', '/board');
+                routerConfig.restoreProject();
+                expect(chooseAllProjects).toHaveBeenCalledTimes(1);
+                expect(recordEntryProject).not.toHaveBeenCalled();
+                expect(adoptProjectFromHistory).not.toHaveBeenCalled();
+
+                // One left on APP: APP, and subscribers run as on any load.
+                history.replaceState({ view: 'board', project: 'p-app' }, '', '/board?project=APP');
+                routerConfig.restoreProject();
+                expect(setCurrentProject).toHaveBeenCalledWith('p-app');
+                expect(recordEntryProject).not.toHaveBeenCalled();
             } finally {
                 recordedEntryProject.mockImplementation(() => undefined);
                 history.replaceState(null, '', '/');

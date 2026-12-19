@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { getProjectFromUrl, updateUrlWithProject, canonicalizeProjectParam } from './url-helpers.js';
+import { getProjectFromUrl, updateUrlWithProject, canonicalizeProjectParam, keepEntryProject } from './url-helpers.js';
 
 // Mock the projects module. The key helpers know one project, ENG
 // (CHT-2204); any other value passes through as the real ones do.
@@ -260,5 +260,25 @@ describe('project keys in the address (CHT-2204)', () => {
             canonicalizeProjectParam();
         }
         expect(replaceStateSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('keepEntryProject (CHT-2161)', () => {
+    // Earlier tests define history.state as an own property: do the same.
+    const entry = (state) => Object.defineProperty(history, 'state', { value: state, writable: true, configurable: true });
+    afterEach(() => { delete history.state; });
+
+    it('keeps only the project the entry recorded, All included', () => {
+        entry({ personId: 'u-1', view: 'people', scrollKey: 's1', project: 'p-a' });
+        expect(keepEntryProject({ view: 'people' })).toEqual({ view: 'people', project: 'p-a' });
+        entry({ view: 'board', project: null });
+        expect(keepEntryProject({ view: 'my-issues' })).toEqual({ view: 'my-issues', project: null });
+    });
+
+    it('adds nothing when the entry recorded no project', () => {
+        entry({ view: 'people' });
+        expect(keepEntryProject({ view: 'people' })).toEqual({ view: 'people' });
+        entry(null);
+        expect(keepEntryProject({ view: 'people' })).toEqual({ view: 'people' });
     });
 });

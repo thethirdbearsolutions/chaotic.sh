@@ -34,6 +34,7 @@ import { viewIssueByPath, formatActivityText, formatActivityActor } from './issu
 import { viewDocument } from './documents.js';
 import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.js';
 import { followDetailProject } from './projects.js';
+import { keepEntryProject } from './url-helpers.js';
 
 const PAGE = 1000;
 // Ticket events shown between the messages: the newest this many.
@@ -150,7 +151,7 @@ export async function viewChannel(kind, ref, { push = true } = {}) {
         // Arrived by address or Back/Forward: show a page, not nothing
         // (PR #644 review 3). A click leaves the page it came from.
         if (!push) {
-            history.replaceState({ view: 'my-issues' }, '', '/my-issues');
+            history.replaceState(keepEntryProject({ view: 'my-issues' }), '', '/my-issues');
             navigateTo('my-issues', false);
         }
         return false;

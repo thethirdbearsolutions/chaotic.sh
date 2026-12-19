@@ -23,6 +23,7 @@ vi.mock('./ws.js', () => ({
     subscribe: vi.fn((pattern, fn) => { handlers[pattern] = fn; return () => {}; }),
 }));
 vi.mock('./state.js', () => ({ getCurrentTeam: () => ({ id: 't1' }) }));
+vi.mock('./url-helpers.js', () => ({ keepEntryProject: (s) => s }));
 vi.mock('./api.js', () => ({
     api: {
         getTeamActivities: vi.fn(),

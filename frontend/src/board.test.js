@@ -33,6 +33,7 @@ vi.mock('./assignees.js', () => ({
 }));
 
 vi.mock('./url-helpers.js', () => ({
+    keepEntryProject: (s) => s,
     getProjectFromUrl: vi.fn(() => null),
     updateUrlWithProject: vi.fn(),
 }));

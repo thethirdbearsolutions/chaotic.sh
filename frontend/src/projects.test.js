@@ -1948,6 +1948,34 @@ describe('each history entry records its project (CHT-2161)', () => {
     history.replaceState(null, '', '/');
   });
 
+  it('a full load of an entry that recorded its project chooses it over the address and the saved one', () => {
+    setCurrentProject('p-b'); // saves it
+    setCurrentProject(null);
+    history.replaceState({ view: 'board', project: 'p-a' }, '', '/board?project=ENG');
+    chooseCurrentProject();
+    expect(getCurrentProject()).toBe('p-a');
+
+    // All projects, too: and it is remembered.
+    setCurrentProject(null);
+    history.replaceState({ view: 'board', project: null }, '', '/board');
+    chooseCurrentProject();
+    expect(getCurrentProject()).toBeNull();
+    expect(getSavedProjectId()).toBeNull();
+
+    // A project the team no longer has: the address, as before.
+    setCurrentProject(null);
+    history.replaceState({ view: 'board', project: 'p-gone' }, '', '/board?project=ENG');
+    chooseCurrentProject();
+    expect(getCurrentProject()).toBe('p-b');
+  });
+
+  it('a null set while projects load is not recorded as All projects', () => {
+    setCurrentProject('p-a');
+    history.replaceState({ view: 'board', project: 'p-a' }, '', '/board');
+    setCurrentProject(null);
+    expect(history.state).toEqual({ view: 'board', project: 'p-a' });
+  });
+
   it('withEntryProject adds the project, null for All, and keeps the rest of the state', () => {
     expect(withEntryProject({ view: 'board', scrollKey: 's1' }, 'p-a')).toEqual({ view: 'board', scrollKey: 's1', project: 'p-a' });
     expect(withEntryProject({ view: 'board' }, null)).toEqual({ view: 'board', project: null });

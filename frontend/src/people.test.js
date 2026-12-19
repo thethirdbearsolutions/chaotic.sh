@@ -309,12 +309,15 @@ describe('viewPerson', () => {
   });
 
   it('points the address at the roster when a profile reached by address fails to load', async () => {
-    history.replaceState({}, '', '/people/u-sam');
+    history.replaceState({ personId: 'u-sam', view: 'people', project: null }, '', '/people/u-sam');
     api.getTeamRoster.mockRejectedValueOnce(new Error('down'));
 
     await viewPerson('u-sam', false);
 
     expect(window.location.pathname).toBe('/people');
+    // The roster entry keeps the project its entry recorded (CHT-2161),
+    // and nothing that would route it back to the profile.
+    expect(history.state).toEqual({ view: 'people', project: null });
     expect(navigateTo).toHaveBeenCalledWith('people', false);
   });
 

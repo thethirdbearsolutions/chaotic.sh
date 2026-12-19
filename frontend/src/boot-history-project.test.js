@@ -37,6 +37,9 @@ vi.mock('./api.js', () => {
         getIssueByIdentifier: vi.fn(async () => ISSUE),
         getIssue: vi.fn(async () => ISSUE),
         getTicketRitualsStatus: vi.fn(async () => ({ pending_rituals: [], completed_rituals: [] })),
+        queryIssues: vi.fn(async () => ({
+            query: { filter: null, order_by: [] }, where: '', order: '', total: 0, skip: 0, limit: 50, issues: [],
+        })),
     };
     const fallbacks = new Map();
     const api = new Proxy(overrides, {
@@ -58,6 +61,8 @@ const go = (step) => new Promise((resolve) => {
 
 const switcher = () => document.getElementById('project-switcher');
 const address = () => window.location.pathname + window.location.search;
+const issuesHref = () => document.querySelector('.sidebar-nav .nav-item[data-view="issues"]')?.getAttribute('href');
+const viewOnScreen = (view) => !document.getElementById(`${view}-view`).classList.contains('hidden');
 const boardOnScreen = () => !document.getElementById('board-view').classList.contains('hidden');
 const issueOnScreen = () => !document.getElementById('issue-detail-view').classList.contains('hidden')
     && document.querySelector('#issue-detail-content .issue-detail-title')?.textContent === ISSUE.title;
@@ -67,6 +72,7 @@ describe('Back to a page left on All projects restores All (CHT-2161)', () => {
     let router;
     let detail;
     let state;
+    let query;
 
     beforeAll(async () => {
         vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -89,6 +95,7 @@ describe('Back to a page left on All projects restores All (CHT-2161)', () => {
         router = await import('./router.js');
         detail = await import('./issue-detail-view.js');
         state = await import('./state.js');
+        query = await import('./query-view.js');
         const onReady = addListener.mock.calls.find(([type]) => type === 'DOMContentLoaded')[1];
         addListener.mockRestore();
         await onReady();
@@ -153,5 +160,63 @@ describe('Back to a page left on All projects restores All (CHT-2161)', () => {
         await go(1);
         await vi.waitFor(() => expect(address()).toBe('/board?project=ENG'));
         await vi.waitFor(() => expect(switcher().value).toBe('p-eng'));
+    });
+
+    // The tester's Issues-list repro: /issues on All -> an issue -> switch
+    // to ENG -> Back, Back landed on ENG (fixed with CHT-2160's merge:
+    // restoring saved filters no longer applies a saved project).
+    it('Back to the Issues list left on All brings back All', async () => {
+        app.switchProject('');
+        await vi.waitFor(() => expect(state.getCurrentProject()).toBeNull());
+        router.navigateTo('issues');
+        await vi.waitFor(() => expect(viewOnScreen('issues')).toBe(true));
+        expect(window.location.pathname).toBe('/issues');
+        expect(new URLSearchParams(window.location.search).get('project')).toBeNull();
+
+        await detail.viewIssue(ISSUE.id);
+        await vi.waitFor(() => expect(issueOnScreen()).toBe(true), { timeout: 2000 });
+        app.switchProject('p-eng');
+        await vi.waitFor(() => expect(new URLSearchParams(window.location.search).get('project')).toBe('ENG'));
+        expect(window.location.pathname).toBe('/issues');
+
+        await go(-1);
+        await vi.waitFor(() => expect(issueOnScreen()).toBe(true), { timeout: 2000 });
+        expect(state.getCurrentProject()).toBeNull();
+
+        await go(-1);
+        await vi.waitFor(() => expect(viewOnScreen('issues')).toBe(true), { timeout: 2000 });
+        // Let the list's own loading settle, then check it did not move.
+        await new Promise((r) => setTimeout(r, 50));
+        expect(window.location.pathname).toBe('/issues');
+        expect(new URLSearchParams(window.location.search).get('project')).toBeNull();
+        expect(state.getCurrentProject()).toBeNull();
+        expect(switcher().value).toBe('');
+        expect(issuesHref()).toBe('/issues');
+    });
+
+    // Forward onto a Query entry scoped to the whole team: the app's
+    // project was left on APP, so the Issues link named APP.
+    it('Forward onto a team-wide Query entry brings back All', async () => {
+        app.switchProject('p-app');
+        await vi.waitFor(() => expect(state.getCurrentProject()).toBe('p-app'));
+        router.navigateTo('query');
+        await vi.waitFor(() => expect(window.location.search).toContain('project=APP'));
+        await vi.waitFor(() => expect(history.state?.project).toBe('p-app'));
+
+        await query.setQueryScope('');
+        expect(window.location.search).toContain('scope=team');
+        expect(state.getCurrentProject()).toBeNull();
+        expect(history.state).toMatchObject({ view: 'query', project: null });
+
+        await go(-1);
+        await vi.waitFor(() => expect(window.location.search).toContain('project=APP'));
+        await vi.waitFor(() => expect(state.getCurrentProject()).toBe('p-app'));
+        expect(issuesHref()).toBe('/issues?project=APP');
+
+        await go(1);
+        await vi.waitFor(() => expect(window.location.search).toContain('scope=team'));
+        await vi.waitFor(() => expect(state.getCurrentProject()).toBeNull());
+        expect(history.state).toMatchObject({ view: 'query', project: null });
+        expect(issuesHref()).toBe('/issues');
     });
 });

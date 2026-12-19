@@ -69,7 +69,7 @@ import {
     recordProjectsInHistory,
     PROJECT_SWITCHER_ID,
 } from './projects.js';
-import { getProjectFromUrl } from './url-helpers.js';
+import { getProjectFromUrl, keepEntryProject } from './url-helpers.js';
 import { resetOnboarding } from './onboarding.js';
 import {
     loadSprints,
@@ -175,7 +175,7 @@ configureRouter({
             const identifier = parts[1];
             const search = window.location.search;
             Promise.resolve(viewIssueByPath(identifier)).then((ok) => {
-                if (ok) history.replaceState({ view: 'issue', identifier }, '', `/issue/${identifier}${search}`);
+                if (ok) history.replaceState(keepEntryProject({ view: 'issue', identifier }), '', `/issue/${identifier}${search}`);
             });
             return true;
         }
@@ -222,15 +222,20 @@ configureRouter({
         return false;
     },
     restoreProject: ({ fromHistory = false } = {}) => {
-        // Back/Forward to an entry that recorded its project restores it,
-        // "All projects" included, which no ?project= can name: without it
-        // the saved project, by then whatever was chosen later, came back
-        // (CHT-2161). An older entry falls back to its address.
-        const recorded = fromHistory ? recordedEntryProject(history.state) : undefined;
+        // An entry that recorded its project restores it, "All projects"
+        // included, which no ?project= can name: without it the saved
+        // project, by then whatever was chosen later, came back (CHT-2161).
+        // On Back/Forward, and on a full load of an entry that has one
+        // (Back across documents, a reload): its record is not overwritten
+        // with the saved project. An older entry falls back to its address.
+        const recorded = recordedEntryProject(history.state);
         if (recorded !== undefined) {
             // Unchanged: setting it again would re-run every project
             // subscriber (the issues view clears its filters), on each Back.
-            if (recorded !== getCurrentProject()) adoptProjectFromHistory(recorded);
+            if (recorded === getCurrentProject()) return;
+            if (fromHistory) adoptProjectFromHistory(recorded);
+            else if (recorded) setCurrentProject(recorded);
+            else chooseAllProjects();
             return;
         }
         const urlProject = getProjectFromUrl();

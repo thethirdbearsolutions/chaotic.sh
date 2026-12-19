@@ -16,6 +16,7 @@ vi.mock('./state.js', () => ({
 
 // Mock url-helpers.js
 vi.mock('./url-helpers.js', () => ({
+    keepEntryProject: (s) => s,
     getProjectFromUrl: vi.fn(() => null),
     // One project has a key (CHT-2204); other ids pass through as the
     // real helper does for a project it doesn't know.

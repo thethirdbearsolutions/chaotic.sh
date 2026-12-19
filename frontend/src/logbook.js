@@ -27,6 +27,7 @@ import { viewDocument } from './documents.js';
 import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.js';
 import { leaseState, leaseChip } from './lease.js';
 import { serverNow } from './server-clock.js';
+import { keepEntryProject } from './url-helpers.js';
 
 const PAGE = 100;
 const PRESENCE_MS = 15 * 1000;
@@ -114,13 +115,13 @@ export async function viewLogbook(userId, { push = true } = {}) {
     } catch {
         if (stale()) return false;
         // Nothing to show: the profile says what went wrong better than a blank page.
-        if (!push) history.replaceState({ personId: userId, view: 'people' }, '', `/people/${encodeURIComponent(userId)}`);
+        if (!push) history.replaceState(keepEntryProject({ personId: userId, view: 'people' }), '', `/people/${encodeURIComponent(userId)}`);
         viewPerson(userId, push);
         return false;
     }
     if (stale()) return false;
     if (!entry) {
-        if (!push) history.replaceState({ view: 'people' }, '', '/people');
+        if (!push) history.replaceState(keepEntryProject({ view: 'people' }), '', '/people');
         navigateTo('people', push);
         return false;
     }
