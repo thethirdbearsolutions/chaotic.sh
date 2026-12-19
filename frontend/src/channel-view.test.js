@@ -14,6 +14,7 @@ vi.mock('./issue-detail-view.js', () => ({
 vi.mock('./teams.js', () => ({ getMembers: () => [{ user_id: 'u-ada', user_name: 'Ada', user_email: 'ada@example.com' }] }));
 vi.mock('./agents.js', () => ({ getAgents: () => [{ id: 'u-q', name: 'Quill', mention_handle: 'quill' }] }));
 vi.mock('./documents.js', () => ({ viewDocument: vi.fn() }));
+vi.mock('./projects.js', () => ({ followDetailProject: vi.fn() }));
 vi.mock('./mention-autocomplete.js', () => ({
     setupMentionAutocomplete: vi.fn(),
     getMentionables: (members, agents) => [
@@ -51,6 +52,7 @@ import {
     identityOf, participants, eventHtml,
 } from './channel-view.js';
 import { registerActions } from './event-delegation.js';
+import { followDetailProject } from './projects.js';
 
 // The action table, captured before beforeEach's resetAllMocks clears the record.
 const actions = registerActions.mock.calls[0][0];
@@ -130,6 +132,23 @@ describe('viewChannel', () => {
         api.getCommentsPage.mockResolvedValueOnce([]);
         await viewChannel('issue', 'APP-1', { push: false });
         expect(document.querySelector('.chat-empty')).not.toBeNull();
+    });
+
+    // CHT-2158: /issue/ENG-2/chat loaded with another project saved
+    it('shows a ticket\'s project in the switcher, after its entry is pushed', async () => {
+        api.getCommentsPage.mockResolvedValueOnce([]);
+        const push = vi.spyOn(history, 'pushState');
+        await viewChannel('issue', 'APP-1');
+        expect(followDetailProject).toHaveBeenCalledWith('p-1', { kind: 'issue', refs: ['APP-1', 'APP-1', 'iss-1'] });
+        expect(push.mock.invocationCallOrder[0]).toBeLessThan(followDetailProject.mock.invocationCallOrder[0]);
+        push.mockRestore();
+    });
+
+    it('leaves the switcher alone for a document\'s chat', async () => {
+        api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Doc', project_id: 'p-1' });
+        api.getDocumentCommentsPage.mockResolvedValueOnce([]);
+        await viewChannel('document', 'doc-1', { push: false });
+        expect(followDetailProject).not.toHaveBeenCalled();
     });
 });
 

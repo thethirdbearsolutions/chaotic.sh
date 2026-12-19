@@ -28,6 +28,7 @@ import {
   chooseCurrentProject,
   chooseAllProjects,
   adoptProjectFromHistory,
+  followDetailProject,
   ALL_PROJECTS,
   projectUrlParam,
   projectIdFromUrlParam,
@@ -36,6 +37,7 @@ import {
 } from './projects.js';
 import { api } from './api.js';
 import { showToast, showApiError } from './ui.js';
+import { getProjectFromUrl } from './url-helpers.js';
 
 // Mock the api module
 vi.mock('./api.js', () => ({
@@ -67,9 +69,11 @@ vi.mock('./event-delegation.js', () => ({
 
 const mockNavigateTo = vi.fn();
 const mockSaveScrollPosition = vi.fn();
+const mockSyncAllNavHrefs = vi.fn();
 vi.mock('./router.js', () => ({
   navigateTo: (...args) => mockNavigateTo(...args),
   saveScrollPosition: (...args) => mockSaveScrollPosition(...args),
+  syncAllNavHrefs: (...args) => mockSyncAllNavHrefs(...args),
 }));
 
 vi.mock('./gate-approvals.js', () => ({
@@ -1804,12 +1808,124 @@ describe('adoptProjectFromHistory (CHT-1233)', () => {
     expect(getSavedProjectId()).toBe('p-a');
     expect(seen).not.toContain('currentProject');
     expect(replace).not.toHaveBeenCalled();
+    expect(mockSyncAllNavHrefs).toHaveBeenCalled();
     replace.mockRestore();
     if (typeof unsubscribe === 'function') unsubscribe();
     document.body.innerHTML = '';
   });
 });
 
+
+describe('followDetailProject (CHT-2158)', () => {
+  const switcher = () => document.getElementById('project-switcher');
+  let seen;
+  let unsubscribe;
+  let replace;
+  beforeEach(async () => {
+    const { subscribe } = await import('./state.js');
+    document.body.innerHTML = '<select id="project-switcher"><option value="">All</option><option value="p-a">A</option><option value="p-b">B</option></select>';
+    setProjects([{ id: 'p-a', key: 'APP' }, { id: 'p-b', key: 'ENG' }]);
+    // Earlier tests stub these as own properties: use the real ones.
+    delete window.history.replaceState;
+    delete window.history.pushState;
+    seen = [];
+    unsubscribe = subscribe((key) => seen.push(key));
+    replace = vi.spyOn(history, 'replaceState');
+  });
+  afterEach(() => {
+    replace.mockRestore();
+    if (typeof unsubscribe === 'function') unsubscribe();
+    setProjects([]);
+    document.body.innerHTML = '';
+  });
+
+  it('moves the switcher from another project to the issue\'s, quietly', () => {
+    setCurrentProject('p-b');
+    seen.length = 0;
+    replace.mockClear();
+    mockSyncAllNavHrefs.mockClear();
+
+    followDetailProject('p-a');
+
+    expect(getCurrentProject()).toBe('p-a');
+    expect(switcher().value).toBe('p-a');
+    expect(getSavedProjectId()).toBe('p-a');
+    // No list reload, and the issue's address gets no ?project=.
+    expect(seen).not.toContain('currentProject');
+    expect(replace).not.toHaveBeenCalled();
+    // The sidebar links name the issue's project before any hover.
+    expect(mockSyncAllNavHrefs).toHaveBeenCalled();
+  });
+
+  it('takes ?project= off a ticket\'s chat address too', () => {
+    setCurrentProject('p-a');
+    history.replaceState(null, '', '/issue/ENG-2/chat?project=APP');
+    followDetailProject('p-b', { kind: 'issue', refs: ['ENG-2'] });
+    expect(window.location.pathname + window.location.search).toBe('/issue/ENG-2/chat');
+    history.replaceState(null, '', '/');
+  });
+
+  // A full load of /issue/ENG-2 with APP saved: boot wrote ?project=APP
+  // onto the issue's address, which Issues and Home then kept.
+  it('on a full load, takes the saved project off the issue\'s address', () => {
+    setCurrentProject('p-a');
+    history.replaceState({ keep: 1 }, '', '/issue/ENG-2?project=APP&comment=c1#c1');
+    replace.mockClear();
+
+    // As typed in the address: refs match case-insensitively.
+    followDetailProject('p-b', { kind: 'issue', refs: ['eng-2', 'issue-uuid'] });
+
+    expect(getCurrentProject()).toBe('p-b');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe('/issue/ENG-2?comment=c1#c1');
+    expect(history.state).toEqual({ keep: 1 });
+    expect(replace).toHaveBeenCalledTimes(1);
+    // What Issues and Home build their links from now names the issue's project.
+    expect(getProjectFromUrl()).toBe('p-b');
+    expect(getSavedProjectId()).toBe('p-b');
+  });
+
+  it('does the same on an epic page', () => {
+    setCurrentProject('p-b');
+    history.replaceState(null, '', '/epic/APP-4?project=ENG');
+    followDetailProject('p-a', { kind: 'epic', refs: ['APP-4'] });
+    expect(window.location.pathname + window.location.search).toBe('/epic/APP-4');
+    history.replaceState(null, '', '/');
+  });
+
+  // PR #703 review M1: only the shown page's own address is rewritten.
+  it('never touches an address that is not the shown page\'s own', () => {
+    const cases = [
+      ['/issues?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      // j/k from APP-1: the previous issue's entry.
+      ['/issue/APP-1?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      ['/epic/ENG-2?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      ['/issue/ENG-2/other?project=APP', { kind: 'issue', refs: ['ENG-2'] }],
+      ['/issue/ENG-2?project=APP', {}],
+    ];
+    for (const [url, page] of cases) {
+      setCurrentProject('p-a');
+      history.replaceState(null, '', url);
+      followDetailProject('p-b', page);
+      expect(getCurrentProject()).toBe('p-b');
+      expect(window.location.pathname + window.location.search).toBe(url);
+    }
+    history.replaceState(null, '', '/');
+  });
+
+  it('leaves All projects, the same project, and an unknown project alone', () => {
+    chooseAllProjects();
+    followDetailProject('p-a');
+    expect(getCurrentProject()).toBeNull();
+
+    setCurrentProject('p-b');
+    seen.length = 0;
+    followDetailProject('p-b');
+    followDetailProject('p-gone');
+    followDetailProject(null);
+    expect(getCurrentProject()).toBe('p-b');
+    expect(seen).toEqual([]);
+  });
+});
 
 describe('sameConditions (CHT-1459, PR #587 review)', () => {
     it('treats key order, null and {} as the same', async () => {

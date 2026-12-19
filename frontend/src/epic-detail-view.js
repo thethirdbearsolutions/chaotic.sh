@@ -13,7 +13,7 @@ import { api } from './api.js';
 import { getCurrentView, getCurrentTeam } from './state.js';
 import { showApiError, showToast } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
-import { getProjects, formatEstimate } from './projects.js';
+import { getProjects, formatEstimate, followDetailProject } from './projects.js';
 import { getAssigneeById, formatAssigneeName } from './assignees.js';
 import { formatStatus, formatPriority, formatTimeAgo, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { getStatusIcon, getPriorityIcon, renderIssueRow } from './issue-list.js';
@@ -42,7 +42,7 @@ export async function viewEpicByPath(identifier) {
                 viewIssue(issue.id, false);
                 return;
             }
-            await viewEpic(issue.id, false);
+            await viewEpic(issue.id, false, { pathRef: identifier });
         } else {
             navigateTo('epics', false);
         }
@@ -59,8 +59,10 @@ export async function viewEpicByPath(identifier) {
  * page ("Open as ticket").
  * @param {string} epicId - Epic ID
  * @param {boolean} pushHistory - Whether to push to browser history
+ * @param {{focus?: string|null, pathRef?: string|null}} [options] pathRef:
+ *   the ref the address names the epic by, when opened from it (CHT-2158)
  */
-export async function viewEpic(epicId, pushHistory = true, { focus = null } = {}) {
+export async function viewEpic(epicId, pushHistory = true, { focus = null, pathRef = null } = {}) {
     try {
         // Record the list's scroll position synchronously, before any await,
         // so a slow fetch can't capture a position the user has since
@@ -84,6 +86,8 @@ export async function viewEpic(epicId, pushHistory = true, { focus = null } = {}
         document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
         const detailView = document.getElementById('epic-detail-view');
         detailView.classList.remove('hidden');
+        // The switcher shows the epic's project (CHT-2158).
+        followDetailProject(epic.project_id, { kind: 'epic', refs: [epic.identifier, epic.id, pathRef] });
 
         const state = { epic, overview, progress, inbox: inbox || [] };
         detailView._epicState = state;

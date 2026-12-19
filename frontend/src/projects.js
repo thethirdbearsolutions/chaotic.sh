@@ -10,7 +10,7 @@ import { getSavedProject, setSavedProject } from './storage.js';
 import { getCurrentTeam, getCurrentProject, setCurrentProject, setCurrentProjectQuietly, getCurrentView, setCurrentView, subscribe } from './state.js';
 import { updateUrlWithProject, canonicalizeProjectParam } from './url-helpers.js';
 import { registerActions } from './event-delegation.js';
-import { navigateTo, saveScrollPosition } from './router.js';
+import { navigateTo, saveScrollPosition, syncAllNavHrefs } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { renderConditionBuilder, collectConditions } from './rituals.js';
@@ -86,6 +86,63 @@ export function adoptProjectFromHistory(projectId) {
   setCurrentProjectQuietly(projectId);
   if (projectId) setSavedProject(projectId);
   syncProjectSwitcher(projectId);
+  // What app.js's project subscriber does, which a quiet set skips: the
+  // sidebar links' hrefs name the new project before a hover (CHT-2158).
+  syncAllNavHrefs();
+}
+
+/**
+ * Make the project of the issue or epic on screen the current project
+ * (CHT-2158), as choosing it in the switcher would: the switcher shows it,
+ * it is remembered, and a new issue defaults to it. Its address carries no
+ * ?project=, so Back to it after the switcher moved to another project
+ * restored nothing, and the switcher (and a new issue's default project)
+ * kept the other one. Quietly, like adoptProjectFromHistory(): the detail
+ * page has loaded itself, and the lists' subscribers would reload for, and
+ * rewrite the address of, a page that is not on screen. "All projects"
+ * already includes the issue's project, so it is left as chosen; so is a
+ * project the list does not have.
+ *
+ * Call it once the page has rendered, never before: a load that fails or
+ * is overtaken must not move the user's project (PR #703 review I2).
+ * @param {string|null|undefined} projectId the issue's project_id
+ * @param {{kind?: 'issue'|'epic', refs?: Array<string|null|undefined>}} [page]
+ *   the page shown: its kind and the refs its address may name it by
+ *   (identifier, id, the ref it was opened with). Its address loses a
+ *   stale ?project= only when it is this page's own.
+ */
+export function followDetailProject(projectId, { kind, refs = [] } = {}) {
+  const current = getCurrentProject();
+  if (!projectId || !current || current === projectId) return;
+  if (!projects.some(p => p.id === projectId)) return;
+  adoptProjectFromHistory(projectId);
+  if (kind) dropDetailProjectParam(kind, refs);
+}
+
+/**
+ * Take `?project=` off the address of the issue or epic page on screen (or
+ * its chat), in place. Their addresses are pushed without one, but on a
+ * full load boot's project subscriber writes the saved project onto it.
+ * Left there after followDetailProject() moved on, the stale project leaked
+ * into the next link (Issues, Home), which keep the address's project.
+ * Without it they take the saved project, which is now the issue's.
+ * Only when the address is the page's own (/kind/ref or /kind/ref/chat,
+ * ref one of `refs`, case-insensitive), so another entry is never touched
+ * (PR #703 review M1).
+ * @param {'issue'|'epic'} kind
+ * @param {Array<string|null|undefined>} refs
+ */
+function dropDetailProjectParam(kind, refs) {
+  const parts = window.location.pathname.split('/');
+  if (parts[1] !== kind || !parts[2] || parts.length > 4 || (parts.length === 4 && parts[3] !== 'chat')) return;
+  let ref;
+  try { ref = decodeURIComponent(parts[2]).toUpperCase(); } catch { return; }
+  if (!refs.some(r => typeof r === 'string' && r.toUpperCase() === ref)) return;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has('project')) return;
+  params.delete('project');
+  const query = params.toString();
+  history.replaceState(history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
 }
 
 // Central subscriber: sync the switcher + localStorage when currentProject changes

@@ -43,6 +43,7 @@ vi.mock('./projects.js', () => ({
     getProjects: vi.fn(() => []),
     formatEstimate: vi.fn((e) => e ? `${e}pt` : 'None'),
     isOutOfScale: vi.fn(() => false),
+    followDetailProject: vi.fn(),
 }));
 
 vi.mock('./teams.js', () => ({
@@ -529,6 +530,59 @@ describe('issue-detail-view', () => {
         beforeEach(() => {
             api.getIssue.mockResolvedValue(mockIssue);
             getProjects.mockReturnValue([{ id: 'project-1', name: 'Test Project' }]);
+        });
+
+        // CHT-2158: Back to /issue/APP-5 (no ?project=) after switching projects
+        describe('the switcher follows the issue\'s project', () => {
+            afterEach(() => getDetailNavContext.mockReturnValue([]));
+
+            it('on a full render, as on Back', async () => {
+                const { followDetailProject } = await import('./projects.js');
+                followDetailProject.mockClear();
+                await viewIssue('issue-1', false);
+                expect(followDetailProject).toHaveBeenCalledWith('project-1', { kind: 'issue', refs: ['TEST-1', 'issue-1', null] });
+            });
+
+            it('opened by its address, names the ref as typed as its own', async () => {
+                const { followDetailProject } = await import('./projects.js');
+                followDetailProject.mockClear();
+                api.getIssueByIdentifier.mockResolvedValueOnce(mockIssue);
+                await viewIssueByPath('test-1');
+                expect(followDetailProject).toHaveBeenCalledWith('project-1', { kind: 'issue', refs: ['TEST-1', 'issue-1', 'test-1'] });
+            });
+
+            // PR #703 review I2: not before the load is known to stand.
+            it('not on the row paint, nor for a load that fails or is overtaken', async () => {
+                const { followDetailProject } = await import('./projects.js');
+                followDetailProject.mockClear();
+                getDetailNavContext.mockReturnValue([{ ...mockIssue, project_id: 'project-2' }]);
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                expect(document.querySelector('.detail-from-row')).not.toBeNull();
+                expect(followDetailProject).not.toHaveBeenCalled();
+                // Overtaken: the user left for another page.
+                abandonIssueLoad();
+                resolve({ ...mockIssue, project_id: 'project-2' });
+                await pending;
+                expect(followDetailProject).not.toHaveBeenCalled();
+                // Failed.
+                api.getIssue.mockRejectedValueOnce(new Error('404'));
+                await viewIssue('issue-1');
+                expect(followDetailProject).not.toHaveBeenCalled();
+            });
+
+            // PR #703 review M2: an issue moved to another project while open.
+            it('on a live refresh, after the issue moved to another project', async () => {
+                const { followDetailProject } = await import('./projects.js');
+                await viewIssue('issue-1');
+                followDetailProject.mockClear();
+                api.getIssue.mockResolvedValueOnce({ ...mockIssue, identifier: 'OTH-7', project_id: 'project-2' });
+                const outcome = await viewIssue('issue-1', false, { refresh: true });
+                expect(outcome).toBe('rendered');
+                expect(followDetailProject).toHaveBeenCalledWith('project-2', { kind: 'issue', refs: ['OTH-7', 'issue-1', null] });
+            });
         });
 
         // CHT-1899: paint from the row a list already loaded, then fill in
