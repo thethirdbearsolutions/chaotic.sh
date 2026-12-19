@@ -21,6 +21,8 @@ import {
   enterSelectionMode,
   toggleDocSelection,
   handleAddDocumentComment,
+  noteSprintChanged,
+  _resetSprintNamesForTest,
 } from './documents.js';
 import { api } from './api.js';
 import { showToast, showMentionWarnings, showApiError } from './ui.js';
@@ -697,6 +699,7 @@ describe('Create Document dialog sprint field (CHT-2171)', () => {
   ];
 
   beforeEach(() => {
+    _resetSprintNamesForTest();
     document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div>';
     getProjects.mockReturnValue([{ id: 'proj-1', name: 'ENG' }]);
     getSavedProjectId.mockReturnValue('proj-1');
@@ -727,56 +730,95 @@ describe('Create Document dialog sprint field (CHT-2171)', () => {
 
 describe('sprint document badges name the sprint (CHT-2171)', () => {
   beforeEach(() => {
+    _resetSprintNamesForTest();
     document.body.innerHTML = '<div id="documents-list"></div>';
     setCurrentTeam({ id: 'team-1' });
+    api.getSprints.mockReset().mockResolvedValue([]);
+    api.getSprint.mockReset();
   });
 
   afterEach(() => {
     setCurrentTeam(null);
-    api.getSprints.mockResolvedValue([]);
+    api.getSprints.mockReset().mockResolvedValue([]);
+    api.getSprint.mockReset();
+    _resetSprintNamesForTest();
   });
 
   const flush = () => new Promise(r => setTimeout(r, 0));
+  const notFound = () => Object.assign(new Error('Sprint not found'), { status: 404 });
+  const sprintDoc = (sprintId, projectId = 'proj-9') =>
+    ({ id: `d-${sprintId}`, title: 'Plan', content: '', project_id: projectId, sprint_id: sprintId, updated_at: '2024-01-01' });
 
   it('shows the sprint name on the list row and in the sprint group header', async () => {
-    api.getSprints.mockResolvedValue([{ id: 'sp-named-1', name: 'Sprint 7', status: 'active' }]);
+    api.getSprints.mockResolvedValue([{ id: 'sp-1', name: 'Sprint 7', status: 'active' }]);
     api.getDocuments.mockResolvedValue([
-      { id: 'd1', title: 'Plan', content: '', project_id: 'proj-9', sprint_id: 'sp-named-1', updated_at: '2024-01-01' },
+      sprintDoc('sp-1'),
       { id: 'd2', title: 'Notes', content: '', project_id: 'proj-9', sprint_id: null, updated_at: '2024-01-01' },
     ]);
     await loadDocuments('team-1');
     await flush();
-    const badge = document.querySelector('.document-list-badges [data-sprint-id="sp-named-1"]');
+    const badge = document.querySelector('.document-list-badges [data-sprint-id="sp-1"]');
     expect(badge.textContent).toBe('Sprint 7');
     expect(api.getSprints).toHaveBeenCalledWith('proj-9');
+    expect(api.getSprint).not.toHaveBeenCalled();
 
     renderDocuments('sprint', 'grid');
-    const header = document.querySelector('.doc-group-title[data-sprint-id="sp-named-1"]');
-    expect(header.textContent).toBe('Sprint 7');
-    const card = document.querySelector('.grid-item-footer [data-sprint-id="sp-named-1"]');
-    expect(card.textContent).toBe('Sprint 7');
+    expect(document.querySelector('.doc-group-title[data-sprint-id="sp-1"]').textContent).toBe('Sprint 7');
+    expect(document.querySelector('.grid-item-footer [data-sprint-id="sp-1"]').textContent).toBe('Sprint 7');
     expect(document.body.textContent).toContain('No Sprint');
   });
 
-  it('falls back to "Sprint" when the sprint cannot be named, and does not refetch it every render', async () => {
-    api.getSprints.mockResolvedValue([]);
-    api.getDocuments.mockResolvedValue([
-      { id: 'd1', title: 'Plan', content: '', project_id: 'proj-8', sprint_id: 'sp-gone', updated_at: '2024-01-01' },
-    ]);
+  it('fetches a sprint the project list does not hold (an older one) by its id', async () => {
+    api.getSprints.mockResolvedValue([{ id: 'sp-new', name: 'Sprint 120', status: 'active' }]);
+    api.getSprint.mockResolvedValue({ id: 'sp-old', name: 'Sprint 3', status: 'closed' });
+    api.getDocuments.mockResolvedValue([sprintDoc('sp-old')]);
+    await loadDocuments('team-1');
+    await flush();
+    expect(api.getSprint).toHaveBeenCalledWith('sp-old');
+    expect(document.querySelector('[data-sprint-id="sp-old"]').textContent).toBe('Sprint 3');
+  });
+
+  it('falls back to "Sprint" for a sprint that is gone (404), and does not look it up again', async () => {
+    api.getSprint.mockRejectedValue(notFound());
+    api.getDocuments.mockResolvedValue([sprintDoc('sp-gone', 'proj-8')]);
     await loadDocuments('team-1');
     await flush();
     expect(document.querySelector('[data-sprint-id="sp-gone"]').textContent).toBe('Sprint');
-    const calls = api.getSprints.mock.calls.length;
     renderDocuments();
     await flush();
-    expect(api.getSprints.mock.calls.length).toBe(calls);
+    expect(api.getSprints).toHaveBeenCalledTimes(1);
+    expect(api.getSprint).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries on the next render when the lookups failed for another reason', async () => {
+    api.getSprints.mockRejectedValueOnce(new Error('network down'));
+    api.getSprint.mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }));
+    api.getDocuments.mockResolvedValue([sprintDoc('sp-2', 'proj-6')]);
+    await loadDocuments('team-1');
+    await flush();
+    expect(document.querySelector('[data-sprint-id="sp-2"]').textContent).toBe('Sprint');
+
+    api.getSprints.mockResolvedValue([{ id: 'sp-2', name: 'Sprint 4', status: 'active' }]);
+    renderDocuments();
+    await flush();
+    expect(api.getSprints).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[data-sprint-id="sp-2"]').textContent).toBe('Sprint 4');
+  });
+
+  it('a sprint event renames the shown badge in place', async () => {
+    api.getSprints.mockResolvedValue([{ id: 'sp-5', name: 'Sprint 5', status: 'active' }]);
+    api.getDocuments.mockResolvedValue([sprintDoc('sp-5')]);
+    await loadDocuments('team-1');
+    await flush();
+    noteSprintChanged({ id: 'sp-5', name: 'Launch' });
+    expect(document.querySelector('[data-sprint-id="sp-5"]').textContent).toBe('Launch');
+    renderDocuments('sprint');
+    expect(document.querySelector('.doc-group-title[data-sprint-id="sp-5"]').textContent).toBe('Launch');
   });
 
   it('escapes a sprint name', async () => {
     api.getSprints.mockResolvedValue([{ id: 'sp-xss', name: '<img src=x>', status: 'active' }]);
-    api.getDocuments.mockResolvedValue([
-      { id: 'd1', title: 'Plan', content: '', project_id: 'proj-7', sprint_id: 'sp-xss', updated_at: '2024-01-01' },
-    ]);
+    api.getDocuments.mockResolvedValue([sprintDoc('sp-xss', 'proj-7')]);
     await loadDocuments('team-1');
     await flush();
     renderDocuments('', 'grid');

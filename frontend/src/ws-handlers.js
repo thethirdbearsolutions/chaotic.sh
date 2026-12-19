@@ -17,7 +17,7 @@ import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
 import { openEpicTree, refreshEpic } from './epic-detail-view.js';
-import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, openDetailDocumentId } from './documents.js';
+import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, openDetailDocumentId, noteSprintChanged } from './documents.js';
 import { navigateTo } from './router.js';
 import { showToast } from './ui.js';
 import { formatPriority, formatIssueType } from './utils.js';
@@ -660,6 +660,8 @@ function handleSprint(data, { type } = {}) {
     // view) so an Issues view filtering by Current Sprint re-resolves
     // instead of silently querying the now-completed sprint (CHT-1212).
     clearCachedCurrentSprintIds();
+    // A renamed sprint shows its new name on sprint documents (CHT-2171).
+    noteSprintChanged(data);
     if (getCurrentView() === 'sprints') {
         refreshSprintView();
     } else if (getCurrentView() === 'my-issues') {

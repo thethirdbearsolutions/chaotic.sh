@@ -38,8 +38,9 @@ let detailNavNextId = null;  // Next document id for keyboard nav (CHT-1213)
 // Sprint names by id, so a sprint document's badge and its group header
 // show the sprint's name, not a bare "Sprint": the document list response
 // carries only sprint_id (CHT-2171). Filled from every sprint list this
-// module fetches; sprintIdsLooked records the ids already looked for, so an
-// id no fetch could name is not fetched again on every render.
+// module fetches and from sprint websocket events; sprintIdsLooked records
+// the ids being looked up or known to be gone, so such an id is not
+// fetched again on every render.
 const sprintNames = new Map();
 const sprintIdsLooked = new Set();
 
@@ -54,33 +55,69 @@ function sprintLabel(sprintId) {
   return sprintNames.get(sprintId) || 'Sprint';
 }
 
-/**
- * Fetch the sprints of the projects whose sprint documents are shown with
- * no known sprint name, then write the names into the rendered badges and
- * group headers in place (no re-render, so a selection made meanwhile is
- * kept) (CHT-2171).
- */
-async function resolveSprintNames(docs) {
-  const wanted = new Map(); // project_id -> sprint ids to name
-  for (const doc of docs) {
-    const sid = doc.sprint_id;
-    if (!sid || !doc.project_id || sprintNames.has(sid) || sprintIdsLooked.has(sid)) continue;
-    if (!wanted.has(doc.project_id)) wanted.set(doc.project_id, new Set());
-    wanted.get(doc.project_id).add(sid);
-  }
-  if (wanted.size === 0) return;
-  for (const ids of wanted.values()) ids.forEach(id => sprintIdsLooked.add(id));
-  await Promise.all([...wanted.entries()].map(async ([projectId, ids]) => {
-    try {
-      rememberSprintNames(await api.getSprints(projectId));
-    } catch {
-      ids.forEach(id => sprintIdsLooked.delete(id)); // try again next render
-    }
-  }));
+function paintSprintNames() {
   document.querySelectorAll('#documents-list [data-sprint-id]').forEach(el => {
     const name = sprintNames.get(el.dataset.sprintId);
     if (name) el.textContent = name;
   });
+}
+
+/**
+ * A sprint was created, renamed or closed elsewhere (the sprint websocket
+ * event, whose payload is the sprint): keep its name current, and rename
+ * it in the Documents list if shown (CHT-2171).
+ * @param {{id?: string, name?: string}} sprint
+ */
+export function noteSprintChanged(sprint) {
+  if (!sprint?.id || !sprint.name) return;
+  sprintNames.set(sprint.id, sprint.name);
+  sprintIdsLooked.delete(sprint.id);
+  paintSprintNames();
+}
+
+/** Test-only: forget every sprint name and lookup (CHT-2171). */
+export function _resetSprintNamesForTest() {
+  sprintNames.clear();
+  sprintIdsLooked.clear();
+}
+
+/**
+ * Name the sprints of the shown sprint documents that have no known name,
+ * then write the names into the rendered badges and group headers in place
+ * (no re-render, so a selection made meanwhile is kept) (CHT-2171).
+ * One sprint list per project first; the list holds only a project's
+ * newest sprints, so an id it does not name is fetched by itself, and only
+ * a 404 for it marks it as gone. Any other failure is retried on the next
+ * render.
+ */
+async function resolveSprintNames(docs) {
+  const wanted = new Map(); // project_id ('' if none) -> sprint ids to name
+  for (const doc of docs) {
+    const sid = doc.sprint_id;
+    if (!sid || sprintNames.has(sid) || sprintIdsLooked.has(sid)) continue;
+    const pid = doc.project_id || '';
+    if (!wanted.has(pid)) wanted.set(pid, new Set());
+    wanted.get(pid).add(sid);
+    sprintIdsLooked.add(sid);
+  }
+  if (wanted.size === 0) return;
+  await Promise.all([...wanted.entries()].map(async ([projectId, ids]) => {
+    if (projectId) {
+      try {
+        rememberSprintNames(await api.getSprints(projectId));
+      } catch {
+        // Fall through: each id is fetched by itself below.
+      }
+    }
+    await Promise.all([...ids].filter(id => !sprintNames.has(id)).map(async id => {
+      try {
+        rememberSprintNames([await api.getSprint(id)]);
+      } catch (e) {
+        if (e?.status !== 404) sprintIdsLooked.delete(id); // try again next render
+      }
+    }));
+  }));
+  paintSprintNames();
 }
 
 // Which document is currently open in the detail view, if any (CHT-1213).
