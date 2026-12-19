@@ -222,22 +222,22 @@ configureRouter({
         return false;
     },
     restoreProject: ({ fromHistory = false } = {}) => {
-        // An entry that recorded its project restores it, "All projects"
-        // included, which no ?project= can name: without it the saved
-        // project, by then whatever was chosen later, came back (CHT-2161).
-        // On Back/Forward, and on a full load of an entry that has one
-        // (Back across documents, a reload): its record is not overwritten
-        // with the saved project. An older entry falls back to its address.
+        // Back/Forward to an entry that recorded its project restores it,
+        // "All projects" included, which no ?project= can name: without it
+        // the saved project, by then whatever was chosen later, came back
+        // (CHT-2161). An older entry falls back to its address.
         const recorded = recordedEntryProject(history.state);
-        if (recorded !== undefined) {
+        if (recorded !== undefined && fromHistory) {
             // Unchanged: setting it again would re-run every project
             // subscriber (the issues view clears its filters), on each Back.
-            if (recorded === getCurrentProject()) return;
-            if (fromHistory) adoptProjectFromHistory(recorded);
-            else if (recorded) setCurrentProject(recorded);
-            else chooseAllProjects();
+            if (recorded !== getCurrentProject()) adoptProjectFromHistory(recorded);
             return;
         }
+        // A full load of such an entry (a reload, Back across documents)
+        // has already taken its record (chooseCurrentProject): the address
+        // or the saved project must not overwrite it. After a team switch
+        // the record is the other team's page's and does not match.
+        if (recorded !== undefined && recorded === getCurrentProject()) return;
         const urlProject = getProjectFromUrl();
         if (urlProject !== getCurrentProject() && urlProject && getProjects().some(p => p.id === urlProject)) {
             if (fromHistory) adoptProjectFromHistory(urlProject);

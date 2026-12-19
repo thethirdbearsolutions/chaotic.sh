@@ -33,6 +33,7 @@ import {
   recordEntryProject,
   recordedEntryProject,
   recordProjectsInHistory,
+  _resetFirstProjectChoiceForTest,
   ALL_PROJECTS,
   projectUrlParam,
   projectIdFromUrlParam,
@@ -799,6 +800,9 @@ describe('viewProjectSettings', () => {
 
   // CHT-2076: the rituals route redirects here.
   it('opens the asked-for tab and replaces the entry when told to', async () => {
+    // The entry's recorded project is kept (PR #706 review M1).
+    delete window.history.replaceState;
+    history.replaceState({ view: 'projects', project: 'p-x' }, '', '/projects');
     window.history.replaceState = vi.fn();
     document.getElementById('project-settings-view').insertAdjacentHTML('beforeend', `
       <button class="settings-tab" data-tab="sprint-rituals"></button>
@@ -809,7 +813,7 @@ describe('viewProjectSettings', () => {
     expect(document.querySelector('[data-tab="sprint-rituals"]').classList.contains('active')).toBe(true);
     expect(document.getElementById('project-settings-tab-sprint-rituals').classList.contains('hidden')).toBe(false);
     expect(window.history.replaceState).toHaveBeenCalledWith(
-      { view: 'project-settings', settingsProjectId: 'proj-1', tab: 'sprint-rituals' }, '', '/projects/proj-1/settings?tab=sprint-rituals');
+      { view: 'project-settings', settingsProjectId: 'proj-1', tab: 'sprint-rituals', project: 'p-x' }, '', '/projects/proj-1/settings?tab=sprint-rituals');
     expect(window.history.pushState).not.toHaveBeenCalled();
   });
 
@@ -888,6 +892,17 @@ describe('switchProjectSettingsTab', () => {
       <div id="ps-close-rituals-list"></div>
       <div id="ps-claim-rituals-list"></div>
     `;
+  });
+
+  it('keeps the entry\'s recorded project when it rewrites the address (PR #706 review M1)', () => {
+    delete window.history.replaceState;
+    setCurrentSettingsProjectId('proj-1');
+    history.replaceState({ view: 'project-settings', settingsProjectId: 'proj-1', tab: 'general', project: null }, '', '/projects/proj-1/settings');
+    switchProjectSettingsTab('rules');
+    expect(history.state).toEqual({ view: 'project-settings', settingsProjectId: 'proj-1', tab: 'rules', project: null });
+    expect(window.location.search).toBe('?tab=rules');
+    setCurrentSettingsProjectId(null);
+    history.replaceState(null, '', '/');
   });
 
   it('activates the selected tab', () => {
@@ -1952,12 +1967,14 @@ describe('each history entry records its project (CHT-2161)', () => {
     setCurrentProject('p-b'); // saves it
     setCurrentProject(null);
     history.replaceState({ view: 'board', project: 'p-a' }, '', '/board?project=ENG');
+    _resetFirstProjectChoiceForTest();
     chooseCurrentProject();
     expect(getCurrentProject()).toBe('p-a');
 
     // All projects, too: and it is remembered.
     setCurrentProject(null);
     history.replaceState({ view: 'board', project: null }, '', '/board');
+    _resetFirstProjectChoiceForTest();
     chooseCurrentProject();
     expect(getCurrentProject()).toBeNull();
     expect(getSavedProjectId()).toBeNull();
@@ -1965,8 +1982,39 @@ describe('each history entry records its project (CHT-2161)', () => {
     // A project the team no longer has: the address, as before.
     setCurrentProject(null);
     history.replaceState({ view: 'board', project: 'p-gone' }, '', '/board?project=ENG');
+    _resetFirstProjectChoiceForTest();
     chooseCurrentProject();
     expect(getCurrentProject()).toBe('p-b');
+  });
+
+  it('only the document\'s first choice takes the entry\'s record, not one after a team switch (PR #706 review I1)', () => {
+    setCurrentProject('p-b');
+    _resetFirstProjectChoiceForTest();
+    chooseCurrentProject(); // boot: p-b is valid
+    setCurrentProject(null);
+    // An entry that says All (deliberately, elsewhere), then a team load.
+    history.replaceState({ view: 'board', project: null }, '', '/board');
+    chooseCurrentProject();
+    expect(getCurrentProject()).toBe('p-b');
+  });
+
+  // The reviewer's repro: team A (p-a saved) -> team B, no projects ->
+  // back to A. B's pages used to record null, read back as a chosen All.
+  it('a team with no projects records no All, so going back keeps the saved project (PR #706 review I1)', () => {
+    recordProjectsInHistory();
+    setCurrentProject('p-a');
+    history.replaceState({ view: 'board', project: 'p-a' }, '', '/board?project=APP');
+    setProjects([]);
+    chooseCurrentProject();
+    expect(getCurrentProject()).toBeNull();
+    history.pushState({ view: 'board' }, '', '/board');
+    expect(history.state).toEqual({ view: 'board' });
+
+    setProjects([{ id: 'p-a', key: 'APP' }, { id: 'p-b', key: 'ENG' }]);
+    _resetFirstProjectChoiceForTest(); // even as a first choice
+    chooseCurrentProject();
+    expect(getCurrentProject()).toBe('p-a');
+    expect(getSavedProjectId()).toBe('p-a');
   });
 
   it('a null set while projects load is not recorded as All projects', () => {
@@ -1978,9 +2026,14 @@ describe('each history entry records its project (CHT-2161)', () => {
 
   it('withEntryProject adds the project, null for All, and keeps the rest of the state', () => {
     expect(withEntryProject({ view: 'board', scrollKey: 's1' }, 'p-a')).toEqual({ view: 'board', scrollKey: 's1', project: 'p-a' });
+    // A null is recorded only for All chosen on purpose (PR #706 review I1).
+    setCurrentProject('p-a');
+    expect(withEntryProject({ view: 'board' }, null)).toEqual({ view: 'board' });
+    expect(withEntryProject(null, null)).toBeNull();
+    chooseAllProjects();
     expect(withEntryProject({ view: 'board' }, null)).toEqual({ view: 'board', project: null });
     expect(withEntryProject(null, 'p-b')).toEqual({ project: 'p-b' });
-    expect(withEntryProject(undefined, undefined)).toEqual({ project: getCurrentProject() });
+    expect(withEntryProject(undefined, undefined)).toEqual({ project: null });
     // A push that names its own project keeps it; non-objects pass through.
     expect(withEntryProject({ project: 'p-b' }, 'p-a')).toEqual({ project: 'p-b' });
     expect(withEntryProject('raw', 'p-a')).toBe('raw');

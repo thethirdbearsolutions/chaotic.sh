@@ -8,7 +8,7 @@ import { escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getSavedProject, setSavedProject } from './storage.js';
 import { getCurrentTeam, getCurrentProject, setCurrentProject, setCurrentProjectQuietly, getCurrentView, setCurrentView, subscribe } from './state.js';
-import { updateUrlWithProject, canonicalizeProjectParam, ENTRY_PROJECT_KEY } from './url-helpers.js';
+import { updateUrlWithProject, canonicalizeProjectParam, keepEntryProject, ENTRY_PROJECT_KEY } from './url-helpers.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo, saveScrollPosition, syncAllNavHrefs } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
@@ -129,28 +129,48 @@ function isPlainState(state) {
 }
 
 /**
+ * What an entry records for `projectId` (CHT-2161): the id, null for "All
+ * projects" chosen on purpose (the saved choice is All), or undefined to
+ * record nothing. A null that is not a choice (a team with no projects,
+ * one whose projects are still loading) would otherwise read later as
+ * All and win over the saved project (PR #706 review I1).
+ * @param {string|null|undefined} projectId
+ * @returns {string|null|undefined}
+ */
+function entryProjectToRecord(projectId) {
+  if (projectId) return projectId;
+  return getSavedProject() === ALL_PROJECTS ? null : undefined;
+}
+
+/**
  * `state` with the project it was made under (CHT-2161), unless it names
- * one already. Anything but a plain object (or none) is left as it is.
+ * one already or there is none to record (entryProjectToRecord). Anything
+ * but a plain object (or none) is left as it is.
  * @param {*} state
  * @param {string|null} [projectId]
  */
 export function withEntryProject(state, projectId = getCurrentProject()) {
-  if (state === null || state === undefined) return { [ENTRY_PROJECT_KEY]: projectId || null };
+  const project = entryProjectToRecord(projectId);
+  if (project === undefined) return state;
+  if (state === null || state === undefined) return { [ENTRY_PROJECT_KEY]: project };
   if (!isPlainState(state) || ENTRY_PROJECT_KEY in state) return state;
-  return { ...state, [ENTRY_PROJECT_KEY]: projectId || null };
+  return { ...state, [ENTRY_PROJECT_KEY]: project };
 }
 
 /**
  * Record `projectId` (the current project by default) as the current
  * history entry's, in place, keeping the rest of its state (CHT-2161).
+ * A null that is not "All projects" chosen on purpose is not recorded.
  * @param {string|null} [projectId]
  * @param {string} [url] the entry's address, rewritten in the same step
  */
 export function recordEntryProject(projectId = getCurrentProject(), url = window.location.href) {
   const state = history.state;
   if (state !== null && state !== undefined && !isPlainState(state)) return;
+  const project = entryProjectToRecord(projectId);
+  if (project === undefined && url === window.location.href) return;
   try {
-    history.replaceState({ ...(state || {}), [ENTRY_PROJECT_KEY]: projectId || null }, '', url);
+    history.replaceState(project === undefined ? state : { ...(state || {}), [ENTRY_PROJECT_KEY]: project }, '', url);
   } catch {
     // A state the browser cannot store again: leave the entry as it is.
   }
@@ -235,10 +255,8 @@ subscribe((key, newValue) => {
   // Update URL
   updateUrlWithProject(newValue || '');
   // And the entry's record of it, which Back restores (CHT-2161). A null
-  // is recorded only when it is "All projects" chosen on purpose, not one
-  // set while a team's projects load: that one would win over the saved
-  // project once they have loaded (chooseCurrentProject).
-  if (newValue || getSavedProject() === ALL_PROJECTS) recordEntryProject(newValue);
+  // is recorded only when it is "All projects" chosen on purpose.
+  recordEntryProject(newValue);
 });
 
 /**
@@ -425,6 +443,15 @@ export async function loadProjects() {
   }
 }
 
+// True until this document first chooses a project: only that choice
+// may take the history entry's recorded project (CHT-2161).
+let firstChoice = true;
+
+/** Tests: let the next chooseCurrentProject() read the entry's record again. */
+export function _resetFirstProjectChoiceForTest() {
+  firstChoice = true;
+}
+
 /**
  * Initialize currentProject from the projects list: keep it if valid,
  * else the history entry's recorded project > URL > saved > first. A saved "All projects" keeps it empty. Also
@@ -435,17 +462,25 @@ export function chooseCurrentProject() {
   // the key once the list can say which key that is (CHT-2204).
   canonicalizeProjectParam();
   const current = getCurrentProject();
-  if (current && projects.some(p => p.id === current)) return;
+  if (current && projects.some(p => p.id === current)) {
+    firstChoice = false;
+    return;
+  }
   // A team with no projects (new, or its last one deleted): no project
   // filter, or the previous team's project would stay current (CHT-1976).
   if (projects.length === 0) {
+    firstChoice = false;
     if (current) setCurrentProject(null);
     return;
   }
   // A full load of an entry that recorded its project (a reload, Back
   // across documents) restores that project, All included, instead of
-  // recording the saved one over it (CHT-2161).
-  const recorded = recordedEntryProject(history.state);
+  // recording the saved one over it (CHT-2161). Only on the document's
+  // first choice: after a team switch the entry on screen is the other
+  // team's page, and its record says nothing about this team (PR #706
+  // review I1).
+  const recorded = firstChoice ? recordedEntryProject(history.state) : undefined;
+  firstChoice = false;
   if (recorded) {
     setCurrentProject(recorded);
     return;
@@ -941,7 +976,8 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   // (PR #546 review I1, I4).
   const state = settingsHistoryState(projectId, tab);
   const url = settingsUrl(projectId, state.tab);
-  if (replace) window.history.replaceState(state, '', url);
+  // A replace keeps the project the entry recorded (CHT-2161).
+  if (replace) window.history.replaceState(keepEntryProject(state), '', url);
   else window.history.pushState(state, '', url);
 
   switchProjectSettingsTab(tab);
@@ -975,7 +1011,7 @@ export function switchProjectSettingsTab(tabName) {
   // Keep the open tab in the address (PR #546 review I4).
   const id = currentSettingsProjectId;
   if (id && window.location.pathname === `/projects/${encodeURIComponent(id)}/settings`) {
-    window.history.replaceState(settingsHistoryState(id, tabName), '', settingsUrl(id, tabName));
+    window.history.replaceState(keepEntryProject(settingsHistoryState(id, tabName)), '', settingsUrl(id, tabName));
   }
 
   // Update tab buttons

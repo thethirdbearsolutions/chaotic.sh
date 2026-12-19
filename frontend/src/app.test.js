@@ -492,32 +492,33 @@ describe('app.js router configuration', () => {
             }
         });
 
-        it('on a full load of an entry that recorded its project, adopts it instead of overwriting it (CHT-2161)', async () => {
+        it('on a full load, leaves the project boot took from the entry\'s record alone (CHT-2161)', async () => {
             const { getProjectFromUrl } = await import('./url-helpers.js');
-            const { getProjects, adoptProjectFromHistory, recordedEntryProject, recordEntryProject, chooseAllProjects } = await import('./projects.js');
+            const { getProjects, adoptProjectFromHistory, recordedEntryProject, recordEntryProject } = await import('./projects.js');
             const { getCurrentProject, setCurrentProject } = await import('./state.js');
-            // Back across documents into an entry left on All: boot chose
-            // the saved project (ENG) and the address names none.
+            // Back across documents into an entry left on All: boot took
+            // All from its record; the saved project (ENG) must not win.
             getProjectFromUrl.mockReturnValue('p-eng');
-            getCurrentProject.mockReturnValue('p-eng');
+            getCurrentProject.mockReturnValue(null);
             getProjects.mockReturnValue([{ id: 'p-app' }, { id: 'p-eng' }]);
             recordedEntryProject.mockImplementation((state) => state?.project);
             setCurrentProject.mockClear();
             adoptProjectFromHistory.mockClear();
             recordEntryProject.mockClear();
-            chooseAllProjects.mockClear();
             try {
                 history.replaceState({ view: 'board', project: null }, '', '/board');
                 routerConfig.restoreProject();
-                expect(chooseAllProjects).toHaveBeenCalledTimes(1);
+                expect(setCurrentProject).not.toHaveBeenCalled();
                 expect(recordEntryProject).not.toHaveBeenCalled();
                 expect(adoptProjectFromHistory).not.toHaveBeenCalled();
 
-                // One left on APP: APP, and subscribers run as on any load.
-                history.replaceState({ view: 'board', project: 'p-app' }, '', '/board?project=APP');
+                // After a team switch the record is the other team's page's:
+                // it does not match, and the address decides as before.
+                getCurrentProject.mockReturnValue('p-app');
+                history.replaceState({ view: 'board', project: 'p-other' }, '', '/board?project=ENG');
                 routerConfig.restoreProject();
-                expect(setCurrentProject).toHaveBeenCalledWith('p-app');
-                expect(recordEntryProject).not.toHaveBeenCalled();
+                expect(setCurrentProject).toHaveBeenCalledWith('p-eng');
+                expect(recordEntryProject).toHaveBeenCalledTimes(1);
             } finally {
                 recordedEntryProject.mockImplementation(() => undefined);
                 history.replaceState(null, '', '/');
