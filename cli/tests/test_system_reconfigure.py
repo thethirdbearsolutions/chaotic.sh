@@ -6,11 +6,18 @@ the literal placeholder text instead of the previous host/port -- on
 exactly the failure path (restart-after-reconfigure fails) where the
 operator most needs a working command to recover.
 """
+import fcntl
+import json as _json
+import os
+import socket
 from unittest.mock import patch, MagicMock
 
+import pytest
 from click.testing import CliRunner
 
+from cli import system
 from cli.main import cli
+from cli.system import SYSTEMD_SERVICE, SYSTEMD_SOCKET, generate_systemd_service, generate_systemd_socket
 
 
 def _reconfigure_patches(**overrides):
@@ -62,13 +69,6 @@ class TestReconfigureRevertHint:
 
 
 # --- Rollback on a failed restart (CHT-773) --------------------------------
-
-import json as _json
-
-import pytest
-
-from cli import system
-from cli.system import SYSTEMD_SERVICE, SYSTEMD_SOCKET, generate_systemd_service, generate_systemd_socket
 
 SECRET = "s3cr3t-0123456789abcdef"  # gitleaks:allow (test fixture)
 
@@ -286,10 +286,6 @@ class TestReconfigureRollback:
 
 # --- A failed first stop, and the deploy gate (CHT-2159) --------------------
 
-import fcntl
-import os
-
-
 def _running_then(*states):
     """is_service_running: True for the was-running check, then `states`."""
     answers = iter([True, *states])
@@ -298,8 +294,9 @@ def _running_then(*states):
 
 @pytest.fixture
 def other_holder():
-    """Another process's upgrade in its window: a second open file
-    description on DEPLOY_GATE with the flock held, as flock(1) would."""
+    """Something holding DEPLOY_GATE that is not this run: a socket
+    activation's ExecStartPre passing through, as flock(1) would. (No
+    upgrade or reconfigure can: they wait on the upgrade lock first.)"""
     fds = []
 
     def take():
@@ -447,26 +444,38 @@ class TestReconfigureHoldsTheDeployGate:
         assert held_at_stop == [True, True]
         assert system._deploy_gate_fd is None and not system.DEPLOY_HOLD.exists()
 
-    def test_refused_while_an_upgrade_holds_the_gate(self, installed, monkeypatch, other_holder):
+    def test_the_hold_file_names_reconfigure(self, installed, monkeypatch):
+        """A reconfigure killed while holding the gate leaves the hold file
+        behind; it must not point at an upgrade that never ran."""
         unit_dir, server_json, info, service, sock = installed
-        monkeypatch.setattr(system.time, "sleep", lambda s: None)
-        other_holder()
-        stop = MagicMock(return_value=True)
-        monkeypatch.setattr(system, "stop_service", stop)
-        start = MagicMock(return_value=True)
-        monkeypatch.setattr(system, "start_service", start)
+        hold_text = []
+        monkeypatch.setattr(system, "stop_service",
+                            lambda *a, **k: hold_text.append(system.DEPLOY_HOLD.read_text()) or True)
+        monkeypatch.setattr(system, "start_service", lambda: True)
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
 
         result = _reconfigure(["--port", "24300"])
 
-        assert result.exit_code == 1, result.output
-        out = " ".join(result.output.split())
-        assert "Another deploy (upgrade or reconfigure) holds" in out
-        assert "Nothing was changed and the server was not stopped." in out
-        stop.assert_not_called()
-        start.assert_not_called()
-        assert _json.loads(server_json.read_text()) == info
-        assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
-        assert not system.SERVICE_BACKUP_DIR.exists()
+        assert result.exit_code == 0, result.output
+        assert hold_text and "chaotic system reconfigure" in hold_text[0]
+        assert "upgrade" not in hold_text[0]
+
+    def test_a_busy_gate_is_waited_for_then_gone_on_without(self, installed, monkeypatch, other_holder):
+        """No deploy can hold the gate while reconfigure holds the upgrade
+        lock, so a gate that stays busy is no reason to refuse."""
+        unit_dir, server_json, info, service, sock = installed
+        sleeps = []
+        monkeypatch.setattr(system.time, "sleep", sleeps.append)
+        other_holder()
+        monkeypatch.setattr(system, "start_service", lambda: True)
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 0, result.output
+        assert "Going on without the deploy lock" in " ".join(result.output.split())
+        assert sum(sleeps) >= 5  # waited, not one try
+        assert _json.loads(server_json.read_text())["port"] == 24300
 
     def test_a_stopped_server_does_not_need_the_gate(self, installed, monkeypatch, other_holder):
         unit_dir, server_json, info, service, sock = installed
@@ -477,43 +486,97 @@ class TestReconfigureHoldsTheDeployGate:
 
         assert result.exit_code == 0, result.output
         assert "skipping restart" in result.output
+        assert "deploy lock" not in result.output
         assert _json.loads(server_json.read_text())["port"] == 24300
 
-    def test_a_rollback_that_cannot_take_the_gate_restores_nothing(self, installed, monkeypatch, other_holder):
+    def test_a_busy_gate_does_not_stop_the_rollback(self, installed, monkeypatch, other_holder):
         unit_dir, server_json, info, service, sock = installed
-        stops = []
-        monkeypatch.setattr(system, "stop_service", lambda *a, **k: stops.append(1) or True)
+        results = iter([False, True])
 
         def start():
             system.release_deploy_gate()
-            other_holder()  # an upgrade slips in once the gate is open
-            return False
+            if not other_holder_taken:
+                other_holder()  # an activation passes through, slowly
+                other_holder_taken.append(1)
+            return next(results)
+        other_holder_taken = []
         monkeypatch.setattr(system, "start_service", start)
-        monkeypatch.setattr(system, "is_service_running", _running_then(False))  # the start failed
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
         monkeypatch.setattr(system.time, "sleep", lambda s: None)
 
         result = _reconfigure(["--port", "24300"])
 
         assert result.exit_code == 1, result.output
         out = " ".join(result.output.split())
-        assert "Another deploy (upgrade or reconfigure) holds" in out
-        assert "so the previous files were not put back" in out
-        assert "The server is DOWN." in out
-        assert ("run 'chaotic system reconfigure --host 127.0.0.1 --port 24267' "
-                "and then 'chaotic system start' to revert") in out
-        assert len(stops) == 1  # the rollback stopped nothing
-        assert _json.loads(server_json.read_text())["port"] == 24300  # kept, as said
+        assert "Going on without the deploy lock" in out
+        assert "Reconfigure rolled back" in out
+        assert _json.loads(server_json.read_text()) == info
+        assert (unit_dir / SYSTEMD_SERVICE).read_text() == service
 
-    def test_the_refusal_comes_before_the_prompt(self, installed, monkeypatch, other_holder):
+    def test_a_gate_that_cannot_be_opened_does_not_stop_the_rollback(self, installed, monkeypatch):
         unit_dir, server_json, info, service, sock = installed
-        monkeypatch.setattr(system.time, "sleep", lambda s: None)
-        other_holder()
+        results = iter([False, True])
+
+        def start():
+            if system._deploy_gate_fd is not None:
+                system.release_deploy_gate()
+            # From here on the file cannot be opened.
+            monkeypatch.setattr(system, "hold_deploy_gate",
+                                MagicMock(side_effect=PermissionError(13, "Permission denied")))
+            return next(results)
+        monkeypatch.setattr(system, "start_service", start)
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 1, result.output
+        out = " ".join(result.output.split())
+        assert "Going on without the deploy lock" in out
+        assert "Permission denied" in out
+        assert "Reconfigure rolled back" in out
+        assert _json.loads(server_json.read_text()) == info
+
+    def test_a_gate_file_that_cannot_be_opened_is_said_before_the_prompt(self, installed, monkeypatch):
+        unit_dir, server_json, info, service, sock = installed
+        system.DEPLOY_GATE.unlink(missing_ok=True)
+        system.DEPLOY_GATE.mkdir()  # os.open(O_RDWR) fails, even as root
+        stop = MagicMock(return_value=True)
+        monkeypatch.setattr(system, "stop_service", stop)
 
         result = CliRunner().invoke(system.system, ["reconfigure", "--port", "24300"], input="y\n")
 
         assert result.exit_code == 1, result.output
-        assert "Another deploy (upgrade or reconfigure) holds" in result.output
-        assert "Apply these changes?" not in result.output
+        assert isinstance(result.exception, SystemExit)  # a message, not a traceback
+        out = " ".join(result.output.split())
+        assert f"Cannot open the deploy lock {system.DEPLOY_GATE}" in out
+        assert "Nothing was changed." in out
+        assert "Apply these changes?" not in out
+        stop.assert_not_called()
+        assert _json.loads(server_json.read_text()) == info
+
+    def test_refused_while_another_command_holds_the_upgrade_lock(self, installed, monkeypatch):
+        """What keeps an upgrade (or another reconfigure) out: the upgrade
+        lock, taken before anything else, which upgrade takes before its
+        gate."""
+        unit_dir, server_json, info, service, sock = installed
+        system.UPGRADE_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(system.UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, b"4242\nupgrade\n")
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stop = MagicMock(return_value=True)
+            monkeypatch.setattr(system, "stop_service", stop)
+
+            result = _reconfigure(["--port", "24300"])
+        finally:
+            os.close(fd)
+
+        assert result.exit_code == 1, result.output
+        out = " ".join(result.output.split())
+        assert "Another `chaotic system upgrade` is running (pid 4242)" in out
+        assert "Nothing was changed." in out
+        stop.assert_not_called()
+        assert not system.DEPLOY_HOLD.exists()
         assert _json.loads(server_json.read_text()) == info
 
     def test_a_gate_held_for_an_instant_is_waited_for(self, installed, monkeypatch):
@@ -562,8 +625,7 @@ class TestGateAfterAFailedFirstStop:
         assert held_at_start == [True]
         assert system._deploy_gate_fd is None and not system.DEPLOY_HOLD.exists()
 
-    def test_another_deploy_taking_the_gate_in_between_starts_nothing(self, installed, monkeypatch,
-                                                                      other_holder):
+    def test_a_busy_gate_after_the_settle_still_starts(self, installed, monkeypatch, other_holder):
         unit_dir, server_json, info, service, sock = installed
         monkeypatch.setattr(system, "stop_service", lambda *a, **k: False)
         monkeypatch.setattr(system, "wait_for_service_settled",
@@ -572,15 +634,39 @@ class TestGateAfterAFailedFirstStop:
         monkeypatch.setattr(system.time, "sleep", lambda s: None)
         start = MagicMock(return_value=True)
         monkeypatch.setattr(system, "start_service", start)
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
+
+        result = _reconfigure(["--port", "24300"])
+
+        assert result.exit_code == 0, result.output
+        assert "Going on without the deploy lock" in " ".join(result.output.split())
+        start.assert_called_once_with()
+
+    def test_a_socket_still_on_the_old_address_is_rolled_back_not_started(self, installed, monkeypatch):
+        """The failed stop stopped the service but not chaotic.socket: a
+        start would leave it on the old address (PR #704 review M3)."""
+        unit_dir, server_json, info, service, sock = installed
+        stops = []
+        monkeypatch.setattr(system, "stop_service", lambda *a, **k: stops.append(1) or len(stops) > 1)
+        monkeypatch.setattr(system, "is_service_running", _running_then(False))
+        socket_answers = iter([True])  # still listening; gone after the rollback's stop
+        monkeypatch.setattr(system, "_socket_active", lambda: next(socket_answers, False))
+        starts = []
+        monkeypatch.setattr(system, "start_service", lambda: starts.append(1) or True)
+        health = MagicMock(return_value=True)
+        monkeypatch.setattr(system, "health_check", health)
 
         result = _reconfigure(["--port", "24300"])
 
         assert result.exit_code == 1, result.output
         out = " ".join(result.output.split())
-        assert "Another deploy (upgrade or reconfigure) holds" in out
-        assert "The server is DOWN." in out
-        assert "and then 'chaotic system start' to revert" in out
-        start.assert_not_called()
+        assert "chaotic.socket is still listening on the old address" in out
+        assert "Starting it under the new settings" not in out
+        assert "Reconfigure rolled back" in out
+        assert len(starts) == 1  # only the rollback's
+        health.assert_called_once_with(24267, host="127.0.0.1")
+        assert _json.loads(server_json.read_text()) == info
+        assert (unit_dir / SYSTEMD_SOCKET).read_text() == sock
 
     def test_a_server_a_request_started_in_between_is_not_restarted(self, installed, monkeypatch):
         unit_dir, server_json, info, service, sock = installed
@@ -599,17 +685,16 @@ class TestGateAfterAFailedFirstStop:
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
-    """Nothing here may reach the network: a health check or version probe
-    left unmocked would otherwise go out through a proxy. Requests go
-    direct (no proxy variables) and any non-loopback connect fails."""
-    import socket
+    """Nothing here may reach a server, local or not: an unmocked health
+    check would otherwise find a developer's own server on 127.0.0.1:24267,
+    or go out through a proxy. Every IP connect fails the test; no test in
+    this file opens a server of its own."""
     for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
         monkeypatch.delenv(var, raising=False)
     real_connect = socket.socket.connect
 
     def connect(sock, address):
-        host = address[0] if isinstance(address, tuple) else address
-        if sock.family in (socket.AF_INET, socket.AF_INET6) and host not in ("127.0.0.1", "::1", "localhost"):
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
             raise AssertionError(f"test made a network connection to {address!r}")
         return real_connect(sock, address)
     monkeypatch.setattr(socket.socket, "connect", connect)
