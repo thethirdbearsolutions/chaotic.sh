@@ -27,6 +27,7 @@ import { updateUserInfo } from './auth.js';
 import { isCurrentUserAdmin, getMembers, loadTeamInvitations, loadTeamMembers, loadTeamMembersQuiet, clearTeamInvitations } from './teams.js';
 import { renderAgentSections, loadAgentCredentials, revokeAgentKey, canManageAgent, agentScope, agentFor, isRegistrar } from './agent-profile.js';
 import { getAgents, loadAgents } from './agents.js';
+import { keepEntryProject } from './url-helpers.js';
 import { revokeConnection } from './connected-apps.js';
 
 // The server's caps (app.schemas.user.PROFILE_LIMITS); the server enforces
@@ -345,7 +346,7 @@ export async function viewPerson(userId, pushHistory = true) {
         if (stale()) return;
         showApiError('load this profile', e);
         // Arrived by address: leave it pointing at the roster shown.
-        if (!pushHistory) history.replaceState({ view: 'people' }, '', '/people');
+        if (!pushHistory) history.replaceState(keepEntryProject({ view: 'people' }), '', '/people');
         navigateTo('people', pushHistory);
         return;
     }
@@ -357,7 +358,7 @@ export async function viewPerson(userId, pushHistory = true) {
     if (!entry) {
         showToast('Not on this team’s roster', 'error');
         // Arrived by address: leave it pointing at the roster shown.
-        if (!pushHistory) history.replaceState({ view: 'people' }, '', '/people');
+        if (!pushHistory) history.replaceState(keepEntryProject({ view: 'people' }), '', '/people');
         navigateTo('people', pushHistory);
         return;
     }

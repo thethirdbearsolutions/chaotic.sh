@@ -287,7 +287,8 @@ function writeUrl(mode) {
     if (mode === 'push' && url !== current) {
         history.pushState({ view: 'query' }, '', url);
     } else {
-        history.replaceState({ view: 'query' }, '', url);
+        // Keep what the entry carries: its project (CHT-2161), its scroll key.
+        history.replaceState({ ...(history.state || {}), view: 'query' }, '', url);
     }
 }
 

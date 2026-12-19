@@ -25,6 +25,25 @@ export function getProjectFromUrl() {
 }
 
 /**
+ * The history state key an entry's project is kept under (CHT-2161):
+ * the project id, or null for "All projects".
+ */
+export const ENTRY_PROJECT_KEY = 'project';
+
+/**
+ * `state` for a replaceState that rebuilds the current entry's state from
+ * scratch, keeping the project the entry recorded (CHT-2161), which Back
+ * restores. Nothing else of the old state is kept: its keys route the
+ * entry (issueId, personId...), and the replacement names another page.
+ * @param {object} state
+ */
+export function keepEntryProject(state) {
+    const current = history.state;
+    if (current === null || typeof current !== 'object' || !(ENTRY_PROJECT_KEY in current)) return state;
+    return { ...state, [ENTRY_PROJECT_KEY]: current[ENTRY_PROJECT_KEY] };
+}
+
+/**
  * Rewrite an address's `?project=<id>` to `?project=<KEY>` in place
  * (replaceState, no new history entry) when the id is a loaded project
  * (CHT-2204). Anything else in the address is left alone.

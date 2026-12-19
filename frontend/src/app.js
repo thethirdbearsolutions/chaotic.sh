@@ -64,9 +64,12 @@ import {
     chooseAllProjects,
     syncProjectSwitcher,
     adoptProjectFromHistory,
+    recordEntryProject,
+    recordedEntryProject,
+    recordProjectsInHistory,
     PROJECT_SWITCHER_ID,
 } from './projects.js';
-import { getProjectFromUrl } from './url-helpers.js';
+import { getProjectFromUrl, keepEntryProject } from './url-helpers.js';
 import { resetOnboarding } from './onboarding.js';
 import {
     loadSprints,
@@ -130,6 +133,10 @@ import { getTheme, setTheme } from './storage.js';
 
 // Mobile sidebar toggle, closeSidebar, focus trap moved to sidebar.js (CHT-1046)
 
+// Every history entry records the project it was made under, which Back
+// and Forward restore (CHT-2161).
+recordProjectsInHistory();
+
 // Configure router (CHT-782)
 configureRouter({
     beforeScrollRestore: appendPendingRows,
@@ -168,7 +175,7 @@ configureRouter({
             const identifier = parts[1];
             const search = window.location.search;
             Promise.resolve(viewIssueByPath(identifier)).then((ok) => {
-                if (ok) history.replaceState({ view: 'issue', identifier }, '', `/issue/${identifier}${search}`);
+                if (ok) history.replaceState(keepEntryProject({ view: 'issue', identifier }), '', `/issue/${identifier}${search}`);
             });
             return true;
         }
@@ -215,14 +222,30 @@ configureRouter({
         return false;
     },
     restoreProject: ({ fromHistory = false } = {}) => {
+        // Back/Forward to an entry that recorded its project restores it,
+        // "All projects" included, which no ?project= can name: without it
+        // the saved project, by then whatever was chosen later, came back
+        // (CHT-2161). An older entry falls back to its address.
+        const recorded = recordedEntryProject(history.state);
+        if (recorded !== undefined && fromHistory) {
+            // Unchanged: setting it again would re-run every project
+            // subscriber (the issues view clears its filters), on each Back.
+            if (recorded !== getCurrentProject()) adoptProjectFromHistory(recorded);
+            return;
+        }
+        // A full load of such an entry (a reload, Back across documents)
+        // has already taken its record (chooseCurrentProject): the address
+        // or the saved project must not overwrite it. After a team switch
+        // the record is the other team's page's and does not match.
+        if (recorded !== undefined && recorded === getCurrentProject()) return;
         const urlProject = getProjectFromUrl();
-        // Unchanged: setting it again would re-run every project
-        // subscriber (the issues view clears its filters), on each Back.
-        if (urlProject === getCurrentProject()) return;
-        if (urlProject && getProjects().some(p => p.id === urlProject)) {
+        if (urlProject !== getCurrentProject() && urlProject && getProjects().some(p => p.id === urlProject)) {
             if (fromHistory) adoptProjectFromHistory(urlProject);
             else setCurrentProject(urlProject);
         }
+        // A routed address (a full load, say) records the project it now
+        // has, so Back to it later restores that (CHT-2161).
+        if (!fromHistory) recordEntryProject();
     },
     // A link to an issue opens it at its top (CHT-2205).
     issueNavigate: (identifier) => viewIssueByPath(identifier, { scrollToTop: true }),

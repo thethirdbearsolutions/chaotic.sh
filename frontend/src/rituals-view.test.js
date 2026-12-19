@@ -21,6 +21,7 @@ vi.mock('./projects.js', () => ({
 }));
 
 vi.mock('./url-helpers.js', () => ({
+    keepEntryProject: (s) => s,
     getProjectFromUrl: vi.fn(() => null),
 }));
 

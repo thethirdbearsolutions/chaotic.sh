@@ -283,6 +283,15 @@ describe('loadQueryView', () => {
         expect(getCurrentProject()).toBe('p1');
     });
 
+    it('keeps the entry\'s recorded project and scroll key when it rewrites the address (CHT-2161)', async () => {
+        setCurrentProject('p1');
+        history.replaceState({ view: 'query', scrollKey: 's1', project: 'p1' }, '', '/query?project=DEM');
+        api.queryIssues.mockResolvedValue(response());
+        await loadQueryView();
+        expect(window.location.search).toContain('where=');
+        expect(history.state).toEqual({ view: 'query', scrollKey: 's1', project: 'p1' });
+    });
+
     it('sends where and order from the URL and adopts the echoed text', async () => {
         go('/query?project=p2&where=assignee%3Dme%20%20status%3Dtodo&order=-updated&page=2');
         api.queryIssues.mockResolvedValue(response({ where: 'assignee=me status=todo', order: '-updated', total: 150, skip: 100 }));
