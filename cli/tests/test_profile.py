@@ -737,6 +737,7 @@ class TestCorruptProfileFile:
         ["profile", "show", "alice"],
         ["-p", "alice", "profile", "current"],
         ["-p", "alice", "profile", "update", "--bio", "x"],
+        ["-p", "alice", "issue", "list"],
     ]
 
     @pytest.mark.parametrize("args", TEXT_COMMANDS)
@@ -758,6 +759,7 @@ class TestCorruptProfileFile:
         ["-p", "alice", "profile", "current", "--json"],
         ["--json", "-p", "alice", "profile", "current"],
         ["-p", "alice", "profile", "update", "--json", "--bio", "x"],
+        ["-p", "alice", "issue", "list", "--json"],
     ])
     def test_json_is_one_error_object(self, corrupt, args):
         from cli.main import cli
@@ -822,7 +824,9 @@ class TestCorruptProfileFile:
         result = CliRunner().invoke(cli, ["profile", "show", "alice", "--json"])
 
         assert json.loads(result.stdout)["error"].endswith(
-            "Fix or remove this file, or run 'chaotic profile delete alice' and log in again.")
+            "Fix or remove this file, then log in again with 'chaotic -p alice auth login'.")
+        # Never `profile delete`, which refuses the active profile.
+        assert "profile delete" not in result.stdout
 
     def test_default_profile_recovery_is_log_in_again(self, corrupt):
         from cli.main import cli
@@ -907,15 +911,15 @@ class TestProfilePathNotAFile:
 
         result = CliRunner().invoke(cli, ["profile", "list"])
         assert result.exit_code == 0
-        assert "bob (unreadable: not a file)" in result.output
+        assert "bob (unreadable: see 'chaotic profile show bob')" in result.output
 
     def test_not_counted_as_a_second_profile(self, bob_dir):
         """The ambiguity check counts usable profiles only: a stray
         directory does not make every command demand --profile."""
-        from cli.config import check_profile_ambiguity, list_profiles, unreadable_profiles
+        from cli.config import check_profile_ambiguity, list_profiles, non_file_profiles
 
         assert list_profiles() == ["default"]
-        assert unreadable_profiles() == ["bob"]
+        assert non_file_profiles() == ["bob"]
         check_profile_ambiguity()  # does not raise
 
     def test_unknown_name_is_still_not_found(self, bob_dir):
@@ -925,3 +929,166 @@ class TestProfilePathNotAFile:
 
         assert result.exit_code == 1
         assert json.loads(result.stdout)["error_code"] == "profile_not_found"
+
+
+class TestProfileReviewFollowUps:
+    """PR #702 review: a bad profile name, the recovery hint for the
+    active and default profiles, delete on a non-file, a FIFO, what
+    `readable` means, each read failure, and a command outside `profile`
+    (CHT-2156)."""
+
+    @pytest.fixture
+    def home(self, temp_chaotic_home):
+        from cli.config import set_profile
+        (temp_chaotic_home / "config.json").write_text('{}')
+        set_profile(None)
+        with patch('cli.config.get_chaotic_home', return_value=temp_chaotic_home), \
+             patch('cli.config.GLOBAL_CONFIG_DIR', temp_chaotic_home), \
+             patch.dict(os.environ, {}, clear=True):
+            yield temp_chaotic_home
+        set_profile(None)
+
+    @pytest.mark.parametrize("args", [
+        ["-p", "bad.name", "profile", "current"],
+        ["-p", "bad.name", "issue", "list"],
+    ])
+    def test_bad_profile_name_is_one_line(self, home, args):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert result.stderr.startswith("Error: Invalid profile name 'bad.name'")
+
+    @pytest.mark.parametrize("args", [
+        ["-p", "bad.name", "profile", "current", "--json"],
+        ["--json", "-p", "bad.name", "issue", "list"],
+    ])
+    def test_bad_profile_name_json(self, home, args):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_invalid_name"
+        assert "bad.name" in body["error"]
+
+    def test_profile_error_is_still_a_value_error(self):
+        from cli.config import ProfileError
+        assert issubclass(ProfileError, ValueError)
+
+    def test_hint_for_a_profile_chosen_by_the_environment(self, home):
+        from cli.main import cli
+
+        (home / "alice.json").write_text("{")
+        result = CliRunner(env={"CHAOTIC_PROFILE": "alice"}).invoke(cli, ["issue", "list", "--json"])
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_invalid"
+        assert str(home / "alice.json") in body["error"]
+        assert body["error"].endswith("then log in again with 'chaotic -p alice auth login'.")
+        assert "profile delete" not in body["error"]
+
+    def test_hint_for_default_never_suggests_delete(self, home):
+        from cli.main import cli
+
+        (home / "default.json").write_text("{")
+        result = CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(
+            cli, ["profile", "current", "--json"])
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error"].endswith("then log in again with 'chaotic auth login'.")
+        assert "profile delete" not in body["error"]
+
+    def test_delete_a_directory_profile_says_not_a_file(self, home):
+        from cli.main import cli
+
+        (home / "bob.json").mkdir()
+        result = CliRunner().invoke(cli, ["profile", "delete", "bob", "--yes"])
+
+        assert result.exit_code == 1
+        assert result.stderr.startswith("Error: Expected file but found directory: ")
+        assert "not found" not in result.output
+        assert (home / "bob.json").is_dir()
+
+    def test_delete_unknown_is_still_not_found(self, home):
+        from cli.main import cli
+
+        result = CliRunner().invoke(cli, ["profile", "delete", "carol", "--yes"])
+
+        assert result.exit_code == 1
+        assert "not found" in result.output
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs here")
+    @pytest.mark.parametrize("args", [
+        ["profile", "show", "carol", "--json"],
+        ["-p", "carol", "profile", "current", "--json"],
+    ])
+    def test_a_fifo_is_unreadable_and_never_opened(self, home, args):
+        from cli.main import cli
+
+        os.mkfifo(home / "carol.json")
+        with patch("builtins.open", side_effect=AssertionError("opened a FIFO")):
+            result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body == {"error": f"Not a regular file: {home / 'carol.json'}. Move or remove it.",
+                        "error_code": "config_unreadable"}
+
+    def test_readable_means_the_profile_loads(self, home):
+        from cli.main import cli
+
+        (home / "alice.json").write_text('{"api_key": "ck_x"}')
+        (home / "bob.json").write_text("{")
+        (home / "carol.json").write_text("[]")
+        (home / "dave.json").mkdir()
+        result = CliRunner().invoke(cli, ["profile", "list", "--json"])
+
+        assert result.exit_code == 0
+        assert {p["name"]: p["readable"] for p in json.loads(result.stdout)} == {
+            "alice": True, "bob": False, "carol": False, "dave": False, "default": True}
+
+    def test_list_marks_a_corrupt_default(self, home):
+        from cli.main import cli
+
+        (home / "config.json").write_text("{")
+        result = CliRunner().invoke(cli, ["profile", "list"])
+
+        assert result.exit_code == 0
+        assert "default (active) (unreadable: see 'chaotic profile show default')" in result.output
+
+    @pytest.mark.parametrize("error, code, text", [
+        (PermissionError(13, "Permission denied"), "config_unreadable", "Permission denied reading "),
+        (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), "profile_invalid",
+         "not UTF-8 text"),
+        (OSError(5, "Input/output error"), "config_unreadable", "Cannot read config file "),
+    ])
+    def test_each_read_failure(self, home, error, code, text):
+        from cli.config import ConfigFileError, load_global_config, set_profile
+
+        (home / "alice.json").write_text("{}")
+        set_profile("alice")
+        with patch("cli.config.open", side_effect=error, create=True), \
+             pytest.raises(ConfigFileError) as exc:
+            load_global_config()
+        assert exc.value.error_code == code
+        message = exc.value.format_message()
+        assert text in message and str(home / "alice.json") in message
+        assert message.endswith("then log in again with 'chaotic -p alice auth login'.")
+
+    def test_issue_list_json_with_a_corrupt_profile(self, home):
+        """A command outside `profile`: one JSON error before any request."""
+        from cli.main import cli
+
+        (home / "alice.json").write_text('{"api_key": ')
+        result = CliRunner().invoke(cli, ["-p", "alice", "issue", "list", "--json"])
+
+        assert result.exit_code == 1, result.output
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_invalid"
+        assert str(home / "alice.json") in body["error"]

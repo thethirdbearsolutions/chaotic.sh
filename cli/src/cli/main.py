@@ -28,7 +28,8 @@ from .config import (
 # of this module's surface.
 from .config import (  # noqa: F401 - re-exported for late-binding command modules
     load_global_config, save_global_config,
-    get_profile, list_profiles, unreadable_profiles, ProfileError,
+    get_profile, list_profiles, non_file_profiles, profile_loads, ProfileError,
+    not_a_file_error,
 )
 from . import __version__
 from .client import client, APIError

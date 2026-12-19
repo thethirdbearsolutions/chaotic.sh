@@ -99,9 +99,13 @@ GLOBAL_CONFIG_DIR = get_chaotic_home()
 LOCAL_CONFIG_NAME = ".chaotic"
 
 
-class ProfileError(ValueError):
-    """Invalid profile name or path."""
-    pass
+class ProfileError(click.ClickException, ValueError):
+    """Invalid profile name or path. A ClickException (CHT-2156), so a
+    typo in --profile or CHAOTIC_PROFILE is one line with exit 1 from any
+    command, and one JSON object with error_code `profile_invalid_name`
+    under --json, never a traceback. Still a ValueError for older callers."""
+
+    error_code = "profile_invalid_name"
 
 
 def get_global_config_file() -> Path:
@@ -263,11 +267,27 @@ class ConfigFileError(click.ClickException, RuntimeError):
         self.error_code = error_code
 
 
+def not_a_file_error(path: Path) -> "ConfigFileError":
+    """The config_unreadable error for a config path that exists but is not
+    a regular file (CHT-2156)."""
+    if path.is_dir():
+        return ConfigFileError(
+            f"Expected file but found directory: {path}. Move or remove that directory.",
+            "config_unreadable",
+        )
+    return ConfigFileError(
+        f"Not a regular file: {path}. Move or remove it.", "config_unreadable")
+
+
 def _read_config_file(path: Path, invalid_code: str, recover: str) -> dict:
     """The JSON object in `path`, or ConfigFileError: `invalid_code` when
     the file holds something else, `config_unreadable` when it cannot be
     read at all. `recover` ends the message: how to get going again, in the
     message itself so --json stays one object."""
+    # Never open what is not a regular file: a FIFO would block forever
+    # (PR #702 review). is_file() follows a symlink to a regular file.
+    if not path.is_file():
+        raise not_a_file_error(path)
     try:
         with open(path) as f:
             data = json.load(f)
@@ -280,11 +300,6 @@ def _read_config_file(path: Path, invalid_code: str, recover: str) -> dict:
             f"Permission denied reading {path}. Check its permissions, or: {recover}",
             "config_unreadable",
         ) from e
-    except IsADirectoryError as e:
-        raise ConfigFileError(
-            f"Expected file but found directory: {path}. Move or remove that directory.",
-            "config_unreadable",
-        ) from e
     except OSError as e:
         raise ConfigFileError(f"Cannot read config file {path}: {e}. {recover}", "config_unreadable") from e
     if not isinstance(data, dict):
@@ -293,12 +308,13 @@ def _read_config_file(path: Path, invalid_code: str, recover: str) -> dict:
 
 
 def _profile_recovery() -> str:
-    """How to recover from a broken profile file (CHT-2156)."""
+    """How to recover from a broken profile file (CHT-2156). Removing the
+    file by hand always works; `profile delete` would refuse the active
+    profile and `default`, so it is not suggested (PR #702 review)."""
     profile = get_profile()
-    if not profile:
+    if not profile or profile == "default":
         return "Fix or remove this file, then log in again with 'chaotic auth login'."
-    return (f"Fix or remove this file, or run 'chaotic profile delete {profile}' "
-            f"and log in again.")
+    return f"Fix or remove this file, then log in again with 'chaotic -p {profile} auth login'."
 
 
 def load_global_config() -> dict:
@@ -802,12 +818,12 @@ def list_profiles() -> list[str]:
     return sorted(profiles)
 
 
-def unreadable_profiles() -> list[str]:
+def non_file_profiles() -> list[str]:
     """Profile names whose ~/.chaotic/{name}.json exists but is not a
-    regular file (a directory, say), which list_profiles() leaves out
-    (CHT-2156). `profile show` and `profile list` name them so the user
-    learns why, rather than being told the profile does not exist. Not
-    counted by the ambiguity check, which only counts usable profiles."""
+    regular file (a directory, a FIFO), which list_profiles() leaves out
+    (CHT-2156). The profile commands name them so the user learns why,
+    rather than being told the profile does not exist. Not counted by the
+    ambiguity check, which only counts usable profiles."""
     names = set()
     config_dir = get_chaotic_home()
     try:
@@ -818,6 +834,21 @@ def unreadable_profiles() -> list[str]:
     except OSError:
         return []
     return sorted(names)
+
+
+def profile_loads(name: str) -> bool:
+    """Whether profile `name` loads: its file, if any, is a readable JSON
+    object (CHT-2156). `default` is config.json, the file the CLI uses
+    when no profile is chosen. Leaves the chosen profile as it was."""
+    saved = get_profile()
+    set_profile(None if name == "default" else name)
+    try:
+        load_global_config()
+        return True
+    except (ConfigFileError, ProfileError):
+        return False
+    finally:
+        set_profile(saved)
 
 
 def get_effective_profile() -> str:

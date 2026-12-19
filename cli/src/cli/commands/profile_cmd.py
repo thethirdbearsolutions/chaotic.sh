@@ -75,11 +75,12 @@ def register(cli):
     def profile_list():
         """List all available profiles."""
         m = _main()
-        # A {name}.json that is not a file is listed too, marked, so
-        # `profile show` saying it cannot be read is no surprise (CHT-2156).
-        readable = m.list_profiles()
-        unreadable = set(m.unreadable_profiles()) - set(readable)
-        profiles = sorted(set(readable) | unreadable)
+        # A {name}.json that is not a file is listed too, and every
+        # profile that does not load (not a file, not a JSON object,
+        # unreadable) is marked, so `profile show` failing on it is no
+        # surprise (CHT-2156).
+        profiles = sorted(set(m.list_profiles()) | set(m.non_file_profiles()))
+        unreadable = {p for p in profiles if not m.profile_loads(p)}
         if m.is_json_output():
             current = m.get_effective_profile()
             m.output_json([{"name": p, "active": p == current, "readable": p not in unreadable}
@@ -95,7 +96,7 @@ def register(cli):
         for p in profiles:
             row_markup = f"  [green]* {esc(p)}[/green] [dim](active)[/dim]" if p == current else f"    {esc(p)}"
             if p in unreadable:
-                console.print(f"{row_markup} [red](unreadable: not a file)[/red]")
+                console.print(f"{row_markup} [red](unreadable: see 'chaotic profile show {esc(p)}')[/red]")
             else:
                 console.print(row_markup)
         console.print()
@@ -194,7 +195,7 @@ def register(cli):
         existing = m.list_profiles()
         # One whose path is not a file exists, but cannot be read: loading
         # it below says so (config_unreadable), not "not found" (CHT-2156).
-        if name not in existing and name not in m.unreadable_profiles():
+        if name not in existing and name not in m.non_file_profiles():
             if m.is_json_output():
                 m.output_json({"error": f"Profile '{name}' not found.", "error_code": "profile_not_found"})
             console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
@@ -238,6 +239,14 @@ def register(cli):
         # Check profile exists
         existing = m.list_profiles()
         if name not in existing:
+            if name in m.non_file_profiles():
+                # Not "not found": say what is there (CHT-2156). Removing
+                # a directory is left to the user.
+                m.set_profile(name)
+                try:
+                    raise m.not_a_file_error(m.get_global_config_file())
+                finally:
+                    m.set_profile(None)
             console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
             raise SystemExit(1)
 

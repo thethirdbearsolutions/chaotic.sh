@@ -198,7 +198,8 @@ class TestProfiles:
     def test_list_json(self, cli_runner):
         from cli.main import cli
         with patch("cli.main.list_profiles", return_value=["default", "ops"]), \
-             patch("cli.main.unreadable_profiles", return_value=[]), \
+             patch("cli.main.non_file_profiles", return_value=[]), \
+             patch("cli.main.profile_loads", return_value=True), \
              patch("cli.main.get_effective_profile", return_value="ops"):
             result = cli_runner.invoke(cli, ["profile", "list", "--json"])
         assert result.exit_code == 0, result.output
@@ -221,7 +222,7 @@ class TestProfiles:
     def test_show_missing_is_a_json_error(self, cli_runner):
         from cli.main import cli
         with patch("cli.main.list_profiles", return_value=[]), \
-             patch("cli.main.unreadable_profiles", return_value=[]):
+             patch("cli.main.non_file_profiles", return_value=[]):
             result = cli_runner.invoke(cli, ["profile", "show", "nope", "--json"])
         assert result.exit_code == 1
         assert _json(result)["error_code"] == "profile_not_found"
@@ -311,7 +312,8 @@ class TestReviewFollowUps:
     def test_profile_list_global_flag(self, cli_runner):
         from cli.main import cli
         with patch("cli.main.list_profiles", return_value=["default"]), \
-             patch("cli.main.unreadable_profiles", return_value=[]), \
+             patch("cli.main.non_file_profiles", return_value=[]), \
+             patch("cli.main.profile_loads", return_value=True), \
              patch("cli.main.get_effective_profile", return_value="default"):
             result = cli_runner.invoke(cli, ["--json", "profile", "list"])
         assert result.exit_code == 0, result.output
