@@ -64,6 +64,9 @@ import {
     chooseAllProjects,
     syncProjectSwitcher,
     adoptProjectFromHistory,
+    recordEntryProject,
+    recordedEntryProject,
+    recordProjectsInHistory,
     PROJECT_SWITCHER_ID,
 } from './projects.js';
 import { getProjectFromUrl } from './url-helpers.js';
@@ -129,6 +132,10 @@ import { handleQuickCreate } from './quick-create.js';
 import { getTheme, setTheme } from './storage.js';
 
 // Mobile sidebar toggle, closeSidebar, focus trap moved to sidebar.js (CHT-1046)
+
+// Every history entry records the project it was made under, which Back
+// and Forward restore (CHT-2161).
+recordProjectsInHistory();
 
 // Configure router (CHT-782)
 configureRouter({
@@ -215,14 +222,25 @@ configureRouter({
         return false;
     },
     restoreProject: ({ fromHistory = false } = {}) => {
+        // Back/Forward to an entry that recorded its project restores it,
+        // "All projects" included, which no ?project= can name: without it
+        // the saved project, by then whatever was chosen later, came back
+        // (CHT-2161). An older entry falls back to its address.
+        const recorded = fromHistory ? recordedEntryProject(history.state) : undefined;
+        if (recorded !== undefined) {
+            // Unchanged: setting it again would re-run every project
+            // subscriber (the issues view clears its filters), on each Back.
+            if (recorded !== getCurrentProject()) adoptProjectFromHistory(recorded);
+            return;
+        }
         const urlProject = getProjectFromUrl();
-        // Unchanged: setting it again would re-run every project
-        // subscriber (the issues view clears its filters), on each Back.
-        if (urlProject === getCurrentProject()) return;
-        if (urlProject && getProjects().some(p => p.id === urlProject)) {
+        if (urlProject !== getCurrentProject() && urlProject && getProjects().some(p => p.id === urlProject)) {
             if (fromHistory) adoptProjectFromHistory(urlProject);
             else setCurrentProject(urlProject);
         }
+        // A routed address (a full load, say) records the project it now
+        // has, so Back to it later restores that (CHT-2161).
+        if (!fromHistory) recordEntryProject();
     },
     // A link to an issue opens it at its top (CHT-2205).
     issueNavigate: (identifier) => viewIssueByPath(identifier, { scrollToTop: true }),

@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, Back to a page you left on "All projects" shows All projects again. Before, it showed whichever project you chose later, for example the board after you switched projects on an issue page (CHT-2161).
 - In the web app, the Create Agent dialog now keeps the whole avatar you type or paste: an emoji (flags and combined emoji included) or an https image URL, as on a profile. Before, it silently cut the value to two characters, so a URL saved as "ht". The server checks it as it checks a profile avatar (CHT-2172).
 - In the web app, the Create Document dialog no longer puts a new document in the active sprint unless you choose one: its optional Sprint field now starts at None. Sprint documents in the Documents list now show the sprint's name instead of a bare "Sprint" badge (CHT-2171).
 - In the web app, typing a comment on an open document no longer loses your place when the page updates itself (someone else comments or edits it). The box keeps focus, caret and scroll position, so what you type lands in it. A comment you post no longer reappears in the box (CHT-2157).

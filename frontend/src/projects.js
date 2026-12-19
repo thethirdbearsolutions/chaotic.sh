@@ -84,7 +84,10 @@ export function syncProjectSwitcher(projectId = getCurrentProject()) {
  */
 export function adoptProjectFromHistory(projectId) {
   setCurrentProjectQuietly(projectId);
-  if (projectId) setSavedProject(projectId);
+  // An entry left on "All projects" (CHT-2161) restores that choice, as
+  // chooseAllProjects() would: links built from the saved project (Issues,
+  // Board) must not bring the later-chosen one back.
+  setSavedProject(projectId || ALL_PROJECTS);
   syncProjectSwitcher(projectId);
   // What app.js's project subscriber does, which a quiet set skips: the
   // sidebar links' hrefs name the new project before a hover (CHT-2158).
@@ -116,7 +119,90 @@ export function followDetailProject(projectId, { kind, refs = [] } = {}) {
   if (!projectId || !current || current === projectId) return;
   if (!projects.some(p => p.id === projectId)) return;
   adoptProjectFromHistory(projectId);
-  if (kind) dropDetailProjectParam(kind, refs);
+  if (kind && isDetailPageAddress(kind, refs)) {
+    dropDetailProjectParam(projectId);
+  }
+}
+
+/**
+ * The history state key an entry's project is kept under (CHT-2161):
+ * the project id, or null for "All projects".
+ */
+export const ENTRY_PROJECT_KEY = 'project';
+
+function isPlainState(state) {
+  return state !== null && typeof state === 'object' && !Array.isArray(state);
+}
+
+/**
+ * `state` with the project it was made under (CHT-2161), unless it names
+ * one already. Anything but a plain object (or none) is left as it is.
+ * @param {*} state
+ * @param {string|null} [projectId]
+ */
+export function withEntryProject(state, projectId = getCurrentProject()) {
+  if (state === null || state === undefined) return { [ENTRY_PROJECT_KEY]: projectId || null };
+  if (!isPlainState(state) || ENTRY_PROJECT_KEY in state) return state;
+  return { ...state, [ENTRY_PROJECT_KEY]: projectId || null };
+}
+
+/**
+ * Record `projectId` (the current project by default) as the current
+ * history entry's, in place, keeping the rest of its state (CHT-2161).
+ * @param {string|null} [projectId]
+ * @param {string} [url] the entry's address, rewritten in the same step
+ */
+export function recordEntryProject(projectId = getCurrentProject(), url = window.location.href) {
+  const state = history.state;
+  if (state !== null && state !== undefined && !isPlainState(state)) return;
+  try {
+    history.replaceState({ ...(state || {}), [ENTRY_PROJECT_KEY]: projectId || null }, '', url);
+  } catch {
+    // A state the browser cannot store again: leave the entry as it is.
+  }
+}
+
+/**
+ * The project a history entry recorded (CHT-2161): a project id, null for
+ * "All projects", or undefined when it recorded none (an entry made before
+ * entries recorded one) or one the team no longer has. Then the caller
+ * falls back to the address's ?project=.
+ * @param {*} state
+ * @returns {string|null|undefined}
+ */
+export function recordedEntryProject(state) {
+  if (!isPlainState(state) || !(ENTRY_PROJECT_KEY in state)) return undefined;
+  const projectId = state[ENTRY_PROJECT_KEY];
+  if (projectId === null) return null;
+  return projects.some(p => p.id === projectId) ? projectId : undefined;
+}
+
+/**
+ * Make every pushed history entry record the project it was made under
+ * (CHT-2161). An address under "All projects" carries no ?project=, so on
+ * Back to it the saved project, by then whatever was chosen later, came
+ * back. Wrapping pushState covers every place that pushes (the router,
+ * the detail pages, documents, people, sprints...) and any added later.
+ * A push that names its own project keeps it. Idempotent.
+ */
+export function recordProjectsInHistory() {
+  const push = history.pushState;
+  if (push[RECORDS_PROJECT]) return;
+  const recording = function pushState(state, ...rest) {
+    return push.call(this, withEntryProject(state), ...rest);
+  };
+  recording[RECORDS_PROJECT] = true;
+  history.pushState = recording;
+}
+const RECORDS_PROJECT = Symbol('recordsProject');
+
+/** True when the address is the issue or epic page's own (or its chat). */
+function isDetailPageAddress(kind, refs) {
+  const parts = window.location.pathname.split('/');
+  if (parts[1] !== kind || !parts[2] || parts.length > 4 || (parts.length === 4 && parts[3] !== 'chat')) return false;
+  let ref;
+  try { ref = decodeURIComponent(parts[2]).toUpperCase(); } catch { return false; }
+  return refs.some(r => typeof r === 'string' && r.toUpperCase() === ref);
 }
 
 /**
@@ -126,23 +212,19 @@ export function followDetailProject(projectId, { kind, refs = [] } = {}) {
  * Left there after followDetailProject() moved on, the stale project leaked
  * into the next link (Issues, Home), which keep the address's project.
  * Without it they take the saved project, which is now the issue's.
- * Only when the address is the page's own (/kind/ref or /kind/ref/chat,
- * ref one of `refs`, case-insensitive), so another entry is never touched
- * (PR #703 review M1).
- * @param {'issue'|'epic'} kind
- * @param {Array<string|null|undefined>} refs
+ * The caller checks first that the address is the page's own
+ * (isDetailPageAddress: /kind/ref or /kind/ref/chat, ref one of `refs`,
+ * case-insensitive), so another entry is never touched (PR #703 review M1).
+ * The same rewrite records `projectId` as the entry's: it was pushed under
+ * the previous project, and Back to it must bring back the issue's
+ * (CHT-2161).
+ * @param {string} projectId
  */
-function dropDetailProjectParam(kind, refs) {
-  const parts = window.location.pathname.split('/');
-  if (parts[1] !== kind || !parts[2] || parts.length > 4 || (parts.length === 4 && parts[3] !== 'chat')) return;
-  let ref;
-  try { ref = decodeURIComponent(parts[2]).toUpperCase(); } catch { return; }
-  if (!refs.some(r => typeof r === 'string' && r.toUpperCase() === ref)) return;
+function dropDetailProjectParam(projectId) {
   const params = new URLSearchParams(window.location.search);
-  if (!params.has('project')) return;
   params.delete('project');
   const query = params.toString();
-  history.replaceState(history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+  recordEntryProject(projectId, `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
 }
 
 // Central subscriber: sync the switcher + localStorage when currentProject changes
@@ -158,6 +240,8 @@ subscribe((key, newValue) => {
 
   // Update URL
   updateUrlWithProject(newValue || '');
+  // And the entry's record of it, which Back restores (CHT-2161).
+  recordEntryProject(newValue);
 });
 
 /**

@@ -130,6 +130,9 @@ vi.mock('./teams.js', () => ({
 }));
 vi.mock('./projects.js', () => ({
     adoptProjectFromHistory: vi.fn(),
+    recordEntryProject: vi.fn(),
+    recordedEntryProject: vi.fn(() => undefined),
+    recordProjectsInHistory: vi.fn(),
     getProjects: vi.fn().mockReturnValue([]),
     loadProjects: vi.fn().mockResolvedValue(),
     renderProjects: vi.fn(),
@@ -459,6 +462,49 @@ describe('app.js router configuration', () => {
             routerConfig.restoreProject({ fromHistory: true });
             expect(adoptProjectFromHistory).not.toHaveBeenCalled();
             expect(setCurrentProject).not.toHaveBeenCalled();
+        });
+
+        it('from Back/Forward, adopts the project the entry recorded, All included, over the address (CHT-2161)', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects, adoptProjectFromHistory, recordedEntryProject } = await import('./projects.js');
+            const { getCurrentProject, setCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-b');
+            getCurrentProject.mockReturnValue('p-b');
+            getProjects.mockReturnValue([{ id: 'p-a' }, { id: 'p-b' }]);
+            history.replaceState({ view: 'board', project: null }, '', '/board');
+            recordedEntryProject.mockImplementation((state) => state?.project);
+            setCurrentProject.mockClear();
+            adoptProjectFromHistory.mockClear();
+            try {
+                routerConfig.restoreProject({ fromHistory: true });
+                expect(recordedEntryProject).toHaveBeenCalledWith({ view: 'board', project: null });
+                expect(adoptProjectFromHistory).toHaveBeenCalledWith(null);
+                expect(setCurrentProject).not.toHaveBeenCalled();
+
+                // Already the recorded one: nothing to do.
+                adoptProjectFromHistory.mockClear();
+                getCurrentProject.mockReturnValue(null);
+                routerConfig.restoreProject({ fromHistory: true });
+                expect(adoptProjectFromHistory).not.toHaveBeenCalled();
+            } finally {
+                recordedEntryProject.mockImplementation(() => undefined);
+                history.replaceState(null, '', '/');
+            }
+        });
+
+        it('records the project on the routed entry, not on a Back/Forward one (CHT-2161)', async () => {
+            const { getProjectFromUrl } = await import('./url-helpers.js');
+            const { getProjects, recordEntryProject } = await import('./projects.js');
+            const { getCurrentProject } = await import('./state.js');
+            getProjectFromUrl.mockReturnValue('p-a');
+            getCurrentProject.mockReturnValue('p-a');
+            getProjects.mockReturnValue([{ id: 'p-a' }]);
+            recordEntryProject.mockClear();
+            routerConfig.restoreProject();
+            expect(recordEntryProject).toHaveBeenCalledTimes(1);
+            recordEntryProject.mockClear();
+            routerConfig.restoreProject({ fromHistory: true });
+            expect(recordEntryProject).not.toHaveBeenCalled();
         });
 
         it('leaves an unchanged project alone, so subscribers do not re-run', async () => {
