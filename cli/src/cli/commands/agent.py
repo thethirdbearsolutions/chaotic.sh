@@ -580,8 +580,7 @@ def register(cli):
         agent_ref = _require_ref(agent_ref)
         key_ref = key_ref.strip()
         if not key_ref:
-            console.print("[red]Key identifier must not be empty.[/red]")
-            raise SystemExit(1)
+            raise click.ClickException("Key identifier must not be empty.")
         agent_obj = _resolve_agent(_client().get_team_agents(m.get_current_team()), agent_ref)
         def _matches(k):
             prefix = k.get("key_prefix") or ""

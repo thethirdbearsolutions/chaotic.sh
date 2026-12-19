@@ -20,8 +20,9 @@ def mock_dependencies(patched_client, patched_auth, patched_project):
 # (init, login, mcp, system logs), a local or server-side operation that
 # manages the server rather than reading Chaotic data (use, set-key, every
 # `system` command), or a write that has no data to return. A write that
-# creates something and prints it takes --json (CHT-2155), and so does
-# every read command. Remove a name here when its command gains it.
+# creates something and prints it takes --json (CHT-2155), except `label
+# create` and `ritual group create`, still pending (CHT-2315). Every read
+# command takes --json. Remove a name here when its command gains it.
 WITHOUT_JSON = {
     "upgrade",
     "config set-session-identity", "config set-registrar-key-via", "config set-url",
@@ -357,6 +358,45 @@ class TestCreateWritesTakeJson:
         result = cli_runner.invoke(cli, ["--json", "agent", "create", "bot", "--project"])
         assert result.exit_code == 0, result.output
         assert _json(result)["api_key"] == SECRET
+        assert SECRET not in result.stderr
+
+    def test_agent_create_registrar_on_an_older_server(self, cli_runner):
+        """A server that predates registrars drops can_register: the JSON
+        is still the created agent, and the warning goes to stderr."""
+        from cli.main import cli, client
+        created = {"id": "a1", "name": "bot", "api_key": SECRET}
+        client.create_team_agent = MagicMock(return_value=created)
+        result = cli_runner.invoke(cli, ["agent", "create", "bot", "--registrar", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == created
+        assert "did not make it a registrar" in result.stderr
+        assert SECRET not in result.stderr
+
+    @pytest.mark.parametrize("argv", [
+        ["agent", "keys", "list", "ghost", "--json"],
+        ["agent", "update", "ghost", "--name", "x", "--json"],
+    ])
+    def test_other_agent_commands_unknown_agent_is_a_json_error(self, cli_runner, argv):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=[{"id": "a1", "name": "bot"}])
+        client.list_agent_keys = MagicMock()
+        client.update_agent = MagicMock()
+        result = cli_runner.invoke(cli, argv)
+        assert result.exit_code == 1
+        data = _json(result)
+        assert data["error_code"] == "command_error" and "Agent 'ghost' not found" in data["error"]
+        client.list_agent_keys.assert_not_called()
+        client.update_agent.assert_not_called()
+
+    def test_agent_keys_revoke_empty_key_is_a_click_error(self, cli_runner):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=[{"id": "a1", "name": "bot"}])
+        client.list_agent_keys = MagicMock()
+        result = cli_runner.invoke(cli, ["agent", "keys", "revoke", "bot", " "])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert "Key identifier must not be empty." in result.stderr
+        client.list_agent_keys.assert_not_called()
 
     def test_agent_keys_create(self, cli_runner):
         from cli.main import cli, client
