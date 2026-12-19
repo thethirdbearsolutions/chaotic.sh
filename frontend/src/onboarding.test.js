@@ -361,6 +361,28 @@ describe('resuming the wizard after a reload (CHT-2170)', () => {
         });
     });
 
+    // PR #701 review M2: a team asked for explicitly (an accepted
+    // invitation) wins over the pending resume, and the resume is dropped.
+    it('is not resumed when another team was asked for, and forgets the team', async () => {
+        await createTeamInWizard();
+        reload();
+        const OPS = { id: 't2', name: 'Operations', key: 'OPS' };
+
+        expect(await resumeOnboardingIfPending([ENG, OPS], { requestedTeamId: 't2' })).toBe(false);
+        expect(api.getProjects).not.toHaveBeenCalled();
+        expect(document.getElementById('onboarding-overlay')).toBeNull();
+        expect(hasPendingOnboarding()).toBe(false);
+    });
+
+    it('is resumed when the team asked for is the wizard team', async () => {
+        await createTeamInWizard();
+        reload();
+        api.getProjects.mockResolvedValue([]);
+
+        expect(await resumeOnboardingIfPending([ENG], { requestedTeamId: 't1' })).toBe(true);
+        expect(document.getElementById('onboarding-overlay').innerHTML).toContain('Create Your First Project');
+    });
+
     it('ignores a malformed marker', async () => {
         localStorage.setItem('chaotic_onboarding_team', '{not json');
         expect(hasPendingOnboarding()).toBe(false);

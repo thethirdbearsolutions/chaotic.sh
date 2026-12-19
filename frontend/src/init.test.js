@@ -139,9 +139,19 @@ describe('initApp', () => {
             getTeams.mockReturnValue([{ id: 't1' }]);
             resumeOnboardingIfPending.mockResolvedValueOnce(true);
             await initApp();
-            expect(resumeOnboardingIfPending).toHaveBeenCalledWith([{ id: 't1' }]);
+            expect(resumeOnboardingIfPending).toHaveBeenCalledWith([{ id: 't1' }], { requestedTeamId: undefined });
             expect(selectTeam).not.toHaveBeenCalled();
             expect(initRouter).not.toHaveBeenCalled();
+        });
+
+        // PR #701 review M2: an accepted invitation opens its team.
+        it('passes an explicitly requested team to the resume check', async () => {
+            getTeams.mockReturnValue([{ id: 't1' }, { id: 't2' }]);
+            resumeOnboardingIfPending.mockResolvedValueOnce(false);
+            await initApp({ teamId: 't2' });
+            expect(resumeOnboardingIfPending).toHaveBeenCalledWith(
+                [{ id: 't1' }, { id: 't2' }], { requestedTeamId: 't2' });
+            expect(selectTeam).toHaveBeenCalledWith({ id: 't2' }, true);
         });
 
         it('boots into the team when there is no wizard to resume', async () => {
@@ -401,7 +411,7 @@ describe('boot cache (CHT-1972)', () => {
         await initApp({ snapshot });
         expect(loadTeams).toHaveBeenCalled();
         expect(selectTeam).not.toHaveBeenCalled();
-        expect(resumeOnboardingIfPending).toHaveBeenCalledWith(teams);
+        expect(resumeOnboardingIfPending).toHaveBeenCalledWith(teams, { requestedTeamId: undefined });
     });
 
     it('saves the user, teams and team data', async () => {

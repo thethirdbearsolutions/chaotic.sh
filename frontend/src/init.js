@@ -128,7 +128,8 @@ export async function initApp({ teamId, teamsRequest = null, snapshot = null } =
     }
     // Reloaded after the wizard's team step: back to its project step
     // (CHT-2170). Finishing or skipping calls initApp again.
-    if (teams.length > 0 && await resumeOnboardingIfPending(teams)) return;
+    // An explicitly requested team (an accepted invitation) wins over it.
+    if (teams.length > 0 && await resumeOnboardingIfPending(teams, { requestedTeamId: teamId })) return;
     // primeRoute() left no view current; with no team to load, nothing
     // routes, so restore the old default (PR #506 review M3).
     if (teams.length === 0) setCurrentView('my-issues');

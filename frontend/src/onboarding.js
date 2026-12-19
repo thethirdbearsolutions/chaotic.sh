@@ -19,8 +19,9 @@ let createdProject = null;
 let createdIssue = null;
 let tourMode = false;
 
-// Index of the "Create Your First Project" step in getSetupSteps().
-const PROJECT_STEP = 2;
+// The id of the "Create Your First Project" step in getSetupSteps(),
+// where a reload resumes the wizard (CHT-2170).
+const PROJECT_STEP_ID = 'project';
 
 export function hasCompletedOnboarding() {
     return isOnboardingComplete();
@@ -66,12 +67,23 @@ export function hasPendingOnboarding() {
  * a team in it and reloaded before creating a project (CHT-2170). A user
  * who skipped the wizard has it marked complete and is never shown it
  * again; a marker whose team is gone, or now has a project, is dropped.
+ *
+ * A team asked for by name (``requestedTeamId``, e.g. the one an
+ * invitation just joined) wins: the wizard is not resumed and its
+ * marker is dropped, since the user has moved on to another team and a
+ * kept marker would bring the wizard back on every later reload.
  * @param {Array<{id: string}>} teams - the user's teams, freshly loaded
+ * @param {object} [options]
+ * @param {string} [options.requestedTeamId] - the team initApp was asked to open
  * @returns {Promise<boolean>} whether the wizard is now showing
  */
-export async function resumeOnboardingIfPending(teams) {
+export async function resumeOnboardingIfPending(teams, { requestedTeamId } = {}) {
     const teamId = pendingOnboardingTeamId();
     if (!teamId) return false;
+    if (requestedTeamId && requestedTeamId !== teamId) {
+        clearOnboardingTeam();
+        return false;
+    }
     const team = (teams || []).find((t) => t.id === teamId);
     if (!team) {
         clearOnboardingTeam();
@@ -88,7 +100,7 @@ export async function resumeOnboardingIfPending(teams) {
         clearOnboardingTeam();
         return false;
     }
-    openWizard({ step: PROJECT_STEP, team });
+    openWizard({ step: setupStepIndex(PROJECT_STEP_ID), team });
     return true;
 }
 
@@ -134,6 +146,7 @@ function getSetupSteps() {
     return [
         // Step 1: Welcome
         {
+            id: 'welcome',
             html: `
                 <h2>Welcome to Chaotic!</h2>
                 <p class="onboarding-subtitle">A lightweight issue tracker built for teams that ship from the command line.</p>
@@ -148,6 +161,7 @@ function getSetupSteps() {
         },
         // Step 2: Create Team
         {
+            id: 'team',
             html: `
                 <h2>Create Your Team</h2>
                 <p class="onboarding-subtitle">Teams organize your people and projects.</p>
@@ -185,6 +199,7 @@ function getSetupSteps() {
         },
         // Step 3: Create Project
         {
+            id: 'project',
             html: `
                 <h2>Create Your First Project</h2>
                 <p class="onboarding-subtitle">Projects group related issues. One per repo or component.</p>
@@ -222,6 +237,7 @@ function getSetupSteps() {
         },
         // Step 4: Create First Issue
         {
+            id: 'issue',
             html: `
                 <h2>Create Your First Issue</h2>
                 <p class="onboarding-subtitle">What's the first thing your team needs to work on?</p>
@@ -245,6 +261,7 @@ function getSetupSteps() {
         },
         // Step 5: Done
         {
+            id: 'done',
             html: `
                 <h2>You're all set!</h2>
                 <div class="onboarding-summary">
@@ -281,6 +298,12 @@ function getSetupSteps() {
             }
         }
     ];
+}
+
+function setupStepIndex(id) {
+    const index = getSetupSteps().findIndex((step) => step.id === id);
+    if (index < 0) throw new Error(`No onboarding step "${id}"`);
+    return index;
 }
 
 function getTourSteps() {
