@@ -1945,6 +1945,22 @@ describe('handleAddDocumentComment clears the posted draft (CHT-2157)', () => {
     expect(getCommentDraft('doc-1')).toBe('try again');
   });
 
+  it('a failed post leaves newer text typed during it, in the box and the draft', async () => {
+    await typeComment('comment A');
+    let fail;
+    api.createDocumentComment.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+
+    const post = handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+    const box = document.getElementById('new-doc-comment');
+    box.value = 'comment B';
+    box.dispatchEvent(new Event('input'));
+    fail(new Error('down'));
+    await post;
+
+    expect(document.getElementById('new-doc-comment').value).toBe('comment B');
+    expect(getCommentDraft('doc-1')).toBe('comment B');
+  });
+
   it('a failed post keeps the draft', async () => {
     await typeComment('not sent');
     api.createDocumentComment.mockRejectedValue(new Error('down'));

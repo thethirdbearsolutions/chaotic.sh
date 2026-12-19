@@ -1935,8 +1935,8 @@ export async function handleAddDocumentComment(event, documentId) {
     showMentionWarnings(created);
     await viewDocument(documentId, false);
   } catch (e) {
-    setCommentDraft(documentId, typed);
-    restoreUnsentComment('new-doc-comment', typed);
+    // Unless the viewer has typed something newer meanwhile (CHT-2157).
+    if (restoreUnsentComment('new-doc-comment', typed)) setCommentDraft(documentId, typed);
     showApiError('add comment', e);
   } finally {
     docCommentSubmitting = false;

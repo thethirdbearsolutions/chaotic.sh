@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition } from './focus-keep.js';
+import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition, restoreUnsentComment } from './focus-keep.js';
 
 describe('captureFieldFocus / restoreFieldFocus (CHT-2157)', () => {
     beforeEach(() => {
@@ -96,5 +96,18 @@ describe('the typed text and a busy comment box (CHT-2157 review)', () => {
         box.dispatchEvent(new Event('compositionend'));
         expect(commentBoxBusy('box', 'list')).toBe(false);
         expect(commentBoxBusy('missing', 'missing')).toBe(false);
+    });
+});
+
+describe('restoreUnsentComment (CHT-2157)', () => {
+    it('fills an empty box, leaves newer text alone, and says which', () => {
+        document.body.innerHTML = '<textarea id="box"></textarea>';
+        const box = document.getElementById('box');
+        expect(restoreUnsentComment('box', 'old')).toBe(true);
+        expect(box.value).toBe('old');
+        box.value = 'newer';
+        expect(restoreUnsentComment('box', 'old')).toBe(false);
+        expect(box.value).toBe('newer');
+        expect(restoreUnsentComment('missing', 'old')).toBe(true);
     });
 });

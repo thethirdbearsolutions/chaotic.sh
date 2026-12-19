@@ -935,6 +935,25 @@ describe('issue-detail-view', () => {
                 localStorage.removeItem('chaotic_comment_draft_issue-1');
             });
 
+            it('a failed post leaves newer text typed during it, in the box and the draft', async () => {
+                document.querySelector('body > #new-comment')?.remove();
+                await viewIssue('issue-1');
+                document.getElementById('new-comment').value = 'comment A';
+                let fail;
+                api.createComment.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+
+                const posting = handleAddComment({ preventDefault: vi.fn() }, 'issue-1');
+                const box = document.getElementById('new-comment');
+                box.value = 'comment B';
+                box.dispatchEvent(new Event('input'));
+                fail(new Error('down'));
+                await posting;
+
+                expect(document.getElementById('new-comment').value).toBe('comment B');
+                expect(localStorage.getItem('chaotic_comment_draft_issue-1')).toBe('comment B');
+                localStorage.removeItem('chaotic_comment_draft_issue-1');
+            });
+
             it('keeps focus and selection in the comment box across the re-render', async () => {
                 // The base fixture has a stray #new-comment outside the
                 // detail view; drop it so the id resolves to the rendered one.

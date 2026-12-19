@@ -99,8 +99,12 @@ export function commentBoxBusy(textareaId, suggestionsId) {
  * the viewer has already typed something new there.
  * @param {string} textareaId
  * @param {string} text
+ * @returns {boolean} false when newer text was left in place: the caller
+ *   must not then overwrite that text's saved draft with the old comment.
  */
 export function restoreUnsentComment(textareaId, text) {
     const box = document.getElementById(textareaId);
-    if (box && !box.value) box.value = text;
+    if (box && box.value) return false;
+    if (box) box.value = text;
+    return true;
 }

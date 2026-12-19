@@ -1524,8 +1524,8 @@ export async function handleAddComment(event, issueId) {
         await viewIssue(issueId);
     } catch (e) {
         // Restore draft and box on failure so user doesn't lose their comment
-        setCommentDraft(issueId, content);
-        restoreUnsentComment('new-comment', content);
+        // (unless the viewer has typed something newer meanwhile, CHT-2157)
+        if (restoreUnsentComment('new-comment', content)) setCommentDraft(issueId, content);
         showApiError('add comment', e);
     } finally {
         commentSubmitting = false;
