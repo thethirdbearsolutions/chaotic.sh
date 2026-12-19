@@ -3809,6 +3809,18 @@ def system_reconfigure(host, port, yes, force):
                           "(the previous file is kept).")
         raise SystemExit(1)
 
+    # Whether to restart, decided before the rewrite: an idle socket counts
+    # (still bound to the old address; `start` on an active socket does not
+    # re-bind it), and the rewrite may remove its unit (CHT-1970).
+    was_running = is_service_running() or _socket_active()
+    # CHT-2159: the stop, the rewrite and the start (and a rollback's
+    # stop, restore and start) happen behind the deploy gate, as an
+    # upgrade's window does. Checked before the prompt, so a busy gate is
+    # said before anyone confirms; taken only after it, so an idle socket's
+    # requests do not wait on an unanswered prompt (as upgrade, CHT-2025).
+    gated = was_running and get_os() == "linux"
+    if gated and _deploy_gate_busy():
+        _refuse_deploy_gate_busy()
 
     # Show before/after and confirm
     console.print("[bold]Current config:[/bold]")
@@ -3825,20 +3837,10 @@ def system_reconfigure(host, port, yes, force):
             console.print("[yellow]Reconfigure cancelled.[/yellow]")
             raise SystemExit(0)
 
-    # Whether to restart, decided before the rewrite: an idle socket counts
-    # (still bound to the old address; `start` on an active socket does not
-    # re-bind it), and the rewrite may remove its unit (CHT-1970).
-    was_running = is_service_running() or _socket_active()
-    # CHT-2159: the stop, the rewrite and the start (and a rollback's
-    # stop, restore and start) happen behind the deploy gate, as an
-    # upgrade's window does, so a request queued at chaotic.socket, or
-    # another command holding the gate, cannot start the server between
-    # them. Taken before anything is written, so a refusal changes nothing;
+    # Taken before anything is written, so a refusal changes nothing;
     # start_service() opens it.
-    if was_running and get_os() == "linux" and not hold_deploy_gate():
-        console.print(f"[red]Another upgrade holds {esc(DEPLOY_GATE)}; wait for it to finish.[/red]")
-        console.print("Nothing was changed and the server was not stopped.")
-        raise SystemExit(1)
+    if gated and not _hold_deploy_gate_briefly():
+        _refuse_deploy_gate_busy()
     try:
         _reconfigure_apply(server_info, previous_info, secret_key, current_host, current_port,
                            new_host, new_port, old_host, old_port, was_running)
@@ -3900,16 +3902,29 @@ def _reconfigure_apply(server_info, previous_info, secret_key, current_host, cur
     # Restart if running.
     if was_running:
         console.print("Restarting server...")
+        after_failed_stop = False
         if not stop_service():
             # CHT-2159: a stop that failed but left the server down is a
             # stop: start it under the new settings below, so a failure
             # there rolls back like any other. Only a server still running,
             # or one whose state cannot be read, keeps the new files.
-            if _handle_failed_stop(new_port, new_host, restart=False) \
-                    or service_state() not in _STOPPED_STATES:
+            still_running = _handle_failed_stop(new_port, new_host, restart=False)
+            if not still_running and get_os() == "linux" and not _hold_deploy_gate_briefly():
+                # _handle_failed_stop opened the gate for its settle, and
+                # another deploy took it: starting now would race it.
+                _print_gate_busy_files_kept(current_host, current_port, backup)
+                raise SystemExit(1)
+            # Read again behind the gate: a request queued at the socket
+            # may have started the server while it was open.
+            if not still_running and is_service_running():
+                console.print("[yellow]The server is RUNNING again (a request started it under the new "
+                              "settings); reconfigure did not restart it.[/yellow]")
+                still_running = True
+            if still_running or service_state() not in _STOPPED_STATES:
                 console.print(f"[dim]Previous config was: host={esc(current_host)} port={esc(current_port)}[/dim]")
                 console.print("Try 'chaotic system stop' and then 'chaotic system start' manually.")
                 raise SystemExit(1)
+            after_failed_stop = True
             console.print("Starting it under the new settings...")
         if not wait_for_service_stop(timeout=10):
             console.print("[yellow]Server did not stop in time.[/yellow]")
@@ -3935,6 +3950,8 @@ def _reconfigure_apply(server_info, previous_info, secret_key, current_host, cur
                 # unit's bind failure, say): a failed start (CHT-773).
                 console.print(f"[red]The server is not answering on "
                               f"http://{esc(_display_host(new_host))}:{esc(new_port)}.[/red]")
+            elif after_failed_stop:
+                console.print("[red]Failed to start the server under the new settings.[/red]")
             else:
                 console.print("[red]Failed to restart server.[/red]")
             _reconfigure_failed(previous_info, path, previous, previous_socket, backup,
@@ -3950,6 +3967,56 @@ def _reconfigure_apply(server_info, previous_info, secret_key, current_host, cur
 
     console.print()
     console.print(f"[bold green]Server reconfigured: http://{esc(_display_host(new_host))}:{esc(new_port)}[/bold green]")
+
+
+def _deploy_gate_busy(attempts: int = 20, delay: float = 0.1) -> bool:
+    """Whether another process holds the deploy gate, tried for about
+    `attempts * delay` seconds: a socket activation's ExecStartPre holds
+    it for an instant to pass through. Only looks: takes nothing and
+    writes no hold file."""
+    if _deploy_gate_fd is not None:
+        return False
+    import fcntl
+    for attempt in range(attempts):
+        try:
+            DEPLOY_GATE.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(DEPLOY_GATE, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        except OSError:
+            return False  # hold_deploy_gate() will say what is wrong, if anything
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+        if attempt + 1 < attempts:
+            time.sleep(delay)
+    return True
+
+
+def _refuse_deploy_gate_busy() -> None:
+    """Reconfigure's refusal before it has changed anything. Exits 1."""
+    console.print(f"[red]Another deploy (upgrade or reconfigure) holds {esc(DEPLOY_GATE)}; wait for it to finish.[/red]")
+    console.print("Nothing was changed and the server was not stopped.")
+    raise SystemExit(1)
+
+
+def _print_gate_busy_files_kept(current_host, current_port, backup) -> None:
+    """Another deploy took the gate after reconfigure's start under the new
+    settings, or before it: the new files stay, the server is not stopped
+    or started again here (CHT-2159)."""
+    console.print(f"[red]Another deploy (upgrade or reconfigure) holds {esc(DEPLOY_GATE)}, "
+                  f"so the previous files were not put back.[/red]")
+    if is_service_running():
+        console.print("[red]The server is running under the new settings but is not answering.[/red]")
+    else:
+        console.print("[red]The server is DOWN.[/red]")
+    console.print(f"[dim]Previous config was: host={esc(current_host)} port={esc(current_port)}[/dim]")
+    if backup is not None:
+        console.print(f"[dim]The previous service file is kept at {esc(backup)}[/dim]")
+    console.print(f"When that finishes, run 'chaotic system reconfigure --host {esc(current_host)} "
+                  f"--port {esc(current_port)}' and then 'chaotic system start' to revert.")
 
 
 def _hold_deploy_gate_briefly(attempts: int = 20, delay: float = 0.1) -> bool:
@@ -3971,13 +4038,7 @@ def _reconfigure_failed(previous_info, path, previous, previous_socket, backup, 
     # failed start opened it. A socket activation's ExecStartPre takes it
     # for an instant to pass through, so a busy gate is tried a few times.
     if get_os() == "linux" and not _hold_deploy_gate_briefly():
-        console.print(f"[red]Another upgrade holds {esc(DEPLOY_GATE)}, "
-                      f"so the server was not stopped and the previous files were not put back.[/red]")
-        console.print(f"[dim]Previous config was: host={esc(current_host)} port={esc(current_port)}[/dim]")
-        if backup is not None:
-            console.print(f"[dim]The previous service file is kept at {esc(backup)}[/dim]")
-        console.print(f"When it finishes, check 'chaotic system status', then run 'chaotic system reconfigure "
-                      f"--host {esc(current_host)} --port {esc(current_port)}' to revert.")
+        _print_gate_busy_files_kept(current_host, current_port, backup)
         raise SystemExit(1)
     # Stop first, and settle, as the upgrade's rollback does: a start that
     # timed out, or a socket that started while its service did not, can
