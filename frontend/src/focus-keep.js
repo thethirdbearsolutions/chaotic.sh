@@ -92,3 +92,15 @@ export function commentBoxBusy(textareaId, suggestionsId) {
     if (list && !list.classList.contains('hidden')) return true;
     return document.getElementById(textareaId)?.dataset.composing === 'true';
 }
+
+/**
+ * Put a comment whose post failed back in its box. The box is looked up
+ * again (a refresh may have replaced it meanwhile), and is left alone if
+ * the viewer has already typed something new there.
+ * @param {string} textareaId
+ * @param {string} text
+ */
+export function restoreUnsentComment(textareaId, text) {
+    const box = document.getElementById(textareaId);
+    if (box && !box.value) box.value = text;
+}

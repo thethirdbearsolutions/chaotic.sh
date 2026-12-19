@@ -23,7 +23,7 @@ import { navigateTo, saveScrollPosition } from './router.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
 import { stripMarkdown } from './plain-text.js';
-import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition } from './focus-keep.js';
+import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition, restoreUnsentComment } from './focus-keep.js';
 
 // Module state
 let documents = [];  // Raw documents from API
@@ -1921,18 +1921,22 @@ export async function handleAddDocumentComment(event, documentId) {
     return false;
   }
 
+  // Empty the box and drop the saved draft before posting, so no re-render
+  // (the one below, or a live refresh while the post is in flight) puts the
+  // comment being sent back in the box (CHT-2157). A failure restores both.
+  const typed = textarea.value;
+  textarea.value = '';
+  setCommentDraft(documentId, null);
   docCommentSubmitting = true;
   try {
     const created = await api.createDocumentComment(documentId, content);
-    textarea.value = '';
-    // Posted: drop the saved draft, or the re-render below would put the
-    // comment just sent back in the box (CHT-2157).
-    setCommentDraft(documentId, null);
     showToast('Comment added!', 'success');
     // @handles that reached nobody (CHT-1743)
     showMentionWarnings(created);
     await viewDocument(documentId, false);
   } catch (e) {
+    setCommentDraft(documentId, typed);
+    restoreUnsentComment('new-doc-comment', typed);
     showApiError('add comment', e);
   } finally {
     docCommentSubmitting = false;

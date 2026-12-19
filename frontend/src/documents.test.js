@@ -1910,6 +1910,41 @@ describe('handleAddDocumentComment clears the posted draft (CHT-2157)', () => {
     expect(document.getElementById('new-doc-comment').value).toBe('');
   });
 
+  // CHT-2157 review I2: a refresh landing while the post is in flight must
+  // not put the text being posted back in the box.
+  it('a refresh during an in-flight post does not refill the box', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    await typeComment('on its way');
+    document.getElementById('new-doc-comment').focus();
+    let finish;
+    api.createDocumentComment.mockImplementationOnce(() => new Promise(r => { finish = r; }));
+
+    const post = handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+    await viewDocument('doc-1', false, { refresh: true });
+    expect(document.getElementById('new-doc-comment').value).toBe('');
+
+    finish({ id: 'c1', content: 'on its way' });
+    await post;
+    expect(document.getElementById('new-doc-comment').value).toBe('');
+    expect(getCommentDraft('doc-1')).toBeNull();
+  });
+
+  it('a failed post after an in-flight refresh puts the text back', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    await typeComment('try again');
+    document.getElementById('new-doc-comment').focus();
+    let fail;
+    api.createDocumentComment.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+
+    const post = handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+    await viewDocument('doc-1', false, { refresh: true });
+    fail(new Error('down'));
+    await post;
+
+    expect(document.getElementById('new-doc-comment').value).toBe('try again');
+    expect(getCommentDraft('doc-1')).toBe('try again');
+  });
+
   it('a failed post keeps the draft', async () => {
     await typeComment('not sent');
     api.createDocumentComment.mockRejectedValue(new Error('down'));

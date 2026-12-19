@@ -894,6 +894,47 @@ describe('issue-detail-view', () => {
                 expect(editor.isConnected).toBe(true);
             });
 
+            // CHT-2157 review I2: the typed-text fallback must not put a
+            // comment that is being posted back in the box.
+            it('a refresh during an in-flight comment post does not refill the box', async () => {
+                document.querySelector('body > #new-comment')?.remove();
+                await viewIssue('issue-1');
+                const box = document.getElementById('new-comment');
+                box.value = 'on its way';
+                box.dispatchEvent(new Event('input'));
+                box.focus();
+                const post = deferred();
+                api.createComment.mockImplementationOnce(() => post.promise);
+
+                const posting = handleAddComment({ preventDefault: vi.fn() }, 'issue-1');
+                expect(await viewIssue('issue-1', false, { refresh: true })).toBe('rendered');
+                expect(document.getElementById('new-comment').value).toBe('');
+
+                post.resolve({});
+                await posting;
+                expect(document.getElementById('new-comment').value).toBe('');
+                expect(localStorage.getItem('chaotic_comment_draft_issue-1')).toBeNull();
+            });
+
+            it('a failed post after an in-flight refresh puts the text back', async () => {
+                document.querySelector('body > #new-comment')?.remove();
+                await viewIssue('issue-1');
+                const box = document.getElementById('new-comment');
+                box.value = 'try again';
+                box.focus();
+                let fail;
+                api.createComment.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+
+                const posting = handleAddComment({ preventDefault: vi.fn() }, 'issue-1');
+                await viewIssue('issue-1', false, { refresh: true });
+                fail(new Error('down'));
+                await posting;
+
+                expect(document.getElementById('new-comment').value).toBe('try again');
+                expect(localStorage.getItem('chaotic_comment_draft_issue-1')).toBe('try again');
+                localStorage.removeItem('chaotic_comment_draft_issue-1');
+            });
+
             it('keeps focus and selection in the comment box across the re-render', async () => {
                 // The base fixture has a stray #new-comment outside the
                 // detail view; drop it so the id resolves to the rendered one.

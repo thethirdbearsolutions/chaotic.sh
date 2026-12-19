@@ -26,7 +26,7 @@ import { renderRelatedWork, renderTimeline } from './ticket-body.js';
 import { showEditIssueModal, deleteIssue } from './issue-edit.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
 import { attachRichComposer, focusComposer, isRichComposerBusy, captureComposerFocus } from './rich-composer.js';
-import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition } from './focus-keep.js';
+import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition, restoreUnsentComment } from './focus-keep.js';
 // Markdown post-processing (issue-link/mention rendering) lives in rich-text.js
 // (CHT-1213) so documents.js can share it without depending on this module.
 // Re-exported here too so existing imports of these from issue-detail-view.js
@@ -1508,8 +1508,11 @@ export async function handleAddComment(event, issueId) {
 
     const content = document.getElementById('new-comment').value;
 
-    // Clear draft early to avoid stale restore on re-render (CHT-1041)
+    // Clear draft and box early, so a re-render while the post is in
+    // flight (a live refresh) restores neither: not from the draft
+    // (CHT-1041), nor as typed text kept across the refresh (CHT-2157).
     setCommentDraft(issueId, null);
+    document.getElementById('new-comment').value = '';
     commentSubmitting = true;
     try {
         const created = await api.createComment(issueId, content);
@@ -1520,8 +1523,9 @@ export async function handleAddComment(event, issueId) {
         showMentionWarnings(created);
         await viewIssue(issueId);
     } catch (e) {
-        // Restore draft on failure so user doesn't lose their comment
+        // Restore draft and box on failure so user doesn't lose their comment
         setCommentDraft(issueId, content);
+        restoreUnsentComment('new-comment', content);
         showApiError('add comment', e);
     } finally {
         commentSubmitting = false;
