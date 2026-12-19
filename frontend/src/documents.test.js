@@ -1599,6 +1599,65 @@ describe('refreshDocumentsListIfActive / refreshDocumentDetailIfViewing (CHT-121
       document.getElementById('document-detail-view').classList.add('hidden');
       expect(openDetailDocumentId()).toBeNull();
     });
+
+    // CHT-2157: a live refresh rebuilt the comment box and dropped focus to
+    // <body>, so whatever the viewer kept typing went nowhere.
+    describe('keeps the viewer in the comment box (CHT-2157)', () => {
+      afterEach(() => {
+        localStorage.clear();
+      });
+
+      const typeInto = (text, start, end) => {
+        const box = document.getElementById('new-doc-comment');
+        box.value = text;
+        box.dispatchEvent(new Event('input'));  // saves the draft
+        box.focus();
+        box.setSelectionRange(start, end);
+        return box;
+      };
+
+      it('keeps focus, text and caret across a live refresh', async () => {
+        await open();
+        const before = typeInto('half a thought', 5, 9);
+        const focusSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'focus');
+
+        api.getDocumentComments.mockResolvedValueOnce([
+          { id: 'c-1', content: 'Someone else commented', author_name: 'Bob', created_at: '2024-01-02' },
+        ]);
+        refreshDocumentDetailIfViewing('doc-1');
+        await vi.waitFor(() => {
+          expect(document.getElementById('document-detail-content').innerHTML).toContain('Someone else commented');
+        });
+
+        const after = document.getElementById('new-doc-comment');
+        expect(after).not.toBe(before);
+        expect(document.activeElement).toBe(after);
+        expect(after.value).toBe('half a thought');
+        expect(after.selectionStart).toBe(5);
+        expect(after.selectionEnd).toBe(9);
+        // Focusing must not scroll the page to the box.
+        expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+      });
+
+      it('a refresh does not focus the box when the viewer was not in it', async () => {
+        await open();
+        document.activeElement?.blur?.();
+
+        await viewDocument('doc-1', false, { refresh: true });
+
+        expect(document.activeElement).toBe(document.body);
+      });
+
+      it('opening a document does not carry focus over from the previous one', async () => {
+        await open();
+        typeInto('draft for one', 0, 0);
+        api.getDocument.mockResolvedValue({ id: 'doc-2', title: 'Other', updated_at: '2024-01-02' });
+
+        await viewDocument('doc-2');
+
+        expect(document.activeElement).not.toBe(document.getElementById('new-doc-comment'));
+      });
+    });
   });
 
   it('refreshDocumentDetailIfViewing does nothing when no document detail is open', () => {

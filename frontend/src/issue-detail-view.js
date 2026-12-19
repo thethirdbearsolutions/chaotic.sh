@@ -26,6 +26,7 @@ import { renderRelatedWork, renderTimeline } from './ticket-body.js';
 import { showEditIssueModal, deleteIssue } from './issue-edit.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
 import { attachRichComposer, focusComposer, isRichComposerBusy, captureComposerFocus } from './rich-composer.js';
+import { captureFieldFocus, restoreFieldFocus } from './focus-keep.js';
 // Markdown post-processing (issue-link/mention rendering) lives in rich-text.js
 // (CHT-1213) so documents.js can share it without depending on this module.
 // Re-exported here too so existing imports of these from issue-detail-view.js
@@ -1126,15 +1127,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             const blocker = detailRefreshBlocker();
             if (blocker) return deferRefresh(blocker);
             restoreScrollY = window.scrollY;
-            const active = document.activeElement;
             restoreComposer = captureComposerFocus('new-comment');
-            if (active?.id && document.getElementById('issue-detail-view').contains(active)) {
-                restoreFocus = {
-                    id: active.id,
-                    start: active.selectionStart,
-                    end: active.selectionEnd,
-                };
-            }
+            restoreFocus = captureFieldFocus(document.getElementById('issue-detail-view'));
         }
 
         // Store ritual status for renderTicketRituals (avoids duplicate API call)
@@ -1461,19 +1455,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         };
         document.addEventListener('keydown', detailKeyHandler, { signal: detailSignal });
 
-        if (restoreFocus) {
-            const el = document.getElementById(restoreFocus.id);
-            if (el) {
-                el.focus({ preventScroll: true });
-                if (typeof restoreFocus.start === 'number' && typeof el.setSelectionRange === 'function') {
-                    try {
-                        el.setSelectionRange(restoreFocus.start, restoreFocus.end);
-                    } catch {
-                        // Input types without selection support (e.g. checkbox).
-                    }
-                }
-            }
-        }
+        restoreFieldFocus(restoreFocus);
         // The innerHTML swap can collapse and regrow the page; put the
         // reader back where they were.
         if (restoreScrollY !== null) {

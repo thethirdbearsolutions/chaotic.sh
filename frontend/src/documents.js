@@ -23,6 +23,7 @@ import { navigateTo, saveScrollPosition } from './router.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
 import { stripMarkdown } from './plain-text.js';
+import { captureFieldFocus, restoreFieldFocus } from './focus-keep.js';
 
 // Module state
 let documents = [];  // Raw documents from API
@@ -1067,6 +1068,11 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
 
     // Last await above: a refresh the user has moved on from renders nothing.
     if (stale()) return;
+    // A refresh replaces the comment box under the viewer's fingers: note
+    // where focus, the caret and the page were, to put them back once the
+    // box is rebuilt and its draft restored (CHT-2157).
+    const keepFocus = refresh ? captureFieldFocus(detailView) : null;
+    const keepScrollY = refresh ? window.scrollY : null;
     detailView.querySelector('#document-detail-content').innerHTML = `
       <div class="detail-layout">
         <div class="detail-main">
@@ -1237,6 +1243,9 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
       }
     };
     document.addEventListener('keydown', detailKeyHandler, { signal: docDetailSignal });
+
+    restoreFieldFocus(keepFocus);
+    if (keepScrollY !== null) window.scrollTo(0, keepScrollY);
   } catch (e) {
     if (stale()) {
       // The user has moved on: no toast, no navigation.
