@@ -88,6 +88,24 @@ export function adoptProjectFromHistory(projectId) {
   syncProjectSwitcher(projectId);
 }
 
+/**
+ * Show the project of the issue or epic on screen in the switcher
+ * (CHT-2158). Its address carries no ?project=, so Back to it after the
+ * switcher moved to another project restored nothing, and the switcher (and
+ * a new issue's default project) kept the other one. Quietly, like
+ * adoptProjectFromHistory(): the detail page is already loading, and the
+ * lists' subscribers would reload for, and rewrite the address of, a page
+ * that is not on screen. "All projects" already includes the issue's
+ * project, so it is left as chosen; so is a project the list does not have.
+ * @param {string|null|undefined} projectId the issue's project_id
+ */
+export function followDetailProject(projectId) {
+  const current = getCurrentProject();
+  if (!projectId || !current || current === projectId) return;
+  if (!projects.some(p => p.id === projectId)) return;
+  adoptProjectFromHistory(projectId);
+}
+
 // Central subscriber: sync the switcher + localStorage when currentProject changes
 subscribe((key, newValue) => {
   if (key !== 'currentProject') return;

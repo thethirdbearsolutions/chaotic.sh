@@ -43,6 +43,7 @@ vi.mock('./projects.js', () => ({
     getProjects: vi.fn(() => []),
     formatEstimate: vi.fn((e) => e ? `${e}pt` : 'None'),
     isOutOfScale: vi.fn(() => false),
+    followDetailProject: vi.fn(),
 }));
 
 vi.mock('./teams.js', () => ({
@@ -529,6 +530,32 @@ describe('issue-detail-view', () => {
         beforeEach(() => {
             api.getIssue.mockResolvedValue(mockIssue);
             getProjects.mockReturnValue([{ id: 'project-1', name: 'Test Project' }]);
+        });
+
+        // CHT-2158: Back to /issue/APP-5 (no ?project=) after switching projects
+        describe('the switcher follows the issue\'s project', () => {
+            afterEach(() => getDetailNavContext.mockReturnValue([]));
+
+            it('on a full render, as on Back', async () => {
+                const { followDetailProject } = await import('./projects.js');
+                followDetailProject.mockClear();
+                await viewIssue('issue-1', false);
+                expect(followDetailProject).toHaveBeenCalledWith('project-1');
+            });
+
+            it('already when painting from a loaded row', async () => {
+                const { followDetailProject } = await import('./projects.js');
+                followDetailProject.mockClear();
+                getDetailNavContext.mockReturnValue([{ ...mockIssue, project_id: 'project-2' }]);
+                let resolve;
+                api.getIssue.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+                const pending = viewIssue('issue-1');
+                await Promise.resolve();
+                expect(followDetailProject).toHaveBeenCalledWith('project-2');
+                resolve(mockIssue);
+                await pending;
+                expect(followDetailProject).toHaveBeenLastCalledWith('project-1');
+            });
         });
 
         // CHT-1899: paint from the row a list already loaded, then fill in

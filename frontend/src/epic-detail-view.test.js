@@ -48,6 +48,7 @@ vi.mock('./epics.js', () => ({
 vi.mock('./projects.js', () => ({
     getProjects: vi.fn(() => []),
     formatEstimate: vi.fn((e) => e ? `${e}pt` : 'None'),
+    followDetailProject: vi.fn(),
 }));
 
 vi.mock('./assignees.js', () => ({
@@ -434,6 +435,13 @@ describe('epic-detail-view (CHT-2097)', () => {
         await epicDetailActions['epic-follow-children']({}, { epicId: 'epic-1' });
         expect(api.updateIssue).toHaveBeenCalledWith('epic-1', { status_follows_children: true });
         expect(showToast).toHaveBeenCalledWith('Status now follows its sub-issues');
+    });
+
+    // CHT-2158: Back to /epic/APP-1 (no ?project=) after switching projects
+    it('shows the epic\'s own project in the switcher', async () => {
+        const { followDetailProject } = await import('./projects.js');
+        await viewEpic('epic-1', false);
+        expect(followDetailProject).toHaveBeenCalledWith('proj-1');
     });
 
     describe('viewEpicByPath', () => {

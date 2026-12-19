@@ -9,7 +9,7 @@ import { getStoredIssue } from './issue-store.js';
 import { api } from './api.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
-import { getProjects, formatEstimate, isOutOfScale } from './projects.js';
+import { getProjects, formatEstimate, isOutOfScale, followDetailProject } from './projects.js';
 import { getAssigneeById, formatAssigneeName } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
@@ -935,6 +935,8 @@ function paintDetailFromRow(row) {
     paintedGateIssueId = null;
     paintedGateCanAct = null;
     setCurrentDetailIssue(row);
+    // The switcher shows this issue's project (CHT-2158).
+    followDetailProject(row.project_id);
     const nav = computeDetailNav(row.id);
     detailNavPrevId = nav.prevIssue ? nav.prevIssue.id : null;
     detailNavNextId = nav.nextIssue ? nav.nextIssue.id : null;
@@ -1148,6 +1150,9 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         // Store current issue for inline editing
         setCurrentDetailIssue(issue);
         setCurrentDetailSprints(projectSprints);
+        // The switcher shows this issue's project, which Back to its
+        // address (no ?project=) cannot restore (CHT-2158).
+        followDetailProject(issue.project_id);
 
         // A full render is by definition up to date — clear any remote
         // activity stashed while an editor was open (CHT-1214).

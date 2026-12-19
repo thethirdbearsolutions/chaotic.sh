@@ -13,7 +13,7 @@ import { api } from './api.js';
 import { getCurrentView, getCurrentTeam } from './state.js';
 import { showApiError, showToast } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
-import { getProjects, formatEstimate } from './projects.js';
+import { getProjects, formatEstimate, followDetailProject } from './projects.js';
 import { getAssigneeById, formatAssigneeName } from './assignees.js';
 import { formatStatus, formatPriority, formatTimeAgo, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { getStatusIcon, getPriorityIcon, renderIssueRow } from './issue-list.js';
@@ -84,6 +84,8 @@ export async function viewEpic(epicId, pushHistory = true, { focus = null } = {}
         document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
         const detailView = document.getElementById('epic-detail-view');
         detailView.classList.remove('hidden');
+        // The switcher shows the epic's project (CHT-2158).
+        followDetailProject(epic.project_id);
 
         const state = { epic, overview, progress, inbox: inbox || [] };
         detailView._epicState = state;

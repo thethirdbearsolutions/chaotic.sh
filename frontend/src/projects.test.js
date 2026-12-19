@@ -28,6 +28,7 @@ import {
   chooseCurrentProject,
   chooseAllProjects,
   adoptProjectFromHistory,
+  followDetailProject,
   ALL_PROJECTS,
   projectUrlParam,
   projectIdFromUrlParam,
@@ -1810,6 +1811,56 @@ describe('adoptProjectFromHistory (CHT-1233)', () => {
   });
 });
 
+
+describe('followDetailProject (CHT-2158)', () => {
+  const switcher = () => document.getElementById('project-switcher');
+  let seen;
+  let unsubscribe;
+  let replace;
+  beforeEach(async () => {
+    const { subscribe } = await import('./state.js');
+    document.body.innerHTML = '<select id="project-switcher"><option value="">All</option><option value="p-a">A</option><option value="p-b">B</option></select>';
+    setProjects([{ id: 'p-a', key: 'APP' }, { id: 'p-b', key: 'ENG' }]);
+    seen = [];
+    unsubscribe = subscribe((key) => seen.push(key));
+    replace = vi.spyOn(history, 'replaceState');
+  });
+  afterEach(() => {
+    replace.mockRestore();
+    if (typeof unsubscribe === 'function') unsubscribe();
+    setProjects([]);
+    document.body.innerHTML = '';
+  });
+
+  it('moves the switcher from another project to the issue\'s, quietly', () => {
+    setCurrentProject('p-b');
+    seen.length = 0;
+    replace.mockClear();
+
+    followDetailProject('p-a');
+
+    expect(getCurrentProject()).toBe('p-a');
+    expect(switcher().value).toBe('p-a');
+    expect(getSavedProjectId()).toBe('p-a');
+    // No list reload, and the issue's address gets no ?project=.
+    expect(seen).not.toContain('currentProject');
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('leaves All projects, the same project, and an unknown project alone', () => {
+    chooseAllProjects();
+    followDetailProject('p-a');
+    expect(getCurrentProject()).toBeNull();
+
+    setCurrentProject('p-b');
+    seen.length = 0;
+    followDetailProject('p-b');
+    followDetailProject('p-gone');
+    followDetailProject(null);
+    expect(getCurrentProject()).toBe('p-b');
+    expect(seen).toEqual([]);
+  });
+});
 
 describe('sameConditions (CHT-1459, PR #587 review)', () => {
     it('treats key order, null and {} as the same', async () => {
