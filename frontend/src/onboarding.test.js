@@ -328,6 +328,39 @@ describe('resuming the wizard after a reload (CHT-2170)', () => {
         expect(api.getProjects).not.toHaveBeenCalled();
     });
 
+    // Coordinator review: one user's skip must not forget another's resume.
+    describe("another user's wizard leaves the marker alone", () => {
+        const BOB = { id: 'u-bob', email: 'bob@example.com' };
+        const marker = () => JSON.parse(localStorage.getItem('chaotic_onboarding_team'));
+
+        it.each(['onboarding-skip', 'onboarding-finish'])('%s', async (action) => {
+            await createTeamInWizard();
+            reload();
+            setCurrentUser(BOB);
+            showOnboarding();
+            globalThis.__onboardingActions[action]({ preventDefault: vi.fn() });
+
+            expect(marker()).toEqual({ userId: 'u-alice', teamId: 't1' });
+        });
+
+        it('creating a project', async () => {
+            await createTeamInWizard();
+            setCurrentUser(BOB);
+            api.createProject.mockResolvedValue({ id: 'p1', name: 'Backend', key: 'BE' });
+            document.getElementById('onboarding-project-name').value = 'Backend';
+            document.getElementById('onboarding-project-key').value = 'BE';
+            await globalThis.__onboardingActions['onboarding-create-project']({ preventDefault: vi.fn() });
+
+            expect(marker()).toEqual({ userId: 'u-alice', teamId: 't1' });
+        });
+
+        it("while the user's own skip still clears theirs", async () => {
+            await createTeamInWizard();
+            globalThis.__onboardingActions['onboarding-finish']({ preventDefault: vi.fn() });
+            expect(localStorage.getItem('chaotic_onboarding_team')).toBeNull();
+        });
+    });
+
     it('ignores a malformed marker', async () => {
         localStorage.setItem('chaotic_onboarding_team', '{not json');
         expect(hasPendingOnboarding()).toBe(false);

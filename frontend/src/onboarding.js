@@ -28,11 +28,20 @@ export function hasCompletedOnboarding() {
 
 export function markOnboardingComplete() {
     setOnboardingComplete();
-    clearOnboardingTeam();
+    clearOwnOnboardingTeam();
 }
 
 function currentUserId() {
     return getCurrentUser()?.id ?? null;
+}
+
+/**
+ * Forget the resume marker if it is the current user's. Another user's
+ * marker on this browser stays theirs to resume (CHT-2170).
+ */
+function clearOwnOnboardingTeam() {
+    const pending = getOnboardingTeam();
+    if (pending && pending.userId === currentUserId()) clearOnboardingTeam();
 }
 
 /**
@@ -404,7 +413,7 @@ async function onboardingCreateProject(event) {
 
     try {
         createdProject = await api.createProject(createdTeam.id, { name, key });
-        clearOnboardingTeam();
+        clearOwnOnboardingTeam();
         currentStep++;
         renderStep();
     } catch (e) {
