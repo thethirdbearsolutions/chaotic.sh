@@ -338,6 +338,16 @@ describe('showCreateAgentModal', () => {
     expect(content.innerHTML).toContain('agent-project-scoped');
   });
 
+  // CHT-2172: maxlength="2" cut a pasted URL to "ht" and a ZWJ emoji short, silently.
+  it('does not cap the avatar field, so nothing is cut without a word', () => {
+    showCreateAgentModal();
+    const field = document.getElementById('agent-avatar');
+    expect(field.hasAttribute('maxlength')).toBe(false);
+    expect(field.maxLength).toBe(-1);
+    expect(document.querySelector('label[for="agent-avatar"]').textContent).toBe('Avatar');
+    expect(field.placeholder).toBe('An emoji, or an https image URL');
+  });
+
   it('renders project options', () => {
     showCreateAgentModal();
     const content = document.getElementById('modal-content');
@@ -411,6 +421,29 @@ describe('handleCreateAgent', () => {
     const content = document.getElementById('modal-content');
     expect(content.innerHTML).not.toContain('<script>xss</script>');
     expect(content.innerHTML).toContain('&lt;script&gt;');
+  });
+
+  // CHT-2172: the whole value goes to the server, which checks it like a profile's.
+  it.each([
+    ['an https image URL', 'https://example.com/bot.png'],
+    ['a ZWJ emoji', '\u{1F469}\u200D\u{1F4BB}'],
+    ['a flag', '\u{1F1FA}\u{1F1F8}'],
+    ['a skin-toned emoji', '\u{1F44B}\u{1F3FD}'],
+  ])('sends %s whole', async (_, avatar) => {
+    document.getElementById('agent-avatar').value = avatar;
+    api.createTeamAgent.mockResolvedValue({ api_key: 'test-key' });
+    await handleCreateAgent({ preventDefault: vi.fn() });
+    expect(api.createTeamAgent).toHaveBeenCalledWith('team-1', 'NewBot', avatar, false);
+  });
+
+  it('shows the server refusal of an avatar and keeps the dialog open', async () => {
+    const { closeModal } = await import('./ui.js');
+    document.getElementById('agent-avatar').value = 'http://example.com/bot.png';
+    const err = Object.assign(new Error('An avatar URL must use https, not http.'), { status: 422 });
+    api.createTeamAgent.mockRejectedValue(err);
+    await handleCreateAgent({ preventDefault: vi.fn() });
+    expect(showApiError).toHaveBeenCalledWith('create agent', err);
+    expect(closeModal).not.toHaveBeenCalled();
   });
 
   it('sends null avatar when empty', async () => {

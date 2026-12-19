@@ -178,9 +178,9 @@ export function showCreateAgentModal() {
         <p class="form-help">A display name for this agent (shown in activity feeds).</p>
       </div>
       <div class="form-group">
-        <label for="agent-avatar">Avatar (emoji)</label>
-        <input type="text" id="agent-avatar" placeholder="🤖" maxlength="2">
-        <p class="form-help">Optional emoji avatar (shown in issue lists and activity).</p>
+        <label for="agent-avatar">Avatar</label>
+        <input type="text" id="agent-avatar" placeholder="An emoji, or an https image URL">
+        <p class="form-help">Optional: an emoji or an https image URL, as on a profile (shown in issue lists and activity).</p>
       </div>
       <div class="form-group">
         <label>
