@@ -34,15 +34,14 @@ CONDITIONS_HELP = (
 
 
 def _parse_conditions(conditions: str) -> dict:
-    """The --conditions JSON, or a red error and exit 1."""
+    """The --conditions JSON, or a ClickException (exit 1; a JSON error
+    under --json, CHT-2155)."""
     try:
         parsed = json_module.loads(conditions)
     except json_module.JSONDecodeError as e:
-        console.print(f"[red]Error: --conditions is not valid JSON ({esc(e.msg)}): {esc(conditions)}[/red]")
-        raise SystemExit(1)
+        raise click.ClickException(f"--conditions is not valid JSON ({e.msg}): {conditions}") from e
     if not isinstance(parsed, dict):
-        console.print(f"[red]Error: --conditions must be a JSON object, e.g. '{{\"estimate__gte\": 3}}': {esc(conditions)}[/red]")
-        raise SystemExit(1)
+        raise click.ClickException(f"--conditions must be a JSON object, e.g. '{{\"estimate__gte\": 3}}': {conditions}")
     return parsed
 
 
@@ -455,6 +454,7 @@ def register(cli):
     @click.option("--weight", type=float, default=1.0, help="Weight for random selection in group (default: 1.0)")
     @click.option("--percentage", type=float, help="Percentage chance (0-100) for PERCENTAGE mode groups")
     @click.option("--conditions", help=CONDITIONS_HELP)
+    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_create(name, ritual_prompt, mode, trigger, note_required, artifact, group, weight, percentage, conditions):
@@ -488,11 +488,9 @@ def register(cli):
         if parsed_conditions and trigger == "every_sprint":
             # Conditions are matched against a ticket; a sprint ritual has
             # none, so they would be stored and never used (PR #587 review).
-            console.print(
-                "[red]Error: --conditions applies to ticket rituals. Add --trigger ticket_close "
-                "or --trigger ticket_claim.[/red]"
+            raise click.ClickException(
+                "--conditions applies to ticket rituals. Add --trigger ticket_close or --trigger ticket_claim."
             )
-            raise SystemExit(1)
 
         # Check if project is in limbo and warn
         status = _client().get_limbo_status(project_id)
@@ -507,9 +505,9 @@ def register(cli):
             groups = _client().get_ritual_groups(project_id)
             matching = next((g for g in groups if g["name"] == group), None)
             if not matching:
-                console.print(f"[red]Ritual group '{esc(group)}' not found.[/red]")
-                console.print("Run `chaotic ritual group list` to see available groups.")
-                raise SystemExit(1)
+                raise click.ClickException(
+                    f"Ritual group '{group}' not found. Run `chaotic ritual group list` to see available groups."
+                )
             group_id = matching["id"]
 
         result = _client().create_ritual(
@@ -525,6 +523,9 @@ def register(cli):
             percentage=percentage,
             **({"conditions": parsed_conditions} if parsed_conditions else {}),
         )
+        if m.is_json_output():
+            m.output_json(result)
+            return
         trigger_desc = {"every_sprint": "sprint-close", "ticket_close": "ticket-close", "ticket_claim": "ticket-claim"}.get(trigger, trigger)
         group_info = f" (group: {group})" if group else ""
         artifact_info = f", attestations bound to a {artifact}" if artifact else ""

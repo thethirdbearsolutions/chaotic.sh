@@ -19,23 +19,23 @@ def mock_dependencies(patched_client, patched_auth, patched_project):
 # Commands without --json, each for a reason: interactive or long-running
 # (init, login, mcp, system logs), a local or server-side operation that
 # manages the server rather than reading Chaotic data (use, set-key, every
-# `system` command), or a write. Some of those writes return data and
-# should take --json too (agent/auth keys create, epic/ritual create):
-# CHT-2155. A new read command must take --json. Remove a name here when
-# its command gains it.
+# `system` command), or a write that has no data to return. A write that
+# creates something and prints it takes --json (CHT-2155), except `label
+# create` and `ritual group create`, still pending (CHT-2315). Every read
+# command takes --json. Remove a name here when its command gains it.
 WITHOUT_JSON = {
     "upgrade",
     "config set-session-identity", "config set-registrar-key-via", "config set-url",
     "profile create", "profile delete",
     "auth logout", "auth set-key", "auth clear-key",
-    "auth keys create", "auth keys revoke", "auth connections revoke",
+    "auth keys revoke", "auth connections revoke",
     "team use", "team remove-member", "team leave", "team role", "team cancel-invite",
     "project use", "project update",
     "label create", "label update", "label delete",
-    "agent create", "agent delete", "agent keys create", "agent keys revoke",
-    "epic create", "doc open", "issue open", "ticket open",
+    "agent delete", "agent keys revoke",
+    "doc open", "issue open", "ticket open",
     "sprint close", "sprint update",
-    "ritual attest", "ritual create", "ritual update", "ritual delete", "ritual restore",
+    "ritual attest", "ritual update", "ritual delete", "ritual restore",
     "ritual approve", "ritual reject", "ritual complete", "ritual force-clear",
     "ritual group create", "ritual group update", "ritual group delete",
     "mcp", "template delete",
@@ -322,3 +322,170 @@ class TestReviewFollowUps:
         assert result.exit_code == 0, result.output
         assert _json(result) == {"name": "starter", "path": str(out)}
         assert out.read_text().strip()
+
+
+SECRET = "ck_live_abcdefghijklmnopqrstuvwxyz0123"
+
+
+class TestCreateWritesTakeJson:
+    """A write that creates something and prints it answers --json with
+    the created object on stdout; a key's secret appears once, in it, and
+    never on stderr (CHT-2155)."""
+
+    @pytest.mark.parametrize("argv", [["auth", "keys", "create", "CI", "--json"], ["--json", "auth", "keys", "create", "CI"]])
+    def test_auth_keys_create(self, cli_runner, argv):
+        from cli.main import cli, client
+        created = {"id": "k1", "name": "CI", "key": SECRET, "expires_at": None}
+        client.create_api_key = MagicMock(return_value=created)
+        result = cli_runner.invoke(cli, argv)
+        assert result.exit_code == 0, result.output
+        assert _json(result) == created
+        assert SECRET not in result.stderr
+
+    def test_agent_create(self, cli_runner):
+        from cli.main import cli, client
+        created = {"id": "a1", "name": "bot", "api_key": SECRET, "can_register": False}
+        client.create_team_agent = MagicMock(return_value=created)
+        result = cli_runner.invoke(cli, ["agent", "create", "bot", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == created
+        assert SECRET not in result.stderr
+
+    def test_agent_create_project_scoped(self, cli_runner):
+        from cli.main import cli, client
+        created = {"id": "a1", "name": "bot", "api_key": SECRET}
+        client.create_project_agent = MagicMock(return_value=created)
+        result = cli_runner.invoke(cli, ["--json", "agent", "create", "bot", "--project"])
+        assert result.exit_code == 0, result.output
+        assert _json(result)["api_key"] == SECRET
+        assert SECRET not in result.stderr
+
+    def test_agent_create_registrar_on_an_older_server(self, cli_runner):
+        """A server that predates registrars drops can_register: the JSON
+        is still the created agent, and the warning goes to stderr."""
+        from cli.main import cli, client
+        created = {"id": "a1", "name": "bot", "api_key": SECRET}
+        client.create_team_agent = MagicMock(return_value=created)
+        result = cli_runner.invoke(cli, ["agent", "create", "bot", "--registrar", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == created
+        assert "did not make it a registrar" in result.stderr
+        assert SECRET not in result.stderr
+
+    @pytest.mark.parametrize("argv", [
+        ["agent", "keys", "list", "ghost", "--json"],
+        ["agent", "update", "ghost", "--name", "x", "--json"],
+    ])
+    def test_other_agent_commands_unknown_agent_is_a_json_error(self, cli_runner, argv):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=[{"id": "a1", "name": "bot"}])
+        client.list_agent_keys = MagicMock()
+        client.update_agent = MagicMock()
+        result = cli_runner.invoke(cli, argv)
+        assert result.exit_code == 1
+        data = _json(result)
+        assert data["error_code"] == "command_error" and "Agent 'ghost' not found" in data["error"]
+        client.list_agent_keys.assert_not_called()
+        client.update_agent.assert_not_called()
+
+    def test_agent_keys_revoke_empty_key_is_a_click_error(self, cli_runner):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=[{"id": "a1", "name": "bot"}])
+        client.list_agent_keys = MagicMock()
+        result = cli_runner.invoke(cli, ["agent", "keys", "revoke", "bot", " "])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert "Key identifier must not be empty." in result.stderr
+        client.list_agent_keys.assert_not_called()
+
+    def test_agent_keys_create(self, cli_runner):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=[{"id": "a1", "name": "bot"}])
+        created = {"id": "k1", "key": SECRET}
+        client.create_agent_key = MagicMock(return_value=created)
+        result = cli_runner.invoke(cli, ["agent", "keys", "create", "bot", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == created
+        assert SECRET not in result.stderr
+
+    @pytest.mark.parametrize("agents, code_text", [
+        ([], "not found"),
+        ([{"id": "a1", "name": "bot"}, {"id": "a2", "name": "bot"}], "Ambiguous"),
+    ])
+    def test_agent_keys_create_unresolved_agent_is_a_json_error(self, cli_runner, agents, code_text):
+        from cli.main import cli, client
+        client.get_team_agents = MagicMock(return_value=agents)
+        client.create_agent_key = MagicMock()
+        result = cli_runner.invoke(cli, ["agent", "keys", "create", "bot", "--json"])
+        assert result.exit_code == 1
+        data = _json(result)
+        assert data["error_code"] == "command_error" and code_text in data["error"]
+        client.create_agent_key.assert_not_called()
+
+    def test_agent_keys_create_empty_ref_is_a_json_error(self, cli_runner):
+        from cli.main import cli, client
+        client.create_agent_key = MagicMock()
+        result = cli_runner.invoke(cli, ["agent", "keys", "create", " ", "--json"])
+        assert result.exit_code == 1
+        assert "must not be empty" in _json(result)["error"]
+        client.create_agent_key.assert_not_called()
+
+    def test_epic_create(self, cli_runner):
+        from cli.main import cli, client
+        created = {"id": "e1", "identifier": "ENG-7", "title": "Search", "issue_type": "epic"}
+        client.create_issue = MagicMock(return_value=created)
+        with patch("cli.commands.epic._warn_off_scale_estimate"):
+            result = cli_runner.invoke(cli, ["--json", "epic", "create", "Search"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == created
+
+    def test_epic_create_unknown_label_is_a_json_error(self, cli_runner):
+        from cli.main import cli, client
+        client.create_issue = MagicMock()
+        with patch("cli.commands.epic.fetch_all_labels", return_value=[{"id": "l1", "name": "bug"}]):
+            result = cli_runner.invoke(cli, ["epic", "create", "Search", "--label", "nope", "--json"])
+        assert result.exit_code == 1
+        data = _json(result)
+        assert data["error_code"] == "command_error" and "Label 'nope' not found" in data["error"]
+        client.create_issue.assert_not_called()
+
+    def test_epic_create_missing_title_is_a_json_error(self, cli_runner):
+        from cli.main import cli
+        result = cli_runner.invoke(cli, ["epic", "create", "--json"])
+        assert result.exit_code == 1
+        assert "Title is required" in _json(result)["error"]
+
+    def test_ritual_create(self, cli_runner):
+        from cli.main import cli, client
+        created = {"id": "r1", "name": "run-tests", "trigger": "ticket_close"}
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": False})
+        client.create_ritual = MagicMock(return_value=created)
+        result = cli_runner.invoke(cli, ["ritual", "create", "run-tests", "Ran them?", "--trigger", "ticket_close", "--json"])
+        assert result.exit_code == 0, result.output
+        assert _json(result) == created
+
+    @pytest.mark.parametrize("extra, says", [
+        (["--conditions", "not-json"], "is not valid JSON"),
+        (["--conditions", "[1]"], "must be a JSON object"),
+        (["--conditions", '{"estimate__gte": 3}'], "applies to ticket rituals"),
+        (["--group", "nope"], "Ritual group 'nope' not found"),
+    ])
+    def test_ritual_create_refusals_are_json_errors(self, cli_runner, extra, says):
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": False})
+        client.get_ritual_groups = MagicMock(return_value=[])
+        client.create_ritual = MagicMock()
+        result = cli_runner.invoke(cli, ["--json", "ritual", "create", "r", "p", *extra])
+        assert result.exit_code == 1
+        data = _json(result)
+        assert data["error_code"] == "command_error" and says in data["error"]
+        client.create_ritual.assert_not_called()
+
+    def test_ritual_create_in_limbo_without_yes_is_a_json_error(self, cli_runner):
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": True})
+        client.create_ritual = MagicMock()
+        result = cli_runner.invoke(cli, ["ritual", "create", "r", "p", "--json"])
+        assert result.exit_code == 2
+        assert _json(result)["error_code"] == "confirmation_required"
+        client.create_ritual.assert_not_called()

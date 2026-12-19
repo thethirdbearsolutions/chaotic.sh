@@ -50,8 +50,7 @@ def _require_ref(ref: str) -> str:
     (and --yes) it would act on that agent unasked (CHT-1494)."""
     ref = ref.strip()
     if not ref:
-        console.print("[red]Agent identifier must not be empty.[/red]")
-        raise SystemExit(1)
+        raise click.ClickException("Agent identifier must not be empty.")
     return ref
 
 
@@ -61,12 +60,12 @@ def _resolve_agent(agents: list, ref: str) -> dict:
     for a in agents:
         if a["id"] == ref or a["id"].startswith(ref) or a["name"] == ref:
             if found is not None:
-                console.print(f"[red]Ambiguous agent identifier '{esc(ref)}'. Please be more specific.[/red]")
-                raise SystemExit(1)
+                # A ClickException, so handle_error answers --json with
+                # the JSON error object (CHT-2155).
+                raise click.ClickException(f"Ambiguous agent identifier '{ref}'. Please be more specific.")
             found = a
     if not found:
-        console.print(f"[red]Agent '{esc(ref)}' not found.[/red]")
-        raise SystemExit(1)
+        raise click.ClickException(f"Agent '{ref}' not found.")
     return found
 
 
@@ -104,6 +103,7 @@ def register(cli):
         "--registrar", is_flag=True,
         help="Make it a registrar: its key may only register session identities and read (see docs/agents.md)",
     )
+    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_create(name, project, registrar):
@@ -118,7 +118,8 @@ def register(cli):
         that registers one identity per session (`chaotic agent register`,
         or `session_identity: auto`) and cannot write as itself.
 
-        The API key is displayed only once - save it immediately!
+        The API key is displayed only once - save it immediately! Under
+        --json it is the created agent on stdout, the key in `api_key`.
 
         \b
         Examples:
@@ -146,6 +147,9 @@ def register(cli):
                 f"[yellow]Agent '{escape(result['name'])}' was created, but the server did not make it "
                 "a registrar (it may predate registrars).[/yellow]"
             )
+        if m.is_json_output():
+            m.output_json(result)
+            return
         kind_msg = ", registrar" if result.get("can_register") else ""
         console.print(f"[green]Agent '{escape(result['name'])}' created ({esc(scope_msg)}{esc(kind_msg)}).[/green]")
         console.print()
@@ -472,6 +476,7 @@ def register(cli):
 
     @agent_keys.command("create")
     @click.argument("agent_ref", metavar="AGENT")
+    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_keys_create(agent_ref):
@@ -480,7 +485,8 @@ def register(cli):
         AGENT can be the agent's full ID, an ID prefix (e.g., the first 8
         characters), or its exact name.
 
-        The new key is displayed only once - save it immediately!
+        The new key is displayed only once - save it immediately! Under
+        --json it is the created key object on stdout, secret in `key`.
 
         \b
         Example:
@@ -491,6 +497,9 @@ def register(cli):
         agent_obj = _resolve_agent(_client().get_team_agents(m.get_current_team()), agent_ref)
 
         result = _client().create_agent_key(agent_obj["id"])
+        if m.is_json_output():
+            m.output_json(result)
+            return
 
         console.print(f"[green]New API key minted for agent '{esc(agent_obj['name'])}'.[/green]")
         console.print()
@@ -571,8 +580,7 @@ def register(cli):
         agent_ref = _require_ref(agent_ref)
         key_ref = key_ref.strip()
         if not key_ref:
-            console.print("[red]Key identifier must not be empty.[/red]")
-            raise SystemExit(1)
+            raise click.ClickException("Key identifier must not be empty.")
         agent_obj = _resolve_agent(_client().get_team_agents(m.get_current_team()), agent_ref)
         def _matches(k):
             prefix = k.get("key_prefix") or ""

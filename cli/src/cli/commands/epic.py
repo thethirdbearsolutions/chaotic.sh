@@ -32,6 +32,7 @@ def register(cli):
     @click.option("--sprint", help="Set sprint (name, 'current', 'next', 'none', or ID)")
     @click.option("--label", "labels", multiple=True, help="Label name(s) to assign (can be used multiple times)")
     @click.option("--project", "project_key", help="Project (ID, key, or name) - overrides current project")
+    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def epic_create(title, title_opt, description, status, priority, estimate, sprint, labels, project_key):
@@ -67,8 +68,10 @@ def register(cli):
             for label_name in labels:
                 label = next((l for l in all_labels if l["name"].lower() == label_name.lower()), None)
                 if not label:
-                    console.print(f"[red]Label '{esc(label_name)}' not found. Available labels: {esc(', '.join(l['name'] for l in all_labels))}[/red]")
-                    raise SystemExit(1)
+                    # As issue create: a ClickException is a JSON error under --json.
+                    raise click.ClickException(
+                        f"Label '{label_name}' not found. Available labels: {', '.join(l['name'] for l in all_labels)}"
+                    )
                 label_ids.append(label["id"])
             data["label_ids"] = label_ids
         if sprint is not None:
@@ -79,6 +82,9 @@ def register(cli):
 
         result = _client().create_issue(project_id, title, **data)
         _warn_off_scale_estimate(project_id, data.get("estimate"))
+        if m.is_json_output():
+            m.output_json(result)
+            return
         console.print(f"[green]Epic created: {esc(result['identifier'])} - {esc(result['title'])}[/green]")
         console.print(f"\n[dim]Add sub-issues with:[/dim]")
         console.print(f"  chaotic issue create --parent {esc(result['identifier'])} \"Sub-issue title\"")
