@@ -886,6 +886,45 @@ describe('issues-view', () => {
             localStorage.removeItem('chaotic_issues_filters_team-1');
         });
 
+        describe('a saved sprint belongs to its project (PR #705 M2)', () => {
+            beforeEach(() => {
+                Object.defineProperty(window, 'location', {
+                    value: { search: '', pathname: '/issues', href: 'http://localhost/issues' },
+                    writable: true,
+                    configurable: true,
+                });
+            });
+            afterEach(() => localStorage.removeItem('chaotic_issues_filters_team-1'));
+
+            it('drops it when the tab is on another project', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'status=todo&sprint=s-1&project=proj-1');
+                getCurrentProject.mockReturnValue('proj-2');
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?status=todo&project=proj-2');
+            });
+
+            it('drops it when the tab is on All projects', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'sprint=s-1&project=proj-1');
+                getCurrentProject.mockReturnValue(null);
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).not.toHaveBeenCalled();
+            });
+
+            it('drops a sprint saved on All projects when the tab has a project', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'status=todo&sprint=s-1');
+                getCurrentProject.mockReturnValue('proj-2');
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?status=todo&project=proj-2');
+            });
+
+            it('keeps it when the tab is on the project it was saved with', () => {
+                localStorage.setItem('chaotic_issues_filters_team-1', 'sprint=s-1&project=proj-1');
+                getCurrentProject.mockReturnValue('proj-1');
+                loadFiltersFromUrl();
+                expect(replaceStateSpy).toHaveBeenCalledWith({ view: 'issues' }, '', '/issues?sprint=s-1&project=proj-1');
+            });
+        });
+
         it('restores nothing from a saved filter set that is only a project, on All projects (CHT-2160)', () => {
             Object.defineProperty(window, 'location', {
                 value: { search: '', pathname: '/issues', href: 'http://localhost/issues' },

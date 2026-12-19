@@ -7,6 +7,7 @@
 
 import { getCurrentView, setCurrentView, getCurrentProject } from './state.js';
 import { projectUrlParam } from './url-helpers.js';
+import { ISSUES_FILTER_PARAMS } from './issue-filter-keys.js';
 
 // View handler registry: { viewName: loadFunction }
 const viewHandlers = {};
@@ -115,10 +116,6 @@ const detailRouteSection = {
 // rituals route opens Project settings, reached from Projects.
 const navItemFor = { board: 'issues', rituals: 'projects' };
 
-// The Issues filters syncFiltersToUrl() (issues-filter.js) writes, bar
-// ?project=, which navHref() sets itself (CHT-2160).
-const issuesFilterParams = ['status', 'priority', 'label', 'exclude_label', 'assignee', 'sprint', 'issue_type', 'groupBy', 'sort'];
-
 /**
  * The address of `view`, for a plain click (navigateTo) and for a link's
  * href (a new tab, a copied link) alike (CHT-2160): the path, plus
@@ -144,7 +141,7 @@ export function navHref(view) {
 function currentIssuesFilters() {
     const { pathname, search } = window.location;
     if (pathname !== '/issues' && pathname !== '/board') return '';
-    const kept = [...new URLSearchParams(search)].filter(([key]) => issuesFilterParams.includes(key));
+    const kept = [...new URLSearchParams(search)].filter(([key]) => ISSUES_FILTER_PARAMS.includes(key));
     return new URLSearchParams(kept).toString();
 }
 

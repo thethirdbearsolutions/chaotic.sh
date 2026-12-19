@@ -12,6 +12,7 @@ import { getIssueFilters, setIssueFilters } from './storage.js';
 import { selectAssigneeFilter } from './assignees.js';
 import { OPEN_STATUSES } from './constants.js';
 import { getProjects, projectIdFromUrlParam, projectUrlParam, looksLikeProjectId } from './projects.js';
+import { ISSUES_FILTER_PARAMS } from './issue-filter-keys.js';
 
 // ========================================
 // Filter Getter Functions
@@ -183,7 +184,7 @@ export function loadFiltersFromUrl(setSuppressProjectSubscriber) {
     let params = new URLSearchParams(window.location.search);
 
     // Fall back to saved filters if URL has no issue-specific filter params (CHT-1042, CHT-1085)
-    const FILTER_KEYS = ['status', 'priority', 'label', 'exclude_label', 'assignee', 'sprint', 'issue_type', 'groupBy', 'sort', 'project'];
+    const FILTER_KEYS = [...ISSUES_FILTER_PARAMS, 'project'];
     const hasFilterParams = FILTER_KEYS.some(k => params.has(k));
     if (!hasFilterParams) {
         const saved = getIssueFilters(getCurrentTeam()?.id);
@@ -191,8 +192,10 @@ export function loadFiltersFromUrl(setSuppressProjectSubscriber) {
         // is this tab's own (null for "All projects"), so a saved one never
         // moves it (CHT-2160).
         const restored = new URLSearchParams(saved || '');
-        restored.delete('project');
         const current = getCurrentProject();
+        // A sprint belongs to the project it was saved with (PR #705 M2).
+        if ((projectIdFromUrlParam(restored.get('project')) || null) !== (current || null)) restored.delete('sprint');
+        restored.delete('project');
         if (current) restored.set('project', projectUrlParam(current));
         if (saved && restored.toString()) {
             params = restored;
