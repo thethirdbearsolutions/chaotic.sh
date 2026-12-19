@@ -75,10 +75,16 @@ def register(cli):
     def profile_list():
         """List all available profiles."""
         m = _main()
-        profiles = m.list_profiles()
+        # A {name}.json that is not a file is listed too, and every
+        # profile that does not load (not a file, not a JSON object,
+        # unreadable) is marked, so `profile show` failing on it is no
+        # surprise (CHT-2156).
+        profiles = sorted(set(m.list_profiles()) | set(m.non_file_profiles()))
+        unreadable = {p for p in profiles if not m.profile_loads(p)}
         if m.is_json_output():
             current = m.get_effective_profile()
-            m.output_json([{"name": p, "active": p == current} for p in profiles])
+            m.output_json([{"name": p, "active": p == current, "readable": p not in unreadable}
+                           for p in profiles])
             return
         if not profiles:
             console.print("[yellow]No profiles found in ~/.chaotic/[/yellow]")
@@ -88,10 +94,11 @@ def register(cli):
         current = m.get_effective_profile()
         console.print("[bold]Available profiles:[/bold]\n")
         for p in profiles:
-            if p == current:
-                console.print(f"  [green]* {esc(p)}[/green] [dim](active)[/dim]")
+            row_markup = f"  [green]* {esc(p)}[/green] [dim](active)[/dim]" if p == current else f"    {esc(p)}"
+            if p in unreadable:
+                console.print(f"{row_markup} [red](unreadable: see 'chaotic profile show {esc(p)}')[/red]")
             else:
-                console.print(f"    {esc(p)}")
+                console.print(row_markup)
         console.print()
         console.print(f"[dim]Set profile with: CHAOTIC_PROFILE=<name> or --profile <name>[/dim]")
 
@@ -103,29 +110,25 @@ def register(cli):
         current = m.get_effective_profile()
         source = "CHAOTIC_PROFILE" if m.get_profile() else "default"
 
+        # A broken profile file is an error, not "no auth" (CHT-2156):
+        # ConfigFileError is a ClickException, so it reaches the user as
+        # one line (one JSON object under --json) with exit 1.
+        cfg = m.load_config()
+
         if m.is_json_output():
-            try:
-                cfg = m.load_config()
-            except Exception:
-                cfg = {}
             m.output_json({**_profile_json(current, cfg), "source": source})
             return
 
         console.print(f"[bold]Active profile:[/bold] {esc(current)}")
         console.print(f"[dim]Source: {esc(source)}[/dim]")
 
-        # Show profile details
-        try:
-            cfg = m.load_config()
-            # An API key wins over a token, as in the client (CHT-1181).
-            if cfg.get("api_key"):
-                console.print(f"[dim]Auth: API key ({esc(_mask_key(cfg['api_key']))})[/dim]")
-            elif cfg.get("token"):
-                console.print("[dim]Auth: JWT token[/dim]")
-            else:
-                console.print("[yellow]Auth: Not configured[/yellow]")
-        except Exception:
-            pass
+        # An API key wins over a token, as in the client (CHT-1181).
+        if cfg.get("api_key"):
+            console.print(f"[dim]Auth: API key ({esc(_mask_key(cfg['api_key']))})[/dim]")
+        elif cfg.get("token"):
+            console.print("[dim]Auth: JWT token[/dim]")
+        else:
+            console.print("[yellow]Auth: Not configured[/yellow]")
 
     @profile.command("create")
     @click.argument("name")
@@ -190,14 +193,17 @@ def register(cli):
 
         # Check profile exists
         existing = m.list_profiles()
-        if name not in existing:
+        # One whose path is not a file exists, but cannot be read: loading
+        # it below says so (config_unreadable), not "not found" (CHT-2156).
+        if name not in existing and name not in m.non_file_profiles():
             if m.is_json_output():
                 m.output_json({"error": f"Profile '{name}' not found.", "error_code": "profile_not_found"})
             console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
             console.print(f"[dim]Available profiles: {esc(', '.join(existing) if existing else 'none')}[/dim]")
             raise SystemExit(1)
 
-        # Load the profile's config
+        # Load the profile's config. A corrupt file raises ConfigFileError,
+        # one line naming the file with exit 1 (CHT-2156).
         m.set_profile(name)
         try:
             cfg = m.load_global_config()
@@ -233,6 +239,14 @@ def register(cli):
         # Check profile exists
         existing = m.list_profiles()
         if name not in existing:
+            if name in m.non_file_profiles():
+                # Not "not found": say what is there (CHT-2156). Removing
+                # a directory is left to the user.
+                m.set_profile(name)
+                try:
+                    raise m.not_a_file_error(m.get_global_config_file())
+                finally:
+                    m.set_profile(None)
             console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
             raise SystemExit(1)
 

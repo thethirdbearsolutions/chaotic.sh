@@ -175,17 +175,22 @@ def patched_client(mock_client_module):
             delattr(parent, child)
 
 
+# These two patch through monkeypatch, not patch(): a test that also
+# monkeypatches one of the same names (cli.main.get_token, say) then
+# unwinds in order. With patch() here, monkeypatch, set up first by the
+# autouse fixtures, was undone last and put back the MagicMock it had
+# saved, so a later test in the run saw a stale mock (CHT-2156).
 @pytest.fixture
-def patched_auth():
+def patched_auth(monkeypatch):
     """Patch auth functions (get_token, get_current_team, get_api_key)."""
-    with patch('cli.main.get_token', return_value='fake-token'), \
-         patch('cli.main.get_current_team', return_value='test-team-123'), \
-         patch('cli.main.get_api_key', return_value=None):
-        yield
+    monkeypatch.setattr('cli.main.get_token', MagicMock(return_value='fake-token'))
+    monkeypatch.setattr('cli.main.get_current_team', MagicMock(return_value='test-team-123'))
+    monkeypatch.setattr('cli.main.get_api_key', MagicMock(return_value=None))
+    yield
 
 
 @pytest.fixture
-def patched_project():
+def patched_project(monkeypatch):
     """Patch config.get_current_project."""
-    with patch('cli.main.get_current_project', return_value='test-project-123'):
-        yield
+    monkeypatch.setattr('cli.main.get_current_project', MagicMock(return_value='test-project-123'))
+    yield
