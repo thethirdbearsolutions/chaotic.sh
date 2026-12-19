@@ -23,6 +23,8 @@ import {
   handleAddDocumentComment,
   noteSprintChanged,
   _resetSprintNamesForTest,
+  resetDocumentRefreshRetry,
+  DOCUMENT_REFRESH_RETRY_MS,
 } from './documents.js';
 import { api } from './api.js';
 import { showToast, showMentionWarnings, showApiError } from './ui.js';
@@ -1585,9 +1587,13 @@ describe('refreshDocumentsListIfActive / refreshDocumentDetailIfViewing (CHT-121
     `;
     vi.clearAllMocks();
     vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    // jsdom doesn't implement scrollTo; a refresh calls it (CHT-2157).
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   });
 
   afterEach(() => {
+    resetDocumentRefreshRetry();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     setCurrentView('my-issues');
     setCurrentTeam(null);
@@ -1739,6 +1745,165 @@ describe('refreshDocumentsListIfActive / refreshDocumentDetailIfViewing (CHT-121
       document.getElementById('document-detail-view').classList.add('hidden');
       expect(openDetailDocumentId()).toBeNull();
     });
+
+    // CHT-2157: a live refresh rebuilt the comment box and dropped focus to
+    // <body>, so whatever the viewer kept typing went nowhere.
+    describe('keeps the viewer in the comment box (CHT-2157)', () => {
+      afterEach(() => {
+        localStorage.clear();
+      });
+
+      const typeInto = (text, start, end) => {
+        const box = document.getElementById('new-doc-comment');
+        box.value = text;
+        box.dispatchEvent(new Event('input'));  // saves the draft
+        box.focus();
+        box.setSelectionRange(start, end);
+        return box;
+      };
+
+      it('keeps focus, text and caret across a live refresh', async () => {
+        await open();
+        const before = typeInto('half a thought', 5, 9);
+        const focusSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'focus');
+
+        api.getDocumentComments.mockResolvedValueOnce([
+          { id: 'c-1', content: 'Someone else commented', author_name: 'Bob', created_at: '2024-01-02' },
+        ]);
+        refreshDocumentDetailIfViewing('doc-1');
+        await vi.waitFor(() => {
+          expect(document.getElementById('document-detail-content').innerHTML).toContain('Someone else commented');
+        });
+
+        const after = document.getElementById('new-doc-comment');
+        expect(after).not.toBe(before);
+        expect(document.activeElement).toBe(after);
+        expect(after.value).toBe('half a thought');
+        expect(after.selectionStart).toBe(5);
+        expect(after.selectionEnd).toBe(9);
+        // Focusing must not scroll the page to the box.
+        expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+      });
+
+      it('puts the reader back where they were on the page', async () => {
+        await open();
+        const scrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
+        Object.defineProperty(window, 'scrollY', { value: 320, configurable: true });
+        try {
+          window.scrollTo.mockClear();
+          await viewDocument('doc-1', false, { refresh: true });
+          expect(window.scrollTo).toHaveBeenCalledWith(0, 320);
+        } finally {
+          if (scrollY) Object.defineProperty(window, 'scrollY', scrollY);
+          else delete window.scrollY;
+        }
+      });
+
+      it('keeps the typed text when the draft could not be saved (storage blocked)', async () => {
+        await open();
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+        typeInto('not in storage', 3, 3);
+        expect(getCommentDraft('doc-1')).toBeNull();
+
+        await viewDocument('doc-1', false, { refresh: true });
+
+        const after = document.getElementById('new-doc-comment');
+        expect(after.value).toBe('not in storage');
+        expect(document.activeElement).toBe(after);
+        expect(after.selectionStart).toBe(3);
+      });
+
+      describe('waits while the comment box is busy, then refreshes', () => {
+        const flush = async () => {
+          for (let i = 0; i < 20; i++) await Promise.resolve();
+        };
+
+        beforeEach(() => {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        });
+
+        const expectRetryRenders = async () => {
+          api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Fresh title', updated_at: '2024-01-03' });
+          await vi.advanceTimersByTimeAsync(DOCUMENT_REFRESH_RETRY_MS);
+          await flush();
+          expect(document.getElementById('document-detail-content').innerHTML).toContain('Fresh title');
+        };
+
+        it('while the @mention list is open', async () => {
+          await open();
+          const box = typeInto('hi @al', 6, 6);
+          document.getElementById('doc-mention-suggestions').classList.remove('hidden');
+          api.getDocument.mockClear();
+
+          refreshDocumentDetailIfViewing('doc-1');
+          await flush();
+
+          expect(api.getDocument).not.toHaveBeenCalled();
+          expect(document.getElementById('new-doc-comment')).toBe(box);
+
+          // Still open when the retry comes round: it waits again.
+          await vi.advanceTimersByTimeAsync(DOCUMENT_REFRESH_RETRY_MS);
+          await flush();
+          expect(api.getDocument).not.toHaveBeenCalled();
+
+          document.getElementById('doc-mention-suggestions').classList.add('hidden');
+          await expectRetryRenders();
+          expect(document.activeElement).toBe(document.getElementById('new-doc-comment'));
+        });
+
+        it('during an IME composition', async () => {
+          await open();
+          const box = typeInto('kan', 3, 3);
+          box.dispatchEvent(new Event('compositionstart'));
+          api.getDocument.mockClear();
+
+          refreshDocumentDetailIfViewing('doc-1');
+          await flush();
+
+          expect(api.getDocument).not.toHaveBeenCalled();
+          expect(document.getElementById('new-doc-comment')).toBe(box);
+
+          box.dispatchEvent(new Event('compositionend'));
+          await expectRetryRenders();
+        });
+
+        it('when the box gets busy while the refresh is fetching', async () => {
+          await open();
+          const box = typeInto('hi @al', 6, 6);
+          let release;
+          api.getDocument.mockImplementationOnce(() => new Promise(r => { release = r; }));
+          const refresh = viewDocument('doc-1', false, { refresh: true });
+          document.getElementById('doc-mention-suggestions').classList.remove('hidden');
+          release({ id: 'doc-1', title: 'Stale title', updated_at: '2024-01-02' });
+          await refresh;
+
+          expect(document.getElementById('new-doc-comment')).toBe(box);
+          expect(document.getElementById('document-detail-content').innerHTML).not.toContain('Stale title');
+
+          document.getElementById('doc-mention-suggestions').classList.add('hidden');
+          await expectRetryRenders();
+        });
+      });
+
+      it('a refresh does not focus the box when the viewer was not in it', async () => {
+        await open();
+        document.activeElement?.blur?.();
+
+        await viewDocument('doc-1', false, { refresh: true });
+
+        expect(document.activeElement).toBe(document.body);
+      });
+
+      it('opening a document does not carry focus over from the previous one', async () => {
+        await open();
+        typeInto('draft for one', 0, 0);
+        api.getDocument.mockResolvedValue({ id: 'doc-2', title: 'Other', updated_at: '2024-01-02' });
+
+        await viewDocument('doc-2');
+
+        expect(document.activeElement).not.toBe(document.getElementById('new-doc-comment'));
+      });
+    });
   });
 
   it('refreshDocumentDetailIfViewing does nothing when no document detail is open', () => {
@@ -1848,6 +2013,105 @@ describe('bulk actions identify failed documents (CHT-1224)', () => {
 });
 
 // CHT-1743: the comment-create response's @mention warnings reach the author.
+describe('handleAddDocumentComment clears the posted draft (CHT-2157)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div class="view"></div>
+      <div id="document-detail-view" class="hidden">
+        <div id="document-detail-content"></div>
+      </div>
+    `;
+    vi.clearAllMocks();
+    vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Test', updated_at: '2024-01-01' });
+    api.getDocumentComments.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  const typeComment = async (text) => {
+    await viewDocument('doc-1');
+    const box = document.getElementById('new-doc-comment');
+    box.value = text;
+    box.dispatchEvent(new Event('input'));  // saves the draft
+    expect(getCommentDraft('doc-1')).toBe(text);
+  };
+
+  it('a posted comment does not come back in the box after the re-render', async () => {
+    await typeComment('posted once');
+    api.createDocumentComment.mockResolvedValue({ id: 'c1', content: 'posted once' });
+
+    await handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+
+    expect(getCommentDraft('doc-1')).toBeNull();
+    expect(document.getElementById('new-doc-comment').value).toBe('');
+  });
+
+  // CHT-2157 review I2: a refresh landing while the post is in flight must
+  // not put the text being posted back in the box.
+  it('a refresh during an in-flight post does not refill the box', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    await typeComment('on its way');
+    document.getElementById('new-doc-comment').focus();
+    let finish;
+    api.createDocumentComment.mockImplementationOnce(() => new Promise(r => { finish = r; }));
+
+    const post = handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+    await viewDocument('doc-1', false, { refresh: true });
+    expect(document.getElementById('new-doc-comment').value).toBe('');
+
+    finish({ id: 'c1', content: 'on its way' });
+    await post;
+    expect(document.getElementById('new-doc-comment').value).toBe('');
+    expect(getCommentDraft('doc-1')).toBeNull();
+  });
+
+  it('a failed post after an in-flight refresh puts the text back', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    await typeComment('try again');
+    document.getElementById('new-doc-comment').focus();
+    let fail;
+    api.createDocumentComment.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+
+    const post = handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+    await viewDocument('doc-1', false, { refresh: true });
+    fail(new Error('down'));
+    await post;
+
+    expect(document.getElementById('new-doc-comment').value).toBe('try again');
+    expect(getCommentDraft('doc-1')).toBe('try again');
+  });
+
+  it('a failed post leaves newer text typed during it, in the box and the draft', async () => {
+    await typeComment('comment A');
+    let fail;
+    api.createDocumentComment.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+
+    const post = handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+    const box = document.getElementById('new-doc-comment');
+    box.value = 'comment B';
+    box.dispatchEvent(new Event('input'));
+    fail(new Error('down'));
+    await post;
+
+    expect(document.getElementById('new-doc-comment').value).toBe('comment B');
+    expect(getCommentDraft('doc-1')).toBe('comment B');
+  });
+
+  it('a failed post keeps the draft', async () => {
+    await typeComment('not sent');
+    api.createDocumentComment.mockRejectedValue(new Error('down'));
+
+    await handleAddDocumentComment({ preventDefault: vi.fn() }, 'doc-1');
+
+    expect(getCommentDraft('doc-1')).toBe('not sent');
+    expect(document.getElementById('new-doc-comment').value).toBe('not sent');
+  });
+});
+
 describe('handleAddDocumentComment mention warnings (CHT-1743)', () => {
   beforeEach(() => {
     document.body.innerHTML = `

@@ -23,6 +23,7 @@ import { navigateTo, saveScrollPosition } from './router.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
 import { stripMarkdown } from './plain-text.js';
+import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition, restoreUnsentComment } from './focus-keep.js';
 
 // Module state
 let documents = [];  // Raw documents from API
@@ -133,6 +134,37 @@ let viewDocumentNavigationId = 0;
 // Bumped by every viewDocument(), so of two overlapping refreshes only the
 // later one renders.
 let viewDocumentRefreshSeq = 0;
+// How long a refresh held off by a busy comment box waits before trying
+// again (the issue page's DETAIL_REFRESH_RETRY_MS), and its one timer.
+export const DOCUMENT_REFRESH_RETRY_MS = 1000;
+let documentRefreshRetry = { documentId: null, timer: null };
+
+/**
+ * True while a refresh must wait: the comment box's @mention list is open
+ * or an IME composition is in progress in it (CHT-2157, as the issue page).
+ */
+function documentRefreshBlocked() {
+  return commentBoxBusy('new-doc-comment', 'doc-mention-suggestions');
+}
+
+/** Try a held-off refresh again shortly; one pending retry at a time. */
+function retryDocumentRefresh(documentId) {
+  if (documentRefreshRetry.timer && documentRefreshRetry.documentId === documentId) return;
+  if (documentRefreshRetry.timer) clearTimeout(documentRefreshRetry.timer);
+  documentRefreshRetry = {
+    documentId,
+    timer: setTimeout(() => {
+      documentRefreshRetry = { documentId: null, timer: null };
+      refreshDocumentDetailIfViewing(documentId);
+    }, DOCUMENT_REFRESH_RETRY_MS),
+  };
+}
+
+/** Test hook: cancel a pending held-off refresh. */
+export function resetDocumentRefreshRetry() {
+  if (documentRefreshRetry.timer) clearTimeout(documentRefreshRetry.timer);
+  documentRefreshRetry = { documentId: null, timer: null };
+}
 
 function isViewingDocumentDetail(documentId) {
     if (currentDetailDocumentId !== documentId) return false;
@@ -1021,6 +1053,7 @@ function wireDocumentCommentForm(documentId, signal, projectId = null) {
   commentTextarea.addEventListener('input', () => {
     setCommentDraft(documentId, commentTextarea.value);
   }, { signal });
+  trackComposition(commentTextarea, signal);
   commentTextarea.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -1046,6 +1079,12 @@ function wireDocumentCommentForm(documentId, signal, projectId = null) {
  *   document having been deleted (or hidden) rather than as a load error.
  */
 export async function viewDocument(documentId, pushHistory = true, { refresh = false } = {}) {
+  // A refresh never interrupts the @mention list or an IME composition:
+  // it waits and tries again (CHT-2157).
+  if (refresh && documentRefreshBlocked()) {
+    retryDocumentRefresh(documentId);
+    return;
+  }
   const navigationId = refresh ? viewDocumentNavigationId : ++viewDocumentNavigationId;
   const refreshSeq = ++viewDocumentRefreshSeq;
   // A newer navigation always wins; a refresh also yields to a newer
@@ -1155,6 +1194,16 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
 
     // Last await above: a refresh the user has moved on from renders nothing.
     if (stale()) return;
+    // The comment box may have got busy while this refresh was fetching.
+    if (refresh && documentRefreshBlocked()) {
+      retryDocumentRefresh(documentId);
+      return;
+    }
+    // A refresh replaces the comment box under the viewer's fingers: note
+    // where focus, the caret and the page were, to put them back once the
+    // box is rebuilt and its draft restored (CHT-2157).
+    const keepFocus = refresh ? captureFieldFocus(detailView) : null;
+    const keepScrollY = refresh ? window.scrollY : null;
     detailView.querySelector('#document-detail-content').innerHTML = `
       <div class="detail-layout">
         <div class="detail-main">
@@ -1325,6 +1374,9 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
       }
     };
     document.addEventListener('keydown', detailKeyHandler, { signal: docDetailSignal });
+
+    restoreFieldFocus(keepFocus);
+    if (keepScrollY !== null) window.scrollTo(0, keepScrollY);
   } catch (e) {
     if (stale()) {
       // The user has moved on: no toast, no navigation.
@@ -1956,15 +2008,22 @@ export async function handleAddDocumentComment(event, documentId) {
     return false;
   }
 
+  // Empty the box and drop the saved draft before posting, so no re-render
+  // (the one below, or a live refresh while the post is in flight) puts the
+  // comment being sent back in the box (CHT-2157). A failure restores both.
+  const typed = textarea.value;
+  textarea.value = '';
+  setCommentDraft(documentId, null);
   docCommentSubmitting = true;
   try {
     const created = await api.createDocumentComment(documentId, content);
-    textarea.value = '';
     showToast('Comment added!', 'success');
     // @handles that reached nobody (CHT-1743)
     showMentionWarnings(created);
     await viewDocument(documentId, false);
   } catch (e) {
+    // Unless the viewer has typed something newer meanwhile (CHT-2157).
+    if (restoreUnsentComment('new-doc-comment', typed)) setCommentDraft(documentId, typed);
     showApiError('add comment', e);
   } finally {
     docCommentSubmitting = false;

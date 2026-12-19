@@ -26,6 +26,7 @@ import { renderRelatedWork, renderTimeline } from './ticket-body.js';
 import { showEditIssueModal, deleteIssue } from './issue-edit.js';
 import { setupQuoteComment, quoteSelectionIntoComment } from './quote-comment.js';
 import { attachRichComposer, focusComposer, isRichComposerBusy, captureComposerFocus } from './rich-composer.js';
+import { captureFieldFocus, restoreFieldFocus, commentBoxBusy, trackComposition, restoreUnsentComment } from './focus-keep.js';
 // Markdown post-processing (issue-link/mention rendering) lives in rich-text.js
 // (CHT-1213) so documents.js can share it without depending on this module.
 // Re-exported here too so existing imports of these from issue-detail-view.js
@@ -833,9 +834,6 @@ let viewIssueRefreshSeq = 0;
 // navigation to that issue which started before it holds older data, so it
 // renders nothing over it (CHT-1492).
 let lastRefreshRender = { seq: 0, issueId: null };
-// True between compositionstart and compositionend on #new-comment: replacing
-// the textarea mid-composition aborts the IME input (PR #318 review 5).
-let commentComposing = false;
 
 /**
  * Why a background refresh of the open issue must wait right now, or null.
@@ -856,9 +854,9 @@ export function detailRefreshBlocker() {
     if (detailView?.querySelector('details.related-add[open]')) return 'transient';
     // An opened "N updates" run would re-render closed (CHT-2093).
     if (detailView?.querySelector('.timeline-run details[open]')) return 'transient';
-    const mentions = document.getElementById('mention-suggestions');
-    if (mentions && !mentions.classList.contains('hidden')) return 'transient';
-    if (commentComposing) return 'transient';
+    // Shared with the document page (CHT-2157). Replacing the textarea
+    // mid-composition aborts the IME input (PR #318 review 5).
+    if (commentBoxBusy('new-comment', 'mention-suggestions')) return 'transient';
     if (isRichComposerBusy()) return 'transient';
     return null;
 }
@@ -1126,15 +1124,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             const blocker = detailRefreshBlocker();
             if (blocker) return deferRefresh(blocker);
             restoreScrollY = window.scrollY;
-            const active = document.activeElement;
             restoreComposer = captureComposerFocus('new-comment');
-            if (active?.id && document.getElementById('issue-detail-view').contains(active)) {
-                restoreFocus = {
-                    id: active.id,
-                    start: active.selectionStart,
-                    end: active.selectionEnd,
-                };
-            }
+            restoreFocus = captureFieldFocus(document.getElementById('issue-detail-view'));
         }
 
         // Store ritual status for renderTicketRituals (avoids duplicate API call)
@@ -1364,10 +1355,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
 
         // Cmd/Ctrl+Enter to submit comment + draft persistence (CHT-1041)
         const commentTextarea = document.getElementById('new-comment');
-        commentComposing = false;
         if (commentTextarea) {
-            commentTextarea.addEventListener('compositionstart', () => { commentComposing = true; }, { signal: detailSignal });
-            commentTextarea.addEventListener('compositionend', () => { commentComposing = false; }, { signal: detailSignal });
+            trackComposition(commentTextarea, detailSignal);
             // Restore draft comment if available
             const savedDraft = getCommentDraft(issue.id);
             if (savedDraft) {
@@ -1461,19 +1450,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         };
         document.addEventListener('keydown', detailKeyHandler, { signal: detailSignal });
 
-        if (restoreFocus) {
-            const el = document.getElementById(restoreFocus.id);
-            if (el) {
-                el.focus({ preventScroll: true });
-                if (typeof restoreFocus.start === 'number' && typeof el.setSelectionRange === 'function') {
-                    try {
-                        el.setSelectionRange(restoreFocus.start, restoreFocus.end);
-                    } catch {
-                        // Input types without selection support (e.g. checkbox).
-                    }
-                }
-            }
-        }
+        restoreFieldFocus(restoreFocus);
         // The innerHTML swap can collapse and regrow the page; put the
         // reader back where they were.
         if (restoreScrollY !== null) {
@@ -1531,8 +1508,11 @@ export async function handleAddComment(event, issueId) {
 
     const content = document.getElementById('new-comment').value;
 
-    // Clear draft early to avoid stale restore on re-render (CHT-1041)
+    // Clear draft and box early, so a re-render while the post is in
+    // flight (a live refresh) restores neither: not from the draft
+    // (CHT-1041), nor as typed text kept across the refresh (CHT-2157).
     setCommentDraft(issueId, null);
+    document.getElementById('new-comment').value = '';
     commentSubmitting = true;
     try {
         const created = await api.createComment(issueId, content);
@@ -1543,8 +1523,9 @@ export async function handleAddComment(event, issueId) {
         showMentionWarnings(created);
         await viewIssue(issueId);
     } catch (e) {
-        // Restore draft on failure so user doesn't lose their comment
-        setCommentDraft(issueId, content);
+        // Restore draft and box on failure so user doesn't lose their comment
+        // (unless the viewer has typed something newer meanwhile, CHT-2157)
+        if (restoreUnsentComment('new-comment', content)) setCommentDraft(issueId, content);
         showApiError('add comment', e);
     } finally {
         commentSubmitting = false;

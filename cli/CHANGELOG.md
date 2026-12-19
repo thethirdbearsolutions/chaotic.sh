@@ -16,7 +16,6 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - When `chaotic await --json` wakes on a comment, its output now includes the comment's id (`comment_id`), next to its text in `new_value` (CHT-2248).
 - If someone registered your email address before you and never verified it, you can now take it back: signing up with it emails you a code, and `chaotic auth signup --code` (or the code field on the web sign-up page) replaces that empty account with yours. An account holding data stays; ask an admin (CHT-1793).
 - `chaotic issue comments X` lists an issue's comments, oldest first. With `--after COMMENT_ID` it shows only the comments posted after that one, so a session can catch up on just what is new. With `--since TIME` it starts at a time (CHT-2249).
-
 - `chaotic auth whoami` now says what you are signed in with: an API key by its name and id, a password login, the mobile app's sign-in, or an OAuth connection, so you can tell which key a script or agent is using. `GET /api/auth/me` returns it as `credential` (CHT-1432).
 - In the web app's command palette (Ctrl/⌘+K), typing an issue's key, its project key and number such as `eng-7`, now offers "Open ENG-7" as the first entry, so you can jump straight to an issue you know. Clicking a palette entry with the mouse, which did nothing before, now works (CHT-2207).
 - In the web app, an issue you open from a link or by reloading now has previous and next arrows, and the ←/→ and j/k keys work: from ENG-5 they go to ENG-4 and ENG-6, skipping numbers that were deleted (up to 50 in a row). Before, these appeared only when you came from a list (CHT-2206).
@@ -31,6 +30,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 - In the web app, the Create Agent dialog now keeps the whole avatar you type or paste: an emoji (flags and combined emoji included) or an https image URL, as on a profile. Before, it silently cut the value to two characters, so a URL saved as "ht". The server checks it as it checks a profile avatar (CHT-2172).
 - In the web app, the Create Document dialog no longer puts a new document in the active sprint unless you choose one: its optional Sprint field now starts at None. Sprint documents in the Documents list now show the sprint's name instead of a bare "Sprint" badge (CHT-2171).
+- In the web app, typing a comment on an open document no longer loses your place when the page updates itself (someone else comments or edits it). The box keeps focus, caret and scroll position, so what you type lands in it. A comment you post no longer reappears in the box (CHT-2157).
 - `chaotic system backup` now archives your attachments when `CHAOTIC_ATTACHMENTS_DIR` keeps them outside the data directory, and `backup --restore` puts them back there. Before, such backups silently had no attachments. Both print that directory, and fail if it doesn't exist. `system config set CHAOTIC_ATTACHMENTS_DIR` no longer needs `--force` (CHT-2062).
 - The MCP `issue_view` tool now reports the right `comment_count` and the real newest 20 comments on an issue with more than 10,000 comments. Before, it counted only the first 10,000 and showed the newest of those (CHT-2073).
 - In the web app's Inbox, an opened row shows one Archive button, in its action bar, instead of also showing the archive icon at the row's edge. A closed row keeps the icon (CHT-2082).
@@ -676,7 +676,6 @@ previous code out again and restarts the server on it.
   value it was read with, else 409 (CHT-1926).
 - **Label filters match non-ASCII names without case** (CHT-1920).
 - **Epic progress counts by nearest epic**, computed in SQL (CHT-1922).
-
 - **Retire an agent without deleting it.** `chaotic agent deactivate`
   (`POST /agents/{id}/deactivate`) revokes every key that signs in as the
   agent and marks it inactive; its authored work keeps its author.
