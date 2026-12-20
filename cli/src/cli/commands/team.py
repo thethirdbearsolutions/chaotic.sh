@@ -166,26 +166,28 @@ def invite_token_from_arg(value: str) -> tuple[str, str | None]:
     return text, host
 
 
-# A bare token that starts with "-" is the argument, not an option, once
-# it is this long: the server's tokens are 43 characters, and no option
-# name of accept-invite comes near it, so a mistyped option stays an
-# option and Click's "No such option" answers it (CHT-2173). An
-# option-shaped argument (lowercase letters, digits and dashes, like
-# every option name) is never moved, however long: a random token of
-# this length always has an uppercase letter or an underscore.
-_DASH_TOKEN_MIN = 32
+# An argument that is not a known option, not an option's value, matches
+# INVITE_TOKEN_RE and is not option-shaped (lowercase letters, digits and
+# dashes, like every option name) is a token, even when it starts with
+# "-" (CHT-2173). A random 43-character token is option-shaped about once
+# in ten billion; such a token still works after `--`.
 _OPTION_SHAPED_RE = re.compile(r"-[-a-z0-9]*")
+_TOKEN_SHOWN = "<token>"
 
 
 class _AcceptInviteCommand(click.Command):
-    """accept-invite's command: moves a bare token that starts with "-"
-    behind a ``--`` before Click parses, so Click takes it as the
-    LINK_OR_TOKEN argument (CHT-2173). Tokens are URL-safe base64 and
-    can start with "-"; Click would otherwise read one as an unknown
-    option and refuse it. Only an argument that is not a known option,
-    not the value of one, and looks like a token is moved, so a typo
-    such as ``--jsn`` still gets Click's "No such option" error, which
-    never repeats the other arguments (the token is a credential)."""
+    """accept-invite's command (CHT-2173). Invitation tokens are URL-safe
+    base64, so some start with "-", and Click would read one as an
+    unknown option and refuse it. Before Click parses, each token-shaped
+    argument is swapped in place for a placeholder (so the order of the
+    arguments, and every Click error about them, stays as typed) and put
+    back as LINK_OR_TOKEN afterwards. A typo such as ``--jsn`` is
+    option-shaped, so it still gets Click's "No such option".
+
+    The token is a credential, so no usage error repeats it: any
+    token-shaped argument in a Click error message is shown as <token>
+    (an extra argument, a token pasted twice, a token after a
+    ``--code`` with no value)."""
 
     def parse_args(self, ctx, args):
         takes_value = set()
@@ -196,30 +198,34 @@ class _AcceptInviteCommand(click.Command):
                 known.update(param.secondary_opts)
                 if not param.is_flag and not param.count:
                     takes_value.update(param.opts)
-        kept, moved, i = [], [], 0
+        secrets_ = [a for a in args if INVITE_TOKEN_RE.fullmatch(a)]
+        swapped, tokens, i = [], [], 0
         while i < len(args):
             arg = args[i]
             if arg == "--":
-                kept.extend(args[i:])
+                swapped.extend(args[i:])
                 break
             if arg in takes_value and i + 1 < len(args):
-                kept.extend(args[i:i + 2])
+                swapped.extend(args[i:i + 2])
                 i += 2
                 continue
             if (arg.startswith("-") and arg not in known and arg.split("=", 1)[0] not in known
-                    and len(arg) >= _DASH_TOKEN_MIN and INVITE_TOKEN_RE.fullmatch(arg)
-                    and not _OPTION_SHAPED_RE.fullmatch(arg)):
-                moved.append(arg)
+                    and INVITE_TOKEN_RE.fullmatch(arg) and not _OPTION_SHAPED_RE.fullmatch(arg)):
+                tokens.append(arg)
+                swapped.append(_TOKEN_SHOWN)
             else:
-                kept.append(arg)
+                swapped.append(arg)
             i += 1
-        if moved:
-            if "--" in kept:
-                at = kept.index("--") + 1
-                kept[at:at] = moved
-            else:
-                kept += ["--", *moved]
-        return super().parse_args(ctx, kept)
+        try:
+            rest = super().parse_args(ctx, swapped)
+        except click.UsageError as e:
+            # Longest first, so a token inside another is not half-shown.
+            for secret in sorted(set(secrets_), key=len, reverse=True):
+                e.message = e.message.replace(secret, _TOKEN_SHOWN)
+            raise
+        if tokens and ctx.params.get("invitation") == _TOKEN_SHOWN:
+            ctx.params["invitation"] = tokens[0]
+        return rest
 
 
 def _host_key(host: str) -> str:
@@ -563,8 +569,9 @@ def register(cli):
 
         LINK_OR_TOKEN is the invitation link you were sent
         (https://<host>/invite/<token>) or just its token, even one that
-        starts with "-". The invitation is accepted on the server this CLI is configured for; if the
-        link names another host, a warning says so.
+        starts with "-". The invitation is accepted on the server this
+        CLI is configured for; if the link names another host, a warning
+        says so.
 
         When the server needs a verified address and the verification
         email never arrives, a team admin can give you a code for this

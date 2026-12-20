@@ -779,6 +779,62 @@ class TestTeamAcceptInvite:
             assert 'SECRET' not in result.output
             client.accept_invitation.assert_not_called()
 
+    @pytest.mark.parametrize("args,shown", [
+        (["{S}", "123456"], "Got unexpected extra argument (123456)"),  # code without --code
+        (["{L}", "123456"], "Got unexpected extra argument (123456)"),
+        (["{S}", "{S}"], "Got unexpected extra argument (<token>)"),
+        (["{P}", "{P}"], "Got unexpected extra argument (<token>)"),  # plain token, too
+        (["{S}", "--code"], "Option '--code' requires an argument"),
+        (["{L}", "--code"], "Option '--code' requires an argument"),
+    ])
+    def test_accept_invite_usage_errors_never_print_the_token(self, cli_runner, args, shown):
+        """PR #707 review: an extra argument, a token pasted twice or a
+        --code with no value is Click's usual error, with the token
+        shown as <token> (CHT-2173)."""
+        from cli.main import cli, client
+
+        toks = {"S": "-SECRETs" + "a" * 35, "L": "--SECRETl" + "b" * 34, "P": "SECRETp" + "c" * 36}
+        client.accept_invitation = MagicMock()
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', *[a.format(**toks) for a in args]])
+        assert result.exit_code == 2, result.output
+        assert shown in result.output
+        assert 'SECRET' not in result.output
+        client.accept_invitation.assert_not_called()
+
+    @pytest.mark.parametrize("args", [
+        ["--code=123456", "{S}"],
+        ["{S}", "--code=123456"],
+    ])
+    def test_accept_invite_code_equals_form(self, cli_runner, args):
+        from cli.main import cli, client
+
+        token = "-tnvAbc_" + "t" * 35
+        client.accept_invitation = MagicMock(return_value={})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', *[a.format(S=token) for a in args]])
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token, '123456')
+
+    def test_accept_invite_group_json_before_subcommand(self, cli_runner):
+        from cli.main import cli, client
+
+        token = "-tnvAbc_" + "t" * 35
+        client.accept_invitation = MagicMock(return_value={"team_id": "x"})
+        result = cli_runner.invoke(cli, ['--json', 'team', 'accept-invite', token])
+        assert result.exit_code == 0, result.output
+        assert '"team_id"' in result.output
+        client.accept_invitation.assert_called_once_with(token)
+
+    def test_accept_invite_short_dash_token(self, cli_runner):
+        """A dash-led token shorter than the server's 43 characters but
+        within INVITE_TOKEN_RE is taken too (PR #707 review M3)."""
+        from cli.main import cli, client
+
+        token = "--Abc_SECRET123456"
+        client.accept_invitation = MagicMock(return_value={})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', token])
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token)
+
     def test_accept_invite_double_dash_still_works(self, cli_runner):
         """The old workaround, `accept-invite -- <token>`, keeps working."""
         from cli.main import cli, client
