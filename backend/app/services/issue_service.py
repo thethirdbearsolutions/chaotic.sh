@@ -110,9 +110,12 @@ class SprintInLimboError(Exception):
     def __init__(
         self, sprint_id: str, *,
         project_id: str | None = None, project_key: str | None = None,
-        team_id: str | None = None, rituals=None,
+        team_id: str | None = None, rituals=None, heal_failed: bool = False,
     ):
         self.sprint_id = sprint_id
+        # Nothing was left to attest, but clearing the limbo failed
+        # (CHT-2196 review I1): the refusal says to retry, not to attest.
+        self.heal_failed = heal_failed
         self.rituals = list(rituals or [])
         self.pending_rituals = [{"name": r.name, "prompt": r.prompt} for r in self.rituals]
         # Like arrears, limbo is the refused ticket's project's, not the
@@ -123,8 +126,18 @@ class SprintInLimboError(Exception):
         ritual_names = [r["name"] for r in self.pending_rituals]
         where = f" in project {project_key}" if project_key else ""
         super().__init__(
+            limbo_heal_failed_message(where) if heal_failed else
             f"Sprint is in limbo{where}. Complete pending rituals to continue: {', '.join(ritual_names)}"
         )
+
+
+def limbo_heal_failed_message(where: str) -> str:
+    """The refusal when a limbo has nothing left to attest but clearing it
+    failed (CHT-2196 review I1)."""
+    return (
+        f"Sprint is in limbo{where} with no rituals left to do, but clearing the limbo failed. "
+        "Try again; if it keeps failing, an admin can run `chaotic ritual force-clear`."
+    )
 
 
 class TicketRitualsError(Exception):
@@ -483,15 +496,25 @@ class IssueService:
         if not limbo_sprint:
             return
 
+        # check_limbo reads the limbo row again itself: it may have healed
+        # since the read above.
         ritual_service = RitualService()
         in_limbo, limbo_sprint, pending_rituals = await ritual_service.check_limbo(project_id)
         if not in_limbo:
             return
+        heal_failed = False
+        if not pending_rituals:
+            # The heal failed. Another request may have rotated the sprint
+            # meanwhile (review I2): refuse only if the limbo is still there.
+            limbo_sprint = await OxydeSprint.objects.filter(project_id=project_id, limbo=True).first()
+            if limbo_sprint is None:
+                return
+            heal_failed = True
         project = await OxydeProject.objects.get_or_none(id=project_id)
         raise SprintInLimboError(
             limbo_sprint.id, rituals=pending_rituals,
             project_id=project_id, project_key=project.key if project else None,
-            team_id=project.team_id if project else None,
+            team_id=project.team_id if project else None, heal_failed=heal_failed,
         )
 
     async def _check_sprint_arrears(self, project_id: str) -> None:

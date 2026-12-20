@@ -60,6 +60,7 @@ from app.services.issue_service import (
     RelationCycleError,
     SprintInArrearsError,
     SprintInLimboError,
+    limbo_heal_failed_message,
     TicketRitualsError,
     ClaimRitualsError,
     UnclaimedCloseRitualsError,
@@ -407,7 +408,10 @@ async def _limbo_detail(e: SprintInLimboError) -> dict:
     pending = [r.model_dump(mode="json") for r in rows]
     return {
         "error_code": "sprint_in_limbo",
-        "message": f"Sprint is in limbo{where}. Complete pending rituals to continue.",
+        "message": (
+            limbo_heal_failed_message(where) if e.heal_failed
+            else f"Sprint is in limbo{where}. Complete pending rituals to continue."
+        ),
         "sprint_id": e.sprint_id,
         "pending_rituals": pending,
         "project_id": e.project_id,
