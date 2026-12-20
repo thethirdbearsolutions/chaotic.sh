@@ -414,6 +414,9 @@ async def _limbo_detail(e: SprintInLimboError) -> dict:
         ),
         "sprint_id": e.sprint_id,
         "pending_rituals": pending,
+        # True when nothing was left to attest but clearing the limbo
+        # failed: retry, or force-clear (CHT-2196).
+        "heal_failed": e.heal_failed,
         "project_id": e.project_id,
         "project_key": e.project_key,
         "team_id": e.team_id,

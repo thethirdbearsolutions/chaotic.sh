@@ -3807,6 +3807,36 @@ class TestLimboStatusAPI:
         assert detail["pending_rituals"] == []
         assert "clearing the limbo failed" in detail["message"]
         assert "force-clear" in detail["message"]
+        assert detail["heal_failed"] is True
+
+    async def test_a_heal_that_lost_the_race_lets_the_claim_through(
+        self, client, auth_headers, test_project, db, monkeypatch,
+    ):
+        """CHT-2196 review I2: another request rotated the sprint, and this
+        request's own heal then failed. The limbo is gone, so the claim
+        goes through rather than being refused on a stale read."""
+        from app.services.ritual_service import RitualService
+
+        real = RitualService._maybe_clear_limbo
+
+        async def rotated_then_failed(self, sprint_id):
+            await real(self, sprint_id)
+            raise RuntimeError("database is locked")
+
+        await OxydeSprint.objects.create(
+            project_id=test_project.id, name="Stuck", status=SprintStatus.ACTIVE, limbo=True,
+        )
+        await OxydeSprint.objects.create(
+            project_id=test_project.id, name="Next", status=SprintStatus.PLANNED,
+        )
+        created = await client.post(
+            f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={"title": "work"},
+        )
+        monkeypatch.setattr(RitualService, "_maybe_clear_limbo", rotated_then_failed)
+        r = await client.patch(
+            f"/api/issues/{created.json()['id']}", headers=auth_headers, json={"status": "in_progress"},
+        )
+        assert r.status_code == 200, r.text
 
     async def test_a_limbo_with_a_pending_ritual_still_refuses_and_names_it(
         self, client, auth_headers, test_project, db,
