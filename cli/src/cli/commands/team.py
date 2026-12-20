@@ -166,6 +166,57 @@ def invite_token_from_arg(value: str) -> tuple[str, str | None]:
     return text, host
 
 
+# A bare token that starts with "-" is the argument, not an option, once
+# it is this long: the server's tokens are 43 characters, and no option
+# name of accept-invite comes near it, so a mistyped option stays an
+# option and Click's "No such option" answers it (CHT-2173).
+_DASH_TOKEN_MIN = 32
+
+
+class _AcceptInviteCommand(click.Command):
+    """accept-invite's command: moves a bare token that starts with "-"
+    behind a ``--`` before Click parses, so Click takes it as the
+    LINK_OR_TOKEN argument (CHT-2173). Tokens are URL-safe base64 and
+    can start with "-"; Click would otherwise read one as an unknown
+    option and refuse it. Only an argument that is not a known option,
+    not the value of one, and looks like a token is moved, so a typo
+    such as ``--jsn`` still gets Click's "No such option" error, which
+    never repeats the other arguments (the token is a credential)."""
+
+    def parse_args(self, ctx, args):
+        takes_value = set()
+        known = set(ctx.help_option_names)
+        for param in self.params:
+            if isinstance(param, click.Option):
+                known.update(param.opts)
+                known.update(param.secondary_opts)
+                if not param.is_flag and not param.count:
+                    takes_value.update(param.opts)
+        kept, moved, i = [], [], 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--":
+                kept.extend(args[i:])
+                break
+            if arg in takes_value and i + 1 < len(args):
+                kept.extend(args[i:i + 2])
+                i += 2
+                continue
+            if (arg.startswith("-") and arg not in known and arg.split("=", 1)[0] not in known
+                    and len(arg) >= _DASH_TOKEN_MIN and INVITE_TOKEN_RE.fullmatch(arg)):
+                moved.append(arg)
+            else:
+                kept.append(arg)
+            i += 1
+        if moved:
+            if "--" in kept:
+                at = kept.index("--") + 1
+                kept[at:at] = moved
+            else:
+                kept += ["--", *moved]
+        return super().parse_args(ctx, kept)
+
+
 def _host_key(host: str) -> str:
     """A hostname in the form foreign_invite_host compares: without case or
     a trailing dot, and with each punycode (``xn--``) label decoded, so an
@@ -494,10 +545,7 @@ def register(cli):
         # Unwrapped and unstyled, so it copies as one line.
         console.print(esc(link), soft_wrap=True, highlight=False)
 
-    # Tokens are URL-safe base64 and can start with "-" (CHT-2173): an
-    # unknown "option" is taken as the LINK_OR_TOKEN argument rather than
-    # refused, and invite_token_from_arg still checks its shape.
-    @team.command("accept-invite", context_settings={"ignore_unknown_options": True})
+    @team.command("accept-invite", cls=_AcceptInviteCommand)
     @click.argument("invitation", metavar="LINK_OR_TOKEN")
     @click.option("--code", default=None,
                   help="A code a team admin gave you for this invitation, or one emailed to you "

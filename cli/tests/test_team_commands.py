@@ -761,16 +761,30 @@ class TestTeamAcceptInvite:
         assert result.exit_code == 0, result.output
         assert '"team_id"' in result.output
 
-    def test_accept_invite_mistyped_option_is_refused_without_echo(self, cli_runner):
-        """A mistyped option is read as the argument, fails the token check,
-        and is not echoed back."""
+    @pytest.mark.parametrize("typo", [["--jsn"], ["--cod", "123456"], ["-j"]])
+    def test_accept_invite_mistyped_option_never_echoes_the_token(self, cli_runner, typo):
+        """A mistyped option before or after a token is still "No such
+        option", and the token (a credential) is never printed."""
         from cli.main import cli, client
 
-        client.accept_invitation = MagicMock()
-        result = cli_runner.invoke(cli, ['team', 'accept-invite', '--jsn'])
-        assert result.exit_code != 0
-        assert 'not an invitation link or token' in result.output
-        client.accept_invitation.assert_not_called()
+        token = "-tnvSECRET" + "q" * 33
+        for args in ([*typo, token], [token, *typo]):
+            client.accept_invitation = MagicMock()
+            result = cli_runner.invoke(cli, ['team', 'accept-invite', *args])
+            assert result.exit_code == 2, result.output
+            assert 'No such option' in result.output
+            assert 'SECRET' not in result.output
+            client.accept_invitation.assert_not_called()
+
+    def test_accept_invite_double_dash_still_works(self, cli_runner):
+        """The old workaround, `accept-invite -- <token>`, keeps working."""
+        from cli.main import cli, client
+
+        token = "-" + "t" * 42
+        client.accept_invitation = MagicMock(return_value={})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', '--json', '--', token])
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token)
 
     def test_accept_invite_unverified_email_hints_verify_email(self, cli_runner):
         """CHT-1790: the server's email_unverified refusal becomes a hint."""
