@@ -761,7 +761,10 @@ class TestTeamAcceptInvite:
         assert result.exit_code == 0, result.output
         assert '"team_id"' in result.output
 
-    @pytest.mark.parametrize("typo", [["--jsn"], ["--cod", "123456"], ["-j"]])
+    @pytest.mark.parametrize("typo", [
+        ["--jsn"], ["--cod", "123456"], ["-j"],
+        ["--json-output-please-and-thank-you-kindly"],  # long, but option-shaped
+    ])
     def test_accept_invite_mistyped_option_never_echoes_the_token(self, cli_runner, typo):
         """A mistyped option before or after a token is still "No such
         option", and the token (a credential) is never printed."""

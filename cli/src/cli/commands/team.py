@@ -169,8 +169,12 @@ def invite_token_from_arg(value: str) -> tuple[str, str | None]:
 # A bare token that starts with "-" is the argument, not an option, once
 # it is this long: the server's tokens are 43 characters, and no option
 # name of accept-invite comes near it, so a mistyped option stays an
-# option and Click's "No such option" answers it (CHT-2173).
+# option and Click's "No such option" answers it (CHT-2173). An
+# option-shaped argument (lowercase letters, digits and dashes, like
+# every option name) is never moved, however long: a random token of
+# this length always has an uppercase letter or an underscore.
 _DASH_TOKEN_MIN = 32
+_OPTION_SHAPED_RE = re.compile(r"-[-a-z0-9]*")
 
 
 class _AcceptInviteCommand(click.Command):
@@ -203,7 +207,8 @@ class _AcceptInviteCommand(click.Command):
                 i += 2
                 continue
             if (arg.startswith("-") and arg not in known and arg.split("=", 1)[0] not in known
-                    and len(arg) >= _DASH_TOKEN_MIN and INVITE_TOKEN_RE.fullmatch(arg)):
+                    and len(arg) >= _DASH_TOKEN_MIN and INVITE_TOKEN_RE.fullmatch(arg)
+                    and not _OPTION_SHAPED_RE.fullmatch(arg)):
                 moved.append(arg)
             else:
                 kept.append(arg)
