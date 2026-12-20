@@ -26,7 +26,8 @@ _ALREADY_ACTIVE = "This project already has an active sprint; close it to start 
 
 _STATUS_BY_CLOSE = (
     "A sprint's status changes only by closing it: run `chaotic sprint close` "
-    "(POST /api/sprints/{id}/close), which rotates to the next sprint. "
+    "(POST /api/sprints/{id}/close), which rotates to the next sprint, or, if the "
+    "sprint is waiting on rituals, complete them (`chaotic ritual pending`). "
     "PATCH can only start a planned sprint while none is active"
 )
 
@@ -525,7 +526,13 @@ class SprintService:
         if asked is not None and asked != sprint.status and not (
             sprint.status == SprintStatus.PLANNED and asked == SprintStatus.ACTIVE
         ):
-            raise SprintStatusChangeError(_STATUS_BY_CLOSE)
+            raise SprintStatusChangeError(_STATUS_BY_CLOSE.format(id=sprint.id))
+        # The friendly "already active" refusal comes before any write too
+        # (the budget_follows_default UPDATE below); the unique index still
+        # holds under a race.
+        if (asked == SprintStatus.ACTIVE and sprint.status != SprintStatus.ACTIVE
+                and await self._another_active_sprint(sprint) is not None):
+            raise SprintAlreadyActiveError(_ALREADY_ACTIVE)
         # A budget given here, a number or null for "unlimited", is a
         # deliberate choice: it stops following the project default
         # (CHT-1495).

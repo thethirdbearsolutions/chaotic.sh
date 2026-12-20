@@ -955,11 +955,29 @@ async def test_patch_refuses_status_changes_that_belong_to_close(client, auth_he
     )
     assert r.status_code == 409, r.text
     assert "chaotic sprint close" in r.json()["detail"]
+    assert f"/api/sprints/{sprint.id}/close" in r.json()["detail"]
     await sprint.refresh()
     assert (sprint.status, sprint.name, sprint.budget) == (start, "S", 10)
     assert sprint.closed_at is None
     await issue.refresh()
     assert issue.sprint_id == sprint.id
+
+
+async def test_a_refused_activation_writes_no_follow_default(client, auth_headers, test_project):
+    """The "already has an active sprint" 409 comes before the
+    budget_follows_default write, so it changes nothing (CHT-2177 loop)."""
+    await OxydeSprint.objects.create(project_id=test_project.id, name="Now", status=SprintStatus.ACTIVE)
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED, budget=7, budget_explicit=True,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers,
+        json={"status": "active", "budget_follows_default": True},
+    )
+    assert r.status_code == 409, r.text
+    assert "already has an active sprint" in r.json()["detail"]
+    await sprint.refresh()
+    assert (sprint.status, sprint.budget, sprint.budget_explicit) == (SprintStatus.PLANNED, 7, True)
 
 
 async def test_patch_refused_status_writes_no_follow_default(client, auth_headers, test_project):
