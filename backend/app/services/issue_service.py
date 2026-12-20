@@ -470,7 +470,13 @@ class IssueService:
         self.db = db
 
     async def _check_sprint_limbo(self, project_id: str) -> None:
-        """Check if project has a sprint in limbo and raise error if so."""
+        """Check if project has a sprint in limbo and raise error if so.
+
+        A limbo with nothing left to attest heals here as it does on any
+        read of the limbo status (`RitualService.check_limbo`, CHT-1278),
+        so a claim or close is never refused with an empty ritual list
+        that only a status read would clear (CHT-2196).
+        """
         limbo_sprint = await OxydeSprint.objects.filter(
             project_id=project_id, limbo=True,
         ).first()
@@ -478,7 +484,9 @@ class IssueService:
             return
 
         ritual_service = RitualService()
-        pending_rituals = await ritual_service.get_pending_rituals(project_id, limbo_sprint.id)
+        in_limbo, limbo_sprint, pending_rituals = await ritual_service.check_limbo(project_id)
+        if not in_limbo:
+            return
         project = await OxydeProject.objects.get_or_none(id=project_id)
         raise SprintInLimboError(
             limbo_sprint.id, rituals=pending_rituals,

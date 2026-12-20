@@ -3727,6 +3727,56 @@ class TestLimboStatusAPI:
         next_sprint = await OxydeSprint.objects.get(id=next_sprint.id)
         assert next_sprint.status == SprintStatus.ACTIVE
 
+    @pytest.mark.parametrize("target", ["in_progress", "done"])
+    async def test_a_claim_or_close_heals_a_limbo_with_nothing_pending(
+        self, client, auth_headers, test_project, db, target,
+    ):
+        """CHT-2196: a claim or close met a limbo with zero pending sprint
+        rituals and was refused with an empty ritual list until something
+        read the limbo status. It now heals the limbo the same way and goes
+        through, and the sprint rotates."""
+        stuck_sprint = await OxydeSprint.objects.create(
+            project_id=test_project.id, name="Stuck Sprint", status=SprintStatus.ACTIVE, limbo=True,
+        )
+        next_sprint = await OxydeSprint.objects.create(
+            project_id=test_project.id, name="Next Sprint", status=SprintStatus.PLANNED,
+        )
+        created = await client.post(
+            f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={"title": "work"},
+        )
+        assert created.status_code == 201, created.text
+
+        r = await client.patch(
+            f"/api/issues/{created.json()['id']}", headers=auth_headers, json={"status": target},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == target
+        stuck_sprint = await OxydeSprint.objects.get(id=stuck_sprint.id)
+        assert (stuck_sprint.limbo, stuck_sprint.status) == (False, SprintStatus.COMPLETED)
+        next_sprint = await OxydeSprint.objects.get(id=next_sprint.id)
+        assert next_sprint.status == SprintStatus.ACTIVE
+
+    async def test_a_limbo_with_a_pending_ritual_still_refuses_and_names_it(
+        self, client, auth_headers, test_project, db,
+    ):
+        """The refusal still stands while a sprint ritual is pending, and
+        names it (CHT-2196)."""
+        await OxydeRitual.objects.create(
+            project_id=test_project.id, name="retro", prompt="Hold a retro",
+            trigger=RitualTrigger.EVERY_SPRINT,
+        )
+        await OxydeSprint.objects.create(
+            project_id=test_project.id, name="Stuck Sprint", status=SprintStatus.ACTIVE, limbo=True,
+        )
+        created = await client.post(
+            f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={"title": "work"},
+        )
+        r = await client.patch(
+            f"/api/issues/{created.json()['id']}", headers=auth_headers, json={"status": "in_progress"},
+        )
+        assert r.status_code in (400, 409, 423), r.text
+        assert "retro" in r.text
+
     async def test_get_limbo_status_project_not_found(self, client, auth_headers):
         """Test getting limbo status for non-existent project."""
         response = await client.get(
