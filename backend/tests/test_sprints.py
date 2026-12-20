@@ -1028,6 +1028,66 @@ async def test_a_start_after_the_sprint_moved_on_is_refused(test_project):
     assert (sprint.status, sprint.name) == (SprintStatus.COMPLETED, "S")
 
 
+async def test_a_start_that_hits_the_active_index_is_a_409_and_writes_nothing(
+    client, auth_headers, test_project, monkeypatch,
+):
+    """The pre-check passed, but another sprint is active at the write:
+    the conditional start hits the unique index, the answer is the
+    "already active" 409, and the rename and budget in the same PATCH
+    are rolled back with it (PR #709 re-review M2/M3)."""
+    from app.services.sprint_service import SprintService
+
+    async def saw_none(self, sprint):
+        return None
+
+    await OxydeSprint.objects.create(project_id=test_project.id, name="Now", status=SprintStatus.ACTIVE)
+    planned = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="Later", status=SprintStatus.PLANNED, budget=5,
+    )
+    monkeypatch.setattr(SprintService, "_another_active_sprint", saw_none)
+    r = await client.patch(
+        f"/api/sprints/{planned.id}", headers=auth_headers,
+        json={"status": "active", "name": "Renamed", "budget": 9},
+    )
+    assert r.status_code == 409, r.text
+    assert "already has an active sprint" in r.json()["detail"]
+    await planned.refresh()
+    assert (planned.status, planned.name, planned.budget, planned.budget_explicit) == (
+        SprintStatus.PLANNED, "Later", 5, False,
+    )
+
+
+async def test_resending_active_after_a_real_close_is_not_a_500(test_project):
+    """PR #709 re-review M3: the PATCH read the active sprint, then a real
+    close rotated it. Resending `active` with a rename keeps it completed
+    and saves the rename."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    current, _ = await service.ensure_sprints_exist(test_project.id)
+    stale = await OxydeSprint.objects.get(id=current.id)
+    await service.close_sprint(current)
+    out = await service.update(stale, SprintUpdate(status=SprintStatus.ACTIVE, name="Renamed"))
+    assert (out.status, out.name) == (SprintStatus.COMPLETED, "Renamed")
+
+
+async def test_a_start_that_a_rotation_beat_applies_the_rest(test_project):
+    """PR #709 re-review M1: the PATCH read a planned sprint and asked to
+    start it; a rotation started it first. That is what was asked: no
+    409, and the rename is saved."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService
+
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED,
+    )
+    stale = await OxydeSprint.objects.get(id=sprint.id)
+    await OxydeSprint.objects.filter(id=sprint.id).update(status=SprintStatus.ACTIVE)
+    out = await SprintService().update(stale, SprintUpdate(status=SprintStatus.ACTIVE, name="Renamed"))
+    assert (out.status, out.name) == (SprintStatus.ACTIVE, "Renamed")
+
+
 async def test_a_refused_activation_writes_no_follow_default(client, auth_headers, test_project):
     """The "already has an active sprint" 409 comes before the
     budget_follows_default write, so it changes nothing (CHT-2177 loop)."""

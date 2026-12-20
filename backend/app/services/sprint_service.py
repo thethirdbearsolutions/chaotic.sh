@@ -543,62 +543,69 @@ class SprintService:
         if (asked == SprintStatus.ACTIVE and sprint.status != SprintStatus.ACTIVE
                 and await self._another_active_sprint(sprint) is not None):
             raise SprintAlreadyActiveError(_ALREADY_ACTIVE)
-        # A budget given here, a number or null for "unlimited", is a
-        # deliberate choice: it stops following the project default
-        # (CHT-1495).
-        if "budget" in update_data:
-            update_data["budget_explicit"] = True
-        # The way back (CHT-1701): the sprint follows the default again
-        # and takes it now, as adopt_default_budget would have given it.
-        # The schema refuses this together with `budget`. The write is
-        # conditional on the row still being PLANNED, not on this copy of
-        # it: a sprint activated since it was read keeps its budget, as
-        # the activation write in _activate_next_sprint does (PR #391
-        # review L3).
-        if update_data.pop("budget_follows_default", None):
-            default_budget = await self._get_project_default_budget(sprint.project_id)
-            matched = await execute_raw(
-                "UPDATE sprints SET budget = ?, budget_explicit = 0, updated_at = ? "
-                "WHERE id = ? AND status = ? RETURNING id",
-                [default_budget, datetime.now(timezone.utc), sprint.id, SprintStatus.PLANNED.name],
-            )
-            if not matched:
-                raise SprintNotPlannedError(
-                    "Only a planned sprint can follow the project default budget; "
-                    "set this sprint's budget instead"
-                )
-            await sprint.refresh()
-        # A status equal to the one read is "leave it", not a write: the
-        # row may have rotated since it was read, and writing the old
-        # value back would undo that (PR #709 review I1).
-        if update_data.get("status") == sprint.status:
-            del update_data["status"]
-        activating = update_data.pop("status", None) == SprintStatus.ACTIVE
-        if activating:
-            # Conditional on the row, not this copy: only a sprint still
-            # PLANNED starts, and the unique index refuses a second active
-            # sprint under a race (CHT-1242).
-            now = datetime.now(timezone.utc)
-            try:
-                started = await execute_raw(
-                    "UPDATE sprints SET status = ?, activated_at = COALESCE(activated_at, ?), updated_at = ? "
+        # One transaction: a refused or failed step leaves nothing of the
+        # PATCH written (PR #709 re-review M2).
+        async with atomic():
+            # A budget given here, a number or null for "unlimited", is a
+            # deliberate choice: it stops following the project default
+            # (CHT-1495).
+            if "budget" in update_data:
+                update_data["budget_explicit"] = True
+            # The way back (CHT-1701): the sprint follows the default again
+            # and takes it now, as adopt_default_budget would have given it.
+            # The schema refuses this together with `budget`. The write is
+            # conditional on the row still being PLANNED, not on this copy of
+            # it: a sprint activated since it was read keeps its budget, as
+            # the activation write in _activate_next_sprint does (PR #391
+            # review L3).
+            if update_data.pop("budget_follows_default", None):
+                default_budget = await self._get_project_default_budget(sprint.project_id)
+                matched = await execute_raw(
+                    "UPDATE sprints SET budget = ?, budget_explicit = 0, updated_at = ? "
                     "WHERE id = ? AND status = ? RETURNING id",
-                    [SprintStatus.ACTIVE.name, now, now, sprint.id, SprintStatus.PLANNED.name],
+                    [default_budget, datetime.now(timezone.utc), sprint.id, SprintStatus.PLANNED.name],
                 )
-            except Exception as exc:
-                if "UNIQUE constraint failed: sprints.project_id" in str(exc):
-                    raise SprintAlreadyActiveError(_ALREADY_ACTIVE) from None
-                raise
-            if not started:
+                if not matched:
+                    raise SprintNotPlannedError(
+                        "Only a planned sprint can follow the project default budget; "
+                        "set this sprint's budget instead"
+                    )
                 await sprint.refresh()
-                raise SprintStatusChangeError(_status_by_close(sprint))
-        if update_data:
-            # A sprint's updated_at was never bumped on any path; a client
-            # that compares it would miss every change (CHT-1701).
-            update_data["updated_at"] = datetime.now(timezone.utc)
-            for field, value in update_data.items():
-                setattr(sprint, field, value)
-            await sprint.save(update_fields=set(update_data.keys()))
+            # A status equal to the one read is "leave it", not a write: the
+            # row may have rotated since it was read, and writing the old
+            # value back would undo that (PR #709 review I1).
+            if update_data.get("status") == sprint.status:
+                del update_data["status"]
+            activating = update_data.pop("status", None) == SprintStatus.ACTIVE
+            if activating:
+                # Conditional on the row, not this copy: only a sprint still
+                # PLANNED starts, and the unique index refuses a second active
+                # sprint under a race (CHT-1242).
+                now = datetime.now(timezone.utc)
+                try:
+                    started = await execute_raw(
+                        "UPDATE sprints SET status = ?, activated_at = COALESCE(activated_at, ?), updated_at = ? "
+                        "WHERE id = ? AND status = ? RETURNING id",
+                        [SprintStatus.ACTIVE.name, now, now, sprint.id, SprintStatus.PLANNED.name],
+                    )
+                except Exception as exc:
+                    if "UNIQUE constraint failed: sprints.project_id" in str(exc):
+                        raise SprintAlreadyActiveError(_ALREADY_ACTIVE) from None
+                    raise
+                if not started:
+                    await sprint.refresh()
+                    # Started by a rotation since it was read: that is what
+                    # was asked, so the rest of the PATCH applies (PR #709
+                    # re-review M1).
+                    if sprint.status != SprintStatus.ACTIVE:
+                        raise SprintStatusChangeError(_status_by_close(sprint))
+            if update_data:
+                # A sprint's updated_at was never bumped on any path; a client
+                # that compares it would miss every change (CHT-1701).
+                update_data["updated_at"] = datetime.now(timezone.utc)
+                for field, value in update_data.items():
+                    setattr(sprint, field, value)
+                await sprint.save(update_fields=set(update_data.keys()))
         await sprint.refresh()
         return sprint
 
