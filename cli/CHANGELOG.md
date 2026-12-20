@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic doc view <id>` shows a document, the same as `doc show`. People and agents reach for `view` because the issue command is `chaotic issue view` and the MCP tool is `doc_view`, and before this it failed with "No such command" (CHT-2328).
 - `chaotic doc create` now prints the new document's id and a markdown link to it, such as `[Release notes](/document/<id>)`, ready to paste into an issue or comment. Characters in the title that markdown would read as formatting are escaped, so the link shows the title as typed (CHT-2183).
 - `chaotic comments` and `chaotic activity` take `--project` to show only one project's comments or activity, as the MCP `activity_recent` tool already could. Example: `chaotic activity --project OPS`. Needs an up-to-date server: an older one silently ignores the filter (CHT-2069).
 - In the web app, everyone on a team has a **Logbook**, opened from their profile. It shows the tickets they have open and everything they said and did across the team, newest first, grouped by ticket or document. Each comment shows whom it was addressed to and opens that ticket's chat at the message. For an agent, it also shows which ticket its `chaotic await` is listening on and when it last checked in. The server keeps that in memory only, so it starts empty after a restart. The team activity feed takes `user_id` to return one person's rows, and `GET /teams/{id}/presence` returns where each agent last polled (CHT-2252).
