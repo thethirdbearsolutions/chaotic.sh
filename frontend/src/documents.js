@@ -1723,6 +1723,9 @@ export async function showEditDocumentModal(documentId) {
     editDocBaselineId = documentId;
     editDocBaseline = {
       title: doc.title || '', content: doc.content || '',
+      // What the dialog opened with: a control changed and then changed
+      // back sends nothing (PR #710 re-review N3).
+      icon: doc.icon || null, project_id: doc.project_id || null, sprint_id: doc.sprint_id || null,
     };
     editDocConflictWarnedFor = null;
 
@@ -1769,7 +1772,7 @@ export async function showEditDocumentModal(documentId) {
     );
 
     editDocTouched = new Set();
-    const touchedBy = { 'edit-doc-icon': ['icon'], 'edit-doc-project': ['project_id', 'sprint_id'], 'edit-doc-sprint': ['sprint_id'] };
+    const touchedBy = { 'edit-doc-icon': ['icon'], 'edit-doc-project': ['project_id'], 'edit-doc-sprint': ['sprint_id'] };
     for (const [id, fields] of Object.entries(touchedBy)) {
       const el = document.getElementById(id);
       const mark = () => { if (editDocBaselineId === documentId) fields.forEach(f => editDocTouched.add(f)); };
@@ -1824,10 +1827,17 @@ export async function handleUpdateDocument(event, documentId) {
   // yet would clear the sprint (PR #710 review I5). Whether the user
   // touched the control is what counts, not whether its value differs:
   // a select whose options did not load differs without a change.
+  // A field goes when the user touched it and it ends up different from
+  // what the dialog opened with; a new project always takes its sprint
+  // with it, since the sprint options change with the project.
   const formIcon = data.icon;
-  if (editDocBaselineId === documentId) {
+  if (editDocBaselineId === documentId && editDocBaseline) {
+    const opened = editDocBaseline;
+    const changed = f => editDocTouched.has(f) && data[f] !== opened[f];
+    const send = { icon: changed('icon'), project_id: changed('project_id') };
+    send.sprint_id = send.project_id || changed('sprint_id');
     for (const field of ['icon', 'project_id', 'sprint_id']) {
-      if (!editDocTouched.has(field)) delete data[field];
+      if (!send[field]) delete data[field];
     }
   }
 

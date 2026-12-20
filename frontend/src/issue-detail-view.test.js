@@ -153,7 +153,7 @@ import {
     syncDescriptionDraftBadge,
     refreshNumberNeighbors,
 } from './issue-detail-view.js';
-import { setDescriptionDraft as storeDescriptionDraft } from './storage.js';
+import { setDescriptionDraft as storeDescriptionDraft, getDescriptionDraft, getDescriptionDraftBase } from './storage.js';
 
 // Combine every registerActions({...}) call this module made at import time
 // into one lookup, so tests can invoke a delegated handler directly (CHT-1214)
@@ -2629,6 +2629,9 @@ describe('issue-detail-view', () => {
                     <div class="description-content markdown-body">Current desc</div>
                 </div>
             `;
+            // The issue detail is the view on screen, as when its Edit is
+            // clicked (Save re-renders only then, PR #710 review I3).
+            document.getElementById('issue-detail-view')?.classList.remove('hidden');
         });
 
         it('opens inline description editor', async () => {
@@ -3122,6 +3125,38 @@ describe('issue-detail-view', () => {
             document.getElementById('save-description-edit').click();
             await new Promise(r => setTimeout(r, 0));
             expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'fresh' });
+        });
+
+        it('leaving for a list while the read is out saves but does not pull the user back (PR #710 re-review I3)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            let resolveRead;
+            api.getIssue.mockReturnValueOnce(new Promise(r => { resolveRead = r; }));
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            // The router hides every view; the detail DOM stays in place.
+            document.getElementById('issue-detail-view').classList.add('hidden');
+            api.getIssue.mockClear();
+            resolveRead(mockIssue);
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+            expect(api.getIssue).not.toHaveBeenCalled(); // no viewIssue re-render
+            expect(document.getElementById('issue-detail-view').classList.contains('hidden')).toBe(true);
+        });
+
+        it('text typed during the update request stays a draft based on the saved text (PR #710 re-review N1/N2)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            let resolveUpdate;
+            api.updateIssue.mockReturnValueOnce(new Promise(r => { resolveUpdate = r; }));
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            storeDescriptionDraft('issue-1', 'my version, more');
+            resolveUpdate({});
+            await new Promise(r => setTimeout(r, 0));
+            expect(getDescriptionDraft('issue-1')).toBe('my version, more');
+            expect(getDescriptionDraftBase('issue-1')).toBe('my version');
         });
 
         it('another editor can save while one save-time read is still out (PR #710 review I3)', async () => {

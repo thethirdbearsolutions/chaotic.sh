@@ -1748,13 +1748,23 @@ export async function editDescription(issueId) {
         const scrollY = window.scrollY;
         try {
             await api.updateIssue(issueId, { description });
-            // Clear the draft only if it is still what was saved: text
-            // typed during the request stays a draft.
-            if (!textarea.isConnected || textarea.value === description) setDescriptionDraft(issueId, null);
+            // Text typed during the request stays a draft, now based on the
+            // description just saved, so the next Edit does not take this
+            // save for someone else's change (PR #710 re-review N1, N2).
+            const stored = getDescriptionDraft(issueId);
+            if (!stored || stored === description) {
+                setDescriptionDraft(issueId, null);
+            } else {
+                setDescriptionDraft(issueId, stored, description);
+            }
             showToast('Description updated', 'success');
-            // Re-render only while this editor is still on screen: someone
-            // who moved on meanwhile is not pulled back (PR #710 review I3).
-            if (textarea.isConnected) {
+            // Re-render only while this editor is still the one on screen:
+            // someone who moved on meanwhile, to another issue or to a list
+            // (which only hides the detail view), is not pulled back
+            // (PR #710 review I3).
+            const detailView = document.getElementById('issue-detail-view');
+            if (textarea.isConnected && !detailView?.classList.contains('hidden')
+                && getCurrentDetailIssue()?.id === issueId) {
                 await viewIssue(issueId, false);
                 window.scrollTo(0, scrollY);
                 document.querySelector('.issue-detail-description [data-action="edit-description"]')?.focus();

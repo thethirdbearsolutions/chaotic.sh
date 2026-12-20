@@ -1051,8 +1051,11 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
   });
 
   it('changing the project sends the project and the sprint (PR #710 review I5)', async () => {
+    getProjects.mockReturnValue?.([{ id: 'proj-1', name: 'Project 1' }]);
     await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '', project_id: null });
     const projectEl = document.getElementById('edit-doc-project');
+    if (![...projectEl.options].some(o => o.value === 'proj-1')) projectEl.add(new Option('Project 1', 'proj-1'));
+    projectEl.value = 'proj-1';
     projectEl.dispatchEvent(new Event('change'));
     api.updateDocument.mockResolvedValue({});
     api.getDocumentComments.mockResolvedValue([]);
@@ -1061,6 +1064,20 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
     const sent = api.updateDocument.mock.calls[0][1];
     expect(sent).toHaveProperty('project_id');
     expect(sent).toHaveProperty('sprint_id');
+  });
+
+  it('an icon changed and then changed back is not sent (PR #710 re-review N3)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '📝' });
+    const iconEl = document.getElementById('edit-doc-icon');
+    iconEl.value = '🎯';
+    iconEl.dispatchEvent(new Event('input'));
+    iconEl.value = '📝';
+    iconEl.dispatchEvent(new Event('input'));
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument.mock.calls[0][1]).not.toHaveProperty('icon');
   });
 
   it('a successful save clears the draft of a document with an icon (PR #710 review I1)', async () => {
