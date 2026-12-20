@@ -312,10 +312,13 @@ class TestDocViewAlias:
 
         assert result.exit_code == 0, result.output
         client.get_document_comments.assert_not_called()
+        import json as _json
+        assert _json.loads(result.output)["id"] == mock_document["id"]
 
     def test_doc_view_is_listed_in_help(self, cli_runner):
         from cli.main import cli
 
         result = cli_runner.invoke(cli, ['doc', '--help'])
         assert result.exit_code == 0
-        assert ' view ' in result.output
+        line = next(l for l in result.output.splitlines() if l.strip().startswith('view '))
+        assert "Show document content (alias for 'show')." in line  # not cut off

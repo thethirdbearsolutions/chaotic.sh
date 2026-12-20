@@ -300,7 +300,11 @@ def register(cli):
     @_main().require_team
     @_main().handle_error
     def doc_view(document_id, no_comments):
-        """Show document content (alias for 'show', like `issue view`)."""
+        """Show document content (alias for 'show').
+
+        Named like `chaotic issue view` and the MCP tool `doc_view`.
+        DOCUMENT_ID can be a full ID, title, or a prefix.
+        """
         doc_show.callback(document_id, no_comments)
 
     @doc.command("history")
