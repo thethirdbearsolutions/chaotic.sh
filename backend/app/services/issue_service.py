@@ -1524,6 +1524,8 @@ class IssueService:
                         # parent elsewhere since. Under the writer lock the
                         # move either committed (seen here) or waits for this
                         # create and then finds the new child (CHT-2128).
+                        # The number allocation above already holds SQLite's
+                        # writer lock; taken again for clarity, it is a no-op.
                         from app.services.handle_changes import take_writer_lock
                         await take_writer_lock()
                         parent_now = await OxydeIssue.objects.filter(id=issue_in.parent_id).first()
