@@ -1777,3 +1777,70 @@ async def test_next_number_is_past_a_hand_made_higher_name(db, test_project):
     # Spaces around a name typed by hand don't hide its number (PR #624).
     await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 7 ", status=SprintStatus.COMPLETED)
     assert await SprintService()._get_next_sprint_number(test_project.id) == 8
+
+
+async def test_concurrent_first_calls_make_one_planned_sprint(test_project):
+    """CHT-2176: concurrent first calls to ensure_sprints_exist used to
+    leave a dozen planned sprints. Now every caller gets the same one."""
+    import asyncio
+    from app.services.sprint_service import SprintService
+
+    results = await asyncio.gather(*(
+        SprintService().ensure_sprints_exist(test_project.id) for _ in range(10)
+    ))
+    assert len({nxt.id for _, nxt in results}) == 1
+    assert len({cur.id for cur, _ in results}) == 1
+    assert await OxydeSprint.objects.filter(
+        project_id=test_project.id, status=SprintStatus.PLANNED,
+    ).count() == 1
+
+
+async def test_a_planned_insert_that_loses_the_race_returns_the_winner(test_project, monkeypatch):
+    """The "no planned sprint yet" read passed, but another caller
+    inserted one first: the loser deletes its own sprint and returns the
+    first one inserted, even when its own created_at is earlier
+    (CHT-2176)."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    current, winner = await service.ensure_sprints_exist(test_project.id)
+    # Our created_at would sort first, but the winner was inserted first.
+    await OxydeSprint.objects.filter(id=winner.id).update(
+        created_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    async def saw_none(self, project_id):
+        return None
+
+    monkeypatch.setattr(SprintService, "get_next_sprint", saw_none)
+    _, got = await service.ensure_sprints_exist(test_project.id)
+    assert got.id == winner.id
+    assert await OxydeSprint.objects.filter(
+        project_id=test_project.id, status=SprintStatus.PLANNED,
+    ).count() == 1
+
+
+async def test_a_loser_whose_winner_vanished_keeps_its_own(test_project, monkeypatch):
+    """If the first planned sprint was deleted between the loser's read
+    and its lookup, the loser makes its own rather than returning
+    nothing (CHT-2176)."""
+    from oxyde import execute_raw
+    from app.services import sprint_service as mod
+    from app.services.sprint_service import SprintService
+
+    await SprintService().ensure_sprints_exist(test_project.id)
+    real = mod.execute_raw
+
+    async def first_is_a_ghost(sql, params=None):
+        if sql.startswith("SELECT id FROM sprints WHERE project_id"):
+            return [{"id": "gone"}]
+        return await real(sql, params)
+
+    await OxydeSprint.objects.filter(project_id=test_project.id, status=SprintStatus.PLANNED).delete()
+    monkeypatch.setattr(mod, "execute_raw", first_is_a_ghost)
+    _, got = await SprintService().ensure_sprints_exist(test_project.id)
+    assert got.status == SprintStatus.PLANNED
+    assert await OxydeSprint.objects.filter(
+        project_id=test_project.id, status=SprintStatus.PLANNED,
+    ).count() == 1
