@@ -11,7 +11,9 @@ keeps the first one inserted and deletes the others
 already made.
 
 A project with more than one planned sprint keeps the oldest
-(created_at, then id). The issues and documents of the others move to
+(created_at, then id). The service settles a live race by rowid instead,
+but a rowid is not stable across a VACUUM or a rebuilt table, and
+created_at is what get_next_sprint (and so `close`) already prefers. The issues and documents of the others move to
 it, so nothing planned for "next sprint" is lost. Then each duplicate is
 deleted, unless budget transactions or ritual attestations name it (a
 planned sprint is never charged or attested, so this is not expected);

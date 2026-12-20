@@ -183,41 +183,45 @@ class SprintService:
 
         A project has one planned sprint. Callers check for one before
         calling, but racing callers can all find none and each insert
-        one (ten concurrent first requests left thirteen). So after its
-        insert each caller asks which planned sprint was inserted first,
-        by rowid: SQLite gives each new row a rowid above every row in the
-        table, so that order is insertion order, which created_at (set
-        before the insert) is not. The first one stays; every other caller
-        deletes the sprint it just made, which nothing refers to yet, and
-        returns the first. The first caller sees no later insert, or
-        sees it and keeps its own; a later one always sees the first.
+        one (ten concurrent first requests left thirteen). So the insert,
+        a check and a possible delete run in one transaction: after its
+        insert, a caller asks which planned sprint of the project comes
+        first by rowid, which is insertion order (SQLite gives a new row
+        a rowid above every row in the table; created_at, set before the
+        insert, is not). If that is not its own sprint, it deletes its
+        own before committing, so no other request ever sees a sprint
+        that loses (PR #708 review C1). The insert takes SQLite's write
+        lock, so the check sees every committed planned sprint.
+
+        The winner is then read again as a planned sprint: a close may
+        have activated it since. Then the project may have no planned
+        sprint, and this tries again, a few times at most.
         """
-        sprint_num = await self._get_next_sprint_number(project_id)
-        sprint = await OxydeSprint.objects.create(
-            project_id=project_id,
-            name=f"Sprint {sprint_num}",
-            status=SprintStatus.PLANNED,
-            budget=budget,
-        )
-        first = await execute_raw(
-            "SELECT id FROM sprints WHERE project_id = ? AND status = ? ORDER BY rowid LIMIT 1",
-            [project_id, SprintStatus.PLANNED.name],
-        )
-        first_id = first[0]["id"] if first else sprint.id
-        if first_id != sprint.id:
-            await OxydeSprint.objects.filter(id=sprint.id).delete()
-            winner = await OxydeSprint.objects.get_or_none(id=first_id)
+        for _ in range(3):
+            sprint_num = await self._get_next_sprint_number(project_id)
+            async with atomic():
+                sprint = await OxydeSprint.objects.create(
+                    project_id=project_id,
+                    name=f"Sprint {sprint_num}",
+                    status=SprintStatus.PLANNED,
+                    budget=budget,
+                )
+                first = await execute_raw(
+                    "SELECT id FROM sprints WHERE project_id = ? AND status = ? ORDER BY rowid LIMIT 1",
+                    [project_id, SprintStatus.PLANNED.name],
+                )
+                won = not first or first[0]["id"] == sprint.id
+                if not won:
+                    await OxydeSprint.objects.filter(id=sprint.id, status=SprintStatus.PLANNED).delete()
+            if won:
+                await sprint.refresh()
+                return sprint
+            winner = await self.get_next_sprint(project_id)
             if winner is not None:
                 return winner
-            # The first was deleted since: keep ours after all.
-            sprint = await OxydeSprint.objects.create(
-                project_id=project_id,
-                name=f"Sprint {sprint_num}",
-                status=SprintStatus.PLANNED,
-                budget=budget,
-            )
-        await sprint.refresh()
-        return sprint
+        raise RuntimeError(  # pragma: no cover -- three rotations raced this one call
+            f"Could not settle a planned sprint for project {project_id}"
+        )
 
     async def get_current_sprint(self, project_id: str) -> OxydeSprint | None:
         """Get the current (active) sprint for a project."""

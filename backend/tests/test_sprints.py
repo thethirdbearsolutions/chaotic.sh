@@ -1797,9 +1797,9 @@ async def test_concurrent_first_calls_make_one_planned_sprint(test_project):
 
 async def test_a_planned_insert_that_loses_the_race_returns_the_winner(test_project, monkeypatch):
     """The "no planned sprint yet" read passed, but another caller
-    inserted one first: the loser deletes its own sprint and returns the
-    first one inserted, even when its own created_at is earlier
-    (CHT-2176)."""
+    inserted one first: the loser deletes its own sprint before
+    committing and returns the first one inserted, even when its own
+    created_at would sort first (CHT-2176)."""
     from datetime import datetime, timedelta, timezone
     from app.services.sprint_service import SprintService
 
@@ -1809,37 +1809,53 @@ async def test_a_planned_insert_that_loses_the_race_returns_the_winner(test_proj
     await OxydeSprint.objects.filter(id=winner.id).update(
         created_at=datetime.now(timezone.utc) + timedelta(hours=1),
     )
+    real_get_next = SprintService.get_next_sprint
+    calls = {"n": 0}
 
-    async def saw_none(self, project_id):
-        return None
+    async def none_then_real(self, project_id):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else await real_get_next(self, project_id)
 
-    monkeypatch.setattr(SprintService, "get_next_sprint", saw_none)
+    monkeypatch.setattr(SprintService, "get_next_sprint", none_then_real)
     _, got = await service.ensure_sprints_exist(test_project.id)
+    assert calls["n"] == 2, "the race was not taken"
     assert got.id == winner.id
     assert await OxydeSprint.objects.filter(
         project_id=test_project.id, status=SprintStatus.PLANNED,
     ).count() == 1
 
 
-async def test_a_loser_whose_winner_vanished_keeps_its_own(test_project, monkeypatch):
-    """If the first planned sprint was deleted between the loser's read
-    and its lookup, the loser makes its own rather than returning
-    nothing (CHT-2176)."""
-    from app.services import sprint_service as mod
+async def test_a_loser_whose_winner_was_activated_tries_again(test_project, monkeypatch):
+    """PR #708 review I1: if a close activated the winner after the
+    loser's check, the loser must not hand back the active sprint as
+    "next". It tries again and makes the planned sprint (CHT-2176)."""
     from app.services.sprint_service import SprintService
 
-    await SprintService().ensure_sprints_exist(test_project.id)
-    real = mod.execute_raw
+    service = SprintService()
+    current, winner = await service.ensure_sprints_exist(test_project.id)
+    real_get_next = SprintService.get_next_sprint
+    calls = {"n": 0}
 
-    async def first_is_a_ghost(sql, params=None):
-        if sql.startswith("SELECT id FROM sprints WHERE project_id"):
-            return [{"id": "gone"}]
-        return await real(sql, params)
+    async def race_a_close(self, project_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None  # ensure_sprints_exist's own read: "none yet"
+        if calls["n"] == 2:
+            # After the loser committed: a close rotated meanwhile.
+            await OxydeSprint.objects.filter(id=current.id).update(status=SprintStatus.COMPLETED)
+            await OxydeSprint.objects.filter(id=winner.id).update(status=SprintStatus.ACTIVE)
+        return await real_get_next(self, project_id)
 
-    await OxydeSprint.objects.filter(project_id=test_project.id, status=SprintStatus.PLANNED).delete()
-    monkeypatch.setattr(mod, "execute_raw", first_is_a_ghost)
-    _, got = await SprintService().ensure_sprints_exist(test_project.id)
+    monkeypatch.setattr(SprintService, "get_next_sprint", race_a_close)
+    monkeypatch.setattr(SprintService, "get_current_sprint", lambda self, pid: _sprint(current))
+    _, got = await service.ensure_sprints_exist(test_project.id)
+    assert calls["n"] >= 2, "the race was not taken"
+    assert got.id != winner.id
     assert got.status == SprintStatus.PLANNED
     assert await OxydeSprint.objects.filter(
         project_id=test_project.id, status=SprintStatus.PLANNED,
     ).count() == 1
+
+
+async def _sprint(value):
+    return value
