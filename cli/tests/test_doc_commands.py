@@ -238,7 +238,17 @@ class TestDocCreate:
         client.create_document = MagicMock(return_value={"id": "d1", "title": "[red]Notes[/red]"})
         result = cli_runner.invoke(cli, ['doc', 'create', 'x'])
         assert result.exit_code == 0, result.output
-        assert '[[red]Notes[/red]](/document/d1)' in result.output
+        assert '[\\[red\\]Notes\\[/red\\]](/document/d1)' in result.output
+
+    def test_doc_create_link_escapes_a_stray_bracket(self, cli_runner):
+        """A stray "]" in the title is escaped, so the printed link still
+        renders as one link (CHT-2183 private loop)."""
+        from cli.main import cli, client
+
+        client.create_document = MagicMock(return_value={"id": "d1", "title": "Weird ] ) a\\b"})
+        result = cli_runner.invoke(cli, ['doc', 'create', 'x'])
+        assert result.exit_code == 0, result.output
+        assert '[Weird \\] ) a\\\\b](/document/d1)' in result.output
 
     def test_doc_create_json_unchanged(self, cli_runner):
         """--json still prints only the document (CHT-2183)."""

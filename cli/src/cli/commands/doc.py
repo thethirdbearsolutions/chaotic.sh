@@ -1,4 +1,5 @@
 """Document management commands."""
+import re
 import sys
 
 import click
@@ -180,7 +181,10 @@ def register(cli):
         doc_id = result.get("id")
         if doc_id:
             console.print(f"ID: {esc(doc_id)}", highlight=False, soft_wrap=True)
-            link = f"[{result['title']}](/document/{doc_id})"
+            # Backslash-escape what would end the link text early, so a
+            # title with a stray "]" still makes a working link.
+            text = re.sub(r"([\\\[\]])", r"\\\1", result["title"])
+            link = f"[{text}](/document/{doc_id})"
             console.print(f"[dim]Link it from markdown as[/dim] {esc(link)}", highlight=False, soft_wrap=True)
 
     @doc.command("show")
