@@ -175,6 +175,13 @@ def register(cli):
             return
         scope = "sprint" if sprint_id else ("project" if project_id else "global")
         console.print(f"[green]Document created ({esc(scope)}): {esc(result['title'])}[/green]")
+        # The id is what links to it from markdown (CHT-2120), so say it
+        # here rather than send people to `doc list` (CHT-2183).
+        doc_id = result.get("id")
+        if doc_id:
+            console.print(f"ID: {esc(doc_id)}", highlight=False, soft_wrap=True)
+            link = f"[{result['title']}](/document/{doc_id})"
+            console.print(f"[dim]Link it from markdown as[/dim] {esc(link)}", highlight=False, soft_wrap=True)
 
     @doc.command("show")
     @click.argument("document_id")

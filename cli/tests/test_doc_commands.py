@@ -227,6 +227,28 @@ class TestDocCreate:
         assert result.exit_code == 0
         assert 'Sprint 45 Report' in result.output
         assert 'created' in result.output.lower()
+        # CHT-2183: the id, and the markdown link that uses it.
+        assert 'ID: new-doc-id' in result.output
+        assert '[Sprint 45 Report](/document/new-doc-id)' in result.output
+
+    def test_doc_create_link_survives_markup_in_title(self, cli_runner):
+        """A title with brackets is printed literally, not read as Rich markup."""
+        from cli.main import cli, client
+
+        client.create_document = MagicMock(return_value={"id": "d1", "title": "[red]Notes[/red]"})
+        result = cli_runner.invoke(cli, ['doc', 'create', 'x'])
+        assert result.exit_code == 0, result.output
+        assert '[[red]Notes[/red]](/document/d1)' in result.output
+
+    def test_doc_create_json_unchanged(self, cli_runner):
+        """--json still prints only the document (CHT-2183)."""
+        import json as _json
+        from cli.main import cli, client
+
+        client.create_document = MagicMock(return_value={"id": "d1", "title": "T"})
+        result = cli_runner.invoke(cli, ['doc', 'create', 'T', '--json'])
+        assert result.exit_code == 0, result.output
+        assert _json.loads(result.output) == {"id": "d1", "title": "T"}
 
     def test_doc_create_with_content(self, cli_runner):
         """doc create with --content."""
