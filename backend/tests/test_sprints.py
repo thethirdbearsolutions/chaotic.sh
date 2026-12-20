@@ -1825,7 +1825,6 @@ async def test_a_loser_whose_winner_vanished_keeps_its_own(test_project, monkeyp
     """If the first planned sprint was deleted between the loser's read
     and its lookup, the loser makes its own rather than returning
     nothing (CHT-2176)."""
-    from oxyde import execute_raw
     from app.services import sprint_service as mod
     from app.services.sprint_service import SprintService
 
