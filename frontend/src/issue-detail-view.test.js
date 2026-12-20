@@ -147,6 +147,7 @@ import {
     deleteRelation,
     loadTicketRituals,
     noteSkippedDetailRefresh,
+    SAVE_TIME_READ_MS,
     abandonIssueLoad,
     ritualsAwaitingApproval,
     syncDescriptionDraftBadge,
@@ -2741,6 +2742,7 @@ describe('issue-detail-view', () => {
                 saveBtn.click();
                 saveBtn.click();
                 saveBtn.click();
+                await new Promise(r => setTimeout(r, 0)); // the save-time read (CHT-2179)
 
                 expect(api.updateIssue).toHaveBeenCalledTimes(1);
                 resolveUpdate({});
@@ -2986,6 +2988,7 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their new description' });
             document.getElementById('edit-description').value = 'my version';
             document.getElementById('save-description-edit').click();
             await new Promise(r => setTimeout(r, 0));
@@ -3003,6 +3006,7 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their new description' });
             document.getElementById('edit-description').value = 'my version';
             const saveBtn = document.getElementById('save-description-edit');
             saveBtn.click(); // blocked, warns
@@ -3019,12 +3023,14 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their new description' });
             document.getElementById('edit-description').value = 'my version';
             const saveBtn = document.getElementById('save-description-edit');
             saveBtn.click(); // blocked, warns
             await new Promise(r => setTimeout(r, 0));
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'a third version' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'a third version' });
             saveBtn.click(); // the remote moved again: blocked again
             await new Promise(r => setTimeout(r, 0));
             expect(api.updateIssue).not.toHaveBeenCalled();
@@ -3041,10 +3047,77 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'my version' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'my version' });
             document.getElementById('edit-description').value = 'my version';
             document.getElementById('save-description-edit').click();
             await new Promise(r => setTimeout(r, 0));
             expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
+        it('a change saved while the socket was down is caught by the save-time read (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            // A reconnect: refreshOpenDetail notes a skipped refresh with no payload.
+            noteSkippedDetailRefresh();
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'saved while we were offline' });
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+
+            expect(api.updateIssue).not.toHaveBeenCalled();
+            expect(document.getElementById('description-draft-warning').textContent).toContain('changed by someone else');
+            expect(document.getElementById('save-description-edit').disabled).toBe(false);
+        });
+
+        it('with no live updates at all, the save-time read still warns (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their version' });
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+
+            expect(api.updateIssue).not.toHaveBeenCalled();
+        });
+
+        it('a failed save-time read falls back to the last live update (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockRejectedValue(new Error('offline'));
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).not.toHaveBeenCalled();
+
+            api.getIssue.mockRejectedValue(new Error('offline'));
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'my version' });
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
+        it('a save-time read that hangs does not hold Save forever (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            vi.useFakeTimers();
+            try {
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                document.getElementById('edit-description').value = 'my version';
+                document.getElementById('save-description-edit').click();
+                await vi.advanceTimersByTimeAsync(SAVE_TIME_READ_MS - 1);
+                expect(api.updateIssue).not.toHaveBeenCalled();
+                await vi.advanceTimersByTimeAsync(2);
+                expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+                await vi.runAllTimersAsync();
+            } finally {
+                vi.useRealTimers();
+            }
+            await new Promise(r => setTimeout(r, 0));
         });
 
         it('a remote update that did NOT touch the description does not block Save', async () => {

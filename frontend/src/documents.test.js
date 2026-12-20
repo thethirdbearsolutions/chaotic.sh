@@ -1004,6 +1004,35 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
     expect(warnEl.textContent).toContain('View history');
   });
 
+  it('does not revert an icon someone else changed while the dialog was open (CHT-2179)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '📝' });
+    document.getElementById('edit-doc-content').value = 'My edit';
+
+    // Someone else changed only the icon meanwhile: title and content
+    // match the baseline, so the staleness check passes.
+    api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '🚀' });
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).toHaveBeenCalledTimes(1);
+    const sent = api.updateDocument.mock.calls[0][1];
+    expect(sent.content).toBe('My edit');
+    expect(sent).not.toHaveProperty('icon');
+    expect(sent).not.toHaveProperty('project_id');
+    expect(sent).not.toHaveProperty('sprint_id');
+  });
+
+  it('sends the icon when the user changed it in the dialog (CHT-2179)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '📝' });
+    document.getElementById('edit-doc-icon').value = '🎯';
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument).toHaveBeenCalledWith('doc-1', expect.objectContaining({ icon: '🎯' }));
+  });
+
   it('second save proceeds as an explicit overwrite', async () => {
     await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '' });
     document.getElementById('edit-doc-content').value = 'My edit';

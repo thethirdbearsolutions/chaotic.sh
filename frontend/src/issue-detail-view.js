@@ -79,6 +79,8 @@ let detailAbortController = null;
 // can warn instead of silently last-write-winning over someone else's edit.
 let pendingRemoteRefresh = false;
 let remoteIssueDuringEdit = null;
+// How long Save waits to read the issue before saving (CHT-2179).
+export const SAVE_TIME_READ_MS = 5000;
 
 /**
  * Called by ws-handlers.js when a websocket event for the currently-open
@@ -1687,11 +1689,31 @@ export async function editDescription(issueId) {
         if (descriptionSubmitting) return;
         const description = document.getElementById('edit-description')?.value;
         if (description === undefined) return;
-        const remoteDescription = remoteIssueDuringEdit ? (remoteIssueDuringEdit.description || '') : null;
+        const saveBtn = document.getElementById('save-description-edit');
+        descriptionSubmitting = true;
+        if (saveBtn) saveBtn.disabled = true;
+        // Read the issue now rather than trusting live updates alone: a
+        // change saved while the socket was down, or with websockets
+        // blocked, never reaches remoteIssueDuringEdit (CHT-2179). If the
+        // read fails, the last live update is what we have.
+        let remote = remoteIssueDuringEdit;
+        try {
+            // A read that hangs must not hold Save disabled: after
+            // SAVE_TIME_READ_MS the save goes on with the live update.
+            remote = await Promise.race([
+                api.getIssue(issueId),
+                new Promise(resolve => setTimeout(() => resolve(null), SAVE_TIME_READ_MS)),
+            ]) || remote;
+        } catch {
+            // keep the live update
+        }
+        const remoteDescription = remote ? (remote.description || '') : null;
         // The remote already holding exactly this text is no conflict
         // (PR #580 review I2).
         if (remoteDescription !== null && remoteDescription !== (issue.description || '')
             && remoteDescription !== description && remoteDescription !== remoteConflictWarnedFor) {
+            descriptionSubmitting = false;
+            if (saveBtn) saveBtn.disabled = false;
             const again = remoteConflictWarnedFor !== null;
             remoteConflictWarnedFor = remoteDescription;
             const warnEl = document.getElementById('description-draft-warning');
@@ -1704,9 +1726,6 @@ export async function editDescription(issueId) {
             }
             return;
         }
-        const saveBtn = document.getElementById('save-description-edit');
-        descriptionSubmitting = true;
-        if (saveBtn) saveBtn.disabled = true;
         const scrollY = window.scrollY;
         try {
             await api.updateIssue(issueId, { description });

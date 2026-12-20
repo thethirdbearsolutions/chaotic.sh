@@ -1718,7 +1718,12 @@ export async function showEditDocumentModal(documentId) {
   try {
     const doc = await api.getDocument(documentId);
     editDocBaselineId = documentId;
-    editDocBaseline = { title: doc.title || '', content: doc.content || '' };
+    editDocBaseline = {
+      title: doc.title || '', content: doc.content || '',
+      // What the dialog opened with, so a save sends only the ones the
+      // user changed and never reverts someone else's (CHT-2179).
+      icon: doc.icon || null, project_id: doc.project_id || null, sprint_id: doc.sprint_id || null,
+    };
     editDocConflictWarnedFor = null;
 
     // Get projects for dropdown
@@ -1800,6 +1805,16 @@ export async function handleUpdateDocument(event, documentId) {
     project_id: projectId,
     sprint_id: sprintId,
   };
+
+  // Icon, project and sprint go only when changed in this dialog: the
+  // staleness check below compares title and content, so sending an
+  // unchanged one would silently revert someone else's change (CHT-2179).
+  const opened = editDocBaselineId === documentId ? editDocBaseline : null;
+  if (opened) {
+    for (const field of ['icon', 'project_id', 'sprint_id']) {
+      if (data[field] === opened[field]) delete data[field];
+    }
+  }
 
   // One save at a time (PR #580 review C1): a second submit racing the
   // first's GET would find the version the first just warned about and
