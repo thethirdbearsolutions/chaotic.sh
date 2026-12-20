@@ -494,7 +494,10 @@ def register(cli):
         # Unwrapped and unstyled, so it copies as one line.
         console.print(esc(link), soft_wrap=True, highlight=False)
 
-    @team.command("accept-invite")
+    # Tokens are URL-safe base64 and can start with "-" (CHT-2173): an
+    # unknown "option" is taken as the LINK_OR_TOKEN argument rather than
+    # refused, and invite_token_from_arg still checks its shape.
+    @team.command("accept-invite", context_settings={"ignore_unknown_options": True})
     @click.argument("invitation", metavar="LINK_OR_TOKEN")
     @click.option("--code", default=None,
                   help="A code a team admin gave you for this invitation, or one emailed to you "
@@ -506,8 +509,8 @@ def register(cli):
         """Accept a team invitation.
 
         LINK_OR_TOKEN is the invitation link you were sent
-        (https://<host>/invite/<token>) or just its token. The invitation
-        is accepted on the server this CLI is configured for; if the
+        (https://<host>/invite/<token>) or just its token, even one that
+        starts with "-". The invitation is accepted on the server this CLI is configured for; if the
         link names another host, a warning says so.
 
         When the server needs a verified address and the verification

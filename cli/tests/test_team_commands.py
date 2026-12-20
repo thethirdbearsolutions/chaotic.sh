@@ -724,6 +724,54 @@ class TestTeamAcceptInvite:
         assert 'Joined team' in result.output
         client.accept_invitation.assert_called_once_with('inv-token-123456789')
 
+    @pytest.mark.parametrize("token", [
+        "-tnvAbcdefghijklmnopqrstuvwxyz0123456789_-Q",  # short-option shape
+        "--codeAbcdefghijklmnopqrstuvwxyz0123456789_",  # long-option shape
+        "--jsonAbcdefghijklmnopqrstuvwxyz0123456789_",
+    ])
+    def test_accept_invite_token_starting_with_dash(self, cli_runner, token):
+        """CHT-2173: a bare token starting with "-" is the argument, not an option."""
+        from cli.main import cli, client
+
+        client.accept_invitation = MagicMock(return_value={})
+
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', token])
+
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token)
+
+    def test_accept_invite_dash_token_with_code(self, cli_runner):
+        """CHT-2173: --code still parses beside a dash-led token, either order."""
+        from cli.main import cli, client
+
+        token = "-" + "t" * 42
+        for args in ([token, '--code', '123456'], ['--code', '123456', token]):
+            client.accept_invitation = MagicMock(return_value={})
+            result = cli_runner.invoke(cli, ['team', 'accept-invite', *args])
+            assert result.exit_code == 0, result.output
+            client.accept_invitation.assert_called_once_with(token, '123456')
+
+    def test_accept_invite_dash_token_with_json(self, cli_runner):
+        """CHT-2173: --json still works as a flag beside a dash-led token."""
+        from cli.main import cli, client
+
+        token = "-" + "t" * 42
+        client.accept_invitation = MagicMock(return_value={"team_id": "x"})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', token, '--json'])
+        assert result.exit_code == 0, result.output
+        assert '"team_id"' in result.output
+
+    def test_accept_invite_mistyped_option_is_refused_without_echo(self, cli_runner):
+        """A mistyped option is read as the argument, fails the token check,
+        and is not echoed back."""
+        from cli.main import cli, client
+
+        client.accept_invitation = MagicMock()
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', '--jsn'])
+        assert result.exit_code != 0
+        assert 'not an invitation link or token' in result.output
+        client.accept_invitation.assert_not_called()
+
     def test_accept_invite_unverified_email_hints_verify_email(self, cli_runner):
         """CHT-1790: the server's email_unverified refusal becomes a hint."""
         from cli.main import cli, client
