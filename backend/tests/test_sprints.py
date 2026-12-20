@@ -1777,3 +1777,85 @@ async def test_next_number_is_past_a_hand_made_higher_name(db, test_project):
     # Spaces around a name typed by hand don't hide its number (PR #624).
     await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 7 ", status=SprintStatus.COMPLETED)
     assert await SprintService()._get_next_sprint_number(test_project.id) == 8
+
+
+async def test_concurrent_first_calls_make_one_planned_sprint(test_project):
+    """CHT-2176: concurrent first calls to ensure_sprints_exist used to
+    leave a dozen planned sprints. Now every caller gets the same one."""
+    import asyncio
+    from app.services.sprint_service import SprintService
+
+    results = await asyncio.gather(*(
+        SprintService().ensure_sprints_exist(test_project.id) for _ in range(10)
+    ))
+    assert len({nxt.id for _, nxt in results}) == 1
+    assert len({cur.id for cur, _ in results}) == 1
+    assert await OxydeSprint.objects.filter(
+        project_id=test_project.id, status=SprintStatus.PLANNED,
+    ).count() == 1
+
+
+async def test_a_planned_insert_that_loses_the_race_returns_the_winner(test_project, monkeypatch):
+    """The "no planned sprint yet" read passed, but another caller
+    inserted one first: the loser deletes its own sprint before
+    committing and returns the first one inserted, even when its own
+    created_at would sort first (CHT-2176)."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    current, winner = await service.ensure_sprints_exist(test_project.id)
+    # Our created_at would sort first, but the winner was inserted first.
+    await OxydeSprint.objects.filter(id=winner.id).update(
+        created_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    real_get_next = SprintService.get_next_sprint
+    calls = {"n": 0}
+
+    async def none_then_real(self, project_id):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else await real_get_next(self, project_id)
+
+    monkeypatch.setattr(SprintService, "get_next_sprint", none_then_real)
+    _, got = await service.ensure_sprints_exist(test_project.id)
+    assert calls["n"] == 2, "the race was not taken"
+    assert got.id == winner.id
+    assert await OxydeSprint.objects.filter(
+        project_id=test_project.id, status=SprintStatus.PLANNED,
+    ).count() == 1
+
+
+async def test_a_loser_whose_winner_was_activated_tries_again(test_project, monkeypatch):
+    """PR #708 review I1: if a close activated the winner after the
+    loser's check, the loser must not hand back the active sprint as
+    "next". It tries again and makes the planned sprint (CHT-2176)."""
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    current, winner = await service.ensure_sprints_exist(test_project.id)
+    real_get_next = SprintService.get_next_sprint
+    calls = {"n": 0}
+
+    async def race_a_close(self, project_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None  # ensure_sprints_exist's own read: "none yet"
+        if calls["n"] == 2:
+            # After the loser committed: a close rotated meanwhile.
+            await OxydeSprint.objects.filter(id=current.id).update(status=SprintStatus.COMPLETED)
+            await OxydeSprint.objects.filter(id=winner.id).update(status=SprintStatus.ACTIVE)
+        return await real_get_next(self, project_id)
+
+    monkeypatch.setattr(SprintService, "get_next_sprint", race_a_close)
+    monkeypatch.setattr(SprintService, "get_current_sprint", lambda self, pid: _sprint(current))
+    _, got = await service.ensure_sprints_exist(test_project.id)
+    assert calls["n"] >= 2, "the race was not taken"
+    assert got.id != winner.id
+    assert got.status == SprintStatus.PLANNED
+    assert await OxydeSprint.objects.filter(
+        project_id=test_project.id, status=SprintStatus.PLANNED,
+    ).count() == 1
+
+
+async def _sprint(value):
+    return value

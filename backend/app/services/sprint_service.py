@@ -164,15 +164,8 @@ class SprintService:
                 await current.refresh()
 
         if not next_sprint:
-            # Create the "Next" sprint
-            sprint_num = await self._get_next_sprint_number(project_id)
-            next_sprint = await OxydeSprint.objects.create(
-                project_id=project_id,
-                name=f"Sprint {sprint_num}",
-                status=SprintStatus.PLANNED,
-                budget=default_budget,
-            )
-            await next_sprint.refresh()
+            # Create the "Next" sprint, or take a racing caller's (CHT-2176).
+            next_sprint = await self._create_planned_sprint(project_id, default_budget)
 
         return current, next_sprint, created_current
 
@@ -183,6 +176,52 @@ class SprintService:
         return await OxydeSprint.objects.filter(
             project_id=sprint.project_id, status=SprintStatus.ACTIVE,
         ).exclude(id=sprint.id).first()
+
+    async def _create_planned_sprint(self, project_id: str, budget: int | None) -> OxydeSprint:
+        """Create the project's planned ("next") sprint, or return the one
+        a concurrent caller created first (CHT-2176).
+
+        A project has one planned sprint. Callers check for one before
+        calling, but racing callers can all find none and each insert
+        one (ten concurrent first requests left thirteen). So the insert,
+        a check and a possible delete run in one transaction: after its
+        insert, a caller asks which planned sprint of the project comes
+        first by rowid, which is insertion order (SQLite gives a new row
+        a rowid above every row in the table; created_at, set before the
+        insert, is not). If that is not its own sprint, it deletes its
+        own before committing, so no other request ever sees a sprint
+        that loses (PR #708 review C1). The insert takes SQLite's write
+        lock, so the check sees every committed planned sprint.
+
+        The winner is then read again as a planned sprint: a close may
+        have activated it since. Then the project may have no planned
+        sprint, and this tries again, a few times at most.
+        """
+        for _ in range(3):
+            sprint_num = await self._get_next_sprint_number(project_id)
+            async with atomic():
+                sprint = await OxydeSprint.objects.create(
+                    project_id=project_id,
+                    name=f"Sprint {sprint_num}",
+                    status=SprintStatus.PLANNED,
+                    budget=budget,
+                )
+                first = await execute_raw(
+                    "SELECT id FROM sprints WHERE project_id = ? AND status = ? ORDER BY rowid LIMIT 1",
+                    [project_id, SprintStatus.PLANNED.name],
+                )
+                won = not first or first[0]["id"] == sprint.id
+                if not won:
+                    await OxydeSprint.objects.filter(id=sprint.id, status=SprintStatus.PLANNED).delete()
+            if won:
+                await sprint.refresh()
+                return sprint
+            winner = await self.get_next_sprint(project_id)
+            if winner is not None:
+                return winner
+        raise RuntimeError(  # pragma: no cover -- three rotations raced this one call
+            f"Could not settle a planned sprint for project {project_id}"
+        )
 
     async def get_current_sprint(self, project_id: str) -> OxydeSprint | None:
         """Get the current (active) sprint for a project."""
@@ -228,16 +267,10 @@ class SprintService:
         next_sprint = await self.get_next_sprint(project_id)
         if next_sprint:
             return next_sprint
-        sprint_num = await self._get_next_sprint_number(project_id)
         default_budget = await self._get_project_default_budget(project_id)
-        next_sprint = await OxydeSprint.objects.create(
-            project_id=project_id,
-            name=f"Sprint {sprint_num}",
-            status=SprintStatus.PLANNED,
-            budget=default_budget if default_budget is not None else carry_budget,
+        return await self._create_planned_sprint(
+            project_id, default_budget if default_budget is not None else carry_budget,
         )
-        await next_sprint.refresh()
-        return next_sprint
 
     async def close_sprint(self, sprint: OxydeSprint) -> OxydeSprint:
         """Close the current sprint.
@@ -399,14 +432,7 @@ class SprintService:
         new_budget = default_budget if default_budget is not None else next_sprint.budget
 
         # Create new Next sprint
-        sprint_num = await self._get_next_sprint_number(next_sprint.project_id)
-        new_next = await OxydeSprint.objects.create(
-            project_id=next_sprint.project_id,
-            name=f"Sprint {sprint_num}",
-            status=SprintStatus.PLANNED,
-            budget=new_budget,
-        )
-        await new_next.refresh()
+        await self._create_planned_sprint(next_sprint.project_id, new_budget)
 
     async def complete_limbo(self, sprint) -> OxydeSprint:
         """Complete limbo and activate the next sprint.
