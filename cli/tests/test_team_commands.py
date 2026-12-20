@@ -724,6 +724,146 @@ class TestTeamAcceptInvite:
         assert 'Joined team' in result.output
         client.accept_invitation.assert_called_once_with('inv-token-123456789')
 
+    @pytest.mark.parametrize("token", [
+        "-tnvAbcdefghijklmnopqrstuvwxyz0123456789_-Q",  # short-option shape
+        "--codeAbcdefghijklmnopqrstuvwxyz0123456789_",  # long-option shape
+        "--jsonAbcdefghijklmnopqrstuvwxyz0123456789_",
+    ])
+    def test_accept_invite_token_starting_with_dash(self, cli_runner, token):
+        """CHT-2173: a bare token starting with "-" is the argument, not an option."""
+        from cli.main import cli, client
+
+        client.accept_invitation = MagicMock(return_value={})
+
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', token])
+
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token)
+
+    def test_accept_invite_dash_token_with_code(self, cli_runner):
+        """CHT-2173: --code still parses beside a dash-led token, either order."""
+        from cli.main import cli, client
+
+        token = "-tnvAbc_" + "t" * 35
+        for args in ([token, '--code', '123456'], ['--code', '123456', token]):
+            client.accept_invitation = MagicMock(return_value={})
+            result = cli_runner.invoke(cli, ['team', 'accept-invite', *args])
+            assert result.exit_code == 0, result.output
+            client.accept_invitation.assert_called_once_with(token, '123456')
+
+    def test_accept_invite_dash_token_with_json(self, cli_runner):
+        """CHT-2173: --json still works as a flag beside a dash-led token."""
+        from cli.main import cli, client
+
+        token = "-tnvAbc_" + "t" * 35
+        client.accept_invitation = MagicMock(return_value={"team_id": "x"})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', token, '--json'])
+        assert result.exit_code == 0, result.output
+        assert '"team_id"' in result.output
+
+    @pytest.mark.parametrize("typo", [
+        ["--jsn"], ["--cod", "123456"], ["-j"],
+        ["--json-output-please-and-thank-you-kindly"],  # long, but option-shaped
+    ])
+    def test_accept_invite_mistyped_option_never_echoes_the_token(self, cli_runner, typo):
+        """A mistyped option before or after a token is still "No such
+        option", and the token (a credential) is never printed."""
+        from cli.main import cli, client
+
+        token = "-tnvSECRET" + "q" * 33
+        for args in ([*typo, token], [token, *typo]):
+            client.accept_invitation = MagicMock()
+            result = cli_runner.invoke(cli, ['team', 'accept-invite', *args])
+            assert result.exit_code == 2, result.output
+            assert 'No such option' in result.output
+            assert 'SECRET' not in result.output
+            client.accept_invitation.assert_not_called()
+
+    @pytest.mark.parametrize("args,shown", [
+        (["{S}", "123456"], "Got unexpected extra argument (123456)"),  # code without --code
+        (["{L}", "123456"], "Got unexpected extra argument (123456)"),
+        (["{S}", "{S}"], "Got unexpected extra argument (<token>)"),
+        (["{P}", "{P}"], "Got unexpected extra argument (<token>)"),  # plain token, too
+        (["{S}", "--code"], "Option '--code' requires an argument"),
+        (["{L}", "--code"], "Option '--code' requires an argument"),
+        # PR #707 re-review: a token inside something else is hidden too.
+        (["https://h.example/invite/{P}", "https://h.example/invite/{P}"],
+         "Got unexpected extra argument (https://h.example/invite/<token>)"),
+        (["{L}."], "No such option '<token>.'"),
+        (["{L}>"], "No such option '<token>>'"),
+        (["{P}.", "{P}."], "Got unexpected extra argument (<token>.)"),
+    ])
+    def test_accept_invite_usage_errors_never_print_the_token(self, cli_runner, args, shown):
+        """PR #707 review: an extra argument, a token pasted twice or a
+        --code with no value is Click's usual error, with the token
+        shown as <token> (CHT-2173)."""
+        from cli.main import cli, client
+
+        toks = {"S": "-SECRETs" + "a" * 35, "L": "--SECRETl" + "b" * 34, "P": "SECRETp" + "c" * 36}
+        client.accept_invitation = MagicMock()
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', *[a.format(**toks) for a in args]])
+        assert result.exit_code == 2, result.output
+        assert shown in result.output
+        assert 'SECRET' not in result.output
+        client.accept_invitation.assert_not_called()
+
+    @pytest.mark.parametrize("args", [
+        ["--code=123456", "{S}"],
+        ["{S}", "--code=123456"],
+    ])
+    def test_accept_invite_code_equals_form(self, cli_runner, args):
+        from cli.main import cli, client
+
+        token = "-tnvAbc_" + "t" * 35
+        client.accept_invitation = MagicMock(return_value={})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', *[a.format(S=token) for a in args]])
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token, '123456')
+
+    def test_accept_invite_group_json_before_subcommand(self, cli_runner):
+        from cli.main import cli, client
+
+        token = "-tnvAbc_" + "t" * 35
+        client.accept_invitation = MagicMock(return_value={"team_id": "x"})
+        result = cli_runner.invoke(cli, ['--json', 'team', 'accept-invite', token])
+        assert result.exit_code == 0, result.output
+        assert '"team_id"' in result.output
+        client.accept_invitation.assert_called_once_with(token)
+
+    def test_accept_invite_short_dash_token(self, cli_runner):
+        """A dash-led token shorter than the server's 43 characters but
+        within INVITE_TOKEN_RE is taken too (PR #707 review M3)."""
+        from cli.main import cli, client
+
+        token = "--Abc_SECRET123456"
+        client.accept_invitation = MagicMock(return_value={})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', token])
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token)
+
+    def test_accept_invite_long_typo_is_shown_not_hidden(self, cli_runner):
+        """An option-shaped typo is the user's own text: it is shown, while
+        the token beside it is not (PR #707 re-review)."""
+        from cli.main import cli, client
+
+        client.accept_invitation = MagicMock()
+        result = cli_runner.invoke(cli, [
+            'team', 'accept-invite', '--json-output-please-and-thank-you-kindly', '-SECRETs' + 'a' * 35,
+        ])
+        assert result.exit_code == 2, result.output
+        assert "No such option '--json-output-please-and-thank-you-kindly'" in result.output
+        assert 'SECRET' not in result.output
+
+    def test_accept_invite_double_dash_still_works(self, cli_runner):
+        """The old workaround, `accept-invite -- <token>`, keeps working."""
+        from cli.main import cli, client
+
+        token = "-tnvAbc_" + "t" * 35
+        client.accept_invitation = MagicMock(return_value={})
+        result = cli_runner.invoke(cli, ['team', 'accept-invite', '--json', '--', token])
+        assert result.exit_code == 0, result.output
+        client.accept_invitation.assert_called_once_with(token)
+
     def test_accept_invite_unverified_email_hints_verify_email(self, cli_runner):
         """CHT-1790: the server's email_unverified refusal becomes a hint."""
         from cli.main import cli, client

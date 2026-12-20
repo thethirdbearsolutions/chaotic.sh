@@ -166,6 +166,79 @@ def invite_token_from_arg(value: str) -> tuple[str, str | None]:
     return text, host
 
 
+# An argument that is not a known option, not an option's value, matches
+# INVITE_TOKEN_RE and is not option-shaped (lowercase letters, digits and
+# dashes, like every option name) is a token, even when it starts with
+# "-" (CHT-2173). A random 43-character token is option-shaped about once
+# in ten billion; such a token still works after `--`.
+_OPTION_SHAPED_RE = re.compile(r"-[-a-z0-9]*")
+_TOKEN_SHOWN = "<token>"
+
+
+_TOKEN_RUN_RE = re.compile(r"[A-Za-z0-9_-]{16,}")
+
+
+def _hide_tokens(message: str) -> str:
+    """`message` with every run of 16 or more token characters shown as
+    <token>, wherever it sits (a pasted link, a trailing "." from a
+    paste), except an option-shaped run such as a mistyped option name,
+    which the user needs to see (CHT-2173, PR #707 review)."""
+    return _TOKEN_RUN_RE.sub(
+        lambda m: m.group(0) if _OPTION_SHAPED_RE.fullmatch("-" + m.group(0).lstrip("-")) else _TOKEN_SHOWN,
+        message,
+    )
+
+
+class _AcceptInviteCommand(click.Command):
+    """accept-invite's command (CHT-2173). Invitation tokens are URL-safe
+    base64, so some start with "-", and Click would read one as an
+    unknown option and refuse it. Before Click parses, each token-shaped
+    argument is swapped in place for a placeholder (so the order of the
+    arguments, and every Click error about them, stays as typed) and put
+    back as LINK_OR_TOKEN afterwards. A typo such as ``--jsn`` is
+    option-shaped, so it still gets Click's "No such option".
+
+    The token is a credential, so no usage error repeats it: every run
+    of token characters in a Click error message that is not
+    option-shaped is shown as <token> (an extra argument, a token or
+    link pasted twice, a token with a trailing "." from a paste)."""
+
+    def parse_args(self, ctx, args):
+        takes_value = set()
+        known = set(ctx.help_option_names)
+        for param in self.params:
+            if isinstance(param, click.Option):
+                known.update(param.opts)
+                known.update(param.secondary_opts)
+                if not param.is_flag and not param.count:
+                    takes_value.update(param.opts)
+        swapped, tokens, i = [], [], 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--":
+                swapped.extend(args[i:])
+                break
+            if arg in takes_value and i + 1 < len(args):
+                swapped.extend(args[i:i + 2])
+                i += 2
+                continue
+            if (arg.startswith("-") and arg not in known and arg.split("=", 1)[0] not in known
+                    and INVITE_TOKEN_RE.fullmatch(arg) and not _OPTION_SHAPED_RE.fullmatch(arg)):
+                tokens.append(arg)
+                swapped.append(_TOKEN_SHOWN)
+            else:
+                swapped.append(arg)
+            i += 1
+        try:
+            rest = super().parse_args(ctx, swapped)
+        except click.UsageError as e:
+            e.message = _hide_tokens(e.message)
+            raise
+        if tokens and ctx.params.get("invitation") == _TOKEN_SHOWN:
+            ctx.params["invitation"] = tokens[0]
+        return rest
+
+
 def _host_key(host: str) -> str:
     """A hostname in the form foreign_invite_host compares: without case or
     a trailing dot, and with each punycode (``xn--``) label decoded, so an
@@ -494,7 +567,7 @@ def register(cli):
         # Unwrapped and unstyled, so it copies as one line.
         console.print(esc(link), soft_wrap=True, highlight=False)
 
-    @team.command("accept-invite")
+    @team.command("accept-invite", cls=_AcceptInviteCommand)
     @click.argument("invitation", metavar="LINK_OR_TOKEN")
     @click.option("--code", default=None,
                   help="A code a team admin gave you for this invitation, or one emailed to you "
@@ -506,9 +579,10 @@ def register(cli):
         """Accept a team invitation.
 
         LINK_OR_TOKEN is the invitation link you were sent
-        (https://<host>/invite/<token>) or just its token. The invitation
-        is accepted on the server this CLI is configured for; if the
-        link names another host, a warning says so.
+        (https://<host>/invite/<token>) or just its token, even one that
+        starts with "-". The invitation is accepted on the server this
+        CLI is configured for; if the link names another host, a warning
+        says so.
 
         When the server needs a verified address and the verification
         email never arrives, a team admin can give you a code for this
