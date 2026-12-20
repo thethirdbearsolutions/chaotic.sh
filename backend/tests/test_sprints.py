@@ -921,19 +921,60 @@ async def test_update_sprint_status(client, auth_headers, test_project, db):
     assert data["activated_at"] is not None
     assert data["closed_at"] is None
 
-    response = await client.patch(
-        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"status": "completed"},
-    )
-    assert response.status_code == 200
-    closed = response.json()
-    assert closed["activated_at"] == data["activated_at"], "activation stamp is written once"
-    assert closed["closed_at"] is not None
-
     # A non-transition PATCH (same status, or a rename) leaves both alone.
     response = await client.patch(
-        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"name": "renamed", "status": "completed"},
+        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"name": "renamed", "status": "active"},
     )
-    assert response.json()["closed_at"] == closed["closed_at"]
+    assert response.status_code == 200, response.text
+    assert response.json()["activated_at"] == data["activated_at"], "activation stamp is written once"
+    assert response.json()["closed_at"] is None
+
+
+@pytest.mark.parametrize("start,asked", [
+    (SprintStatus.ACTIVE, "completed"),
+    (SprintStatus.ACTIVE, "planned"),
+    (SprintStatus.COMPLETED, "active"),
+    (SprintStatus.COMPLETED, "planned"),
+    (SprintStatus.PLANNED, "completed"),
+])
+async def test_patch_refuses_status_changes_that_belong_to_close(client, auth_headers, test_project, start, asked):
+    """CHT-2177: completing or reopening a sprint by PATCH skipped
+    everything close does (rotation, limbo, moving open issues). Only
+    planned -> active is a PATCH; the rest are a 409 naming `sprint
+    close`, and nothing in the PATCH is written."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=start, budget=10,
+    )
+    issue = await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier=f"{test_project.key}-77", number=77,
+        title="open", sprint_id=sprint.id,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers,
+        json={"status": asked, "name": "renamed", "budget": 30},
+    )
+    assert r.status_code == 409, r.text
+    assert "chaotic sprint close" in r.json()["detail"]
+    await sprint.refresh()
+    assert (sprint.status, sprint.name, sprint.budget) == (start, "S", 10)
+    assert sprint.closed_at is None
+    await issue.refresh()
+    assert issue.sprint_id == sprint.id
+
+
+async def test_patch_refused_status_writes_no_follow_default(client, auth_headers, test_project):
+    """The refusal comes before budget_follows_default's own write
+    (CHT-2177): a refused PATCH changes nothing."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED, budget=7, budget_explicit=True,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers,
+        json={"status": "completed", "budget_follows_default": True},
+    )
+    assert r.status_code == 409, r.text
+    await sprint.refresh()
+    assert (sprint.status, sprint.budget, sprint.budget_explicit) == (SprintStatus.PLANNED, 7, True)
 
 
 @pytest.mark.asyncio

@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- A script can no longer complete or reopen a sprint by editing it through the API (`PATCH /api/sprints/{id}` with a `status`), which skipped everything `chaotic sprint close` does and left open issues on a finished sprint. That request now answers 409 and points to `chaotic sprint close`. Starting a planned sprint while none is active still works (CHT-2177).
 - In the web app, sidebar links now always open the page they name, in this tab's project. Before, a click could keep the last page's filter (Issues opened from the Inbox's Approvals showed only approvals) or switch to another tab's project, and Issues restoring your saved filters could switch it too (CHT-2160).
 - In the web app, the Create Agent dialog now keeps the whole avatar you type or paste: an emoji (flags and combined emoji included) or an https image URL, as on a profile. Before, it cut the value to two characters, so a URL was saved as "ht" (CHT-2172).
 - In the web app, Back or Forward to a page shows the project you left it on, "All projects" included, and makes that project the remembered one, so new tabs open on it. Before, Back to a page left on All showed whichever project you chose later (CHT-2161).

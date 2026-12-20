@@ -24,6 +24,20 @@ class SprintNotPlannedError(ValueError):
 _ALREADY_ACTIVE = "This project already has an active sprint; close it to start the next one"
 
 
+_STATUS_BY_CLOSE = (
+    "A sprint's status changes only by closing it: run `chaotic sprint close` "
+    "(POST /api/sprints/{id}/close), which rotates to the next sprint. "
+    "PATCH can only start a planned sprint while none is active"
+)
+
+
+class SprintStatusChangeError(ValueError):
+    """A PATCH asked for a status change other than starting a planned
+    sprint (CHT-2177). Completing or reopening a sprint by hand skipped
+    everything close does: rotation, limbo and its rituals, moving the
+    open issues on."""
+
+
 class SprintAlreadyActiveError(ValueError):
     """A sprint was set ACTIVE by hand while its project already has an
     active one: a project has exactly one (CHT-1242)."""
@@ -504,6 +518,14 @@ class SprintService:
         for field in ("name", "status"):
             if field in update_data and update_data[field] is None:
                 del update_data[field]
+        # The one status change PATCH makes is starting a planned sprint;
+        # the rest go through close (CHT-2177). Checked before anything is
+        # written, so a refused PATCH changes nothing.
+        asked = update_data.get("status")
+        if asked is not None and asked != sprint.status and not (
+            sprint.status == SprintStatus.PLANNED and asked == SprintStatus.ACTIVE
+        ):
+            raise SprintStatusChangeError(_STATUS_BY_CLOSE)
         # A budget given here, a number or null for "unlimited", is a
         # deliberate choice: it stops following the project default
         # (CHT-1495).
