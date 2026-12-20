@@ -1419,8 +1419,11 @@ class IssueService:
         Past every number the project has handed out: its counter
         (projects.issue_count, a high-water mark that a delete never
         lowers, so a deleted ticket's identifier is never reused,
-        CHT-2181), every issue with the key and every old identifier with
-        it (CHT-2106). One UPDATE reads and bumps the counter, so it takes
+        CHT-2181), every issue with the key, every old identifier with it
+        (CHT-2106), and the counter of every other project with the same
+        key: identifiers are unique across teams, and two teams can each
+        have a project keyed ENG, so one team's deleted ENG-7 must not
+        come back in the other's. One UPDATE reads and bumps the counter, so it takes
         SQLite's write lock and concurrent creates get distinct numbers
         instead of racing on the identifier's unique index (CHT-2325).
         A create that fails rolls the counter back with it.
@@ -1430,9 +1433,10 @@ class IssueService:
             "UPDATE projects SET issue_count = MAX("
             "COALESCE(issue_count, 0), "
             "(SELECT COALESCE(MAX(number), 0) FROM issues WHERE identifier LIKE ?), "
-            "(SELECT COALESCE(MAX(number), 0) FROM issue_aliases WHERE identifier LIKE ?)"
+            "(SELECT COALESCE(MAX(number), 0) FROM issue_aliases WHERE identifier LIKE ?), "
+            "(SELECT COALESCE(MAX(issue_count), 0) FROM projects WHERE key = ?)"
             ") + 1 WHERE id = ? RETURNING issue_count",
-            [like, like, project_id],
+            [like, like, project_key, project_id],
         )
         return rows[0]["issue_count"]
 

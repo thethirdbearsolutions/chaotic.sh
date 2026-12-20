@@ -4552,3 +4552,27 @@ async def test_the_counter_never_goes_below_existing_numbers(test_project, test_
     await OxydeProject.objects.filter(id=test_project.id).update(issue_count=3)
     issue = await IssueService().create(IssueCreate(title="new"), test_project, test_user.id)
     assert issue.identifier == f"{test_project.key}-41"
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_number_is_not_reused_by_another_team_with_the_same_key(test_project, test_user):
+    """Identifiers are unique across teams: another team's project with
+    the same key that created and deleted PROJ-3 must not hand PROJ-3 out
+    again here (CHT-2181 private loop)."""
+    from app.oxyde_models.issue import OxydeIssue
+    from app.oxyde_models.project import OxydeProject
+    from app.oxyde_models.team import OxydeTeam
+    from app.schemas.issue import IssueCreate
+    from app.services.issue_service import IssueService
+
+    service = IssueService()
+    await service.create(IssueCreate(title="a1"), test_project, test_user.id)
+    await service.create(IssueCreate(title="a2"), test_project, test_user.id)
+    other_team = await OxydeTeam.objects.create(name="Other", key="OTH")
+    twin = await OxydeProject.objects.create(team_id=other_team.id, name="Twin", key=test_project.key)
+    theirs = await service.create(IssueCreate(title="b1"), twin, test_user.id)
+    assert theirs.identifier == f"{test_project.key}-3"
+    await OxydeIssue.objects.filter(id=theirs.id).delete()
+
+    mine = await service.create(IssueCreate(title="a3"), test_project, test_user.id)
+    assert mine.identifier == f"{test_project.key}-4"
