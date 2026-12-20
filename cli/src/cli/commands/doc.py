@@ -293,6 +293,20 @@ def register(cli):
         """Show document content (alias for 'show')."""
         doc_show.callback(document_id, no_comments)
 
+    @doc.command("view")
+    @click.argument("document_id")
+    @click.option("--no-comments", is_flag=True, help="Hide document comments")
+    @_main().json_option
+    @_main().require_team
+    @_main().handle_error
+    def doc_view(document_id, no_comments):
+        """Show document content (alias for 'show').
+
+        Named like `chaotic issue view` and the MCP tool `doc_view`.
+        DOCUMENT_ID can be a full ID, title, or a prefix.
+        """
+        doc_show.callback(document_id, no_comments)
+
     @doc.command("history")
     @click.argument("document_id")
     @click.option("--version", "-v", type=int, help="Show the full snapshot for one version")

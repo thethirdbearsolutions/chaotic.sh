@@ -403,7 +403,7 @@ chaotic label delete <id>      # Delete a label
 
 ```bash
 chaotic doc list               # List documents in current team
-chaotic doc show <id>          # Show document content
+chaotic doc show <id>          # Show document content (also `doc view`)
 chaotic doc create             # Create a new document
 chaotic doc update <id>        # Update a document
 chaotic doc delete <id>        # Delete a document

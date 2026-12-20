@@ -280,3 +280,45 @@ class TestDocReadAlias:
         assert result.exit_code == 0
         assert 'Sprint Report' in result.output
         client.get_document.assert_called_with('doc-uuid-123')
+
+
+class TestDocViewAlias:
+    """`doc view` is `doc show`, as `issue view` is for issues and the MCP
+    tool is `doc_view` (CHT-2328)."""
+
+    def test_doc_view_delegates_to_show(self, cli_runner, mock_document):
+        from cli.main import cli, client
+
+        client.get_document = MagicMock(return_value=mock_document)
+        client.get_document_issues = MagicMock(return_value=[])
+        client.get_document_comments = MagicMock(return_value=[])
+
+        with patch('cli.main.resolve_document_id', return_value='doc-uuid-123'):
+            result = cli_runner.invoke(cli, ['doc', 'view', 'doc-uuid-123'])
+
+        assert result.exit_code == 0, result.output
+        assert 'Sprint Report' in result.output
+        client.get_document.assert_called_with('doc-uuid-123')
+
+    def test_doc_view_json_and_no_comments(self, cli_runner, mock_document):
+        from cli.main import cli, client
+
+        client.get_document = MagicMock(return_value=mock_document)
+        client.get_document_issues = MagicMock(return_value=[])
+        client.get_document_comments = MagicMock()
+
+        with patch('cli.main.resolve_document_id', return_value='doc-uuid-123'):
+            result = cli_runner.invoke(cli, ['doc', 'view', 'doc-uuid-123', '--no-comments', '--json'])
+
+        assert result.exit_code == 0, result.output
+        client.get_document_comments.assert_not_called()
+        import json as _json
+        assert _json.loads(result.output)["id"] == mock_document["id"]
+
+    def test_doc_view_is_listed_in_help(self, cli_runner):
+        from cli.main import cli
+
+        result = cli_runner.invoke(cli, ['doc', '--help'])
+        assert result.exit_code == 0
+        line = next(l for l in result.output.splitlines() if l.strip().startswith('view '))
+        assert "Show document content (alias for 'show')." in line  # not cut off
