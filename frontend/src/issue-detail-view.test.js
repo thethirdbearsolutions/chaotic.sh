@@ -147,7 +147,7 @@ import {
     deleteRelation,
     loadTicketRituals,
     noteSkippedDetailRefresh,
-    SAVE_TIME_READ_MS,
+    DESCRIPTION_SAVE_READ_TIMEOUT_MS,
     abandonIssueLoad,
     ritualsAwaitingApproval,
     syncDescriptionDraftBadge,
@@ -3080,6 +3080,64 @@ describe('issue-detail-view', () => {
             await new Promise(r => setTimeout(r, 0));
 
             expect(api.updateIssue).not.toHaveBeenCalled();
+            expect(document.getElementById('description-draft-warning').textContent).toContain('changed by someone else');
+            document.getElementById('save-description-edit').click(); // explicit overwrite
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
+        it('text typed while the save-time read is out is what gets saved (PR #710 review I4)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            let resolveRead;
+            api.getIssue.mockReturnValueOnce(new Promise(r => { resolveRead = r; }));
+            const textarea = document.getElementById('edit-description');
+            textarea.value = 'my version';
+            document.getElementById('save-description-edit').click();
+            textarea.value = 'my version, and a last word';
+            resolveRead(mockIssue);
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version, and a last word' });
+        });
+
+        it('an editor closed while the save-time read is out saves nothing, and frees Save (PR #710 review I2/I3)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            let resolveRead;
+            api.getIssue.mockReturnValueOnce(new Promise(r => { resolveRead = r; }));
+            document.getElementById('edit-description').value = 'discarded';
+            document.getElementById('save-description-edit').click();
+            // Cancel (or navigation) replaced the editor meanwhile.
+            document.getElementById('edit-description').remove();
+            resolveRead(mockIssue);
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).not.toHaveBeenCalled();
+
+            // A new editor's Save is not blocked by the abandoned one.
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            document.getElementById('edit-description').value = 'fresh';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'fresh' });
+        });
+
+        it('another editor can save while one save-time read is still out (PR #710 review I3)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+            document.getElementById('edit-description').value = 'stuck';
+            document.getElementById('save-description-edit').click();
+
+            // The user moved on to a new editor before the read came back.
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            document.getElementById('edit-description').value = 'second editor';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'second editor' });
         });
 
         it('a failed save-time read falls back to the last live update (CHT-2179)', async () => {
@@ -3109,7 +3167,7 @@ describe('issue-detail-view', () => {
                 api.getIssue.mockReturnValueOnce(new Promise(() => {}));
                 document.getElementById('edit-description').value = 'my version';
                 document.getElementById('save-description-edit').click();
-                await vi.advanceTimersByTimeAsync(SAVE_TIME_READ_MS - 1);
+                await vi.advanceTimersByTimeAsync(DESCRIPTION_SAVE_READ_TIMEOUT_MS - 1);
                 expect(api.updateIssue).not.toHaveBeenCalled();
                 await vi.advanceTimersByTimeAsync(2);
                 expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });

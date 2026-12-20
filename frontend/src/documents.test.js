@@ -1025,12 +1025,56 @@ describe('handleUpdateDocument concurrent-edit staleness check (CHT-1243)', () =
 
   it('sends the icon when the user changed it in the dialog (CHT-2179)', async () => {
     await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '📝' });
-    document.getElementById('edit-doc-icon').value = '🎯';
+    const iconEl = document.getElementById('edit-doc-icon');
+    iconEl.value = '🎯';
+    iconEl.dispatchEvent(new Event('input'));
     api.updateDocument.mockResolvedValue({});
     api.getDocumentComments.mockResolvedValue([]);
 
     await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
     expect(api.updateDocument).toHaveBeenCalledWith('doc-1', expect.objectContaining({ icon: '🎯' }));
+  });
+
+  it('a sprint list that never loaded does not clear the sprint (PR #710 review I5)', async () => {
+    api.getSprints?.mockRejectedValue?.(new Error('down'));
+    await openEditModal({
+      id: 'doc-1', title: 'Original', content: 'Original body', icon: '', project_id: 'proj-1', sprint_id: 'sprint-9',
+    });
+    document.getElementById('edit-doc-content').value = 'My edit';
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    const sent = api.updateDocument.mock.calls[0][1];
+    expect(sent).not.toHaveProperty('sprint_id');
+    expect(sent).not.toHaveProperty('project_id');
+  });
+
+  it('changing the project sends the project and the sprint (PR #710 review I5)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '', project_id: null });
+    const projectEl = document.getElementById('edit-doc-project');
+    projectEl.dispatchEvent(new Event('change'));
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    const sent = api.updateDocument.mock.calls[0][1];
+    expect(sent).toHaveProperty('project_id');
+    expect(sent).toHaveProperty('sprint_id');
+  });
+
+  it('a successful save clears the draft of a document with an icon (PR #710 review I1)', async () => {
+    await openEditModal({ id: 'doc-1', title: 'Original', content: 'Original body', icon: '📄' });
+    const content = document.getElementById('edit-doc-content');
+    content.value = 'My edit';
+    content.dispatchEvent(new Event('input'));
+    setDocumentDraft('doc-1', { title: 'Original', content: 'My edit', icon: '📄' });
+    api.updateDocument.mockResolvedValue({});
+    api.getDocumentComments.mockResolvedValue([]);
+
+    await handleUpdateDocument({ preventDefault: vi.fn() }, 'doc-1');
+    expect(api.updateDocument.mock.calls[0][1]).not.toHaveProperty('icon');
+    expect(getDocumentDraft('doc-1')).toBeFalsy();
   });
 
   it('second save proceeds as an explicit overwrite', async () => {
