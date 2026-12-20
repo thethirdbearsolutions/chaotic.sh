@@ -65,7 +65,10 @@ export { processTextNodes, addIssueLinks, addIssueLinksAndMentions, renderCommen
 
 // Module state
 let commentSubmitting = false;
-let descriptionSubmitting = false;
+// The description editor (its textarea) whose Save is in flight, so a
+// second click on it is ignored while another issue's editor stays free
+// (PR #710 review I3).
+let descriptionSubmittingFor = null;
 let currentTicketRituals = null;
 let detailNavPrevId = null;
 let detailNavNextId = null;
@@ -79,6 +82,9 @@ let detailAbortController = null;
 // can warn instead of silently last-write-winning over someone else's edit.
 let pendingRemoteRefresh = false;
 let remoteIssueDuringEdit = null;
+// How long Save waits for its read of the issue before saving anyway
+// (CHT-2179).
+export const DESCRIPTION_SAVE_READ_TIMEOUT_MS = 5000;
 
 /**
  * Called by ws-handlers.js when a websocket event for the currently-open
@@ -1684,14 +1690,49 @@ export async function editDescription(issueId) {
     // writer after the warning warns again (CHT-1268).
     let remoteConflictWarnedFor = null;
     document.getElementById('save-description-edit').addEventListener('click', async () => {
-        if (descriptionSubmitting) return;
-        const description = document.getElementById('edit-description')?.value;
-        if (description === undefined) return;
-        const remoteDescription = remoteIssueDuringEdit ? (remoteIssueDuringEdit.description || '') : null;
+        const textarea = document.getElementById('edit-description');
+        if (!textarea || descriptionSubmittingFor === textarea) return;
+        const saveBtn = document.getElementById('save-description-edit');
+        descriptionSubmittingFor = textarea;
+        if (saveBtn) saveBtn.disabled = true;
+        const release = () => {
+            if (descriptionSubmittingFor === textarea) descriptionSubmittingFor = null;
+            if (saveBtn) saveBtn.disabled = false;
+        };
+        // Read the issue now rather than trusting live updates alone: a
+        // change saved while the socket was down, or with websockets
+        // blocked, never reaches remoteIssueDuringEdit (CHT-2179). If the
+        // read fails, the last live update is what we have; a read that
+        // hangs does not hold Save: after the timeout the save goes on
+        // with the live update.
+        let remote = remoteIssueDuringEdit;
+        let timer;
+        try {
+            remote = await Promise.race([
+                api.getIssue(issueId),
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), DESCRIPTION_SAVE_READ_TIMEOUT_MS); }),
+            ]) || remote;
+        } catch {
+            // keep the live update
+        } finally {
+            clearTimeout(timer);
+        }
+        // Canceled, or navigated away, while the read was out: this save
+        // is abandoned rather than written from an editor that is gone
+        // (PR #710 review I2, I3).
+        if (!textarea.isConnected) {
+            release();
+            return;
+        }
+        // What is in the box now, including anything typed during the
+        // read (PR #710 review I4).
+        const description = textarea.value;
+        const remoteDescription = remote ? (remote.description || '') : null;
         // The remote already holding exactly this text is no conflict
         // (PR #580 review I2).
         if (remoteDescription !== null && remoteDescription !== (issue.description || '')
             && remoteDescription !== description && remoteDescription !== remoteConflictWarnedFor) {
+            release();
             const again = remoteConflictWarnedFor !== null;
             remoteConflictWarnedFor = remoteDescription;
             const warnEl = document.getElementById('description-draft-warning');
@@ -1704,26 +1745,38 @@ export async function editDescription(issueId) {
             }
             return;
         }
-        const saveBtn = document.getElementById('save-description-edit');
-        descriptionSubmitting = true;
-        if (saveBtn) saveBtn.disabled = true;
         const scrollY = window.scrollY;
         try {
             await api.updateIssue(issueId, { description });
-            setDescriptionDraft(issueId, null);
+            // Text typed during the request stays a draft, now based on the
+            // description just saved, so the next Edit does not take this
+            // save for someone else's change (PR #710 re-review N1, N2).
+            const stored = getDescriptionDraft(issueId);
+            if (!stored || stored === description) {
+                setDescriptionDraft(issueId, null);
+            } else {
+                setDescriptionDraft(issueId, stored, description);
+            }
             showToast('Description updated', 'success');
-            await viewIssue(issueId, false);
-            window.scrollTo(0, scrollY);
-            document.querySelector('.issue-detail-description [data-action="edit-description"]')?.focus();
+            // Re-render only while this editor is still the one on screen:
+            // someone who moved on meanwhile, to another issue or to a list
+            // (which only hides the detail view), is not pulled back
+            // (PR #710 review I3).
+            const detailView = document.getElementById('issue-detail-view');
+            if (textarea.isConnected && !detailView?.classList.contains('hidden')
+                && getCurrentDetailIssue()?.id === issueId) {
+                await viewIssue(issueId, false);
+                window.scrollTo(0, scrollY);
+                document.querySelector('.issue-detail-description [data-action="edit-description"]')?.focus();
+            }
         } catch (e) {
             showApiError('update description', e);
         } finally {
-            descriptionSubmitting = false;
             // On success this button no longer exists (viewIssue replaced
             // it); on failure the editor stays open with this same button,
             // and it must not be left permanently disabled after a retry-able
             // failure.
-            if (saveBtn) saveBtn.disabled = false;
+            release();
         }
     });
 }

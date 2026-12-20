@@ -147,12 +147,13 @@ import {
     deleteRelation,
     loadTicketRituals,
     noteSkippedDetailRefresh,
+    DESCRIPTION_SAVE_READ_TIMEOUT_MS,
     abandonIssueLoad,
     ritualsAwaitingApproval,
     syncDescriptionDraftBadge,
     refreshNumberNeighbors,
 } from './issue-detail-view.js';
-import { setDescriptionDraft as storeDescriptionDraft } from './storage.js';
+import { setDescriptionDraft as storeDescriptionDraft, getDescriptionDraft, getDescriptionDraftBase } from './storage.js';
 
 // Combine every registerActions({...}) call this module made at import time
 // into one lookup, so tests can invoke a delegated handler directly (CHT-1214)
@@ -2628,6 +2629,9 @@ describe('issue-detail-view', () => {
                     <div class="description-content markdown-body">Current desc</div>
                 </div>
             `;
+            // The issue detail is the view on screen, as when its Edit is
+            // clicked (Save re-renders only then, PR #710 review I3).
+            document.getElementById('issue-detail-view')?.classList.remove('hidden');
         });
 
         it('opens inline description editor', async () => {
@@ -2741,6 +2745,7 @@ describe('issue-detail-view', () => {
                 saveBtn.click();
                 saveBtn.click();
                 saveBtn.click();
+                await new Promise(r => setTimeout(r, 0)); // the save-time read (CHT-2179)
 
                 expect(api.updateIssue).toHaveBeenCalledTimes(1);
                 resolveUpdate({});
@@ -2986,6 +2991,7 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their new description' });
             document.getElementById('edit-description').value = 'my version';
             document.getElementById('save-description-edit').click();
             await new Promise(r => setTimeout(r, 0));
@@ -3003,6 +3009,7 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their new description' });
             document.getElementById('edit-description').value = 'my version';
             const saveBtn = document.getElementById('save-description-edit');
             saveBtn.click(); // blocked, warns
@@ -3019,12 +3026,14 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their new description' });
             document.getElementById('edit-description').value = 'my version';
             const saveBtn = document.getElementById('save-description-edit');
             saveBtn.click(); // blocked, warns
             await new Promise(r => setTimeout(r, 0));
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'a third version' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'a third version' });
             saveBtn.click(); // the remote moved again: blocked again
             await new Promise(r => setTimeout(r, 0));
             expect(api.updateIssue).not.toHaveBeenCalled();
@@ -3041,10 +3050,167 @@ describe('issue-detail-view', () => {
             await editDescription('issue-1');
 
             noteSkippedDetailRefresh({ ...mockIssue, description: 'my version' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'my version' });
             document.getElementById('edit-description').value = 'my version';
             document.getElementById('save-description-edit').click();
             await new Promise(r => setTimeout(r, 0));
             expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
+        it('a change saved while the socket was down is caught by the save-time read (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            // A reconnect: refreshOpenDetail notes a skipped refresh with no payload.
+            noteSkippedDetailRefresh();
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'saved while we were offline' });
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+
+            expect(api.updateIssue).not.toHaveBeenCalled();
+            expect(document.getElementById('description-draft-warning').textContent).toContain('changed by someone else');
+            expect(document.getElementById('save-description-edit').disabled).toBe(false);
+        });
+
+        it('with no live updates at all, the save-time read still warns (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            api.getIssue.mockResolvedValue({ ...mockIssue, description: 'their version' });
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+
+            expect(api.updateIssue).not.toHaveBeenCalled();
+            expect(document.getElementById('description-draft-warning').textContent).toContain('changed by someone else');
+            document.getElementById('save-description-edit').click(); // explicit overwrite
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
+        it('text typed while the save-time read is out is what gets saved (PR #710 review I4)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            let resolveRead;
+            api.getIssue.mockReturnValueOnce(new Promise(r => { resolveRead = r; }));
+            const textarea = document.getElementById('edit-description');
+            textarea.value = 'my version';
+            document.getElementById('save-description-edit').click();
+            textarea.value = 'my version, and a last word';
+            resolveRead(mockIssue);
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version, and a last word' });
+        });
+
+        it('an editor closed while the save-time read is out saves nothing, and frees Save (PR #710 review I2/I3)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            let resolveRead;
+            api.getIssue.mockReturnValueOnce(new Promise(r => { resolveRead = r; }));
+            document.getElementById('edit-description').value = 'discarded';
+            document.getElementById('save-description-edit').click();
+            // Cancel (or navigation) replaced the editor meanwhile.
+            document.getElementById('edit-description').remove();
+            resolveRead(mockIssue);
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).not.toHaveBeenCalled();
+
+            // A new editor's Save is not blocked by the abandoned one.
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            document.getElementById('edit-description').value = 'fresh';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'fresh' });
+        });
+
+        it('leaving for a list while the read is out saves but does not pull the user back (PR #710 re-review I3)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            let resolveRead;
+            api.getIssue.mockReturnValueOnce(new Promise(r => { resolveRead = r; }));
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            // The router hides every view; the detail DOM stays in place.
+            document.getElementById('issue-detail-view').classList.add('hidden');
+            api.getIssue.mockClear();
+            resolveRead(mockIssue);
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+            expect(api.getIssue).not.toHaveBeenCalled(); // no viewIssue re-render
+            expect(document.getElementById('issue-detail-view').classList.contains('hidden')).toBe(true);
+        });
+
+        it('text typed during the update request stays a draft based on the saved text (PR #710 re-review N1/N2)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            let resolveUpdate;
+            api.updateIssue.mockReturnValueOnce(new Promise(r => { resolveUpdate = r; }));
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            storeDescriptionDraft('issue-1', 'my version, more');
+            resolveUpdate({});
+            await new Promise(r => setTimeout(r, 0));
+            expect(getDescriptionDraft('issue-1')).toBe('my version, more');
+            expect(getDescriptionDraftBase('issue-1')).toBe('my version');
+        });
+
+        it('another editor can save while one save-time read is still out (PR #710 review I3)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+            document.getElementById('edit-description').value = 'stuck';
+            document.getElementById('save-description-edit').click();
+
+            // The user moved on to a new editor before the read came back.
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+            document.getElementById('edit-description').value = 'second editor';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'second editor' });
+        });
+
+        it('a failed save-time read falls back to the last live update (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'their new description' });
+            api.getIssue.mockRejectedValue(new Error('offline'));
+            document.getElementById('edit-description').value = 'my version';
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).not.toHaveBeenCalled();
+
+            api.getIssue.mockRejectedValue(new Error('offline'));
+            noteSkippedDetailRefresh({ ...mockIssue, description: 'my version' });
+            document.getElementById('save-description-edit').click();
+            await new Promise(r => setTimeout(r, 0));
+            expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+        });
+
+        it('a save-time read that hangs does not hold Save forever (CHT-2179)', async () => {
+            await viewIssue('issue-1');
+            await editDescription('issue-1');
+
+            vi.useFakeTimers();
+            try {
+                api.getIssue.mockReturnValueOnce(new Promise(() => {}));
+                document.getElementById('edit-description').value = 'my version';
+                document.getElementById('save-description-edit').click();
+                await vi.advanceTimersByTimeAsync(DESCRIPTION_SAVE_READ_TIMEOUT_MS - 1);
+                expect(api.updateIssue).not.toHaveBeenCalled();
+                await vi.advanceTimersByTimeAsync(2);
+                expect(api.updateIssue).toHaveBeenCalledWith('issue-1', { description: 'my version' });
+                await vi.runAllTimersAsync();
+            } finally {
+                vi.useRealTimers();
+            }
+            await new Promise(r => setTimeout(r, 0));
         });
 
         it('a remote update that did NOT touch the description does not block Save', async () => {

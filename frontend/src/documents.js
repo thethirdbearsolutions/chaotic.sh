@@ -1704,6 +1704,9 @@ export async function handleCreateDocument(event) {
 // edit modal exists at a time, so module-level state suffices.
 let editDocBaselineId = null;
 let editDocBaseline = null;
+// Which of icon, project and sprint the user changed in the open Edit
+// Document dialog: only those are sent (CHT-2179, PR #710 review I5).
+let editDocTouched = new Set();
 // The server {title, content} the conflict warning was shown for; a save
 // proceeds as an overwrite only while the server still matches it, so a
 // third writer after the warning warns again (CHT-1268).
@@ -1718,7 +1721,12 @@ export async function showEditDocumentModal(documentId) {
   try {
     const doc = await api.getDocument(documentId);
     editDocBaselineId = documentId;
-    editDocBaseline = { title: doc.title || '', content: doc.content || '' };
+    editDocBaseline = {
+      title: doc.title || '', content: doc.content || '',
+      // What the dialog opened with: a control changed and then changed
+      // back sends nothing (PR #710 re-review N3).
+      icon: doc.icon || null, project_id: doc.project_id || null, sprint_id: doc.sprint_id || null,
+    };
     editDocConflictWarnedFor = null;
 
     // Get projects for dropdown
@@ -1763,6 +1771,17 @@ export async function showEditDocumentModal(documentId) {
       { title: doc.title || '', content: doc.content || '', icon: doc.icon || '' }
     );
 
+    editDocTouched = new Set();
+    const touchedBy = { 'edit-doc-icon': ['icon'], 'edit-doc-project': ['project_id'], 'edit-doc-sprint': ['sprint_id'] };
+    for (const [id, fields] of Object.entries(touchedBy)) {
+      const el = document.getElementById(id);
+      const mark = () => { if (editDocBaselineId === documentId) fields.forEach(f => editDocTouched.add(f)); };
+      el?.addEventListener('input', mark);
+      el?.addEventListener('change', mark);
+    }
+    // A restored draft's icon is the user's change too.
+    if ((document.getElementById('edit-doc-icon')?.value || '') !== (doc.icon || '')) editDocTouched.add('icon');
+
     // Load sprints for current project if document has one
     if (doc.project_id) {
       await updateSprintDropdown('edit-doc-sprint', doc.project_id, doc.sprint_id);
@@ -1801,6 +1820,27 @@ export async function handleUpdateDocument(event, documentId) {
     sprint_id: sprintId,
   };
 
+  // Icon, project and sprint go only when the user changed them in this
+  // dialog: the staleness check below compares title and content, so
+  // sending an untouched one would silently revert someone else's change
+  // (CHT-2179), and a sprint list that failed to load or had not loaded
+  // yet would clear the sprint (PR #710 review I5). Whether the user
+  // touched the control is what counts, not whether its value differs:
+  // a select whose options did not load differs without a change.
+  // A field goes when the user touched it and it ends up different from
+  // what the dialog opened with; a new project always takes its sprint
+  // with it, since the sprint options change with the project.
+  const formIcon = data.icon;
+  if (editDocBaselineId === documentId && editDocBaseline) {
+    const opened = editDocBaseline;
+    const changed = f => editDocTouched.has(f) && data[f] !== opened[f];
+    const send = { icon: changed('icon'), project_id: changed('project_id') };
+    send.sprint_id = send.project_id || changed('sprint_id');
+    for (const field of ['icon', 'project_id', 'sprint_id']) {
+      if (!send[field]) delete data[field];
+    }
+  }
+
   // One save at a time (PR #580 review C1): a second submit racing the
   // first's GET would find the version the first just warned about and
   // overwrite it. The button says so while a save is in flight (review N1).
@@ -1809,14 +1849,14 @@ export async function handleUpdateDocument(event, documentId) {
   const submitBtn = event?.target?.querySelector?.('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
   try {
-    return await saveDocumentEdit(documentId, data);
+    return await saveDocumentEdit(documentId, data, formIcon);
   } finally {
     editDocSaving = false;
     if (submitBtn) submitBtn.disabled = false;
   }
 }
 
-async function saveDocumentEdit(documentId, data) {
+async function saveDocumentEdit(documentId, data, formIcon = data.icon) {
   // Only run the staleness pre-check when the modal's warning element is
   // present — an intercept with nowhere to explain itself would just be a
   // save that silently does nothing.
@@ -1870,7 +1910,7 @@ async function saveDocumentEdit(documentId, data) {
     if (storedDraft
         && storedDraft.title === data.title
         && storedDraft.content === data.content
-        && (storedDraft.icon || '') === (data.icon || '')) {
+        && (storedDraft.icon || '') === (formIcon || '')) {
       setDocumentDraft(documentId, null);
     }
     closeModal();
