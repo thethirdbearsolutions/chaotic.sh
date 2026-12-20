@@ -744,7 +744,7 @@ class TestTeamAcceptInvite:
         """CHT-2173: --code still parses beside a dash-led token, either order."""
         from cli.main import cli, client
 
-        token = "-" + "t" * 42
+        token = "-tnvAbc_" + "t" * 35
         for args in ([token, '--code', '123456'], ['--code', '123456', token]):
             client.accept_invitation = MagicMock(return_value={})
             result = cli_runner.invoke(cli, ['team', 'accept-invite', *args])
@@ -755,7 +755,7 @@ class TestTeamAcceptInvite:
         """CHT-2173: --json still works as a flag beside a dash-led token."""
         from cli.main import cli, client
 
-        token = "-" + "t" * 42
+        token = "-tnvAbc_" + "t" * 35
         client.accept_invitation = MagicMock(return_value={"team_id": "x"})
         result = cli_runner.invoke(cli, ['team', 'accept-invite', token, '--json'])
         assert result.exit_code == 0, result.output
@@ -783,7 +783,7 @@ class TestTeamAcceptInvite:
         """The old workaround, `accept-invite -- <token>`, keeps working."""
         from cli.main import cli, client
 
-        token = "-" + "t" * 42
+        token = "-tnvAbc_" + "t" * 35
         client.accept_invitation = MagicMock(return_value={})
         result = cli_runner.invoke(cli, ['team', 'accept-invite', '--json', '--', token])
         assert result.exit_code == 0, result.output
