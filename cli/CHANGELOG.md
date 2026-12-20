@@ -30,6 +30,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Several people or agents creating issues in one project at the same moment now each get their own issue. Before, about one in twenty such creates failed with a server error. A deleted issue's identifier is also never handed out again, so `chaotic await issue ENG-40` on a deleted ticket can't wake on an unrelated new one (CHT-2181, CHT-2325).
 - Claiming or closing a ticket is no longer refused as "sprint in limbo" when the sprint has no rituals left to do. Before, the refusal listed nothing to attest, and only running `chaotic ritual pending` or `chaotic sprint current` cleared it. The claim or close now clears the limbo itself and goes through (CHT-2196).
 - In the web app, saving an issue description now warns when someone else changed it while you were editing, even if your connection dropped meanwhile or live updates are blocked. Before, only a live update could trigger the warning. Saving the Edit Document dialog no longer reverts someone else's change to the icon, project or sprint (CHT-2179).
 - A request to the API can no longer complete a sprint or reopen a completed one by editing it (`PATCH /api/sprints/{id}` with a `status`). That skipped everything `chaotic sprint close` does and left open issues on a finished sprint. Such a request now answers 409 and says what to do instead. Starting a planned sprint while none is active still works (CHT-2177).

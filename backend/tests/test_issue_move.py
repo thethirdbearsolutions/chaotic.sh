@@ -633,3 +633,39 @@ async def test_blocks_related_and_a_twice_moved_issue_resolve(client, auth_heade
         r = await _where(client, auth_headers, team, where)
         assert r.status_code == 200, (where, r.text)
         assert {i["title"] for i in r.json()["issues"]} == titles, where
+
+
+async def test_a_move_does_not_reuse_a_deleted_number(client, auth_headers, test_project, target):
+    """PR #714 review I1: a move numbered past live issues and old
+    identifiers only, so after OPS-2 was deleted a move into OPS took
+    OPS-2 again (CHT-2181)."""
+    await _mk(client, auth_headers, target, "one")
+    two = await _mk(client, auth_headers, target, "two")
+    r = await client.delete(f"/api/issues/{two['id']}", headers=auth_headers)
+    assert r.status_code in (200, 204), r.text
+    mine = await _mk(client, auth_headers, test_project, "moving")
+
+    r = await _move(client, auth_headers, mine["id"], target.id)
+    assert r.status_code == 200, r.text
+    assert (await OxydeIssue.objects.get(id=mine["id"])).identifier == "OPS-3"
+
+
+async def test_a_move_never_lowers_the_counter(client, auth_headers, test_project, target, monkeypatch):
+    """PR #714 review I2: the move set the counter from a target row read
+    before it, so a create that bumped the counter meanwhile was undone,
+    and the next create reused a deleted number."""
+    await _mk(client, auth_headers, target, "one")
+    mine = await _mk(client, auth_headers, test_project, "moving")
+
+    async def bump():
+        # A create and a delete land between planning and writing.
+        extra = await _mk(client, auth_headers, target, "racing")
+        await client.delete(f"/api/issues/{extra['id']}", headers=auth_headers)
+    await _during_the_move(monkeypatch, bump)
+
+    r = await _move(client, auth_headers, mine["id"], target.id)
+    assert r.status_code == 200, r.text
+    moved = (await OxydeIssue.objects.get(id=mine["id"])).identifier
+    after = await _mk(client, auth_headers, target, "after")
+    numbers = {"OPS-1", moved, after["identifier"]}
+    assert len(numbers) == 3 and "OPS-2" not in numbers  # OPS-2 was the deleted racer

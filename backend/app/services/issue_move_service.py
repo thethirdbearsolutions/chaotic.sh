@@ -92,7 +92,18 @@ async def next_free_number(project_key: str) -> int:
         "SELECT COALESCE(MAX(number), 0) AS n FROM issue_aliases WHERE identifier LIKE ?",
         [f"{project_key}-%"],
     )
-    return max(rows[0]["n"], alias_rows[0]["n"]) + 1
+    return max(rows[0]["n"], alias_rows[0]["n"], await _counter_high_water(project_key)) + 1
+
+
+async def _counter_high_water(project_key: str) -> int:
+    """The highest number any project with this key has handed out
+    (projects.issue_count, which a delete never lowers): a move must not
+    reuse a deleted issue's number any more than a create may (CHT-2181,
+    PR #714 review I1)."""
+    rows = await execute_raw(
+        "SELECT COALESCE(MAX(issue_count), 0) AS n FROM projects WHERE key = ?", [project_key],
+    )
+    return rows[0]["n"]
 
 
 async def _subtree(root: OxydeIssue) -> list[OxydeIssue]:
@@ -303,6 +314,7 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
         if (
             await OxydeIssue.objects.filter(identifier__in=new_identifiers).exists()
             or await OxydeIssueAlias.objects.filter(identifier__in=new_identifiers).exists()
+            or await _counter_high_water(target.key) >= start
         ):
             raise _NumbersTaken()
         for n, i in enumerate(issues):
@@ -353,6 +365,10 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
         ids = [i.id for i in issues]
         await OxydeInboxEntry.objects.filter(issue_id__in=ids).update(project_id=target.id)
 
+        # Raise the counter, never lower it: `target` was read before this
+        # transaction, and a create may have bumped it since (review I2).
         last = start + len(issues) - 1
-        if (target.issue_count or 0) < last:
-            await OxydeProject.objects.filter(id=target.id).update(issue_count=last)
+        await execute_raw(
+            "UPDATE projects SET issue_count = MAX(COALESCE(issue_count, 0), ?) WHERE id = ?",
+            [last, target.id],
+        )
