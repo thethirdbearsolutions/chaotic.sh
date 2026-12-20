@@ -24,12 +24,23 @@ class SprintNotPlannedError(ValueError):
 _ALREADY_ACTIVE = "This project already has an active sprint; close it to start the next one"
 
 
-_STATUS_BY_CLOSE = (
-    "A sprint's status changes only by closing it: run `chaotic sprint close` "
-    "(POST /api/sprints/{id}/close), which rotates to the next sprint, or, if the "
-    "sprint is waiting on rituals, complete them (`chaotic ritual pending`). "
-    "PATCH can only start a planned sprint while none is active"
-)
+def _status_by_close(sprint) -> str:
+    """The 409 for a status change PATCH does not make (CHT-2177), with
+    advice that works for this sprint (PR #709 review M2)."""
+    if sprint.status == SprintStatus.ACTIVE:
+        how = (
+            f"run `chaotic sprint close` (POST /api/sprints/{sprint.id}/close), which rotates to "
+            "the next sprint, or, if the sprint is waiting on rituals, complete them "
+            "(`chaotic ritual pending`)"
+        )
+    elif sprint.status == SprintStatus.COMPLETED:
+        how = "a completed sprint stays completed"
+    else:
+        how = "a planned sprint becomes active when the active sprint is closed (`chaotic sprint close`)"
+    return (
+        f"A sprint's status changes only by closing the active sprint: {how}. "
+        "PATCH can only start a planned sprint while none is active"
+    )
 
 
 class SprintStatusChangeError(ValueError):
@@ -506,11 +517,10 @@ class SprintService:
     async def update(self, sprint: OxydeSprint, sprint_in: SprintUpdate) -> OxydeSprint:
         """Update a sprint.
 
-        A status change through PATCH is still a lifecycle transition, so it
-        stamps the same outputs close_sprint and complete_limbo do
-        (CHT-1366): activated_at the first time a sprint becomes ACTIVE,
-        closed_at the first time it becomes COMPLETED. Without this the
-        dates would be outputs of two code paths and a NULL on the third.
+        The one status change PATCH makes is starting a planned sprint
+        (CHT-2177); completing or reopening one goes through close. Starting
+        stamps activated_at, as close_sprint and complete_limbo do
+        (CHT-1366).
         """
         update_data = sprint_in.model_dump(exclude_unset=True)
         # NOT NULL columns: an explicit null means "leave it", not a
@@ -526,7 +536,7 @@ class SprintService:
         if asked is not None and asked != sprint.status and not (
             sprint.status == SprintStatus.PLANNED and asked == SprintStatus.ACTIVE
         ):
-            raise SprintStatusChangeError(_STATUS_BY_CLOSE.format(id=sprint.id))
+            raise SprintStatusChangeError(_status_by_close(sprint))
         # The friendly "already active" refusal comes before any write too
         # (the budget_follows_default UPDATE below); the unique index still
         # holds under a race.
@@ -558,30 +568,37 @@ class SprintService:
                     "set this sprint's budget instead"
                 )
             await sprint.refresh()
-        new_status = update_data.get("status")
-        if new_status is not None and new_status != sprint.status:
+        # A status equal to the one read is "leave it", not a write: the
+        # row may have rotated since it was read, and writing the old
+        # value back would undo that (PR #709 review I1).
+        if update_data.get("status") == sprint.status:
+            del update_data["status"]
+        activating = update_data.pop("status", None) == SprintStatus.ACTIVE
+        if activating:
+            # Conditional on the row, not this copy: only a sprint still
+            # PLANNED starts, and the unique index refuses a second active
+            # sprint under a race (CHT-1242).
             now = datetime.now(timezone.utc)
-            if new_status == SprintStatus.ACTIVE and sprint.activated_at is None:
-                update_data["activated_at"] = now
-            if new_status == SprintStatus.COMPLETED and sprint.closed_at is None:
-                update_data["closed_at"] = now
+            try:
+                started = await execute_raw(
+                    "UPDATE sprints SET status = ?, activated_at = COALESCE(activated_at, ?), updated_at = ? "
+                    "WHERE id = ? AND status = ? RETURNING id",
+                    [SprintStatus.ACTIVE.name, now, now, sprint.id, SprintStatus.PLANNED.name],
+                )
+            except Exception as exc:
+                if "UNIQUE constraint failed: sprints.project_id" in str(exc):
+                    raise SprintAlreadyActiveError(_ALREADY_ACTIVE) from None
+                raise
+            if not started:
+                await sprint.refresh()
+                raise SprintStatusChangeError(_status_by_close(sprint))
         if update_data:
             # A sprint's updated_at was never bumped on any path; a client
             # that compares it would miss every change (CHT-1701).
             update_data["updated_at"] = datetime.now(timezone.utc)
-        activating = update_data.get("status") == SprintStatus.ACTIVE and sprint.status != SprintStatus.ACTIVE
-        if activating and await self._another_active_sprint(sprint) is not None:
-            raise SprintAlreadyActiveError(_ALREADY_ACTIVE)
-        for field, value in update_data.items():
-            setattr(sprint, field, value)
-        try:
+            for field, value in update_data.items():
+                setattr(sprint, field, value)
             await sprint.save(update_fields=set(update_data.keys()))
-        except (IntegrityError, RuntimeError) as exc:
-            # Another sprint was activated between the check and this write:
-            # the unique index refuses it (save reports it as a RuntimeError).
-            if activating and "UNIQUE constraint failed: sprints.project_id" in str(exc):
-                raise SprintAlreadyActiveError(_ALREADY_ACTIVE) from None
-            raise
         await sprint.refresh()
         return sprint
 

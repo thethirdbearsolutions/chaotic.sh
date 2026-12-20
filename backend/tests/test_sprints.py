@@ -954,13 +954,78 @@ async def test_patch_refuses_status_changes_that_belong_to_close(client, auth_he
         json={"status": asked, "name": "renamed", "budget": 30},
     )
     assert r.status_code == 409, r.text
-    assert "chaotic sprint close" in r.json()["detail"]
-    assert f"/api/sprints/{sprint.id}/close" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert "changes only by closing the active sprint" in detail
+    if start == SprintStatus.ACTIVE:
+        assert f"/api/sprints/{sprint.id}/close" in detail
+    before_updated = sprint.updated_at
     await sprint.refresh()
-    assert (sprint.status, sprint.name, sprint.budget) == (start, "S", 10)
+    assert (sprint.status, sprint.name, sprint.budget, sprint.budget_explicit) == (start, "S", 10, False)
     assert sprint.closed_at is None
+    assert sprint.updated_at == before_updated
     await issue.refresh()
     assert issue.sprint_id == sprint.id
+
+
+async def test_patch_refuses_completing_a_sprint_in_limbo(client, auth_headers, test_project):
+    """A sprint in limbo is still ACTIVE: PATCH cannot complete it around
+    its rituals (CHT-2177, PR #709 review)."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.ACTIVE, limbo=True,
+    )
+    r = await client.patch(f"/api/sprints/{sprint.id}", headers=auth_headers, json={"status": "completed"})
+    assert r.status_code == 409, r.text
+    assert "chaotic ritual pending" in r.json()["detail"]
+    await sprint.refresh()
+    assert (sprint.status, sprint.limbo) == (SprintStatus.ACTIVE, True)
+
+
+async def test_resending_a_completed_status_is_a_no_op(client, auth_headers, test_project):
+    """The current status sent again is "leave it": a rename on a
+    completed sprint that also sends `completed` succeeds."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.COMPLETED,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"status": "completed", "name": "Renamed"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "completed" and r.json()["name"] == "Renamed"
+    assert r.json()["closed_at"] is None
+
+
+async def test_a_resent_status_never_undoes_a_rotation(test_project):
+    """PR #709 review I1: a PATCH read the sprint as PLANNED and resent
+    `planned` with a rename; a rotation activated the sprint before the
+    write. The rename lands and the sprint stays ACTIVE."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService
+
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED,
+    )
+    stale = await OxydeSprint.objects.get(id=sprint.id)
+    await OxydeSprint.objects.filter(id=sprint.id).update(status=SprintStatus.ACTIVE)
+    out = await SprintService().update(stale, SprintUpdate(status=SprintStatus.PLANNED, name="Renamed"))
+    assert (out.status, out.name) == (SprintStatus.ACTIVE, "Renamed")
+
+
+async def test_a_start_after_the_sprint_moved_on_is_refused(test_project):
+    """PR #709 review I1: the PATCH read the sprint as PLANNED, but it was
+    activated and closed before the write. Starting it is refused and
+    the sprint stays COMPLETED."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService, SprintStatusChangeError
+
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED,
+    )
+    stale = await OxydeSprint.objects.get(id=sprint.id)
+    await OxydeSprint.objects.filter(id=sprint.id).update(status=SprintStatus.COMPLETED)
+    with pytest.raises(SprintStatusChangeError):
+        await SprintService().update(stale, SprintUpdate(status=SprintStatus.ACTIVE, name="Renamed"))
+    await sprint.refresh()
+    assert (sprint.status, sprint.name) == (SprintStatus.COMPLETED, "S")
 
 
 async def test_a_refused_activation_writes_no_follow_default(client, auth_headers, test_project):
