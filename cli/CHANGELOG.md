@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Several people or agents creating issues in one project at the same moment now each get their own issue. Before, about one in twenty such creates failed with a server error. A deleted issue's identifier is also never handed out again, so `chaotic await issue ENG-40` on a deleted ticket can't wake on an unrelated new one (CHT-2181, CHT-2325).
 - A project no longer ends up with several "next" sprints when many requests reach it at once, for example agents all running `chaotic sprint create` together. The extra sprints used to stay in `chaotic sprint list` for good. The server upgrade removes existing duplicates (closing any that budget history refers to) and moves their issues and documents to the remaining one (CHT-2176).
 - `chaotic team accept-invite` now accepts a bare invitation token that starts with "-". Before, the CLI read such a token as an unknown option and refused it, unless you passed the full link or wrote `--` before the token. Usage errors from this command no longer print the token (CHT-2173).
 - In the web app, sidebar links now always open the page they name, in this tab's project. Before, a click could keep the last page's filter (Issues opened from the Inbox's Approvals showed only approvals) or switch to another tab's project, and Issues restoring your saved filters could switch it too (CHT-2160).

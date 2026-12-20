@@ -4502,3 +4502,53 @@ async def test_limbo_refusal_names_artifact_and_waiting_attestation(client, auth
     assert {r["name"]: r["artifact"] for r in created.json()["detail"]["pending_rituals"]} == {
         "retro": "document", "signoff": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_issues_number_is_not_reused(client, auth_headers, test_project):
+    """CHT-2181: deleting the newest issue used to free its number, so the
+    next create took its identifier and an `await` on the deleted ticket
+    could latch onto a new one."""
+    url = f"/api/projects/{test_project.id}/issues"
+    first = (await client.post(url, headers=auth_headers, json={"title": "one"})).json()
+    second = (await client.post(url, headers=auth_headers, json={"title": "two"})).json()
+    assert second["identifier"] == f"{test_project.key}-2"
+    r = await client.delete(f"/api/issues/{second['id']}", headers=auth_headers)
+    assert r.status_code in (200, 204), r.text
+    third = (await client.post(url, headers=auth_headers, json={"title": "three"})).json()
+    assert third["identifier"] == f"{test_project.key}-3"
+    assert first["identifier"] == f"{test_project.key}-1"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_creates_get_distinct_numbers(test_project, test_user):
+    """CHT-2325: concurrent creates in one project raced on the next
+    number and some failed on the identifier's unique index (a 500).
+    The number is now taken from the project's counter inside the
+    create's transaction."""
+    import asyncio
+    from app.schemas.issue import IssueCreate
+    from app.services.issue_service import IssueService
+
+    created = await asyncio.gather(*(
+        IssueService().create(IssueCreate(title=f"t{i}"), test_project, test_user.id) for i in range(15)
+    ))
+    numbers = sorted(issue.number for issue in created)
+    assert numbers == list(range(1, 16))
+
+
+@pytest.mark.asyncio
+async def test_the_counter_never_goes_below_existing_numbers(test_project, test_user):
+    """A project whose counter is behind its issues (old data, a move)
+    still gets a number past every existing one."""
+    from app.oxyde_models.issue import OxydeIssue
+    from app.oxyde_models.project import OxydeProject
+    from app.schemas.issue import IssueCreate
+    from app.services.issue_service import IssueService
+
+    await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier=f"{test_project.key}-40", number=40, title="old",
+    )
+    await OxydeProject.objects.filter(id=test_project.id).update(issue_count=3)
+    issue = await IssueService().create(IssueCreate(title="new"), test_project, test_user.id)
+    assert issue.identifier == f"{test_project.key}-41"

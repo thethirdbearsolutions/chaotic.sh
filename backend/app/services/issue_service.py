@@ -1412,20 +1412,29 @@ class IssueService:
         except Exception:
             logger.exception("Failed to settle children-closed entries for issue=%s", issue_id)
 
-    async def _get_next_issue_number_for_key(self, project_key: str) -> int:
-        """Get the next issue number for a project key: past every issue
-        with the key and every old identifier with it (CHT-2106)."""
+    async def _allocate_issue_number(self, project_id: str, project_key: str) -> int:
+        """Take the next issue number for a project, inside the create's
+        transaction.
+
+        Past every number the project has handed out: its counter
+        (projects.issue_count, a high-water mark that a delete never
+        lowers, so a deleted ticket's identifier is never reused,
+        CHT-2181), every issue with the key and every old identifier with
+        it (CHT-2106). One UPDATE reads and bumps the counter, so it takes
+        SQLite's write lock and concurrent creates get distinct numbers
+        instead of racing on the identifier's unique index (CHT-2325).
+        A create that fails rolls the counter back with it.
+        """
+        like = f"{project_key}-%"
         rows = await execute_raw(
-            "SELECT COALESCE(MAX(number), 0) as max_num FROM issues WHERE identifier LIKE ?",
-            [f"{project_key}-%"],
+            "UPDATE projects SET issue_count = MAX("
+            "COALESCE(issue_count, 0), "
+            "(SELECT COALESCE(MAX(number), 0) FROM issues WHERE identifier LIKE ?), "
+            "(SELECT COALESCE(MAX(number), 0) FROM issue_aliases WHERE identifier LIKE ?)"
+            ") + 1 WHERE id = ? RETURNING issue_count",
+            [like, like, project_id],
         )
-        top = rows[0]["max_num"]
-        alias_rows = await execute_raw(
-            "SELECT COALESCE(MAX(number), 0) AS max_num FROM issue_aliases WHERE identifier LIKE ?",
-            [f"{project_key}-%"],
-        )
-        top = max(top, alias_rows[0]["max_num"])
-        return top + 1
+        return rows[0]["issue_count"]
 
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
@@ -1502,10 +1511,9 @@ class IssueService:
             )
         for attempt in range(max_retries):
             try:
-                issue_number = await self._get_next_issue_number_for_key(project_key)
-                identifier = f"{project_key}-{issue_number}"
-
                 async with atomic():
+                    issue_number = await self._allocate_issue_number(project_id, project_key)
+                    identifier = f"{project_key}-{issue_number}"
                     if issue_in.parent_id:
                         # The API checked the parent's project before this
                         # transaction; an issue move can have taken the
@@ -1552,11 +1560,6 @@ class IssueService:
                             await OxydeIssueLabel.objects.create(
                                 issue_id=issue.id, label_id=label_id,
                             )
-
-                    # Update project issue_count
-                    await OxydeProject.objects.filter(id=project_id).update(
-                        issue_count=issue_number,
-                    )
 
                     # Log creation activity
                     await OxydeIssueActivity.objects.create(
