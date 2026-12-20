@@ -28,6 +28,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- A request to the API can no longer complete a sprint or reopen a completed one by editing it (`PATCH /api/sprints/{id}` with a `status`). That skipped everything `chaotic sprint close` does and left open issues on a finished sprint. Such a request now answers 409 and says what to do instead. Starting a planned sprint while none is active still works (CHT-2177).
 - A project no longer ends up with several "next" sprints when many requests reach it at once, for example agents all running `chaotic sprint create` together. The extra sprints used to stay in `chaotic sprint list` for good. The server upgrade removes existing duplicates (closing any that budget history refers to) and moves their issues and documents to the remaining one (CHT-2176).
 - `chaotic team accept-invite` now accepts a bare invitation token that starts with "-". Before, the CLI read such a token as an unknown option and refused it, unless you passed the full link or wrote `--` before the token. Usage errors from this command no longer print the token (CHT-2173).
 - In the web app, sidebar links now always open the page they name, in this tab's project. Before, a click could keep the last page's filter (Issues opened from the Inbox's Approvals showed only approvals) or switch to another tab's project, and Issues restoring your saved filters could switch it too (CHT-2160).

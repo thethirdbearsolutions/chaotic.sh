@@ -921,19 +921,203 @@ async def test_update_sprint_status(client, auth_headers, test_project, db):
     assert data["activated_at"] is not None
     assert data["closed_at"] is None
 
-    response = await client.patch(
-        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"status": "completed"},
-    )
-    assert response.status_code == 200
-    closed = response.json()
-    assert closed["activated_at"] == data["activated_at"], "activation stamp is written once"
-    assert closed["closed_at"] is not None
-
     # A non-transition PATCH (same status, or a rename) leaves both alone.
     response = await client.patch(
-        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"name": "renamed", "status": "completed"},
+        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"name": "renamed", "status": "active"},
     )
-    assert response.json()["closed_at"] == closed["closed_at"]
+    assert response.status_code == 200, response.text
+    assert response.json()["activated_at"] == data["activated_at"], "activation stamp is written once"
+    assert response.json()["closed_at"] is None
+
+
+@pytest.mark.parametrize("start,asked", [
+    (SprintStatus.ACTIVE, "completed"),
+    (SprintStatus.ACTIVE, "planned"),
+    (SprintStatus.COMPLETED, "active"),
+    (SprintStatus.COMPLETED, "planned"),
+    (SprintStatus.PLANNED, "completed"),
+])
+async def test_patch_refuses_status_changes_that_belong_to_close(client, auth_headers, test_project, start, asked):
+    """CHT-2177: completing or reopening a sprint by PATCH skipped
+    everything close does (rotation, limbo, moving open issues). Only
+    planned -> active is a PATCH; the rest are a 409 naming `sprint
+    close`, and nothing in the PATCH is written."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=start, budget=10,
+    )
+    issue = await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier=f"{test_project.key}-77", number=77,
+        title="open", sprint_id=sprint.id,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers,
+        json={"status": asked, "name": "renamed", "budget": 30},
+    )
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert "changes only by closing the active sprint" in detail
+    if start == SprintStatus.ACTIVE:
+        assert f"/api/sprints/{sprint.id}/close" in detail
+    before_updated = sprint.updated_at
+    await sprint.refresh()
+    assert (sprint.status, sprint.name, sprint.budget, sprint.budget_explicit) == (start, "S", 10, False)
+    assert sprint.closed_at is None
+    assert sprint.updated_at == before_updated
+    await issue.refresh()
+    assert issue.sprint_id == sprint.id
+
+
+async def test_patch_refuses_completing_a_sprint_in_limbo(client, auth_headers, test_project):
+    """A sprint in limbo is still ACTIVE: PATCH cannot complete it around
+    its rituals (CHT-2177, PR #709 review)."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.ACTIVE, limbo=True,
+    )
+    r = await client.patch(f"/api/sprints/{sprint.id}", headers=auth_headers, json={"status": "completed"})
+    assert r.status_code == 409, r.text
+    assert "chaotic ritual pending" in r.json()["detail"]
+    await sprint.refresh()
+    assert (sprint.status, sprint.limbo) == (SprintStatus.ACTIVE, True)
+
+
+async def test_resending_a_completed_status_is_a_no_op(client, auth_headers, test_project):
+    """The current status sent again is "leave it": a rename on a
+    completed sprint that also sends `completed` succeeds."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.COMPLETED,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers, json={"status": "completed", "name": "Renamed"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "completed" and r.json()["name"] == "Renamed"
+    assert r.json()["closed_at"] is None
+
+
+async def test_a_resent_status_never_undoes_a_rotation(test_project):
+    """PR #709 review I1: a PATCH read the sprint as PLANNED and resent
+    `planned` with a rename; a rotation activated the sprint before the
+    write. The rename lands and the sprint stays ACTIVE."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService
+
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED,
+    )
+    stale = await OxydeSprint.objects.get(id=sprint.id)
+    await OxydeSprint.objects.filter(id=sprint.id).update(status=SprintStatus.ACTIVE)
+    out = await SprintService().update(stale, SprintUpdate(status=SprintStatus.PLANNED, name="Renamed"))
+    assert (out.status, out.name) == (SprintStatus.ACTIVE, "Renamed")
+
+
+async def test_a_start_after_the_sprint_moved_on_is_refused(test_project):
+    """PR #709 review I1: the PATCH read the sprint as PLANNED, but it was
+    activated and closed before the write. Starting it is refused and
+    the sprint stays COMPLETED."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService, SprintStatusChangeError
+
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED,
+    )
+    stale = await OxydeSprint.objects.get(id=sprint.id)
+    await OxydeSprint.objects.filter(id=sprint.id).update(status=SprintStatus.COMPLETED)
+    with pytest.raises(SprintStatusChangeError):
+        await SprintService().update(stale, SprintUpdate(status=SprintStatus.ACTIVE, name="Renamed"))
+    await sprint.refresh()
+    assert (sprint.status, sprint.name) == (SprintStatus.COMPLETED, "S")
+
+
+async def test_a_start_that_hits_the_active_index_is_a_409_and_writes_nothing(
+    client, auth_headers, test_project, monkeypatch,
+):
+    """The pre-check passed, but another sprint is active at the write:
+    the conditional start hits the unique index, the answer is the
+    "already active" 409, and the rename and budget in the same PATCH
+    are rolled back with it (PR #709 re-review M2/M3)."""
+    from app.services.sprint_service import SprintService
+
+    async def saw_none(self, sprint):
+        return None
+
+    await OxydeSprint.objects.create(project_id=test_project.id, name="Now", status=SprintStatus.ACTIVE)
+    planned = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="Later", status=SprintStatus.PLANNED, budget=5,
+    )
+    monkeypatch.setattr(SprintService, "_another_active_sprint", saw_none)
+    r = await client.patch(
+        f"/api/sprints/{planned.id}", headers=auth_headers,
+        json={"status": "active", "name": "Renamed", "budget": 9},
+    )
+    assert r.status_code == 409, r.text
+    assert "already has an active sprint" in r.json()["detail"]
+    await planned.refresh()
+    assert (planned.status, planned.name, planned.budget, planned.budget_explicit) == (
+        SprintStatus.PLANNED, "Later", 5, False,
+    )
+
+
+async def test_resending_active_after_a_real_close_is_not_a_500(test_project):
+    """PR #709 re-review M3: the PATCH read the active sprint, then a real
+    close rotated it. Resending `active` with a rename keeps it completed
+    and saves the rename."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService
+
+    service = SprintService()
+    current, _ = await service.ensure_sprints_exist(test_project.id)
+    stale = await OxydeSprint.objects.get(id=current.id)
+    await service.close_sprint(current)
+    out = await service.update(stale, SprintUpdate(status=SprintStatus.ACTIVE, name="Renamed"))
+    assert (out.status, out.name) == (SprintStatus.COMPLETED, "Renamed")
+
+
+async def test_a_start_that_a_rotation_beat_applies_the_rest(test_project):
+    """PR #709 re-review M1: the PATCH read a planned sprint and asked to
+    start it; a rotation started it first. That is what was asked: no
+    409, and the rename is saved."""
+    from app.schemas.sprint import SprintUpdate
+    from app.services.sprint_service import SprintService
+
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED,
+    )
+    stale = await OxydeSprint.objects.get(id=sprint.id)
+    await OxydeSprint.objects.filter(id=sprint.id).update(status=SprintStatus.ACTIVE)
+    out = await SprintService().update(stale, SprintUpdate(status=SprintStatus.ACTIVE, name="Renamed"))
+    assert (out.status, out.name) == (SprintStatus.ACTIVE, "Renamed")
+
+
+async def test_a_refused_activation_writes_no_follow_default(client, auth_headers, test_project):
+    """The "already has an active sprint" 409 comes before the
+    budget_follows_default write, so it changes nothing (CHT-2177 loop)."""
+    await OxydeSprint.objects.create(project_id=test_project.id, name="Now", status=SprintStatus.ACTIVE)
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED, budget=7, budget_explicit=True,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers,
+        json={"status": "active", "budget_follows_default": True},
+    )
+    assert r.status_code == 409, r.text
+    assert "already has an active sprint" in r.json()["detail"]
+    await sprint.refresh()
+    assert (sprint.status, sprint.budget, sprint.budget_explicit) == (SprintStatus.PLANNED, 7, True)
+
+
+async def test_patch_refused_status_writes_no_follow_default(client, auth_headers, test_project):
+    """The refusal comes before budget_follows_default's own write
+    (CHT-2177): a refused PATCH changes nothing."""
+    sprint = await OxydeSprint.objects.create(
+        project_id=test_project.id, name="S", status=SprintStatus.PLANNED, budget=7, budget_explicit=True,
+    )
+    r = await client.patch(
+        f"/api/sprints/{sprint.id}", headers=auth_headers,
+        json={"status": "completed", "budget_follows_default": True},
+    )
+    assert r.status_code == 409, r.text
+    await sprint.refresh()
+    assert (sprint.status, sprint.budget, sprint.budget_explicit) == (SprintStatus.PLANNED, 7, True)
 
 
 @pytest.mark.asyncio

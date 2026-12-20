@@ -6,7 +6,9 @@ from app.api.deps import CurrentUser
 from app.api.visibility import visible_project, visible_sprint
 from app.schemas.sprint import SprintCreate, SprintUpdate, SprintResponse
 from app.schemas.budget_transaction import BudgetTransactionResponse
-from app.services.sprint_service import SprintAlreadyActiveError, SprintNotPlannedError, SprintService
+from app.services.sprint_service import (
+    SprintAlreadyActiveError, SprintNotPlannedError, SprintService, SprintStatusChangeError,
+)
 from app.enums import SprintStatus
 from app.oxyde_models.issue import OxydeBudgetTransaction
 from app.websocket import broadcast_sprint_event
@@ -131,7 +133,7 @@ async def update_sprint(
     except SprintNotPlannedError as e:
         # Activated between the check above and the write.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except SprintAlreadyActiveError as e:
+    except (SprintAlreadyActiveError, SprintStatusChangeError) as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     response = SprintResponse.model_validate(sprint, from_attributes=True)
     await broadcast_sprint_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
