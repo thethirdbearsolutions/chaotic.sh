@@ -786,6 +786,12 @@ class TestTeamAcceptInvite:
         (["{P}", "{P}"], "Got unexpected extra argument (<token>)"),  # plain token, too
         (["{S}", "--code"], "Option '--code' requires an argument"),
         (["{L}", "--code"], "Option '--code' requires an argument"),
+        # PR #707 re-review: a token inside something else is hidden too.
+        (["https://h.example/invite/{P}", "https://h.example/invite/{P}"],
+         "Got unexpected extra argument (https://h.example/invite/<token>)"),
+        (["{L}."], "No such option '<token>.'"),
+        (["{L}>"], "No such option '<token>>'"),
+        (["{P}.", "{P}."], "Got unexpected extra argument (<token>.)"),
     ])
     def test_accept_invite_usage_errors_never_print_the_token(self, cli_runner, args, shown):
         """PR #707 review: an extra argument, a token pasted twice or a
@@ -834,6 +840,19 @@ class TestTeamAcceptInvite:
         result = cli_runner.invoke(cli, ['team', 'accept-invite', token])
         assert result.exit_code == 0, result.output
         client.accept_invitation.assert_called_once_with(token)
+
+    def test_accept_invite_long_typo_is_shown_not_hidden(self, cli_runner):
+        """An option-shaped typo is the user's own text: it is shown, while
+        the token beside it is not (PR #707 re-review)."""
+        from cli.main import cli, client
+
+        client.accept_invitation = MagicMock()
+        result = cli_runner.invoke(cli, [
+            'team', 'accept-invite', '--json-output-please-and-thank-you-kindly', '-SECRETs' + 'a' * 35,
+        ])
+        assert result.exit_code == 2, result.output
+        assert "No such option '--json-output-please-and-thank-you-kindly'" in result.output
+        assert 'SECRET' not in result.output
 
     def test_accept_invite_double_dash_still_works(self, cli_runner):
         """The old workaround, `accept-invite -- <token>`, keeps working."""

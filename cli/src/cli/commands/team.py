@@ -175,6 +175,20 @@ _OPTION_SHAPED_RE = re.compile(r"-[-a-z0-9]*")
 _TOKEN_SHOWN = "<token>"
 
 
+_TOKEN_RUN_RE = re.compile(r"[A-Za-z0-9_-]{16,}")
+
+
+def _hide_tokens(message: str) -> str:
+    """`message` with every run of 16 or more token characters shown as
+    <token>, wherever it sits (a pasted link, a trailing "." from a
+    paste), except an option-shaped run such as a mistyped option name,
+    which the user needs to see (CHT-2173, PR #707 review)."""
+    return _TOKEN_RUN_RE.sub(
+        lambda m: m.group(0) if _OPTION_SHAPED_RE.fullmatch("-" + m.group(0).lstrip("-")) else _TOKEN_SHOWN,
+        message,
+    )
+
+
 class _AcceptInviteCommand(click.Command):
     """accept-invite's command (CHT-2173). Invitation tokens are URL-safe
     base64, so some start with "-", and Click would read one as an
@@ -184,10 +198,10 @@ class _AcceptInviteCommand(click.Command):
     back as LINK_OR_TOKEN afterwards. A typo such as ``--jsn`` is
     option-shaped, so it still gets Click's "No such option".
 
-    The token is a credential, so no usage error repeats it: any
-    token-shaped argument in a Click error message is shown as <token>
-    (an extra argument, a token pasted twice, a token after a
-    ``--code`` with no value)."""
+    The token is a credential, so no usage error repeats it: every run
+    of token characters in a Click error message that is not
+    option-shaped is shown as <token> (an extra argument, a token or
+    link pasted twice, a token with a trailing "." from a paste)."""
 
     def parse_args(self, ctx, args):
         takes_value = set()
@@ -198,7 +212,6 @@ class _AcceptInviteCommand(click.Command):
                 known.update(param.secondary_opts)
                 if not param.is_flag and not param.count:
                     takes_value.update(param.opts)
-        secrets_ = [a for a in args if INVITE_TOKEN_RE.fullmatch(a)]
         swapped, tokens, i = [], [], 0
         while i < len(args):
             arg = args[i]
@@ -219,9 +232,7 @@ class _AcceptInviteCommand(click.Command):
         try:
             rest = super().parse_args(ctx, swapped)
         except click.UsageError as e:
-            # Longest first, so a token inside another is not half-shown.
-            for secret in sorted(set(secrets_), key=len, reverse=True):
-                e.message = e.message.replace(secret, _TOKEN_SHOWN)
+            e.message = _hide_tokens(e.message)
             raise
         if tokens and ctx.params.get("invitation") == _TOKEN_SHOWN:
             ctx.params["invitation"] = tokens[0]
