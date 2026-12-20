@@ -250,6 +250,43 @@ class TestDocCreate:
         assert result.exit_code == 0, result.output
         assert '[Weird \\] ) a\\\\b](/document/d1)' in result.output
 
+    @pytest.mark.parametrize("title,text", [
+        ("**bold** `code` ~~x~~", "\\*\\*bold\\*\\* \\`code\\` \\~\\~x\\~\\~"),
+        ("Q&A <b> | !", "Q\\&A \\<b\\> \\| \\!"),
+        ("a\n\nb", "a b"),
+        ("   ", "Untitled"),
+    ])
+    def test_doc_create_link_text_is_escaped_like_the_web_app(self, cli_runner, title, text):
+        """The printed link's text is escaped as the web app's [[ picker
+        escapes it, so it renders as one link (PR #711 review I1)."""
+        from cli.main import cli, client
+
+        client.create_document = MagicMock(return_value={"id": "d1", "title": title})
+        result = cli_runner.invoke(cli, ['doc', 'create', 'x'])
+        assert result.exit_code == 0, result.output
+        assert f"[{text}](/document/d1)" in result.output
+
+    def test_link_text_specials_match_the_web_app(self):
+        """LINK_TEXT_SPECIALS stays in step with escapeLinkText in
+        frontend/src/doc-ref-syntax.js (PR #711 review I1)."""
+        import re as _re
+        from pathlib import Path as _Path
+        from cli.commands.doc import LINK_TEXT_SPECIALS
+
+        js = (_Path(__file__).resolve().parents[2] / "frontend" / "src" / "doc-ref-syntax.js").read_text()
+        m = _re.search(r"export function escapeLinkText[^{]*\{[^}]*?\.replace\(/\[([^/]*)\]/g", js, _re.S)
+        assert m, "escapeLinkText's character class not found"
+        js_chars = set(_re.sub(r"\\(.)", r"\1", m.group(1)))
+        assert js_chars == set(LINK_TEXT_SPECIALS)
+
+    def test_doc_create_without_an_id_prints_no_link(self, cli_runner):
+        from cli.main import cli, client
+
+        client.create_document = MagicMock(return_value={"title": "T"})
+        result = cli_runner.invoke(cli, ['doc', 'create', 'T'])
+        assert result.exit_code == 0, result.output
+        assert 'ID:' not in result.output and '/document/' not in result.output
+
     def test_doc_create_json_unchanged(self, cli_runner):
         """--json still prints only the document (CHT-2183)."""
         import json as _json
