@@ -1,5 +1,6 @@
 """Document management commands."""
 import sys
+from urllib.parse import quote
 
 import click
 from rich.markdown import Markdown
@@ -9,6 +10,21 @@ from ..markup import Table, esc, markup
 from ..principals import principal_markup
 from .shared import _client, console, status_color_markup, resolve_content_value, list_documents_or_own_project
 
+
+# Characters escaped in a markdown link's text. The same set as
+# escapeLinkText in frontend/src/doc-ref-syntax.js, which the web app's
+# [[ picker inserts, so a link printed here renders the same way
+# (tests/test_doc_commands.py checks that the two stay in step).
+LINK_TEXT_SPECIALS = "\\[]`*_~<>&!|"
+
+
+def markdown_link_text(title) -> str:
+    """`title` as the text of a markdown link: whitespace (line breaks
+    included, which would end the link) folds to one space, and every
+    character in LINK_TEXT_SPECIALS is backslash-escaped, so the title
+    shows as typed and the link stays one link (CHT-2183)."""
+    text = " ".join(str(title or "").split())
+    return "".join("\\" + c if c in LINK_TEXT_SPECIALS else c for c in text) or "Untitled"
 
 def _main():
     """Late-bind to cli.main for test mock compatibility."""
@@ -174,7 +190,14 @@ def register(cli):
             m.output_json(result)
             return
         scope = "sprint" if sprint_id else ("project" if project_id else "global")
-        console.print(f"[green]Document created ({esc(scope)}): {esc(result['title'])}[/green]")
+        console.print(f"[green]Document created ({esc(scope)}): {esc(result['title'])}[/green]", soft_wrap=True)
+        # The id is what links to it from markdown (CHT-2120), so say it
+        # here rather than send people to `doc list` (CHT-2183).
+        doc_id = result.get("id")
+        if doc_id:
+            console.print(f"ID: {esc(doc_id)}", highlight=False, soft_wrap=True)
+            link = f"[{markdown_link_text(result['title'])}](/document/{quote(str(doc_id), safe='')})"
+            console.print(f"[dim]Link it from markdown as[/dim] {esc(link)}", highlight=False, soft_wrap=True)
 
     @doc.command("show")
     @click.argument("document_id")
