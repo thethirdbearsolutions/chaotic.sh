@@ -16,6 +16,7 @@ import {
   confirmDeleteProject,
   viewProjectSettings,
   backToProjects,
+  resetBackToProjects,
   switchProjectSettingsTab,
   saveProjectSettingsGeneral,
   clearProjectSettingsState,
@@ -2146,6 +2147,7 @@ describe('backToProjects', () => {
     setCurrentTeam({ id: 'team-1' });
     setProjects([{ id: 'proj-1', name: 'P', key: 'TST' }]);
     back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    resetBackToProjects();
   });
 
   afterEach(() => {
@@ -2158,7 +2160,7 @@ describe('backToProjects', () => {
   it('goes back to the list it was opened from, adding no entry', async () => {
     realReplace.call(window.history, { view: 'projects' }, '', '/projects');
     await viewProjectSettings('proj-1');
-    expect(window.history.state.backToList).toBe(true);
+    expect(typeof window.history.state.backToList).toBe('string');
     const length = window.history.length;
     backToProjects();
     expect(back).toHaveBeenCalledTimes(1);
@@ -2190,6 +2192,47 @@ describe('backToProjects', () => {
     await viewProjectSettings('proj-1', { replace: true });
     backToProjects();
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('a mark from an earlier page load (a reload) opens the list instead of back()', async () => {
+    realReplace.call(window.history, { view: 'project-settings', backToList: 'p-older-load' }, '', '/projects/proj-1/settings');
+    await viewProjectSettings('proj-1', { replace: true });
+    expect(window.history.state.backToList).toBeUndefined();
+    backToProjects();
+    expect(back).not.toHaveBeenCalled();
+    expect(mockNavigateTo).toHaveBeenCalledWith('projects');
+  });
+
+  it('a second click before the browser goes back does nothing', async () => {
+    realReplace.call(window.history, { view: 'projects' }, '', '/projects');
+    await viewProjectSettings('proj-1');
+    backToProjects();
+    backToProjects();
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(mockNavigateTo).not.toHaveBeenCalled();
+  });
+
+  it('opens the list when back() did not leave settings', async () => {
+    vi.useFakeTimers();
+    try {
+      realReplace.call(window.history, { view: 'projects' }, '', '/projects');
+      await viewProjectSettings('proj-1');
+      backToProjects();
+      vi.advanceTimersByTime(1000);
+      expect(mockNavigateTo).toHaveBeenCalledWith('projects');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the entry project (CHT-2161) beside the mark', async () => {
+    realReplace.call(window.history, { view: 'projects' }, '', '/projects');
+    await viewProjectSettings('proj-1');
+    realReplace.call(window.history, { ...window.history.state, project: 'proj-1' }, '', window.location.href);
+    switchProjectSettingsTab('rules');
+    const state = window.history.state;
+    expect(typeof state.backToList).toBe('string');
+    expect(state.project).toBe('proj-1');
   });
 
   it('opens the list after a reload of a settings page not opened from it', async () => {

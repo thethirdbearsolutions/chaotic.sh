@@ -942,7 +942,7 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   if (!replace) saveScrollPosition();
   // Opened from the Projects list: "← Back to Projects" can then go back
   // to that entry, where it was scrolled, as browser Back does (CHT-2192).
-  const fromList = !replace && window.location.pathname === '/projects';
+  const startedOnList = !replace && window.location.pathname === '/projects';
   // Ensure projects are loaded
   if (projects.length === 0) {
     await loadProjects();
@@ -980,7 +980,12 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   const state = settingsHistoryState(projectId, tab);
   // A replace (Back/Forward onto this entry, a reload) keeps the mark the
   // entry was pushed with: the list entry is still behind it.
-  if (fromList || (replace && window.history.state?.backToList)) state.backToList = true;
+  // Marked with this page load's id: after a reload the list's page is
+  // gone, and back() would load the whole app again (PR #719 review 1).
+  // Re-checked here, after the awaits above, so a navigation meanwhile
+  // can't mark an entry with no list behind it (review 3).
+  const fromList = startedOnList && window.location.pathname === '/projects';
+  if (fromList || (replace && window.history.state?.backToList === PAGE_LOAD)) state.backToList = PAGE_LOAD;
   const url = settingsUrl(projectId, state.tab);
   // A replace keeps the project the entry recorded (CHT-2161).
   if (replace) window.history.replaceState(keepEntryProject(state), '', url);
@@ -990,11 +995,28 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
 }
 
 export function backToProjects() {
-  if (window.history.state?.backToList && window.location.pathname.endsWith('/settings')) {
+  if (backPending) return; // a second click before the browser went back (review 4)
+  if (window.history.state?.backToList === PAGE_LOAD && window.location.pathname.endsWith('/settings')) {
+    backPending = true;
+    const settingsPath = window.location.pathname;
     window.history.back();
+    // If the browser no longer has the list entry, nothing happens: open it.
+    setTimeout(() => {
+      backPending = false;
+      if (window.location.pathname === settingsPath) navigateTo('projects');
+    }, 1000);
   } else {
     navigateTo('projects');
   }
+}
+
+// This page load's id, carried by a settings entry opened from the list.
+const PAGE_LOAD = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+let backPending = false;
+
+/** For tests: forget a pending Back. */
+export function resetBackToProjects() {
+  backPending = false;
 }
 
 const SETTINGS_TABS = ['general', 'rules', 'sprint-rituals', 'close-rituals', 'claim-rituals'];
@@ -1026,7 +1048,7 @@ export function switchProjectSettingsTab(tabName) {
   const id = currentSettingsProjectId;
   if (id && window.location.pathname === `/projects/${encodeURIComponent(id)}/settings`) {
     const tabState = settingsHistoryState(id, tabName);
-    if (window.history.state?.backToList) tabState.backToList = true;
+    if (window.history.state?.backToList) tabState.backToList = window.history.state.backToList;
     window.history.replaceState(keepEntryProject(tabState), '', settingsUrl(id, tabName));
   }
 
