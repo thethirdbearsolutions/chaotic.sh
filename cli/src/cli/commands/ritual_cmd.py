@@ -33,19 +33,27 @@ CONDITIONS_HELP = (
 )
 
 
-def _resolve_prompt(ctx, param, value):
-    """RITUAL_PROMPT as @FILE or - (CHT-2190). A prompt that starts with an
-    @mention ("@bob please review ...") is text, not a file: only an @
-    followed by a path with no whitespace reads a file. A file or stdin
-    that is empty is refused here, naming where it came from."""
-    if isinstance(value, str) and value.startswith("@") and not value.startswith("@@") \
-            and any(c.isspace() for c in value):
-        return value
-    resolved = resolve_content_value(ctx, param, value)
-    if value not in (None, "") and resolved is not value and not (resolved or "").strip():
-        source = "stdin" if value == "-" else repr(value[1:])
+def _read_prompt_file(path: str) -> str:
+    """The prompt in --prompt-file PATH, or stdin for "-" (CHT-2190). Read
+    exactly, bar trailing newlines (a file or heredoc ends with one, a
+    typed prompt doesn't). Empty is refused, naming where it came from."""
+    if path == "-":
+        if sys.stdin.isatty():
+            click.echo("Reading the prompt from stdin; end it with Ctrl-D.", err=True)
+        text, source = sys.stdin.read(), "stdin"
+    else:
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except UnicodeDecodeError as exc:
+            raise click.UsageError(f"Could not read --prompt-file {path!r}: not valid UTF-8 text ({exc})")
+        except OSError as exc:
+            raise click.UsageError(f"Could not read --prompt-file {path!r}: {exc.strerror or exc}")
+        source = repr(path)
+    text = text.rstrip("\n")
+    if not text.strip():
         raise click.UsageError(f"The prompt read from {source} is empty.")
-    return resolved
+    return text
 
 
 def _parse_conditions(conditions: str) -> dict:
@@ -456,7 +464,9 @@ def register(cli):
 
     @ritual.command("create")
     @click.argument("name")
-    @click.argument("ritual_prompt", callback=_resolve_prompt)
+    @click.argument("ritual_prompt", required=False)
+    @click.option("--prompt-file", "prompt_file", metavar="PATH",
+                  help="Read the prompt from PATH (- for stdin) instead of RITUAL_PROMPT: safe for `backticks` and $VARS")
     @click.option("--mode", default="auto", type=click.Choice(["auto", "review", "gate"]),
                   help="Approval mode: auto (agent clears), review (human approves), gate (human only)")
     @click.option("--trigger", default="every_sprint", type=click.Choice(["every_sprint", "ticket_close", "ticket_claim"]),
@@ -472,7 +482,7 @@ def register(cli):
     @_main().json_option
     @_main().require_project
     @_main().handle_error
-    def ritual_create(name, ritual_prompt, mode, trigger, note_required, artifact, group, weight, percentage, conditions):
+    def ritual_create(name, ritual_prompt, prompt_file, mode, trigger, note_required, artifact, group, weight, percentage, conditions):
         """Create a new ritual for the project.
 
         Triggers:
@@ -493,14 +503,12 @@ def register(cli):
 
         \b
         Prompt text:
-          RITUAL_PROMPT may be @FILE to read the prompt from a file, or -
-          to read it from stdin. Prefer these when the prompt has
+          Give the prompt as RITUAL_PROMPT, or with --prompt-file PATH
+          (--prompt-file - reads stdin). Use the file when the prompt has
           `backticks` or $VARIABLES: inside "double quotes" the shell runs
-          `...` as a command, expands $VARIABLES, and puts the results
-          into the prompt. Single quotes work for a prompt without an
-          apostrophe. A prompt starting with an @mention ("@bob please
-          ...") is text; start it with @@ if it has no space. The same
-          applies to `ritual update --prompt`.
+          `...` as a command and expands $VARIABLES before chaotic sees
+          them. Single quotes work for a prompt without an apostrophe.
+          `ritual update` takes --prompt-file too.
 
         \b
         Conditions:
@@ -508,6 +516,10 @@ def register(cli):
           '{"estimate__gte": 3}' for tickets of 3 points or more. Change
           them later with `ritual update --conditions`.
         """
+        if (ritual_prompt is None) == (prompt_file is None):
+            raise click.UsageError("Give the prompt as RITUAL_PROMPT or with --prompt-file, not both.")
+        if prompt_file is not None:
+            ritual_prompt = _read_prompt_file(prompt_file)
         m = _main()
         project_id = m.get_current_project()
         parsed_conditions = _parse_conditions(conditions) if conditions is not None else None
@@ -560,7 +572,9 @@ def register(cli):
     @ritual.command("update")
     @click.argument("ritual_name")
     @click.option("--prompt", "new_prompt", callback=resolve_content_value,
-                  help="New prompt text; @FILE reads it from a file and - from stdin (safe for `backticks`)")
+                  help="New prompt text; @FILE reads it from a file and - from stdin")
+    @click.option("--prompt-file", "prompt_file", metavar="PATH",
+                  help="Read the new prompt from PATH (- for stdin): safe for `backticks` and $VARS")
     @click.option("--name", "new_name", help="New name for the ritual")
     @click.option("--mode", type=click.Choice(["auto", "review", "gate"]),
                   help="New approval mode")
@@ -574,7 +588,7 @@ def register(cli):
     @click.option("--conditions", help=CONDITIONS_HELP + " Use '{}' to clear.")
     @_main().require_project
     @_main().handle_error
-    def ritual_update(ritual_name, new_prompt, new_name, mode, note_required, artifact, group, weight, percentage, conditions):
+    def ritual_update(ritual_name, new_prompt, prompt_file, new_name, mode, note_required, artifact, group, weight, percentage, conditions):
         """Update a ritual's prompt, name, mode, group or conditions.
 
         RITUAL_NAME is the current name of the ritual to update.
@@ -600,6 +614,10 @@ def register(cli):
 
         # Build update kwargs
         kwargs = {}
+        if new_prompt is not None and prompt_file is not None:
+            raise click.UsageError("Give --prompt or --prompt-file, not both.")
+        if prompt_file is not None:
+            new_prompt = _read_prompt_file(prompt_file)
         if new_prompt:
             kwargs["prompt"] = new_prompt
         if new_name:
