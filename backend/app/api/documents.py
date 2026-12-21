@@ -341,14 +341,16 @@ async def link_document_to_issue(
         )
 
     try:
-        await document_service.link_issue(document_id, issue_id)
+        created = await document_service.link_issue(document_id, issue_id)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    # Open issue, epic and document pages list the links (CHT-2187).
-    await broadcast_document_link_event(
-        document.team_id, "linked", {"document_id": document.id, "issue_id": issue.id},
-        project_ids=[document.project_id, issue_project.id],
-    )
+    # Open issue, epic and document pages list the links (CHT-2187); a
+    # link that already existed changes nothing to tell them.
+    if created:
+        await broadcast_document_link_event(
+            document.team_id, "linked", {"document_id": document.id, "issue_id": issue.id},
+            project_ids=[document.project_id, issue_project.id],
+        )
     return DocumentLinkedResponse(message="Document linked to issue")
 
 
@@ -371,11 +373,11 @@ async def unlink_document_from_issue(
             detail="Document and issue must be in the same team",
         )
 
-    await document_service.unlink_issue(document_id, issue_id)
-    await broadcast_document_link_event(
-        document.team_id, "unlinked", {"document_id": document.id, "issue_id": issue.id},
-        project_ids=[document.project_id, issue_project.id],
-    )
+    if await document_service.unlink_issue(document_id, issue_id):
+        await broadcast_document_link_event(
+            document.team_id, "unlinked", {"document_id": document.id, "issue_id": issue.id},
+            project_ids=[document.project_id, issue_project.id],
+        )
 
 
 # ============================================================================

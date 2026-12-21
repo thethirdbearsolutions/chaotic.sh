@@ -99,6 +99,9 @@ async def test_rest_writes_tag_their_broadcasts(
     await ok("POST", f"/api/documents/{doc['id']}/issues/{a['id']}", 201)
     await ok("DELETE", f"/api/documents/{doc['id']}/issues/{a['id']}", 204)
     await ok("POST", f"/api/documents/{team_doc['id']}/issues/{a['id']}", 201)
+    # A link that already exists, or an unlink of none, broadcasts nothing.
+    await ok("POST", f"/api/documents/{team_doc['id']}/issues/{a['id']}", 201)
+    await ok("DELETE", f"/api/documents/{doc['id']}/issues/{a['id']}", 204)
 
     await ok("PATCH", f"/api/sprints/{sprint['id']}", json={"name": "renamed"})
     await ok("POST", f"/api/sprints/{sprint['id']}/close")

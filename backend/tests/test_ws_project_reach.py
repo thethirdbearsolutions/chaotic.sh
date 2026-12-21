@@ -95,6 +95,7 @@ class TestManagerFiltersByReach:
         assert [m_["data"]["n"] for m_ in _sent(wide)] == [1, 2]
         assert [m_["data"]["n"] for m_ in _sent(p1)] == [1]
         p2.send_json.assert_not_awaited()
+        assert _sent(wide)[1]["project_id"] is None  # across projects: no single one
 
     async def test_a_document_link_reaches_a_confined_socket_only_within_its_project(self, monkeypatch):
         """CHT-2187: named like a relation, a team document as None."""

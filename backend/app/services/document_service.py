@@ -345,8 +345,9 @@ class DocumentService:
 
         return issues
 
-    async def link_issue(self, document_id: str, issue_id: str) -> None:
-        """Link a document to an issue."""
+    async def link_issue(self, document_id: str, issue_id: str) -> bool:
+        """Link a document to an issue. True when a link was made, False
+        when it already existed (CHT-2187: nothing to broadcast then)."""
         # Verify document and issue belong to the same team
         doc = await OxydeDocument.objects.get_or_none(id=document_id)
         if not doc:
@@ -367,18 +368,20 @@ class DocumentService:
             document_id=document_id, issue_id=issue_id
         ).first()
         if existing:
-            return  # Already linked
+            return False  # Already linked
 
         await OxydeDocumentIssue.objects.create(
             document_id=document_id,
             issue_id=issue_id,
         )
+        return True
 
-    async def unlink_issue(self, document_id: str, issue_id: str) -> None:
-        """Unlink a document from an issue."""
-        await OxydeDocumentIssue.objects.filter(
+    async def unlink_issue(self, document_id: str, issue_id: str) -> bool:
+        """Unlink a document from an issue. True when a link was removed."""
+        deleted = await OxydeDocumentIssue.objects.filter(
             document_id=document_id, issue_id=issue_id
         ).delete()
+        return bool(deleted)
 
     async def get_linked_documents_for_issue(self, issue_id: str) -> list[OxydeDocument]:
         """Get documents linked to an issue."""
