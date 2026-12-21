@@ -148,3 +148,33 @@ def test_update_reads_the_file_before_any_request(cli_runner, tmp_path):
     result = cli_runner.invoke(cli, ["ritual", "update", "retro", "--prompt-file", str(tmp_path / "nope.md")])
     assert result.exit_code == 2
     client.get_rituals.assert_not_called()
+
+
+def test_stdin_from_a_terminal_hints_how_to_end_it_on_stderr(monkeypatch, capsys):
+    """PR #717 re-review N4: reading the prompt from an interactive stdin
+    says how to end it, on stderr, so --json stdout stays clean."""
+    import io
+    import sys
+
+    from cli.commands.ritual_cmd import _read_prompt_file
+
+    class TtyStdin(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(sys, "stdin", TtyStdin(PROMPT + "\n"))
+    assert _read_prompt_file("-") == PROMPT
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "Ctrl-D" in err
+
+
+def test_piped_stdin_gets_no_hint(monkeypatch, capsys):
+    import io
+    import sys
+
+    from cli.commands.ritual_cmd import _read_prompt_file
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(PROMPT))
+    assert _read_prompt_file("-") == PROMPT
+    assert capsys.readouterr().err == ""
