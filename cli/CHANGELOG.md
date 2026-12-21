@@ -34,6 +34,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Canceling a ticket whose start or close is waiting on rituals now ends that wait, and its history says so: "Canceled the pending close (ticket canceled)". The web app's activity also shows why a pending close ended when a ritual was deleted. Applies to `chaotic issue cancel`, the web app and MCP `issue_update`; `chaotic activity` shows such rows as "pending close (ticket canceled)" (CHT-2193).
 - In the web app, "← Back to Projects" on a project's settings now works like the browser's Back button when you came from the Projects list: the list opens where you were scrolled, and pressing Back afterwards no longer returns to settings (CHT-2192).
 - With several CLI profiles and none chosen, `--help` on any command now prints its help instead of asking you to pick a profile; real commands still refuse until you choose one (CHT-2185).
 - Creating issues no longer fails with a server error when several people or agents create issues in the same project at once, whether from the CLI, the web app or the MCP tools. Before, about one create in twenty failed (CHT-2325).

@@ -238,6 +238,16 @@ class TestSprintRowsInTheActivityTable:
         assert activity_details({"field_name": "status", "old_value": "todo", "new_value": "done"}) == "status: todo \u2192 done"
         assert activity_details({"activity_type": "created"}) == ""
 
+    def test_intent_rows_read_as_words_not_ids(self):
+        """CHT-2193: the reason, never the requester's id."""
+        from cli.commands.issue_cmd import activity_details
+        assert activity_details({"activity_type": "intent_canceled", "field_name": "ticket canceled",
+                                 "old_value": "7cf29597-uuid", "new_value": "close"}) == "pending close (ticket canceled)"
+        assert activity_details({"activity_type": "intent_canceled", "new_value": "claim"}) == "pending start"
+        assert activity_details({"activity_type": "intent_canceled",
+                                 "new_value": "ritual 'r' deleted"}) == "pending close (ritual 'r' deleted)"
+        assert activity_details({"activity_type": "intent_opened", "new_value": "close"}) == "pending close"
+
 
     def test_a_sprint_name_with_markup_does_not_crash_the_table(self, cli_runner):
         from cli.main import cli, client
