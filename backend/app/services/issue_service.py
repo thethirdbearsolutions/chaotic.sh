@@ -304,6 +304,10 @@ _PARENT_WALK_LIMIT = 1000
 # Statuses after which a ticket is closed (done or abandoned).
 CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 
+# The reason an INTENT_CANCELED row gives when its ticket was canceled
+# (CHT-2193); the feeds show it after "Canceled the pending close".
+TICKET_CANCELED_REASON = "ticket canceled"
+
 
 class ParentProjectChangedError(Exception):
     """The new issue's parent was moved to another project after the
@@ -604,7 +608,8 @@ class IssueService:
         await intent.save(update_fields={"requested_at"})
 
     async def _cancel_intent(
-        self, intent: "OxydeTicketLimbo", canceled_by_id: str,
+        self, intent: "OxydeTicketLimbo", canceled_by_id: str | None,
+        reason: str | None = None,
     ) -> None:
         """Cancel an open intent: scrub its outstanding blockers,
         stamp the parent cleared, and record INTENT_CANCELED activity.
@@ -646,6 +651,9 @@ class IssueService:
                 # intent was canceled (PR #261 review finding 3).
                 old_value=intent.requested_by_id,
                 new_value=limbo_type_value,
+                # Why it ended, when not a takeover (CHT-2193): the feeds
+                # show it after "Canceled the pending close".
+                field_name=reason,
             )
         except Exception:
             logger.exception(
@@ -935,6 +943,9 @@ class IssueService:
         `field_name` is by convention an issue column name (status,
         priority, sprint_id), and downstream consumers filter/group on
         that. Putting "claim"/"close" there would pollute those buckets.
+        One exception: an INTENT_CANCELED row carries its reason
+        ("ticket canceled", "ritual 'x' deleted") in `field_name`
+        (CHT-2193); the web feed and `chaotic activity` read it so.
         """
         try:
             await OxydeIssueActivity.objects.create(
@@ -1174,6 +1185,27 @@ class IssueService:
             return
 
         if issue.status == new_status:
+            return
+
+        if issue.status == IssueStatus.CANCELED:
+            # A canceled ticket is not claimed or closed by its rituals
+            # clearing: the intent ends instead (PR #720 review 1). Covers
+            # a ticket canceled while its intent was open before CHT-2193.
+            intents = await OxydeTicketLimbo.objects.filter(
+                issue_id=issue.id, limbo_type=limbo_type,
+            ).all()
+            for intent in [i for i in intents if i.id == intent_id] or intents[-1:]:
+                intent.cleared_at = intent.cleared_at or datetime.now(timezone.utc)
+                await intent.save(update_fields={"cleared_at"})
+                await OxydeIssueActivity.objects.create(
+                    issue_id=issue.id, user_id=user_id,
+                    activity_type=ActivityType.INTENT_CANCELED,
+                    new_value=limbo_type.value, field_name=TICKET_CANCELED_REASON,
+                )
+            await self._broadcast_intent_event(
+                issue, user_id, limbo_type, ActivityType.INTENT_CANCELED,
+                extra={"reason": TICKET_CANCELED_REASON},
+            )
             return
 
         # A cleared CLAIM intent is a claim by whoever opened it
@@ -1943,6 +1975,7 @@ class IssueService:
             # lease (CHT-2011).
             update_data["lease_expires_at"] = None
 
+        canceled_intents: list = []
         # Apply field updates
         update_data["updated_at"] = datetime.now(timezone.utc)
         for field, value in update_data.items():
@@ -2039,6 +2072,30 @@ class IssueService:
             # Deduct from sprint budget inside transaction (CHT-974 review fix)
             if needs_budget_deduction:
                 await self._deduct_from_sprint_budget(issue, user_id)
+
+            # A canceled ticket will never be claimed or closed: an intent
+            # still waiting on its rituals ends here, saying so (CHT-2193).
+            # Canceled again (canceled -> canceled) sweeps too: a ticket
+            # canceled before this rule may still hold one (PR #720 review 1).
+            if update_data.get("status") == IssueStatus.CANCELED:
+                for intent in await OxydeTicketLimbo.objects.filter(
+                    issue_id=issue.id, cleared_at=None,
+                ).all():
+                    await self._cancel_intent(intent, user_id, reason=TICKET_CANCELED_REASON)
+                    canceled_intents.append(intent)
+
+        if canceled_intents:
+            for intent in canceled_intents:
+                await self._broadcast_intent_event(
+                    issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
+                    extra={"intent_initiator_id": intent.requested_by_id, "reason": TICKET_CANCELED_REASON},
+                )
+            # Nothing on the ticket waits on a decision now (as force-clear).
+            try:
+                from app.services.inbox_service import InboxService
+                await InboxService().resolve_for_issue(issue.id, decisions_only=True)
+            except Exception:
+                logger.exception("Failed to resolve inbox entries after cancel issue=%s", issue.id)
 
         # The epic(s) this ticket belongs to, or belonged to, may move
         # (CHT-1901); and an epic told to follow its children again, or

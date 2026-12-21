@@ -591,7 +591,6 @@ registerActions({
     'showCreateAgentModal': () => showCreateAgentModal(),
     'resetOnboarding': () => resetOnboarding(),
     'logout': () => logout(),
-    'navigateToProjects': () => navigateTo('projects'),
 });
 
 /**

@@ -456,7 +456,10 @@ class TestSoftDeleteHandling:
             activity_type=ActivityType.INTENT_CANCELED.name,
         ).all()
         assert len(activities) == 1
-        assert "deleted" in (activities[0].new_value or "")
+        # The limbo type in new_value like every INTENT_CANCELED row, the
+        # reason in field_name (CHT-2193).
+        assert activities[0].new_value == "close"
+        assert "deleted" in (activities[0].field_name or "")
 
     @pytest.mark.asyncio
     async def test_soft_delete_keeps_intent_open_when_other_blockers_remain(
