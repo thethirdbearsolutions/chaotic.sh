@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 
 // Set up DOM environment
@@ -15,7 +15,10 @@ import {
     renderConditionBuilder,
     collectConditions,
     FIELD_OPERATORS,
-    OPERATOR_LABELS
+    OPERATOR_LABELS,
+    ENUM_VALUES,
+    toggleValueInput,
+    updateOperatorOptions,
 } from './rituals.js';
 
 describe('rituals.js', () => {
@@ -42,8 +45,8 @@ describe('rituals.js', () => {
             expect(OPERATOR_LABELS.gte).toBe('>=');
             expect(OPERATOR_LABELS.lte).toBe('<=');
             expect(OPERATOR_LABELS.eq).toBe('equals');
-            expect(OPERATOR_LABELS.in).toBe('in (comma-separated)');
-            expect(OPERATOR_LABELS.contains).toBe('contains');
+            expect(OPERATOR_LABELS.in).toBe('is any of (comma-separated)');
+            expect(OPERATOR_LABELS.contains).toBe('has all of (comma-separated)');
             expect(OPERATOR_LABELS.isnull).toBe('is empty');
         });
     });
@@ -241,6 +244,73 @@ describe('rituals.js', () => {
                 'estimate__gte': 3,
                 'priority__in': ['high', 'urgent']
             });
+        });
+    });
+
+    describe('value controls (CHT-2189)', () => {
+        afterEach(() => { document.body.innerHTML = ''; });
+
+        it('keeps a stored "is empty: false" through an edit and save', () => {
+            document.body.innerHTML = renderConditionBuilder({ estimate__isnull: false });
+            expect(document.querySelector('.condition-bool').value).toBe('false');
+            expect(collectConditions()).toEqual({ estimate__isnull: false });
+        });
+
+        it('saves true for "is empty: yes"', () => {
+            document.body.innerHTML = renderConditionBuilder({ estimate__isnull: true });
+            expect(document.querySelector('.condition-bool').value).toBe('true');
+            expect(collectConditions()).toEqual({ estimate__isnull: true });
+        });
+
+        it.each([
+            ['priority', 'high', 'urgent'],
+            ['status', 'in_review', 'done'],
+            ['issue_type', 'tech_debt', 'bug'],
+        ])('offers the real %s values for equals', (field, stored, other) => {
+            document.body.innerHTML = renderConditionBuilder({ [`${field}__eq`]: stored });
+            const select = document.querySelector('select.condition-value');
+            const values = [...select.options].map(o => o.value);
+            expect(values).toEqual(ENUM_VALUES[field].values);
+            expect(select.value).toBe(stored);
+            select.value = other;
+            expect(collectConditions()).toEqual({ [`${field}__eq`]: other });
+        });
+
+        it('shows a stored value it does not know instead of replacing it', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__eq: 'critical' });
+            const select = document.querySelector('select.condition-value');
+            expect(select.value).toBe('critical');
+            expect(select.options[0].textContent).toContain('unknown');
+        });
+
+        it('refuses an unknown value in an "is any of" list before saving', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__in: ['high'] });
+            document.querySelector('.condition-value').value = 'high, High';
+            expect(() => collectConditions()).toThrow('Unknown priority');
+            expect(document.getElementById('condition-error').textContent).toContain('"High"');
+        });
+
+        it('swaps the value control when the operator changes', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__eq: 'high' });
+            const op = document.querySelector('.condition-operator');
+            op.value = 'isnull';
+            toggleValueInput(0);
+            expect(document.querySelector('.condition-bool')).not.toBeNull();
+            expect(document.querySelector('.condition-value')).toBeNull();
+            op.value = 'in';
+            toggleValueInput(0);
+            expect(document.querySelector('input.condition-value')).not.toBeNull();
+        });
+
+        it('switching field to priority offers its list', () => {
+            document.body.innerHTML = renderConditionBuilder({ estimate__eq: 3 });
+            document.querySelector('.condition-field').value = 'priority';
+            updateOperatorOptions(0);
+            expect(document.querySelector('select.condition-value')).not.toBeNull();
+        });
+
+        it('explains "is any of" and "has all of"', () => {
+            expect(renderConditionBuilder(null)).toContain('needs every listed label');
         });
     });
 });

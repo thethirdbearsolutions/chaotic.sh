@@ -2,8 +2,9 @@
  * Rituals module - condition builder UI components
  */
 
-import { escapeAttr } from './utils.js';
+import { escapeAttr, escapeHtml, formatStatus, formatPriority, formatIssueType } from './utils.js';
 import { registerActions } from './event-delegation.js';
+import { STATUS_ORDER, PRIORITY_OPTIONS, ISSUE_TYPE_OPTIONS } from './constants.js';
 
 // Supported fields and their valid operators
 const FIELD_OPERATORS = {
@@ -16,12 +17,55 @@ const FIELD_OPERATORS = {
 
 const OPERATOR_LABELS = {
     eq: 'equals',
-    in: 'in (comma-separated)',
+    in: 'is any of (comma-separated)',
     gte: '>=',
     lte: '<=',
-    contains: 'contains',
+    contains: 'has all of (comma-separated)',
     isnull: 'is empty'
 };
+
+// The values a priority, status or issue type can take (CHT-2189): an
+// "equals" row picks one from a list, an "is any of" row is checked
+// against it before saving, so a typo is caught here, not as a 422.
+const ENUM_VALUES = {
+    priority: { values: PRIORITY_OPTIONS, label: formatPriority },
+    status: { values: STATUS_ORDER, label: formatStatus },
+    issue_type: { values: ISSUE_TYPE_OPTIONS, label: formatIssueType },
+};
+
+/**
+ * The value control of one row: a yes/no choice for "is empty", a list of
+ * the real values for an enum "equals", else a text box.
+ */
+function renderValueControl(rowId, field, operator, value) {
+    if (operator === 'isnull') {
+        // false is "has a value": kept as stored, not turned into true (CHT-2189).
+        const isFalse = value === false;
+        return `<select class="condition-bool" id="condition-bool-${rowId}" aria-label="Is empty">
+                <option value="true"${isFalse ? '' : ' selected'}>yes</option>
+                <option value="false"${isFalse ? ' selected' : ''}>no (has a value)</option>
+            </select>`;
+    }
+    const enumField = ENUM_VALUES[field];
+    if (enumField && operator === 'eq') {
+        const current = value == null ? '' : String(value);
+        const known = enumField.values.includes(current);
+        const options = enumField.values.map(v =>
+            `<option value="${escapeAttr(v)}"${v === current ? ' selected' : ''}>${escapeHtml(enumField.label(v))}</option>`
+        );
+        if (current && !known) {
+            // A stored value the app does not know is shown, not silently replaced.
+            options.unshift(`<option value="${escapeAttr(current)}" selected>${escapeHtml(current)} (unknown)</option>`);
+        }
+        return `<select class="condition-value" id="condition-value-${rowId}" aria-label="Value">${options.join('')}</select>`;
+    }
+    const display = value === true || value === false ? '' : (Array.isArray(value) ? value.join(', ') : (value ?? ''));
+    let placeholder = 'Value';
+    if (enumField && operator === 'in') placeholder = `e.g. ${enumField.values.slice(1, 3).join(', ')}`;
+    else if (operator === 'contains') placeholder = 'label names, e.g. backend, security';
+    else if (field === 'estimate') placeholder = 'Number';
+    return `<input type="text" class="condition-value" id="condition-value-${rowId}" value="${escapeAttr(String(display))}" placeholder="${escapeAttr(placeholder)}" aria-label="Value">`;
+}
 
 let conditionRowCounter = 0;
 
@@ -46,7 +90,7 @@ function renderConditionBuilder(conditions) {
                 ${rowsHtml}
             </div>
             <button type="button" class="btn btn-secondary btn-small" data-action="add-condition-row">+ Add Condition</button>
-            <p class="form-help">Filter which tickets this ritual applies to.</p>
+            <p class="form-help">Filter which tickets this ritual applies to. "Is any of" matches a ticket with one of the values; "has all of" needs every listed label.</p>
             <p id="condition-error" class="form-error" style="display: none; color: #e53e3e;"></p>
         </div>
     `;
@@ -66,9 +110,7 @@ function renderConditionRow(field = '', operator = '', value = '') {
         `<option value="${op}" ${op === operator ? 'selected' : ''}>${OPERATOR_LABELS[op]}</option>`
     ).join('');
 
-    // Handle boolean values for isnull - don't display them
-    const displayValue = value === true ? '' : (Array.isArray(value) ? value.join(',') : (value ?? ''));
-    const hideValue = operator === 'isnull';
+    const shownOperator = operator || operators[0];
 
     return `
         <div class="condition-row" id="condition-row-${rowId}">
@@ -79,7 +121,7 @@ function renderConditionRow(field = '', operator = '', value = '') {
             <select class="condition-operator" id="condition-operator-${rowId}" data-action="toggle-value-input" data-row-id="${rowId}">
                 ${operatorOptions}
             </select>
-            <input type="text" class="condition-value" id="condition-value-${rowId}" value="${escapeAttr(String(displayValue))}" placeholder="Value"${hideValue ? ' style="display: none;"' : ''}>
+            <span class="condition-value-slot" id="condition-value-slot-${rowId}">${renderValueControl(rowId, field, shownOperator, value)}</span>
             <button type="button" class="btn btn-secondary btn-small" data-action="remove-condition-row" data-row-id="${rowId}">&times;</button>
         </div>
     `;
@@ -130,15 +172,17 @@ function updateOperatorOptions(rowId) {
 }
 
 /**
- * Show/hide value input based on operator (isnull doesn't need value)
+ * Swap the row's value control for the one its field and operator need,
+ * keeping a typed value when the new control can show it.
  */
 function toggleValueInput(rowId) {
-    const operatorSelect = document.getElementById(`condition-operator-${rowId}`);
-    const valueInput = document.getElementById(`condition-value-${rowId}`);
-
-    if (operatorSelect && valueInput) {
-        valueInput.style.display = operatorSelect.value === 'isnull' ? 'none' : '';
-    }
+    const row = document.getElementById(`condition-row-${rowId}`);
+    const slot = document.getElementById(`condition-value-slot-${rowId}`);
+    if (!row || !slot) return;
+    const field = row.querySelector('.condition-field')?.value || '';
+    const operator = row.querySelector('.condition-operator')?.value || '';
+    const previous = slot.querySelector('.condition-value')?.value;
+    slot.innerHTML = renderValueControl(rowId, field, operator, previous || '');
 }
 
 /**
@@ -200,10 +244,17 @@ function collectConditions() {
         seenKeys.add(key);
 
         if (operator === 'isnull') {
-            conditions[key] = true;
+            // "no (has a value)" saves false (CHT-2189).
+            conditions[key] = row.querySelector('.condition-bool')?.value !== 'false';
         } else if (operator === 'in' || operator === 'contains') {
             // Parse comma-separated values into array
             conditions[key] = value ? value.split(',').map(v => v.trim()).filter(v => v) : [];
+            const enumField = ENUM_VALUES[field];
+            const unknown = enumField ? conditions[key].filter(v => !enumField.values.includes(v)) : [];
+            if (unknown.length) {
+                showConditionError(`Unknown ${field.replace('_', ' ')} "${unknown[0]}". Use: ${enumField.values.join(', ')}.`);
+                throw new Error(`Unknown ${field} value for ${key}: ${unknown[0]}`);
+            }
         } else if (operator === 'gte' || operator === 'lte' || field === 'estimate') {
             // Validate and parse numeric values
             if (!value) {
@@ -250,5 +301,6 @@ export {
     toggleValueInput,
     collectConditions,
     FIELD_OPERATORS,
-    OPERATOR_LABELS
+    OPERATOR_LABELS,
+    ENUM_VALUES
 };
