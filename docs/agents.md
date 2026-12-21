@@ -1540,6 +1540,10 @@ stale intent (`INTENT_CANCELED`, with the displaced initiator in the
 event payload) and proceeds. Intents blocked on GATE rituals — or on
 REVIEW rituals already attested and awaiting approval — never expire;
 those wait on a human, not the initiator.
+Canceling the ticket ends any intent it holds, and the ticket is never
+claimed or closed by its rituals clearing afterwards. The
+`INTENT_CANCELED` row says why in `field_name` ("ticket canceled",
+"ritual 'x' deleted"), and the event payload carries it as `reason`.
 
 A typical `pr-review` ritual demands you worked on a branch, opened a
 PR, and had a **separate** oppositional-reviewer agent comment on it —

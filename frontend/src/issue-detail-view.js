@@ -324,8 +324,15 @@ export function formatActivityText(activity, context = {}) {
             return `Tried to ${intentVerb(activity.new_value)} it; waiting on rituals`;
         case 'intent_cleared':
             return `No longer waiting on rituals to ${intentVerb(activity.new_value)}`;
-        case 'intent_canceled':
-            return `Canceled the pending ${intentVerb(activity.new_value)}`;
+        case 'intent_canceled': {
+            // The reason, when one was recorded, is in field_name (CHT-2193);
+            // rows from before kept it in new_value in place of the type.
+            const type = String(activity.new_value || '').toLowerCase();
+            const known = type === 'claim' || type === 'close';
+            const reason = activity.field_name || (known ? '' : activity.new_value);
+            const text = `Canceled the pending ${intentVerb(known ? type : 'close')}`;
+            return reason ? `${text} (${escapeHtml(reason)})` : text;
+        }
         case 'lease_expired':
             return 'Claim expired; moved back to <strong>Todo</strong>';
         case 'email_delivery_failed':
