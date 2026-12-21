@@ -26,7 +26,7 @@ import {
 // delegated handler rituals.js registers.
 function edited(rowId) {
     const handlers = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
-    handlers['condition-value-changed'](null, { rowId: String(rowId) });
+    handlers['condition-value-changed']({ type: 'change' }, { rowId: String(rowId) });
 }
 
 describe('rituals.js', () => {

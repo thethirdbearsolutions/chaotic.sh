@@ -193,9 +193,14 @@ function updateOperatorOptions(rowId) {
 
     if (!field) return;
 
-    const operators = FIELD_OPERATORS[field] || [];
+    const operators = [...(FIELD_OPERATORS[field] || [])];
+    // Back on the stored field: offer and select the stored operator, so
+    // the stored condition comes back rather than the list's first choice.
+    const [origField, origOperator] = (row.dataset.origKey || '').split('__');
+    const restore = origField === field && origOperator;
+    if (restore && !operators.includes(origOperator)) operators.unshift(origOperator);
     operatorSelect.innerHTML = operators.map(op =>
-        `<option value="${op}">${OPERATOR_LABELS[op]}</option>`
+        `<option value="${escapeAttr(op)}"${restore && op === origOperator ? ' selected' : ''}>${escapeHtml(OPERATOR_LABELS[op] || op)}</option>`
     ).join('');
 
     toggleValueInput(rowId);
@@ -212,10 +217,16 @@ function toggleValueInput(rowId) {
     if (!row || !slot) return;
     const field = row.querySelector('.condition-field')?.value || '';
     const operator = row.querySelector('.condition-operator')?.value || '';
-    // Only typed text carries over: a value picked from a list or a
-    // yes/no was never typed, and would land in a text box unasked.
-    // Typed text goes only into another text box: in a list it would
-    // become a bogus "(unknown)" choice.
+    if (row.dataset.origKey && row.dataset.origKey === `${field}__${operator}`) {
+        // Changed back to what is stored: the stored value returns and the
+        // row counts as untouched again.
+        slot.innerHTML = renderValueControl(rowId, field, operator, JSON.parse(row.dataset.origValue));
+        delete row.dataset.edited;
+        return;
+    }
+    // Only typed text carries over, and only into another text box: a
+    // picked value would land in a text box unasked, and typed text in a
+    // list would become a bogus "(unknown)" choice.
     const toText = operator !== 'isnull' && !(ENUM_VALUES[field] && operator === 'eq');
     const typed = toText ? (slot.querySelector('input.condition-value')?.value || '') : '';
     slot.innerHTML = renderValueControl(rowId, field, operator, typed);
@@ -257,6 +268,20 @@ function collectConditions() {
         const valueInput = row.querySelector('.condition-value');
         let value = valueInput?.value?.trim();
 
+        // An untouched stored row is saved back exactly as stored, whatever
+        // its field, operator or value: an old or odd value never blocks
+        // saving the rest (CHT-2189).
+        if (row.dataset.origKey && row.dataset.edited !== 'true') {
+            const storedKey = row.dataset.origKey;
+            if (seenKeys.has(storedKey)) {
+                showConditionError(`Duplicate condition: ${storedKey}. Each field+operator combination can only be used once.`);
+                throw new Error(`Duplicate condition key: ${storedKey}`);
+            }
+            seenKeys.add(storedKey);
+            conditions[storedKey] = JSON.parse(row.dataset.origValue);
+            continue;
+        }
+
         // Skip completely empty rows (user added but didn't fill in)
         if (!field && !operator) continue;
 
@@ -270,10 +295,7 @@ function collectConditions() {
             throw new Error('Incomplete condition row: missing operator');
         }
 
-        // An untouched stored row is saved back exactly as stored, whatever
-        // its value: an old or odd value never blocks saving the rest.
-        const untouched = row.dataset.origKey && row.dataset.edited !== 'true';
-        const key = untouched ? row.dataset.origKey : `${field}__${operator}`;
+        const key = `${field}__${operator}`;
 
         // Check for duplicate keys
         if (seenKeys.has(key)) {
@@ -282,9 +304,7 @@ function collectConditions() {
         }
         seenKeys.add(key);
 
-        if (untouched) {
-            conditions[key] = JSON.parse(row.dataset.origValue);
-        } else if (operator === 'isnull') {
+        if (operator === 'isnull') {
             // "no (has a value)" saves false (CHT-2189).
             const choice = row.querySelector('.condition-bool')?.value;
             if (choice !== 'true' && choice !== 'false') {
@@ -337,6 +357,15 @@ function enumValue(field, raw, key) {
     throw new Error(`Unknown ${field} value for ${key}: ${raw}`);
 }
 
+/**
+ * Whether a delegated event is a real change of a row's control. The
+ * delegation also fires on click and on Enter/Space, which only open a
+ * select or focus a box: those must not rebuild or mark the row.
+ */
+function changedByUser(event) {
+    return event?.type === 'change' || event?.type === 'input';
+}
+
 // Register delegated event handlers
 registerActions({
     'add-condition-row': () => {
@@ -345,15 +374,18 @@ registerActions({
     'remove-condition-row': (_event, data) => {
         removeConditionRow(Number(data.rowId));
     },
-    'update-operator-options': (_event, data) => {
+    'update-operator-options': (event, data) => {
+        if (!changedByUser(event)) return;
         markRowEdited(Number(data.rowId));
         updateOperatorOptions(Number(data.rowId));
     },
-    'toggle-value-input': (_event, data) => {
+    'toggle-value-input': (event, data) => {
+        if (!changedByUser(event)) return;
         markRowEdited(Number(data.rowId));
         toggleValueInput(Number(data.rowId));
     },
-    'condition-value-changed': (_event, data) => {
+    'condition-value-changed': (event, data) => {
+        if (!changedByUser(event)) return;
         markRowEdited(Number(data.rowId));
     },
 });
