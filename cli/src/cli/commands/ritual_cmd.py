@@ -33,6 +33,21 @@ CONDITIONS_HELP = (
 )
 
 
+def _resolve_prompt(ctx, param, value):
+    """RITUAL_PROMPT as @FILE or - (CHT-2190). A prompt that starts with an
+    @mention ("@bob please review ...") is text, not a file: only an @
+    followed by a path with no whitespace reads a file. A file or stdin
+    that is empty is refused here, naming where it came from."""
+    if isinstance(value, str) and value.startswith("@") and not value.startswith("@@") \
+            and any(c.isspace() for c in value):
+        return value
+    resolved = resolve_content_value(ctx, param, value)
+    if value not in (None, "") and resolved is not value and not (resolved or "").strip():
+        source = "stdin" if value == "-" else repr(value[1:])
+        raise click.UsageError(f"The prompt read from {source} is empty.")
+    return resolved
+
+
 def _parse_conditions(conditions: str) -> dict:
     """The --conditions JSON, or a ClickException (exit 1; a JSON error
     under --json, CHT-2155)."""
@@ -441,7 +456,7 @@ def register(cli):
 
     @ritual.command("create")
     @click.argument("name")
-    @click.argument("ritual_prompt", callback=resolve_content_value)
+    @click.argument("ritual_prompt", callback=_resolve_prompt)
     @click.option("--mode", default="auto", type=click.Choice(["auto", "review", "gate"]),
                   help="Approval mode: auto (agent clears), review (human approves), gate (human only)")
     @click.option("--trigger", default="every_sprint", type=click.Choice(["every_sprint", "ticket_close", "ticket_claim"]),
@@ -479,10 +494,13 @@ def register(cli):
         \b
         Prompt text:
           RITUAL_PROMPT may be @FILE to read the prompt from a file, or -
-          to read it from stdin. Prefer these for a prompt with `backticks`
-          or $: inside "double quotes" the shell runs `...` as a command
-          and pastes its output into the prompt. Single quotes also work.
-          The same applies to `ritual update --prompt`.
+          to read it from stdin. Prefer these when the prompt has
+          `backticks` or $VARIABLES: inside "double quotes" the shell runs
+          `...` as a command, expands $VARIABLES, and puts the results
+          into the prompt. Single quotes work for a prompt without an
+          apostrophe. A prompt starting with an @mention ("@bob please
+          ...") is text; start it with @@ if it has no space. The same
+          applies to `ritual update --prompt`.
 
         \b
         Conditions:

@@ -63,3 +63,24 @@ def test_help_explains_backticks(cli_runner):
     from cli.main import cli
     result = cli_runner.invoke(cli, ["ritual", "create", "--help"])
     assert "@FILE" in result.output and "backticks" in result.output
+
+
+def test_a_prompt_starting_with_a_mention_is_text(cli_runner):
+    result, client = _create(cli_runner, "@bob please review the sprint before closing")
+    assert result.exit_code == 0, result.output
+    assert client.create_ritual.call_args.args[2] == "@bob please review the sprint before closing"
+
+
+def test_an_empty_file_is_refused_by_name(cli_runner, tmp_path):
+    f = tmp_path / "empty.md"
+    f.write_text("  \n", encoding="utf-8")
+    result, client = _create(cli_runner, f"@{f}")
+    assert result.exit_code == 2
+    assert "empty" in result.output and "empty.md" in result.output
+    client.create_ritual.assert_not_called()
+
+
+def test_empty_stdin_is_refused(cli_runner):
+    result, client = _create(cli_runner, "-", input="")
+    assert result.exit_code == 2
+    assert "stdin is empty" in result.output
