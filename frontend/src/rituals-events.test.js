@@ -71,4 +71,11 @@ describe('condition rows through event delegation', () => {
         document.body.innerHTML = renderConditionBuilder({ milestone__eq: 'v2' });
         expect(collectConditions()).toEqual({ milestone__eq: 'v2' });
     });
+
+    it('an added row left alone does not block saving', () => {
+        document.body.innerHTML = renderConditionBuilder({ priority__eq: 'high' });
+        document.querySelector('[data-action="add-condition-row"]').click();
+        expect(document.querySelectorAll('.condition-row')).toHaveLength(2);
+        expect(collectConditions()).toEqual({ priority__eq: 'high' });
+    });
 });

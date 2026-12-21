@@ -62,7 +62,11 @@ function renderValueControl(rowId, field, operator, value) {
         const options = enumField.values.map(v =>
             `<option value="${escapeAttr(v)}"${v === raw ? ' selected' : ''}>${escapeHtml(enumField.label(v))}</option>`
         );
-        if (raw && !known) {
+        if (!raw) {
+            // Nothing chosen yet (a new row, or the field just changed): ask,
+            // rather than quietly saving the list's first value.
+            options.unshift('<option value="" selected disabled>Choose…</option>');
+        } else if (!known) {
             // A stored value that is not one of the real ones ("High", or one
             // the app does not know) is shown as it is, not silently replaced,
             // and picking a real value replaces it. Left alone, the row is
@@ -282,14 +286,10 @@ function collectConditions() {
             continue;
         }
 
-        // Skip completely empty rows (user added but didn't fill in)
-        if (!field && !operator) continue;
+        // Skip a new row whose field was never chosen (user added but
+        // didn't fill in); its operator list always has a default.
+        if (!field) continue;
 
-        // Validate incomplete rows
-        if (!field) {
-            showConditionError('Please select a field for all condition rows, or remove empty rows.');
-            throw new Error('Incomplete condition row: missing field');
-        }
         if (!operator) {
             showConditionError('Please select an operator for all condition rows.');
             throw new Error('Incomplete condition row: missing operator');
@@ -353,7 +353,12 @@ function enumValue(field, raw, key) {
     const normalized = normalizeEnum(raw);
     if (values.includes(normalized)) return normalized;
     const name = field.replace('_', ' ');
-    showConditionError(`Unknown ${name} "${raw}" in the ${name} ${OPERATOR_LABELS[key.split('__')[1]]} row. Use: ${values.join(', ')}.`);
+    const row = `the "${name} ${OPERATOR_LABELS[key.split('__')[1]]}" row`;
+    if (!normalized) {
+        showConditionError(`Choose a ${name} in ${row}.`);
+        throw new Error(`Missing ${field} value for ${key}`);
+    }
+    showConditionError(`Unknown ${name} "${raw}" in ${row}. Use: ${values.join(', ')}.`);
     throw new Error(`Unknown ${field} value for ${key}: ${raw}`);
 }
 

@@ -360,7 +360,7 @@ describe('rituals.js', () => {
             select.value = 'done, in_review';
             edited(0);
             expect(() => collectConditions()).toThrow('Unknown status');
-            expect(document.getElementById('condition-error').textContent).toContain('status equals row');
+            expect(document.getElementById('condition-error').textContent).toContain('"status equals" row');
         });
 
         it('does not carry a picked value into a text box', () => {
@@ -398,7 +398,10 @@ describe('rituals.js', () => {
             const select = document.querySelector('select.condition-value');
             expect([...select.options].some(o => o.dataset.storedUnknown)).toBe(false);
             edited(0);
-            expect(collectConditions()).toEqual({ priority__eq: select.value });
+            expect(() => collectConditions()).toThrow('Missing priority');
+            expect(document.getElementById('condition-error').textContent).toBe('Choose a priority in the "priority equals" row.');
+            select.value = 'low';
+            expect(collectConditions()).toEqual({ priority__eq: 'low' });
         });
 
         it('an untouched legacy unknown "is any of" value does not block saving', () => {

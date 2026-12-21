@@ -421,6 +421,13 @@ textarea {
     flex-shrink: 0;
 }
 
+/* The modal makes its buttons full width; the remove button stays a small
+   × at the end of its row (CHT-2189). */
+.modal-body .condition-row .btn {
+    width: auto;
+    margin-top: 0;
+}
+
 /* Buttons */
 .btn {
     display: inline-flex;
