@@ -598,7 +598,7 @@ def register(cli):
             kwargs["percentage"] = percentage
         if conditions is not None:
             kwargs["conditions"] = _parse_conditions(conditions)
-            if kwargs["conditions"] and rit.get("trigger", "every_sprint") == "every_sprint":
+            if kwargs["conditions"] and rit.get("trigger") == "every_sprint":
                 # As on create: a sprint ritual has no ticket to match (CHT-2186).
                 raise click.ClickException(
                     f"'{ritual_name}' is a sprint ritual; --conditions applies only to "
