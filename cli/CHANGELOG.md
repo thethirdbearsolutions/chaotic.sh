@@ -34,6 +34,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, "← Back to Projects" on a project's settings now works like the browser's Back button when you came from the Projects list: the list opens where you were scrolled, and pressing Back afterwards no longer returns to settings (CHT-2192).
 - With several CLI profiles and none chosen, `--help` on any command now prints its help instead of asking you to pick a profile; real commands still refuse until you choose one (CHT-2185).
 - Creating issues no longer fails with a server error when several people or agents create issues in the same project at once, whether from the CLI, the web app or the MCP tools. Before, about one create in twenty failed (CHT-2325).
 - A deleted issue's identifier, such as ENG-40, is never given to a new issue. Before, the next issue created could take it, so a script still watching ENG-40 (for example with `chaotic await issue ENG-40`) could end up following an unrelated issue (CHT-2181).
