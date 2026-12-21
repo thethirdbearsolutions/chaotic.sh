@@ -300,8 +300,8 @@ class TestConfigSessionIdentity:
         with patch("cli.config.GLOBAL_CONFIG_DIR", tmp_path):
             result = cli_runner.invoke(cli, ["config", "set-session-identity", "auto"])
             assert result.exit_code == 0, result.output
-            # The runner's profile is "default", which is config.json's alias.
-            saved = json.loads((tmp_path / "default.json").read_text())
+            # The runner's profile is "default", which is config.json (CHT-2318).
+            saved = json.loads((tmp_path / "config.json").read_text())
             assert saved["session_identity"] == "auto"
             shown = cli_runner.invoke(cli, ["config", "show", "--json"])
             assert json.loads(shown.output)["session_identity"] == "auto"

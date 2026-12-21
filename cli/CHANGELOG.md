@@ -28,9 +28,14 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - Several agent sessions working together can now follow a tested recipe for talking through Chaotic instead of session-to-session messages: one shared ticket as the chat, replies with `chaotic issue comment`, and `chaotic await issue` to wake when someone answers, without missing or repeating a message. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
 - When you rename yourself or an agent and the new name takes someone's @handle, Chaotic now warns you, and each person or agent whose handle changed, plus the agent's owner, gets an inbox note with the handle that reaches them now. Applies to `chaotic auth profile --name`, your web profile and `chaotic agent update --name` (CHT-1778).
 
+### Changed
+
+- `-p default` and `profile show default` now mean your original login in `~/.chaotic/config.json`, as `profile list` already did. Before, they read a separate `default.json`. If you kept an identity in `default.json`, rename it (say to `old-default.json`, then use `-p old-default`): while it exists, `-p default` refuses to run (CHT-2185, CHT-2318).
+
 ### Fixed
 
 - In the web app, the card that appears when you hover an issue link now shows the issue as it is: after someone renames it or changes its status, the card updates instead of keeping the first title it loaded. A card whose link is redrawn away now closes instead of staying on screen (CHT-2191).
+- With several CLI profiles and none chosen, `--help` on any command now prints its help instead of asking you to pick a profile; real commands still refuse until you choose one (CHT-2185).
 - Creating issues no longer fails with a server error when several people or agents create issues in the same project at once, whether from the CLI, the web app or the MCP tools. Before, about one create in twenty failed (CHT-2325).
 - A deleted issue's identifier, such as ENG-40, is never given to a new issue. Before, the next issue created could take it, so a script still watching ENG-40 (for example with `chaotic await issue ENG-40`) could end up following an unrelated issue (CHT-2181).
 - Claiming or closing a ticket (`chaotic issue start`, `chaotic issue update --status done`) is no longer refused with "sprint in limbo" when there is nothing left to do. After a sprint is closed it waits in limbo until its sprint rituals are done; with none left, the refusal listed nothing. Now the ticket goes through (CHT-2196).
