@@ -223,7 +223,8 @@ function toggleValueInput(rowId) {
     const operator = row.querySelector('.condition-operator')?.value || '';
     if (row.dataset.origKey && row.dataset.origKey === `${field}__${operator}`) {
         // Changed back to what is stored: the stored value returns and the
-        // row counts as untouched again.
+        // row counts as untouched again (text typed under another operator
+        // is not carried back; "back" means back to the stored condition).
         slot.innerHTML = renderValueControl(rowId, field, operator, JSON.parse(row.dataset.origValue));
         delete row.dataset.edited;
         return;
@@ -288,7 +289,13 @@ function collectConditions() {
 
         // Skip a new row whose field was never chosen (user added but
         // didn't fill in); its operator list always has a default.
-        if (!field) continue;
+        if (!field) {
+            if (!row.dataset.origKey) continue;
+            // A stored row whose field was blanked still shows its old
+            // condition: say so rather than drop it silently.
+            showConditionError('Choose a field for every condition row, or remove the row with ×.');
+            throw new Error('Incomplete condition row: missing field');
+        }
 
         if (!operator) {
             showConditionError('Please select an operator for all condition rows.');

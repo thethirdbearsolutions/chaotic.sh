@@ -78,4 +78,13 @@ describe('condition rows through event delegation', () => {
         expect(document.querySelectorAll('.condition-row')).toHaveLength(2);
         expect(collectConditions()).toEqual({ priority__eq: 'high' });
     });
+
+    it('blanking a stored row\'s field is refused, not silently dropped', () => {
+        document.body.innerHTML = renderConditionBuilder({ priority__eq: 'high', status__eq: 'done' });
+        const field = document.querySelector('.condition-field');
+        field.value = '';
+        fire(field, 'change');
+        expect(() => collectConditions()).toThrow('missing field');
+        expect(document.getElementById('condition-error').textContent).toContain('Choose a field');
+    });
 });
