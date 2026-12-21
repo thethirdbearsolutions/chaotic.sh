@@ -1,8 +1,7 @@
 """CHT-2186: ritual conditions shown in `ritual list` and `ritual create`,
 `ritual pending --ticket`, and conditions refused on a sprint ritual by
 `ritual update` as `ritual create` already does."""
-import json
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
