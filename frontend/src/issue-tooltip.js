@@ -14,7 +14,11 @@ let tooltipEl = null;
 let hideTimeout = null;
 let showTimeout = null;
 let currentIdentifier = null;
+let currentLink = null;
 let listenersRegistered = false;
+// Watches the page while a card is open, so a card whose link was
+// re-rendered away is hidden instead of floating on (CHT-2191).
+let anchorObserver = null;
 
 // Status and priority colours come from the CSS tokens (CHT-2042), so the
 // tooltip matches every other status mark in both themes.
@@ -133,7 +137,10 @@ function extractIdentifier(link) {
  * Show tooltip for an issue link
  */
 async function showTooltip(link, identifier) {
+    if (!link.isConnected) return; // re-rendered away during the delay
     currentIdentifier = identifier;
+    currentLink = link;
+    watchAnchor();
 
     // Position tooltip near the link
     const rect = link.getBoundingClientRect();
@@ -149,6 +156,10 @@ async function showTooltip(link, identifier) {
 
         // Check if we're still showing this tooltip
         if (currentIdentifier !== identifier) return;
+        if (!link.isConnected) {
+            hideTooltip();
+            return;
+        }
 
         renderTooltip(issue);
     } catch {
@@ -169,6 +180,47 @@ export function hideTooltip() {
         tooltipEl.style.display = 'none';
     }
     currentIdentifier = null;
+    currentLink = null;
+    if (anchorObserver) {
+        anchorObserver.disconnect();
+        anchorObserver = null;
+    }
+}
+
+function watchAnchor() {
+    if (anchorObserver || typeof MutationObserver === 'undefined') return;
+    anchorObserver = new MutationObserver(() => {
+        if (currentLink && !currentLink.isConnected) hideTooltip();
+    });
+    anchorObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+/**
+ * An issue changed or was deleted (a live update, CHT-2191): drop what
+ * the cache holds for it, under its identifier and under any old one
+ * (a moved issue keeps its id), and redraw or hide an open card about it.
+ * @param {{id?: string, identifier?: string}} issue - the event payload
+ * @param {{deleted?: boolean}} [options]
+ */
+export function forgetCachedIssue(issue, { deleted = false } = {}) {
+    if (!issue) return;
+    const shown = currentIdentifier;
+    let shownChanged = false;
+    for (const [key, value] of issueCache.entries()) {
+        if (key === issue.identifier || (issue.id && value.issue?.id === issue.id)) {
+            issueCache.delete(key);
+            if (key === shown) shownChanged = true;
+        }
+    }
+    if (shown && shown === issue.identifier) shownChanged = true;
+    if (!shownChanged || !tooltipEl || tooltipEl.style.display === 'none') return;
+    if (deleted || !issue.title || issue.identifier !== shown) {
+        hideTooltip();
+    } else {
+        // The payload is the whole issue: show it at once.
+        issueCache.set(shown, { issue, timestamp: Date.now() });
+        renderTooltip(issue);
+    }
 }
 
 /**
@@ -265,6 +317,7 @@ export function clearIssueCache() {
  * Clean up tooltip (for testing)
  */
 export function destroyIssueTooltip() {
+    hideTooltip();
     document.removeEventListener('mouseover', handleMouseOver);
     document.removeEventListener('mouseout', handleMouseOut);
     if (tooltipEl && tooltipEl.parentNode) {
