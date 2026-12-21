@@ -357,8 +357,47 @@ describe('Issue Tooltip', () => {
             mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
             await hover();
             document.getElementById('page').innerHTML = '<a class="issue-link" href="/issue/ENG-7">ENG-7</a>';
+            const redrawn = document.querySelector('#page .issue-link');
+            document.elementFromPoint = vi.fn(() => redrawn);
+            try {
+                await vi.advanceTimersByTimeAsync(0);
+                expect(card().style.display).toBe('block');
+            } finally {
+                delete document.elementFromPoint;
+            }
+        });
+
+        it('does not follow a link for the issue that is elsewhere or hidden (re-review B)', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            document.body.insertAdjacentHTML('beforeend', '<div id="other" class="hidden"><a class="issue-link" href="/issue/ENG-7">ENG-7</a></div>');
+            await hover();
+            document.getElementById('page').innerHTML = '<p>gone</p>';
+            document.elementFromPoint = vi.fn(() => document.querySelector('#page p'));
+            try {
+                await vi.advanceTimersByTimeAsync(0);
+                expect(card().style.display).toBe('none');
+            } finally {
+                delete document.elementFromPoint;
+                document.getElementById('other').remove();
+            }
+        });
+
+        it('two updates while loading keep the latest card, never an error (re-review A)', async () => {
+            let resolveFirst;
+            let resolveSecond;
+            mockApi.getIssueByIdentifier
+                .mockImplementationOnce(() => new Promise(r => { resolveFirst = r; }))
+                .mockImplementationOnce(() => new Promise(r => { resolveSecond = r; }));
+            link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(250);
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7', title: 'New1' });
+            resolveFirst(issue('Old'));
             await vi.advanceTimersByTimeAsync(0);
-            expect(card().style.display).toBe('block');
+            forgetCachedIssue(issue('New2'));
+            resolveSecond?.(issue('New1'));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().textContent).toContain('New2');
+            expect(card().textContent).not.toContain('Could not load');
         });
 
         it('a partial payload reloads the issue instead of showing gaps', async () => {

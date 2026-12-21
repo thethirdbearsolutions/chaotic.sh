@@ -19,6 +19,8 @@ let listenersRegistered = false;
 // Bumped for an identifier by every live update about it, so a fetch that
 // started before the update is neither cached nor shown (PR #718 review 1).
 const generations = new Map();
+class StaleIssueError extends Error {}
+
 // Watches the page while a card is open, so a card whose link was
 // re-rendered away is hidden instead of floating on (CHT-2191).
 let anchorObserver = null;
@@ -164,11 +166,17 @@ async function showTooltip(link, identifier) {
         }
 
         renderTooltip(issue);
-    } catch {
+    } catch (e) {
         // Check if we're still showing this tooltip
         if (currentIdentifier !== identifier) return;
         if (!currentLink?.isConnected) {
             hideTooltip();
+            return;
+        }
+        // Changing faster than it loads: keep what is shown (the latest
+        // update drew it), never an error over it (PR #718 re-review A).
+        if (e instanceof StaleIssueError) {
+            if (tooltipEl.querySelector('.issue-tooltip-loading')) hideTooltip();
             return;
         }
 
@@ -193,15 +201,23 @@ export function hideTooltip() {
     }
 }
 
+// Where the tracked link was last placed, in viewport coordinates.
+let anchorPoint = null;
+
+/**
+ * The link for `identifier` now at the spot the old one occupied, if the
+ * redraw put one there; never a hidden link or one elsewhere on the page
+ * (PR #718 re-review B).
+ */
 function findLinkFor(identifier) {
-    for (const el of document.querySelectorAll('.issue-link, .activity-issue-link')) {
-        if (extractIdentifier(el) === identifier) return el;
-    }
-    return null;
+    if (!anchorPoint || typeof document.elementFromPoint !== 'function') return null;
+    const el = document.elementFromPoint(anchorPoint.x, anchorPoint.y)?.closest?.('.issue-link, .activity-issue-link');
+    return el && extractIdentifier(el) === identifier ? el : null;
 }
 
 function placeAt(link) {
     const rect = link.getBoundingClientRect();
+    anchorPoint = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     tooltipEl.style.left = `${rect.left + window.scrollX}px`;
     tooltipEl.style.top = `${rect.bottom + window.scrollY + 8}px`;
 }
@@ -217,7 +233,11 @@ function watchAnchor() {
         if (replacement) {
             currentLink = replacement;
             placeAt(replacement);
-        } else if (!tooltipEl?.matches?.(':hover')) {
+        } else if (tooltipEl?.matches?.(':hover')) {
+            // Left for the pointer to leave (mouseleave closes it); stop
+            // looking for a link on every change meanwhile (review C).
+            currentLink = null;
+        } else {
             hideTooltip();
         }
     });
@@ -236,6 +256,7 @@ export function forgetCachedIssue(issue, { deleted = false } = {}) {
     for (const key of [issue.identifier, ...[...issueCache.entries()]
         .filter(([, v]) => issue.id && v.issue?.id === issue.id).map(([k]) => k)]) {
         if (key) generations.set(key, (generations.get(key) || 0) + 1);
+        if (generations.size > MAX_CACHE_SIZE * 5) generations.clear();
     }
     const shown = currentIdentifier;
     let shownChanged = false;
@@ -251,7 +272,9 @@ export function forgetCachedIssue(issue, { deleted = false } = {}) {
         hideTooltip();
     } else if (!issue.title || !issue.status || !issue.priority) {
         // Not the whole issue: load it rather than show gaps (review 3).
-        if (currentLink) showTooltip(currentLink, shown);
+        fetchIssue(shown).then(fresh => {
+            if (currentIdentifier === shown && tooltipEl.style.display !== 'none') renderTooltip(fresh);
+        }).catch(() => {});
     } else {
         // The payload is the whole issue: show it at once.
         issueCache.set(shown, { issue, timestamp: Date.now() });
@@ -295,9 +318,16 @@ async function fetchIssue(identifier) {
         // A live update arrived while this request was out: its answer may
         // predate it. Ask again; a second update meanwhile means show
         // nothing rather than something old.
+        // An update that carried the whole issue cached it: use that.
+        const fresh = issueCache.get(identifier);
+        if (fresh) return fresh.issue;
         const again = generations.get(identifier);
         issue = await deps.api.getIssueByIdentifier(identifier);
-        if (generations.get(identifier) !== again) throw new Error('Issue changed while loading');
+        if (generations.get(identifier) !== again) {
+            const latest = issueCache.get(identifier);
+            if (latest) return latest.issue;
+            throw new StaleIssueError();
+        }
     }
 
     // Enforce cache size limit (LRU-like: just clear oldest half if full)
@@ -356,6 +386,7 @@ function formatPriority(priority) {
  */
 export function clearIssueCache() {
     issueCache.clear();
+    generations.clear();
 }
 
 /**
@@ -371,4 +402,6 @@ export function destroyIssueTooltip() {
     tooltipEl = null;
     listenersRegistered = false;
     issueCache.clear();
+    generations.clear();
+    anchorPoint = null;
 }
