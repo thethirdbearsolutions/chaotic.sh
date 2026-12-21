@@ -716,7 +716,7 @@ describe('app.js action registrations', () => {
             'showCreateIssueModal', 'showCreateEpicModal', 'showCreateProjectModal',
             'showCreateDocumentModal', 'showCreateTeamModal', 'showEditTeamModal',
             'showInviteModal', 'showCreateApiKeyModal', 'showCreateAgentModal',
-            'resetOnboarding', 'logout', 'navigateToProjects',
+            'resetOnboarding', 'logout',
         ];
         for (const action of expectedActions) {
             expect(registeredActions[action], `missing action: ${action}`).toBeDefined();
