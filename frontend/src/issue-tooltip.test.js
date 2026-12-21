@@ -330,9 +330,45 @@ describe('Issue Tooltip', () => {
             mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
             await hover();
             expect(card().style.display).toBe('block');
-            document.getElementById('page').innerHTML = '<a class="issue-link" href="/issue/ENG-7">ENG-7</a>';
+            // Redrawn without any link to the issue: nothing to stay beside.
+            document.getElementById('page').innerHTML = '<p>No links now</p>';
             await vi.advanceTimersByTimeAsync(0);
             expect(card().style.display).toBe('none');
+        });
+
+        it('an answer that started before an update is not cached or shown (PR #718 review 1)', async () => {
+            let resolveOld;
+            mockApi.getIssueByIdentifier
+                .mockImplementationOnce(() => new Promise(r => { resolveOld = r; }))
+                .mockResolvedValueOnce(issue('Newer title'));
+            link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(250);
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7', title: 'Newer title', status: 'todo', priority: 'high' });
+            resolveOld(issue('Original title'));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().textContent).toContain('Newer title');
+            expect(card().textContent).not.toContain('Original title');
+            hideTooltip();
+            await hover();
+            expect(card().textContent).toContain('Newer title');
+        });
+
+        it('moves to the same link redrawn in its place', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            await hover();
+            document.getElementById('page').innerHTML = '<a class="issue-link" href="/issue/ENG-7">ENG-7</a>';
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().style.display).toBe('block');
+        });
+
+        it('a partial payload reloads the issue instead of showing gaps', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValueOnce(issue('Original title'))
+                .mockResolvedValueOnce(issue('From the server', { status: 'done' }));
+            await hover();
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7', title: 'Partial' });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().textContent).toContain('From the server');
+            expect(card().textContent).toContain('Done');
         });
 
         it('does not show a card for a link removed before the delay ends', async () => {

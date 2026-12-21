@@ -16,6 +16,9 @@ let showTimeout = null;
 let currentIdentifier = null;
 let currentLink = null;
 let listenersRegistered = false;
+// Bumped for an identifier by every live update about it, so a fetch that
+// started before the update is neither cached nor shown (PR #718 review 1).
+const generations = new Map();
 // Watches the page while a card is open, so a card whose link was
 // re-rendered away is hidden instead of floating on (CHT-2191).
 let anchorObserver = null;
@@ -91,6 +94,7 @@ function handleMouseOver(e) {
     // Don't re-show tooltip for same issue
     if (identifier === currentIdentifier && tooltipEl.style.display !== 'none') {
         clearTimeout(hideTimeout);
+        currentLink = link; // the link the pointer is on now (review 5)
         return;
     }
 
@@ -143,9 +147,7 @@ async function showTooltip(link, identifier) {
     watchAnchor();
 
     // Position tooltip near the link
-    const rect = link.getBoundingClientRect();
-    tooltipEl.style.left = `${rect.left + window.scrollX}px`;
-    tooltipEl.style.top = `${rect.bottom + window.scrollY + 8}px`;
+    placeAt(link);
 
     // Show loading state
     tooltipEl.innerHTML = `<div class="issue-tooltip-loading">Loading...</div>`;
@@ -156,7 +158,7 @@ async function showTooltip(link, identifier) {
 
         // Check if we're still showing this tooltip
         if (currentIdentifier !== identifier) return;
-        if (!link.isConnected) {
+        if (!currentLink?.isConnected) {
             hideTooltip();
             return;
         }
@@ -165,6 +167,10 @@ async function showTooltip(link, identifier) {
     } catch {
         // Check if we're still showing this tooltip
         if (currentIdentifier !== identifier) return;
+        if (!currentLink?.isConnected) {
+            hideTooltip();
+            return;
+        }
 
         tooltipEl.innerHTML = `<div class="issue-tooltip-error">Could not load issue</div>`;
     }
@@ -187,10 +193,33 @@ export function hideTooltip() {
     }
 }
 
+function findLinkFor(identifier) {
+    for (const el of document.querySelectorAll('.issue-link, .activity-issue-link')) {
+        if (extractIdentifier(el) === identifier) return el;
+    }
+    return null;
+}
+
+function placeAt(link) {
+    const rect = link.getBoundingClientRect();
+    tooltipEl.style.left = `${rect.left + window.scrollX}px`;
+    tooltipEl.style.top = `${rect.bottom + window.scrollY + 8}px`;
+}
+
 function watchAnchor() {
     if (anchorObserver || typeof MutationObserver === 'undefined') return;
     anchorObserver = new MutationObserver(() => {
-        if (currentLink && !currentLink.isConnected) hideTooltip();
+        if (!currentLink || currentLink.isConnected) return;
+        // A redraw (a feed reloading) usually puts the same link back: the
+        // card moves to it. Left open while the pointer is in the card
+        // (PR #718 review 2); closed when its issue is gone from the page.
+        const replacement = findLinkFor(currentIdentifier);
+        if (replacement) {
+            currentLink = replacement;
+            placeAt(replacement);
+        } else if (!tooltipEl?.matches?.(':hover')) {
+            hideTooltip();
+        }
     });
     anchorObserver.observe(document.body, { childList: true, subtree: true });
 }
@@ -198,12 +227,16 @@ function watchAnchor() {
 /**
  * An issue changed or was deleted (a live update, CHT-2191): drop what
  * the cache holds for it, under its identifier and under any old one
- * (a moved issue keeps its id), and redraw or hide an open card about it.
+ * (an issue moved within the team keeps its id), and redraw or hide an open card about it.
  * @param {{id?: string, identifier?: string}} issue - the event payload
  * @param {{deleted?: boolean}} [options]
  */
 export function forgetCachedIssue(issue, { deleted = false } = {}) {
     if (!issue) return;
+    for (const key of [issue.identifier, ...[...issueCache.entries()]
+        .filter(([, v]) => issue.id && v.issue?.id === issue.id).map(([k]) => k)]) {
+        if (key) generations.set(key, (generations.get(key) || 0) + 1);
+    }
     const shown = currentIdentifier;
     let shownChanged = false;
     for (const [key, value] of issueCache.entries()) {
@@ -214,8 +247,11 @@ export function forgetCachedIssue(issue, { deleted = false } = {}) {
     }
     if (shown && shown === issue.identifier) shownChanged = true;
     if (!shownChanged || !tooltipEl || tooltipEl.style.display === 'none') return;
-    if (deleted || !issue.title || issue.identifier !== shown) {
+    if (deleted || issue.identifier !== shown) {
         hideTooltip();
+    } else if (!issue.title || !issue.status || !issue.priority) {
+        // Not the whole issue: load it rather than show gaps (review 3).
+        if (currentLink) showTooltip(currentLink, shown);
     } else {
         // The payload is the whole issue: show it at once.
         issueCache.set(shown, { issue, timestamp: Date.now() });
@@ -253,7 +289,16 @@ async function fetchIssue(identifier) {
         throw new Error('API not initialized');
     }
 
-    const issue = await deps.api.getIssueByIdentifier(identifier);
+    const generation = generations.get(identifier) || 0;
+    let issue = await deps.api.getIssueByIdentifier(identifier);
+    if ((generations.get(identifier) || 0) !== generation) {
+        // A live update arrived while this request was out: its answer may
+        // predate it. Ask again; a second update meanwhile means show
+        // nothing rather than something old.
+        const again = generations.get(identifier);
+        issue = await deps.api.getIssueByIdentifier(identifier);
+        if (generations.get(identifier) !== again) throw new Error('Issue changed while loading');
+    }
 
     // Enforce cache size limit (LRU-like: just clear oldest half if full)
     if (issueCache.size >= MAX_CACHE_SIZE) {
@@ -276,7 +321,7 @@ function renderTooltip(issue) {
     const statusColor = STATUS_COLORS[issue.status] || STATUS_COLORS.backlog;
     const priorityColor = PRIORITY_COLORS[issue.priority] || PRIORITY_COLORS.no_priority;
     const typeLabel = (issue.issue_type || 'task').replace(/_/g, ' ');
-    const estimateText = issue.estimate != null ? `${issue.estimate}pt` : '';
+    const estimateText = issue.estimate != null ? escapeHtml(`${issue.estimate}pt`) : '';
 
     tooltipEl.innerHTML = `
         <div class="issue-tooltip-header">
@@ -286,8 +331,8 @@ function renderTooltip(issue) {
         </div>
         <div class="issue-tooltip-title">${escapeHtml(issue.title)}</div>
         <div class="issue-tooltip-meta">
-            <span class="issue-tooltip-status" style="color: ${statusColor}">${formatStatus(issue.status)}</span>
-            <span class="issue-tooltip-priority" style="color: ${priorityColor}">${formatPriority(issue.priority)}</span>
+            <span class="issue-tooltip-status" style="color: ${statusColor}">${escapeHtml(formatStatus(issue.status))}</span>
+            <span class="issue-tooltip-priority" style="color: ${priorityColor}">${escapeHtml(formatPriority(issue.priority))}</span>
         </div>
     `;
 }

@@ -303,7 +303,7 @@ function handleIssueCreated(data) {
 
 function handleIssueUpdated(data) {
     // A hover card must not show what it fetched before this (CHT-2191).
-    forgetCachedIssue(data);
+    try { forgetCachedIssue(data); } catch (e) { console.error('Hover card refresh failed:', e); }
     // A closed view's remembered result is stale now (CHT-1973).
     forgetResultsUnlessOpen(getCurrentView(), 'board', 'sprints', 'epics');
     // Every cached list holding this issue reads its row from the store
@@ -357,7 +357,7 @@ function handleIssueUpdated(data) {
 }
 
 function handleIssueDeleted(data) {
-    forgetCachedIssue(data, { deleted: true });
+    try { forgetCachedIssue(data, { deleted: true }); } catch (e) { console.error('Hover card refresh failed:', e); }
     // An open issue stepping by number may have lost a neighbour (CHT-2206).
     refreshNumberNeighbors(data);
     // A bundle cached from before CHT-2034 can meet a server that sends
