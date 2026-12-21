@@ -464,7 +464,9 @@ def register(cli):
                 console.print("[dim]Kept the current project: it is in this team.[/dim]")
             elif verdict is False:
                 # Left alone because the file it is in keeps its own team.
-                source = cfg.get_global_config_file() if "current_project" not in local_conf else cfg.get_local_config_path()
+                # Where it is set now, after the writes (PR #716 re-review N1).
+                source = (cfg.get_local_config_path() if "current_project" in cfg.load_local_config()
+                          else cfg.get_global_config_file())
                 console.print(f"[yellow]The current project, set in {esc(str(source))}, is in another team. "
                               "Choose one for this team with 'chaotic project use KEY'.[/yellow]", soft_wrap=True)
             else:

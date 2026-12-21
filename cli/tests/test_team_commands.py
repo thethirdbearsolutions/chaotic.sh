@@ -323,6 +323,22 @@ class TestTeamUseWritesTheRightFile:
         assert "is in another team" in result.output
         assert str(global_file) in "".join(result.output.split())
 
+    def test_the_warning_names_the_file_the_project_is_left_in(self, cli_runner, files):
+        """PR #716 re-review N1: the repo's p1 is cleared, the global p0
+        is what is left; the warning names the global file."""
+        from cli.main import cli, client
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "t0", "current_project": "p0"}))
+        local_file.write_text(json.dumps({"current_team": "t1", "current_project": "p1"}))
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        client.get_project = MagicMock(side_effect=lambda pid: {"id": pid, "team_id": "t0" if pid == "p0" else "t1"})
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            result = cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+        assert result.exit_code == 0, result.output
+        flat = "".join(result.output.split())
+        assert str(global_file) in flat
+        assert str(local_file) not in flat.replace("Savedin" + str(local_file), "")
+
     def test_no_project_anywhere_makes_no_lookup(self, cli_runner, files):
         """PR #716 review 3: no GET /projects/None."""
         from cli.main import cli, client
