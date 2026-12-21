@@ -394,8 +394,38 @@ textarea {
     min-width: 100px;
 }
 
+/* The value control's wrapper takes the value's place in the row, so the
+   row stays on one line (CHT-2189). */
+.condition-row .condition-value-slot {
+    display: flex;
+    flex: 2;
+    min-width: 100px;
+}
+
+.condition-row .condition-value-slot > select,
+.condition-row .condition-value-slot > input {
+    flex: 1;
+    min-width: 0;
+}
+
+/* On a phone the three controls don't fit one line: field and operator
+   share the first, the value and × the second (CHT-2189). */
+@media (max-width: 480px) {
+    /* Leaves room for the remove button beside it, not on a third line. */
+    .condition-row .condition-value-slot {
+        flex: 1 1 calc(100% - 56px);
+    }
+}
+
 .condition-row button {
     flex-shrink: 0;
+}
+
+/* The modal makes its buttons full width; the remove button stays a small
+   × at the end of its row (CHT-2189). */
+.modal-body .condition-row .btn {
+    width: auto;
+    margin-top: 0;
 }
 
 /* Buttons */

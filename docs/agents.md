@@ -1497,6 +1497,23 @@ on `{"estimate__isnull": true}`. Set them with
 `chaotic ritual update NAME --conditions ...`; `ritual_list` over MCP
 shows them.
 
+**Write a ritual prompt from a file.** Prompts often name commands in
+backticks. Inside a double-quoted shell argument the shell runs
+`` `chaotic doc` `` as a command and pastes its output into the prompt,
+and expands `$VARIABLES`, without warning. Pass the prompt with
+`--prompt-file` instead: `chaotic ritual create retro --prompt-file retro.md`,
+or from a heredoc on stdin:
+
+```bash
+chaotic ritual create retro --prompt-file - <<'EOF'
+Run `chaotic doc create` with this sprint's notes.
+EOF
+```
+
+Quote the `'EOF'` so the shell leaves the text alone. `ritual update NAME
+--prompt-file retro.md` works the same way. Single quotes also work for a
+prompt with no apostrophe.
+
 **Write notes people can skim.** An attestation note renders as Markdown
 in the inbox and on the ticket. When a ritual's prompt asks several
 things (problem, approach, edge cases...), answer each on its own line
@@ -1540,6 +1557,10 @@ stale intent (`INTENT_CANCELED`, with the displaced initiator in the
 event payload) and proceeds. Intents blocked on GATE rituals — or on
 REVIEW rituals already attested and awaiting approval — never expire;
 those wait on a human, not the initiator.
+Canceling the ticket ends any intent it holds, and the ticket is never
+claimed or closed by its rituals clearing afterwards. The
+`INTENT_CANCELED` row says why in `field_name` ("ticket canceled",
+"ritual 'x' deleted"), and the event payload carries it as `reason`.
 
 A typical `pr-review` ritual demands you worked on a branch, opened a
 PR, and had a **separate** oppositional-reviewer agent comment on it —

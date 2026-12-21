@@ -97,10 +97,11 @@ class TestRitualUpdate:
         assert 'No changes' in result.output
 
     def test_update_conditions_json(self, cli_runner, mock_ritual):
-        """ritual update --conditions parses JSON."""
+        """ritual update --conditions parses JSON (a ticket ritual: a sprint
+        ritual refuses conditions, CHT-2186)."""
         from cli.main import cli, client
 
-        client.get_rituals = MagicMock(return_value=[mock_ritual])
+        client.get_rituals = MagicMock(return_value=[{**mock_ritual, "trigger": "ticket_close"}])
         client.update_ritual = MagicMock(return_value={"name": "sprint-report"})
 
         result = cli_runner.invoke(cli, [

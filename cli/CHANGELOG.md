@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic ritual create NAME --prompt-file retro.md` reads the ritual's prompt from a file, and `--prompt-file -` from stdin; `ritual update` takes it too. Use it for prompts with `backticks` or `$VARS`: inside double quotes the shell runs or expands them before Chaotic sees the prompt (CHT-2190).
 - `chaotic doc view <id>` now shows a document, the same as `doc show`, matching `chaotic issue view` and the MCP tool `doc_view`. Before, it failed with "No such command" (CHT-2328).
 - `chaotic doc create` now prints the new document's id and a markdown link to it, such as `[Release notes](/document/<id>)`, ready to paste into an issue or comment. Characters in the title that markdown would read as formatting are escaped, so the link shows the title as typed (CHT-2183).
 - `chaotic comments` and `chaotic activity` take `--project` to show only one project's comments or activity, as the MCP `activity_recent` tool already could. Example: `chaotic activity --project OPS`. Needs an up-to-date server: an older one silently ignores the filter (CHT-2069).
@@ -35,6 +36,11 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ### Fixed
 
 - In the web app, the card that appears when you hover an issue link now shows the issue as it is: after someone renames it or changes its status, the card updates instead of keeping the first title it loaded. A card whose link is redrawn away now closes instead of staying on screen (CHT-2191).
+- In the web app's ritual editor, a condition "is empty" can now be set to yes or no, so a ritual for tickets that have an estimate keeps that setting when you edit it. Before, saving turned it into "is empty". Priority, status and type now offer their real values instead of a text box (CHT-2189).
+- `chaotic team use` now saves the team where your current one was set: a team set in `~/.chaotic/config.json` is replaced there, so a stale team is fixed in every directory, not just the one you ran it in. It says which file it wrote, and keeps your current project when it belongs to the new team (CHT-2184).
+- `chaotic ritual list` now shows which tickets each ritual applies to, such as `[when: {"estimate__gte": 3}]`, and `ritual create` and `ritual update` say it too. `ritual pending --ticket ENG-1` works like `ritual pending ENG-1`, and `ritual update` refuses conditions on a sprint ritual, as `ritual create` does (CHT-2186).
+- Canceling a ticket whose start or close is waiting on rituals now ends that wait, and its history says so: "Canceled the pending close (ticket canceled)". The web app's activity also shows why a pending close ended when a ritual was deleted. Applies to `chaotic issue cancel`, the web app and MCP `issue_update`; `chaotic activity` shows such rows as "pending close (ticket canceled)" (CHT-2193).
+- In the web app, "← Back to Projects" on a project's settings now works like the browser's Back button when you came from the Projects list: the list opens where you were scrolled, and pressing Back afterwards no longer returns to settings (CHT-2192).
 - With several CLI profiles and none chosen, `--help` on any command now prints its help instead of asking you to pick a profile; real commands still refuse until you choose one (CHT-2185).
 - Creating issues no longer fails with a server error when several people or agents create issues in the same project at once, whether from the CLI, the web app or the MCP tools. Before, about one create in twenty failed (CHT-2325).
 - A deleted issue's identifier, such as ENG-40, is never given to a new issue. Before, the next issue created could take it, so a script still watching ENG-40 (for example with `chaotic await issue ENG-40`) could end up following an unrelated issue (CHT-2181).
