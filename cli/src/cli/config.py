@@ -28,6 +28,9 @@ import click
 # Module-level profile setting (set by CLI --profile flag)
 _current_profile: str | None = None
 
+# Set when a --help run skipped the profile-ambiguity check (CHT-2185).
+_ambiguity_deferred: bool = False
+
 
 def set_profile(profile: str | None):
     """Set the current profile (called by CLI --profile flag)."""
@@ -122,7 +125,17 @@ def get_global_config_file() -> Path:
             path traversal.
     """
     profile = get_profile()
-    if not profile:
+    if not profile and _ambiguity_deferred:
+        # A --help run skipped the group's ambiguity check (CHT-2185). If
+        # something then reads the config after all, choose a profile now,
+        # the same way the check would have: fail closed.
+        _check_deferred_ambiguity()
+        profile = get_profile()
+    # `default` is config.json everywhere, the file `profile list`,
+    # `profile delete` and an unflagged run already mean by it (CHT-2318).
+    if profile == "default":
+        _refuse_legacy_default_json()
+    if not profile or profile == "default":
         return GLOBAL_CONFIG_DIR / "config.json"
 
     # Security: reject path traversal and special characters
@@ -841,7 +854,9 @@ def profile_loads(name: str) -> bool:
     object (CHT-2156). `default` is config.json, the file the CLI uses
     when no profile is chosen. Leaves the chosen profile as it was."""
     saved = get_profile()
-    set_profile(None if name == "default" else name)
+    # By name, `default` included, so a left-over default.json that makes
+    # `-p default` refuse reads as unusable here too (PR #715 re-review 9).
+    set_profile(name)
     try:
         load_global_config()
         return True
@@ -896,8 +911,8 @@ def check_profile_ambiguity():
         return
 
     # Single profile - auto-select it (but not "default", which is just
-    # config.json and doesn't need explicit selection — selecting it would
-    # change the write path to default.json)
+    # config.json and doesn't need explicit selection: selecting it is
+    # the same as selecting none)
     if len(profiles) == 1:
         if profiles[0] != "default":
             set_profile(profiles[0])
@@ -905,3 +920,56 @@ def check_profile_ambiguity():
 
     # Multiple profiles without explicit selection - fail closed
     raise ProfileAmbiguityError(profiles)
+
+
+class ProfileAmbiguousError(click.ClickException):
+    """Several profiles and none chosen (CHT-2153): exit 1, with
+    error_code profile_ambiguous under --json. A ClickException, not a
+    UsageError: that would make it exit 2 with error_code usage_error."""
+
+    error_code = "profile_ambiguous"
+
+
+def defer_profile_ambiguity_check(deferred: bool = True):
+    """Skip the up-front ambiguity check for a --help run (CHT-2185).
+
+    Printing help needs no identity, so `chaotic issue --help` must work
+    with several profiles and none chosen. If anything reads the global
+    config anyway, get_global_config_file() runs the check then, so an
+    unchosen identity is still never used."""
+    global _ambiguity_deferred
+    _ambiguity_deferred = deferred
+
+
+def _check_deferred_ambiguity():
+    """Run the deferred check. The flag stays set until it passes, so a
+    caller that swallows the error cannot then read config.json."""
+    global _ambiguity_deferred
+    try:
+        check_profile_ambiguity()
+    except ProfileAmbiguityError as e:
+        raise ProfileAmbiguousError(str(e)) from e
+    _ambiguity_deferred = False
+
+
+def _refuse_legacy_default_json():
+    """`default` used to read ~/.chaotic/default.json (CHT-2318); it is
+    config.json now. While a default.json is still there, choosing
+    `default` by name is refused, not silently switched to config.json:
+    the identity kept in default.json (an agent's key, say) must never
+    be swapped for another without the caller knowing (PR #715 review 1).
+    Fails closed on every read, so a long-running process cannot pass it
+    after one warning."""
+    legacy = GLOBAL_CONFIG_DIR / "default.json"
+    try:
+        exists = legacy.is_file() or legacy.is_symlink()
+    except OSError:
+        exists = True
+    if exists:
+        raise ConfigFileError(
+            f"Profile 'default' is now {GLOBAL_CONFIG_DIR / 'config.json'}, but {legacy} "
+            f"still exists and is no longer read. Rename it to a named profile, e.g. "
+            f"{GLOBAL_CONFIG_DIR / 'old-default.json'}, and use -p old-default for that identity; "
+            f"or delete it. Then run again.",
+            "profile_legacy_default",
+        )
