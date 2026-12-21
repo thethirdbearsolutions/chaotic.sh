@@ -25,13 +25,17 @@ TEAM_ACTIVITY_ACTIONS = [
 ]
 
 
-def _project_in_team(project_id: str, team_id: str) -> bool:
-    """Whether the project is one of the team's: `team use` keeps it as the
-    current project then (CHT-2184). Any failure to tell means no."""
+def _project_in_team(project_id: str, team_id: str) -> bool | None:
+    """Whether the project is one of the team's (CHT-2184): True, False
+    (another team's, or not found: a project you cannot see answers like a
+    missing one), or None when it could not be told (network, 5xx, 401),
+    which keeps the project rather than dropping it on a transient error."""
     try:
         return _client().get_project(project_id).get("team_id") == team_id
-    except Exception:
-        return False
+    except Exception as e:
+        if getattr(e, "status_code", None) == 404:
+            return False
+        return None
 
 
 def _who(name, user_id) -> str:
@@ -415,26 +419,57 @@ def register(cli):
         global_conf = cfg.load_global_config()
         use_global = "current_team" not in local_conf and "current_team" in global_conf
         project_id = cfg.load_config().get("current_project")
-        keep_project = bool(project_id) and _project_in_team(project_id, team_id)
-        m.set_current_team(team_id, local=not use_global)
-        # A project of another team is cleared from every file that holds
-        # one, not only the file the team is saved in: a project left in
-        # the other file would otherwise still be used (PR review loop).
-        cleared = False
+
+        # A project of another team is cleared where it would be used with
+        # the new team: in the file the team is saved in, and in the other
+        # file only when that file holds no team of its own (a global file
+        # that keeps its own team and project is another directory's
+        # default and stays as it is; PR #716 review 1). A lookup that
+        # fails for any reason but "not found" keeps the project and says
+        # so (review 2).
+        cache: dict = {}
+
+        def in_team(pid):
+            if pid not in cache:
+                cache[pid] = _project_in_team(pid, team_id)
+            return cache[pid]
+
+        to_clear = []
         for local, conf in ((True, local_conf), (False, global_conf)):
             held = conf.get("current_project")
-            in_team = keep_project if held == project_id else _project_in_team(held, team_id)
-            if held and not in_team:
-                m.set_current_project(None, local=local)
-                cleared = True
+            writes_here = local != use_global
+            if not held or not (writes_here or "current_team" not in conf):
+                continue
+            if in_team(held) is False:
+                to_clear.append(local)
+        # Project first, then the team: a failed write never leaves the new
+        # team paired with the old team's project (review 8).
+        for local in to_clear:
+            m.set_current_project(None, local=local)
+        m.set_current_team(team_id, local=not use_global)
+
+        new_project = cfg.load_config().get("current_project")
         written = cfg.get_global_config_file() if use_global else cfg.get_local_config_path()
+        if written.is_dir():
+            # The home directory: save_local_config wrote the global file.
+            written = cfg.get_global_config_file()
         console.print(f"[green]Switched to team: {esc(t['name'])}[/green]")
         console.print(f"[dim]Saved in {esc(str(written))}[/dim]", soft_wrap=True)
-        if cleared:
+        if project_id and not new_project:
             console.print("[dim]Current project cleared: it is in another team. "
                           "Choose one with 'chaotic project use KEY'.[/dim]")
-        elif keep_project:
-            console.print("[dim]Kept the current project: it is in this team.[/dim]")
+        elif new_project:
+            verdict = in_team(new_project)
+            if verdict is True:
+                console.print("[dim]Kept the current project: it is in this team.[/dim]")
+            elif verdict is False:
+                # Left alone because the file it is in keeps its own team.
+                source = cfg.get_global_config_file() if "current_project" not in local_conf else cfg.get_local_config_path()
+                console.print(f"[yellow]The current project, set in {esc(str(source))}, is in another team. "
+                              "Choose one for this team with 'chaotic project use KEY'.[/yellow]", soft_wrap=True)
+            else:
+                console.print("[yellow]Could not check whether the current project is in this team; "
+                              "kept it. Run 'chaotic status' to see it, or 'chaotic project use KEY'.[/yellow]")
         m.warn_env_override("team")
 
     @team.command("show")
