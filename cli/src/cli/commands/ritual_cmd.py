@@ -33,6 +33,29 @@ CONDITIONS_HELP = (
 )
 
 
+def _read_prompt_file(path: str) -> str:
+    """The prompt in --prompt-file PATH, or stdin for "-" (CHT-2190). Read
+    exactly, bar trailing newlines (a file or heredoc ends with one, a
+    typed prompt doesn't). Empty is refused, naming where it came from."""
+    if path == "-":
+        if sys.stdin.isatty():
+            click.echo("Reading the prompt from stdin; end it with Ctrl-D.", err=True)
+        text, source = sys.stdin.read(), "stdin"
+    else:
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except UnicodeDecodeError as exc:
+            raise click.UsageError(f"Could not read --prompt-file {path!r}: not valid UTF-8 text ({exc})")
+        except OSError as exc:
+            raise click.UsageError(f"Could not read --prompt-file {path!r}: {exc.strerror or exc}")
+        source = repr(path)
+    text = text.rstrip("\n")
+    if not text.strip():
+        raise click.UsageError(f"The prompt read from {source} is empty.")
+    return text
+
+
 def _one_ticket(argument, option):
     """The ticket named by TICKET_ID or --ticket. Both may be given when
     they name the same ticket (keys compare case-insensitively, as the
@@ -461,7 +484,9 @@ def register(cli):
 
     @ritual.command("create")
     @click.argument("name")
-    @click.argument("ritual_prompt")
+    @click.argument("ritual_prompt", required=False)
+    @click.option("--prompt-file", "prompt_file", metavar="PATH",
+                  help="Read the prompt from PATH (- for stdin) instead of RITUAL_PROMPT: safe for `backticks` and $VARS")
     @click.option("--mode", default="auto", type=click.Choice(["auto", "review", "gate"]),
                   help="Approval mode: auto (agent clears), review (human approves), gate (human only)")
     @click.option("--trigger", default="every_sprint", type=click.Choice(["every_sprint", "ticket_close", "ticket_claim"]),
@@ -477,7 +502,7 @@ def register(cli):
     @_main().json_option
     @_main().require_project
     @_main().handle_error
-    def ritual_create(name, ritual_prompt, mode, trigger, note_required, artifact, group, weight, percentage, conditions):
+    def ritual_create(name, ritual_prompt, prompt_file, mode, trigger, note_required, artifact, group, weight, percentage, conditions):
         """Create a new ritual for the project.
 
         Triggers:
@@ -497,11 +522,26 @@ def register(cli):
           For PERCENTAGE groups, use --percentage to set chance (0-100).
 
         \b
+        Prompt text:
+          Give the prompt as RITUAL_PROMPT, or with --prompt-file PATH
+          (--prompt-file - reads stdin). Use the file when the prompt has
+          `backticks` or $VARIABLES: inside "double quotes" the shell runs
+          `...` as a command and expands $VARIABLES before chaotic sees
+          them. Single quotes work for a prompt without an apostrophe.
+          `ritual update` takes --prompt-file too.
+
+        \b
         Conditions:
           --conditions limits a ticket ritual to matching tickets, e.g.
           '{"estimate__gte": 3}' for tickets of 3 points or more. Change
           them later with `ritual update --conditions`.
         """
+        if ritual_prompt is not None and prompt_file is not None:
+            raise click.UsageError("Give the prompt as RITUAL_PROMPT or with --prompt-file, not both.")
+        if ritual_prompt is None and prompt_file is None:
+            raise click.UsageError("Give the prompt as RITUAL_PROMPT or with --prompt-file PATH.")
+        if prompt_file is not None:
+            ritual_prompt = _read_prompt_file(prompt_file)
         m = _main()
         project_id = m.get_current_project()
         parsed_conditions = _parse_conditions(conditions) if conditions is not None else None
@@ -555,7 +595,11 @@ def register(cli):
 
     @ritual.command("update")
     @click.argument("ritual_name")
-    @click.option("--prompt", "new_prompt", help="New prompt text", callback=resolve_content_value)
+    @click.option("--prompt", "new_prompt", callback=resolve_content_value,
+                  help="New prompt text. As before, @FILE reads a file and - reads stdin (@@ for a literal @); "
+                       "prefer --prompt-file, which also drops trailing newlines and refuses an empty file")
+    @click.option("--prompt-file", "prompt_file", metavar="PATH",
+                  help="Read the new prompt from PATH (- for stdin): safe for `backticks` and $VARS")
     @click.option("--name", "new_name", help="New name for the ritual")
     @click.option("--mode", type=click.Choice(["auto", "review", "gate"]),
                   help="New approval mode")
@@ -569,7 +613,7 @@ def register(cli):
     @click.option("--conditions", help=CONDITIONS_HELP + " Use '{}' to clear.")
     @_main().require_project
     @_main().handle_error
-    def ritual_update(ritual_name, new_prompt, new_name, mode, note_required, artifact, group, weight, percentage, conditions):
+    def ritual_update(ritual_name, new_prompt, prompt_file, new_name, mode, note_required, artifact, group, weight, percentage, conditions):
         """Update a ritual's prompt, name, mode, group or conditions.
 
         RITUAL_NAME is the current name of the ritual to update.
@@ -581,6 +625,11 @@ def register(cli):
           priority__in: ["urgent", "high"]
           issue_type__eq: "bug"
         """
+        if new_prompt is not None and prompt_file is not None:
+            raise click.UsageError("Give --prompt or --prompt-file, not both.")
+        if prompt_file is not None:
+            # Read before any request, as `ritual create` does.
+            new_prompt = _read_prompt_file(prompt_file)
         m = _main()
         project_id = m.get_current_project()
 
@@ -632,7 +681,7 @@ def register(cli):
                 kwargs["group_id"] = matching["id"]
 
         if not kwargs:
-            console.print("[yellow]No changes specified. Use --prompt, --name, --mode, --group, --weight, --percentage, or --conditions.[/yellow]")
+            console.print("[yellow]No changes specified. Use --prompt, --prompt-file, --name, --mode, --group, --weight, --percentage, or --conditions.[/yellow]")
             raise SystemExit(1)
 
         result = _client().update_ritual(rit["id"], **kwargs)
