@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
+import { registerActions } from './event-delegation.js';
 
 // Set up DOM environment
 const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
@@ -20,6 +21,13 @@ import {
     toggleValueInput,
     updateOperatorOptions,
 } from './rituals.js';
+
+// What the page does when a row's control is changed by hand: the
+// delegated handler rituals.js registers.
+function edited(rowId) {
+    const handlers = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
+    handlers['condition-value-changed'](null, { rowId: String(rowId) });
+}
 
 describe('rituals.js', () => {
     beforeEach(() => {
@@ -151,7 +159,7 @@ describe('rituals.js', () => {
                 <div class="condition-row">
                     <select class="condition-field"><option value="estimate" selected>estimate</option></select>
                     <select class="condition-operator"><option value="isnull" selected>is empty</option></select>
-                    <input class="condition-value" value="">
+                    <select class="condition-bool"><option value="true" selected>yes</option></select>
                 </div>
             `;
 
@@ -273,6 +281,7 @@ describe('rituals.js', () => {
             expect(values).toEqual(ENUM_VALUES[field].values);
             expect(select.value).toBe(stored);
             select.value = other;
+            edited(0);
             expect(collectConditions()).toEqual({ [`${field}__eq`]: other });
         });
 
@@ -296,19 +305,24 @@ describe('rituals.js', () => {
         it('a changed case-only value saves the real value', () => {
             document.body.innerHTML = renderConditionBuilder({ priority__eq: 'High' });
             document.querySelectorAll('select.condition-value')[0].value = 'low';
+            edited(0);
             expect(collectConditions()).toEqual({ priority__eq: 'low' });
         });
 
-        it('selects the real option for a stored value differing only in case', () => {
+        it('shows a value stored in another case as stored, and picking the real one fixes it', () => {
             document.body.innerHTML = renderConditionBuilder({ priority__eq: 'High' });
             const select = document.querySelector('select.condition-value');
-            expect(select.value).toBe('high');
-            expect([...select.options].some(o => o.textContent.includes('unknown'))).toBe(false);
+            expect(select.value).toBe('High');
+            expect(select.options[0].textContent).toBe('High (as stored)');
+            select.value = 'high';
+            edited(0);
+            expect(collectConditions()).toEqual({ priority__eq: 'high' });
         });
 
         it('refuses an unknown value in an "is any of" list before saving', () => {
             document.body.innerHTML = renderConditionBuilder({ priority__in: ['high'] });
             document.querySelector('.condition-value').value = 'high, Highest';
+            edited(0);
             expect(() => collectConditions()).toThrow('Unknown priority');
             expect(document.getElementById('condition-error').textContent).toContain('"Highest"');
         });
@@ -335,6 +349,7 @@ describe('rituals.js', () => {
         it('reads values as the lists show them: any case, spaces for underscores', () => {
             document.body.innerHTML = renderConditionBuilder({ status__in: ['done'] });
             document.querySelector('.condition-value').value = 'Done, In Progress';
+            edited(0);
             expect(collectConditions()).toEqual({ status__in: ['done', 'in_progress'] });
         });
 
@@ -343,6 +358,7 @@ describe('rituals.js', () => {
             const select = document.querySelector('select.condition-value');
             select.insertAdjacentHTML('beforeend', '<option value="done, in_review">x</option>');
             select.value = 'done, in_review';
+            edited(0);
             expect(() => collectConditions()).toThrow('Unknown status');
             expect(document.getElementById('condition-error').textContent).toContain('status equals row');
         });
@@ -369,6 +385,79 @@ describe('rituals.js', () => {
 
         it('explains "is any of" and "has all of"', () => {
             expect(renderConditionBuilder(null)).toContain('needs every listed label');
+        });
+    });
+
+    describe('stored rows are saved back as stored until edited (CHT-2189 review)', () => {
+        afterEach(() => { document.body.innerHTML = ''; });
+
+        it('does not turn typed text into an "(unknown)" choice when the field becomes an enum', () => {
+            document.body.innerHTML = renderConditionBuilder({ estimate__eq: 3 });
+            document.querySelector('.condition-field').value = 'priority';
+            updateOperatorOptions(0);
+            const select = document.querySelector('select.condition-value');
+            expect([...select.options].some(o => o.dataset.storedUnknown)).toBe(false);
+            edited(0);
+            expect(collectConditions()).toEqual({ priority__eq: select.value });
+        });
+
+        it('an untouched legacy unknown "is any of" value does not block saving', () => {
+            const stored = { priority__in: ['high', 'Highest'], status__eq: 'done' };
+            document.body.innerHTML = renderConditionBuilder(stored);
+            expect(collectConditions()).toEqual(stored);
+        });
+
+        it('keeps non-string stored values exactly when untouched', () => {
+            const stored = { estimate__eq: '3', labels__contains: 'backend', priority__eq: null };
+            document.body.innerHTML = renderConditionBuilder(stored);
+            expect(collectConditions()).toEqual(stored);
+        });
+
+        it('reads a stored "is empty: 0" as no, as the server does', () => {
+            document.body.innerHTML = renderConditionBuilder({ estimate__isnull: 0 });
+            expect(document.querySelector('.condition-bool').value).toBe('false');
+            expect(collectConditions()).toEqual({ estimate__isnull: 0 });
+        });
+
+        it('shows an odd stored "is empty" value as stored and asks for yes or no once edited', () => {
+            document.body.innerHTML = renderConditionBuilder({ estimate__isnull: 'false' });
+            const bool = document.querySelector('.condition-bool');
+            expect(bool.options[0].textContent).toBe('"false" (as stored)');
+            expect(collectConditions()).toEqual({ estimate__isnull: 'false' });
+            edited(0);
+            expect(() => collectConditions()).toThrow('yes/no');
+            bool.value = 'false';
+            expect(collectConditions()).toEqual({ estimate__isnull: false });
+        });
+
+        it('shows a stored operator the field does not offer, and keeps it', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__gte: 2 });
+            const op = document.querySelector('.condition-operator');
+            expect(op.value).toBe('gte');
+            expect(collectConditions()).toEqual({ priority__gte: 2 });
+        });
+
+        it('an edited row is read from its controls and checked', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__in: ['high', 'Highest'] });
+            edited(0);
+            expect(() => collectConditions()).toThrow('Unknown priority');
+        });
+
+        it('a new row has no stored value to fall back on', () => {
+            document.body.innerHTML = renderConditionBuilder({});
+            document.getElementById('condition-rows').insertAdjacentHTML('beforeend',
+                '<div class="condition-row" id="condition-row-0"><select class="condition-field"><option value="estimate" selected>estimate</option></select>'
+                + '<select class="condition-operator"><option value="gte" selected>&gt;=</option></select>'
+                + '<input class="condition-value" value="5"></div>');
+            expect(collectConditions()).toEqual({ estimate__gte: 5 });
+        });
+
+        it('labels every control and announces errors', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__eq: 'high' });
+            for (const sel of ['.condition-field', '.condition-operator', '.condition-value', '[data-action="remove-condition-row"]']) {
+                expect(document.querySelector(sel).getAttribute('aria-label')).toBeTruthy();
+            }
+            expect(document.getElementById('condition-error').getAttribute('aria-live')).toBe('polite');
         });
     });
 });

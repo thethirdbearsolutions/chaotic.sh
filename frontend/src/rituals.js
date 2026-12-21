@@ -42,39 +42,43 @@ const ENUM_VALUES = {
 function renderValueControl(rowId, field, operator, value) {
     if (operator === 'isnull') {
         // false is "has a value": kept as stored, not turned into true (CHT-2189).
-        const isFalse = value === false;
-        return `<select class="condition-bool" id="condition-bool-${rowId}" aria-label="Is empty">
-                <option value="true"${isFalse ? '' : ' selected'}>yes</option>
+        // The server compares with ==, so a stored 0 or 1 means false or true;
+        // any other stored value is shown as it is, not read as yes.
+        const isFalse = value === false || value === 0;
+        const isTrue = value === true || value === 1 || value === '' || value == null;
+        const odd = !isFalse && !isTrue;
+        const oddOption = odd
+            ? `<option value="" data-stored-unknown="true" selected>${escapeHtml(JSON.stringify(value))} (as stored)</option>`
+            : '';
+        return `<select class="condition-bool" id="condition-bool-${rowId}" aria-label="Is empty" data-action="condition-value-changed" data-row-id="${rowId}">
+                ${oddOption}<option value="true"${isTrue ? ' selected' : ''}>yes</option>
                 <option value="false"${isFalse ? ' selected' : ''}>no (has a value)</option>
             </select>`;
     }
     const enumField = ENUM_VALUES[field];
     if (enumField && operator === 'eq') {
         const raw = value == null ? '' : String(value);
-        // "High" is high: a stored value that differs only in case selects
-        // the real option instead of showing a second "High (unknown)".
-        const normalized = normalizeEnum(raw);
-        const current = enumField.values.includes(normalized) ? normalized : raw;
-        const known = enumField.values.includes(current);
+        const known = enumField.values.includes(raw);
         const options = enumField.values.map(v =>
-            `<option value="${escapeAttr(v)}"${v === current ? ' selected' : ''}>${escapeHtml(enumField.label(v))}</option>`
+            `<option value="${escapeAttr(v)}"${v === raw ? ' selected' : ''}>${escapeHtml(enumField.label(v))}</option>`
         );
-        if (current && !known) {
-            // A stored value the app does not know is shown, not silently replaced.
-            // Kept as stored if left alone, so it doesn't block saving the
-            // ritual's other fields; the server checks it if it is changed.
-            options.unshift(`<option value="${escapeAttr(current)}" data-stored-unknown="true" selected>${escapeHtml(current)} (unknown)</option>`);
+        if (raw && !known) {
+            // A stored value that is not one of the real ones ("High", or one
+            // the app does not know) is shown as it is, not silently replaced,
+            // and picking a real value replaces it. Left alone, the row is
+            // saved back as stored (collectConditions), so it never blocks
+            // saving the ritual's other fields.
+            const note = enumField.values.includes(normalizeEnum(raw)) ? 'as stored' : 'unknown';
+            options.unshift(`<option value="${escapeAttr(raw)}" data-stored-unknown="true" selected>${escapeHtml(raw)} (${note})</option>`);
         }
-        // The value as stored: left alone, it is saved back unchanged, so an
-        // untouched row never makes the conditions look edited (and sent).
-        return `<select class="condition-value" id="condition-value-${rowId}" aria-label="Value" data-stored="${escapeAttr(raw)}">${options.join('')}</select>`;
+        return `<select class="condition-value" id="condition-value-${rowId}" aria-label="Value" data-action="condition-value-changed" data-row-id="${rowId}">${options.join('')}</select>`;
     }
     const display = value === true || value === false ? '' : (Array.isArray(value) ? value.join(', ') : (value ?? ''));
     let placeholder = 'Value';
     if (enumField && operator === 'in') placeholder = `e.g. ${enumField.values.slice(1, 3).join(', ')}`;
     else if (operator === 'contains') placeholder = 'label names, e.g. backend, security';
     else if (field === 'estimate') placeholder = 'Number';
-    return `<input type="text" class="condition-value" id="condition-value-${rowId}" value="${escapeAttr(String(display))}" placeholder="${escapeAttr(placeholder)}" aria-label="Value">`;
+    return `<input type="text" class="condition-value" id="condition-value-${rowId}" value="${escapeAttr(String(display))}" placeholder="${escapeAttr(placeholder)}" aria-label="Value" data-action="condition-value-changed" data-row-id="${rowId}">`;
 }
 
 let conditionRowCounter = 0;
@@ -89,7 +93,7 @@ function renderConditionBuilder(conditions) {
     if (conditions && typeof conditions === 'object') {
         for (const [key, value] of Object.entries(conditions)) {
             const [field, operator] = key.split('__');
-            rowsHtml += renderConditionRow(field, operator, value);
+            rowsHtml += renderConditionRow(field, operator, value, { key, value });
         }
     }
 
@@ -101,7 +105,7 @@ function renderConditionBuilder(conditions) {
             </div>
             <button type="button" class="btn btn-secondary btn-small" data-action="add-condition-row">+ Add Condition</button>
             <p class="form-help">Filter which tickets this ritual applies to. For "is any of" and "has all of", separate values with commas: "is any of" matches a ticket with one of them; "has all of" needs every listed label.</p>
-            <p id="condition-error" class="form-error" style="display: none; color: #e53e3e;"></p>
+            <p id="condition-error" class="form-error" role="alert" aria-live="polite" style="display: none; color: #e53e3e;"></p>
         </div>
     `;
 }
@@ -109,30 +113,38 @@ function renderConditionBuilder(conditions) {
 /**
  * Render a single condition row
  */
-function renderConditionRow(field = '', operator = '', value = '') {
+function renderConditionRow(field = '', operator = '', value = '', stored = null) {
     const rowId = conditionRowCounter++;
     const fieldOptions = Object.keys(FIELD_OPERATORS).map(f =>
         `<option value="${f}" ${f === field ? 'selected' : ''}>${f}</option>`
     ).join('');
 
-    const operators = field ? FIELD_OPERATORS[field] : FIELD_OPERATORS.estimate;
+    const operators = [...(FIELD_OPERATORS[field] || FIELD_OPERATORS.estimate)];
+    // A stored operator the field does not offer is shown as it is, so the
+    // row says what is saved rather than the list's first operator.
+    if (operator && !operators.includes(operator)) operators.unshift(operator);
+    const shownOperator = operators.includes(operator) ? operator : operators[0];
     const operatorOptions = operators.map(op =>
-        `<option value="${op}" ${op === operator ? 'selected' : ''}>${OPERATOR_LABELS[op]}</option>`
+        `<option value="${escapeAttr(op)}" ${op === shownOperator ? 'selected' : ''}>${escapeHtml(OPERATOR_LABELS[op] || op)}</option>`
     ).join('');
 
-    const shownOperator = operator || operators[0];
+    // A row from the stored conditions remembers its key and value: until
+    // it is edited it is saved back exactly as stored (CHT-2189).
+    const storedAttrs = stored
+        ? ` data-orig-key="${escapeAttr(stored.key)}" data-orig-value="${escapeAttr(JSON.stringify(stored.value))}"`
+        : '';
 
     return `
-        <div class="condition-row" id="condition-row-${rowId}">
-            <select class="condition-field" data-action="update-operator-options" data-row-id="${rowId}">
+        <div class="condition-row" id="condition-row-${rowId}"${storedAttrs}>
+            <select class="condition-field" data-action="update-operator-options" data-row-id="${rowId}" aria-label="Field">
                 <option value="">Select field...</option>
                 ${fieldOptions}
             </select>
-            <select class="condition-operator" id="condition-operator-${rowId}" data-action="toggle-value-input" data-row-id="${rowId}">
+            <select class="condition-operator" id="condition-operator-${rowId}" data-action="toggle-value-input" data-row-id="${rowId}" aria-label="Operator">
                 ${operatorOptions}
             </select>
             <span class="condition-value-slot" id="condition-value-slot-${rowId}">${renderValueControl(rowId, field, shownOperator, value)}</span>
-            <button type="button" class="btn btn-secondary btn-small" data-action="remove-condition-row" data-row-id="${rowId}">&times;</button>
+            <button type="button" class="btn btn-secondary btn-small" data-action="remove-condition-row" data-row-id="${rowId}" aria-label="Remove condition">&times;</button>
         </div>
     `;
 }
@@ -157,6 +169,15 @@ function removeConditionRow(rowId) {
         row.remove();
     }
     clearConditionError();
+}
+
+/**
+ * Mark a row as edited: from now on it is read from its controls and
+ * checked, instead of saved back as stored.
+ */
+function markRowEdited(rowId) {
+    const row = document.getElementById(`condition-row-${rowId}`);
+    if (row) row.dataset.edited = 'true';
 }
 
 /**
@@ -193,7 +214,10 @@ function toggleValueInput(rowId) {
     const operator = row.querySelector('.condition-operator')?.value || '';
     // Only typed text carries over: a value picked from a list or a
     // yes/no was never typed, and would land in a text box unasked.
-    const typed = slot.querySelector('input.condition-value')?.value || '';
+    // Typed text goes only into another text box: in a list it would
+    // become a bogus "(unknown)" choice.
+    const toText = operator !== 'isnull' && !(ENUM_VALUES[field] && operator === 'eq');
+    const typed = toText ? (slot.querySelector('input.condition-value')?.value || '') : '';
     slot.innerHTML = renderValueControl(rowId, field, operator, typed);
 }
 
@@ -246,7 +270,10 @@ function collectConditions() {
             throw new Error('Incomplete condition row: missing operator');
         }
 
-        const key = `${field}__${operator}`;
+        // An untouched stored row is saved back exactly as stored, whatever
+        // its value: an old or odd value never blocks saving the rest.
+        const untouched = row.dataset.origKey && row.dataset.edited !== 'true';
+        const key = untouched ? row.dataset.origKey : `${field}__${operator}`;
 
         // Check for duplicate keys
         if (seenKeys.has(key)) {
@@ -255,9 +282,16 @@ function collectConditions() {
         }
         seenKeys.add(key);
 
-        if (operator === 'isnull') {
+        if (untouched) {
+            conditions[key] = JSON.parse(row.dataset.origValue);
+        } else if (operator === 'isnull') {
             // "no (has a value)" saves false (CHT-2189).
-            conditions[key] = row.querySelector('.condition-bool')?.value !== 'false';
+            const choice = row.querySelector('.condition-bool')?.value;
+            if (choice !== 'true' && choice !== 'false') {
+                showConditionError(`Choose yes or no for ${field} ${OPERATOR_LABELS[operator]}.`);
+                throw new Error(`Missing yes/no for ${key}`);
+            }
+            conditions[key] = choice === 'true';
         } else if (operator === 'in' || operator === 'contains') {
             // Parse comma-separated values into array
             conditions[key] = value ? value.split(',').map(v => v.trim()).filter(v => v) : [];
@@ -275,9 +309,6 @@ function collectConditions() {
                 throw new Error(`Invalid numeric value for ${key}: ${value}`);
             }
             conditions[key] = parsed;
-        } else if (ENUM_VALUES[field] && (valueInput?.selectedOptions?.[0]?.dataset.storedUnknown
-            || (valueInput?.dataset.stored && normalizeEnum(valueInput.dataset.stored) === value))) {
-            conditions[key] = valueInput.dataset.stored || value;
         } else {
             conditions[key] = ENUM_VALUES[field] ? enumValue(field, value, key) : value;
         }
@@ -315,10 +346,15 @@ registerActions({
         removeConditionRow(Number(data.rowId));
     },
     'update-operator-options': (_event, data) => {
+        markRowEdited(Number(data.rowId));
         updateOperatorOptions(Number(data.rowId));
     },
     'toggle-value-input': (_event, data) => {
+        markRowEdited(Number(data.rowId));
         toggleValueInput(Number(data.rowId));
+    },
+    'condition-value-changed': (_event, data) => {
+        markRowEdited(Number(data.rowId));
     },
 });
 

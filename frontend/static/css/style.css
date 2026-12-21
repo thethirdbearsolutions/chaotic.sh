@@ -409,10 +409,11 @@ textarea {
 }
 
 /* On a phone the three controls don't fit one line: field and operator
-   share the first, the value takes the second (CHT-2189). */
+   share the first, the value and × the second (CHT-2189). */
 @media (max-width: 480px) {
+    /* Leaves room for the remove button beside it, not on a third line. */
     .condition-row .condition-value-slot {
-        flex-basis: 100%;
+        flex: 1 1 calc(100% - 56px);
     }
 }
 
