@@ -35,6 +35,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, an open issue, epic or document page now updates when someone links a document to an issue or unlinks it, from the web app, `chaotic doc link` or the MCP `doc_link` tool. Before, the page kept the old list until you reloaded. Live clients receive a `document_link` event, `linked` or `unlinked` (CHT-2187).
 - In the web app, the card that appears when you hover an issue link now shows the issue as it is: after someone renames it or changes its status, the card updates instead of keeping the first title it loaded. A card whose link is redrawn away now closes instead of staying on screen (CHT-2191).
 - In the web app's ritual editor, a condition "is empty" can now be set to yes or no, so a ritual for tickets that have an estimate keeps that setting when you edit it. Before, saving turned it into "is empty". Priority, status and type now offer their real values instead of a text box (CHT-2189).
 - `chaotic team use` now saves the team where your current one was set: a team set in `~/.chaotic/config.json` is replaced there, so a stale team is fixed in every directory, not just the one you ran it in. It says which file it wrote, and keeps your current project when it belongs to the new team (CHT-2184).

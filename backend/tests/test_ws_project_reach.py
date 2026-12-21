@@ -97,6 +97,19 @@ class TestManagerFiltersByReach:
         p2.send_json.assert_not_awaited()
         assert _sent(wide)[1]["project_id"] is None  # across projects: no single one
 
+    async def test_a_document_link_reaches_a_confined_socket_only_within_its_project(self, monkeypatch):
+        """CHT-2187: named like a relation, a team document as None."""
+        m = ConnectionManager()
+        monkeypatch.setattr(websocket_module, "manager", m)
+        wide, p1 = _ws(), _ws()
+        await m.connect(wide, "t1", owner=SocketOwner(team_id="t1", user_id="u", project_id=None))
+        await m.connect(p1, "t1", owner=SocketOwner(team_id="t1", user_id="a", project_id="p1"))
+        await websocket_module.broadcast_document_link_event("t1", "linked", {"n": 1}, project_ids=["p1", "p1"])
+        await websocket_module.broadcast_document_link_event("t1", "linked", {"n": 2}, project_ids=[None, "p1"])
+        assert [m_["data"]["n"] for m_ in _sent(wide)] == [1, 2]
+        assert [m_["data"]["n"] for m_ in _sent(p1)] == [1]
+        assert _sent(wide)[1]["project_id"] is None  # across projects: no single one
+
     async def test_a_document_leaving_a_project_is_deleted_for_its_confined_sockets_only(self, monkeypatch):
         m = ConnectionManager()
         monkeypatch.setattr(websocket_module, "manager", m)
@@ -158,7 +171,11 @@ def test_every_broadcast_must_say_who_may_hear_it():
     both projects, inbox events their recipient (CHT-1840)."""
     names = [n for n in dir(websocket_module) if n.startswith("broadcast_") and n.endswith("_event")]
     assert len(names) >= 9
-    routing = {"broadcast_inbox_event": "recipient_user_id", "broadcast_relation_event": "project_ids"}
+    routing = {
+        "broadcast_inbox_event": "recipient_user_id",
+        "broadcast_relation_event": "project_ids",
+        "broadcast_document_link_event": "project_ids",  # CHT-2187
+    }
     for name in names:
         params = inspect.signature(getattr(websocket_module, name)).parameters
         key = params[routing.get(name, "project_id")]

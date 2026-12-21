@@ -26,7 +26,10 @@ from app.schemas.document import (
 from app.schemas.issue import IssueResponse, LabelResponse
 from app.services.document_service import DocumentService
 from app.services.principals import fill_principals
-from app.websocket import broadcast_comment_event, broadcast_document_event, broadcast_document_left_project
+from app.websocket import (
+    broadcast_comment_event, broadcast_document_event, broadcast_document_left_project,
+    broadcast_document_link_event,
+)
 from app.services.team_service import TeamService
 from app.services.sprint_service import SprintService
 from app.services.project_service import ProjectService
@@ -338,9 +341,16 @@ async def link_document_to_issue(
         )
 
     try:
-        await document_service.link_issue(document_id, issue_id)
+        created = await document_service.link_issue(document_id, issue_id)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    # Open issue, epic and document pages list the links (CHT-2187); a
+    # link that already existed changes nothing to tell them.
+    if created:
+        await broadcast_document_link_event(
+            document.team_id, "linked", {"document_id": document.id, "issue_id": issue.id},
+            project_ids=[document.project_id, issue_project.id],
+        )
     return DocumentLinkedResponse(message="Document linked to issue")
 
 
@@ -363,7 +373,11 @@ async def unlink_document_from_issue(
             detail="Document and issue must be in the same team",
         )
 
-    await document_service.unlink_issue(document_id, issue_id)
+    if await document_service.unlink_issue(document_id, issue_id):
+        await broadcast_document_link_event(
+            document.team_id, "unlinked", {"document_id": document.id, "issue_id": issue.id},
+            project_ids=[document.project_id, issue_project.id],
+        )
 
 
 # ============================================================================

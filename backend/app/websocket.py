@@ -293,6 +293,22 @@ async def broadcast_document_left_project(team_id: str, document_data: dict, *, 
     )
 
 
+async def broadcast_document_link_event(
+    team_id: str, event_type: str, link_data: dict, *, project_ids: Sequence[str | None],
+):
+    """A document linked to or unlinked from an issue (CHT-2187):
+    ``event_type`` is ``linked`` or ``unlinked`` and ``link_data`` names
+    ``document_id`` and ``issue_id``. Routed like a relation, naming the
+    document's project (None for a team document) and the issue's: a
+    socket confined to one project hears it only when both are that
+    project."""
+    named = list(project_ids)
+    single = named[0] if named and all(p == named[0] for p in named) else None
+    await manager.broadcast_to_team(
+        team_id, _envelope(event_type, "document_link", link_data, single, project_ids=named),
+    )
+
+
 async def broadcast_activity_event(team_id: str, event_type: str, activity_data: dict, *, project_id: str | None):
     """Broadcast an activity event to the team (CHT-359)."""
     await manager.broadcast_to_team(team_id, _envelope(event_type, "activity", activity_data, project_id))

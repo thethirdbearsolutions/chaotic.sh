@@ -218,6 +218,8 @@ describe('ws-handlers.js', () => {
             ['an attestation in the tree', { type: 'created', entity: 'attestation', data: { issue_id: 'child-1' } }],
             ['a relation touching the tree', { type: 'created', entity: 'relation', data: { source_issue_id: 'x', target_issue_id: 'child-1' } }],
             ['a document it lists', { type: 'updated', entity: 'document', data: { id: 'doc-1' } }],
+            ['a document linked to a ticket in the tree', { type: 'linked', entity: 'document_link', data: { document_id: 'doc-9', issue_id: 'child-1' } }],
+            ['a document unlinked from the epic', { type: 'unlinked', entity: 'document_link', data: { document_id: 'doc-1', issue_id: 'epic-1' } }],
         ])('redraws on %s', async (_, event) => {
             rawDispatch(event);
             await vi.advanceTimersByTimeAsync(DETAIL_REFRESH_DELAY_MS);
@@ -907,6 +909,22 @@ describe('ws-handlers.js', () => {
             expect(refreshDocumentsListIfActive).toHaveBeenCalled();
             expect(handleRemoteDocumentDeleted).toHaveBeenCalledWith('doc-1', 'Deleted Doc');
             expect(refreshDocumentDetailIfViewing).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('document_link (CHT-2187)', () => {
+        it('refreshes the open issue it names', () => {
+            openIssueDetail('issue-1');
+            dispatch({ type: 'linked', entity: 'document_link', data: { document_id: 'doc-1', issue_id: 'issue-1' } });
+            expect(viewIssue).toHaveBeenCalledWith('issue-1', false, { refresh: true });
+            expect(refreshDocumentDetailIfViewing).toHaveBeenCalledWith('doc-1');
+        });
+
+        it('leaves another open issue alone', () => {
+            openIssueDetail('issue-2');
+            dispatch({ type: 'unlinked', entity: 'document_link', data: { document_id: 'doc-1', issue_id: 'issue-1' } });
+            expect(viewIssue).not.toHaveBeenCalled();
+            expect(refreshDocumentDetailIfViewing).toHaveBeenCalledWith('doc-1');
         });
     });
 
