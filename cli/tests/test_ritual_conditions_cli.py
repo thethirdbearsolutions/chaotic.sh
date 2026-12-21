@@ -130,3 +130,62 @@ class TestStatusTicketConflict:
         assert result.exit_code == 2
         assert "different tickets" in result.output
         client.get_issue_by_identifier.assert_not_called()
+
+
+class TestReviewFollowUps:
+    """PR #721 review."""
+
+    def test_a_ritual_without_a_trigger_is_refused_conditions(self, cli_runner):
+        from cli.main import cli, client
+        rit = _ritual("old", None)
+        rit.pop("trigger")
+        client.get_rituals = MagicMock(return_value=[rit])
+        client.update_ritual = MagicMock()
+        result = cli_runner.invoke(cli, ["ritual", "update", "old", "--conditions", '{"estimate__gte": 3}'])
+        assert result.exit_code == 1
+        client.update_ritual.assert_not_called()
+
+    def test_clearing_a_ticket_rituals_conditions_says_every_ticket(self, cli_runner):
+        from cli.main import cli, client
+        client.get_rituals = MagicMock(return_value=[_ritual("big", "ticket_close", {"estimate__gte": 3})])
+        client.update_ritual = MagicMock(return_value={"name": "big"})
+        result = cli_runner.invoke(cli, ["ritual", "update", "big", "--conditions", "{}"])
+        assert result.exit_code == 0, result.output
+        assert "Applies to every ticket" in result.output
+
+    def test_an_answer_without_conditions_still_shows_what_was_set(self, cli_runner):
+        from cli.main import cli, client
+        client.get_rituals = MagicMock(return_value=[_ritual("big", "ticket_close")])
+        client.update_ritual = MagicMock(return_value={"name": "big"})
+        result = cli_runner.invoke(cli, ["ritual", "update", "big", "--conditions", '{"estimate__gte": 3}'])
+        assert 'Applies only to tickets matching: {"estimate__gte": 3}' in result.output
+
+    def test_sprint_rituals_show_no_conditions_and_deleted_comes_first(self, cli_runner):
+        from cli.main import cli, client
+        client.get_limbo_status = MagicMock(return_value=NOT_IN_LIMBO)
+        gone = _ritual("gone", "ticket_claim", {"estimate__gte": 3})
+        gone["is_active"] = False
+        client.get_rituals = MagicMock(return_value=[_ritual("retro", "every_sprint", {"estimate__gte": 3}), gone])
+        result = cli_runner.invoke(cli, ["ritual", "list", "--deleted"])
+        assert result.exit_code == 0, result.output
+        retro = next(l for l in result.output.splitlines() if "retro" in l)
+        assert "when:" not in retro
+        gone_line = next(l for l in result.output.splitlines() if "gone" in l)
+        assert gone_line.index("[deleted]") < gone_line.index("[when:")
+
+    def test_control_characters_are_escaped(self, cli_runner):
+        from cli.commands.shared import conditions_text
+        assert "\\u202e" in conditions_text({"labels__contains": "a\u202eb"})
+
+    def test_an_empty_ticket_option_is_a_usage_error(self, cli_runner):
+        from cli.main import cli
+        result = cli_runner.invoke(cli, ["ritual", "pending", "--ticket", ""])
+        assert result.exit_code == 2
+
+    def test_the_ticket_is_sent_trimmed(self, cli_runner):
+        from cli.main import cli, client
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "issue-1"})
+        client.get_pending_issue_rituals = MagicMock(return_value={"pending_rituals": []})
+        result = cli_runner.invoke(cli, ["ritual", "pending", " eng-1 ", "--ticket", "ENG-1"])
+        assert result.exit_code == 0, result.output
+        client.get_issue_by_identifier.assert_called_once_with("eng-1")

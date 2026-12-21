@@ -37,7 +37,11 @@ def _one_ticket(argument, option):
     """The ticket named by TICKET_ID or --ticket. Both may be given when
     they name the same ticket (keys compare case-insensitively, as the
     server reads them); two different tickets are a usage error (CHT-2186)."""
-    if argument and option and argument.strip().upper() != option.strip().upper():
+    if option is not None and not option.strip():
+        raise click.UsageError("--ticket needs a ticket, e.g. --ticket ENG-1.")
+    argument = argument.strip() if argument else argument
+    option = option.strip() if option else option
+    if argument and option and argument.upper() != option.upper():
         raise click.UsageError(
             f"TICKET_ID '{argument}' and --ticket '{option}' name different tickets; give one.")
     return argument or option
@@ -605,11 +609,12 @@ def register(cli):
             kwargs["percentage"] = percentage
         if conditions is not None:
             kwargs["conditions"] = _parse_conditions(conditions)
-            if kwargs["conditions"] and rit.get("trigger") == "every_sprint":
-                # As on create: a sprint ritual has no ticket to match (CHT-2186).
+            if kwargs["conditions"] and rit.get("trigger") not in ("ticket_close", "ticket_claim"):
+                # As on create: a sprint ritual has no ticket to match
+                # (CHT-2186). Anything not a ticket trigger is refused.
                 raise click.ClickException(
                     f"'{ritual_name}' is a sprint ritual; --conditions applies only to "
-                    "ticket_close and ticket_claim rituals.")
+                    "ticket_close and ticket_claim rituals. (--conditions '{}' clears any it has.)")
 
         # Handle group: empty string means remove, otherwise resolve name to ID
         if group is not None:
@@ -630,9 +635,12 @@ def register(cli):
 
         result = _client().update_ritual(rit["id"], **kwargs)
         console.print(f"[green]Ritual '{esc(result['name'])}' updated.[/green]")
-        if "conditions" in kwargs and rit.get("trigger") != "every_sprint":
-            if result.get("conditions"):
-                console.print(f"  Applies only to tickets matching: {esc(conditions_text(result['conditions']))}")
+        if "conditions" in kwargs and rit.get("trigger") in ("ticket_close", "ticket_claim"):
+            # What was sent, not what came back: an older server's answer
+            # may not carry the field (PR #721 review 2).
+            applied = result.get("conditions", kwargs["conditions"])
+            if applied:
+                console.print(f"  Applies only to tickets matching: {esc(conditions_text(applied))}")
             else:
                 console.print("  Applies to every ticket (no conditions).")
 

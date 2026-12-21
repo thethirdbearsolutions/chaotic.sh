@@ -212,16 +212,19 @@ def ritual_line_markup(r):
     deleted_tag_markup = " [red]\\[deleted][/red]" if not r.get("is_active", True) else ""
     # Which tickets a ticket ritual applies to, at a glance (CHT-2186).
     conditions_markup = ""
-    if r.get("conditions"):
+    # Only a ticket ritual's conditions mean anything (PR #721 review 3).
+    if r.get("conditions") and r.get("trigger") in ("ticket_close", "ticket_claim"):
         conditions_markup = f" [dim]\\[when: {esc(conditions_text(r['conditions']))}][/dim]"
     return (f"  \u2022 {esc(r['name'])} {mode_markup}{note_tag_markup}{group_tag_markup}"
-            f"{conditions_markup}{deleted_tag_markup}")
+            f"{deleted_tag_markup}{conditions_markup}")
 
 
 def conditions_text(conditions: dict) -> str:
     """A ritual's conditions as compact JSON, e.g. {"estimate__gte": 3}."""
     import json
-    return json.dumps(conditions, separators=(", ", ": "), ensure_ascii=False)
+    # ASCII only: a control or bidi character in a value is shown as a
+    # \u escape, never sent to the terminal (PR #721 review 5).
+    return json.dumps(conditions, separators=(", ", ": "))
 
 
 def print_ritual_prompt(prompt):
