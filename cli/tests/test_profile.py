@@ -995,7 +995,7 @@ class TestProfileReviewFollowUps:
     def test_hint_for_default_never_suggests_delete(self, home):
         from cli.main import cli
 
-        (home / "default.json").write_text("{")
+        (home / "config.json").write_text("{")
         result = CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(
             cli, ["profile", "current", "--json"])
 
@@ -1092,3 +1092,84 @@ class TestProfileReviewFollowUps:
         body = json.loads(result.stdout)
         assert body["error_code"] == "profile_invalid"
         assert str(home / "alice.json") in body["error"]
+
+
+class TestDefaultProfileAndHelp:
+    """CHT-2185 / CHT-2318: `default` is config.json everywhere, and help
+    text needs no profile even when several exist."""
+
+    @pytest.fixture
+    def home(self, tmp_path, monkeypatch):
+        import cli.config as config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path)
+        monkeypatch.setenv("CHAOTIC_HOME", str(tmp_path))
+        for var in ("CHAOTIC_PROFILE", "CHAOTIC_API_URL", "CHAOTIC_API_KEY"):
+            monkeypatch.delenv(var, raising=False)
+        config.set_profile(None)
+        config.defer_profile_ambiguity_check(False)
+        (tmp_path / "config.json").write_text(json.dumps(
+            {"api_url": "http://alice.example", "token": "alice-jwt"}))
+        (tmp_path / "bot.json").write_text(json.dumps(
+            {"api_url": "http://bot.example", "api_key": "ck_bot"}))
+        yield tmp_path
+        config.set_profile(None)
+        config.defer_profile_ambiguity_check(False)
+
+    def test_default_profile_reads_config_json(self, home):
+        from cli.config import set_profile, get_global_config_file, load_global_config
+        set_profile("default")
+        assert get_global_config_file() == home / "config.json"
+        assert load_global_config()["token"] == "alice-jwt"
+
+    def test_default_json_is_not_read(self, home):
+        from cli.config import set_profile, load_global_config
+        (home / "default.json").write_text(json.dumps({"token": "stale"}))
+        set_profile("default")
+        assert load_global_config()["token"] == "alice-jwt"
+
+    def test_profile_show_default_shows_config_json(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["profile", "show", "default"])
+        assert result.exit_code == 0, result.output
+        assert "http://alice.example" in result.output
+        assert "not configured" not in result.output
+
+    def test_dash_p_default_is_the_original_login(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["-p", "default", "config", "show"])
+        assert "Multiple profiles found" not in result.output
+        assert "http://alice.example" in result.output
+
+    @pytest.mark.parametrize("args", [
+        ["--help"],
+        ["issue", "--help"],
+        ["issue", "list", "--help"],
+        ["sprint", "close", "--help"],
+    ])
+    def test_help_needs_no_profile(self, home, args):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, args)
+        assert result.exit_code == 0, result.output
+        assert "Usage:" in result.output
+        assert "Multiple profiles found" not in result.output
+
+    def test_a_command_still_fails_closed(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["issue", "list"])
+        assert result.exit_code == 1
+        assert "Multiple profiles found" in result.output
+
+    def test_help_as_an_option_value_still_fails_closed(self, home):
+        """`--help` that is really a value lets the command run, and the
+        check happens when it reads the config, before any request."""
+        from cli.main import cli
+        result = CliRunner().invoke(
+            cli, ["issue", "create", "--title", "--help", "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_ambiguous"
+
+    def test_help_after_double_dash_is_not_help(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["issue", "list", "--", "--help"])
+        assert "Multiple profiles found" in result.output

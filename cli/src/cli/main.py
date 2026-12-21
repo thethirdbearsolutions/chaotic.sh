@@ -22,6 +22,8 @@ from .config import (
     set_profile, get_effective_profile,
     check_profile_ambiguity,
     ProfileAmbiguityError,
+    ProfileAmbiguousError,
+    defer_profile_ambiguity_check,
 )
 # Not used in this module, but command modules late-bind them through
 # `sys.modules['cli.main']` (and tests patch them there), so they are part
@@ -762,6 +764,7 @@ class ProfileGroup(click.Group):
     """
 
     _profile_from_args = None  # set by parse_args, read by cli()
+    _help_requested = False  # set by parse_args, read by cli()
 
     def parse_args(self, ctx, args):
         # Pre-extract --profile (long form only) so it works after subcommand
@@ -779,6 +782,11 @@ class ProfileGroup(click.Group):
             else:
                 new_args.append(args[i])
                 i += 1
+        # A --help anywhere before `--` asks only for help text, which needs
+        # no identity: the ambiguity check waits until a config is read
+        # (CHT-2185).
+        head = new_args[:new_args.index('--')] if '--' in new_args else new_args
+        ProfileGroup._help_requested = '--help' in head
         if profile_val:
             set_profile(profile_val)
             # Stash so cli() knows not to override with envvar fallback
@@ -833,12 +841,6 @@ class ProfileGroup(click.Group):
             sys.exit(rv if isinstance(rv, int) and not isinstance(rv, bool) else 0)
 
 
-class ProfileAmbiguousError(click.ClickException):
-    """Several profiles and none chosen (CHT-2153): exit 1, with
-    error_code profile_ambiguous under --json. A ClickException, not a
-    UsageError: that would make it exit 2 with error_code usage_error."""
-
-    error_code = "profile_ambiguous"
 
 
 # Main CLI group
@@ -879,7 +881,9 @@ def cli(ctx, profile, json_output, yes):
 
     # Check for profile ambiguity (fail closed when multiple profiles exist)
     # Skip check for profile management and upgrade commands
-    if ctx.invoked_subcommand not in ("profile", "upgrade"):
+    help_only = ProfileGroup._help_requested and not get_profile()
+    defer_profile_ambiguity_check(help_only)
+    if not help_only and ctx.invoked_subcommand not in ("profile", "upgrade"):
         try:
             check_profile_ambiguity()
         except ProfileAmbiguityError as e:

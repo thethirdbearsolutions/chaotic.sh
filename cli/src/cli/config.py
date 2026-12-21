@@ -28,6 +28,9 @@ import click
 # Module-level profile setting (set by CLI --profile flag)
 _current_profile: str | None = None
 
+# Set when a --help run skipped the profile-ambiguity check (CHT-2185).
+_ambiguity_deferred: bool = False
+
 
 def set_profile(profile: str | None):
     """Set the current profile (called by CLI --profile flag)."""
@@ -122,7 +125,15 @@ def get_global_config_file() -> Path:
             path traversal.
     """
     profile = get_profile()
-    if not profile:
+    if not profile and _ambiguity_deferred:
+        # A --help run skipped the group's ambiguity check (CHT-2185). If
+        # something then reads the config after all, choose a profile now,
+        # the same way the check would have: fail closed.
+        _check_deferred_ambiguity()
+        profile = get_profile()
+    # `default` is config.json everywhere, the file `profile list`,
+    # `profile delete` and an unflagged run already mean by it (CHT-2318).
+    if not profile or profile == "default":
         return GLOBAL_CONFIG_DIR / "config.json"
 
     # Security: reject path traversal and special characters
@@ -896,8 +907,8 @@ def check_profile_ambiguity():
         return
 
     # Single profile - auto-select it (but not "default", which is just
-    # config.json and doesn't need explicit selection — selecting it would
-    # change the write path to default.json)
+    # config.json and doesn't need explicit selection: selecting it is
+    # the same as selecting none)
     if len(profiles) == 1:
         if profiles[0] != "default":
             set_profile(profiles[0])
@@ -905,3 +916,31 @@ def check_profile_ambiguity():
 
     # Multiple profiles without explicit selection - fail closed
     raise ProfileAmbiguityError(profiles)
+
+
+class ProfileAmbiguousError(click.ClickException):
+    """Several profiles and none chosen (CHT-2153): exit 1, with
+    error_code profile_ambiguous under --json. A ClickException, not a
+    UsageError: that would make it exit 2 with error_code usage_error."""
+
+    error_code = "profile_ambiguous"
+
+
+def defer_profile_ambiguity_check(deferred: bool = True):
+    """Skip the up-front ambiguity check for a --help run (CHT-2185).
+
+    Printing help needs no identity, so `chaotic issue --help` must work
+    with several profiles and none chosen. If anything reads the global
+    config anyway, get_global_config_file() runs the check then, so an
+    unchosen identity is still never used."""
+    global _ambiguity_deferred
+    _ambiguity_deferred = deferred
+
+
+def _check_deferred_ambiguity():
+    global _ambiguity_deferred
+    _ambiguity_deferred = False
+    try:
+        check_profile_ambiguity()
+    except ProfileAmbiguityError as e:
+        raise ProfileAmbiguousError(str(e)) from e
