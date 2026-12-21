@@ -441,7 +441,7 @@ def register(cli):
 
     @ritual.command("create")
     @click.argument("name")
-    @click.argument("ritual_prompt")
+    @click.argument("ritual_prompt", callback=resolve_content_value)
     @click.option("--mode", default="auto", type=click.Choice(["auto", "review", "gate"]),
                   help="Approval mode: auto (agent clears), review (human approves), gate (human only)")
     @click.option("--trigger", default="every_sprint", type=click.Choice(["every_sprint", "ticket_close", "ticket_claim"]),
@@ -475,6 +475,14 @@ def register(cli):
           Add ritual to a group for alternative selection. Use --group to specify.
           For RANDOM_ONE groups, use --weight for weighted selection.
           For PERCENTAGE groups, use --percentage to set chance (0-100).
+
+        \b
+        Prompt text:
+          RITUAL_PROMPT may be @FILE to read the prompt from a file, or -
+          to read it from stdin. Prefer these for a prompt with `backticks`
+          or $: inside "double quotes" the shell runs `...` as a command
+          and pastes its output into the prompt. Single quotes also work.
+          The same applies to `ritual update --prompt`.
 
         \b
         Conditions:
@@ -533,7 +541,8 @@ def register(cli):
 
     @ritual.command("update")
     @click.argument("ritual_name")
-    @click.option("--prompt", "new_prompt", help="New prompt text", callback=resolve_content_value)
+    @click.option("--prompt", "new_prompt", callback=resolve_content_value,
+                  help="New prompt text; @FILE reads it from a file and - from stdin (safe for `backticks`)")
     @click.option("--name", "new_name", help="New name for the ritual")
     @click.option("--mode", type=click.Choice(["auto", "review", "gate"]),
                   help="New approval mode")

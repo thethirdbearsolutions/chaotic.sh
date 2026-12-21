@@ -1497,6 +1497,15 @@ on `{"estimate__isnull": true}`. Set them with
 `chaotic ritual update NAME --conditions ...`; `ritual_list` over MCP
 shows them.
 
+**Write a ritual prompt from a file.** Prompts often name commands in
+backticks. Inside a double-quoted shell argument the shell runs
+`` `chaotic doc` `` as a command and pastes its output into the prompt,
+without warning. Pass the prompt as a file or on stdin instead:
+`chaotic ritual create retro @retro-prompt.md` or
+`chaotic ritual create retro - <<'EOF' ... EOF` (quote the `'EOF'`), and
+`chaotic ritual update retro --prompt @retro-prompt.md`. Single quotes
+work too.
+
 **Write notes people can skim.** An attestation note renders as Markdown
 in the inbox and on the ticket. When a ritual's prompt asks several
 things (problem, approach, edge cases...), answer each on its own line

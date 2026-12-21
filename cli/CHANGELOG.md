@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic ritual create NAME @prompt.md` reads the ritual's prompt from a file, and `-` reads it from stdin, as `ritual update --prompt` already could. Use it for prompts that name commands in `backticks`: inside double quotes the shell runs them and pastes their output into the prompt (CHT-2190).
 - `chaotic doc view <id>` now shows a document, the same as `doc show`, matching `chaotic issue view` and the MCP tool `doc_view`. Before, it failed with "No such command" (CHT-2328).
 - `chaotic doc create` now prints the new document's id and a markdown link to it, such as `[Release notes](/document/<id>)`, ready to paste into an issue or comment. Characters in the title that markdown would read as formatting are escaped, so the link shows the title as typed (CHT-2183).
 - `chaotic comments` and `chaotic activity` take `--project` to show only one project's comments or activity, as the MCP `activity_recent` tool already could. Example: `chaotic activity --project OPS`. Needs an up-to-date server: an older one silently ignores the filter (CHT-2069).
