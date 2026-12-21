@@ -399,7 +399,10 @@ def register(cli):
     def team_use(team_id):
         """Set current team.
 
-        TEAM_ID can be a full ID, name, key, or a prefix.
+        TEAM_ID can be a full ID, name, key, or a prefix. The team is saved
+        where the current one is set: a local .chaotic if it holds one, else
+        the global config if it does, else a new local .chaotic. The current
+        project is kept when it is in the new team, and cleared otherwise.
         """
         m = _main()
         team_id = m.resolve_team_id(team_id)
@@ -409,18 +412,29 @@ def register(cli):
         # only in the global config is replaced there, so a stale one is
         # fixed in every directory, not shadowed by a new local .chaotic.
         local_conf = cfg.load_local_config()
-        use_global = "current_team" not in local_conf and "current_team" in cfg.load_global_config()
+        global_conf = cfg.load_global_config()
+        use_global = "current_team" not in local_conf and "current_team" in global_conf
         project_id = cfg.load_config().get("current_project")
         keep_project = bool(project_id) and _project_in_team(project_id, team_id)
         m.set_current_team(team_id, local=not use_global)
-        if not keep_project:
-            m.set_current_project(None, local=not use_global)
+        # A project of another team is cleared from every file that holds
+        # one, not only the file the team is saved in: a project left in
+        # the other file would otherwise still be used (PR review loop).
+        cleared = False
+        for local, conf in ((True, local_conf), (False, global_conf)):
+            held = conf.get("current_project")
+            in_team = keep_project if held == project_id else _project_in_team(held, team_id)
+            if held and not in_team:
+                m.set_current_project(None, local=local)
+                cleared = True
         written = cfg.get_global_config_file() if use_global else cfg.get_local_config_path()
         console.print(f"[green]Switched to team: {esc(t['name'])}[/green]")
-        console.print(f"[dim]Saved in {esc(str(written))}[/dim]")
-        if not keep_project and project_id:
+        console.print(f"[dim]Saved in {esc(str(written))}[/dim]", soft_wrap=True)
+        if cleared:
             console.print("[dim]Current project cleared: it is in another team. "
                           "Choose one with 'chaotic project use KEY'.[/dim]")
+        elif keep_project:
+            console.print("[dim]Kept the current project: it is in this team.[/dim]")
         m.warn_env_override("team")
 
     @team.command("show")
@@ -893,4 +907,3 @@ def register(cli):
         )
 
     return team
-

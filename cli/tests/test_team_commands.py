@@ -163,9 +163,6 @@ class TestTeamUse:
         assert 'Chaotic Team' in result.output
         mock_set_team.assert_called_once()
         assert mock_set_team.call_args.args == ('team-uuid-123',)
-        # Project should be reset when changing teams
-        mock_set_project.assert_called_once()
-        assert mock_set_project.call_args.args == (None,)
 
 
 class TestTeamUseWritesTheRightFile:
@@ -250,6 +247,37 @@ class TestTeamUseWritesTheRightFile:
         assert result.exit_code == 0, result.output
         assert "current_project" not in json.loads(global_file.read_text())
         assert "Current project cleared" in result.output
+
+    def test_a_local_project_is_cleared_when_the_team_is_global(self, cli_runner, files):
+        """The team is saved in config.json, the stale project sits in
+        the local .chaotic: it is cleared there, not left in use."""
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "team-stale"}))
+        local_file.write_text(json.dumps({"current_project": "proj-1"}))
+
+        result = self._use(cli_runner, project_team="team-other")
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(global_file.read_text())["current_team"] == "team-new"
+        assert "current_project" not in json.loads(local_file.read_text())
+        assert "Current project cleared" in result.output
+
+    def test_a_global_project_is_cleared_when_the_team_is_local(self, cli_runner, files):
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_project": "proj-1"}))
+        local_file.write_text(json.dumps({"current_team": "team-old"}))
+
+        result = self._use(cli_runner, project_team="team-other")
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(local_file.read_text())["current_team"] == "team-new"
+        assert "current_project" not in json.loads(global_file.read_text())
+
+    def test_a_kept_project_is_said(self, cli_runner, files):
+        global_file, _ = files
+        global_file.write_text(json.dumps({"current_team": "t", "current_project": "proj-1"}))
+        result = self._use(cli_runner, project_team="team-new")
+        assert "Kept the current project" in result.output
 
     def test_a_project_that_cannot_be_read_is_cleared(self, cli_runner, files):
         from cli.main import client
