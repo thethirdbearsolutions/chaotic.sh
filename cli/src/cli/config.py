@@ -134,7 +134,7 @@ def get_global_config_file() -> Path:
     # `default` is config.json everywhere, the file `profile list`,
     # `profile delete` and an unflagged run already mean by it (CHT-2318).
     if profile == "default":
-        _warn_ignored_default_json()
+        _refuse_legacy_default_json()
     if not profile or profile == "default":
         return GLOBAL_CONFIG_DIR / "config.json"
 
@@ -950,27 +950,24 @@ def _check_deferred_ambiguity():
     _ambiguity_deferred = False
 
 
-_warned_default_json = False
-
-
-def _warn_ignored_default_json():
-    """`default` used to read ~/.chaotic/default.json (CHT-2318). Say so
-    once per run when that file is still there, so an identity kept in it
-    isn't silently swapped for the config.json login."""
-    global _warned_default_json
-    if _warned_default_json:
-        return
+def _refuse_legacy_default_json():
+    """`default` used to read ~/.chaotic/default.json (CHT-2318); it is
+    config.json now. While a default.json is still there, choosing
+    `default` by name is refused, not silently switched to config.json:
+    the identity kept in default.json (an agent's key, say) must never
+    be swapped for another without the caller knowing (PR #715 review 1).
+    Fails closed on every read, so a long-running process cannot pass it
+    after one warning."""
     legacy = GLOBAL_CONFIG_DIR / "default.json"
     try:
-        exists = legacy.is_file() and not legacy.is_symlink()
+        exists = legacy.is_file() or legacy.is_symlink()
     except OSError:
-        exists = False
+        exists = True
     if exists:
-        _warned_default_json = True
-        click.echo(
-            f"Warning: profile 'default' is {GLOBAL_CONFIG_DIR / 'config.json'}; "
-            f"{legacy} is no longer read. To keep using it, rename it to a "
-            f"named profile, e.g. {GLOBAL_CONFIG_DIR / 'old-default.json'}, "
-            f"and run with -p old-default.",
-            err=True,
+        raise ConfigFileError(
+            f"Profile 'default' is now {GLOBAL_CONFIG_DIR / 'config.json'}, but {legacy} "
+            f"still exists and is no longer read. Rename it to a named profile, e.g. "
+            f"{GLOBAL_CONFIG_DIR / 'old-default.json'}, and use -p old-default for that identity; "
+            f"or delete it. Then run again.",
+            "profile_legacy_default",
         )

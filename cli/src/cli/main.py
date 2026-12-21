@@ -884,6 +884,8 @@ def cli(ctx, profile, json_output, yes):
     # Skip check for profile management and upgrade commands
     help_only = ProfileGroup._help_requested and not get_profile()
     defer_profile_ambiguity_check(help_only)
+    # The deferral lasts for this run only (PR #715 review 3).
+    ctx.call_on_close(lambda: defer_profile_ambiguity_check(False))
     if not help_only and ctx.invoked_subcommand not in ("profile", "upgrade"):
         try:
             check_profile_ambiguity()

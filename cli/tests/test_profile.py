@@ -1121,23 +1121,29 @@ class TestDefaultProfileAndHelp:
         assert get_global_config_file() == home / "config.json"
         assert load_global_config()["token"] == "alice-jwt"
 
-    def test_default_json_is_not_read_and_says_so(self, home, monkeypatch, capsys):
+    def test_a_left_over_default_json_refuses_default_by_name(self, home):
+        """PR #715 review 1: never swap default.json's identity for
+        config.json's without the caller knowing."""
         import cli.config as config
-        monkeypatch.setattr(config, "_warned_default_json", False)
-        (home / "default.json").write_text(json.dumps({"token": "stale"}))
+        (home / "default.json").write_text(json.dumps({"api_key": "ck_agent"}))
+        config.set_profile("default")
+        for _ in range(2):  # every read, not once per process
+            with pytest.raises(config.ConfigFileError) as e:
+                config.load_global_config()
+            assert e.value.error_code == "profile_legacy_default"
+            assert "old-default.json" in str(e.value)
+
+    def test_a_left_over_default_json_refuses_at_the_cli(self, home):
+        from cli.main import cli
+        (home / "default.json").write_text(json.dumps({"api_key": "ck_agent"}))
+        result = CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(cli, ["--json", "auth", "whoami"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "profile_legacy_default"
+
+    def test_no_default_json_no_refusal(self, home):
+        import cli.config as config
         config.set_profile("default")
         assert config.load_global_config()["token"] == "alice-jwt"
-        config.load_global_config()
-        err = capsys.readouterr().err
-        assert err.count("is no longer read") == 1
-        assert "old-default.json" in err
-
-    def test_no_warning_without_a_default_json(self, home, monkeypatch, capsys):
-        import cli.config as config
-        monkeypatch.setattr(config, "_warned_default_json", False)
-        config.set_profile("default")
-        config.load_global_config()
-        assert "no longer read" not in capsys.readouterr().err
 
     def test_a_swallowed_deferred_refusal_keeps_refusing(self, home):
         import cli.config as config
@@ -1191,4 +1197,19 @@ class TestDefaultProfileAndHelp:
     def test_help_after_double_dash_is_not_help(self, home):
         from cli.main import cli
         result = CliRunner().invoke(cli, ["issue", "list", "--", "--help"])
+        assert result.exit_code != 0
         assert "Multiple profiles found" in result.output
+
+    def test_help_with_a_profile_chosen(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["-p", "bot", "issue", "list", "--help"])
+        assert result.exit_code == 0, result.output
+        assert "Usage:" in result.output
+
+    def test_the_deferral_ends_with_the_run(self, home):
+        """PR #715 review 3: a --help run leaves nothing deferred behind."""
+        import cli.config as config
+        from cli.main import cli
+        assert CliRunner().invoke(cli, ["issue", "list", "--help"]).exit_code == 0
+        assert config._ambiguity_deferred is False
+        assert config.profile_loads("default") is True
