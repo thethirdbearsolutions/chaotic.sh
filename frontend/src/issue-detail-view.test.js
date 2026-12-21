@@ -282,6 +282,14 @@ describe('issue-detail-view', () => {
             expect(formatActivityText({ activity_type: 'intent_opened', new_value: 'close' })).toBe('Tried to close it; waiting on rituals');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'CLAIM' })).toBe('No longer waiting on rituals to start');
             expect(formatActivityText({ activity_type: 'intent_canceled', new_value: 'claim' })).toBe('Canceled the pending start');
+            // CHT-2193: the reason, when recorded, follows in brackets.
+            expect(formatActivityText({ activity_type: 'intent_canceled', new_value: 'close', field_name: 'ticket canceled' }))
+                .toBe('Canceled the pending close (ticket canceled)');
+            // Rows written before kept a ritual deletion's reason in new_value.
+            expect(formatActivityText({ activity_type: 'intent_canceled', new_value: "ritual 'r' deleted" }))
+                .toBe("Canceled the pending close (ritual 'r' deleted)");
+            formatActivityText({ activity_type: 'intent_canceled', new_value: 'close', field_name: '<b>x</b>' });
+            expect(escapeHtml).toHaveBeenCalledWith('<b>x</b>');
             expect(formatActivityText({ activity_type: 'lease_expired' })).toContain('Claim expired');
             expect(formatActivityText({ activity_type: 'email_delivery_failed', new_value: 'Failed to deliver' })).toBe('Failed to deliver');
             expect(escapeHtml).toHaveBeenCalledWith('Failed to deliver');

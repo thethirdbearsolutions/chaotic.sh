@@ -2451,6 +2451,16 @@ def activity_details(a: dict) -> str:
         # A null name: another project's sprint, or a deleted one.
         name = a.get("sprint_name") or "a sprint not shown (another project's, or deleted)"
         return f"into {name}" if a["activity_type"] == "moved_to_sprint" else f"out of {name}"
+    if a.get("activity_type") in ("intent_opened", "intent_cleared", "intent_canceled"):
+        # A pending start or close (waiting on rituals). An INTENT_CANCELED
+        # row keeps its reason in field_name and the displaced requester's
+        # id in old_value, which is not for display (CHT-2193); older rows
+        # kept a ritual deletion's reason in new_value.
+        kind = (a.get("new_value") or "").lower()
+        known = kind in ("claim", "close")
+        verb = "start" if kind == "claim" else "close"
+        reason = a.get("field_name") or ("" if known else a.get("new_value") or "")
+        return f"pending {verb}" + (f" ({reason})" if reason else "")
     if a.get("field_name"):
         old = a.get("old_value") or ""
         new = a.get("new_value") or ""

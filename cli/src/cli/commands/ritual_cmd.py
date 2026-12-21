@@ -9,7 +9,7 @@ from rich.panel import Panel
 from ..markup import Markup, Table, esc, markup
 
 from ..principals import principal_markup
-from .shared import _client, console, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id
+from .shared import _client, console, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id, conditions_text
 
 
 def print_rejection(rejection: dict) -> None:
@@ -31,6 +31,22 @@ CONDITIONS_HELP = (
     "A ticket with no estimate fails estimate__gte/lte; match it with '{\"estimate__isnull\": true}' "
     "in a second ritual."
 )
+
+
+def _one_ticket(argument, option):
+    """The ticket named by TICKET_ID or --ticket. Both may be given when
+    they name the same ticket (keys compare case-insensitively, as the
+    server reads them); two different tickets are a usage error (CHT-2186)."""
+    if option is not None and not option.strip():
+        raise click.UsageError("--ticket needs a ticket, e.g. --ticket ENG-1.")
+    if argument is not None and not argument.strip():
+        raise click.UsageError("TICKET_ID is blank; give a ticket, e.g. ENG-1.")
+    argument = argument.strip() if argument else argument
+    option = option.strip() if option else option
+    if argument and option and argument.upper() != option.upper():
+        raise click.UsageError(
+            f"TICKET_ID '{argument}' and --ticket '{option}' name different tickets; give one.")
+    return argument or option
 
 
 def _parse_conditions(conditions: str) -> dict:
@@ -275,10 +291,12 @@ def register(cli):
 
     @ritual.command("pending")
     @click.argument("ticket_id", required=False)
+    @click.option("--ticket", "ticket_option",
+                  help="The ticket to show pending rituals for, the same as TICKET_ID (e.g., CHT-123)")
     @_main().json_option
     @_main().require_project
     @_main().handle_error
-    def ritual_pending(ticket_id):
+    def ritual_pending(ticket_id, ticket_option):
         """Show the next ritual you need to complete.
 
         Without arguments, shows the next pending sprint ritual (during limbo).
@@ -291,6 +309,8 @@ def register(cli):
         """
         m = _main()
         project_id = m.get_current_project()
+        # `--ticket` as `ritual attest` and `ritual status` take it (CHT-2186).
+        ticket_id = _one_ticket(ticket_id, ticket_option)
 
         if ticket_id:
             issue = _client().get_issue_by_identifier(ticket_id)
@@ -530,6 +550,8 @@ def register(cli):
         group_info = f" (group: {group})" if group else ""
         artifact_info = f", attestations bound to a {artifact}" if artifact else ""
         console.print(f"[green]Ritual created: {esc(result['name'])} ({esc(trigger_desc)}){esc(group_info)}{esc(artifact_info)}[/green]")
+        if result.get("conditions"):
+            console.print(f"  Applies only to tickets matching: {esc(conditions_text(result['conditions']))}")
 
     @ritual.command("update")
     @click.argument("ritual_name")
@@ -589,6 +611,12 @@ def register(cli):
             kwargs["percentage"] = percentage
         if conditions is not None:
             kwargs["conditions"] = _parse_conditions(conditions)
+            if kwargs["conditions"] and rit.get("trigger") not in ("ticket_close", "ticket_claim"):
+                # As on create: a sprint ritual has no ticket to match
+                # (CHT-2186). Anything not a ticket trigger is refused.
+                raise click.ClickException(
+                    f"'{ritual_name}' is a sprint ritual; --conditions applies only to "
+                    "ticket_close and ticket_claim rituals. (--conditions '{}' clears any it has.)")
 
         # Handle group: empty string means remove, otherwise resolve name to ID
         if group is not None:
@@ -609,6 +637,14 @@ def register(cli):
 
         result = _client().update_ritual(rit["id"], **kwargs)
         console.print(f"[green]Ritual '{esc(result['name'])}' updated.[/green]")
+        if "conditions" in kwargs and rit.get("trigger") in ("ticket_close", "ticket_claim"):
+            # What was sent, not what came back: an older server's answer
+            # may not carry the field (PR #721 review 2).
+            applied = result.get("conditions", kwargs["conditions"])
+            if applied:
+                console.print(f"  Applies only to tickets matching: {esc(conditions_text(applied))}")
+            else:
+                console.print("  Applies to every ticket (no conditions).")
 
     @ritual.command("delete")
     @click.argument("ritual_name")
@@ -692,8 +728,7 @@ def register(cli):
         m = _main()
         project_id = m.get_current_project()
 
-        # Positional argument takes precedence, fall back to --ticket option
-        effective_ticket_id = identifier or ticket_id
+        effective_ticket_id = _one_ticket(identifier, ticket_id)
 
         if effective_ticket_id:
             # Show ticket-level ritual status
