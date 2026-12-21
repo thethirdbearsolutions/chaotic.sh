@@ -604,7 +604,8 @@ class IssueService:
         await intent.save(update_fields={"requested_at"})
 
     async def _cancel_intent(
-        self, intent: "OxydeTicketLimbo", canceled_by_id: str,
+        self, intent: "OxydeTicketLimbo", canceled_by_id: str | None,
+        reason: str | None = None,
     ) -> None:
         """Cancel an open intent: scrub its outstanding blockers,
         stamp the parent cleared, and record INTENT_CANCELED activity.
@@ -646,6 +647,9 @@ class IssueService:
                 # intent was canceled (PR #261 review finding 3).
                 old_value=intent.requested_by_id,
                 new_value=limbo_type_value,
+                # Why it ended, when not a takeover (CHT-2193): the feeds
+                # show it after "Canceled the pending close".
+                field_name=reason,
             )
         except Exception:
             logger.exception(
@@ -1943,6 +1947,8 @@ class IssueService:
             # lease (CHT-2011).
             update_data["lease_expires_at"] = None
 
+        old_status_for_intents = issue.status
+        canceled_intents: list = []
         # Apply field updates
         update_data["updated_at"] = datetime.now(timezone.utc)
         for field, value in update_data.items():
@@ -2039,6 +2045,31 @@ class IssueService:
             # Deduct from sprint budget inside transaction (CHT-974 review fix)
             if needs_budget_deduction:
                 await self._deduct_from_sprint_budget(issue, user_id)
+
+            # A canceled ticket will never be claimed or closed: an intent
+            # still waiting on its rituals ends here, saying so (CHT-2193).
+            if (
+                update_data.get("status") == IssueStatus.CANCELED
+                and old_status_for_intents != IssueStatus.CANCELED
+            ):
+                for intent in await OxydeTicketLimbo.objects.filter(
+                    issue_id=issue.id, cleared_at=None,
+                ).all():
+                    await self._cancel_intent(intent, user_id, reason="ticket canceled")
+                    canceled_intents.append(intent)
+
+        if canceled_intents:
+            for intent in canceled_intents:
+                await self._broadcast_intent_event(
+                    issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
+                    extra={"intent_initiator_id": intent.requested_by_id, "reason": "ticket canceled"},
+                )
+            # Nothing on the ticket waits on a decision now (as force-clear).
+            try:
+                from app.services.inbox_service import InboxService
+                await InboxService().resolve_for_issue(issue.id, decisions_only=True)
+            except Exception:
+                logger.exception("Failed to resolve inbox entries after cancel issue=%s", issue.id)
 
         # The epic(s) this ticket belongs to, or belonged to, may move
         # (CHT-1901); and an epic told to follow its children again, or

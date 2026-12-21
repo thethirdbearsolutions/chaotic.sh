@@ -719,7 +719,10 @@ class RitualService:
                     issue_id=intent.issue_id,
                     user_id=deleted_by_id or intent.requested_by_id,
                     activity_type=ActivityType.INTENT_CANCELED,
-                    new_value=f"ritual '{ritual.name}' deleted",
+                    # The limbo type in new_value, as every other
+                    # INTENT_CANCELED row; the reason in field_name (CHT-2193).
+                    new_value=intent.limbo_type.value,
+                    field_name=f"ritual '{ritual.name}' deleted",
                 )
 
         await self._resolve_inbox_for_ritual(ritual.id)
