@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import click
+from .. import config as cfg
 from ..local_host import is_local_host
 from ..markup import Table, esc
 from rich.panel import Panel
@@ -22,6 +23,15 @@ TEAM_ACTIVITY_ACTIONS = [
     "invitation_cancelled", "invitation_accepted", "verification_code_issued",
     "ownership_transferred", "invitation_invalidated",
 ]
+
+
+def _project_in_team(project_id: str, team_id: str) -> bool:
+    """Whether the project is one of the team's: `team use` keeps it as the
+    current project then (CHT-2184). Any failure to tell means no."""
+    try:
+        return _client().get_project(project_id).get("team_id") == team_id
+    except Exception:
+        return False
 
 
 def _who(name, user_id) -> str:
@@ -395,9 +405,22 @@ def register(cli):
         team_id = m.resolve_team_id(team_id)
 
         t = _client().get_team(team_id)
-        m.set_current_team(team_id)
-        m.set_current_project(None)  # Reset project when changing teams
+        # Write the file the current team came from (CHT-2184): a team set
+        # only in the global config is replaced there, so a stale one is
+        # fixed in every directory, not shadowed by a new local .chaotic.
+        local_conf = cfg.load_local_config()
+        use_global = "current_team" not in local_conf and "current_team" in cfg.load_global_config()
+        project_id = cfg.load_config().get("current_project")
+        keep_project = bool(project_id) and _project_in_team(project_id, team_id)
+        m.set_current_team(team_id, local=not use_global)
+        if not keep_project:
+            m.set_current_project(None, local=not use_global)
+        written = cfg.get_global_config_file() if use_global else cfg.get_local_config_path()
         console.print(f"[green]Switched to team: {esc(t['name'])}[/green]")
+        console.print(f"[dim]Saved in {esc(str(written))}[/dim]")
+        if not keep_project and project_id:
+            console.print("[dim]Current project cleared: it is in another team. "
+                          "Choose one with 'chaotic project use KEY'.[/dim]")
         m.warn_env_override("team")
 
     @team.command("show")
@@ -870,3 +893,4 @@ def register(cli):
         )
 
     return team
+
