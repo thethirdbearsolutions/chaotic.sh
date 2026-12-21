@@ -39,6 +39,8 @@ def _one_ticket(argument, option):
     server reads them); two different tickets are a usage error (CHT-2186)."""
     if option is not None and not option.strip():
         raise click.UsageError("--ticket needs a ticket, e.g. --ticket ENG-1.")
+    if argument is not None and not argument.strip():
+        raise click.UsageError("TICKET_ID is blank; give a ticket, e.g. ENG-1.")
     argument = argument.strip() if argument else argument
     option = option.strip() if option else option
     if argument and option and argument.upper() != option.upper():
