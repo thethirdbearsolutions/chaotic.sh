@@ -516,8 +516,10 @@ def register(cli):
           '{"estimate__gte": 3}' for tickets of 3 points or more. Change
           them later with `ritual update --conditions`.
         """
-        if (ritual_prompt is None) == (prompt_file is None):
+        if ritual_prompt is not None and prompt_file is not None:
             raise click.UsageError("Give the prompt as RITUAL_PROMPT or with --prompt-file, not both.")
+        if ritual_prompt is None and prompt_file is None:
+            raise click.UsageError("Give the prompt as RITUAL_PROMPT or with --prompt-file PATH.")
         if prompt_file is not None:
             ritual_prompt = _read_prompt_file(prompt_file)
         m = _main()
@@ -572,7 +574,7 @@ def register(cli):
     @ritual.command("update")
     @click.argument("ritual_name")
     @click.option("--prompt", "new_prompt", callback=resolve_content_value,
-                  help="New prompt text; @FILE reads it from a file and - from stdin")
+                  help="New prompt text (for a prompt with `backticks` or $VARS, use --prompt-file)")
     @click.option("--prompt-file", "prompt_file", metavar="PATH",
                   help="Read the new prompt from PATH (- for stdin): safe for `backticks` and $VARS")
     @click.option("--name", "new_name", help="New name for the ritual")
@@ -600,6 +602,11 @@ def register(cli):
           priority__in: ["urgent", "high"]
           issue_type__eq: "bug"
         """
+        if new_prompt is not None and prompt_file is not None:
+            raise click.UsageError("Give --prompt or --prompt-file, not both.")
+        if prompt_file is not None:
+            # Read before any request, as `ritual create` does.
+            new_prompt = _read_prompt_file(prompt_file)
         m = _main()
         project_id = m.get_current_project()
 
@@ -614,10 +621,6 @@ def register(cli):
 
         # Build update kwargs
         kwargs = {}
-        if new_prompt is not None and prompt_file is not None:
-            raise click.UsageError("Give --prompt or --prompt-file, not both.")
-        if prompt_file is not None:
-            new_prompt = _read_prompt_file(prompt_file)
         if new_prompt:
             kwargs["prompt"] = new_prompt
         if new_name:
@@ -649,7 +652,7 @@ def register(cli):
                 kwargs["group_id"] = matching["id"]
 
         if not kwargs:
-            console.print("[yellow]No changes specified. Use --prompt, --name, --mode, --group, --weight, --percentage, or --conditions.[/yellow]")
+            console.print("[yellow]No changes specified. Use --prompt, --prompt-file, --name, --mode, --group, --weight, --percentage, or --conditions.[/yellow]")
             raise SystemExit(1)
 
         result = _client().update_ritual(rit["id"], **kwargs)

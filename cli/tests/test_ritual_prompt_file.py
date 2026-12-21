@@ -74,6 +74,7 @@ def test_prompt_and_file_together_is_a_usage_error(cli_runner, tmp_path):
 def test_neither_is_a_usage_error(cli_runner):
     result, client = _create(cli_runner)
     assert result.exit_code == 2
+    assert "not both" not in result.output and "--prompt-file PATH" in result.output
     client.create_ritual.assert_not_called()
 
 
@@ -139,3 +140,11 @@ def test_help_explains_backticks(cli_runner):
     from cli.main import cli
     result = cli_runner.invoke(cli, ["ritual", "create", "--help"])
     assert "--prompt-file" in result.output and "backticks" in result.output
+
+
+def test_update_reads_the_file_before_any_request(cli_runner, tmp_path):
+    from cli.main import cli, client
+    client.get_rituals = MagicMock()
+    result = cli_runner.invoke(cli, ["ritual", "update", "retro", "--prompt-file", str(tmp_path / "nope.md")])
+    assert result.exit_code == 2
+    client.get_rituals.assert_not_called()
