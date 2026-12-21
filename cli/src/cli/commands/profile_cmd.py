@@ -62,7 +62,9 @@ def register(cli):
         """Profile management for multi-agent setups.
 
         Profiles allow different identities (human, AI agents) to use separate
-        configurations. Each profile is stored in ~/.chaotic/{name}.json.
+        configurations. Each profile is stored in ~/.chaotic/{name}.json,
+        except `default`, which is ~/.chaotic/config.json: the login you
+        had before creating any named profile.
 
         When multiple profiles exist, you MUST specify which to use via:
         - CHAOTIC_PROFILE environment variable

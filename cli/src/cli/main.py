@@ -849,7 +849,8 @@ class ProfileGroup(click.Group):
 @click.option(
     '--profile', '-p',
     envvar='CHAOTIC_PROFILE',
-    help='Config profile name (e.g., "claude" loads ~/.chaotic/claude.json).'
+    help='Config profile name (e.g., "claude" loads ~/.chaotic/claude.json; '
+         '"default" is ~/.chaotic/config.json).'
 )
 @click.option(
     '--json', 'json_output',

@@ -1121,11 +1121,30 @@ class TestDefaultProfileAndHelp:
         assert get_global_config_file() == home / "config.json"
         assert load_global_config()["token"] == "alice-jwt"
 
-    def test_default_json_is_not_read(self, home):
-        from cli.config import set_profile, load_global_config
+    def test_default_json_is_not_read_and_says_so(self, home, monkeypatch, capsys):
+        import cli.config as config
+        monkeypatch.setattr(config, "_warned_default_json", False)
         (home / "default.json").write_text(json.dumps({"token": "stale"}))
-        set_profile("default")
-        assert load_global_config()["token"] == "alice-jwt"
+        config.set_profile("default")
+        assert config.load_global_config()["token"] == "alice-jwt"
+        config.load_global_config()
+        err = capsys.readouterr().err
+        assert err.count("is no longer read") == 1
+        assert "old-default.json" in err
+
+    def test_no_warning_without_a_default_json(self, home, monkeypatch, capsys):
+        import cli.config as config
+        monkeypatch.setattr(config, "_warned_default_json", False)
+        config.set_profile("default")
+        config.load_global_config()
+        assert "no longer read" not in capsys.readouterr().err
+
+    def test_a_swallowed_deferred_refusal_keeps_refusing(self, home):
+        import cli.config as config
+        config.defer_profile_ambiguity_check()
+        for _ in range(2):
+            with pytest.raises(config.ProfileAmbiguousError):
+                config.get_global_config_file()
 
     def test_profile_show_default_shows_config_json(self, home):
         from cli.main import cli
