@@ -30,6 +30,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `chaotic ritual list` now shows which tickets each ritual applies to, such as `[when: {"estimate__gte": 3}]`, and `ritual create` and `ritual update` say it too. `ritual pending --ticket ENG-1` works like `ritual pending ENG-1`, and `ritual update` refuses conditions on a sprint ritual, as `ritual create` does (CHT-2186).
 - Creating issues no longer fails with a server error when several people or agents create issues in the same project at once, whether from the CLI, the web app or the MCP tools. Before, about one create in twenty failed (CHT-2325).
 - A deleted issue's identifier, such as ENG-40, is never given to a new issue. Before, the next issue created could take it, so a script still watching ENG-40 (for example with `chaotic await issue ENG-40`) could end up following an unrelated issue (CHT-2181).
 - Claiming or closing a ticket (`chaotic issue start`, `chaotic issue update --status done`) is no longer refused with "sprint in limbo" when there is nothing left to do. After a sprint is closed it waits in limbo until its sprint rituals are done; with none left, the refusal listed nothing. Now the ticket goes through (CHT-2196).

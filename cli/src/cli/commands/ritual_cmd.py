@@ -9,7 +9,7 @@ from rich.panel import Panel
 from ..markup import Markup, Table, esc, markup
 
 from ..principals import principal_markup
-from .shared import _client, console, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id
+from .shared import _client, console, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id, conditions_text
 
 
 def print_rejection(rejection: dict) -> None:
@@ -275,10 +275,12 @@ def register(cli):
 
     @ritual.command("pending")
     @click.argument("ticket_id", required=False)
+    @click.option("--ticket", "ticket_option",
+                  help="The ticket to show pending rituals for, the same as TICKET_ID (e.g., CHT-123)")
     @_main().json_option
     @_main().require_project
     @_main().handle_error
-    def ritual_pending(ticket_id):
+    def ritual_pending(ticket_id, ticket_option):
         """Show the next ritual you need to complete.
 
         Without arguments, shows the next pending sprint ritual (during limbo).
@@ -291,6 +293,11 @@ def register(cli):
         """
         m = _main()
         project_id = m.get_current_project()
+        # `--ticket` as `ritual attest` and `ritual status` take it (CHT-2186).
+        if ticket_id and ticket_option and ticket_id.strip() != ticket_option.strip():
+            raise click.UsageError(
+                f"TICKET_ID '{ticket_id}' and --ticket '{ticket_option}' name different tickets; give one.")
+        ticket_id = ticket_id or ticket_option
 
         if ticket_id:
             issue = _client().get_issue_by_identifier(ticket_id)
@@ -530,6 +537,8 @@ def register(cli):
         group_info = f" (group: {group})" if group else ""
         artifact_info = f", attestations bound to a {artifact}" if artifact else ""
         console.print(f"[green]Ritual created: {esc(result['name'])} ({esc(trigger_desc)}){esc(group_info)}{esc(artifact_info)}[/green]")
+        if result.get("conditions"):
+            console.print(f"  Applies only to tickets matching: {esc(conditions_text(result['conditions']))}")
 
     @ritual.command("update")
     @click.argument("ritual_name")
@@ -589,6 +598,11 @@ def register(cli):
             kwargs["percentage"] = percentage
         if conditions is not None:
             kwargs["conditions"] = _parse_conditions(conditions)
+            if kwargs["conditions"] and rit.get("trigger", "every_sprint") == "every_sprint":
+                # As on create: a sprint ritual has no ticket to match (CHT-2186).
+                raise click.ClickException(
+                    f"'{ritual_name}' is a sprint ritual; --conditions applies only to "
+                    "ticket_close and ticket_claim rituals.")
 
         # Handle group: empty string means remove, otherwise resolve name to ID
         if group is not None:
@@ -609,6 +623,11 @@ def register(cli):
 
         result = _client().update_ritual(rit["id"], **kwargs)
         console.print(f"[green]Ritual '{esc(result['name'])}' updated.[/green]")
+        if "conditions" in kwargs:
+            if result.get("conditions"):
+                console.print(f"  Applies only to tickets matching: {esc(conditions_text(result['conditions']))}")
+            else:
+                console.print("  Applies to every ticket (no conditions).")
 
     @ritual.command("delete")
     @click.argument("ritual_name")
