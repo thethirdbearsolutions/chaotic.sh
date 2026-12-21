@@ -45,8 +45,8 @@ describe('rituals.js', () => {
             expect(OPERATOR_LABELS.gte).toBe('>=');
             expect(OPERATOR_LABELS.lte).toBe('<=');
             expect(OPERATOR_LABELS.eq).toBe('equals');
-            expect(OPERATOR_LABELS.in).toBe('is any of (comma-separated)');
-            expect(OPERATOR_LABELS.contains).toBe('has all of (comma-separated)');
+            expect(OPERATOR_LABELS.in).toBe('is any of');
+            expect(OPERATOR_LABELS.contains).toBe('has all of');
             expect(OPERATOR_LABELS.isnull).toBe('is empty');
         });
     });
@@ -285,9 +285,9 @@ describe('rituals.js', () => {
 
         it('refuses an unknown value in an "is any of" list before saving', () => {
             document.body.innerHTML = renderConditionBuilder({ priority__in: ['high'] });
-            document.querySelector('.condition-value').value = 'high, High';
+            document.querySelector('.condition-value').value = 'high, Highest';
             expect(() => collectConditions()).toThrow('Unknown priority');
-            expect(document.getElementById('condition-error').textContent).toContain('"High"');
+            expect(document.getElementById('condition-error').textContent).toContain('"Highest"');
         });
 
         it('swaps the value control when the operator changes', () => {
@@ -307,6 +307,38 @@ describe('rituals.js', () => {
             document.querySelector('.condition-field').value = 'priority';
             updateOperatorOptions(0);
             expect(document.querySelector('select.condition-value')).not.toBeNull();
+        });
+
+        it('reads values as the lists show them: any case, spaces for underscores', () => {
+            document.body.innerHTML = renderConditionBuilder({ status__in: ['done'] });
+            document.querySelector('.condition-value').value = 'Done, In Progress';
+            expect(collectConditions()).toEqual({ status__in: ['done', 'in_progress'] });
+        });
+
+        it('refuses an unknown "equals" value before saving', () => {
+            document.body.innerHTML = renderConditionBuilder({ status__eq: 'done, in_review' });
+            expect(() => collectConditions()).toThrow('Unknown status');
+            expect(document.getElementById('condition-error').textContent).toContain('status equals row');
+        });
+
+        it('does not carry a picked value into a text box', () => {
+            document.body.innerHTML = renderConditionBuilder({ status__eq: 'backlog' });
+            document.querySelector('.condition-operator').value = 'in';
+            toggleValueInput(0);
+            expect(document.querySelector('input.condition-value').value).toBe('');
+        });
+
+        it('carries typed text between text boxes', () => {
+            document.body.innerHTML = renderConditionBuilder({ labels__contains: ['a', 'b'] });
+            const field = document.querySelector('.condition-field');
+            field.value = 'priority';
+            updateOperatorOptions(0);
+            document.querySelector('.condition-operator').value = 'in';
+            toggleValueInput(0);
+            document.querySelector('input.condition-value').value = 'high';
+            document.querySelector('.condition-operator').value = 'in';
+            toggleValueInput(0);
+            expect(document.querySelector('input.condition-value').value).toBe('high');
         });
 
         it('explains "is any of" and "has all of"', () => {

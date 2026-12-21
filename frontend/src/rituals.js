@@ -17,10 +17,10 @@ const FIELD_OPERATORS = {
 
 const OPERATOR_LABELS = {
     eq: 'equals',
-    in: 'is any of (comma-separated)',
+    in: 'is any of',
     gte: '>=',
     lte: '<=',
-    contains: 'has all of (comma-separated)',
+    contains: 'has all of',
     isnull: 'is empty'
 };
 
@@ -90,7 +90,7 @@ function renderConditionBuilder(conditions) {
                 ${rowsHtml}
             </div>
             <button type="button" class="btn btn-secondary btn-small" data-action="add-condition-row">+ Add Condition</button>
-            <p class="form-help">Filter which tickets this ritual applies to. "Is any of" matches a ticket with one of the values; "has all of" needs every listed label.</p>
+            <p class="form-help">Filter which tickets this ritual applies to. For "is any of" and "has all of", separate values with commas: "is any of" matches a ticket with one of them; "has all of" needs every listed label.</p>
             <p id="condition-error" class="form-error" style="display: none; color: #e53e3e;"></p>
         </div>
     `;
@@ -181,8 +181,10 @@ function toggleValueInput(rowId) {
     if (!row || !slot) return;
     const field = row.querySelector('.condition-field')?.value || '';
     const operator = row.querySelector('.condition-operator')?.value || '';
-    const previous = slot.querySelector('.condition-value')?.value;
-    slot.innerHTML = renderValueControl(rowId, field, operator, previous || '');
+    // Only typed text carries over: a value picked from a list or a
+    // yes/no was never typed, and would land in a text box unasked.
+    const typed = slot.querySelector('input.condition-value')?.value || '';
+    slot.innerHTML = renderValueControl(rowId, field, operator, typed);
 }
 
 /**
@@ -250,11 +252,7 @@ function collectConditions() {
             // Parse comma-separated values into array
             conditions[key] = value ? value.split(',').map(v => v.trim()).filter(v => v) : [];
             const enumField = ENUM_VALUES[field];
-            const unknown = enumField ? conditions[key].filter(v => !enumField.values.includes(v)) : [];
-            if (unknown.length) {
-                showConditionError(`Unknown ${field.replace('_', ' ')} "${unknown[0]}". Use: ${enumField.values.join(', ')}.`);
-                throw new Error(`Unknown ${field} value for ${key}: ${unknown[0]}`);
-            }
+            if (enumField) conditions[key] = conditions[key].map(v => enumValue(field, v, key));
         } else if (operator === 'gte' || operator === 'lte' || field === 'estimate') {
             // Validate and parse numeric values
             if (!value) {
@@ -268,12 +266,27 @@ function collectConditions() {
             }
             conditions[key] = parsed;
         } else {
-            conditions[key] = value;
+            conditions[key] = ENUM_VALUES[field] ? enumValue(field, value, key) : value;
         }
     }
 
     clearConditionError();
     return Object.keys(conditions).length > 0 ? conditions : null;
+}
+
+/**
+ * One priority, status or type value as the server stores it. Read
+ * case-insensitively and with spaces for underscores, so "In Progress",
+ * as the "equals" list shows it, is in_progress. Anything else is refused
+ * here, naming the row, rather than by the server (CHT-2189).
+ */
+function enumValue(field, raw, key) {
+    const { values } = ENUM_VALUES[field];
+    const normalized = String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (values.includes(normalized)) return normalized;
+    const name = field.replace('_', ' ');
+    showConditionError(`Unknown ${name} "${raw}" in the ${name} ${OPERATOR_LABELS[key.split('__')[1]]} row. Use: ${values.join(', ')}.`);
+    throw new Error(`Unknown ${field} value for ${key}: ${raw}`);
 }
 
 // Register delegated event handlers

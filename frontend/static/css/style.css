@@ -394,6 +394,20 @@ textarea {
     min-width: 100px;
 }
 
+/* The value control's wrapper takes the value's place in the row, so the
+   row stays on one line (CHT-2189). */
+.condition-row .condition-value-slot {
+    display: flex;
+    flex: 2;
+    min-width: 100px;
+}
+
+.condition-row .condition-value-slot > select,
+.condition-row .condition-value-slot > input {
+    flex: 1;
+    min-width: 0;
+}
+
 .condition-row button {
     flex-shrink: 0;
 }
