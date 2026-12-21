@@ -574,7 +574,8 @@ def register(cli):
     @ritual.command("update")
     @click.argument("ritual_name")
     @click.option("--prompt", "new_prompt", callback=resolve_content_value,
-                  help="New prompt text (for a prompt with `backticks` or $VARS, use --prompt-file)")
+                  help="New prompt text. As before, @FILE reads a file and - reads stdin (@@ for a literal @); "
+                       "prefer --prompt-file, which also drops trailing newlines and refuses an empty file")
     @click.option("--prompt-file", "prompt_file", metavar="PATH",
                   help="Read the new prompt from PATH (- for stdin): safe for `backticks` and $VARS")
     @click.option("--name", "new_name", help="New name for the ritual")
