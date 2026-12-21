@@ -978,7 +978,9 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   // reopen this page as it was, whatever the switcher shows by then
   // (PR #546 review I1, I4).
   const state = settingsHistoryState(projectId, tab);
-  if (fromList) state.backToList = true;
+  // A replace (Back/Forward onto this entry, a reload) keeps the mark the
+  // entry was pushed with: the list entry is still behind it.
+  if (fromList || (replace && window.history.state?.backToList)) state.backToList = true;
   const url = settingsUrl(projectId, state.tab);
   // A replace keeps the project the entry recorded (CHT-2161).
   if (replace) window.history.replaceState(keepEntryProject(state), '', url);

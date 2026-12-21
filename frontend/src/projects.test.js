@@ -2184,7 +2184,15 @@ describe('backToProjects', () => {
     expect(mockNavigateTo).toHaveBeenCalledWith('projects');
   });
 
-  it('opens the list after a reload of the settings page', async () => {
+  it('still goes back after Back/Forward or a reload re-opens the entry', async () => {
+    realReplace.call(window.history, { view: 'projects' }, '', '/projects');
+    await viewProjectSettings('proj-1');
+    await viewProjectSettings('proj-1', { replace: true });
+    backToProjects();
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the list after a reload of a settings page not opened from it', async () => {
     realReplace.call(window.history, null, '', '/projects/proj-1/settings');
     await viewProjectSettings('proj-1', { replace: true });
     backToProjects();
