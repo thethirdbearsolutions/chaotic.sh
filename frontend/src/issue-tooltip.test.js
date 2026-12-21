@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { initIssueTooltip, clearIssueCache, destroyIssueTooltip, hideTooltip } from './issue-tooltip.js';
+import { initIssueTooltip, clearIssueCache, destroyIssueTooltip, hideTooltip, forgetCachedIssue } from './issue-tooltip.js';
 
 describe('Issue Tooltip', () => {
     let mockApi;
@@ -263,6 +263,160 @@ describe('Issue Tooltip', () => {
             expect(mockApi.getIssueByIdentifier).toHaveBeenCalledTimes(1);
 
             link.remove();
+        });
+    });
+
+    describe('live updates (CHT-2191)', () => {
+        const issue = (title, extra = {}) => ({
+            id: 'i-7', identifier: 'ENG-7', title, status: 'todo', priority: 'high', issue_type: 'task', ...extra,
+        });
+        let link;
+
+        async function hover() {
+            link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(250);
+        }
+        const card = () => document.querySelector('.issue-tooltip');
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            document.body.insertAdjacentHTML('beforeend', '<div id="page"><a class="issue-link" href="/issue/ENG-7">ENG-7</a></div>');
+            link = document.querySelector('#page .issue-link');
+            initIssueTooltip({ api: mockApi });
+        });
+        afterEach(() => {
+            document.getElementById('page')?.remove();
+            vi.useRealTimers();
+        });
+
+        it('fetches again after the issue changed, instead of the first title', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValueOnce(issue('Original title'))
+                .mockResolvedValueOnce(issue('Newer title'));
+            await hover();
+            expect(card().textContent).toContain('Original title');
+            hideTooltip();
+
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7' });
+            await hover();
+            expect(card().textContent).toContain('Newer title');
+            expect(mockApi.getIssueByIdentifier).toHaveBeenCalledTimes(2);
+        });
+
+        it('keeps using the cache when another issue changes', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            await hover();
+            hideTooltip();
+            forgetCachedIssue({ id: 'other', identifier: 'ENG-8' });
+            await hover();
+            expect(mockApi.getIssueByIdentifier).toHaveBeenCalledTimes(1);
+        });
+
+        it('redraws an open card from the update', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            await hover();
+            forgetCachedIssue(issue('Newer title'));
+            expect(card().style.display).toBe('block');
+            expect(card().textContent).toContain('Newer title');
+        });
+
+        it('hides an open card when its issue is deleted', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            await hover();
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7' }, { deleted: true });
+            expect(card().style.display).toBe('none');
+        });
+
+        it('hides an open card when its link is re-rendered away', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            await hover();
+            expect(card().style.display).toBe('block');
+            // Redrawn without any link to the issue: nothing to stay beside.
+            document.getElementById('page').innerHTML = '<p>No links now</p>';
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().style.display).toBe('none');
+        });
+
+        it('an answer that started before an update is not cached or shown (PR #718 review 1)', async () => {
+            let resolveOld;
+            mockApi.getIssueByIdentifier
+                .mockImplementationOnce(() => new Promise(r => { resolveOld = r; }))
+                .mockResolvedValueOnce(issue('Newer title'));
+            link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(250);
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7', title: 'Newer title', status: 'todo', priority: 'high' });
+            resolveOld(issue('Original title'));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().textContent).toContain('Newer title');
+            expect(card().textContent).not.toContain('Original title');
+            hideTooltip();
+            await hover();
+            expect(card().textContent).toContain('Newer title');
+        });
+
+        it('moves to the same link redrawn in its place', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            await hover();
+            document.getElementById('page').innerHTML = '<a class="issue-link" href="/issue/ENG-7">ENG-7</a>';
+            const redrawn = document.querySelector('#page .issue-link');
+            document.elementFromPoint = vi.fn(() => redrawn);
+            try {
+                await vi.advanceTimersByTimeAsync(0);
+                expect(card().style.display).toBe('block');
+            } finally {
+                delete document.elementFromPoint;
+            }
+        });
+
+        it('does not follow a link for the issue that is elsewhere or hidden (re-review B)', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            document.body.insertAdjacentHTML('beforeend', '<div id="other" class="hidden"><a class="issue-link" href="/issue/ENG-7">ENG-7</a></div>');
+            await hover();
+            document.getElementById('page').innerHTML = '<p>gone</p>';
+            document.elementFromPoint = vi.fn(() => document.querySelector('#page p'));
+            try {
+                await vi.advanceTimersByTimeAsync(0);
+                expect(card().style.display).toBe('none');
+            } finally {
+                delete document.elementFromPoint;
+                document.getElementById('other').remove();
+            }
+        });
+
+        it('two updates while loading keep the latest card, never an error (re-review A)', async () => {
+            let resolveFirst;
+            let resolveSecond;
+            mockApi.getIssueByIdentifier
+                .mockImplementationOnce(() => new Promise(r => { resolveFirst = r; }))
+                .mockImplementationOnce(() => new Promise(r => { resolveSecond = r; }));
+            link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(250);
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7', title: 'New1' });
+            resolveFirst(issue('Old'));
+            await vi.advanceTimersByTimeAsync(0);
+            forgetCachedIssue(issue('New2'));
+            resolveSecond?.(issue('New1'));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().textContent).toContain('New2');
+            expect(card().textContent).not.toContain('Could not load');
+        });
+
+        it('a partial payload reloads the issue instead of showing gaps', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValueOnce(issue('Original title'))
+                .mockResolvedValueOnce(issue('From the server', { status: 'done' }));
+            await hover();
+            forgetCachedIssue({ id: 'i-7', identifier: 'ENG-7', title: 'Partial' });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(card().textContent).toContain('From the server');
+            expect(card().textContent).toContain('Done');
+        });
+
+        it('does not show a card for a link removed before the delay ends', async () => {
+            mockApi.getIssueByIdentifier.mockResolvedValue(issue('Original title'));
+            link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            link.remove();
+            await vi.advanceTimersByTimeAsync(250);
+            expect(card().style.display).toBe('none');
+            expect(mockApi.getIssueByIdentifier).not.toHaveBeenCalled();
         });
     });
 });

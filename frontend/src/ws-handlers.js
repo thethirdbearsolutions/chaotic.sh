@@ -20,6 +20,7 @@ import { openEpicTree, refreshEpic } from './epic-detail-view.js';
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, openDetailDocumentId, noteSprintChanged } from './documents.js';
 import { navigateTo } from './router.js';
 import { showToast } from './ui.js';
+import { forgetCachedIssue } from './issue-tooltip.js';
 import { formatPriority, formatIssueType } from './utils.js';
 import { api } from './api.js';
 import { showAuthScreen } from './auth.js';
@@ -304,6 +305,8 @@ function handleIssueCreated(data) {
 }
 
 function handleIssueUpdated(data) {
+    // A hover card must not show what it fetched before this (CHT-2191).
+    try { forgetCachedIssue(data); } catch (e) { console.error('Hover card refresh failed:', e); }
     // A closed view's remembered result is stale now (CHT-1973).
     forgetResultsUnlessOpen(getCurrentView(), 'board', 'sprints', 'epics');
     // Every cached list holding this issue reads its row from the store
@@ -357,6 +360,7 @@ function handleIssueUpdated(data) {
 }
 
 function handleIssueDeleted(data) {
+    try { forgetCachedIssue(data, { deleted: true }); } catch (e) { console.error('Hover card refresh failed:', e); }
     // An open issue stepping by number may have lost a neighbour (CHT-2206).
     refreshNumberNeighbors(data);
     // A bundle cached from before CHT-2034 can meet a server that sends

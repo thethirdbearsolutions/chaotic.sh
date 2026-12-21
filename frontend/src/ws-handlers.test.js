@@ -96,6 +96,10 @@ vi.mock('./ui.js', () => ({
 }));
 
 // Mock documents.js (CHT-1213)
+vi.mock('./issue-tooltip.js', () => ({
+    forgetCachedIssue: vi.fn(),
+}));
+
 vi.mock('./documents.js', () => ({
     refreshDocumentsListIfActive: vi.fn(),
     refreshDocumentDetailIfViewing: vi.fn(),
@@ -132,6 +136,7 @@ import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSpri
 import { loadProjects, renderProjects } from './projects.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, noteSprintChanged } from './documents.js';
+import { forgetCachedIssue } from './issue-tooltip.js';
 import { loadEpics } from './epics.js';
 import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent } from './inbox.js';
 import { navigateTo } from './router.js';
@@ -920,6 +925,15 @@ describe('ws-handlers.js', () => {
             dispatch({ type: 'unlinked', entity: 'document_link', data: { document_id: 'doc-1', issue_id: 'issue-1' } });
             expect(viewIssue).not.toHaveBeenCalled();
             expect(refreshDocumentDetailIfViewing).toHaveBeenCalledWith('doc-1');
+        });
+    });
+
+    describe('issue hover card (CHT-2191)', () => {
+        it('drops the card\'s copy on an update and on a delete', () => {
+            dispatch({ type: 'updated', entity: 'issue', data: { id: 'i-1', identifier: 'ENG-1', title: 'T' } });
+            expect(forgetCachedIssue).toHaveBeenCalledWith(expect.objectContaining({ id: 'i-1' }));
+            dispatch({ type: 'deleted', entity: 'issue', data: { id: 'i-2', identifier: 'ENG-2' } });
+            expect(forgetCachedIssue).toHaveBeenCalledWith(expect.objectContaining({ id: 'i-2' }), { deleted: true });
         });
     });
 
