@@ -15,6 +15,9 @@ export const PRIORITY_ORDER = ['urgent', 'high', 'medium', 'low', 'no_priority']
 /** Priorities for dropdown selection (no_priority first as default) */
 export const PRIORITY_OPTIONS = ['no_priority', 'urgent', 'high', 'medium', 'low'];
 
+/** All issue types, in the order the type pickers offer them */
+export const ISSUE_TYPE_OPTIONS = ['task', 'bug', 'feature', 'chore', 'docs', 'tech_debt', 'refactor', 'epic'];
+
 /** Board column statuses (excludes canceled) */
 export const BOARD_STATUSES = ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
 

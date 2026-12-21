@@ -147,23 +147,230 @@ class TestTeamCreate:
 class TestTeamUse:
     """Tests for team use command."""
 
-    def test_team_use_switches_team(self, cli_runner, mock_team):
+    def test_team_use_switches_team(self, cli_runner, mock_team, tmp_path, monkeypatch):
         """team use switches to specified team."""
+        import cli.config as config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path / "home")
+        monkeypatch.setattr(config, "get_git_root", lambda: None)
+        (tmp_path / "work").mkdir()
+        monkeypatch.chdir(tmp_path / "work")
         from cli.main import cli, client
 
         client.get_team = MagicMock(return_value=mock_team)
 
         with patch('cli.main.resolve_team_id', return_value='team-uuid-123'), \
-             patch('cli.main.set_current_team') as mock_set_team, \
-             patch('cli.main.set_current_project') as mock_set_project:
+             patch('cli.main.set_current_team') as mock_set_team:
             result = cli_runner.invoke(cli, ['team', 'use', 'CHT'])
 
         assert result.exit_code == 0
         assert 'Switched to team' in result.output
         assert 'Chaotic Team' in result.output
-        mock_set_team.assert_called_once_with('team-uuid-123')
-        # Project should be reset when changing teams
-        mock_set_project.assert_called_once_with(None)
+        mock_set_team.assert_called_once()
+        assert mock_set_team.call_args.args == ('team-uuid-123',)
+
+
+class TestTeamUseWritesTheRightFile:
+    """CHT-2184: `team use` replaces the team where it was set, and keeps
+    a current project that belongs to the new team."""
+
+    @pytest.fixture
+    def files(self, tmp_path, monkeypatch):
+        import cli.config as config
+        home = tmp_path / "home"
+        home.mkdir()
+        work = tmp_path / "work"
+        work.mkdir()
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", home)
+        monkeypatch.setattr(config, "get_git_root", lambda: None)
+        monkeypatch.chdir(work)
+        monkeypatch.delenv("CHAOTIC_PROFILE", raising=False)
+        # Earlier tests' runners leave the module-level profile set.
+        monkeypatch.setattr(config, "_current_profile", None)
+        return home / "config.json", work / ".chaotic"
+
+    @pytest.fixture
+    def cli_runner(self):
+        from click.testing import CliRunner
+        return CliRunner()
+
+    def _use(self, cli_runner, project_team="team-new"):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        client.get_project = MagicMock(return_value={"id": "proj-1", "team_id": project_team})
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            return cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+
+    def test_a_global_team_is_replaced_in_the_global_config(self, cli_runner, files):
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "team-stale"}))
+
+        result = self._use(cli_runner)
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(global_file.read_text())["current_team"] == "team-new"
+        assert not local_file.exists()
+        assert str(global_file) in "".join(result.output.split())
+
+    def test_a_local_team_is_replaced_in_the_local_file(self, cli_runner, files):
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "team-global"}))
+        local_file.write_text(json.dumps({"current_team": "team-old"}))
+
+        result = self._use(cli_runner)
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(local_file.read_text())["current_team"] == "team-new"
+        assert json.loads(global_file.read_text())["current_team"] == "team-global"
+
+    def test_no_team_anywhere_still_writes_a_local_file(self, cli_runner, files):
+        global_file, local_file = files
+
+        result = self._use(cli_runner)
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(local_file.read_text())["current_team"] == "team-new"
+
+    def test_a_project_in_the_new_team_is_kept(self, cli_runner, files):
+        global_file, _ = files
+        global_file.write_text(json.dumps(
+            {"current_team": "team-stale", "current_project": "proj-1"}))
+
+        result = self._use(cli_runner, project_team="team-new")
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(global_file.read_text())["current_project"] == "proj-1"
+        assert "cleared" not in result.output
+
+    def test_a_project_in_another_team_is_cleared_and_said_so(self, cli_runner, files):
+        global_file, _ = files
+        global_file.write_text(json.dumps(
+            {"current_team": "team-stale", "current_project": "proj-1"}))
+
+        result = self._use(cli_runner, project_team="team-other")
+
+        assert result.exit_code == 0, result.output
+        assert "current_project" not in json.loads(global_file.read_text())
+        assert "Current project cleared" in result.output
+
+    def test_a_local_project_is_cleared_when_the_team_is_global(self, cli_runner, files):
+        """The team is saved in config.json, the stale project sits in
+        the local .chaotic: it is cleared there, not left in use."""
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "team-stale"}))
+        local_file.write_text(json.dumps({"current_project": "proj-1"}))
+
+        result = self._use(cli_runner, project_team="team-other")
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(global_file.read_text())["current_team"] == "team-new"
+        assert "current_project" not in json.loads(local_file.read_text())
+        assert "Current project cleared" in result.output
+
+    def test_a_global_project_is_cleared_when_the_team_is_local(self, cli_runner, files):
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_project": "proj-1"}))
+        local_file.write_text(json.dumps({"current_team": "team-old"}))
+
+        result = self._use(cli_runner, project_team="team-other")
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(local_file.read_text())["current_team"] == "team-new"
+        assert "current_project" not in json.loads(global_file.read_text())
+
+    def test_a_lookup_that_fails_keeps_the_project_and_says_so(self, cli_runner, files):
+        """PR #716 review 2: a transient error is not "another team"."""
+        from cli.main import cli, client
+        global_file, _ = files
+        global_file.write_text(json.dumps({"current_team": "t0", "current_project": "proj-1"}))
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        client.get_project = MagicMock(side_effect=RuntimeError("Connection reset"))
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            result = cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+        assert result.exit_code == 0, result.output
+        assert json.loads(global_file.read_text())["current_project"] == "proj-1"
+        assert "Could not check" in result.output
+        assert "cleared" not in result.output
+
+    def test_another_files_own_team_and_project_are_left_alone(self, cli_runner, files):
+        """PR #716 review 1 and 4: global {t0, p0} is another directory's
+        default; the repo's {t1, p1} switches and keeps p1."""
+        from cli.main import cli, client
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "t0", "current_project": "p0"}))
+        local_file.write_text(json.dumps({"current_team": "t1", "current_project": "p1"}))
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        client.get_project = MagicMock(side_effect=lambda pid: {"id": pid, "team_id": "team-new" if pid == "p1" else "t0"})
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            result = cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+        assert result.exit_code == 0, result.output
+        assert json.loads(global_file.read_text()) == {"current_team": "t0", "current_project": "p0"}
+        assert json.loads(local_file.read_text()) == {"current_team": "team-new", "current_project": "p1"}
+        assert "Kept the current project" in result.output
+        assert "cleared" not in result.output
+        assert [c.args for c in client.get_project.call_args_list] == [("p1",)]
+
+    def test_a_project_left_in_a_file_with_its_own_team_is_named(self, cli_runner, files):
+        from cli.main import cli, client
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "t0", "current_project": "p0"}))
+        local_file.write_text(json.dumps({"current_team": "t1"}))
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        client.get_project = MagicMock(return_value={"id": "p0", "team_id": "t0"})
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            result = cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+        assert result.exit_code == 0, result.output
+        assert json.loads(global_file.read_text())["current_project"] == "p0"
+        assert "is in another team" in result.output
+        assert str(global_file) in "".join(result.output.split())
+
+    def test_the_warning_names_the_file_the_project_is_left_in(self, cli_runner, files):
+        """PR #716 re-review N1: the repo's p1 is cleared, the global p0
+        is what is left; the warning names the global file."""
+        from cli.main import cli, client
+        global_file, local_file = files
+        global_file.write_text(json.dumps({"current_team": "t0", "current_project": "p0"}))
+        local_file.write_text(json.dumps({"current_team": "t1", "current_project": "p1"}))
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        client.get_project = MagicMock(side_effect=lambda pid: {"id": pid, "team_id": "t0" if pid == "p0" else "t1"})
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            result = cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+        assert result.exit_code == 0, result.output
+        flat = "".join(result.output.split())
+        assert str(global_file) in flat
+        assert str(local_file) not in flat.replace("Savedin" + str(local_file), "")
+
+    def test_no_project_anywhere_makes_no_lookup(self, cli_runner, files):
+        """PR #716 review 3: no GET /projects/None."""
+        from cli.main import cli, client
+        global_file, _ = files
+        global_file.write_text(json.dumps({"current_team": "t0"}))
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        client.get_project = MagicMock()
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            result = cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+        assert result.exit_code == 0, result.output
+        client.get_project.assert_not_called()
+
+    def test_a_kept_project_is_said(self, cli_runner, files):
+        global_file, _ = files
+        global_file.write_text(json.dumps({"current_team": "t", "current_project": "proj-1"}))
+        result = self._use(cli_runner, project_team="team-new")
+        assert "Kept the current project" in result.output
+
+    def test_a_project_that_is_not_found_is_cleared(self, cli_runner, files):
+        from cli.main import client
+        global_file, _ = files
+        global_file.write_text(json.dumps(
+            {"current_team": "team-stale", "current_project": "proj-gone"}))
+        client.get_project = MagicMock(side_effect=_api_error(Exception, "Not found", 404, "Project not found"))
+
+        from cli.main import cli
+        client.get_team = MagicMock(return_value={"id": "team-new", "name": "New Team"})
+        with patch('cli.main.resolve_team_id', return_value='team-new'):
+            result = cli_runner.invoke(cli, ['team', 'use', 'NEW'])
+
+        assert result.exit_code == 0, result.output
+        assert "current_project" not in json.loads(global_file.read_text())
 
 
 class TestTeamShow:
