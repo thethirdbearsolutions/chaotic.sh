@@ -33,6 +33,16 @@ CONDITIONS_HELP = (
 )
 
 
+def _one_ticket(argument, option):
+    """The ticket named by TICKET_ID or --ticket. Both may be given when
+    they name the same ticket (keys compare case-insensitively, as the
+    server reads them); two different tickets are a usage error (CHT-2186)."""
+    if argument and option and argument.strip().upper() != option.strip().upper():
+        raise click.UsageError(
+            f"TICKET_ID '{argument}' and --ticket '{option}' name different tickets; give one.")
+    return argument or option
+
+
 def _parse_conditions(conditions: str) -> dict:
     """The --conditions JSON, or a ClickException (exit 1; a JSON error
     under --json, CHT-2155)."""
@@ -294,10 +304,7 @@ def register(cli):
         m = _main()
         project_id = m.get_current_project()
         # `--ticket` as `ritual attest` and `ritual status` take it (CHT-2186).
-        if ticket_id and ticket_option and ticket_id.strip() != ticket_option.strip():
-            raise click.UsageError(
-                f"TICKET_ID '{ticket_id}' and --ticket '{ticket_option}' name different tickets; give one.")
-        ticket_id = ticket_id or ticket_option
+        ticket_id = _one_ticket(ticket_id, ticket_option)
 
         if ticket_id:
             issue = _client().get_issue_by_identifier(ticket_id)
@@ -623,7 +630,7 @@ def register(cli):
 
         result = _client().update_ritual(rit["id"], **kwargs)
         console.print(f"[green]Ritual '{esc(result['name'])}' updated.[/green]")
-        if "conditions" in kwargs:
+        if "conditions" in kwargs and rit.get("trigger") != "every_sprint":
             if result.get("conditions"):
                 console.print(f"  Applies only to tickets matching: {esc(conditions_text(result['conditions']))}")
             else:
@@ -711,8 +718,7 @@ def register(cli):
         m = _main()
         project_id = m.get_current_project()
 
-        # Positional argument takes precedence, fall back to --ticket option
-        effective_ticket_id = identifier or ticket_id
+        effective_ticket_id = _one_ticket(identifier, ticket_id)
 
         if effective_ticket_id:
             # Show ticket-level ritual status

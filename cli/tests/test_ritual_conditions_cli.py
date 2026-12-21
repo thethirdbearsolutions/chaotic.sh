@@ -82,7 +82,8 @@ class TestCreateAndUpdateShowConditions:
         client.update_ritual = MagicMock(return_value=_ritual("retro", "every_sprint"))
         result = cli_runner.invoke(cli, ["ritual", "update", "retro", "--conditions", "{}"])
         assert result.exit_code == 0, result.output
-        assert "Applies to every ticket" in result.output
+        # A sprint ritual is not about tickets: no "applies to" line.
+        assert "Applies" not in result.output
 
     def test_update_shows_the_new_conditions(self, cli_runner):
         from cli.main import cli, client
@@ -113,6 +114,20 @@ class TestPendingTicketOption:
 
     def test_two_different_tickets_is_a_usage_error(self, cli_runner):
         result, client = self._pending(cli_runner, "ENG-1", "--ticket", "ENG-2")
+        assert result.exit_code == 2
+        assert "different tickets" in result.output
+        client.get_issue_by_identifier.assert_not_called()
+
+    def test_the_same_ticket_in_another_case_is_fine(self, cli_runner):
+        result, _ = self._pending(cli_runner, "eng-1", "--ticket", "ENG-1")
+        assert result.exit_code == 0, result.output
+
+
+class TestStatusTicketConflict:
+    def test_status_refuses_two_different_tickets_too(self, cli_runner):
+        from cli.main import cli, client
+        client.get_issue_by_identifier = MagicMock()
+        result = cli_runner.invoke(cli, ["ritual", "status", "ENG-1", "--ticket", "ENG-2"])
         assert result.exit_code == 2
         assert "different tickets" in result.output
         client.get_issue_by_identifier.assert_not_called()
