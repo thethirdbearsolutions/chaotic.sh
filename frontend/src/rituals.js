@@ -63,7 +63,9 @@ function renderValueControl(rowId, field, operator, value) {
             // ritual's other fields; the server checks it if it is changed.
             options.unshift(`<option value="${escapeAttr(current)}" data-stored-unknown="true" selected>${escapeHtml(current)} (unknown)</option>`);
         }
-        return `<select class="condition-value" id="condition-value-${rowId}" aria-label="Value">${options.join('')}</select>`;
+        // The value as stored: left alone, it is saved back unchanged, so an
+        // untouched row never makes the conditions look edited (and sent).
+        return `<select class="condition-value" id="condition-value-${rowId}" aria-label="Value" data-stored="${escapeAttr(raw)}">${options.join('')}</select>`;
     }
     const display = value === true || value === false ? '' : (Array.isArray(value) ? value.join(', ') : (value ?? ''));
     let placeholder = 'Value';
@@ -271,8 +273,9 @@ function collectConditions() {
                 throw new Error(`Invalid numeric value for ${key}: ${value}`);
             }
             conditions[key] = parsed;
-        } else if (ENUM_VALUES[field] && valueInput?.selectedOptions?.[0]?.dataset.storedUnknown) {
-            conditions[key] = value;
+        } else if (ENUM_VALUES[field] && (valueInput?.selectedOptions?.[0]?.dataset.storedUnknown
+            || (valueInput?.dataset.stored && normalizeEnum(valueInput.dataset.stored) === value))) {
+            conditions[key] = valueInput.dataset.stored || value;
         } else {
             conditions[key] = ENUM_VALUES[field] ? enumValue(field, value, key) : value;
         }

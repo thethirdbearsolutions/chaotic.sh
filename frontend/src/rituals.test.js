@@ -288,6 +288,17 @@ describe('rituals.js', () => {
             expect(collectConditions()).toEqual({ priority__eq: 'critical' });
         });
 
+        it('saves untouched stored values back exactly, so nothing looks edited', () => {
+            document.body.innerHTML = renderConditionBuilder({ status__eq: 'shipped', priority__eq: 'High' });
+            expect(collectConditions()).toEqual({ status__eq: 'shipped', priority__eq: 'High' });
+        });
+
+        it('a changed case-only value saves the real value', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__eq: 'High' });
+            document.querySelectorAll('select.condition-value')[0].value = 'low';
+            expect(collectConditions()).toEqual({ priority__eq: 'low' });
+        });
+
         it('selects the real option for a stored value differing only in case', () => {
             document.body.innerHTML = renderConditionBuilder({ priority__eq: 'High' });
             const select = document.querySelector('select.condition-value');
