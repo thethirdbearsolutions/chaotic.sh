@@ -854,7 +854,9 @@ def profile_loads(name: str) -> bool:
     object (CHT-2156). `default` is config.json, the file the CLI uses
     when no profile is chosen. Leaves the chosen profile as it was."""
     saved = get_profile()
-    set_profile(None if name == "default" else name)
+    # By name, `default` included, so a left-over default.json that makes
+    # `-p default` refuse reads as unusable here too (PR #715 re-review 9).
+    set_profile(name)
     try:
         load_global_config()
         return True

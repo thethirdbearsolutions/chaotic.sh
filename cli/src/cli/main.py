@@ -767,6 +767,9 @@ class ProfileGroup(click.Group):
     _help_requested = False  # set by parse_args, read by cli()
 
     def parse_args(self, ctx, args):
+        # Per run: a previous in-process run's --profile must not outlive
+        # it and shadow this run's CHAOTIC_PROFILE (PR #715 review 6).
+        ProfileGroup._profile_from_args = None
         # Pre-extract --profile (long form only) so it works after subcommand
         # names (CHT-771).  We skip -p to avoid stealing flags from subcommands.
         new_args = []

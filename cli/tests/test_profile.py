@@ -1213,3 +1213,32 @@ class TestDefaultProfileAndHelp:
         assert CliRunner().invoke(cli, ["issue", "list", "--help"]).exit_code == 0
         assert config._ambiguity_deferred is False
         assert config.profile_loads("default") is True
+
+
+class TestProfileStateAcrossRuns:
+    """PR #715 review 6 and 9."""
+
+    @pytest.fixture
+    def home(self, tmp_path, monkeypatch):
+        import cli.config as config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path)
+        for var in ("CHAOTIC_PROFILE", "CHAOTIC_API_URL", "CHAOTIC_API_KEY"):
+            monkeypatch.delenv(var, raising=False)
+        config.set_profile(None)
+        (tmp_path / "config.json").write_text(json.dumps({"api_url": "http://alice.example", "token": "t"}))
+        (tmp_path / "bot.json").write_text(json.dumps({"api_url": "http://bot.example", "api_key": "k"}))
+        yield tmp_path
+        config.set_profile(None)
+
+    def test_an_earlier_runs_profile_flag_does_not_shadow_the_env(self, home):
+        from cli.main import cli
+        CliRunner().invoke(cli, ["--profile=bot", "config", "show"])
+        result = CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(cli, ["config", "show", "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["api_url"] == "http://alice.example"
+
+    def test_profile_loads_default_sees_a_left_over_default_json(self, home):
+        import cli.config as config
+        assert config.profile_loads("default") is True
+        (home / "default.json").write_text("{}")
+        assert config.profile_loads("default") is False
