@@ -34,6 +34,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `chaotic team use` now saves the team where your current one was set: a team set in `~/.chaotic/config.json` is replaced there, so a stale team is fixed in every directory, not just the one you ran it in. It says which file it wrote, and keeps your current project when it belongs to the new team (CHT-2184).
 - `chaotic ritual list` now shows which tickets each ritual applies to, such as `[when: {"estimate__gte": 3}]`, and `ritual create` and `ritual update` say it too. `ritual pending --ticket ENG-1` works like `ritual pending ENG-1`, and `ritual update` refuses conditions on a sprint ritual, as `ritual create` does (CHT-2186).
 - Canceling a ticket whose start or close is waiting on rituals now ends that wait, and its history says so: "Canceled the pending close (ticket canceled)". The web app's activity also shows why a pending close ended when a ritual was deleted. Applies to `chaotic issue cancel`, the web app and MCP `issue_update`; `chaotic activity` shows such rows as "pending close (ticket canceled)" (CHT-2193).
 - In the web app, "← Back to Projects" on a project's settings now works like the browser's Back button when you came from the Projects list: the list opens where you were scrolled, and pressing Back afterwards no longer returns to settings (CHT-2192).
