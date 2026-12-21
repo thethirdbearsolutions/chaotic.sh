@@ -940,6 +940,9 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   // Now, before anything awaits or the view swaps under it. A replace
   // (reload, Back, a redirect) leaves no page behind to return to.
   if (!replace) saveScrollPosition();
+  // Opened from the Projects list: "← Back to Projects" can then go back
+  // to that entry, where it was scrolled, as browser Back does (CHT-2192).
+  const fromList = !replace && window.location.pathname === '/projects';
   // Ensure projects are loaded
   if (projects.length === 0) {
     await loadProjects();
@@ -975,12 +978,21 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   // reopen this page as it was, whatever the switcher shows by then
   // (PR #546 review I1, I4).
   const state = settingsHistoryState(projectId, tab);
+  if (fromList) state.backToList = true;
   const url = settingsUrl(projectId, state.tab);
   // A replace keeps the project the entry recorded (CHT-2161).
   if (replace) window.history.replaceState(keepEntryProject(state), '', url);
   else window.history.pushState(state, '', url);
 
   switchProjectSettingsTab(tab);
+}
+
+export function backToProjects() {
+  if (window.history.state?.backToList && window.location.pathname.endsWith('/settings')) {
+    window.history.back();
+  } else {
+    navigateTo('projects');
+  }
 }
 
 const SETTINGS_TABS = ['general', 'rules', 'sprint-rituals', 'close-rituals', 'claim-rituals'];
@@ -1011,7 +1023,9 @@ export function switchProjectSettingsTab(tabName) {
   // Keep the open tab in the address (PR #546 review I4).
   const id = currentSettingsProjectId;
   if (id && window.location.pathname === `/projects/${encodeURIComponent(id)}/settings`) {
-    window.history.replaceState(keepEntryProject(settingsHistoryState(id, tabName)), '', settingsUrl(id, tabName));
+    const tabState = settingsHistoryState(id, tabName);
+    if (window.history.state?.backToList) tabState.backToList = true;
+    window.history.replaceState(keepEntryProject(tabState), '', settingsUrl(id, tabName));
   }
 
   // Update tab buttons
@@ -1675,6 +1689,10 @@ registerActions({
   'view-project': (event, dataset) => {
     viewProject(dataset.projectId);
   },
+  // "← Back to Projects" (CHT-2192): browser Back when this page was
+  // opened from the list, so the list keeps its scroll and no entry is
+  // added; otherwise (a link, a reload with no list behind it) open it.
+  'back-to-projects': () => backToProjects(),
   'view-project-settings': (_event, dataset) => {
     viewProjectSettings(dataset.projectId);
   },

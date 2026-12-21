@@ -15,6 +15,7 @@ import {
   handleCreateProject,
   confirmDeleteProject,
   viewProjectSettings,
+  backToProjects,
   switchProjectSettingsTab,
   saveProjectSettingsGeneral,
   clearProjectSettingsState,
@@ -2115,4 +2116,79 @@ describe('sameConditions (CHT-1459, PR #587 review)', () => {
         expect(sameConditions({ a__eq: 'x' }, { a__eq: 'y' })).toBe(false);
         expect(sameConditions({ a__eq: 'x' }, null)).toBe(false);
     });
+});
+
+
+// CHT-2192: "← Back to Projects" goes back like browser Back when the
+// settings page was opened from the Projects list.
+describe('backToProjects', () => {
+  const realPush = History.prototype.pushState;
+  const realReplace = History.prototype.replaceState;
+  let back;
+
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div class="view" id="projects-view"></div>
+      <div class="view hidden" id="project-settings-view">
+        <h2 id="project-settings-title"></h2>
+        <input id="ps-name"><input id="ps-key"><textarea id="ps-description"></textarea>
+        <input type="color" id="ps-color"><select id="ps-estimate-scale"></select>
+        <input type="number" id="ps-default-sprint-budget"><select id="ps-unestimated-handling"></select>
+        <input type="checkbox" id="ps-human-rituals-required"><input type="checkbox" id="ps-require-estimate-on-claim">
+        <button class="settings-tab active" data-tab="general"></button>
+        <button class="settings-tab" data-tab="rules"></button>
+        <div id="project-settings-tab-general" class="settings-tab-content"></div>
+        <div id="project-settings-tab-rules" class="settings-tab-content hidden"></div>
+      </div>`;
+    vi.clearAllMocks();
+    window.history.pushState = realPush;
+    window.history.replaceState = realReplace;
+    setCurrentTeam({ id: 'team-1' });
+    setProjects([{ id: 'proj-1', name: 'P', key: 'TST' }]);
+    back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    back.mockRestore();
+    setCurrentTeam(null);
+    setProjects([]);
+    realReplace.call(window.history, null, '', '/');
+  });
+
+  it('goes back to the list it was opened from, adding no entry', async () => {
+    realReplace.call(window.history, { view: 'projects' }, '', '/projects');
+    await viewProjectSettings('proj-1');
+    expect(window.history.state.backToList).toBe(true);
+    const length = window.history.length;
+    backToProjects();
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(mockNavigateTo).not.toHaveBeenCalled();
+    expect(window.history.length).toBe(length);
+  });
+
+  it('still goes back after switching tabs', async () => {
+    realReplace.call(window.history, { view: 'projects' }, '', '/projects');
+    await viewProjectSettings('proj-1');
+    switchProjectSettingsTab('rules');
+    expect(window.history.state.tab).toBe('rules');
+    backToProjects();
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the list when settings was reached some other way', async () => {
+    realReplace.call(window.history, { view: 'issues' }, '', '/issues');
+    await viewProjectSettings('proj-1');
+    expect(window.history.state.backToList).toBeUndefined();
+    backToProjects();
+    expect(back).not.toHaveBeenCalled();
+    expect(mockNavigateTo).toHaveBeenCalledWith('projects');
+  });
+
+  it('opens the list after a reload of the settings page', async () => {
+    realReplace.call(window.history, null, '', '/projects/proj-1/settings');
+    await viewProjectSettings('proj-1', { replace: true });
+    backToProjects();
+    expect(back).not.toHaveBeenCalled();
+    expect(mockNavigateTo).toHaveBeenCalledWith('projects');
+  });
 });
