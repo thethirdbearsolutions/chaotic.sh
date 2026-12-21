@@ -995,7 +995,7 @@ class TestProfileReviewFollowUps:
     def test_hint_for_default_never_suggests_delete(self, home):
         from cli.main import cli
 
-        (home / "default.json").write_text("{")
+        (home / "config.json").write_text("{")
         result = CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(
             cli, ["profile", "current", "--json"])
 
@@ -1092,3 +1092,153 @@ class TestProfileReviewFollowUps:
         body = json.loads(result.stdout)
         assert body["error_code"] == "profile_invalid"
         assert str(home / "alice.json") in body["error"]
+
+
+class TestDefaultProfileAndHelp:
+    """CHT-2185 / CHT-2318: `default` is config.json everywhere, and help
+    text needs no profile even when several exist."""
+
+    @pytest.fixture
+    def home(self, tmp_path, monkeypatch):
+        import cli.config as config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path)
+        monkeypatch.setenv("CHAOTIC_HOME", str(tmp_path))
+        for var in ("CHAOTIC_PROFILE", "CHAOTIC_API_URL", "CHAOTIC_API_KEY"):
+            monkeypatch.delenv(var, raising=False)
+        config.set_profile(None)
+        config.defer_profile_ambiguity_check(False)
+        (tmp_path / "config.json").write_text(json.dumps(
+            {"api_url": "http://alice.example", "token": "alice-jwt"}))
+        (tmp_path / "bot.json").write_text(json.dumps(
+            {"api_url": "http://bot.example", "api_key": "ck_bot"}))
+        yield tmp_path
+        config.set_profile(None)
+        config.defer_profile_ambiguity_check(False)
+
+    def test_default_profile_reads_config_json(self, home):
+        from cli.config import set_profile, get_global_config_file, load_global_config
+        set_profile("default")
+        assert get_global_config_file() == home / "config.json"
+        assert load_global_config()["token"] == "alice-jwt"
+
+    def test_a_left_over_default_json_refuses_default_by_name(self, home):
+        """PR #715 review 1: never swap default.json's identity for
+        config.json's without the caller knowing."""
+        import cli.config as config
+        (home / "default.json").write_text(json.dumps({"api_key": "ck_agent"}))
+        config.set_profile("default")
+        for _ in range(2):  # every read, not once per process
+            with pytest.raises(config.ConfigFileError) as e:
+                config.load_global_config()
+            assert e.value.error_code == "profile_legacy_default"
+            assert "old-default.json" in str(e.value)
+
+    def test_a_left_over_default_json_refuses_at_the_cli(self, home):
+        from cli.main import cli
+        (home / "default.json").write_text(json.dumps({"api_key": "ck_agent"}))
+        result = CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(cli, ["--json", "auth", "whoami"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "profile_legacy_default"
+
+    def test_no_default_json_no_refusal(self, home):
+        import cli.config as config
+        config.set_profile("default")
+        assert config.load_global_config()["token"] == "alice-jwt"
+
+    def test_a_swallowed_deferred_refusal_keeps_refusing(self, home):
+        import cli.config as config
+        config.defer_profile_ambiguity_check()
+        for _ in range(2):
+            with pytest.raises(config.ProfileAmbiguousError):
+                config.get_global_config_file()
+
+    def test_profile_show_default_shows_config_json(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["profile", "show", "default"])
+        assert result.exit_code == 0, result.output
+        assert "http://alice.example" in result.output
+        assert "not configured" not in result.output
+
+    def test_dash_p_default_is_the_original_login(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["-p", "default", "config", "show"])
+        assert "Multiple profiles found" not in result.output
+        assert "http://alice.example" in result.output
+
+    @pytest.mark.parametrize("args", [
+        ["--help"],
+        ["issue", "--help"],
+        ["issue", "list", "--help"],
+        ["sprint", "close", "--help"],
+    ])
+    def test_help_needs_no_profile(self, home, args):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, args)
+        assert result.exit_code == 0, result.output
+        assert "Usage:" in result.output
+        assert "Multiple profiles found" not in result.output
+
+    def test_a_command_still_fails_closed(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["issue", "list"])
+        assert result.exit_code == 1
+        assert "Multiple profiles found" in result.output
+
+    def test_help_as_an_option_value_still_fails_closed(self, home):
+        """`--help` that is really a value lets the command run, and the
+        check happens when it reads the config, before any request."""
+        from cli.main import cli
+        result = CliRunner().invoke(
+            cli, ["issue", "create", "--title", "--help", "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error_code"] == "profile_ambiguous"
+
+    def test_help_after_double_dash_is_not_help(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["issue", "list", "--", "--help"])
+        assert result.exit_code != 0
+        assert "Multiple profiles found" in result.output
+
+    def test_help_with_a_profile_chosen(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["-p", "bot", "issue", "list", "--help"])
+        assert result.exit_code == 0, result.output
+        assert "Usage:" in result.output
+
+    def test_the_deferral_ends_with_the_run(self, home):
+        """PR #715 review 3: a --help run leaves nothing deferred behind."""
+        import cli.config as config
+        from cli.main import cli
+        assert CliRunner().invoke(cli, ["issue", "list", "--help"]).exit_code == 0
+        assert config._ambiguity_deferred is False
+        assert config.profile_loads("default") is True
+
+
+class TestProfileStateAcrossRuns:
+    """PR #715 review 6 and 9."""
+
+    @pytest.fixture
+    def home(self, tmp_path, monkeypatch):
+        import cli.config as config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path)
+        for var in ("CHAOTIC_PROFILE", "CHAOTIC_API_URL", "CHAOTIC_API_KEY"):
+            monkeypatch.delenv(var, raising=False)
+        config.set_profile(None)
+        (tmp_path / "config.json").write_text(json.dumps({"api_url": "http://alice.example", "token": "t"}))
+        (tmp_path / "bot.json").write_text(json.dumps({"api_url": "http://bot.example", "api_key": "k"}))
+        yield tmp_path
+        config.set_profile(None)
+
+    def test_an_earlier_runs_profile_flag_does_not_shadow_the_env(self, home):
+        from cli.main import cli
+        CliRunner().invoke(cli, ["--profile=bot", "config", "show"])
+        result = CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(cli, ["config", "show", "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["api_url"] == "http://alice.example"
+
+    def test_profile_loads_default_sees_a_left_over_default_json(self, home):
+        import cli.config as config
+        assert config.profile_loads("default") is True
+        (home / "default.json").write_text("{}")
+        assert config.profile_loads("default") is False
