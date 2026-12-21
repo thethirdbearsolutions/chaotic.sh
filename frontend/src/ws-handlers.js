@@ -104,6 +104,9 @@ export function registerWsHandlers() {
     // all on create/update/delete, so the list/detail view went stale until
     // a manual reload.
     subscribe('document', handleDocument);
+    // A document linked to or unlinked from an issue (CHT-2187): the
+    // issue, epic and document pages that list the links.
+    subscribe('document_link', handleDocumentLink);
 
     // Inbox events (CHT-1250) — new gate/mention/assignment/review entries,
     // and read/read-all from any of this user's other sessions/tabs.
@@ -520,6 +523,12 @@ function handleDocument(data, { type } = {}) {
         refreshDocumentDetailIfViewing(data.id);
     }
     if (data.id && openEpicTree()?.documentIds.has(data.id)) scheduleEpicRefresh(openEpicTree().epicId);
+}
+
+function handleDocumentLink(data) {
+    if (isViewingIssueDetail(data.issue_id)) refreshOpenDetail(data.issue_id);
+    refreshOpenEpicFor(data.issue_id);
+    refreshDocumentDetailIfViewing(data.document_id);
 }
 
 function handleRelation(data) {

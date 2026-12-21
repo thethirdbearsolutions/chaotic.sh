@@ -95,6 +95,10 @@ async def test_rest_writes_tag_their_broadcasts(
     await ok("PATCH", f"/api/documents/{moved['id']}", json={"project_id": test_project.id})
     team_doc = await ok("POST", f"/api/teams/{test_team.id}/documents", 201, json={"title": "t", "content": "x"})
     await ok("POST", f"/api/documents/{team_doc['id']}/comments", 201, json={"content": "hi"})
+    # Linking names the document's project and the issue's (CHT-2187).
+    await ok("POST", f"/api/documents/{doc['id']}/issues/{a['id']}", 201)
+    await ok("DELETE", f"/api/documents/{doc['id']}/issues/{a['id']}", 204)
+    await ok("POST", f"/api/documents/{team_doc['id']}/issues/{a['id']}", 201)
 
     await ok("PATCH", f"/api/sprints/{sprint['id']}", json={"name": "renamed"})
     await ok("POST", f"/api/sprints/{sprint['id']}/close")
@@ -116,6 +120,7 @@ async def test_rest_writes_tag_their_broadcasts(
         ("comment", "created"), ("comment", "updated"), ("comment", "deleted"),
         ("relation", "created"), ("relation", "deleted"),
         ("document", "created"), ("document", "updated"), ("document", "deleted"),
+        ("document_link", "linked"), ("document_link", "unlinked"),
     ]:
         assert want in kinds, want
     # Tags that the database can no longer confirm once the rows are gone.
@@ -130,5 +135,10 @@ async def test_rest_writes_tag_their_broadcasts(
     assert [m["project_ids"] for m in relations] == [
         [pid, pid], [pid, test_project.id], [pid, pid], [pid, test_project.id],
     ]
+    links = [m for m in messages if m["entity"] == "document_link"]
+    assert [(m["type"], m["project_id"], m["project_ids"]) for m in links] == [
+        ("linked", pid, [pid, pid]), ("unlinked", pid, [pid, pid]), ("linked", None, [None, pid]),
+    ]
     # The team document and its comment are team-level.
-    assert [m["project_id"] for m in messages if m["data"].get("document_id") == team_doc["id"]] == [None]
+    assert [m["project_id"] for m in messages if m["data"].get("document_id") == team_doc["id"]
+            and m["entity"] != "document_link"] == [None]

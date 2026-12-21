@@ -65,6 +65,18 @@ async def assert_tagged(messages: list[dict]) -> int:
             assert message.get("recipient_user_id") == data["recipient_user_id"], message
             assert message["recipient_user_id"], message
             continue
+        if entity == "document_link":
+            expected = [
+                await _project_of(OxydeDocument, data["document_id"]),
+                await _project_of(OxydeIssue, data["issue_id"]),
+            ]
+            assert len(message["project_ids"]) == 2, message
+            for want, got in zip(expected, message["project_ids"]):
+                if want is not UNKNOWN:
+                    assert got == want, message
+                    checked += 1
+            assert message["project_ids"][1] is not None, message
+            continue
         if entity == "relation":
             expected = [
                 await _project_of(OxydeIssue, data["source_issue_id"]),
