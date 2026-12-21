@@ -28,9 +28,11 @@ const OPERATOR_LABELS = {
 // "equals" row picks one from a list, an "is any of" row is checked
 // against it before saving, so a typo is caught here, not as a 422.
 const ENUM_VALUES = {
-    priority: { values: PRIORITY_OPTIONS, label: formatPriority },
-    status: { values: STATUS_ORDER, label: formatStatus },
-    issue_type: { values: ISSUE_TYPE_OPTIONS, label: formatIssueType },
+    // Looked up when called, not at load: modules whose tests mock
+    // utils.js without these import this one too.
+    priority: { values: PRIORITY_OPTIONS, label: (v) => formatPriority(v) },
+    status: { values: STATUS_ORDER, label: (v) => formatStatus(v) },
+    issue_type: { values: ISSUE_TYPE_OPTIONS, label: (v) => formatIssueType(v) },
 };
 
 /**
