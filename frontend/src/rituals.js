@@ -48,14 +48,20 @@ function renderValueControl(rowId, field, operator, value) {
     }
     const enumField = ENUM_VALUES[field];
     if (enumField && operator === 'eq') {
-        const current = value == null ? '' : String(value);
+        const raw = value == null ? '' : String(value);
+        // "High" is high: a stored value that differs only in case selects
+        // the real option instead of showing a second "High (unknown)".
+        const normalized = normalizeEnum(raw);
+        const current = enumField.values.includes(normalized) ? normalized : raw;
         const known = enumField.values.includes(current);
         const options = enumField.values.map(v =>
             `<option value="${escapeAttr(v)}"${v === current ? ' selected' : ''}>${escapeHtml(enumField.label(v))}</option>`
         );
         if (current && !known) {
             // A stored value the app does not know is shown, not silently replaced.
-            options.unshift(`<option value="${escapeAttr(current)}" selected>${escapeHtml(current)} (unknown)</option>`);
+            // Kept as stored if left alone, so it doesn't block saving the
+            // ritual's other fields; the server checks it if it is changed.
+            options.unshift(`<option value="${escapeAttr(current)}" data-stored-unknown="true" selected>${escapeHtml(current)} (unknown)</option>`);
         }
         return `<select class="condition-value" id="condition-value-${rowId}" aria-label="Value">${options.join('')}</select>`;
     }
@@ -265,6 +271,8 @@ function collectConditions() {
                 throw new Error(`Invalid numeric value for ${key}: ${value}`);
             }
             conditions[key] = parsed;
+        } else if (ENUM_VALUES[field] && valueInput?.selectedOptions?.[0]?.dataset.storedUnknown) {
+            conditions[key] = value;
         } else {
             conditions[key] = ENUM_VALUES[field] ? enumValue(field, value, key) : value;
         }
@@ -280,9 +288,13 @@ function collectConditions() {
  * as the "equals" list shows it, is in_progress. Anything else is refused
  * here, naming the row, rather than by the server (CHT-2189).
  */
+function normalizeEnum(raw) {
+    return String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+
 function enumValue(field, raw, key) {
     const { values } = ENUM_VALUES[field];
-    const normalized = String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const normalized = normalizeEnum(raw);
     if (values.includes(normalized)) return normalized;
     const name = field.replace('_', ' ');
     showConditionError(`Unknown ${name} "${raw}" in the ${name} ${OPERATOR_LABELS[key.split('__')[1]]} row. Use: ${values.join(', ')}.`);

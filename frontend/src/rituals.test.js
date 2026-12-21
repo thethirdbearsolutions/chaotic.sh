@@ -283,6 +283,18 @@ describe('rituals.js', () => {
             expect(select.options[0].textContent).toContain('unknown');
         });
 
+        it('keeps a stored unknown value when left alone, so other edits still save', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__eq: 'critical' });
+            expect(collectConditions()).toEqual({ priority__eq: 'critical' });
+        });
+
+        it('selects the real option for a stored value differing only in case', () => {
+            document.body.innerHTML = renderConditionBuilder({ priority__eq: 'High' });
+            const select = document.querySelector('select.condition-value');
+            expect(select.value).toBe('high');
+            expect([...select.options].some(o => o.textContent.includes('unknown'))).toBe(false);
+        });
+
         it('refuses an unknown value in an "is any of" list before saving', () => {
             document.body.innerHTML = renderConditionBuilder({ priority__in: ['high'] });
             document.querySelector('.condition-value').value = 'high, Highest';
@@ -315,8 +327,11 @@ describe('rituals.js', () => {
             expect(collectConditions()).toEqual({ status__in: ['done', 'in_progress'] });
         });
 
-        it('refuses an unknown "equals" value before saving', () => {
-            document.body.innerHTML = renderConditionBuilder({ status__eq: 'done, in_review' });
+        it('refuses an unknown "equals" value typed into the row before saving', () => {
+            document.body.innerHTML = renderConditionBuilder({ status__eq: 'done' });
+            const select = document.querySelector('select.condition-value');
+            select.insertAdjacentHTML('beforeend', '<option value="done, in_review">x</option>');
+            select.value = 'done, in_review';
             expect(() => collectConditions()).toThrow('Unknown status');
             expect(document.getElementById('condition-error').textContent).toContain('status equals row');
         });

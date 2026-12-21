@@ -408,6 +408,14 @@ textarea {
     min-width: 0;
 }
 
+/* On a phone the three controls don't fit one line: field and operator
+   share the first, the value takes the second (CHT-2189). */
+@media (max-width: 480px) {
+    .condition-row .condition-value-slot {
+        flex-basis: 100%;
+    }
+}
+
 .condition-row button {
     flex-shrink: 0;
 }
