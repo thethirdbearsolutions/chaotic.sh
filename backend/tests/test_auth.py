@@ -285,6 +285,82 @@ class TestSignupRateLimit:
             get_settings.cache_clear()
         assert to_taken.status_code == to_new.status_code == 429
         assert to_taken.json() == to_new.json()
+        assert to_taken.headers["Retry-After"] == to_new.headers["Retry-After"]
+
+    async def test_a_rejected_body_is_not_counted(self, client, monkeypatch):
+        """A 422 depends on the body alone, says nothing about any address,
+        and spends nothing (PR #733 review, M4)."""
+        from app.config import get_settings
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            for _ in range(3):
+                bad = await client.post("/api/auth/signup", json={"name": "Ada", "email": "not-an-address"})
+                assert bad.status_code == 422
+            ok = await client.post("/api/auth/signup", json={
+                "name": "Ada", "email": "ada@example.com", "password": "password123"})
+        finally:
+            get_settings.cache_clear()
+        assert ok.status_code == 201, ok.text
+
+    async def test_an_ipv6_slash_64_is_one_source(self, db, monkeypatch):
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            scs.check_signup_rate("2001:db8:1:2::1")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("2001:db8:1:2:ffff::9")
+            scs.check_signup_rate("2001:db8:1:3::1")  # the next /64
+        finally:
+            get_settings.cache_clear()
+
+    async def test_a_port_does_not_make_a_new_source(self, db, monkeypatch):
+        """A forwarded address with a port (PR #733 review, M2)."""
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            scs.check_signup_rate("192.0.2.7:1111")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("192.0.2.7:2222")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("192.0.2.7")
+            scs.check_signup_rate("[2001:db8::1]:1111")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("[2001:db8::2]:2222")
+        finally:
+            get_settings.cache_clear()
+
+    async def test_a_local_source_is_logged_as_maybe_every_client(self, db, monkeypatch, caplog):
+        """Behind a proxy that doesn't forward the client, every signup
+        comes from loopback; the warning says so (PR #733 review, I2)."""
+        import logging
+
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            with caplog.at_level(logging.WARNING):
+                scs.check_signup_rate("127.0.0.1")
+                with pytest.raises(scs.VerificationRefused):
+                    scs.check_signup_rate("127.0.0.1")
+                scs.check_signup_rate("198.51.100.4")
+                with pytest.raises(scs.VerificationRefused):
+                    scs.check_signup_rate("198.51.100.4")
+        finally:
+            get_settings.cache_clear()
+        messages = [r.getMessage() for r in caplog.records if "signup refused" in r.getMessage()]
+        assert len(messages) == 2
+        assert "FORWARDED_ALLOW_IPS" in messages[0]
+        assert "FORWARDED_ALLOW_IPS" not in messages[1]
 
     async def test_another_source_is_not_affected(self, db, monkeypatch):
         from app.config import get_settings

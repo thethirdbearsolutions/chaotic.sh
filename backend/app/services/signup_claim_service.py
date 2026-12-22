@@ -76,6 +76,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import logging
 import secrets
 import time
@@ -166,18 +167,40 @@ def check_signup_rate(source_ip: str | None) -> None:
     limit = get_settings().signup_max_per_ip_per_hour
     bucket = address_bucket(source_ip)
     retry = signups_by_ip.retry_after(bucket, limit)
-    if retry or not signups_by_ip.allow(bucket, limit):
-        retry = retry or signups_by_ip.retry_after(bucket, limit) or 1
+    if not retry:
+        signups_by_ip.allow(bucket, limit)  # room was just checked
+        return
+    if _is_local(source_ip):
+        # Every client looks like this address when a proxy on this
+        # machine doesn't pass the client's on (PR #733 review, I2): then
+        # the cap is one budget for the whole server.
+        _warn_throttled(
+            "signup:" + bucket,
+            "signup refused: %s reached the cap of %d an hour (SIGNUP_MAX_PER_IP_PER_HOUR). "
+            "This is a local address: if a reverse proxy here forwards every client, all signups "
+            "share this cap until the proxy sends X-Forwarded-For and FORWARDED_ALLOW_IPS trusts it",
+            bucket, limit,
+        )
+    else:
         _warn_throttled(
             "signup:" + bucket,
             "signup refused: %s reached the cap of %d an hour (SIGNUP_MAX_PER_IP_PER_HOUR)", bucket, limit,
         )
-        raise VerificationRefused(
-            429, "signup_rate_limited",
-            f"Too many sign-ups from your network in the last hour ({limit} at most). "
-            f"Try again in {(retry + 59) // 60} min.",
-            headers={"Retry-After": str(retry)},
-        )
+    raise VerificationRefused(
+        429, "signup_rate_limited",
+        f"Too many sign-ups from your network in the last hour ({limit} at most). "
+        f"Try again in {(retry + 59) // 60} min.",
+        headers={"Retry-After": str(retry)},
+    )
+
+
+def _is_local(source_ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(source_ip.split("%", 1)[0]).is_loopback
+    except ValueError:  # not a plain address
+        return False
+
+
 _ALL = "*"
 
 

@@ -191,9 +191,20 @@ source address (an IPv4 address or an IPv6 /64), new or registered address
 alike, then 429 `signup_rate_limited` with `Retry-After`, before anything is
 looked up (CHT-1860). Counted in memory per server process, so a restart
 resets it and a change of the setting (`chaotic system config set`) takes
-effect then. Behind a reverse proxy the source is the proxy unless it is
-trusted to name the client (`FORWARDED_ALLOW_IPS`); a team signing many
-people up from one office address may need a higher value.
+effect then. A team signing many people up from one office address may
+need a higher value.
+
+What this bounds is one source. Someone with many addresses (an IPv6 /48
+holds 65,536 /64s) can still test many addresses an hour; CHT-2355 tracks a
+coarser bound.
+
+Behind a reverse proxy the source is the proxy unless it sends the client's
+address (`X-Forwarded-For`) and the server trusts it to
+(`FORWARDED_ALLOW_IPS`). Otherwise every client counts as the proxy's
+address, and one client sending 20 signups blocks signup for everyone for an
+hour; the server's log warning then says the address is a local one. A
+request with no client address at all (served over a Unix socket without a
+proxy header) is not counted.
 
 ## Team invitations and email verification
 

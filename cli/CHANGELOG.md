@@ -9,8 +9,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
-- A server now accepts at most 20 sign-ups an hour from one network address, so nobody can quickly check which email addresses have accounts. Past that, signup answers 429 with Retry-After. Change it with `chaotic system config set SIGNUP_MAX_PER_IP_PER_HOUR 50`, then restart (CHT-1860).
-- A server with email set up now caps the mails that sign-ups for already-registered addresses make it send: 100 an hour in all and 10 an hour per source address by default, so a script can't use up the mail quota. Past a cap, signup answers 429 with Retry-After. Change them with `chaotic system config set SIGNUP_MAILS_MAX_PER_HOUR 200` (and `SIGNUP_MAILS_MAX_PER_IP_PER_HOUR`), then restart (CHT-2259).
+- A server now accepts at most 20 sign-ups an hour from one IP address, which slows anyone using sign-up to test which email addresses have accounts; more are refused for a while. Change the limit with `chaotic system config set SIGNUP_MAX_PER_IP_PER_HOUR 50`, then restart (CHT-1860).
+- A server now limits the emails it sends when someone signs up with an already-registered address (by default 100 an hour, 10 per IP address), so a script can't drain your mail quota; past that, sign-up is refused for a while. Change them with `chaotic system config set SIGNUP_MAILS_MAX_PER_HOUR 200` (or `SIGNUP_MAILS_MAX_PER_IP_PER_HOUR`), then restart (CHT-2259).
 - `chaotic ritual create NAME --prompt-file retro.md` reads the ritual's prompt from a file, and `--prompt-file -` from stdin; `ritual update` takes it too. Use it for prompts with `backticks` or `$VARS`: inside double quotes the shell runs or expands them before Chaotic sees the prompt (CHT-2190).
 - `chaotic doc view <id>` now shows a document, the same as `doc show`, matching `chaotic issue view` and the MCP tool `doc_view`. Before, it failed with "No such command" (CHT-2328).
 - `chaotic doc create` now prints the new document's id and a markdown link to it, such as `[Release notes](/document/<id>)`, ready to paste into an issue or comment. Characters in the title that markdown would read as formatting are escaped, so the link shows the title as typed (CHT-2183).
@@ -37,8 +37,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- The server's request log no longer records a password, token or code hidden inside another address parameter, such as a sign-in token in `redirect=%2Fcb%3Ftoken%3D…`. The whole parameter is logged as `[redacted]` (CHT-2222).
-- Signing in, signing up or changing your password or email no longer makes the whole server pause for everyone else. The password check used to run on the server's main loop, holding up every other request for about a quarter second per sign-in; it now runs on a separate thread (CHT-2199).
+- Passwords, tokens and codes tucked inside a URL parameter, such as a sign-in token in a `redirect=` link, no longer show up in the server's request log: the whole parameter is logged as `[redacted]` (CHT-2222).
+- Signing in, signing up, or changing your password or email no longer makes the whole server pause for everyone else. Each password check used to hold up every other request for about a quarter second; it now runs alongside them (CHT-2199).
 - Open issue, epic and document pages in the web app now show document links and unlinks as they happen, whether made in the web app, with `chaotic doc link` or with the MCP `doc_link` tool; before, you had to reload. Integrations listening to live updates get a `document_link` event marked `linked` or `unlinked` (CHT-2187).
 - In the web app, the preview card you see when hovering an issue link now shows the issue's current title and status, and updates if someone renames it or changes its status while it is open. The card also closes when its link disappears from the page, instead of staying stuck on screen (CHT-2191).
 - Editing a ritual in the web app no longer changes which tickets it applies to: saving used to turn "has an estimate" into "has no estimate". "Is empty" is now a yes/no choice, priority, status and type offer a list, and conditions you leave alone are saved exactly as they were (CHT-2189).
