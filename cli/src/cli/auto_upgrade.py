@@ -23,6 +23,7 @@ health check and rollback. This module is what "nobody is watching" adds:
 The two units are the only configuration; `off` removes them.
 """
 import ast
+import contextlib
 import functools
 import json
 import os
@@ -67,12 +68,26 @@ class UnattendedRun:
         self.to_commit: str | None = None
         self.outcome: str | None = None
         self.reason: str | None = None
+        self.notes: list[str] = []  # what a finished upgrade left undone
         self.stopped = False  # the server was taken down
         self.blame = False  # the new version ran, so a failure is its own
-        self.rolled_back: bool | None = None  # and put back whole
+        self.intact = True  # the old version and its data are as they were
+        self.answering = True
+        # What earlier runs left, read before this one writes anything.
+        before = read_record()
+        self.failed = {key: before.get(key) for key in ("failed_commit", "failed_at", "failed_step")}
+        # The server may be down because of an earlier run: one that ended
+        # not knowing, or was killed and so left "running" (which is this
+        # run's own after a hand-over).
+        self.down = bool(before.get("down")) or (
+            before.get("outcome") == "running" and not os.environ.get(HANDED_OVER_ENV))
 
 
 _run: UnattendedRun | None = None
+
+
+def unattended() -> bool:
+    return _run is not None
 
 
 def _now() -> str:
@@ -94,11 +109,11 @@ def read_record() -> dict:
 
 
 def write_record(outcome: str, *, from_commit: str | None = None, to_commit: str | None = None,
-                 reason: str | None = None, failed_commit: str | None = None,
-                 failed_at: str | None = None) -> None:
-    """Best effort: failing to write it must not fail an upgrade."""
+                 reason: str | None = None, **private) -> None:
+    """Best effort: failing to write it must not fail an upgrade. `private`
+    is what a later run needs to know and the server does not report."""
     data = {"outcome": outcome, "at": _now(), "from_commit": from_commit, "to_commit": to_commit,
-            "reason": reason, "failed_commit": failed_commit, "failed_at": failed_at}
+            "reason": reason, **private}
     try:
         record_path().parent.mkdir(parents=True, exist_ok=True)
         _system._write_private_file(record_path(), json.dumps(data, indent=2))
@@ -109,25 +124,53 @@ def write_record(outcome: str, *, from_commit: str | None = None, to_commit: str
 # --- Hooks system_upgrade calls; each does nothing in an attended upgrade ----
 
 def phase(name: str, *, from_commit: str | None = None, to_commit: str | None = None,
-          stopped: bool = False, blame: bool = False) -> None:
+          stopped: bool = False, changed: bool = False, blame: bool = False) -> None:
     if _run is None:
         return
-    first = _run.phase == LOCK
+    write = _run.phase == LOCK or blame
     _run.phase = name
     _run.from_commit = from_commit or _run.from_commit
     _run.to_commit = to_commit or _run.to_commit
     _run.stopped = _run.stopped or stopped
     _run.blame = _run.blame or blame
-    if first:
-        # A run that dies without a word leaves this, with its start time.
-        before = read_record()
-        write_record("running", from_commit=_run.from_commit, failed_commit=before.get("failed_commit"),
-                     failed_at=before.get("failed_at"))
+    if changed:
+        _run.intact = False  # until a rollback says otherwise
+    if write:
+        # What a run that dies without a word leaves. From when the new
+        # version runs, it counts as having failed until shown to work.
+        if _run.blame:
+            _run.failed = {"failed_commit": _run.to_commit, "failed_at": _now(), "failed_step": name}
+        write_record("running", from_commit=_run.from_commit, to_commit=_run.to_commit, down=_run.down, **_run.failed)
 
 
 def rolled_back(complete: bool) -> None:
     if _run is not None:
-        _run.rolled_back = complete
+        _run.intact = complete
+
+
+def frontend(ok: bool, message: str) -> None:
+    if _run is not None and (not ok or message.startswith("skipped")):
+        _run.notes.append("The web app could not be rebuilt, so it may be older than the server.")
+
+
+def fetch(target_version: str | None) -> bool:
+    """Fetch the target. Unattended, a branch is fetched by name: that fails
+    when it was deleted, where a plain fetch keeps the last one seen and
+    every night would look like nothing new."""
+    if _run is not None and os.environ.get(HANDED_OVER_ENV):
+        return True  # by the CLI that handed over
+    if _run is None or not (target_version or "").startswith("origin/"):
+        return _system.fetch_updates()
+    return fetch_branch(target_version.removeprefix("origin/"))
+
+
+def fetch_branch(branch: str) -> bool:
+    try:
+        _system.run_command(["git", "fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
+                            cwd=_system.SERVER_DIR, timeout=120)
+        return True
+    except (subprocess.SubprocessError, OSError):
+        return False
 
 
 def _stop(outcome: str, reason: str | None) -> None:
@@ -155,6 +198,38 @@ def check_direction(direction: str) -> None:
         raise SystemExit(1)
 
 
+def _answers_as(commit: str | None) -> bool:
+    """The server is up and says it runs `commit`."""
+    info = _system.load_server_json()
+    port, host = info.get("port", _system.DEFAULT_PORT), info.get("host", "127.0.0.1")
+    return bool(commit) and _system.health_check(port, host=host) and (
+        _system.verify_deployed_commit(port, commit, host=host)[0] is True)
+
+
+def check_server(commit: str | None) -> None:
+    """Before anything else: is the server running, as the checkout says?
+
+    One stopped by hand is left alone. One that an earlier run may have left
+    down is started again, once; if that does not help, this run and every
+    later one says so instead of upgrading over it. The start is safe: a
+    server refuses a database that does not match its code."""
+    if _run is None:
+        return
+    died = _run.down or _system.DEPLOY_HOLD.exists()
+    # Behind a listening chaotic.socket an idle service is not a stopped
+    # server: the next request starts it.
+    if not died and _system.service_state() == "inactive" and not _system._socket_active():
+        _stop("skipped", "The server was stopped, so the upgrade left it alone.")
+    _run.answering = _answers_as(commit)
+    if died and not _run.answering:
+        console.print("An earlier upgrade did not finish. Starting the server...")
+        _run.answering = _system.start_service() and _answers_as(commit)
+    _run.down = died and not _run.answering
+    if _run.down:
+        _run.reason = "An earlier upgrade stopped partway and the server could not be started again."
+        raise SystemExit(1)
+
+
 def lock_busy() -> None:
     if _run is not None:
         _run.outcome = "skipped"
@@ -163,8 +238,12 @@ def lock_busy() -> None:
 
 
 def nothing_new() -> None:
-    if _run is not None:
-        _run.outcome = "nothing_new"
+    if _run is None:
+        return
+    if not _run.answering:
+        _run.reason = "There is nothing newer, but the server is not answering as the version it should be."
+        raise SystemExit(1)
+    _run.outcome = "nothing_new"
 
 
 def by_hand(commit: str) -> str:
@@ -176,22 +255,25 @@ def check_holds(target_commit: str) -> None:
     before anything is prepared or stopped."""
     if _run is None:
         return
-    # Behind a listening chaotic.socket an idle service is not a stopped
-    # server: the next request starts it.
-    if _system.service_state() == "inactive" and not _system._socket_active():
-        _stop("skipped", "The server was stopped, so the upgrade left it alone.")
-    before = read_record()
-    if before.get("failed_commit") == target_commit:
-        _stop("held", f"This version was tried on {before.get('failed_at') or 'an earlier night'} and failed, so it is "
-                      f"not tried again. A newer version will be. To retry this one, run {by_hand(target_commit)} on "
-                      "the server.")
-    holds = pending_data_changes(target_commit)
+    if _run.failed["failed_commit"] == target_commit:
+        _stop("held", f"This version was tried on {_run.failed['failed_at']} and failed while "
+                      f"{_run.failed['failed_step']}, so it is not tried again. A newer version will be. To retry this "
+                      f"one, run {by_hand(target_commit)} on the server.")
+    try:
+        holds = pending_data_changes(target_commit)
+    except CannotTell as e:
+        _stop("held", f"{e} So it is not known whether this version would change existing data. Someone has to look.")
     if holds:
-        _stop("held", f"{' '.join(holds)} An unattended upgrade does not do that. To go ahead, run "
-                      f"{by_hand(target_commit)} on the server.")
+        # The command first: the server reports only so many characters.
+        _stop("held", f"An unattended upgrade does not change existing data. To go ahead, run "
+                      f"{by_hand(target_commit)} on the server. {' '.join(holds)}")
 
 
 # --- Does the upgrade delete or rewrite existing data? -----------------------
+
+class CannotTell(Exception):
+    """What would run could not be read. Shown to anyone: no paths."""
+
 
 def declared_data_change(source: str) -> str | bool | None:
     """A migration's own `changes_existing_data`: the reason (a string) when
@@ -230,14 +312,14 @@ def _applied_migrations() -> set[str] | None:
 
 def pending_data_changes(target_commit: str) -> list[str]:
     """One sentence for each migration that `target_commit` would run here
-    and that changes existing data, or does not say whether it does. Fails
-    closed: anything that cannot be read is a reason to hold."""
+    and that changes existing data, or does not say whether it does.
+    CannotTell when that cannot be read."""
     applied = _applied_migrations()
     if applied is None:
-        return ["Could not read which migrations the database already has."]
+        raise CannotTell("Could not read which migrations the database already has.")
     listing = _system._git_query(["ls-tree", "--name-only", target_commit, f"{MIGRATIONS}/"])
     if listing is None or listing.returncode != 0 or not listing.stdout.strip():
-        return ["Could not read the new version's migrations."]
+        raise CannotTell("Could not read the new version's migrations.")
     holds = []
     for path in sorted(listing.stdout.split()):
         name = Path(path).stem
@@ -339,41 +421,40 @@ def runs_unattended(func):
 
 def _finish(run: UnattendedRun, code: int) -> int:
     """Write the outcome; the exit code systemd should see."""
-    before = read_record()
-    failed = {"failed_commit": before.get("failed_commit"), "failed_at": before.get("failed_at")}
-    outcome, reason = run.outcome, run.reason
+    outcome, reason, failed = run.outcome, run.reason, run.failed
     if outcome is None and code == 0:
-        outcome, failed = "upgraded", {}
+        outcome, reason = "upgraded", " ".join(run.notes) or None
     elif outcome == "nothing_new" and code != 0:
         reason = "The server is up to date, but the chaotic command on it could not be. The next run tries that again."
     elif outcome is None and run.phase == CLI:
         # The server is on the new version, checked; only the CLI is not.
-        outcome, failed = "upgraded", {}
-        reason = "The server was upgraded, but the chaotic command on it was not. The next run tries that again."
+        outcome = "upgraded"
+        reason = " ".join([
+            *run.notes, "The server was upgraded, but the chaotic command on it was not. The next run tries that again."])
     elif outcome is None:
         outcome = "failed"
         interrupted = code == 130
         reason = reason or f"It {'was interrupted' if interrupted else 'failed'} while {run.phase}."
-        if not run.stopped:
+        if run.down:
+            reason += " Someone has to look at it."
+        elif not run.stopped and run.answering:
             reason += " The server was not stopped."
         else:
             reason += f" {_state_after(run)}"
-            # Not the version's fault: being told to stop, a full disk at the backup.
-            if run.blame and not interrupted:
-                failed = {"failed_commit": run.to_commit, "failed_at": _now()}
+        if run.blame and interrupted:
+            failed = {}  # being told to stop is not the version's fault
         console.print(f"[red]{esc(reason)}[/red]")
-    write_record(outcome, from_commit=run.from_commit, to_commit=run.to_commit, reason=reason, **failed)
+    write_record(outcome, from_commit=run.from_commit, to_commit=run.to_commit, reason=reason, down=run.down, **failed)
     return code
 
 
 def _state_after(run: UnattendedRun) -> str:
     """What is running now that a stopped upgrade failed, checked rather
     than assumed."""
-    info = _system.load_server_json()
-    port, host = info.get("port", _system.DEFAULT_PORT), info.get("host", "127.0.0.1")
     short = (run.from_commit or "")[:8]
-    back = _system.health_check(port, host=host) and bool(run.from_commit) and _system.verify_deployed_commit(port, run.from_commit, host=host)[0] is True
-    if back and run.rolled_back is not False:
+    back = _answers_as(run.from_commit)
+    run.down = not back
+    if back and run.intact:
         return f"The server is back on {short} with its data as it was before."
     if back:
         return (f"The server is running {short} again, but putting things back did not fully work. "
@@ -416,9 +497,9 @@ def _tool_path() -> str:
 
 def service_unit(settings: dict, command: str) -> str:
     """
-    - KillMode=mixed, TimeoutStopSec: a stop (a reboot, `systemctl stop`)
-      signals the CLI alone, which stops its children and rolls back; it
-      gets time to finish that.
+    - KillMode=mixed, TimeoutStopSec: a stop signals the CLI alone, which
+      stops its children and rolls back; it gets time to finish that. In a
+      reboot systemd gives the user's whole session less (120s by default).
     - OOMScoreAdjust, OOMPolicy: on a small machine the build may run out
       of memory beside the running server. The build is then what dies, not
       the server, and it alone, not the upgrade that is running it.
@@ -489,14 +570,40 @@ def _write_units(settings: dict, command: str) -> bool:
     return changed
 
 
+@contextlib.contextmanager
+def _units_lock():
+    """on, off and refresh_units() one at a time. Without it, a refresh
+    could write back units that `off` had just removed."""
+    import fcntl
+
+    path = _system.GLOBAL_CONFIG_DIR / "auto-upgrade.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def server_upgraded(from_commit: str | None, to_commit: str) -> None:
+    """The new version answers. Called by every upgrade, by hand too."""
+    if _run is not None:
+        _run.failed, _run.down = {}, False
+    elif read_record().get("outcome", "off") != "off":
+        # What the last run said (held, failed) is no longer so.
+        write_record("upgraded", from_commit=from_commit, to_commit=to_commit, reason="It was upgraded by hand.")
+    refresh_units()
+
+
 def refresh_units() -> None:
     """After an upgrade: if auto-upgrade is on, bring its units to what this
     CLI writes, so a fix to them reaches a server nobody logs in to."""
     try:
-        settings = installed_settings()
-        command = _chaotic_command() if settings and settings["path"] else None
-        if command and _write_units(settings, command):
-            _system._daemon_reload()
+        command = _chaotic_command() if installed_settings() else None
+        if command is None:
+            return
+        with _units_lock():
+            settings = installed_settings()
+            if settings and settings["path"] and _write_units(settings, command):
+                _system._daemon_reload()
     except Exception as e:  # noqa: BLE001 -- never fail a finished upgrade over this
         console.print(f"[yellow]Could not update the auto-upgrade units ({esc(type(e).__name__)}).[/yellow]")
 
@@ -554,7 +661,7 @@ def auto_upgrade_on(at, branch):
     if not _system.validate_git_ref(branch):
         console.print(f"[red]Invalid branch: {esc(branch)}[/red]")
         raise SystemExit(1)
-    if not _system.fetch_updates() or _system.resolve_commit(f"origin/{branch}") is None:
+    if not fetch_branch(branch):
         console.print(f"[red]The server's repository has no branch {esc(branch)} (or could not be reached).[/red]")
         raise SystemExit(1)
     command = _chaotic_command()
@@ -562,19 +669,21 @@ def auto_upgrade_on(at, branch):
         console.print("[red]Could not find the installed `chaotic` command for the timer to run.[/red]")
         raise SystemExit(1)
     settings = {"at": at, "branch": branch, "path": _tool_path(), "home": os.environ.get("CHAOTIC_HOME") and str(_system.GLOBAL_CONFIG_DIR)}
-    was_on = installed_settings() is not None
-    _write_units(settings, command)
-    # restart, not start: a timer already running keeps its old time.
-    started = [_systemctl("daemon-reload"), _systemctl("enable", TIMER), _systemctl("restart", TIMER)]
-    if any(step.returncode for step in started):
+    with _units_lock():
+        was_on = installed_settings() is not None
+        _write_units(settings, command)
+        # restart, not start: a timer already running keeps its old time.
+        started = [_systemctl("daemon-reload"), _systemctl("enable", TIMER), _systemctl("restart", TIMER)]
+        failed = any(step.returncode for step in started)
+        if failed:
+            _remove_units()
+    if failed:
         console.print("[red]systemd did not accept the timer:[/red]")
         console.print(esc("\n".join(step.stderr.strip() for step in started if step.returncode)))
-        _remove_units()
         console.print("Auto-upgrade is off.")
         raise SystemExit(1)
     if not was_on:
-        before = read_record()
-        write_record("waiting", failed_commit=before.get("failed_commit"), failed_at=before.get("failed_at"))
+        _set_outcome("waiting")
     console.print(f"[green]Auto-upgrade is on.[/green] It follows {esc(branch)}, once a day at {esc(at)}.")
     console.print(f"Next run: {esc(_next_run() or 'unknown')}")
     console.print("Turn it off with: chaotic system auto-upgrade off")
@@ -584,6 +693,13 @@ def auto_upgrade_on(at, branch):
     if linger.stdout.strip() != "yes":
         console.print("[yellow]Could not confirm that this user's services keep running after logout. If they do not, "
                       f"run: sudo loginctl enable-linger {esc(user)}[/yellow]")
+
+
+def _set_outcome(outcome: str) -> None:
+    """on and off: a new outcome, keeping what later runs need to know."""
+    before = read_record()
+    write_record(outcome, **{key: before.get(key) for key in ("failed_commit", "failed_at", "failed_step")},
+                 down=before.get("down") or before.get("outcome") == "running")
 
 
 def _remove_units() -> bool:
@@ -599,16 +715,18 @@ def _remove_units() -> bool:
 @auto_upgrade.command("off")
 def auto_upgrade_off():
     """Turn it off. An upgrade already running finishes."""
-    if installed_settings() is None:
+    if _system.get_os() != "linux" or not any((_units_dir() / unit).exists() for unit in (TIMER, SERVICE)):
         console.print("Auto-upgrade is already off.")
         return
-    running = _systemctl("is-active", SERVICE).stdout.strip() == "activating"
-    if not _remove_units():
+    with _units_lock():
+        running = _systemctl("is-active", SERVICE).stdout.strip() == "activating"
+        removed = _remove_units()
+    if not removed:
         console.print("[red]The timer is still running. Stop it with: "
                       f"systemctl --user stop {esc(TIMER)}[/red]")
         raise SystemExit(1)
     if not running:
-        record_path().unlink(missing_ok=True)
+        _set_outcome("off")
     console.print("[green]Auto-upgrade is off.[/green]")
     if running:
         console.print("An upgrade is running now, and will finish.")
@@ -628,7 +746,7 @@ _OUTCOMES = {
 def last_run_text() -> str | None:
     """The record as one line, for `status` here and in `system status`."""
     record = read_record()
-    if not record:
+    if record.get("outcome", "off") == "off":
         return None
     text = f"{record.get('at')}: {_OUTCOMES.get(record.get('outcome'), record.get('outcome'))}"
     return f"{text}. {record['reason']}" if record.get("reason") else text

@@ -21,12 +21,12 @@ answers, and puts the old version and its data back if it does not.
 
 | Outcome | Meaning |
 |---|---|
-| `upgraded` | The server is on the new version. |
-| `nothing_new` | It was already there, or past it. Nothing was restarted. |
+| `upgraded` | The server is on the new version. A reason, if any, is what did not come along. |
+| `nothing_new` | It was already there, or past it, and is answering. Nothing was restarted. |
 | `held` | It could upgrade but will not on its own; see below. The server is as it was. |
 | `skipped` | The server was stopped, or another `chaotic system` command was running. |
 | `failed` | It went wrong. The reason says at what step, and whether the old version is back. |
-| `running` | It has started. An hour later, that means it was killed. |
+| `running` | It has started. An hour later, that means it was killed; the next run looks into it. |
 | `waiting` | Turned on; no run yet. |
 
 The outcome, its time and its reason are in `chaotic system auto-upgrade
@@ -81,10 +81,13 @@ fails if it changes existing data and says it does not, or says nothing.
 - **It runs at low priority**, and if memory runs out it is what dies, not the
   server. Building takes about 350 MB beside the server.
 - **Environment.** The timer remembers the `PATH` of the shell that turned it
-  on. If you move `node` or `uv`, run `on` again. Anything else it needs, a
+  on. If you move `node` or `uv`, run `on` again: without `node` the web app
+  is not rebuilt, and the outcome says so. Anything else it needs, a
   proxy say, goes in a drop-in: `systemctl --user edit chaotic-upgrade.service`.
 - **A power cut in the few seconds an upgrade has the server stopped** can
-  leave it down until someone looks, as with an upgrade by hand. A reboot
-  or `systemctl stop` does not: the upgrade puts the old version back first.
+  leave it down. The next run starts it again; if that does not work, that
+  run and every later one ends in `failed` and says so. A `systemctl stop`
+  is safe: the upgrade puts the old version back first. So is a reboot,
+  unless putting it back takes longer than the two minutes systemd allows.
 - **On macOS**, have your own scheduler run
   `chaotic system upgrade --unattended`.

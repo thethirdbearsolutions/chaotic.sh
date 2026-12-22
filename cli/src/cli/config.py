@@ -941,6 +941,13 @@ def defer_profile_ambiguity_check(deferred: bool = True):
     _ambiguity_deferred = deferred
 
 
+def require_profile_choice():
+    """Run a deferred check now: for a command that writes a profile's
+    config at its end, so it is refused before it changes anything."""
+    if _ambiguity_deferred and not get_profile():
+        _check_deferred_ambiguity()
+
+
 def _check_deferred_ambiguity():
     """Run the deferred check. The flag stays set until it passes, so a
     caller that swallows the error cannot then read config.json."""

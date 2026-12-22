@@ -17,13 +17,18 @@ database at its predecessor to see what it touches. What counts:
 
 - UPDATE of a column that existed before the migration;
 - DELETE from, or DROP of, a table that existed before;
-- a column that is gone afterwards (dropped or renamed);
+- a table or column that existed before and is missing after any one of
+  the statements, dropped or renamed, even if it is made again later;
 - INSERT OR REPLACE / REPLACE INTO;
 - a hand-made edit of the stored schema (`writable_schema`), which can
   make existing rows unreadable;
-- the same found in the source but not run on the empty test database
-  (a branch that depends on the data), and any drop_table, drop_column or
-  alter_column (a table rebuild on SQLite) outside downgrade().
+- a trigger, which can do any of this to rows later;
+- in the source outside downgrade(): a string that mentions UPDATE, DELETE,
+  DROP, REPLACE or RENAME and was not itself one of the statements run. The
+  test database is empty, so a branch that depends on the data is not
+  reached, and a statement put together from values cannot be judged;
+- there too, a call that drops, renames or alters a table or column (an
+  alter is a table rebuild on SQLite), and an import that reaches files.
 
 Adding tables, columns and indexes, filling in a column the migration
 itself added, and inserting rows do not count.
@@ -70,11 +75,14 @@ def run():
 """ + _SETTLE_AND_EXIT
 
 _SCHEMA_TABLES = {"sqlite_master", "sqlite_schema", "sqlite_temp_master"}
-_EDITS_SCHEMA = re.compile(r"\b(UPDATE|DELETE\s+FROM|INTO)\s+[\"'`\[]?sqlite_(master|schema)\b", re.I)
+_EDITS_SCHEMA = re.compile(r"\b(UPDATE|DELETE|INTO)\b.{0,40}?\bsqlite_(master|schema)\b", re.I | re.S)
+_TRIGGER = re.compile(r"\bCREATE\s+(TEMP(ORARY)?\s+)?TRIGGER\b", re.I)
+_FILES = {"os", "shutil", "pathlib", "subprocess", "sqlite3"}
 _REPLACES = re.compile(r"\bREPLACE\s+INTO\b|\bOR\s+REPLACE\b", re.I)
 _SUSPECT = re.compile(
-    r"\bDELETE\s+FROM\b|\bDROP\s+(TABLE|COLUMN)\b|\bRENAME\s+(TO|COLUMN)\b|\bREPLACE\s+INTO\b|\bOR\s+REPLACE\b"
-    r"|\bUPDATE\s+(\S+\s+SET\b|$)", re.I)
+    # Lower case only where it can be nothing but SQL: "update" is a word.
+    r"\b(UPDATE|DELETE|DROP|REPLACE|RENAME|(?i:delete\s+from|drop\s+(table|column)|replace\s+into|or\s+replace"
+    r"|rename\s+(to|column)|do\s+update|update\s.*\sset))\b", re.S)
 
 
 def _collect_statements(path, migration) -> list[str]:
@@ -122,22 +130,25 @@ def _found_by_running(path, statements) -> set[str]:
                 found.add(f"replaces rows: {sql[:80]}")
             if _EDITS_SCHEMA.search(sql):
                 found.add("edits the stored schema by hand")
-        after = _columns(connection)
-    for table, columns in before.items():
-        for column in columns - after.get(table, set()):
-            found.add(f"drops {table}.{column}")
+            if _TRIGGER.search(sql):
+                found.add("adds a trigger")
+            now = _columns(connection)
+            for table, columns in before.items():
+                if table not in now:
+                    found.add(f"drops {table}")
+                else:
+                    found.update(f"drops {table}.{column}" for column in columns - now[table])
     return found
 
 
 def _strings(node):
-    """(the text, a pattern an executed statement would match) of each string
-    under `node`; an f-string's values are placeholders."""
+    """Each string under `node`, docstrings aside; an f-string's values are
+    `{}`, so that it never equals a statement."""
     if isinstance(node, ast.JoinedStr):
-        parts = [p.value if isinstance(p, ast.Constant) else None for p in node.values]
-        yield "".join("x" if p is None else p for p in parts), "".join(".*?" if p is None else re.escape(p) for p in parts)
+        yield "".join(p.value if isinstance(p, ast.Constant) else "{}" for p in node.values)
         return
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        yield node.value, re.escape(node.value)
+        yield node.value
     body = getattr(node, "body", None)
     docstring = body[0] if isinstance(body, list) and body and isinstance(body[0], ast.Expr) else None
     for child in ast.iter_child_nodes(node):
@@ -149,12 +160,16 @@ def _found_by_reading(source, statements) -> set[str]:
     tree = ast.parse(source)
     tree.body = [n for n in tree.body
                  if not (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "downgrade")
-                 and "changes_existing_data" not in ast.unparse(n)]
+                 and not (isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "changes_existing_data")]
     found = set()
-    for text, pattern in _strings(tree):
-        if _SUSPECT.search(text) and not any(re.search(pattern, sql, re.S) for sql in statements):
-            found.add(f"has a statement the test database did not reach: {' '.join(text.split())[:80]}")
+    ran = {sql.strip() for sql in statements}
+    for text in _strings(tree):
+        if _SUSPECT.search(text) and text.strip() not in ran:
+            found.add(f"has a statement this test did not run as written: {' '.join(text.split())[:80]}")
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [node.module or ""] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
+            found.update(f"imports {name}" for name in names if name.split(".")[0] in _FILES)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in (
                 "drop_table", "drop_column", "alter_column", "rename_table", "rename_column"):
             found.add(f"calls {node.func.attr}")
@@ -189,7 +204,7 @@ def _undeclared(path, migration) -> str | None:
         return None
     return (f"{migration.name} says changes_existing_data = False, but it {'; it '.join(sorted(found))}. If that is "
             "existing data, make changes_existing_data a sentence saying what it changes. A backfill of a column "
-            "added here is fine as one UPDATE that always runs.")
+            "added here is fine as one UPDATE, a plain string, that always runs.")
 
 
 def _depends_on(migration) -> str:
@@ -255,8 +270,31 @@ def _check(tmp_path, current, body, declaration="changes_existing_data = False",
      "rewrites labels.name"),
     ('ctx.execute("PRAGMA writable_schema = ON")\n'
      'ctx.execute("UPDATE sqlite_schema SET sql = sql WHERE name = \'issues\'")', "edits the stored schema"),
-    ('rows = []\nfor row in rows:\n    ctx.execute(f"DELETE FROM issues WHERE id = {row}")', "did not reach"),
-    ('if False:\n    ctx.execute("UPDATE issues SET title = 1")', "did not reach"),
+    ('rows = []\nfor row in rows:\n    ctx.execute(f"DELETE FROM issues WHERE id = {row}")', "did not run"),
+    ('if False:\n    ctx.execute("UPDATE issues SET title = 1")', "did not run"),
+    ('if False:\n    ctx.execute("UPDATE issues AS i SET title = 1")', "did not run"),
+    ('if False:\n    ctx.execute("update or ignore issues set title = 1")', "did not run"),
+    ('if False:\n    ctx.execute("INSERT INTO labels (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET name = 1")',
+     "did not run"),
+    ('ctx.execute("ALTER TABLE issues ADD COLUMN extra TEXT")\n'
+     'for t, c in [("issues", "extra"), ("no_table", "x")]:\n    if t == "issues":\n'
+     '        ctx.execute(f"UPDATE {t} SET {c} = 1")', "did not run"),
+    ('note = "about changes_existing_data"\nif False:\n    ctx.execute("DELETE FROM issues")', "did not run"),
+    # A column retyped by way of a new one, one dropped and added again,
+    # and a table rebuilt after renaming it.
+    ('ctx.execute("ALTER TABLE issues ADD COLUMN estimate_new INTEGER")\n'
+     'ctx.execute("UPDATE issues SET estimate_new = CASE WHEN estimate > 5 THEN 5 END")\n'
+     'ctx.execute("ALTER TABLE issues DROP COLUMN estimate")\n'
+     'ctx.execute("ALTER TABLE issues RENAME COLUMN estimate_new TO estimate")', "drops issues.estimate"),
+    ('ctx.execute("ALTER TABLE issues DROP COLUMN estimate")\n'
+     'ctx.execute("ALTER TABLE issues ADD COLUMN estimate TEXT")', "drops issues.estimate"),
+    ('ctx.execute("ALTER TABLE attachments RENAME TO attachments_old")\n'
+     'ctx.execute("CREATE TABLE attachments (id TEXT)")\nctx.execute("DROP TABLE attachments_old")',
+     "drops attachments"),
+    ('ctx.execute("PRAGMA writable_schema = ON")\n'
+     'ctx.execute("UPDATE main.sqlite_master SET sql = sql WHERE name = \'issues\'")', "edits the stored schema"),
+    ('ctx.execute("CREATE TRIGGER tidy AFTER INSERT ON labels BEGIN DELETE FROM issues; END")', "adds a trigger"),
+    ('import shutil\nshutil.rmtree("/nowhere", ignore_errors=True)', "imports shutil"),
     ('if False:\n    ctx.alter_column("issues", "title", nullable=True)', "calls alter_column"),
 ])
 def test_a_silent_data_change_is_caught(tmp_path, current, body, names):

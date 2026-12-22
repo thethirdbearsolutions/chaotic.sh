@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -41,19 +42,31 @@ def _nightly(*args, holds=(), hand_over=lambda commit: None, **overrides):
         return _attended(**overrides)
 
 
+def _migrates(ok=True, message="ok", interrupt=False):
+    """What run_migrations tells auto_upgrade once migrations start."""
+    auto_upgrade.phase("updating the database", blame=True)
+    if interrupt:
+        raise KeyboardInterrupt
+    return ok, message
+
+
 def _record():
     return json.loads(auto_upgrade.record_path().read_text())
 
 
 class TestOutcomes:
     def test_new_and_good(self):
-        result, m = _nightly()
+        result, m = _nightly(install_prepared_frontend=dict(return_value=(True, "copied in")))
         assert result.exit_code == 0, result.output
         record = _record()
         assert (record["outcome"], record["from_commit"], record["to_commit"], record["reason"]) == (
             "upgraded", OLD, NEW, None)
         assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", record["at"])
         m["resolve_commit"].assert_called_once_with("origin/deploy/live")
+        m["fetch_updates"].assert_not_called()
+        # By name: fails when the branch is gone.
+        assert ["git", "fetch", "origin", "+refs/heads/deploy/live:refs/remotes/origin/deploy/live"] in [
+            c.args[0] for c in m["run_command"].call_args_list]
 
     def test_nothing_new_touches_nothing(self):
         result, m = _nightly(get_current_commit=dict(return_value=NEW), _installed_cli_is_stale=dict(return_value=False))
@@ -61,6 +74,14 @@ class TestOutcomes:
         assert _record()["outcome"] == "nothing_new"
         for step in ("stop_service", "start_service", "prepare_release", "checkout_version"):
             m[step].assert_not_called()
+
+    def test_nothing_new_but_not_answering_is_a_failure(self):
+        result, m = _nightly(get_current_commit=dict(return_value=NEW), service_state=dict(return_value="failed"),
+                             health_check=dict(return_value=False))
+        assert result.exit_code == 1
+        assert _record()["outcome"] == "failed"
+        assert "not answering" in _record()["reason"]
+        m["start_service"].assert_not_called()
 
     def test_already_past_the_branch_is_nothing_new(self):
         result, m = _nightly(is_ancestor=dict(side_effect=lambda older, newer: (older, newer) == (NEW, OLD)))
@@ -112,7 +133,7 @@ class TestOutcomes:
             result, m = _nightly()
         assert result.exit_code == 0, result.output
         assert _record()["outcome"] == "skipped"
-        m["fetch_updates"].assert_not_called()
+        m["get_current_commit"].assert_not_called()
 
     def test_failing_before_the_stop_is_tried_again(self):
         broken = dict(return_value=PreparedRelease(False, "/home/ada/secret path: no network"))
@@ -125,12 +146,15 @@ class TestOutcomes:
         m["stop_service"].assert_not_called()
 
     @pytest.mark.parametrize("broken, phase", [
-        (dict(run_migrations=dict(return_value=(False, "secret output"))), "updating the database"),
-        (dict(health_check=dict(side_effect=[False, True, True, True])), "starting the new version"),
+        (dict(run_migrations=dict(side_effect=lambda **k: _migrates(False, "secret output"))), "updating the database"),
+        (dict(health_check=dict(side_effect=[True, False, True, True, True])), "starting the new version"),
+        # Answers once, then never says what it is.
+        (dict(verify_deployed_commit=dict(side_effect=[(True, OLD), (None, None), (True, OLD)])),
+         "starting the new version"),
     ])
     def test_new_and_broken(self, broken, phase):
         old_is_back = dict(return_value=(True, OLD))
-        result, m = _nightly(**broken, verify_deployed_commit=old_is_back)
+        result, m = _nightly(**{"verify_deployed_commit": old_is_back, **broken})
         assert result.exit_code == 1, result.output
         record = _record()
         assert record["outcome"] == "failed"
@@ -142,7 +166,7 @@ class TestOutcomes:
         result, m = _nightly()
         assert result.exit_code == 0, result.output
         assert _record()["outcome"] == "held"
-        assert record["failed_at"] in _record()["reason"]
+        assert record["failed_at"] in _record()["reason"] and phase in _record()["reason"]
         m["stop_service"].assert_not_called()
         result, _ = _nightly()
         assert _record()["outcome"] == "held"
@@ -152,7 +176,23 @@ class TestOutcomes:
         result, _ = _nightly(resolve_commit=dict(return_value=newer),
                              is_ancestor=dict(side_effect=lambda a, b: (a, b) == (OLD, newer)))
         assert _record()["outcome"] == "upgraded", result.output
+        assert not _record().get("failed_commit")
+
+    def test_failing_before_the_migrations_run_is_tried_again(self):
+        result, _ = _nightly(run_migrations=dict(return_value=(False, "Dependency sync timed out")),
+                             verify_deployed_commit=dict(return_value=(True, OLD)))
+        assert "It failed while syncing its dependencies. The server is back" in _record()["reason"], result.output
         assert _record()["failed_commit"] is None
+
+    @pytest.mark.parametrize("broken", [
+        dict(checkout_version=dict(return_value=(False, "disk"))),
+        dict(run_migrations=dict(return_value=(False, "x")), resync_checkout=dict(return_value=(False, "x"))),
+        dict(health_check=dict(side_effect=[True, False, True, True]), restore_service_file=dict(return_value=False),
+             reconcile_service_file=dict(return_value=system.ServiceFileUpdate("updated", path="p", backup="b"))),
+    ])
+    def test_any_step_of_the_rollback_failing_is_said(self, broken):
+        result, _ = _nightly(**broken, verify_deployed_commit=dict(return_value=(True, OLD)))
+        assert "did not fully work" in _record()["reason"], result.output
 
     def test_a_rollback_that_did_not_finish_does_not_claim_the_data_is_back(self):
         result, _ = _nightly(run_migrations=dict(return_value=(False, "x")),
@@ -168,22 +208,45 @@ class TestOutcomes:
         assert "data as it was" not in _record()["reason"], result.output
 
     def test_a_server_that_is_not_back_is_said_plainly(self):
-        result, _ = _nightly(health_check=dict(return_value=False), _print_service_state={})
+        result, _ = _nightly(health_check=dict(side_effect=[True, False, False]), _print_service_state={})
         assert "could not be confirmed" in _record()["reason"], result.output
 
     def test_an_interrupt_is_not_the_versions_fault(self):
-        result, _ = _nightly(run_migrations=dict(side_effect=KeyboardInterrupt),
+        result, _ = _nightly(run_migrations=dict(side_effect=lambda **k: _migrates(interrupt=True)),
                              verify_deployed_commit=dict(return_value=(True, OLD)))
         assert result.exit_code == 130
         assert "It was interrupted while updating the database." in _record()["reason"]
-        assert _record()["failed_commit"] is None
+        assert not _record().get("failed_commit")
+
+    def test_an_interrupt_in_the_health_check_rolls_back(self):
+        result, m = _nightly(health_check=dict(side_effect=[True, KeyboardInterrupt, True, True]),
+                             verify_deployed_commit=dict(return_value=(True, OLD)))
+        assert result.exit_code == 130
+        assert [c.args[0] for c in m["checkout_version"].call_args_list] == [NEW, OLD]
+        assert "interrupted while starting the new version. The server is back" in _record()["reason"]
+        assert not _record().get("failed_commit")
+
+    def test_a_reboot_does_not_cut_the_rollback_short(self):
+        def told_to_stop(*args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return True
+        result, m = _nightly(health_check=dict(side_effect=[True, False, True, True]),
+                             stop_service=dict(side_effect=[True, told_to_stop]),
+                             verify_deployed_commit=dict(return_value=(True, OLD)))
+        assert m["stop_service"].call_count == 2 and result.exit_code == 1, result.output
+        assert "with its data as it was before" in _record()["reason"]
 
     def test_a_stop_that_fails_is_not_the_versions_fault(self):
         result, _ = _nightly(stop_service=dict(return_value=False), _handle_failed_stop={},
                              verify_deployed_commit=dict(return_value=(True, OLD)))
         assert result.exit_code == 1
         assert _record()["outcome"] == "failed"
-        assert _record()["failed_commit"] is None
+        assert not _record()["failed_commit"]
+
+    def test_the_web_app_not_being_built_is_said(self):
+        _nightly(install_prepared_frontend=dict(return_value=(False, "npm ci/build failed")))
+        assert _record()["outcome"] == "upgraded"
+        assert "web app could not be rebuilt" in _record()["reason"]
 
     def test_the_cli_failing_is_not_the_server_failing(self):
         result, _ = _nightly(_reinstall_cli_after_upgrade=dict(return_value=(False, "no space", False)))
@@ -198,15 +261,58 @@ class TestOutcomes:
 
     def test_a_run_that_is_killed_leaves_its_start(self):
         seen = []
-        _nightly(fetch_updates=dict(side_effect=lambda: seen.append(_record()) or True))
+        _nightly(run_migrations=dict(side_effect=lambda **k: _migrates() and seen.append(_record()) or (True, "ok")))
         assert seen[0]["outcome"] == "running"
+        assert seen[0]["failed_commit"] == NEW  # so it is not tried again
 
+
+class TestAfterARunThatDied:
+    @pytest.fixture(autouse=True)
+    def died(self):
+        auto_upgrade.write_record("running", from_commit=OLD)
+
+    def _dead(self, commit, answers, **more):
+        return _nightly(get_current_commit=dict(return_value=commit), service_state=dict(return_value="inactive"),
+                        _socket_active=dict(return_value=False), health_check=dict(side_effect=answers),
+                        verify_deployed_commit=dict(return_value=(True, commit)),
+                        _installed_cli_is_stale=dict(return_value=False), **more)
+
+    @pytest.mark.parametrize("commit", [OLD, NEW])
+    def test_the_server_is_started(self, commit):
+        result, m = self._dead(commit, [False] + [True] * 9)
+        assert _record()["outcome"] == ("nothing_new" if commit == NEW else "upgraded"), result.output
+        assert m["start_service"].called
+        assert not _record()["down"]
+
+    @pytest.mark.parametrize("commit", [OLD, NEW])
+    def test_when_that_does_not_help_every_night_says_so(self, commit):
+        for _ in range(3):
+            result, m = self._dead(commit, [False] * 9)
+            assert result.exit_code == 1
+            assert _record()["outcome"] == "failed"
+            assert "earlier upgrade stopped partway" in _record()["reason"]
+            m["stop_service"].assert_not_called()
+
+    def test_turning_it_off_and_on_does_not_forget(self):
+        auto_upgrade._set_outcome("off")
+        auto_upgrade._set_outcome("waiting")
+        self._dead(OLD, [False] * 9)
+        assert "earlier upgrade" in _record()["reason"]
+
+
+def test_an_upgrade_by_hand_replaces_what_the_last_run_said():
+    _nightly(holds=["Migration x changes existing data."])
+    _attended()
+    assert (_record()["outcome"], _record()["reason"]) == ("upgraded", "It was upgraded by hand.")
+
+
+class TestRefusals:
     @pytest.mark.parametrize("flag", ["--no-backup", "--fake-initial", "--allow-downgrade"])
     def test_risky_flags_are_refused(self, flag):
         result, m = _nightly(flag)
         assert result.exit_code == 2
         assert flag in result.output
-        m["fetch_updates"].assert_not_called()
+        m["get_current_commit"].assert_not_called()
 
 
 class TestDeclarations:
@@ -256,12 +362,24 @@ class TestDeclarations:
             "Migration 0004_silent does not say whether it changes existing data."]
 
     def test_what_cannot_be_read_holds(self, repo):
-        assert auto_upgrade.pending_data_changes("HEAD")  # no database
+        with pytest.raises(auto_upgrade.CannotTell):  # no database
+            auto_upgrade.pending_data_changes("HEAD")
         system.DATABASE_PATH.write_text("not a database, not at all")
-        assert auto_upgrade.pending_data_changes("HEAD")
+        with pytest.raises(auto_upgrade.CannotTell):
+            auto_upgrade.pending_data_changes("HEAD")
         system.DATABASE_PATH.unlink()
         self._database("0001_first")
-        assert auto_upgrade.pending_data_changes("no-such-commit") == ["Could not read the new version's migrations."]
+        with pytest.raises(auto_upgrade.CannotTell, match="new version's migrations"):
+            auto_upgrade.pending_data_changes("no-such-commit")
+
+    def test_not_being_able_to_tell_holds(self):
+        def cannot(commit):
+            raise auto_upgrade.CannotTell("Could not read x.")
+        with patch.object(auto_upgrade, "pending_data_changes", cannot), \
+                patch.object(auto_upgrade, "_run", auto_upgrade.UnattendedRun()) as run, pytest.raises(SystemExit):
+            auto_upgrade.check_holds(NEW)
+        assert run.outcome == "held"
+        assert "not known" in run.reason and "chaotic system upgrade" not in run.reason
 
 
 class TestHandOver:
@@ -339,6 +457,8 @@ class TestTurningItOnAndOff:
                 out = "Tue 2026-12-22 14:15:00 UTC"
             if state.fail and state.fail in cmd:
                 code = 1
+                if kwargs.get("check", True):
+                    raise subprocess.CalledProcessError(1, cmd)
             return MagicMock(returncode=code, stdout=out, stderr="refused" if code else "")
 
         monkeypatch.setattr(system, "run_command", run)
@@ -379,8 +499,8 @@ class TestTurningItOnAndOff:
         assert self._invoke("on", "--at", at)[0].exit_code == 2
         assert not systemd.units.exists()
 
-    def test_a_missing_branch(self, systemd, monkeypatch):
-        monkeypatch.setattr(system, "resolve_commit", lambda ref: None)
+    def test_a_missing_branch(self, systemd):
+        systemd.fail = "fetch"
         result, out = self._invoke("on")
         assert result.exit_code == 1 and "no branch deploy/live" in out
         assert not systemd.units.exists()
@@ -390,14 +510,31 @@ class TestTurningItOnAndOff:
         result, out = self._invoke("off")
         assert result.exit_code == 0 and "Auto-upgrade is off." in out
         assert not list(systemd.units.iterdir())
-        assert not auto_upgrade.record_path().exists()
+        assert auto_upgrade.last_run_text() is None
         assert ["systemctl", "--user", "disable", "--now", auto_upgrade.TIMER] in systemd.calls
 
     def test_off_during_a_run_lets_it_finish(self, systemd):
         self._invoke("on")
         systemd.running = "activating"
         assert "will finish" in self._invoke("off")[1]
-        assert auto_upgrade.record_path().exists()
+        assert auto_upgrade.last_run_text()
+
+    def test_off_removes_what_is_left(self, systemd):
+        self._invoke("on")
+        (systemd.units / auto_upgrade.TIMER).unlink()
+        assert "Auto-upgrade is off." in self._invoke("off")[1]
+        assert not list(systemd.units.iterdir())
+
+    def test_off_while_an_upgrade_refreshes_the_units(self, systemd, monkeypatch):
+        self._invoke("on")
+        real = auto_upgrade._chaotic_command
+
+        def off_meanwhile():
+            self._invoke("off")
+            return real()
+        monkeypatch.setattr(auto_upgrade, "_chaotic_command", off_meanwhile)
+        auto_upgrade.refresh_units()
+        assert not list(systemd.units.iterdir())
 
     def test_systemd_refusing_leaves_it_off(self, systemd):
         systemd.fail = "enable"
@@ -435,9 +572,18 @@ class TestTurningItOnAndOff:
 
 def test_several_profiles_do_not_stop_the_timer(monkeypatch):
     """`system` acts on this machine, so it never asks which profile."""
-    from cli import main
+    from cli import config, main
+    config.set_profile(None)  # another test may have left one
     monkeypatch.setattr("cli.config.list_profiles", lambda: ["one", "two"])
     monkeypatch.delenv("CHAOTIC_PROFILE", raising=False)
     result = CliRunner().invoke(main.cli, ["system", "auto-upgrade", "status"])
     assert result.exit_code == 0, result.output
     assert CliRunner().invoke(main.cli, ["issue", "list"]).exit_code == 1
+
+    # These write a profile's config at the end, so they ask before they act.
+    monkeypatch.setattr(system, "is_server_installed", lambda: True)
+    with patch.object(system, "save_server_json") as save:
+        for command in (["reconfigure", "--port", "9999", "--yes"], ["install", "--yes"]):
+            result = CliRunner().invoke(main.cli, ["system", *command])
+            assert result.exit_code == 1 and "profile" in result.output.lower(), result.output
+    save.assert_not_called()
