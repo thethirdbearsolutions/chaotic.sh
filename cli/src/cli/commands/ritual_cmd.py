@@ -16,7 +16,7 @@ def print_approval_note(attestation: dict, indent: str = "      ") -> None:
     """What the approver said, under a completed ritual (CHT-2359)."""
     if attestation.get("approval_note"):
         who_markup = principal_markup(attestation.get("approver"), attestation.get("approved_by_name")) or "Someone"
-        console.print(f"{indent}[green]Approved by {who_markup}:[/green] {esc(attestation['approval_note'])}")
+        console.print(f"{esc(indent)}[green]Approved by {who_markup}:[/green] {esc(attestation['approval_note'])}")
 
 
 def print_note_outcome(approval: dict, note: str | None) -> None:
