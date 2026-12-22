@@ -1227,3 +1227,20 @@ def test_sprint_help_lines_say_what_each_command_does(cli_runner):
     assert lines["create"] == "Sprints are created automatically: shows the current one."
     others = {name: line for name, line in lines.items() if name != "status"}  # status is current's alias
     assert len(set(others.values())) == len(others), others
+
+
+@pytest.mark.parametrize("args", [["Sprint Q1"], ["--budget", "5"], ["--no-budget"]])
+def test_sprint_create_says_what_it_ignored(cli_runner, args):
+    """CHT-2212 loop: `sprint create NAME` printed the current sprint and
+    exited 0, silently dropping the name."""
+    from cli.main import cli, client
+
+    client.get_current_sprint = MagicMock(return_value={
+        "id": "s1", "name": "Sprint 2", "status": "active", "budget": 20, "points_spent": 0,
+        "activated_at": None, "closed_at": None, "limbo": False, "project_id": "test-project-123",
+    })
+    with patch('cli.main.get_current_project', return_value='test-project-123'):
+        result = cli_runner.invoke(cli, ['sprint', 'create', *args])
+    assert result.exit_code == 0, result.output
+    assert "Nothing was created and the name and options were ignored" in result.output
+    assert "chaotic sprint close" in result.output

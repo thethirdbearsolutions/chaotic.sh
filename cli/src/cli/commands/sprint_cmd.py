@@ -101,7 +101,16 @@ def register(cli):
         if m.is_json_output():
             m.output_json(result)
             return
-        console.print(f"[yellow]Sprints are managed automatically. Current sprint:[/yellow]")
+        if name or budget is not None or no_budget or description:
+            # Nothing here is applied: say so rather than drop it (loop review).
+            console.print(
+                "[yellow]Nothing was created and the name and options were ignored: "
+                "sprints are created and named automatically.[/yellow]"
+            )
+        console.print(
+            "[yellow]Sprints are managed automatically. Current sprint (run 'chaotic sprint close' "
+            "to end it and start the next):[/yellow]"
+        )
         print_sprint_panel(result)
 
     @sprint.command("list")
