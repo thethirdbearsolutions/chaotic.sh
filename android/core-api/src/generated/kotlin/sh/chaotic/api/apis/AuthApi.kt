@@ -86,7 +86,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/auth/password
         * Change Password
-        * Change the signed-in person&#39;s own password (CHT-2136), confirmed with the current one, and return the account.  &#x60;&#x60;new_password&#x60;&#x60; takes at least 8 characters (as at signup) and at most 72 bytes of UTF-8, all bcrypt reads. With SMTP configured a notice goes to the account&#39;s address. Sessions and API keys stay valid.  400 &#x60;&#x60;password_change_refused&#x60;&#x60; for a wrong current password; 400 &#x60;&#x60;password_unchanged&#x60;&#x60; when the new one is the same. 429 &#x60;&#x60;password_change_rate_limited&#x60;&#x60; past five tries an hour. People with a password only: an agent gets 403 &#x60;&#x60;human_required&#x60;&#x60;.
+        * Change the signed-in person&#39;s own password (CHT-2136), confirmed with the current one, and return the account.  &#x60;&#x60;new_password&#x60;&#x60; takes at least 8 characters (as at signup) and at most 72 bytes of UTF-8, all bcrypt reads. With SMTP configured a notice goes to the account&#39;s address. Sessions and API keys stay valid.  400 &#x60;&#x60;password_change_refused&#x60;&#x60; for a wrong current password; 400 &#x60;&#x60;password_unchanged&#x60;&#x60; when the new one is the same; 409 &#x60;&#x60;password_changed_meanwhile&#x60;&#x60; when another request changed it first. 429 &#x60;&#x60;password_change_rate_limited&#x60;&#x60; past five tries an hour. People with a password only: an agent gets 403 &#x60;&#x60;human_required&#x60;&#x60;.
          * @param passwordChange  
          * @return UserResponse
         */

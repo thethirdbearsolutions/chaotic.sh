@@ -360,6 +360,12 @@ class SignupClaimService:
         if not (matches and latest.armed and latest.user_id == holder.id and len(holders) == 1):
             raise invalid
 
+        # Hashed before the transaction: bcrypt must never run while the
+        # writer lock is held (PR #724 review, I1).
+        from app.utils.security import get_password_hash_off_loop
+
+        hashed_password = await get_password_hash_off_loop(user_in.password)
+
         # The mailbox is proved. Everything from here is one transaction
         # under the writer lock, taken first (CHT-1411).
         async with revoking():
@@ -378,4 +384,4 @@ class SignupClaimService:
                     [current.id], actor_id=None, reason=REASON_PRINCIPAL_DELETED, as_holder=True,
                 )
                 await OxydeUser.objects.filter(id=current.id).delete()
-            return await UserService().create(user_in, verified_at=now)
+            return await UserService().create(user_in, verified_at=now, hashed_password=hashed_password)

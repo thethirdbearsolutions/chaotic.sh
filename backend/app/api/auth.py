@@ -225,7 +225,8 @@ async def change_password(
     keys stay valid.
 
     400 ``password_change_refused`` for a wrong current password; 400
-    ``password_unchanged`` when the new one is the same. 429
+    ``password_unchanged`` when the new one is the same; 409
+    ``password_changed_meanwhile`` when another request changed it first. 429
     ``password_change_rate_limited`` past five tries an hour. People
     with a password only: an agent gets 403 ``human_required``.
     """
