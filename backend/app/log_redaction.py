@@ -24,6 +24,10 @@ logged request target it redacts
   ``/mcp/<key>`` path scrub uses (``app.mcp_server.auth``);
 * a query name or value that hides such a secret under percent-encoding,
   up to ``_MAX_DECODE`` layers deep (``cb=http%3A%2F%2Fx%2F%3Fkey%3Dck_...``);
+* the whole value of a parameter that nests a credential parameter, as it
+  is or percent-encoded up to ``_MAX_DECODE`` layers
+  (``redirect=%2Fcb%3Ftoken%3D<jwt>``, ``x=token=abc``, ``=token=abc``),
+  whatever the nested value looks like (CHT-2222);
 * the path segment after ``/invite/`` or ``/invitations/``: a team
   invitation token is not a minted secret (``token_urlsafe``) and travels
   there, in the web page's ``/invite/<token>`` and the API's
@@ -150,6 +154,58 @@ def _name_holds_value(name: str) -> bool:
     return layer is not None and "=" in layer
 
 
+def _is_name_char(ch: str) -> bool:
+    """A character a nested parameter name can hold: letters and digits
+    (any script), ``_ - .`` and an array suffix's brackets. Anything else
+    (``& ; ? # / , : | " ' (`` and the like) ends the name, so ``x="token=..."``
+    or ``a,token=...`` still names ``token`` (PR #725 review, I3)."""
+    return ch.isalnum() or ch in "_-.[]"
+
+
+# A JSON or JavaScript string escape for ``&`` or ``=`` (``\\u0026``,
+# ``\\u003d``): a nested query inside a JSON value carries its separators
+# this way (PR #725 re-review, N1).
+_ESCAPED_SEPARATOR = re.compile(r"\\u00(?:26|3[dD])")
+
+
+def _nested_names(layer: str):
+    """The name before each ``=`` in ``layer``: the run of name characters
+    just before it, after any whitespace (``token =``, PR #725 review, I1).
+    Splitting on ``=`` and walking back from each piece's end keeps the
+    work linear; a regex for ``name=`` searched from every position would
+    be quadratic on a long run with no ``=``."""
+    if "\\u00" in layer:
+        layer = _ESCAPED_SEPARATOR.sub(lambda m: "&" if m.group(0)[-2:] == "26" else "=", layer)
+    for piece in layer.split("=")[:-1]:
+        piece = piece.rstrip()
+        start = len(piece)
+        while start > 0 and _is_name_char(piece[start - 1]):
+            start -= 1
+        yield piece[start:]
+
+
+def _nests_credential(text: str) -> bool:
+    """True if ``text`` (a parameter's value, or its name), as it is or
+    percent-decoded up to ``_MAX_DECODE`` layers, holds ``<credential
+    name>=`` anywhere: a credential nested inside another parameter, such
+    as a login JWT in a redirect URL (CHT-2222). Text still encoded after
+    the last layer counts as nesting one: deeper encoding fails closed
+    (PR #725 review, M1). Search text that merely reads ``code=`` is
+    hidden too; for a log, hiding too much is the safe side (M2)."""
+    # An ``=`` at any depth reads ``=`` or ends in ``3D`` (``%3D``,
+    # ``%253D``): without one there is nothing to decode for.
+    if "=" not in text and "3d" not in text.lower():
+        return False
+    for _ in range(_MAX_DECODE + 1):
+        if any(_bare_name(name) in CREDENTIAL_PARAMS for name in _nested_names(text)):
+            return True
+        decoded = unquote_plus(text)
+        if decoded == text:
+            return False
+        text = decoded
+    return True
+
+
 def redact_query(query: str) -> str:
     """Redact credentials in a raw query string; pairs split on ``&`` and
     ``;`` (the app ignores ``;``, the log does not), separators kept."""
@@ -159,9 +215,11 @@ def redact_query(query: str) -> str:
             continue
         part = redact_secrets(part)
         name, eq, value = part.partition("=")
-        if _hides_secret(name) or _name_holds_value(name):
+        # A name can nest a credential too, and so can a part with no raw
+        # ``=`` at all (``a%3D1%26token%3D...``, PR #725 review, I2).
+        if _hides_secret(name) or _name_holds_value(name) or _nests_credential(name):
             part = REDACTED
-        elif eq and (_is_credential_name(name) or _hides_secret(value)):
+        elif eq and (_is_credential_name(name) or _hides_secret(value) or _nests_credential(value)):
             part = f"{name}={REDACTED}"
         parts[i] = part
     return "".join(parts)
