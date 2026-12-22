@@ -1793,7 +1793,7 @@
       }
     },
     "ritual_pending": {
-      "description": "Show which rituals are currently blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending SPRINT rituals -- what a\nsprint sitting in limbo after sprint_close is waiting on.\nWith `identifier`: the pending close/claim rituals gating that ticket.\n\nThis is the lookup that makes attestation possible at all: rituals\nare addressed by name, and nothing else on this surface tells you\nwhat those names are or what each one is asking for. Each entry\ncarries its `prompt` (the question your note must answer),\n`approval_mode`, and any existing `attestation`.",
+      "description": "Show which rituals are currently blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending SPRINT rituals -- what a\nsprint sitting in limbo after sprint_close is waiting on.\nWith `identifier`: the pending close/claim rituals gating that ticket.\n\nThis is the lookup that makes attestation possible at all: rituals\nare addressed by name, and nothing else on this surface tells you\nwhat those names are or what each one is asking for. Each entry\ncarries its `prompt` (the question your note must answer),\n`approval_mode`, and any existing `attestation`.\n\nWith `identifier`, `approval_notes` (absent when there are none) is\nwhat people said when approving this ticket's rituals, such as which\noption they picked: read it before you carry on with the ticket.",
       "inputSchema": {
         "properties": {
           "identifier": {

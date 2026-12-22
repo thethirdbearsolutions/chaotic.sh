@@ -1018,6 +1018,10 @@ class InboxService:
                 unread += await self._resolve({f"{column}__in": ids[start:start + self._RESOLVE_CHUNK]})
         # A sprint ritual's entry names the project, not an issue (CHT-2032).
         unread += await self.resolve_sprint_rituals(project_id)
+        # Nor does the answer to a sprint ritual's review (CHT-2359).
+        unread += await self._resolve({
+            "project_id": project_id, "issue_id": None, "kind": InboxEntryKind.REVIEW_APPROVED.name,
+        })
         return unread
 
     _ASK_KINDS = (InboxEntryKind.GATE_PENDING, InboxEntryKind.REVIEW_REQUESTED)

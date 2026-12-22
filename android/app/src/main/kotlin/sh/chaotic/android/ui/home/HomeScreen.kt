@@ -185,7 +185,11 @@ fun HomeContent(
                         nowMillis,
                         onOpen,
                         actions = InboxRowActions(
-                            onApprove = { writes.onApprove(it, null) },
+                            onApprove = {
+                                // Swiped with its note panel open: the approval is on its way.
+                                if (approving?.id == it.id) approving = null
+                                writes.onApprove(it, null)
+                            },
                             onApproveWithNote = {
                                 rejecting = null
                                 approving = it

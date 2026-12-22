@@ -66,6 +66,7 @@
     <string name="reject_reason">Why (required: the requester reads this)</string>
     <string name="approve_title">Approve %1$s?</string>
     <string name="approve_note">Note (optional: the requester gets it)</string>
+    <string name="approve_note_kept">Note (kept on the ticket)</string>
     <string name="approve_note_required">Note (required)</string>
     <string name="refusal_approve">Could not approve %1$s</string>
     <string name="refusal_reject">Could not reject %1$s</string>

@@ -172,9 +172,11 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
 
 /** An approval's note the activity list does not carry, for the same reason. */
 function approvalNotesMissingFrom(activities, ritualStatus) {
-    const logged = new Set((activities || []).filter(approvalNote).map(a => a.new_value));
+    // By who said what, not by the ritual's name: a rename changes that.
+    const key = (note, name) => `${name || ''}\n${note}`;
+    const logged = new Set((activities || []).filter(approvalNote).map(a => key(approvalNote(a), a.user_name)));
     return ((ritualStatus && ritualStatus.completed_rituals) || [])
-        .filter(r => r.attestation && r.attestation.approval_note && !logged.has(r.name))
+        .filter(r => r.attestation && r.attestation.approval_note && !logged.has(key(r.attestation.approval_note, r.attestation.approved_by_name)))
         .map(r => ({
             activity_type: 'ritual_approved',
             field_name: r.attestation.approval_note,

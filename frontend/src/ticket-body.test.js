@@ -165,7 +165,8 @@ describe('renderTimeline', () => {
             { name: 'tests-pass', attestation: { note: 'n', attested_at: '2026-11-01T00:00:00Z', approved_at: '2026-11-02T00:00:00Z', approved_by_name: 'Sam', approval_note: 'Option B' } },
         ] };
         const logged = { activity_type: 'ritual_approved', field_name: 'Option B', new_value: 'tests-pass', user_name: 'Sam', created_at: '2026-11-02T00:00:00Z' };
-        for (const activities of [[created], [created, logged]]) {
+        const beforeRename = { ...logged, new_value: 'old-name' };
+        for (const activities of [[created], [created, logged], [created, beforeRename]]) {
             const el = dom(renderTimeline({ activities, ritualStatus: status, issueId: 'i1' }, fmt));
             expect([...el.querySelectorAll('.timeline-note[open]')].map(n => n.textContent)).toEqual(['NoteOption B']);
         }

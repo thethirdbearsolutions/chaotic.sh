@@ -106,13 +106,18 @@ fun RejectPanel(entry: InboxEntry, onReject: (String) -> Unit, onCancel: () -> U
 
 /**
  * An approval with something to say (CHT-2359), such as which option it
- * is: whoever asked gets the note. Left empty it is a plain approval,
+ * is: whoever asked for a review gets the note. Left empty it is a plain approval,
  * unless the entry's own action says it needs one (some gates do).
  */
 @Composable
 fun ApprovePanel(entry: InboxEntry, onApprove: (String) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val required = entry.action(InboxAction.APPROVE)?.note == InboxAction.NOTE_REQUIRED
-    val hint = if (required) R.string.approve_note_required else R.string.approve_note
+    val hint = when {
+        required -> R.string.approve_note_required
+        // Only a review's note is sent to whoever asked; a gate's stays on the ticket.
+        entry.kind == REVIEW_REQUESTED -> R.string.approve_note
+        else -> R.string.approve_note_kept
+    }
     NotePanel(
         entry = entry,
         text = NotePanelText(R.string.approve_title, hint, R.string.inbox_approve),
@@ -122,6 +127,8 @@ fun ApprovePanel(entry: InboxEntry, onApprove: (String) -> Unit, onCancel: () ->
         modifier = modifier,
     )
 }
+
+private const val REVIEW_REQUESTED = "review_requested"
 
 /** A [NotePanel]'s string resources: its title (given what it is about), the field's label, the button. */
 private class NotePanelText(val title: Int, val label: Int, val submit: Int)
