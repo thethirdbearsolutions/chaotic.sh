@@ -150,16 +150,37 @@ signup_mails_by_ip = SlidingWindowLimiter(3600)
 _ALL = "*"
 
 
-def _check_mail_caps(source_ip: str | None) -> None:
+# When each cap's refusal was last logged: once per cap and source bucket
+# every ten minutes, so a client looping refused signups cannot flood the
+# log (PR #726 review, I1).
+_LOG_EVERY = 600.0
+_last_logged: dict[str, float] = {}
+
+
+def _warn_throttled(key: str, message: str, *args) -> None:
+    import time
+
+    now = time.monotonic()
+    if now - _last_logged.get(key, float("-inf")) < _LOG_EVERY:
+        return
+    if len(_last_logged) > 10_000:  # bounded like the limiters
+        _last_logged.clear()
+    _last_logged[key] = now
+    logger.warning(message, *args)
+
+
+def _check_mail_caps(source_ip: str | None) -> str | None:
     """Raise 429 if the server-wide or the source address's hourly cap on
-    signup mails is reached; otherwise count this mail against both."""
+    signup mails is reached; otherwise count this mail against both and
+    return the source bucket, for `_give_back_mail_caps`."""
     settings = get_settings()
     bucket = address_bucket(source_ip) if source_ip else None
     retry = signup_mails.retry_after(_ALL, settings.signup_mails_max_per_hour)
     if retry:
         # An operator's only sign that legitimate claim mails are being
         # refused, perhaps because someone spent the budget on purpose.
-        logger.warning(
+        _warn_throttled(
+            _ALL,
             "signup mail refused: the server-wide cap of %d an hour (SIGNUP_MAILS_MAX_PER_HOUR) is reached",
             settings.signup_mails_max_per_hour,
         )
@@ -170,7 +191,8 @@ def _check_mail_caps(source_ip: str | None) -> None:
     if bucket is not None:
         retry = signup_mails_by_ip.retry_after(bucket, settings.signup_mails_max_per_ip_per_hour)
         if retry:
-            logger.warning(
+            _warn_throttled(
+                bucket,
                 "signup mail refused: %s reached the cap of %d an hour (SIGNUP_MAILS_MAX_PER_IP_PER_HOUR)",
                 bucket, settings.signup_mails_max_per_ip_per_hour,
             )
@@ -178,8 +200,21 @@ def _check_mail_caps(source_ip: str | None) -> None:
                 "Too many sign-up emails requested from your network in the last hour. "
                 f"Try again in {(retry + 59) // 60} min, or sign in if you already have an account.", retry,
             )
-        signup_mails_by_ip.allow(bucket, settings.signup_mails_max_per_ip_per_hour)
-    signup_mails.allow(_ALL, settings.signup_mails_max_per_hour)
+    # Nothing awaits between the checks above and these, so neither can
+    # refuse; asserted rather than assumed (PR #726 review, M7).
+    if bucket is not None:
+        assert signup_mails_by_ip.allow(bucket, settings.signup_mails_max_per_ip_per_hour)
+    assert signup_mails.allow(_ALL, settings.signup_mails_max_per_hour)
+    return bucket
+
+
+def _give_back_mail_caps(bucket: str | None) -> None:
+    """Return the slots `_check_mail_caps` took for a mail that never went
+    out (a failed send, or a failed insert), so an SMTP outage does not
+    turn into an hour of 429s once it is over (PR #726 review, I3)."""
+    signup_mails.give_back(_ALL)
+    if bucket is not None:
+        signup_mails_by_ip.give_back(bucket)
 
 
 def registered_mailed() -> VerificationRefused:
@@ -357,16 +392,20 @@ class SignupClaimService:
                 )
             # Counted for an agent's no-mail too, so the caps cannot tell
             # an agent's address from a person's.
-            _check_mail_caps(source_ip)
-            row = await codes.create(
-                email_hash=email_hash,
-                user_id=holder.id,
-                code_hash=hash_claim_code(holder.id, code),
-                armed=False,
-                expires_at=now + CODE_TTL,
-                attempts=0,
-                created_at=now,
-            )
+            bucket = _check_mail_caps(source_ip)
+            try:
+                row = await codes.create(
+                    email_hash=email_hash,
+                    user_id=holder.id,
+                    code_hash=hash_claim_code(holder.id, code),
+                    armed=False,
+                    expires_at=now + CODE_TTL,
+                    attempts=0,
+                    created_at=now,
+                )
+            except BaseException:
+                _give_back_mail_caps(bucket)
+                raise
 
         # Only now, and always in full (module docstring).
         replaceable = await is_replaceable(holder) and len(holders) == 1
@@ -378,6 +417,7 @@ class SignupClaimService:
         # code that went out.
         await codes.filter(id=row.id).update(armed=replaceable and sent)
         if not sent:
+            _give_back_mail_caps(bucket)
             raise VerificationRefused(
                 502, "email_send_failed",
                 "The email to this address could not be sent: the server's mail relay failed. "

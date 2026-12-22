@@ -633,6 +633,52 @@ class TestServerCaps:
             await scs.SignupClaimService().answer_taken(second.email, [second], source_ip="2001:db8::ffff")
         assert answer.value.status_code == 429
 
+    async def test_a_failed_send_spends_no_cap(self, db, outbox, monkeypatch):
+        """PR #726 review, I3: a mail that never went out gives its slots
+        back, so an SMTP outage is not followed by an hour of 429s."""
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        first, second = await _holder(0), await _holder(1)
+
+        async def failing(self, to, subject, body):
+            return False
+
+        monkeypatch.setattr(EmailService, "send", failing)
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await scs.SignupClaimService().answer_taken(first.email, [first], source_ip="192.0.2.5")
+        assert answer.value.status_code == 502
+        monkeypatch.setattr(EmailService, "send", lambda self, to, subject, body: outbox.send(self, to, subject, body))
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await scs.SignupClaimService().answer_taken(second.email, [second], source_ip="192.0.2.5")
+        assert answer.value.status_code == 400  # mailed: the failed one took no slot
+
+    async def test_the_cap_answers_an_agents_address_like_a_persons(self, db, test_user, test_team, outbox, monkeypatch):
+        """PR #726 review, M3: an agent's held address (never mailed) and a
+        person's spend the cap alike and get the same 429."""
+        from app.schemas.agent import AgentCreate
+        from app.services.agent_service import AgentService
+
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        agent, _key, _ = await AgentService().create(AgentCreate(name="Helper"), test_user, test_team.id)
+        other_agent, _key, _ = await AgentService().create(AgentCreate(name="Second"), test_user, test_team.id)
+        person, other_person = await _holder(0), await _holder(1)
+        service = scs.SignupClaimService()
+
+        async def answer(holder):
+            with pytest.raises(scs.VerificationRefused) as caught:
+                await service.answer_taken(holder.email, [holder], source_ip="192.0.2.7")
+            return caught.value
+
+        assert (await answer(agent)).status_code == 400  # counted, though no mail went out
+        after_agent = await answer(person)
+        scs.signup_mails.clear()
+        scs.signup_mails_by_ip.clear()
+        assert (await answer(other_person)).status_code == 400
+        after_person = await answer(other_agent)
+        assert after_agent.status_code == after_person.status_code == 429
+        assert after_agent.detail() == after_person.detail()
+
     async def test_reaching_a_cap_is_logged(self, db, outbox, monkeypatch, caplog):
         monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
         get_settings.cache_clear()
@@ -640,10 +686,17 @@ class TestServerCaps:
         for holder in (first, second):
             with pytest.raises(scs.VerificationRefused):
                 await scs.SignupClaimService().answer_taken(holder.email, [holder], source_ip="192.0.2.9")
-        assert any(
-            "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR" in r.getMessage() and "192.0.2.9" in r.getMessage()
-            for r in caplog.records if r.levelname == "WARNING"
-        )
+        warned = [
+            r for r in caplog.records
+            if r.levelname == "WARNING" and "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR" in r.getMessage()
+        ]
+        assert len(warned) == 1 and "192.0.2.9" in warned[0].getMessage()
+        # A client looping refused signups adds no more lines (PR #726 review, I1).
+        third = await _holder(2)
+        for _ in range(5):
+            with pytest.raises(scs.VerificationRefused):
+                await scs.SignupClaimService().answer_taken(third.email, [third], source_ip="192.0.2.9")
+        assert len([r for r in caplog.records if "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR" in r.getMessage()]) == 1
 
     async def test_server_wide(self, db, outbox, monkeypatch):
         monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_HOUR", "2")

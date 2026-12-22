@@ -994,15 +994,25 @@ class TestVapidSetting:
         assert problem and "whole number of days" in problem
 
     @pytest.mark.parametrize("name", ["SIGNUP_MAILS_MAX_PER_HOUR", "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR"])
-    @pytest.mark.parametrize(("value", "stored"), [("1", "1"), (" 50 ", "50"), ("0100", "100"), ("1000000", "1000000")])
+    @pytest.mark.parametrize(("value", "stored"), [("1", "1"), (" 50 ", "50"), ("0100", "100"), ("100000", "100000")])
     def test_signup_mail_caps_accept_whole_numbers(self, name, value, stored):
         """CHT-2259."""
         assert ss.normalize(name, value) == (stored, None)
 
-    @pytest.mark.parametrize("value", ["", "0", "-1", "1.5", "1000001", "ten", "\u0667"])
+    @pytest.mark.parametrize("value", ["", "0", "-1", "1.5", "100001", "ten", "\u0667"])
     def test_signup_mail_caps_refuse_the_rest(self, value):
         problem = ss.normalize("SIGNUP_MAILS_MAX_PER_HOUR", value)[1]
-        assert problem and "whole number (1-1000000)" in problem
+        assert problem and "whole number (1-100000)" in problem
+
+    def test_count_bound_matches_the_server(self):
+        """PR #726 review, M5: a value the CLI accepts must not stop the
+        server from starting, so MAX_COUNT is the server's own bound."""
+        config = (Path(__file__).parents[2] / "backend" / "app" / "config.py").read_text()
+        for name, setting in ss.KNOWN.items():
+            if setting.kind != "count":
+                continue
+            line = re.search(rf"^    {name.lower()}: int = Field\(.*$", config, re.M).group(0)
+            assert "ge=1" in line and f"le={ss.MAX_COUNT:_}" in line, line
 
 
 # --- drift between server.json, the unit and its drop-ins (CHT-1676) --------

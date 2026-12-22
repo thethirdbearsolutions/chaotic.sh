@@ -112,7 +112,7 @@ _FALSE = frozenset({"false", "0", "no", "off"})
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_DAYS = 3650  # the server's bound (app.config)
-MAX_COUNT = 1_000_000  # a whole-number cap such as SIGNUP_MAILS_MAX_PER_HOUR (CHT-2259)
+MAX_COUNT = 100_000  # a whole-number cap such as SIGNUP_MAILS_MAX_PER_HOUR: the server's le= (CHT-2259)
 
 
 def _encodable(value: str) -> bool:
