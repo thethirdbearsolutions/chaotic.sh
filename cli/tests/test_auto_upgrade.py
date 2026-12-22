@@ -384,6 +384,13 @@ class TestByHandToo:
             system.start_service()
         assert not system.STOPPED_BY_HAND.exists()
 
+    def test_an_output_closed_from_the_start_stays_none(self, monkeypatch):
+        """Rich prints nothing to None, and fails on a wrapper around it."""
+        monkeypatch.setattr(system.sys, "stdout", None)
+        with system._hangups_ignored():
+            assert system.sys.stdout is None
+            system.console.print("Rolling back...")
+
     def test_a_terminal_closing_does_not_cut_the_rollback_short(self, tmp_path):
         """A real terminal: writing to one that is gone fails with EIO."""
         import pty

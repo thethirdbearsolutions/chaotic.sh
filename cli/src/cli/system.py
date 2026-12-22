@@ -4404,7 +4404,7 @@ def _hangups_ignored():
     closing terminal signals them too. So nothing says when the output has
     nowhere to go, and the streams find out for themselves, from here on."""
     for name in ("stdout", "stderr"):
-        if not isinstance(getattr(sys, name), _MayGoSilent):
+        if not isinstance(getattr(sys, name), (_MayGoSilent, type(None))):  # None: started with it closed
             setattr(sys, name, _MayGoSilent(getattr(sys, name)))
     previous = {}
     for signum in _STOP_SIGNALS:
