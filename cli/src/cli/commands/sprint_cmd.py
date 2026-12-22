@@ -377,9 +377,8 @@ def register(cli):
         # been wrong (CHT-2216).
         closed_budget = result.get("budget")
         was_in_arrears = closed_budget is not None and (result.get("points_spent") or 0) > closed_budget
-        cleared = f" {esc(key)} is no longer in arrears." if was_in_arrears else ""
         if budget is None:
-            console.print(f"Now active: '{esc(active.get('name'))}' (no budget).{cleared}")
+            console.print(f"Now active: '{esc(active.get('name'))}' (no budget).")
         elif spent > budget:
             console.print(
                 f"[red]Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points), "
@@ -387,8 +386,10 @@ def register(cli):
             )
         else:
             console.print(
-                f"Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points).{cleared}"
+                f"Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points)."
             )
+        if was_in_arrears and (budget is None or spent <= budget):
+            console.print(f"{esc(key)} is no longer in arrears.")
 
     @sprint.command("update")
     @click.argument("sprint_id", required=False)
