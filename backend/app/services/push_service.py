@@ -68,6 +68,7 @@ DEFAULT_KIND_ENABLED: dict[InboxEntryKind, bool] = {
     InboxEntryKind.MENTION: True,
     InboxEntryKind.ASSIGNMENT: True,
     InboxEntryKind.GATE_REJECTED: True,
+    InboxEntryKind.REVIEW_APPROVED: True,
     InboxEntryKind.AGENT_STATUS: False,
     InboxEntryKind.PUSH_DEVICE_ADDED: True,
     InboxEntryKind.CHILDREN_CLOSED: True,

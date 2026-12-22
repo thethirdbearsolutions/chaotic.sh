@@ -25,7 +25,7 @@ import { viewDocument } from './documents.js';
 import { formatRelativeTime, renderMarkdown } from './gate-approvals.js';
 import { renderArtifact, earlierRejection, isAwaitingApproval } from './ticket-gate.js';
 import { renderApprovalActions } from './components/approval-actions.js';
-import { showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
+import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
 import { loadLimboStatus } from './sprints.js';
 import { stripMarkdown } from './plain-text.js';
 
@@ -36,6 +36,7 @@ const KIND_LABELS = {
     review_requested: 'Review requested',
     agent_status: 'Agent',
     gate_rejected: 'Rejected',
+    review_approved: 'Approved',
     push_device_added: 'New device',
     children_closed: 'Nothing left open',
     sprint_ritual: 'Sprint',
@@ -82,9 +83,6 @@ let kindFilter = 'all';
 const decisionDetails = new Map();
 // Entries whose approve / sign-off is in flight: a second press is ignored.
 const decisionInFlight = new Set();
-// entry id -> comment already posted by a "Comment and approve" whose
-// approve then failed, so a retry does not post it twice.
-const decisionCommentPosted = new Map();
 // Entries whose "What X asks" disclosure is open, so a re-render keeps it.
 const asksOpen = new Set();
 
@@ -241,7 +239,6 @@ export function resetInboxLocalState() {
     readLocally.clear();
     decisionDetails.clear();
     decisionInFlight.clear();
-    decisionCommentPosted.clear();
     asksOpen.clear();
     resolvedLocally.clear();
     referentState.clear();
@@ -356,13 +353,19 @@ function flushSettledAfterOwnActions() {
 /**
  * An Inbox dialog open on an entry that just settled has nothing left to
  * do (CHT-1942): close it and say why. Only one actually on screen, and
- * not while its own request runs (that is the reader's own action).
+ * not while its own request runs (that is the reader's own action). An
+ * approval note already typed stays on screen to copy (CHT-2359).
  */
 function closeMootDialog(settled) {
     if (!inboxDialog || !settled.has(inboxDialog.entryId)) return;
     const { entryId } = inboxDialog;
     if (!dialogOpenFor(entryId) || dialogBusyFor(entryId)) return;
     inboxDialog = null;
+    if (document.getElementById('approve-ritual-note')?.value.trim()) {
+        document.querySelector('#approve-ritual-form button[type="submit"]')?.remove();
+        showToast('That was resolved in the meantime, so your note was not sent. It is still here to copy.', 'warning');
+        return;
+    }
     closeModal();
     showToast('That was resolved in the meantime. Nothing is waiting on you there.', 'warning');
 }
@@ -700,7 +703,6 @@ export async function archiveInboxEntry(entryId) {
     reassignCommentPosted.delete(entryId); // review finding 5
     decisionDetails.delete(entryId); // PR #532 review
     asksOpen.delete(entryId);
-    decisionCommentPosted.delete(entryId);
     archivedLocally.set(entryId, null); // until the server confirms (CHT-1514)
     setInboxEntries(entries.filter(e => e.id !== entryId));
     if (wasUnread) setInboxUnreadCount(Math.max(0, getInboxUnreadCount() - 1));
@@ -1299,6 +1301,17 @@ function renderSettledDecisionBody(entry) {
     };
 }
 
+// A person's answer to something the reader asked. What they wrote is
+// Markdown, like the note of the attestation it answers (CHT-2359).
+const ANSWER_KINDS = new Set(['review_approved', 'gate_rejected']);
+
+function renderEntryText(entry) {
+    if (!entry.body) return '';
+    return ANSWER_KINDS.has(entry.kind)
+        ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(entry.body)}</div></div>`
+        : `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>`;
+}
+
 /** "Ada attested": who did what (CHT-2081). When is the row's own time. */
 function metaLine(who, verb) {
     return `${escapeHtml(who)} ${escapeHtml(verb)}`;
@@ -1310,6 +1323,7 @@ const META_VERBS = {
     mention: 'mentioned you',
     review_requested: 'attested',
     gate_rejected: 'sent it back',
+    review_approved: 'approved it',
     agent_status: 'changed your agent',
 };
 
@@ -1357,6 +1371,8 @@ function renderDecisionActions(entry) {
         const mode = decisionMode(entry, r);
         return renderApprovalActions(mode, {
             approveAction: mode === 'review' ? 'approve-inbox-entry' : 'sign-off-inbox-entry',
+            noteAction: 'approve-note-inbox-entry',
+            secondaryClass: 'inbox-action-btn',
             size: 'sm',
             busy: decisionInFlight.has(entry.id),
             data: {
@@ -1371,22 +1387,23 @@ function renderDecisionActions(entry) {
         : '';
     if (!r) return comment ? [comment] : [];
     const isReview = entry.kind === 'review_requested';
-    const [primary, sendBack] = renderApprovalActions(isReview ? 'review' : 'gate', {
+    const actions = renderApprovalActions(isReview ? 'review' : 'gate', {
         approveAction: isReview ? 'approve-inbox-entry' : 'sign-off-inbox-entry',
+        noteAction: 'approve-note-inbox-entry',
         sendBackAction: 'send-back-inbox-entry',
         size: 'sm',
-        // In the Inbox's row of buttons, Send back is one of them (CHT-2081).
-        sendBackClass: 'inbox-action-btn',
+        // In the Inbox's row of buttons, the others match them (CHT-2081).
+        secondaryClass: 'inbox-action-btn',
         busy: decisionInFlight.has(entry.id),
         data: {
             entryId: entry.id, ritualId: r.id, issueId: entry.issue_id, ritualName: r.name,
             ...(isReview ? {} : { ritualArtifact: r.artifact || '' }),
         },
     });
-    return [primary, sendBack, comment].filter(Boolean);
+    return [...actions, comment].filter(Boolean);
 }
 
-const decisionButtons = () => ['approve-inbox-entry', 'sign-off-inbox-entry', 'send-back-inbox-entry', 'comment-inbox-entry']
+const decisionButtons = () => ['approve-inbox-entry', 'approve-note-inbox-entry', 'sign-off-inbox-entry', 'send-back-inbox-entry', 'comment-inbox-entry']
     .map(a => `#${surface.id} [data-action="${a}"]`).join(', ');
 
 function setDecisionBusy(entryId, busy) {
@@ -1405,7 +1422,8 @@ function setDecisionBusy(entryId, busy) {
 /**
  * Approve a review, or sign off on a gate, from its Inbox row (CHT-2031),
  * then archive the row: deciding it was the point of it. `comment`, when
- * given, is posted on the ticket first; a gate takes it as its note too.
+ * given, is the decision's note: the approval's (CHT-2359) or the
+ * sign-off's. It is not also posted as a comment.
  * The entry stays (and says why) if any call fails.
  */
 export async function decideInboxEntry(entryId, { comment = null } = {}) {
@@ -1422,15 +1440,10 @@ export async function decideInboxEntry(entryId, { comment = null } = {}) {
     setDecisionBusy(entryId, true);
     const what = `${isReview ? 'approve' : 'sign off on'} ${r.name}`;
     try {
-        if (comment && isReview && decisionCommentPosted.get(entryId) !== comment) {
-            showMentionWarnings(await api.createComment(entry.issue_id, comment));
-            // A retry after a failed approve does not post it again.
-            decisionCommentPosted.set(entryId, comment);
-        }
         if (isSprint) {
-            if (isReview) await api.approveAttestation(r.id, entry.project_id);
+            if (isReview) await api.approveAttestation(r.id, entry.project_id, comment || null);
             else await api.completeGateRitual(r.id, entry.project_id, comment || null);
-        } else if (isReview) await api.approveTicketRitual(r.id, entry.issue_id);
+        } else if (isReview) await api.approveTicketRitual(r.id, entry.issue_id, comment || null);
         else await api.completeTicketGateRitual(r.id, entry.issue_id, comment || null);
     } catch (e) {
         decisionInFlight.delete(entryId);
@@ -1444,7 +1457,6 @@ export async function decideInboxEntry(entryId, { comment = null } = {}) {
     decisionInFlight.delete(entryId);
     settleAfterOwnAction.delete(entryId); // archived just below
     decisionDetails.delete(entryId);
-    decisionCommentPosted.delete(entryId);
     const ref = entry.issue_identifier ? ` on ${entry.issue_identifier}` : '';
     if (isSprint) refreshLimboAfterSprintDecision(entry.project_id);
     showToast(`${isReview ? 'Approved' : 'Signed off on'} ${r.name}${ref}.`, 'success');
@@ -1498,6 +1510,17 @@ function signOffInboxEntry(data) {
     decideInboxEntry(data.entryId);
 }
 
+/** "Approve with a note…" from the row (CHT-2359). A refused approval leaves
+ * the dialog, and what was typed, where they are. */
+function approveInboxEntryWithNote(data) {
+    const { entryId } = data;
+    if (decisionInFlight.has(entryId)) return;
+    showApproveWithNoteModal(data.ritualName, async (note) => {
+        if (await decideInboxEntry(entryId, { comment: note })) closeModal();
+    });
+    trackDialog(entryId);
+}
+
 function sendBackInboxEntry(data) {
     const entryId = data.entryId;
     if (decisionInFlight.has(entryId)) return;
@@ -1511,8 +1534,8 @@ function sendBackInboxEntry(data) {
 
 /**
  * Comment on the entry's ticket from the Inbox (CHT-2031). Where the
- * viewer can also decide, a second button posts the comment and approves
- * (or signs off) in one go, as the Approvals tab's "Comment & Approve" did.
+ * viewer can also decide, a second button approves (or signs off) with the
+ * text as the note, which reaches whoever asked.
  */
 export function showInboxCommentModal(entryId) {
     const entry = getInboxEntries().find(e => e.id === entryId);
@@ -1520,7 +1543,7 @@ export function showInboxCommentModal(entryId) {
     const r = decidableRitual(entry);
     // A gate that needs an artifact is signed off in its own dialog.
     const canDecideHere = !!r && !(entry.kind === 'gate_pending' && r.artifact);
-    const decideLabel = entry.kind === 'review_requested' ? 'Comment and approve' : 'Comment and sign off';
+    const decideLabel = entry.kind === 'review_requested' ? 'Approve with this note' : 'Comment and sign off';
     const ref = entry.issue_identifier || 'the ticket';
     // Same shape as the "Reassign back" dialog (CHT-2029): required comment,
     // inline error, Cancel, ⌘/Ctrl+Enter submits the primary button.
@@ -1531,8 +1554,8 @@ export function showInboxCommentModal(entryId) {
                 <label for="inbox-comment-text">Comment</label>
                 <textarea id="inbox-comment-text" rows="5" required aria-describedby="inbox-comment-help"
                     placeholder="${escapeAttr(r ? 'Questions, or what has to change.' : 'Your comment')}"></textarea>
-                <p class="form-help" id="inbox-comment-help">${canDecideHere && entry.kind === 'gate_pending'
-                    ? `Comment posts it on ${escapeHtml(ref)}; Comment and sign off saves it as the sign-off note.`
+                <p class="form-help" id="inbox-comment-help">${canDecideHere
+                    ? `Comment posts it on ${escapeHtml(ref)}; ${entry.kind === 'gate_pending' ? 'Comment and sign off saves it as the sign-off note' : 'Approve with this note sends it to whoever asked, with the approval, and an @mention in it notifies nobody else'}.`
                     : `Posted on ${escapeHtml(ref)}.`}${r ? ' To stop it until something changes, use Send back instead.' : ''}</p>
                 <p class="form-error hidden" id="inbox-comment-error" role="alert">Add a comment first.</p>
             </div>
@@ -1576,9 +1599,11 @@ export function showInboxCommentModal(entryId) {
         }
         buttons.forEach(b => { if (document.contains(b)) b.disabled = false; });
         // The decision may have moved under us (someone else decided):
-        // offer only what is still possible.
+        // offer only what is still possible. While the ritual reloads
+        // nobody knows yet, and a retry must stay possible (CHT-2359).
         const current = getInboxEntries().find(x => x.id === entryId);
-        if (!current || !decidableRitual(current)) form.querySelector('button[value="decide"]')?.remove();
+        const reloading = decisionDetails.get(entryId)?.state !== 'ready' && current && !isInboxEntrySettled(current);
+        if (!reloading && (!current || !decidableRitual(current))) form.querySelector('button[value="decide"]')?.remove();
         flushSettledAfterOwnActions();
     });
     showModal();
@@ -1588,7 +1613,7 @@ export function showInboxCommentModal(entryId) {
 
 /**
  * Post an Inbox comment on the entry's ticket; with `decide`, approve the
- * review (or sign off on the gate, the comment as its note) as well.
+ * review (or sign off on the gate) with it as the note instead.
  * Resolves true once everything asked for is done.
  */
 export async function submitInboxComment(entryId, text, { decide = false } = {}) {
@@ -1596,12 +1621,6 @@ export async function submitInboxComment(entryId, text, { decide = false } = {})
     const entry = getInboxEntries().find(e => e.id === entryId);
     if (!content || !entry || !entry.issue_id) return false;
     if (decide) return decideInboxEntry(entryId, { comment: content });
-    if (decisionCommentPosted.get(entryId) === content) {
-        // Already posted by a "Comment and approve" whose approve failed.
-        decisionCommentPosted.delete(entryId);
-        showToast(`Comment posted on ${entry.issue_identifier || 'the ticket'}.`, 'success');
-        return true;
-    }
     let created;
     try {
         created = await api.createComment(entry.issue_id, content);
@@ -1730,7 +1749,7 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
             : (fromSomeoneElse && verb ? metaLine(from, verb) : '');
     const body = decision
         ? decision.body
-        : (entry.body ? `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>` : '')
+        : renderEntryText(entry)
             + (settled
                 ? `<div class="inbox-decision-status" role="status">${gone ? `Resolved: the ${gone} was deleted.` : 'Resolved. Nothing is waiting on you here.'}</div>`
                 : '');
@@ -2038,6 +2057,10 @@ registerActions({
     'approve-inbox-entry': (event, data) => {
         event.preventDefault();
         if (data.entryId) decideInboxEntry(data.entryId);
+    },
+    'approve-note-inbox-entry': (event, data) => {
+        event.preventDefault();
+        if (data.entryId) approveInboxEntryWithNote(data);
     },
     'sign-off-inbox-entry': (event, data) => {
         event.preventDefault();

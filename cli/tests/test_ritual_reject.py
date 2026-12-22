@@ -88,8 +88,63 @@ class TestRitualApproveTicket:
         client.approve_issue_attestation = MagicMock(return_value={})
         result = cli_runner.invoke(cli, ["ritual", "approve", "code-review", "--ticket", "CHT-100"])
         assert result.exit_code == 0, result.output
-        client.approve_issue_attestation.assert_called_once_with("rit-1", "issue-1")
+        client.approve_issue_attestation.assert_called_once_with("rit-1", "issue-1", None)
         assert "approved for CHT-100" in result.output
+
+    def test_a_note_is_sent_trimmed(self, cli_runner):
+        """CHT-2359."""
+        from cli.main import cli, client
+        _setup(client)
+        client.approve_issue_attestation = MagicMock(return_value={"approval_note": "Option B"})
+        result = cli_runner.invoke(cli, [
+            "ritual", "approve", "code-review", "--ticket", "CHT-100", "--note", " Option B\n",
+        ])
+        assert result.exit_code == 0, result.output
+        client.approve_issue_attestation.assert_called_once_with("rit-1", "issue-1", "Option B")
+        assert "saved with the approval" in result.output
+
+    def test_a_blank_note_is_a_plain_approval(self, cli_runner):
+        from cli.main import cli, client
+        _setup(client)
+        client.approve_issue_attestation = MagicMock(return_value={})
+        result = cli_runner.invoke(cli, ["ritual", "approve", "code-review", "--ticket", "CHT-100", "--note", "  "])
+        assert result.exit_code == 0, result.output
+        client.approve_issue_attestation.assert_called_once_with("rit-1", "issue-1", None)
+        assert "note" not in result.output
+
+    def test_says_so_when_an_older_server_dropped_the_note(self, cli_runner):
+        from cli.main import cli, client
+        _setup(client)
+        client.approve_issue_attestation = MagicMock(return_value={"approved_at": "2026-12-22"})
+        result = cli_runner.invoke(cli, ["ritual", "approve", "code-review", "--ticket", "CHT-100", "--note", "Option B"])
+        assert result.exit_code == 0, result.output
+        assert "approved for CHT-100" in result.output
+        assert "your note was not saved" in " ".join(result.output.split())
+
+    def test_a_sprint_ritual_takes_a_note(self, cli_runner):
+        from cli.main import cli, client
+        _setup(client, rituals=(SPRINT_RITUAL,))
+        client.approve_ritual = MagicMock(return_value={"approval_note": "Good"})
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": False})
+        with patch("cli.main.get_current_project", return_value="proj-1"):
+            result = cli_runner.invoke(cli, ["ritual", "approve", "retro", "--note", "Good"])
+        assert result.exit_code == 0, result.output
+        assert client.approve_ritual.call_args.args[0] == "rit-2"
+        assert client.approve_ritual.call_args.args[2] == "Good"
+
+    def test_client_sends_the_note_only_when_given(self):
+        real = RealClient.__new__(RealClient)
+        real._request = MagicMock(return_value={})
+        real.approve_issue_attestation("r", "i", "Option B")
+        real.approve_issue_attestation("r", "i")
+        real.approve_ritual("r", "p", "Option B")
+        real.approve_ritual("r", "p")
+        assert [c.args for c in real._request.call_args_list] == [
+            ("POST", "/rituals/r/approve-issue/i", {"note": "Option B"}),
+            ("POST", "/rituals/r/approve-issue/i", {}),
+            ("POST", "/rituals/r/approve?project_id=p", {"note": "Option B"}),
+            ("POST", "/rituals/r/approve?project_id=p", {}),
+        ]
 
     def test_ticket_ritual_needs_ticket(self, cli_runner):
         from cli.main import cli, client
@@ -138,6 +193,18 @@ class TestRejectionShown:
         assert result.exit_code == 0, result.output
         assert "Rejected" in result.output
         assert "Coverage" in result.output
+
+    def test_history_names_who_wrote_an_approval_note(self, cli_runner):
+        """CHT-2359: beside "Attested By", a bare note would read as the attester's."""
+        from cli.main import cli, client
+        client.get_ritual_history = MagicMock(return_value=[{
+            "attested_at": "2026-10-13T00:00:00Z", "ritual_name": "design-review", "ritual_trigger": "ticket_close",
+            "issue_identifier": "ENG-1", "attested_by_name": "Bot", "note": "A or B?", "approval_mode": "review",
+            "approved_at": "2026-10-13T01:00:00Z", "approved_by_name": "Bob", "approval_note": "B",
+        }])
+        result = cli_runner.invoke(cli, ["ritual", "history"])
+        assert result.exit_code == 0, result.output
+        assert "Bob: B" in result.output
 
 
 class TestMarkupInTheReason:

@@ -250,7 +250,7 @@ class TestApi:
         [entry] = (await client.get("/api/inbox", headers=auth_headers)).json()
         [approve] = [a for a in entry["actions"] if a["kind"] == InboxActionKind.APPROVE.value]
         assert approve["path"] == f"/api/rituals/{review.id}/approve?project_id={test_project.id}"
-        assert approve["note"] == "none"
+        assert approve["note"] == "optional"
 
     async def test_a_member_is_offered_no_decision(
         self, client, db, test_project, test_user, auth_headers, active_sprint,

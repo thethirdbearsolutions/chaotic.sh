@@ -36,9 +36,17 @@ describe('renderApprovalActions', () => {
         expect(out[0].getAttribute('aria-busy')).toBe('true');
     });
 
+    it('offers Approve with a note… for a review, never for a gate (CHT-2359)', () => {
+        const opts = { approveAction: 'a', noteAction: 'n', sendBackAction: 'b', data: { entryId: 'e1' } };
+        const out = buttons(renderApprovalActions('review', opts));
+        expect(out.map(b => b.textContent)).toEqual(['Approve', 'Approve with a note…', 'Send back…']);
+        expect(out[1].dataset).toMatchObject({ action: 'n', entryId: 'e1' });
+        expect(buttons(renderApprovalActions('gate', opts)).map(b => b.textContent)).toEqual(['Sign off', 'Send back…']);
+    });
+
     it('takes the caller class for Send back in a row of buttons', () => {
         const [, back] = buttons(renderApprovalActions('review', {
-            approveAction: 'a', sendBackAction: 'b', sendBackClass: 'inbox-action-btn',
+            approveAction: 'a', sendBackAction: 'b', secondaryClass: 'inbox-action-btn',
         }));
         expect(back.className).toBe('inbox-action-btn');
     });

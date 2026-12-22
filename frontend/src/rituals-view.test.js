@@ -60,6 +60,7 @@ import {
     showAttestTicketRitualModal,
     attestTicketRitual,
     approveTicketRitual,
+    showApproveWithNoteModal,
     showCompleteTicketRitualModal,
     showRejectTicketRitualModal,
     renderOutstandingRejection,
@@ -162,7 +163,7 @@ describe('rituals-view', () => {
         it('calls API and refreshes limbo status', async () => {
             await approveRitual('ritual-1', 'proj-1');
 
-            expect(api.approveAttestation).toHaveBeenCalledWith('ritual-1', 'proj-1');
+            expect(api.approveAttestation).toHaveBeenCalledWith('ritual-1', 'proj-1', null);
             expect(showToast).toHaveBeenCalledWith('Ritual approved!', 'success');
             expect(loadLimboStatus).toHaveBeenCalled();
             expect(showLimboDetailsModal).toHaveBeenCalled();
@@ -417,6 +418,55 @@ describe('rituals-view', () => {
         });
     });
 
+    describe('showApproveWithNoteModal (CHT-2359)', () => {
+        beforeEach(() => {
+            document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div>';
+        });
+        const submit = async () => {
+            document.getElementById('approve-ritual-form').dispatchEvent(new Event('submit', { cancelable: true }));
+            await new Promise(r => setTimeout(r, 0));
+        };
+
+        it('passes the trimmed note on', async () => {
+            const approve = vi.fn();
+            showApproveWithNoteModal('design-review', approve);
+            expect(document.getElementById('modal-title').textContent).toBe('Approve: design-review');
+            document.getElementById('approve-ritual-note').value = '  Option B\n';
+            await submit();
+            expect(approve).toHaveBeenCalledWith('Option B');
+        });
+
+        it('approves without one when it is left empty', async () => {
+            const approve = vi.fn();
+            showApproveWithNoteModal('design-review', approve);
+            document.getElementById('approve-ritual-note').value = '  ';
+            await submit();
+            expect(approve).toHaveBeenCalledWith(null);
+        });
+
+        it('sends one request at a time and can be retried', async () => {
+            let release;
+            const approve = vi.fn(() => new Promise(r => { release = r; }));
+            showApproveWithNoteModal('design-review', approve);
+            await submit();
+            await submit();
+            expect(approve).toHaveBeenCalledTimes(1);
+            release();
+            await new Promise(r => setTimeout(r, 0));
+            await submit();
+            expect(approve).toHaveBeenCalledTimes(2);
+        });
+
+        it('from a ticket: closes once approved, stays open when refused', async () => {
+            api.approveTicketRitual.mockRejectedValueOnce(new Error('Nope'));
+            await approveTicketRitual('r1', 'issue-1', 'Option B', { withNote: true });
+            expect(closeModal).not.toHaveBeenCalled();
+            await approveTicketRitual('r1', 'issue-1', 'Option B', { withNote: true });
+            expect(api.approveTicketRitual).toHaveBeenLastCalledWith('r1', 'issue-1', 'Option B');
+            expect(closeModal).toHaveBeenCalledTimes(1);
+        });
+    });
+
     // ========================================
     // approveTicketRitual
     // ========================================
@@ -424,7 +474,7 @@ describe('rituals-view', () => {
         it('calls API and reloads ticket rituals', async () => {
             await approveTicketRitual('r1', 'issue-1');
 
-            expect(api.approveTicketRitual).toHaveBeenCalledWith('r1', 'issue-1');
+            expect(api.approveTicketRitual).toHaveBeenCalledWith('r1', 'issue-1', null);
             expect(showToast).toHaveBeenCalledWith('Ritual approved!', 'success');
             expect(loadTicketRituals).toHaveBeenCalledWith('issue-1');
         });

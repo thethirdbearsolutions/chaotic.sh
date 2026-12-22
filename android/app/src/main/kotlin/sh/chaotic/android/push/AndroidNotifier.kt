@@ -309,6 +309,7 @@ class AndroidNotifier(private val context: Context, private val owner: () -> Str
             "gate_pending" -> R.string.push_kind_gate_pending
             "review_requested" -> R.string.push_kind_review_requested
             "gate_rejected" -> R.string.push_kind_gate_rejected
+            "review_approved" -> R.string.push_kind_review_approved
             "mention" -> R.string.push_kind_mention
             "assignment" -> R.string.push_kind_assignment
             "agent_status" -> R.string.push_kind_agent_status

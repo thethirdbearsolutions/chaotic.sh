@@ -10,7 +10,7 @@ from typing import Annotated
 from pydantic import Field
 
 from ..backend import Backend
-from ..shapes import COMPACT_INBOX_FIELDS, listing
+from ..shapes import COMPACT_INBOX_FIELDS, INBOX_ANSWER_KINDS, listing
 
 
 INBOX_TEAM_DESC = (
@@ -47,11 +47,18 @@ async def inbox_list(
     REVIEW attestation awaiting approval. Check it when you start work
     and between tasks; nothing else on this surface delivers it. Rows
     carry `kind`, a `title`, and the issue identifier / document title
-    they point at; `read_at` is null until inbox_mark_read.
+    they point at; `read_at` is null until inbox_mark_read. A
+    `review_approved` or `gate_rejected` row is a human's answer to a
+    ritual you attested or asked for: its `body` is what they wrote, so
+    read it before you carry on.
     """
     team_id = await _inbox_team(backend, team)
     rows = await backend.list_inbox(team_id, unread=unread, limit=limit + 1)
     result = listing("entries", rows, limit, COMPACT_INBOX_FIELDS, detail)
+    if not detail:
+        for entry, row in zip(result["entries"], rows):
+            if row.get("kind") in INBOX_ANSWER_KINDS:
+                entry["body"] = row.get("body")
     result["unread_only"] = unread
     return result
 

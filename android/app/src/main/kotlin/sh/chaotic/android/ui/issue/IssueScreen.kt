@@ -204,8 +204,12 @@ private fun ActivityView(activity: Activity, nowMillis: Long) {
             listOf(humanize(activity.type), change).filter { it.isNotEmpty() }.joinToString(": "),
             style = MaterialTheme.typography.bodySmall,
         )
+        // What the approver said is in the field column (CHT-2359).
+        activity.field?.takeIf { activity.type == RITUAL_APPROVED }?.let { MarkdownText(it) }
     }
 }
+
+private const val RITUAL_APPROVED = "ritual_approved"
 
 @Composable
 private fun Byline(who: Principal?, atMillis: Long, nowMillis: Long) {

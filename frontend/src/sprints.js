@@ -16,7 +16,7 @@ import { registerActions } from './event-delegation.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { OPEN_STATUSES, BOARD_STATUSES } from './constants.js';
 import { renderMarkdown } from './gate-approvals.js';
-import { approveRitual, completeGateRitual } from './rituals-view.js';
+import { approveRitual, completeGateRitual, showApproveWithNoteModal } from './rituals-view.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { viewIssue } from './issue-detail-view.js';
 import { viewDocument, showCreateSprintDocumentModal } from './documents.js';
@@ -1030,14 +1030,21 @@ export function showLimboDetailsModal() {
 // Unlike ticket rituals (which surface notes in the comment stream),
 // sprint rituals display notes inline because there is no sprint comment stream.
 function renderAttestationNote(attestation) {
-    if (!attestation || !attestation.note) return '';
+    if (!attestation) return '';
+    // What the approver said, after what was attested (CHT-2359).
+    return noteBlock(attestation.note, attestation.attested_by_name, attestation.attested_at)
+        + noteBlock(attestation.approval_note, `Approved by ${attestation.approved_by_name || 'someone'}`, attestation.approved_at);
+}
+
+function noteBlock(note, by, at) {
+    if (!note) return '';
     return `
         <div class="ritual-attestation-note">
             <div class="attestation-note-header">
-                <span class="attestation-by">${escapeHtml(attestation.attested_by_name || 'Unknown')}</span>
-                ${attestation.attested_at ? `<span class="attestation-time">${escapeHtml(formatTimeAgo(attestation.attested_at))}</span>` : ''}
+                <span class="attestation-by">${escapeHtml(by || 'Unknown')}</span>
+                ${at ? `<span class="attestation-time">${escapeHtml(formatTimeAgo(at))}</span>` : ''}
             </div>
-            <div class="attestation-note-content markdown-body">${renderMarkdown(attestation.note)}</div>
+            <div class="attestation-note-content markdown-body">${renderMarkdown(note)}</div>
         </div>
     `;
 }
@@ -1052,6 +1059,7 @@ function renderRitualActions(ritual, projectId) {
             <div class="ritual-actions">
                 <span class="text-warning">Pending approval</span>
                 <button class="btn btn-small btn-primary" data-action="approve-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-project-id="${escapeAttr(projectId)}">Approve</button>
+                <button class="btn btn-small btn-secondary" data-action="approve-ritual-note" data-ritual-id="${escapeAttr(ritual.id)}" data-project-id="${escapeAttr(projectId)}" data-ritual-name="${escapeAttr(ritual.name)}">Approve with a note…</button>
             </div>
         `;
     }
@@ -1184,6 +1192,10 @@ registerActions({
     },
     'approve-ritual': (_event, data) => {
         approveRitual(data.ritualId, data.projectId);
+    },
+    'approve-ritual-note': (_event, data) => {
+        // The limbo dialog comes back once approved, as after a sign-off.
+        showApproveWithNoteModal(data.ritualName, note => approveRitual(data.ritualId, data.projectId, note));
     },
     'complete-gate-ritual': (_event, data) => {
         // The limbo dialog's Complete says whether a note is required too

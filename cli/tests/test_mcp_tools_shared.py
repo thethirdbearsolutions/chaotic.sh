@@ -1207,6 +1207,15 @@ class TestInboxTools:
         assert result["entries"][0]["body"] == "@agent please look"
         assert result["unread_only"] is True
 
+    @pytest.mark.parametrize("kind", ["review_approved", "gate_rejected"])
+    async def test_a_humans_answer_carries_its_body(self, fake, kind):
+        """CHT-2359: what they wrote is the point, so the compact row has
+        it; other kinds do not grow one."""
+        fake.inbox[0].update(kind=kind, body="Option B, please")
+        rows = (await _tools(fake)["inbox_list"]())["entries"]
+        assert rows[0]["body"] == "Option B, please"
+        assert "body" not in rows[1]
+
     async def test_mark_read_and_mark_all(self, fake):
         entry = await _tools(fake)["inbox_mark_read"]("in-1")
         assert entry["id"] == "in-1" and entry["read_at"] == "now"
@@ -1509,8 +1518,25 @@ class TestRitualBody:
                           "unattested": ["close-gate"]}
         assert fake.calls_to("resolve_project") == []
 
+    async def test_pending_ticket_scope_carries_what_approvers_said(self, fake):
+        """CHT-2359: whoever picks the ticket up next has no inbox entry."""
+        fake.pending_issue_rituals = {"pending_rituals": [], "completed_rituals": [
+            {"name": "design-review", "attestation": {"approval_note": "Option B", "approved_by_name": "Bob"}},
+            {"name": "tests", "attestation": {"approval_note": None}},
+            {"name": "gate", "attestation": None},
+        ]}
+        result = await _tools(fake)["ritual_pending"](identifier="CHT-1")
+        assert result["approval_notes"] == [
+            {"ritual": "design-review", "approved_by": "Bob", "note": "Option B"},
+        ]
+
 
 class TestProjectAndActivityBody:
+    async def test_activity_recent_cuts_a_long_approval_note(self, fake):
+        fake.list_result = [{"id": "a1", "field_name": "x" * 9000, "new_value": "design-review"}]
+        row = (await _tools(fake)["activity_recent"]())["activities"][0]
+        assert len(row["field_name"]) < 300
+
     async def test_project_list_caps_at_1000_with_probe(self, fake):
         fake.list_result = [{"id": f"p{n}", "name": "n", "description": "d" * 300} for n in range(1001)]
         result = await _tools(fake)["project_list"]()

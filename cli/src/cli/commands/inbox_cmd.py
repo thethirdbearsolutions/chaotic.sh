@@ -8,6 +8,7 @@ attest, doc create, ...).
 import sys
 
 import click
+from chaotic_mcp_tools.shapes import INBOX_ANSWER_KINDS
 from ..markup import Table, esc
 
 from .shared import _client, console, page_hint
@@ -43,6 +44,12 @@ def _print_inbox_table(items):
         )
 
     console.print(table)
+    # A person's answer to something you asked: what they wrote, in full.
+    # Under the table, where a narrow column cannot cut a URL (CHT-2359).
+    for item in items:
+        if item.get("kind") in INBOX_ANSWER_KINDS and item.get("body"):
+            console.print(f"\n[bold]{esc(item.get('title') or '')}[/bold]", soft_wrap=True)
+            console.print(esc(item["body"]), soft_wrap=True)
 
 
 def _list_inbox(unread, limit, skip, before=None):

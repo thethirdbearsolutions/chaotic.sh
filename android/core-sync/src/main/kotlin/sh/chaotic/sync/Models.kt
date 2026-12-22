@@ -28,6 +28,7 @@ data class InboxAction(val kind: String, val path: String, val note: String = NO
         const val MARK_READ = "mark_read"
         const val ARCHIVE = "archive"
         const val NOTE_NONE = "none"
+        const val NOTE_REQUIRED = "required"
     }
 }
 

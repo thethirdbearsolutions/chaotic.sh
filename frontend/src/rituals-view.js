@@ -59,15 +59,59 @@ export async function loadRitualsView() {
 // Sprint ritual approval (limbo)
 // ========================================
 
-export async function approveRitual(ritualId, projectId) {
+export async function approveRitual(ritualId, projectId, note = null) {
     try {
-        await api.approveAttestation(ritualId, projectId);
+        await api.approveAttestation(ritualId, projectId, note);
         showToast('Ritual approved!', 'success');
         await loadLimboStatus();
         showLimboDetailsModal();
     } catch (e) {
         showApiError('approve ritual', e);
     }
+}
+
+/**
+ * The dialog behind every "Approve with a note…" (CHT-2359): the ticket,
+ * the sprint dialog and the Inbox. `approve(note)` does the approval,
+ * closes or replaces the dialog, and reports its own failure, leaving the
+ * dialog open with what was typed. The note is optional here too: left
+ * empty, this is a plain approval.
+ */
+export function showApproveWithNoteModal(ritualName, approve) {
+    document.getElementById('modal-title').textContent = `Approve: ${ritualName}`;
+    document.getElementById('modal-content').innerHTML = `
+        <form id="approve-ritual-form">
+            <div class="form-group">
+                <label for="approve-ritual-note">Note (optional)</label>
+                <textarea id="approve-ritual-note" maxlength="10000" aria-describedby="approve-ritual-help"
+                    placeholder="Which option you pick, or anything to keep in mind"></textarea>
+                <p class="form-help" id="approve-ritual-help">This approves it. Whoever asked gets your note in their inbox; an @mention in it notifies nobody else. To ask for changes first, send it back instead.</p>
+            </div>
+            <button type="submit" class="btn btn-primary">Approve</button>
+        </form>
+    `;
+    const form = document.getElementById('approve-ritual-form');
+    const textarea = document.getElementById('approve-ritual-note');
+    const submit = form.querySelector('button[type="submit"]');
+    textarea.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            submit.click();
+        }
+    });
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        // One request at a time, as for a sign-off.
+        if (submit.disabled) return;
+        submit.disabled = true;
+        try {
+            await approve(textarea.value.trim() || null);
+        } finally {
+            submit.disabled = false;
+        }
+    });
+    showModal();
+    textarea.focus();
 }
 
 // ========================================
@@ -214,6 +258,7 @@ export function renderTicketRitualActions(ritual, issueId) {
         return `
             <span class="text-warning">Awaiting approval</span>
             <button class="btn btn-small btn-primary" data-action="approve-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}">Approve</button>
+            <button class="btn btn-small btn-secondary" data-action="approve-ticket-ritual-note" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}">Approve with a note…</button>
             <button class="btn btn-small btn-secondary" data-action="reject-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}">Reject</button>
         `;
     }
@@ -289,10 +334,12 @@ export async function attestTicketRitual(ritualId, issueId) {
     }
 }
 
-export async function approveTicketRitual(ritualId, issueId) {
+/** `withNote` is the "Approve with a note…" dialog, which closes once approved. */
+export async function approveTicketRitual(ritualId, issueId, note = null, { withNote = false } = {}) {
     try {
-        await api.approveTicketRitual(ritualId, issueId);
+        await api.approveTicketRitual(ritualId, issueId, note);
         showToast('Ritual approved!', 'success');
+        if (withNote) closeModal();
         await loadTicketRituals(issueId);
     } catch (e) {
         showApiError('approve ticket ritual', e);
@@ -423,6 +470,10 @@ async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '
 registerActions({
     'approve-ticket-ritual': (_event, data) => {
         approveTicketRitual(data.ritualId, data.issueId);
+    },
+    'approve-ticket-ritual-note': (_event, data) => {
+        showApproveWithNoteModal(data.ritualName, note =>
+            approveTicketRitual(data.ritualId, data.issueId, note, { withNote: true }));
     },
     'reject-ticket-ritual': (_event, data) => {
         showRejectTicketRitualModal(

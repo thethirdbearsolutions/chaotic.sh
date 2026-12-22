@@ -138,12 +138,14 @@ export function earlierRejection(r) {
 const ritualData = (r, issueId) =>
     `data-ritual-id="${escapeAttr(r.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(r.name)}"`;
 
-/** Approve (or Sign off) and a plain "Send back…" for the step that needs you. */
+/** Approve (or Sign off) for the step that needs you, "Approve with a note…"
+ * (CHT-2359; a sign-off's dialog already asks for one), and "Send back…". */
 function renderYourActions(r, issueId) {
     const sendBack = `<button type="button" class="ticket-gate-text-btn" data-action="reject-ticket-ritual" ${ritualData(r, issueId)}>Send back…</button>`;
     if (isAwaitingApproval(r)) {
         return `
             <button type="button" class="btn btn-primary" data-action="approve-ticket-ritual" ${ritualData(r, issueId)}>Approve</button>
+            <button type="button" class="ticket-gate-text-btn" data-action="approve-ticket-ritual-note" ${ritualData(r, issueId)}>Approve with a note…</button>
             ${sendBack}`;
     }
     // An open gate that has not been sent back (a sent-back one waits on a

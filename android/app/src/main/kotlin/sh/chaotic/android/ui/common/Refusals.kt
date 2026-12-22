@@ -78,7 +78,7 @@ fun StalledList(
                     val reason = if (write.tooOld(nowMillis)) R.string.stalled_too_old else R.string.stalled_reason
                     Notice(stringResource(reason), MaterialTheme.typography.bodySmall)
                     val text = write.value
-                    if ((write.kind == WriteKind.COMMENT || write.kind == WriteKind.REJECT) && text != null) {
+                    if (write.kind in TYPED_KINDS && text != null) {
                         SelectionContainer { Notice(text, MaterialTheme.typography.bodyMedium) }
                     }
                 }
@@ -88,6 +88,9 @@ fun StalledList(
         }
     }
 }
+
+/** The writes whose value is something the person typed, so may want to copy before discarding. */
+private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.APPROVE, WriteKind.REJECT)
 
 @Composable
 private fun Notice(text: String, style: TextStyle) {

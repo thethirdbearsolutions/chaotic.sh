@@ -22,6 +22,7 @@ from chaotic_mcp_tools.attachments import (
 )
 
 from ..principals import principal_markup
+from .ritual_cmd import print_approval_note
 from .shared import (
     _warn_off_scale_estimate,
     _report_close_followups,
@@ -1031,7 +1032,7 @@ def register(cli):
                 completed_rituals = ritual_status.get("completed_rituals", [])
                 attestations_with_notes = [
                     r for r in completed_rituals
-                    if r.get("attestation") and r["attestation"].get("note")
+                    if r.get("attestation") and (r["attestation"].get("note") or r["attestation"].get("approval_note"))
                 ]
                 if attestations_with_notes:
                     console.print("\n[bold]Ritual Attestations:[/bold]")
@@ -1040,6 +1041,7 @@ def register(cli):
                         console.print(f"  \u2713 [green]{esc(r['name'])}[/green] - {principal_markup(att.get('attester'), att.get('attested_by_name', 'Unknown'))}")
                         if att.get("note"):
                             console.print(f"    [dim]{esc(att['note'])}[/dim]")
+                        print_approval_note(att, indent="    ")
             except m.APIError:
                 pass  # Silently ignore if rituals API fails
 
@@ -2224,6 +2226,7 @@ def register(cli):
                 if att.get("attested_at"):
                     attested_date = att["attested_at"][:10]
                     console.print(f"      [dim]Attested: {esc(attested_date)}[/dim]")
+                print_approval_note(att)
 
         for r in pending:
             mode_markup = f"[dim]({esc(r['approval_mode'])})[/dim]"
@@ -2461,6 +2464,11 @@ def activity_details(a: dict) -> str:
         verb = "start" if kind == "claim" else "close"
         reason = a.get("field_name") or ("" if known else a.get("new_value") or "")
         return f"pending {verb}" + (f" ({reason})" if reason else "")
+    if a.get("activity_type") == "ritual_approved":
+        # The ritual is in new_value and the approver's note, if any, in
+        # field_name (CHT-2359).
+        name = a.get("new_value") or ""
+        return f"{name}: {a['field_name']}" if a.get("field_name") else ""
     if a.get("field_name"):
         old = a.get("old_value") or ""
         new = a.get("new_value") or ""

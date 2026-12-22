@@ -29,6 +29,7 @@ from app.schemas.ritual import (
     PendingApprovalIssueResponse,
     LimboClearedResponse,
     TicketLimboClearedResponse,
+    RitualApproveCreate,
     RitualRejectCreate,
     RitualRejectionResponse,
 )
@@ -64,6 +65,7 @@ def _attestation_response(att) -> RitualAttestationResponse:
         artifact_ref=att.artifact_ref,
         approved_by=att.approved_by,
         approved_at=att.approved_at,
+        approval_note=att.approval_note,
     )
 
 
@@ -210,6 +212,7 @@ async def list_attestation_history(
             note=att.note,
             approved_by_name=att.approver.name if att.approver else None,
             approved_at=att.approved_at,
+            approval_note=att.approval_note,
             attested_by=att.attested_by,
             approved_by=att.approved_by,
         )
@@ -738,8 +741,16 @@ async def approve_issue_attestation(
     ritual_id: str,
     issue_id: str,
     current_user: CurrentUser,
+    approve_in: RitualApproveCreate | None = None,
 ) -> RitualAttestationResponse:
-    """Approve a ticket-close ritual attestation (for REVIEW mode)."""
+    """Approve a ticket-level ritual attestation (for REVIEW mode),
+    optionally with a note (CHT-2359).
+
+    The note changes nothing about what the approval does. It is kept
+    with the attestation (``approval_note``), shown in the issue's
+    activity, and reaches the attester (and an agent's owner) in the
+    inbox.
+    """
     ritual_service = RitualService()
     ritual, _issue, _project = await _human_ritual_decider(ritual_id, issue_id, current_user, "approve")
 
@@ -766,7 +777,9 @@ async def approve_issue_attestation(
         # Same duplicate-broadcast shape as CHT-1200 (attest): approve_for_issue()
         # already broadcasts 'ritual_approved' internally, so an API-layer
         # 'approved' broadcast here would double-fire for every HTTP approve.
-        attestation = await ritual_service.approve_for_issue(attestation, current_user.id)
+        attestation = await ritual_service.approve_for_issue(
+            attestation, current_user.id, note=approve_in.note if approve_in else None,
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1122,8 +1135,11 @@ async def approve_attestation(
     ritual_id: str,
     current_user: CurrentUser,
     project_id: str | None = None,
+    approve_in: RitualApproveCreate | None = None,
 ) -> RitualAttestationResponse:
-    """Approve a ritual attestation (for REVIEW/GATE modes).
+    """Approve a sprint ritual's attestation (for REVIEW mode),
+    optionally with a note (CHT-2359), which is kept with the attestation
+    and reaches the attester (and an agent's owner) in the inbox.
 
     ``project_id`` is optional (CHT-1223) -- derived from the ritual when
     omitted, matching attest_ritual/complete_gate_ritual. Existing
@@ -1173,7 +1189,9 @@ async def approve_attestation(
         )
 
     try:
-        attestation = await ritual_service.approve(attestation, current_user.id)
+        attestation = await ritual_service.approve(
+            attestation, current_user.id, note=approve_in.note if approve_in else None,
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

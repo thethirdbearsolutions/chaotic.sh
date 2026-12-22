@@ -135,6 +135,8 @@ function renderComment(comment) {
 const folded = (label, text, open = false) =>
     `<details class="timeline-note"${open ? ' open' : ''}><summary>${label}</summary><div class="markdown-body comment-content">${renderCommentContent(text).trim()}</div></details>`;
 
+const approvalNote = (a) => (a.activity_type === 'ritual_approved' && a.field_name) || '';
+
 function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingReview }) {
     let text;
     let inline = '';
@@ -153,6 +155,9 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
         if (activity.new_value) below = folded('Reason', activity.new_value, true);
     } else {
         text = formatText(activity);
+        // The approver's note is in field_name (CHT-2359): the ritual's name
+        // is in new_value. Open, like a send-back's reason.
+        if (approvalNote(activity)) below = folded('Note', approvalNote(activity), true);
     }
     return `
         <li class="timeline-event${activity.activity_type === 'ritual_rejected' ? ' sent-back' : ''}">
@@ -163,6 +168,23 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
                 ${below}
             </div>
         </li>`;
+}
+
+/** An approval's note the activity list does not carry, for the same reason. */
+function approvalNotesMissingFrom(activities, ritualStatus) {
+    // By who said what, not by the ritual's name: a rename changes that.
+    const key = (note, name) => `${name || ''}\n${note}`;
+    const logged = new Set((activities || []).filter(approvalNote).map(a => key(approvalNote(a), a.user_name)));
+    return ((ritualStatus && ritualStatus.completed_rituals) || [])
+        .filter(r => r.attestation && r.attestation.approval_note && !logged.has(key(r.attestation.approval_note, r.attestation.approved_by_name)))
+        .map(r => ({
+            activity_type: 'ritual_approved',
+            field_name: r.attestation.approval_note,
+            new_value: r.name,
+            user_name: r.attestation.approved_by_name || null,
+            user: r.attestation.approver || null,
+            created_at: r.attestation.approved_at,
+        }));
 }
 
 /**
@@ -226,7 +248,7 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
     const awaiting = new Set(((ritualStatus && ritualStatus.pending_rituals) || [])
         .filter(r => r.attestation && !r.attestation.approved_at)
         .map(r => r.name));
-    const events = [...(activities || []), ...attestationsMissingFrom(activities, ritualStatus)];
+    const events = [...(activities || []), ...attestationsMissingFrom(activities, ritualStatus), ...approvalNotesMissingFrom(activities, ritualStatus)];
     // The newest attestation of each ritual still waiting for review (the
     // list is newest first, so the first one seen wins a tie).
     const latest = new Map();
@@ -245,8 +267,9 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
                 at: a.created_at,
                 html: renderEvent(a, { ...fmt, awaitingReview: current, gateShowsIt: current && a.field_name === gateRitualName }),
                 // A send-back and its reason stay in view, like the
-                // attestation waiting for review (CHT-2093).
-                fold: !current && a.activity_type !== 'ritual_rejected',
+                // attestation waiting for review (CHT-2093) and what an
+                // approver said (CHT-2359).
+                fold: !current && a.activity_type !== 'ritual_rejected' && !approvalNote(a),
             };
         }),
     ].sort((a, b) => new Date(a.at) - new Date(b.at));

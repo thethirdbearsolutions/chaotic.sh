@@ -93,4 +93,7 @@ async def activity_recent(
     for a in page:
         a["old_value"] = preview(a.get("old_value"))
         a["new_value"] = preview(a.get("new_value"))
+        # An approval's note is there, and can run to 10,000 characters (CHT-2359).
+        if a.get("field_name"):
+            a["field_name"] = preview(a["field_name"])
     return {"activities": page, "count": len(page), "truncated": len(activities) > limit}

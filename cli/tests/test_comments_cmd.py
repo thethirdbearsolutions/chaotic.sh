@@ -238,6 +238,13 @@ class TestSprintRowsInTheActivityTable:
         assert activity_details({"field_name": "status", "old_value": "todo", "new_value": "done"}) == "status: todo \u2192 done"
         assert activity_details({"activity_type": "created"}) == ""
 
+    def test_an_approval_reads_ritual_then_note(self):
+        """CHT-2359: the note is in field_name, the ritual in new_value."""
+        from cli.commands.issue_cmd import activity_details
+        row = {"activity_type": "ritual_approved", "new_value": "review", "field_name": "Option B"}
+        assert activity_details(row) == "review: Option B"
+        assert activity_details({**row, "field_name": None}) == ""
+
     def test_intent_rows_read_as_words_not_ids(self):
         """CHT-2193: the reason, never the requester's id."""
         from cli.commands.issue_cmd import activity_details

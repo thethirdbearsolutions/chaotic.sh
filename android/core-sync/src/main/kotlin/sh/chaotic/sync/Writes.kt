@@ -9,7 +9,7 @@ package sh.chaotic.sync
 
 /** What a queued write does. The request, the overlay and the cache's update on success all follow from it. */
 enum class WriteKind {
-    /** One of an inbox entry's actions: complete a gate, or approve a review. */
+    /** Complete a gate, or approve a review; [PendingWrite.value] is the note, if there is one (CHT-2359). */
     APPROVE,
 
     /** Reject a gate or review; [PendingWrite.value] is the reason. */
@@ -44,7 +44,7 @@ data class PendingWrite(
     val teamId: String? = null,
     /** For [WriteKind.UPDATE_ISSUE]: `status`, `priority` or `assignee_id`. */
     val field: String? = null,
-    /** The reason, the comment, or the field's new value (null to unassign). */
+    /** The reason or note, the comment, or the field's new value (null to unassign). */
     val value: String? = null,
     /** How to show [value] while the write waits: the new assignee's name. */
     val valueLabel: String? = null,
@@ -99,7 +99,7 @@ data class PendingWrite(
  * write itself is gone from the queue and will not be retried (a sprint
  * in arrears or limbo, a gate someone else already decided, a field the
  * server would not take). A refused comment keeps its text in [value],
- * and a refused rejection its note (CHT-1683).
+ * and a refused decision its note (CHT-1683).
  */
 data class WriteRefusal(
     val key: String,

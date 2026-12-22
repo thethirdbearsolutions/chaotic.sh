@@ -1534,6 +1534,15 @@ the work; that answer is what the human reviews. The refusal lists such
 rituals under `review_unattested`, and `ritual_attest` answers with
 `next`: what happens until the approval.
 
+An approval can carry a note: "yes, and pick option B" is a yes, not a
+rejection (CHT-2359). When it does, whoever attested (and an agent's
+owner) gets an inbox entry of kind `review_approved` whose `body` is the
+note, and the note stays on the ticket. The approval itself does exactly
+what it does without one. So once your review is approved, read
+`inbox_list` before you carry on. A human leaves the note with "Approve
+with a note…" in the web and phone apps, or
+`chaotic ritual approve NAME --ticket CHT-123 --note "Option B"`.
+
 **Supply attestation notes inline when closing non-interactively**
 (CHT-1326 / ADR-0004). A bare `issue_update {status: "done"}` on a
 ticket with note-required close rituals is *blocked* with

@@ -12,6 +12,25 @@ from ..principals import principal_markup
 from .shared import _client, console, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id, conditions_text
 
 
+def print_approval_note(attestation: dict, indent: str = "      ") -> None:
+    """What the approver said, under a completed ritual (CHT-2359)."""
+    if attestation.get("approval_note"):
+        who_markup = principal_markup(attestation.get("approver"), attestation.get("approved_by_name")) or "Someone"
+        console.print(f"{esc(indent)}[green]Approved by {who_markup}:[/green] {esc(attestation['approval_note'])}")
+
+
+def print_note_outcome(approval: dict, note: str | None) -> None:
+    """Whether the note given with an approval was kept: a server from
+    before CHT-2359 approves and silently drops it."""
+    if not note:
+        return
+    if not (approval or {}).get("approval_note"):
+        console.print("[yellow]This server is too old to keep a note with an approval: it was approved, "
+                      "but your note was not saved. Post it with `chaotic issue comment`.[/yellow]")
+        return
+    console.print("[dim]Your note is saved with the approval.[/dim]")
+
+
 def print_rejection(rejection: dict) -> None:
     """The reason a human sent this ritual back (CHT-1606), shown before
     the attester is asked to attest again."""
@@ -809,6 +828,7 @@ def register(cli):
                     if att.get("attested_at"):
                         attested_date = att["attested_at"][:10]
                         console.print(f"      [dim]Attested: {esc(attested_date)}[/dim]")
+                    print_approval_note(att)
 
             for r in pending:
                 mode_markup = f"[dim]({esc(r['approval_mode'])})[/dim]"
@@ -848,14 +868,22 @@ def register(cli):
     @ritual.command("approve")
     @click.argument("ritual_name")
     @click.option("--ticket", "ticket_id", help="Issue identifier, to approve a ticket's REVIEW attestation (e.g., CHT-123)")
+    @click.option("--note", default=None, callback=resolve_content_value,
+                  help="What you want whoever asked to know, e.g. which option you pick (optional). @file or - read it from a file or stdin")
     @_main().require_project
     @_main().handle_error
-    def ritual_approve(ritual_name, ticket_id):
+    def ritual_approve(ritual_name, ticket_id, note):
         """Approve a ritual attestation (admin only, for REVIEW mode).
 
         For a ticket-level ritual (close or claim), pass --ticket. The
         opposite is `chaotic ritual reject`.
+
+        With --note, a "yes, and do it this way" is still a yes: the
+        approval does all it does without one, and the note reaches the
+        attester (and an agent's owner) in the inbox and shows on the
+        ticket.
         """
+        note = (note or "").strip() or None
         m = _main()
         project_id = m.get_current_project()
 
@@ -873,13 +901,14 @@ def register(cli):
                 console.print(f"[red]Ritual '{esc(ritual_name)}' is a ticket-level ritual. Use --ticket <issue-id>.[/red]")
                 raise SystemExit(1)
             issue = _client().get_issue_by_identifier(ticket_id)
-            _client().approve_issue_attestation(rit["id"], issue["id"])
+            approval = _client().approve_issue_attestation(rit["id"], issue["id"], note)
             console.print(f"[green]Ritual '{esc(ritual_name)}' approved for {esc(ticket_id)}.[/green]")
+            print_note_outcome(approval, note)
             return
         if ticket_id:
             console.print("[yellow]Note: --ticket ignored for sprint rituals.[/yellow]")
 
-        _client().approve_ritual(rit["id"], project_id)
+        approval = _client().approve_ritual(rit["id"], project_id, note)
 
         # Check if limbo cleared
         status = _client().get_limbo_status(project_id)
@@ -889,6 +918,7 @@ def register(cli):
             pending_count = len(status["pending_rituals"])
             console.print(f"[green]Ritual '{esc(ritual_name)}' approved.[/green] {esc(pending_count)} remaining.")
             console.print("Run `chaotic ritual list` to continue.")
+        print_note_outcome(approval, note)
 
     @ritual.command("reject")
     @click.argument("ritual_name")
@@ -1038,7 +1068,11 @@ def register(cli):
             # Free text, cut to 40 characters; markup.Table escapes it
             # after the cut, so the cut cannot split an escape sequence
             # (CHT-1606, CHT-1526).
-            note = (entry.get("rejection_note") or entry.get("note") or "")[:40]
+            note = entry.get("rejection_note") or entry.get("note") or ""
+            if entry.get("approval_note"):
+                # Named: the row's own column is "Attested By" (CHT-2359).
+                note = f"{entry.get('approved_by_name') or 'Approver'}: {entry['approval_note']}"
+            note = note[:40]
 
             table.add_row(
                 date,

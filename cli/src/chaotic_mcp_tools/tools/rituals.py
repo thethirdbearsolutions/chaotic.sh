@@ -118,6 +118,10 @@ async def ritual_pending(
     what those names are or what each one is asking for. Each entry
     carries its `prompt` (the question your note must answer),
     `approval_mode`, and any existing `attestation`.
+
+    With `identifier`, `approval_notes` (absent when there are none) is
+    what people said when approving this ticket's rituals, such as which
+    option they picked: read it before you carry on with the ticket.
     """
     if identifier:
         # Resolved AFTER the branch: a ticket's rituals are found from the
@@ -127,12 +131,22 @@ async def ritual_pending(
         iss = await backend.get_issue(identifier)
         pending = await backend.get_pending_issue_rituals(iss["id"]) or {}
         rituals = pending.get("pending_rituals", []) or []
-        return {
+        result = {
             "scope": "ticket",
             "identifier": identifier,
             "pending_rituals": rituals,
             "unattested": [r["name"] for r in rituals if not r.get("attestation")],
         }
+        # The inbox tells whoever asked; this is for whoever picks the
+        # ticket up next (CHT-2359).
+        notes = [
+            {"ritual": r["name"], "approved_by": a.get("approved_by_name"), "note": a["approval_note"]}
+            for r in pending.get("completed_rituals") or []
+            if (a := r.get("attestation") or {}).get("approval_note")
+        ]
+        if notes:
+            result["approval_notes"] = notes
+        return result
 
     project_id, _ = await backend.resolve_project(project, team)
     status = await backend.get_limbo_status(project_id) or {}

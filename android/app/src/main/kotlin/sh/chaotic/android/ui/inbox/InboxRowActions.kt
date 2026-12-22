@@ -26,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import sh.chaotic.android.R
 import sh.chaotic.android.ui.home.HomeWrites
 import sh.chaotic.android.ui.home.UndoOffer
+import sh.chaotic.sync.InboxAction
 import sh.chaotic.sync.InboxEntry
 import sh.chaotic.sync.WriteKind
 import sh.chaotic.sync.WriteQueue
@@ -34,10 +35,12 @@ import sh.chaotic.sync.WriteQueue
  * What an inbox row can do (CHT-1613). A row offers a swipe only for what
  * its entry's server-sent actions allow: on a gate or review, right
  * approves and left rejects (asking for a reason); on anything else,
- * right marks it read and left archives it.
+ * right marks it read and left archives it. Where the approval takes a
+ * note, the row also has a button for one (CHT-2359).
  */
 class InboxRowActions(
     val onApprove: (InboxEntry) -> Unit = {},
+    val onApproveWithNote: (InboxEntry) -> Unit = {},
     val onReject: (InboxEntry) -> Unit = {},
     val onMarkRead: (InboxEntry) -> Unit = {},
     val onArchive: (InboxEntry) -> Unit = {},
@@ -91,24 +94,72 @@ private fun undoMessage(offer: UndoOffer): String = when (offer.kind) {
  */
 @Composable
 fun RejectPanel(entry: InboxEntry, onReject: (String) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    NotePanel(
+        entry = entry,
+        text = NotePanelText(R.string.reject_title, R.string.reject_reason, R.string.inbox_reject),
+        required = true,
+        onSubmit = onReject,
+        onCancel = onCancel,
+        modifier = modifier,
+    )
+}
+
+/**
+ * An approval with something to say (CHT-2359), such as which option it
+ * is: whoever asked for a review gets the note. Left empty it is a plain approval,
+ * unless the entry's own action says it needs one (some gates do).
+ */
+@Composable
+fun ApprovePanel(entry: InboxEntry, onApprove: (String) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    val required = entry.action(InboxAction.APPROVE)?.note == InboxAction.NOTE_REQUIRED
+    // Only a review's note is sent to whoever asked; a gate's stays on the ticket.
+    val hint = when {
+        required -> R.string.approve_note_required
+        entry.kind == REVIEW_REQUESTED -> R.string.approve_note
+        else -> R.string.approve_note_kept
+    }
+    NotePanel(
+        entry = entry,
+        text = NotePanelText(R.string.approve_title, hint, R.string.inbox_approve),
+        required = required,
+        onSubmit = onApprove,
+        onCancel = onCancel,
+        modifier = modifier,
+    )
+}
+
+private const val REVIEW_REQUESTED = "review_requested"
+
+/** A [NotePanel]'s string resources: its title (given what it is about), the field's label, the button. */
+private class NotePanelText(val title: Int, val label: Int, val submit: Int)
+
+@Composable
+private fun NotePanel(
+    entry: InboxEntry,
+    text: NotePanelText,
+    required: Boolean,
+    onSubmit: (String) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var note by rememberSaveable(entry.id) { mutableStateOf("") }
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                stringResource(R.string.reject_title, entry.issueIdentifier ?: entry.title),
+                stringResource(text.title, entry.issueIdentifier ?: entry.title),
                 style = MaterialTheme.typography.titleMedium,
             )
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                label = { Text(stringResource(R.string.reject_reason)) },
+                label = { Text(stringResource(text.label)) },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-                TextButton(onClick = { onReject(note) }, enabled = note.isNotBlank()) {
-                    Text(stringResource(R.string.inbox_reject))
+                TextButton(onClick = { onSubmit(note) }, enabled = !required || note.isNotBlank()) {
+                    Text(stringResource(text.submit))
                 }
             }
         }

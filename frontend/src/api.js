@@ -572,8 +572,10 @@ export class ApiClient {
         );
     }
 
-    async approveAttestation(ritualId, projectId) {
-        return this.request('POST', `/rituals/${ritualId}/approve?project_id=${projectId}`, {});
+    // An approval takes an optional note (CHT-2359): it reaches whoever
+    // attested, and does not change what approving does.
+    async approveAttestation(ritualId, projectId, note = null) {
+        return this.request('POST', `/rituals/${ritualId}/approve?project_id=${projectId}`, note ? { note } : {});
     }
 
     async completeGateRitual(ritualId, projectId, note = null, artifact = null) {
@@ -616,8 +618,8 @@ export class ApiClient {
         );
     }
 
-    async approveTicketRitual(ritualId, issueId) {
-        return this.request('POST', `/rituals/${ritualId}/approve-issue/${issueId}`, {});
+    async approveTicketRitual(ritualId, issueId, note = null) {
+        return this.request('POST', `/rituals/${ritualId}/approve-issue/${issueId}`, note ? { note } : {});
     }
 
     // CHT-1606: send a ticket's GATE request or REVIEW attestation back.

@@ -28,6 +28,7 @@ import sh.chaotic.api.models.LimboClearedResponse
 import sh.chaotic.api.models.LimboStatusResponse
 import sh.chaotic.api.models.PendingApprovalIssueResponse
 import sh.chaotic.api.models.PendingGateIssueResponse
+import sh.chaotic.api.models.RitualApproveCreate
 import sh.chaotic.api.models.RitualAttestationCreate
 import sh.chaotic.api.models.RitualAttestationHistoryItem
 import sh.chaotic.api.models.RitualAttestationResponse
@@ -60,18 +61,18 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/rituals/{ritual_id}/approve
         * Approve Attestation
-        * Approve a ritual attestation (for REVIEW/GATE modes).  &#x60;&#x60;project_id&#x60;&#x60; is optional (CHT-1223) -- derived from the ritual when omitted, matching attest_ritual/complete_gate_ritual. Existing &#x60;&#x60;?project_id&#x3D;&#x60;&#x60; callers keep working unchanged.
+        * Approve a sprint ritual&#39;s attestation (for REVIEW mode), optionally with a note (CHT-2359), which is kept with the attestation and reaches the attester (and an agent&#39;s owner) in the inbox.  &#x60;&#x60;project_id&#x60;&#x60; is optional (CHT-1223) -- derived from the ritual when omitted, matching attest_ritual/complete_gate_ritual. Existing &#x60;&#x60;?project_id&#x3D;&#x60;&#x60; callers keep working unchanged.
          * @param ritualId  
          * @param projectId  (optional)
+         * @param ritualApproveCreate  (optional)
          * @return RitualAttestationResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun approveAttestationApiRitualsRitualIdApprovePost(ritualId: kotlin.String, projectId: kotlin.String? = null): HttpResponse<RitualAttestationResponse> {
+        open suspend fun approveAttestationApiRitualsRitualIdApprovePost(ritualId: kotlin.String, projectId: kotlin.String? = null, ritualApproveCreate: RitualApproveCreate? = null): HttpResponse<RitualAttestationResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
-            val localVariableBody = 
-                    io.ktor.client.utils.EmptyContent
+            val localVariableBody = ritualApproveCreate
 
             val localVariableQuery = mutableMapOf<String, List<String>>()
             projectId?.apply { localVariableQuery["project_id"] = listOf("$projectId") }
@@ -86,7 +87,7 @@ import io.ktor.http.ParametersBuilder
             requiresAuthentication = true,
             )
 
-            return request(
+            return jsonRequest(
             localVariableConfig,
             localVariableBody,
             localVariableAuthNames
@@ -96,18 +97,18 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/rituals/{ritual_id}/approve-issue/{issue_id}
         * Approve Issue Attestation
-        * Approve a ticket-close ritual attestation (for REVIEW mode).
+        * Approve a ticket-level ritual attestation (for REVIEW mode), optionally with a note (CHT-2359).  The note changes nothing about what the approval does. It is kept with the attestation (&#x60;&#x60;approval_note&#x60;&#x60;), shown in the issue&#39;s activity, and reaches the attester (and an agent&#39;s owner) in the inbox.
          * @param ritualId  
          * @param issueId  
+         * @param ritualApproveCreate  (optional)
          * @return RitualAttestationResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun approveIssueAttestationApiRitualsRitualIdApproveIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String): HttpResponse<RitualAttestationResponse> {
+        open suspend fun approveIssueAttestationApiRitualsRitualIdApproveIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String, ritualApproveCreate: RitualApproveCreate? = null): HttpResponse<RitualAttestationResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
-            val localVariableBody = 
-                    io.ktor.client.utils.EmptyContent
+            val localVariableBody = ritualApproveCreate
 
             val localVariableQuery = mutableMapOf<String, List<String>>()
 
@@ -121,7 +122,7 @@ import io.ktor.http.ParametersBuilder
             requiresAuthentication = true,
             )
 
-            return request(
+            return jsonRequest(
             localVariableConfig,
             localVariableBody,
             localVariableAuthNames

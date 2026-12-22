@@ -4809,7 +4809,7 @@
           "rituals"
         ],
         "summary": "Approve Issue Attestation",
-        "description": "Approve a ticket-close ritual attestation (for REVIEW mode).",
+        "description": "Approve a ticket-level ritual attestation (for REVIEW mode),\noptionally with a note (CHT-2359).\n\nThe note changes nothing about what the approval does. It is kept\nwith the attestation (``approval_note``), shown in the issue's\nactivity, and reaches the attester (and an agent's owner) in the\ninbox.",
         "operationId": "approve_issue_attestation_api_rituals__ritual_id__approve_issue__issue_id__post",
         "security": [
           {
@@ -4836,6 +4836,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RitualApproveCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Approve In"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5429,7 +5446,7 @@
           "rituals"
         ],
         "summary": "Approve Attestation",
-        "description": "Approve a ritual attestation (for REVIEW/GATE modes).\n\n``project_id`` is optional (CHT-1223) -- derived from the ritual when\nomitted, matching attest_ritual/complete_gate_ritual. Existing\n``?project_id=`` callers keep working unchanged.",
+        "description": "Approve a sprint ritual's attestation (for REVIEW mode),\noptionally with a note (CHT-2359), which is kept with the attestation\nand reaches the attester (and an agent's owner) in the inbox.\n\n``project_id`` is optional (CHT-1223) -- derived from the ritual when\nomitted, matching attest_ritual/complete_gate_ritual. Existing\n``?project_id=`` callers keep working unchanged.",
         "operationId": "approve_attestation_api_rituals__ritual_id__approve_post",
         "security": [
           {
@@ -5463,6 +5480,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RitualApproveCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Approve In"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -13095,6 +13129,7 @@
           "review_requested",
           "agent_status",
           "gate_rejected",
+          "review_approved",
           "push_device_added",
           "sprint_ritual",
           "children_closed"
@@ -17758,6 +17793,25 @@
         "title": "QueryRow",
         "description": "One filter row: ``field op values``."
       },
+      "RitualApproveCreate": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "RitualApproveCreate",
+        "description": "The body of an approve (CHT-2359). The note is optional: what the\napprover wants whoever asked to know, such as which option they pick.\nA blank note is no note, and so is no body at all."
+      },
       "RitualArtifact": {
         "type": "string",
         "enum": [
@@ -17911,6 +17965,17 @@
               }
             ],
             "title": "Approved At"
+          },
+          "approval_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Note"
           },
           "attested_by": {
             "anyOf": [
@@ -18129,6 +18194,17 @@
               }
             ],
             "title": "Approved At"
+          },
+          "approval_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Note"
           },
           "attester": {
             "anyOf": [

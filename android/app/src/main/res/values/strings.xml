@@ -29,6 +29,7 @@
     <string name="kind_mention">Mention</string>
     <string name="kind_assignment">Assigned</string>
     <string name="kind_gate_rejected">Rejected</string>
+    <string name="kind_review_approved">Approved</string>
     <string name="kind_agent_status">Agent</string>
     <string name="kind_unknown">Update</string>
 
@@ -51,6 +52,7 @@
 
     <!-- Writes (CHT-1613) -->
     <string name="inbox_approve">Approve</string>
+    <string name="inbox_approve_with_note">Approve with a note…</string>
     <string name="inbox_reject">Reject</string>
     <string name="inbox_mark_read">Mark read</string>
     <string name="inbox_archive">Archive</string>
@@ -62,6 +64,10 @@
     <string name="cancel">Cancel</string>
     <string name="reject_title">Reject %1$s?</string>
     <string name="reject_reason">Why (required: the requester reads this)</string>
+    <string name="approve_title">Approve %1$s?</string>
+    <string name="approve_note">Note (optional: the requester gets it)</string>
+    <string name="approve_note_kept">Note (kept on the ticket)</string>
+    <string name="approve_note_required">Note (required)</string>
     <string name="refusal_approve">Could not approve %1$s</string>
     <string name="refusal_reject">Could not reject %1$s</string>
     <string name="refusal_mark_read">Could not mark %1$s read</string>
@@ -91,7 +97,7 @@
 
     <!-- Push notifications (CHT-1612) -->
     <string name="push_channel_approvals">Approvals</string>
-    <string name="push_channel_approvals_description">Gates and reviews waiting on you, and gates that were rejected.</string>
+    <string name="push_channel_approvals_description">Gates and reviews waiting on you, gates that were rejected, and what a reviewer said when approving.</string>
     <string name="push_channel_mentions">Mentions</string>
     <string name="push_channel_mentions_description">Someone mentioned you.</string>
     <string name="push_channel_assignments">Assignments</string>
@@ -105,6 +111,7 @@
     <string name="push_kind_gate_pending">Gate waiting on you</string>
     <string name="push_kind_review_requested">Review requested</string>
     <string name="push_kind_gate_rejected">Gate rejected</string>
+    <string name="push_kind_review_approved">Review approved</string>
     <string name="push_kind_mention">You were mentioned</string>
     <string name="push_kind_assignment">Assigned to you</string>
     <string name="push_kind_agent_status">Agent update</string>

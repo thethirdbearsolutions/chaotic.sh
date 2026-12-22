@@ -40,6 +40,7 @@ import sh.chaotic.android.ui.common.RefusalList
 import sh.chaotic.android.ui.common.StalledList
 import sh.chaotic.android.ui.common.SyncProblemBanner
 import sh.chaotic.android.ui.common.rememberNow
+import sh.chaotic.android.ui.inbox.ApprovePanel
 import sh.chaotic.android.ui.inbox.InboxList
 import sh.chaotic.android.ui.inbox.InboxRowActions
 import sh.chaotic.android.ui.inbox.RejectPanel
@@ -88,7 +89,8 @@ fun HomeScreen(onOpenIssue: (issueId: String, teamId: String) -> Unit, viewModel
 
 /** The home screen's writes (CHT-1613); the defaults do nothing, for previews and tests. */
 class HomeWrites(
-    val onApprove: (InboxEntry) -> Unit = {},
+    /** The second argument is the approver's note, if they gave one (CHT-2359). */
+    val onApprove: (InboxEntry, String?) -> Unit = { _, _ -> },
     val onReject: (InboxEntry, String) -> Unit = { _, _ -> },
     val onMarkRead: (InboxEntry) -> Unit = {},
     val onArchive: (InboxEntry) -> Unit = {},
@@ -114,7 +116,9 @@ fun HomeContent(
     writes: HomeWrites = HomeWrites(),
 ) {
     val snackbar = remember { SnackbarHostState() }
+    // One panel at a time: opening either closes the other.
     var rejecting by remember { mutableStateOf<InboxEntry?>(null) }
+    var approving by remember { mutableStateOf<InboxEntry?>(null) }
     UndoSnackbar(state.undo, snackbar, writes)
     TooLateSnackbar(state.tooLate, snackbar, writes.onTooLateShown)
     Scaffold(
@@ -160,6 +164,16 @@ fun HomeContent(
                     onCancel = { rejecting = null },
                 )
             }
+            approving?.let { entry ->
+                ApprovePanel(
+                    entry = entry,
+                    onApprove = { note ->
+                        approving = null
+                        writes.onApprove(entry, note)
+                    },
+                    onCancel = { approving = null },
+                )
+            }
             PullToRefreshBox(
                 isRefreshing = state.refreshing,
                 onRefresh = onRefresh,
@@ -171,8 +185,19 @@ fun HomeContent(
                         nowMillis,
                         onOpen,
                         actions = InboxRowActions(
-                            onApprove = writes.onApprove,
-                            onReject = { rejecting = it },
+                            onApprove = {
+                                // Swiped with its note panel open: the approval is on its way.
+                                if (approving?.id == it.id) approving = null
+                                writes.onApprove(it, null)
+                            },
+                            onApproveWithNote = {
+                                rejecting = null
+                                approving = it
+                            },
+                            onReject = {
+                                approving = null
+                                rejecting = it
+                            },
                             onMarkRead = writes.onMarkRead,
                             onArchive = writes.onArchive,
                         ),

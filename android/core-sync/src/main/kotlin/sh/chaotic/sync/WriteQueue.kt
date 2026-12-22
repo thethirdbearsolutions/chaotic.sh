@@ -181,10 +181,14 @@ class WriteQueue(
     // null when there is nothing to do: the server did not offer that
     // action, it is already queued, or nobody is signed in.
 
-    /** Approve a gate or review entry, after [undoMillis]. */
-    suspend fun approve(entry: InboxEntry, undoMillis: Long = UNDO_MILLIS): String? {
+    /**
+     * Approve a gate or review entry, after [undoMillis]. [note], when
+     * there is one, goes with it to whoever asked (CHT-2359).
+     */
+    suspend fun approve(entry: InboxEntry, note: String? = null, undoMillis: Long = UNDO_MILLIS): String? {
         val action = entry.action(InboxAction.APPROVE) ?: return null
-        return decide(entry, WriteKind.APPROVE, action, value = null, undoMillis)
+        val words = note?.trim()?.takeIf { it.isNotEmpty() }?.takeWhole(MAX_NOTE_CHARS)
+        return decide(entry, WriteKind.APPROVE, action, words, undoMillis)
     }
 
     /** Reject a gate or review entry with [note], which the server requires, after [undoMillis]. */
@@ -564,8 +568,14 @@ class WriteQueue(
         queued.dropWhile { it.key != write.key }.drop(1).any { it.supersedes(write) }
 
     private suspend fun request(write: PendingWrite, origin: WriteOrigin): Remote<Any?> = when (write.kind) {
-        WriteKind.APPROVE, WriteKind.ARCHIVE, WriteKind.MARK_READ ->
+        WriteKind.ARCHIVE, WriteKind.MARK_READ ->
             remote.act(write.path.orEmpty(), JsonObject(emptyMap()), origin)
+
+        WriteKind.APPROVE -> remote.act(
+            write.path.orEmpty(),
+            buildJsonObject { write.value?.let { put("note", it) } },
+            origin,
+        )
 
         WriteKind.REJECT -> remote.act(write.path.orEmpty(), buildJsonObject { put("note", write.value) }, origin)
 
@@ -604,7 +614,7 @@ class WriteQueue(
 
     /**
      * What the person wrote, kept on a refusal so it is not lost with the
-     * write: a comment's text, or a rejection's note (CHT-1683). Nothing
+     * write: a comment's text, or a decision's note (CHT-1683). Nothing
      * for writes whose value is a field or a path the person did not type.
      */
     private fun PendingWrite.typedText(): String? = value.takeIf { kind in TYPED_KINDS }
@@ -756,7 +766,7 @@ class WriteQueue(
             status == HTTP_NOT_FOUND || (status == HTTP_CONFLICT && errorCode == ALREADY_RESOLVED)
 
         /** Writes whose value the person typed, kept on a refusal (CHT-1683). */
-        private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.REJECT)
+        private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.APPROVE, WriteKind.REJECT)
 
         /** The writes that change an issue, and so outdate a fetch of it. */
         private val ISSUE_KINDS = setOf(WriteKind.COMMENT, WriteKind.UPDATE_ISSUE)
