@@ -154,36 +154,48 @@ def _name_holds_value(name: str) -> bool:
     return layer is not None and "=" in layer
 
 
-# What ends the name before a nested ``=``: the characters that separate
-# URL parts and pairs (``redirect=/cb?token=...``, ``x=a&token=...``).
-_NAME_SEPARATORS = re.compile(r"[&;?#/\s]")
+def _is_name_char(ch: str) -> bool:
+    """A character a nested parameter name can hold: letters and digits
+    (any script), ``_ - .`` and an array suffix's brackets. Anything else
+    (``& ; ? # / , : | " ' (`` and the like) ends the name, so ``x="token=..."``
+    or ``a,token=...`` still names ``token`` (PR #725 review, I3)."""
+    return ch.isalnum() or ch in "_-.[]"
 
 
 def _nested_names(layer: str):
-    """The name before each ``=`` in ``layer``. Splitting on ``=`` first
-    keeps the work linear; a regex for ``name=`` searched from every
-    position would be quadratic on a long run with no ``=``."""
+    """The name before each ``=`` in ``layer``: the run of name characters
+    just before it, after any whitespace (``token =``, PR #725 review, I1).
+    Splitting on ``=`` and walking back from each piece's end keeps the
+    work linear; a regex for ``name=`` searched from every position would
+    be quadratic on a long run with no ``=``."""
     for piece in layer.split("=")[:-1]:
-        yield _NAME_SEPARATORS.split(piece)[-1]
+        piece = piece.rstrip()
+        start = len(piece)
+        while start > 0 and _is_name_char(piece[start - 1]):
+            start -= 1
+        yield piece[start:]
 
 
-def _nests_credential(value: str) -> bool:
-    """True if ``value``, as it is or percent-decoded up to
-    ``_MAX_DECODE`` layers, holds ``<credential name>=`` anywhere: a
-    credential nested inside another parameter's value, such as a login
-    JWT in a redirect URL (CHT-2222)."""
+def _nests_credential(text: str) -> bool:
+    """True if ``text`` (a parameter's value, or its name), as it is or
+    percent-decoded up to ``_MAX_DECODE`` layers, holds ``<credential
+    name>=`` anywhere: a credential nested inside another parameter, such
+    as a login JWT in a redirect URL (CHT-2222). Text still encoded after
+    the last layer counts as nesting one: deeper encoding fails closed
+    (PR #725 review, M1). Search text that merely reads ``code=`` is
+    hidden too; for a log, hiding too much is the safe side (M2)."""
     # An ``=`` at any depth reads ``=`` or ends in ``3D`` (``%3D``,
     # ``%253D``): without one there is nothing to decode for.
-    if "=" not in value and "3d" not in value.lower():
+    if "=" not in text and "3d" not in text.lower():
         return False
     for _ in range(_MAX_DECODE + 1):
-        if any(_bare_name(name) in CREDENTIAL_PARAMS for name in _nested_names(value)):
+        if any(_bare_name(name) in CREDENTIAL_PARAMS for name in _nested_names(text)):
             return True
-        decoded = unquote_plus(value)
-        if decoded == value:
+        decoded = unquote_plus(text)
+        if decoded == text:
             return False
-        value = decoded
-    return False
+        text = decoded
+    return True
 
 
 def redact_query(query: str) -> str:
@@ -195,7 +207,9 @@ def redact_query(query: str) -> str:
             continue
         part = redact_secrets(part)
         name, eq, value = part.partition("=")
-        if _hides_secret(name) or _name_holds_value(name):
+        # A name can nest a credential too, and so can a part with no raw
+        # ``=`` at all (``a%3D1%26token%3D...``, PR #725 review, I2).
+        if _hides_secret(name) or _name_holds_value(name) or _nests_credential(name):
             part = REDACTED
         elif eq and (_is_credential_name(name) or _hides_secret(value) or _nests_credential(value)):
             part = f"{name}={REDACTED}"

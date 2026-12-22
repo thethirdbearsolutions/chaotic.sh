@@ -156,6 +156,16 @@ class TestRequestTarget:
         """CHT-1597: the SPA's /ws?token=<login JWT>."""
         assert redact_request_target(f"/ws?token={JWT}&team_id=t1") == f"/ws?token={REDACTED}&team_id=t1"
 
+    def test_a_nested_credential_encoded_past_the_limit_fails_closed(self):
+        """PR #725 review, M1: one layer past _MAX_DECODE used to be decoded
+        and thrown away, logging the credential under its extra encoding."""
+        from urllib.parse import quote
+
+        nested = "/cb?token=SECRET"
+        for _ in range(log_redaction._MAX_DECODE + 1):
+            nested = quote(nested, safe="")
+        assert redact_request_target("/p?x=" + nested) == f"/p?x={REDACTED}"
+
     @pytest.mark.parametrize(
         "query, logged",
         [
@@ -184,6 +194,22 @@ class TestRequestTarget:
             ("=token=abc", f"={REDACTED}"),
             ("r=/cb?Code_Verifier[]=abc&b=2", f"r={REDACTED}&b=2"),
             ("r=%2Fcb%3Fa%3D1%26PASSWORD%3Dhunter2", f"r={REDACTED}"),
+            # PR #725 review: whitespace before the nested `=` (I1), a
+            # nested credential in a name or a part with no raw `=` (I2),
+            # and names ended by quotes, commas, colons and the like (I3).
+            ("x=token%20=abc", f"x={REDACTED}"),
+            ("x=/cb?token+=abc", f"x={REDACTED}"),
+            ("a%3D1%26token%3DSECRET", REDACTED),
+            ("%2Fcb%3Ftoken%3DSECRET", REDACTED),
+            ("x%3D%2Fcb%3Ftoken%3DSECRET=1", REDACTED),
+            ('x="token=abc"', f"x={REDACTED}"),
+            ("x='token=abc'", f"x={REDACTED}"),
+            ("x=%5B%22token%3Dabc%22%5D", f"x={REDACTED}"),
+            ("x=a,token=abc", f"x={REDACTED}"),
+            ("x=a:token=abc", f"x={REDACTED}"),
+            ("x=a|token=abc", f"x={REDACTED}"),
+            ("x=(token=abc)", f"x={REDACTED}"),
+
             # Separators, a bare secret and repeats.
             ("a=1;token=x&b=2", f"a=1;token={REDACTED}&b=2"),
             ("ck_{hex}", "ck_...abab"),
@@ -271,8 +297,11 @@ class TestScanCap:
 
         query = ("v=" + value)[: log_redaction.MAX_SCANNED]
         started = time.perf_counter()
-        redact_request_target("/p?" + query)
-        assert time.perf_counter() - started < 0.2
+        logged = redact_request_target("/p?" + query)
+        # Linear runs take a few ms; a quadratic scan of 8 KB takes far
+        # longer (PR #725 review, M4).
+        assert time.perf_counter() - started < 0.05
+        assert logged.startswith("/p?v=")
 
     def test_a_long_path_is_omitted(self):
         path = "/" + "a" * log_redaction.MAX_SCANNED + f"ck_{HEX}"
