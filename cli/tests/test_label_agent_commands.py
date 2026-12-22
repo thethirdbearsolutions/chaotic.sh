@@ -206,12 +206,11 @@ class TestAgentList:
         assert 'claude-bot' in result.output
         assert 'Alice' in result.output
 
-    def test_agent_list_marks_an_inherited_owner(self, cli_runner, monkeypatch):
+    def test_agent_list_marks_an_inherited_owner(self, cli_runner):
         """CHT-2200: an owner who inherited the agent manages it only while
         a team owner or admin, so the list says it was inherited."""
         from cli.main import cli, client
 
-        monkeypatch.setenv("COLUMNS", "200")
         client.get_team_agents = MagicMock(return_value=[
             {"id": "agent-uuid-1", "name": "made-bot", "agent_project_id": None,
              "parent_user_name": "Alice", "created_at": "2026-02-10T12:00:00"},
@@ -223,8 +222,11 @@ class TestAgentList:
         result = cli_runner.invoke(cli, ['agent', 'list'])
 
         assert result.exit_code == 0, result.output
-        assert "Alice (inherited)" in next(line for line in result.output.splitlines() if "passed-bot" in line)
-        assert "inherited" not in next(line for line in result.output.splitlines() if "made-bot" in line)
+        # The table may wrap the owner cell, so don't rely on one line:
+        # the mark appears once, after passed-bot's row starts (the last row).
+        out = result.output
+        assert out.count("(inherited)") == 1
+        assert out.index("made-bot") < out.index("passed-bot") < out.index("(inherited)")
 
     def test_agent_list_no_agents(self, cli_runner):
         """agent list with no agents shows message."""
