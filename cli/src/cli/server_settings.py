@@ -72,6 +72,10 @@ KNOWN: dict[str, Setting] = {
     "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR": Setting(
         "count", "10",
         "The same, per source address (an IPv4 address or an IPv6 /64)."),
+    "SIGNUP_MAX_PER_IP_PER_HOUR": Setting(
+        "count", "20",
+        "Most sign-ups this server accepts from one source address in an hour, new or already-registered "
+        "address alike. Past it, signup answers 429."),
     "CHAOTIC_ATTACHMENTS_DIR": Setting(
         "text", "",
         "Where the server keeps attachment files. Empty: attachments/ beside the database. "

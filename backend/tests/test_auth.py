@@ -235,3 +235,69 @@ async def test_get_me_reports_an_agents_scope(db, client, test_user, test_team, 
     assert (project_me["agent_team_id"], project_me["agent_project_id"]) == (test_project.team_id, test_project.id)
     human_me = (await client.get("/api/auth/me", headers=auth_headers)).json()
     assert (human_me["agent_team_id"], human_me["agent_project_id"]) == (None, None)
+
+
+
+class TestSignupRateLimit:
+    """CHT-1860: signup says whether an address has an account, so how fast
+    one source can ask is bounded."""
+
+    async def test_past_the_cap_from_one_source_signup_is_refused(self, client, monkeypatch):
+        from app.config import get_settings
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "3")
+        get_settings.cache_clear()
+        try:
+            for n in range(3):
+                ok = await client.post("/api/auth/signup", json={
+                    "name": "Ada", "email": f"ada{n}@example.com", "password": "password123"})
+                assert ok.status_code == 201, ok.text
+            refused = await client.post("/api/auth/signup", json={
+                "name": "Ada", "email": "ada9@example.com", "password": "password123"})
+        finally:
+            get_settings.cache_clear()
+        assert refused.status_code == 429
+        assert refused.json()["detail"]["error_code"] == "signup_rate_limited"
+        assert 0 < int(refused.headers["Retry-After"]) <= 3600
+        # Refused before anything was looked up or written.
+        from app.oxyde_models.user import OxydeUser
+        assert await OxydeUser.objects.get_or_none(email="ada9@example.com") is None
+
+    async def test_held_and_new_addresses_count_alike(self, client, test_user, monkeypatch):
+        """Probing taken addresses spends the same budget, and the 429 is
+        the same whatever the address."""
+        from app.config import get_settings
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "2")
+        monkeypatch.delenv("SMTP_HOST", raising=False)
+        get_settings.cache_clear()
+        try:
+            taken = await client.post("/api/auth/signup", json={
+                "name": "X", "email": test_user.email, "password": "password123"})
+            assert taken.status_code == 400
+            await client.post("/api/auth/signup", json={
+                "name": "X", "email": "new1@example.com", "password": "password123"})
+            to_taken = await client.post("/api/auth/signup", json={
+                "name": "X", "email": test_user.email, "password": "password123"})
+            to_new = await client.post("/api/auth/signup", json={
+                "name": "X", "email": "new2@example.com", "password": "password123"})
+        finally:
+            get_settings.cache_clear()
+        assert to_taken.status_code == to_new.status_code == 429
+        assert to_taken.json() == to_new.json()
+
+    async def test_another_source_is_not_affected(self, db, monkeypatch):
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            scs.check_signup_rate("192.0.2.1")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("192.0.2.1")
+            scs.check_signup_rate("198.51.100.1")
+            scs.check_signup_rate(None)  # no source address: nothing counted
+            scs.check_signup_rate(None)
+        finally:
+            get_settings.cache_clear()

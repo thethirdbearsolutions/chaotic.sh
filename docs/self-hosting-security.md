@@ -179,6 +179,22 @@ too. An in-process per-IP counter behind a proxy would see one IP for
 everyone; a per-key-prefix counter would let an attacker lock a real key
 out with wrong guesses.
 
+## Signup says whether an address has an account
+
+Signup answers an address that already has an account differently from a
+new one ("Email already registered", or with SMTP `email_registered_mailed`),
+so anyone can ask whether an address is registered. That stays: hiding it
+would mean a signup that always waits for a mailed code, which a server
+without SMTP cannot offer. What is bounded is how fast one source can ask:
+at most `SIGNUP_MAX_PER_IP_PER_HOUR` (default 20) signups an hour from one
+source address (an IPv4 address or an IPv6 /64), new or registered address
+alike, then 429 `signup_rate_limited` with `Retry-After`, before anything is
+looked up (CHT-1860). Counted in memory per server process, so a restart
+resets it and a change of the setting (`chaotic system config set`) takes
+effect then. Behind a reverse proxy the source is the proxy unless it is
+trusted to name the client (`FORWARDED_ALLOW_IPS`); a team signing many
+people up from one office address may need a higher value.
+
 ## Team invitations and email verification
 
 Signup takes any email address on trust. An invitation names an address

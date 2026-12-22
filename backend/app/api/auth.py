@@ -19,7 +19,7 @@ from app.schemas.user import (
 )
 from app.services.email_service import EmailService
 from app.services.email_verification_service import EmailVerificationService, VerificationRefused
-from app.services.signup_claim_service import SignupClaimService
+from app.services.signup_claim_service import SignupClaimService, check_signup_rate
 from app.services.user_service import EmailChangeRefused, EmailTakenError, PasswordChangeRefused, UserService
 from app.utils.security import WEB_LOGIN, WEB_LOGIN_CLAIM, create_access_token
 
@@ -50,7 +50,16 @@ async def signup(user_in: UserCreate, request: Request) -> UserResponse:
     caps on signup mails in all and per source address (settings
     ``SIGNUP_MAILS_MAX_PER_HOUR``, ``SIGNUP_MAILS_MAX_PER_IP_PER_HOUR``,
     CHT-2259); 502 ``email_send_failed``.
+
+    Any signup is refused with 429 ``signup_rate_limited`` (Retry-After)
+    past ``SIGNUP_MAX_PER_IP_PER_HOUR`` (default 20) from one source
+    address in an hour, checked before anything is looked up (CHT-1860).
     """
+    source_ip = request.client.host if request.client else None
+    try:
+        check_signup_rate(source_ip)
+    except VerificationRefused as refused:
+        raise _refusal(refused) from refused
     user_service = UserService()
 
     # Ignoring case (CHT-1790): addresses differing only in case would
@@ -66,9 +75,7 @@ async def signup(user_in: UserCreate, request: Request) -> UserResponse:
             # Nothing can prove the mailbox, so nothing is replaced.
             raise EmailTakenError(user_in.email)
         elif user_in.verification_code is None:
-            await SignupClaimService().answer_taken(
-                user_in.email, holders, source_ip=request.client.host if request.client else None,
-            )
+            await SignupClaimService().answer_taken(user_in.email, holders, source_ip=source_ip)
         else:
             user = await SignupClaimService().claim(user_in, holders)
     except VerificationRefused as refused:

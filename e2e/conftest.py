@@ -195,8 +195,13 @@ def reset_ws_refusal_limits():
     and would otherwise carry from one test to the next. The e2e server
     runs in this process, so this resets its state."""
     from app import ws_auth
+    from app.services import signup_claim_service
 
     ws_auth.reset_refusal_limits()
+    # Signup and signup-mail caps (CHT-1860, CHT-2259) are process-wide too.
+    for limiter in (signup_claim_service.signups_by_ip, signup_claim_service.signup_mails,
+                    signup_claim_service.signup_mails_by_ip):
+        limiter.clear()
     yield
 
 
