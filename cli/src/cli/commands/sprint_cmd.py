@@ -387,8 +387,13 @@ def register(cli):
             return
         budget = active.get("budget")
         spent = active.get("points_spent") or 0
+        # "No longer in arrears" only when the closed sprint was: on a
+        # project that never went over budget it read as if something had
+        # been wrong (CHT-2216).
+        closed_budget = result.get("budget")
+        was_in_arrears = closed_budget is not None and (result.get("points_spent") or 0) > closed_budget
         if budget is None:
-            console.print(f"Now active: '{esc(active.get('name'))}' (no budget). {esc(key)} is no longer in arrears.")
+            console.print(f"Now active: '{esc(active.get('name'))}' (no budget).")
         elif spent > budget:
             console.print(
                 f"[red]Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points), "
@@ -396,8 +401,10 @@ def register(cli):
             )
         else:
             console.print(
-                f"Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points). {esc(key)} is no longer in arrears."
+                f"Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points)."
             )
+        if was_in_arrears and (budget is None or spent <= budget):
+            console.print(f"{esc(key)} is no longer in arrears.")
 
     @sprint.command("update")
     @click.argument("sprint_id", required=False)

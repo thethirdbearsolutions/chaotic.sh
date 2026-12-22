@@ -1142,7 +1142,8 @@ class TestSprintCloseProject:
 
     def test_rotation_reports_new_active_sprint_unblocked(self, cli_runner):
         result, client, _, _ = self._invoke(
-            cli_runner, ['sprint', 'close'], {"name": "Sprint 30", "limbo": False},
+            cli_runner, ['sprint', 'close'],
+            {"name": "Sprint 30", "limbo": False, "budget": 20, "points_spent": 23},
         )
         assert result.exit_code == 0, result.output
         assert "Sprint 30" in result.output and "CUR" in result.output
@@ -1190,8 +1191,11 @@ class TestSprintCloseProject:
         client.get_current_sprint.assert_not_called()
 
     def test_new_active_sprint_still_over_budget_is_flagged(self, cli_runner):
+        # The closed sprint was in arrears too, so only the `spent <= budget`
+        # guard keeps "no longer in arrears" out (PR #732 review, I1).
         result, _, _, _ = self._invoke(
-            cli_runner, ['sprint', 'close'], {"name": "Sprint 30", "limbo": False},
+            cli_runner, ['sprint', 'close'],
+            {"name": "Sprint 30", "limbo": False, "budget": 20, "points_spent": 21},
             active={"name": "Sprint 31", "budget": 5, "points_spent": 9},
         )
         assert result.exit_code == 0, result.output
@@ -1348,3 +1352,43 @@ def test_panels_and_markdown_still_lay_out_to_the_width(monkeypatch):
         text = " ".join(captured.get().replace("│", " ").replace("•", " ").split())
         assert "ends here" in text, captured.get()
         assert all(len(line) <= 40 for line in captured.get().splitlines())
+def _close(cli_runner, close_result, active):
+    """`sprint close` with the given close response and new active sprint."""
+    return TestSprintCloseProject._invoke(TestSprintCloseProject(), cli_runner, ['sprint', 'close'],
+                                          close_result, active=active)
+
+
+class TestSprintCloseArrearsLine:
+    """CHT-2216: "KEY is no longer in arrears." only when the closed
+    sprint was in arrears; otherwise it read as if something had been wrong."""
+
+    @pytest.mark.parametrize("closed, active", [
+        ({"budget": None, "points_spent": 7}, {"name": "Sprint 31", "budget": None, "points_spent": 0}),
+        ({"budget": 20, "points_spent": 20}, {"name": "Sprint 31", "budget": 20, "points_spent": 0}),
+        ({"budget": 20, "points_spent": 3}, {"name": "Sprint 31", "budget": None, "points_spent": 0}),
+        ({}, {"name": "Sprint 31", "budget": 20, "points_spent": 0}),
+        ({"budget": 0, "points_spent": 0}, {"name": "Sprint 31", "budget": 0, "points_spent": 0}),
+    ])
+    def test_not_said_when_never_in_arrears(self, cli_runner, closed, active):
+        result, _, _, _ = _close(cli_runner, {"name": "Sprint 30", "limbo": False, **closed}, active)
+        assert result.exit_code == 0, result.output
+        assert "Now active: 'Sprint 31'" in result.output
+        assert "arrears" not in result.output
+
+    def test_said_after_a_zero_budget_sprint_went_over(self, cli_runner):
+        """Budget 0 is a budget (CHT-2035): one point over is arrears (PR #732 review, I2)."""
+        result, _, _, _ = _close(
+            cli_runner, {"name": "Sprint 30", "limbo": False, "budget": 0, "points_spent": 1},
+            {"name": "Sprint 31", "budget": 0, "points_spent": 0},
+        )
+        assert result.exit_code == 0, result.output
+        assert "CUR is no longer in arrears." in result.output
+
+    @pytest.mark.parametrize("active", [
+        {"name": "Sprint 31", "budget": None, "points_spent": 0},
+        {"name": "Sprint 31", "budget": 20, "points_spent": 0},
+    ])
+    def test_said_when_the_closed_sprint_was_in_arrears(self, cli_runner, active):
+        result, _, _, _ = _close(cli_runner, {"name": "Sprint 30", "limbo": False, "budget": 20, "points_spent": 21}, active)
+        assert result.exit_code == 0, result.output
+        assert "CUR is no longer in arrears." in result.output
