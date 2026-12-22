@@ -33,6 +33,10 @@ COMPACT_INBOX_FIELDS = (
     "id", "kind", "title", "issue_identifier", "document_title", "source_user_name",
     "source_user", "created_at", "read_at",
 )
+# Kinds whose compact inbox row also carries `body`: a human's answer to
+# something the reader asked, where the words are the point and a title
+# alone would send an agent looking for them (CHT-2359).
+INBOX_ANSWER_KINDS = ("review_approved", "gate_rejected")
 # team_roster rows (CHT-1982): who someone is at a glance. The bio, which
 # can run to 4000 chars each, is in team_member or with detail=true.
 COMPACT_ROSTER_FIELDS = (
@@ -62,6 +66,7 @@ RESPONSE_SHAPES = {
     "compact_document_fields": list(COMPACT_DOCUMENT_FIELDS),
     "compact_project_fields": list(COMPACT_PROJECT_FIELDS),
     "compact_inbox_fields": list(COMPACT_INBOX_FIELDS),
+    "inbox_answer_kinds_with_body": list(INBOX_ANSWER_KINDS),
     "compact_roster_fields": list(COMPACT_ROSTER_FIELDS),
     "text_preview_chars": TEXT_PREVIEW_CHARS,
     "issue_view_comment_cap": ISSUE_VIEW_COMMENT_CAP,

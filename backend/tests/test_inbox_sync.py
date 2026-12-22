@@ -359,7 +359,7 @@ class TestActions:
         assert entry["kind"] == "review_requested"
         approve = _by_kind(entry)["approve"]
         assert approve["path"] == f"/api/rituals/{review_close_ritual.id}/approve-issue/{test_issue.id}"
-        assert approve["note"] == "none"
+        assert approve["note"] == "optional"
 
         resp = await client.post(approve["path"], headers=auth_headers)
         assert resp.status_code == 200, resp.text

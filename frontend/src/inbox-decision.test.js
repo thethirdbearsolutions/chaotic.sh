@@ -40,6 +40,7 @@ vi.mock('./gate-approvals.js', () => ({
     renderMarkdown: vi.fn(s => `<p>${s}</p>`),
 }));
 vi.mock('./rituals-view.js', () => ({
+    showApproveWithNoteModal: vi.fn(),
     showRejectTicketRitualModal: vi.fn(),
     showCompleteTicketRitualModal: vi.fn(),
     completeGateRitual: vi.fn(),
@@ -63,7 +64,7 @@ vi.mock('./state.js', () => {
 import { api } from './api.js';
 import * as uiMocks from './ui.js';
 import { showApiError, showToast, closeModal } from './ui.js';
-import { showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
+import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
 import { setInboxEntries, getInboxEntries, getInboxUnreadCount, getCurrentProject } from './state.js';
 import { getProjects } from './projects.js';
 import { loadLimboStatus } from './sprints.js';
@@ -168,10 +169,10 @@ describe('an open review row', () => {
         expect(asks.textContent).toContain(PROMPT);
     });
 
-    it('offers Approve first, then Send back and Comment', async () => {
+    it('offers Approve first, then with a note, Send back and Comment', async () => {
         const el = await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         const labels = [...el.querySelectorAll('.inbox-action-bar button')].map(b => b.textContent.trim());
-        expect(labels.slice(0, 3)).toEqual(['Approve', 'Send back…', 'Comment…']);
+        expect(labels.slice(0, 4)).toEqual(['Approve', 'Approve with a note…', 'Send back…', 'Comment…']);
         expect(labels).toContain('Archive');
     });
 
@@ -344,13 +345,13 @@ describe('review fixes (PR #532)', () => {
         expect(showToast).toHaveBeenCalledWith('This is no longer waiting on a decision from you.', 'error');
     });
 
-    it('a plain Comment after a failed Comment and approve does not post again', async () => {
+    it('a plain Comment after a failed Comment and approve posts the comment', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         api.approveTicketRitual.mockRejectedValueOnce(new Error('409'));
         await submitInboxComment(REVIEW.id, 'LGTM', { decide: true });
         await flush();
         expect(await submitInboxComment(REVIEW.id, 'LGTM')).toBe(true);
-        expect(api.createComment).toHaveBeenCalledTimes(1);
+        expect(api.createComment.mock.calls).toEqual([['issue-7', 'LGTM']]);
     });
 
     it('marks every decision button busy while approving, and ignores send back meanwhile', async () => {
@@ -383,7 +384,7 @@ describe('deciding from the Inbox', () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         press('approve-inbox-entry', { entryId: REVIEW.id });
         await flush();
-        expect(api.approveTicketRitual).toHaveBeenCalledWith('rit-1', 'issue-7');
+        expect(api.approveTicketRitual).toHaveBeenCalledWith('rit-1', 'issue-7', null);
         expect(api.archiveInbox).toHaveBeenCalledWith(REVIEW.id);
         expect(getInboxEntries()).toEqual([]);
         expect(showToast).toHaveBeenCalledWith('Approved design-review on PRJ-7.', 'success');
@@ -429,14 +430,55 @@ describe('deciding from the Inbox', () => {
         expect(getInboxEntries()).toHaveLength(1);
     });
 
-    it('Comment and approve posts, then approves; a retry does not post twice', async () => {
+    it('Comment and approve sends the text as the approval note, not as a comment (CHT-2359)', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         api.approveTicketRitual.mockRejectedValueOnce(new Error('flaky'));
         expect(await submitInboxComment(REVIEW.id, 'LGTM', { decide: true })).toBe(false);
         await flush();
         expect(await submitInboxComment(REVIEW.id, 'LGTM', { decide: true })).toBe(true);
-        expect(api.createComment).toHaveBeenCalledTimes(1);
-        expect(api.approveTicketRitual).toHaveBeenCalledTimes(2);
+        expect(api.createComment).not.toHaveBeenCalled();
+        expect(api.approveTicketRitual.mock.calls).toEqual([
+            ['rit-1', 'issue-7', 'LGTM'], ['rit-1', 'issue-7', 'LGTM'],
+        ]);
+    });
+
+    it('Approve with a note opens the dialog; approving closes it and archives the row (CHT-2359)', async () => {
+        const el = await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        const button = el.querySelector('[data-action="approve-note-inbox-entry"]');
+        expect(button.textContent).toBe('Approve with a note…');
+        press('approve-note-inbox-entry', { ...button.dataset });
+        const [name, approve] = showApproveWithNoteModal.mock.calls[0];
+        expect(name).toBe('design-review');
+        await approve('Option B');
+        expect(api.approveTicketRitual).toHaveBeenCalledWith('rit-1', 'issue-7', 'Option B');
+        expect(api.createComment).not.toHaveBeenCalled();
+        expect(closeModal).toHaveBeenCalled();
+        expect(api.archiveInbox).toHaveBeenCalledWith(REVIEW.id);
+    });
+
+    it('a refused approval with a note leaves the dialog open', async () => {
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        press('approve-note-inbox-entry', { entryId: REVIEW.id, ritualName: 'design-review' });
+        api.approveTicketRitual.mockRejectedValueOnce(new Error('409'));
+        await showApproveWithNoteModal.mock.calls[0][1]('Option B');
+        expect(showApiError).toHaveBeenCalled();
+        expect(closeModal).not.toHaveBeenCalled();
+        expect(getInboxEntries()).toHaveLength(1);
+    });
+
+    it('the asker\'s row shows the note and offers no decision (CHT-2359)', async () => {
+        const answered = {
+            ...REVIEW, id: 'ans-1', kind: 'review_approved', body: 'Option B',
+            title: 'Alice approved your review: design-review on PRJ-7', source_user_name: 'Alice',
+        };
+        setInboxEntries([answered]);
+        renderInbox();
+        expect(row('ans-1').textContent).toContain('Option B'); // folded too
+        toggleInboxEntryExpand('ans-1');
+        const el = row('ans-1');
+        expect(el.querySelector('.inbox-expanded-body').textContent).toBe('Option B');
+        expect(el.textContent).toContain('Approved');
+        expect(el.querySelector('[data-action="approve-inbox-entry"]')).toBeNull();
     });
 
     it('the comment dialog requires text and offers Comment and approve', async () => {
@@ -617,7 +659,7 @@ describe('sprint close rituals (CHT-2032)', () => {
         getCurrentProject.mockReturnValue('proj-1');
         await openSprintRow(SPRINT_REVIEW, { in_limbo: true, pending_rituals: [REVIEW_R] });
         expect(await decideInboxEntry('sprint-1')).toBe(true);
-        expect(api.approveAttestation).toHaveBeenCalledWith('sr-1', 'proj-1');
+        expect(api.approveAttestation).toHaveBeenCalledWith('sr-1', 'proj-1', null);
         expect(api.approveTicketRitual).not.toHaveBeenCalled();
         expect(loadLimboStatus).toHaveBeenCalled();
         expect(api.archiveInbox).toHaveBeenCalledWith('sprint-1');

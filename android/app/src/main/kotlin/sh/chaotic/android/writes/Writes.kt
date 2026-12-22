@@ -38,7 +38,7 @@ import javax.inject.Singleton
  * are for an undo.
  */
 class WriteActions(private val queue: WriteQueue, private val onQueued: () -> Unit) {
-    suspend fun approve(entry: InboxEntry): String? = queued(queue.approve(entry))
+    suspend fun approve(entry: InboxEntry, note: String? = null): String? = queued(queue.approve(entry, note))
 
     suspend fun reject(entry: InboxEntry, note: String): String? = queued(queue.reject(entry, note))
 

@@ -170,7 +170,8 @@ constructor(
         viewModelScope.launch { writes.opened(entry) }
     }
 
-    fun approve(entry: InboxEntry) = offerUndo(entry, WriteKind.APPROVE) { writes.approve(entry) }
+    fun approve(entry: InboxEntry, note: String? = null) =
+        offerUndo(entry, WriteKind.APPROVE) { writes.approve(entry, note) }
 
     fun reject(entry: InboxEntry, note: String) = offerUndo(entry, WriteKind.REJECT) { writes.reject(entry, note) }
 

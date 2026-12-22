@@ -8,6 +8,7 @@ attest, doc create, ...).
 import sys
 
 import click
+from chaotic_mcp_tools.shapes import INBOX_ANSWER_KINDS
 from ..markup import Table, esc
 
 from .shared import _client, console, page_hint
@@ -32,11 +33,15 @@ def _print_inbox_table(items):
     table.add_column("Read")
 
     for item in items:
+        title = item.get("title", "")
+        # A human's answer to something you asked: print what they wrote.
+        if item.get("kind") in INBOX_ANSWER_KINDS and item.get("body"):
+            title = f"{title}\n{item['body']}"
         source = item.get("issue_identifier") or item.get("document_title") or ""
         table.add_row(
             (item["id"][:8] + "...") if item.get("id") else "",
             item.get("kind", ""),
-            item.get("title", ""),
+            title,
             source,
             (item.get("created_at") or "")[:19],
             "yes" if item.get("read_at") else "",

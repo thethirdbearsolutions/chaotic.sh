@@ -387,42 +387,67 @@ class InboxService:
         reason is the entry's body. Nobody is told about their own reject,
         and an owner who is also the attester gets one entry.
         """
+        what = "review" if ritual.approval_mode == ApprovalMode.REVIEW else "gate request"
+        await self._answer_attester(
+            kind=InboxEntryKind.GATE_REJECTED, verb="rejected", what=what,
+            subject=f"{ritual.name} on {issue.identifier}", ritual=ritual, project=project, issue=issue,
+            attester_id=rejection.attested_by_id, decider_id=rejection.rejected_by_id, note=rejection.note,
+        )
+
+    async def notify_review_approved(
+        self, *, ritual, project, attestation, issue=None, sprint=None,
+    ) -> None:
+        """A human approved a review attestation and left a note
+        (CHT-2359). Tell whoever attested, and that agent's owner: the
+        note is the entry's body. The approver gets none, even when the
+        attester is their own agent. A sprint ritual's entry has no issue.
+        """
+        await self._answer_attester(
+            kind=InboxEntryKind.REVIEW_APPROVED, verb="approved", what="review",
+            subject=f"{ritual.name} on {issue.identifier}" if issue is not None else f"{ritual.name} for {sprint.name}",
+            ritual=ritual, project=project, issue=issue,
+            attester_id=attestation.attested_by, decider_id=attestation.approved_by, note=attestation.approval_note,
+        )
+
+    async def _answer_attester(
+        self, *, kind: InboxEntryKind, verb: str, what: str, subject: str, ritual, project, issue,
+        attester_id: str | None, decider_id: str | None, note: str,
+    ) -> None:
+        """Write what a human decided, and why, to the attester's inbox
+        and, for an agent, its owner's; never to whoever decided it."""
         from app.services.user_service import UserService
 
-        attester_id = rejection.attested_by_id
         if not attester_id:
             return
         users = UserService()
         attester = await users.get_by_id(attester_id)
-        rejecter = await users.get_by_id(rejection.rejected_by_id) if rejection.rejected_by_id else None
+        decider = await users.get_by_id(decider_id) if decider_id else None
         recipients = [attester_id]
         if attester is not None and attester.is_agent and attester.parent_user_id:
             recipients.append(attester.parent_user_id)
 
-        what = "review" if ritual.approval_mode == ApprovalMode.REVIEW else "gate request"
-        who = rejecter.name if rejecter else "Someone"
+        who = decider.name if decider else "Someone"
         seen = set()
         created = []
         for recipient_id in recipients:
-            if recipient_id in seen or recipient_id == rejection.rejected_by_id:
+            if recipient_id in seen or recipient_id == decider_id:
                 continue
             seen.add(recipient_id)
             whose = "your" if recipient_id == attester_id else f"{attester.name}'s"
-            title = f"{who} rejected {whose} {what}: {ritual.name} on {issue.identifier}"
             entry = await OxydeInboxEntry.objects.create(
                 recipient_user_id=recipient_id,
-                kind=InboxEntryKind.GATE_REJECTED,
+                kind=kind,
                 team_id=project.team_id,
                 project_id=project.id,
-                issue_id=issue.id,
+                issue_id=issue.id if issue is not None else None,
                 ritual_id=ritual.id,
-                source_user_id=rejection.rejected_by_id,
-                title=title,
-                body=rejection.note,
+                source_user_id=decider_id,
+                title=f"{who} {verb} {whose} {what}: {subject}",
+                body=note,
             )
             created.append(entry)
             await self._broadcast(project.team_id, "created", entry)
-        await self._push(created, rejection.rejected_by_id)
+        await self._push(created, decider_id)
 
     async def notify_assignment(self, *, issue, project, assignee_id: str, assigned_by) -> None:
         """An issue was assigned to `assignee_id`. Skip self-assignment --

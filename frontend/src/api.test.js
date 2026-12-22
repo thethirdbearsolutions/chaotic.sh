@@ -1270,6 +1270,18 @@ describe('ApiClient', () => {
       });
     });
 
+    describe('approving with a note (CHT-2359)', () => {
+      it('sends the note for a ticket and for a sprint ritual', async () => {
+        await client.approveTicketRitual(10, 456, 'Option B');
+        await client.approveAttestation(10, 5, 'Option B');
+        const calls = fetchMock.mock.calls.map(([url, init]) => [url, init.body]);
+        expect(calls).toEqual([
+          ['/api/rituals/10/approve-issue/456', JSON.stringify({ note: 'Option B' })],
+          ['/api/rituals/10/approve?project_id=5', JSON.stringify({ note: 'Option B' })],
+        ]);
+      });
+    });
+
     describe('approveTicketRitual', () => {
       it('sends POST request with empty body', async () => {
         await client.approveTicketRitual(10, 456);

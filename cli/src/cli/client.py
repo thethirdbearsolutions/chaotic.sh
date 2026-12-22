@@ -1431,8 +1431,8 @@ class Client:
     def get_pending_approvals(self, project_id: str) -> list:
         return self._request("GET", f"/rituals/pending-approvals?project_id={project_id}")
 
-    def approve_issue_attestation(self, ritual_id: str, issue_id: str) -> dict:
-        return self._request("POST", f"/rituals/{ritual_id}/approve-issue/{issue_id}", {})
+    def approve_issue_attestation(self, ritual_id: str, issue_id: str, note: str | None = None) -> dict:
+        return self._request("POST", f"/rituals/{ritual_id}/approve-issue/{issue_id}", {"note": note} if note else {})
 
     def get_rituals(
         self, project_id: str, include_inactive: bool = False,
@@ -1497,8 +1497,10 @@ class Client:
             self._attestation_body(note, document_id, url),
         )
 
-    def approve_ritual(self, ritual_id: str, project_id: str) -> dict:
-        return self._request("POST", f"/rituals/{ritual_id}/approve?project_id={project_id}", {})
+    def approve_ritual(self, ritual_id: str, project_id: str, note: str | None = None) -> dict:
+        return self._request(
+            "POST", f"/rituals/{ritual_id}/approve?project_id={project_id}", {"note": note} if note else {},
+        )
 
     def complete_gate_ritual(
         self, ritual_id: str, project_id: str, note: str = None,

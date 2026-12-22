@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,6 +71,30 @@ class WriteQueueTest {
         // Taken: out of the queue and out of the inbox at once, before the sync's tombstone.
         assertEquals(emptyList(), store.pendingWrites())
         assertEquals(listOf("m1"), store.inbox().map { it.id })
+    }
+
+    /** CHT-2359: trimmed, and a blank one is a plain approval. */
+    @Test
+    fun anApprovalsNoteGoesWithIt() = runTest {
+        assertNotNull(queue.approve(gate, note = " Option B\n", undoMillis = 0))
+        assertEquals(FlushOutcome.Done(null), queue.flush())
+        store.applyInbox(InboxChange(false, listOf(gate), emptySet(), setOf(TEAM_A), "c2"))
+        assertNotNull(queue.approve(gate, note = "  ", undoMillis = 0))
+        assertEquals(FlushOutcome.Done(null), queue.flush())
+
+        assertEquals(
+            listOf(buildJsonObject { put("note", "Option B") }, JsonObject(emptyMap())),
+            remote.writesSent.map { it.body },
+        )
+    }
+
+    @Test
+    fun aRefusedApprovalKeepsItsNote() = runTest {
+        remote.answerWrite = { conflict("Already approved by Grace.", "ritual_already_resolved") }
+        assertNotNull(queue.approve(gate, note = "Option B", undoMillis = 0))
+        queue.flush()
+
+        assertEquals("Option B", store.refusals().single().value)
     }
 
     @Test

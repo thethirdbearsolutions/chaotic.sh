@@ -55,6 +55,7 @@ fun kindLabel(kind: String): String = when (kind) {
     "mention" -> stringResource(R.string.kind_mention)
     "assignment" -> stringResource(R.string.kind_assignment)
     "gate_rejected" -> stringResource(R.string.kind_gate_rejected)
+    "review_approved" -> stringResource(R.string.kind_review_approved)
     "agent_status" -> stringResource(R.string.kind_agent_status)
     UNKNOWN_VALUE -> stringResource(R.string.kind_unknown)
     else -> humanize(kind)

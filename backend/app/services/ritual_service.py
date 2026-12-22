@@ -1799,35 +1799,68 @@ class RitualService:
 
     @staticmethod
     async def _approve_atomic(
-        attestation: OxydeRitualAttestation, approver_id: str
+        attestation: OxydeRitualAttestation, approver_id: str, note: str | None = None,
     ) -> None:
         """Compare-and-set approval: a single conditional UPDATE guarded
         by `approved_at IS NULL`. The instance-level check in
         `_validate_approve_mode_and_pending` is only a fast-path guard —
         two concurrent approvers both pass it, so the DB write must be
         the serializer. The loser matches zero rows and gets the same
-        already-approved error.
+        already-approved error, and its note is never stored.
         """
         now = datetime.now(timezone.utc)
         updated = await OxydeRitualAttestation.objects.filter(
             id=attestation.id, approved_at=None,
-        ).update(approved_by=approver_id, approved_at=now)
+        ).update(approved_by=approver_id, approved_at=now, approval_note=note)
         if not updated:
             raise ValueError(
                 "Attestation is already approved; cannot approve again."
             )
         attestation.approved_by = approver_id
         attestation.approved_at = now
+        attestation.approval_note = note
+
+    async def _tell_attester_of_note(
+        self, ritual: OxydeRitual, attestation: OxydeRitualAttestation,
+    ) -> None:
+        """Put an approval's note in the attester's inbox (CHT-2359).
+        Best-effort, and nothing without a note: a plain approval tells
+        nobody, as before."""
+        if not attestation.approval_note:
+            return
+        try:
+            from app.services.inbox_service import InboxService
+
+            project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
+            if project is None:
+                return
+            issue = sprint = None
+            if attestation.issue_id:
+                issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
+            elif attestation.sprint_id:
+                sprint = await OxydeSprint.objects.get_or_none(id=attestation.sprint_id)
+            if issue is None and sprint is None:
+                return
+            await InboxService().notify_review_approved(
+                ritual=ritual, project=project, attestation=attestation, issue=issue, sprint=sprint,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to notify the attester of an approval note ritual=%s attestation=%s",
+                ritual.id, attestation.id,
+            )
 
     async def approve(
-        self, attestation: OxydeRitualAttestation, approver_id: str
+        self, attestation: OxydeRitualAttestation, approver_id: str, *, note: str | None = None,
     ) -> OxydeRitualAttestation:
-        """Approve a sprint-level REVIEW ritual attestation."""
+        """Approve a sprint-level REVIEW ritual attestation, with the
+        approver's optional note (CHT-2359)."""
+        note = (note or "").strip() or None
         ritual = await self._validate_approve_mode_and_pending(
             attestation, expected_trigger=RitualTrigger.EVERY_SPRINT,
         )
 
-        await self._approve_atomic(attestation, approver_id)
+        await self._approve_atomic(attestation, approver_id, note)
 
         await self.settle_sprint_ritual_entries(ritual.project_id, ritual.id)
 
@@ -1840,12 +1873,17 @@ class RitualService:
              "attestation_id": attestation.id},
         )
 
+        await self._tell_attester_of_note(ritual, attestation)
+
         return attestation
 
     async def approve_for_issue(
-        self, attestation: OxydeRitualAttestation, approver_id: str
+        self, attestation: OxydeRitualAttestation, approver_id: str, *, note: str | None = None,
     ) -> OxydeRitualAttestation:
-        """Approve a ticket-level REVIEW ritual attestation."""
+        """Approve a ticket-level REVIEW ritual attestation, with the
+        approver's optional note (CHT-2359). The note changes nothing
+        about what the approval does."""
+        note = (note or "").strip() or None
         # Either ticket-level trigger is acceptable here; we allow both.
         ritual = await self._validate_approve_mode_and_pending(attestation)
         if ritual.trigger not in (
@@ -1859,17 +1897,19 @@ class RitualService:
         ritual_id = attestation.ritual_id
         issue_id = attestation.issue_id
 
-        await self._approve_atomic(attestation, approver_id)
+        await self._approve_atomic(attestation, approver_id, note)
 
         # Emit RITUAL_APPROVED before clearing limbo: the approval is the
         # primary event; intent_cleared (if any) is downstream. The
-        # ritual name goes in new_value, not field_name (field_name is
-        # by convention an issue column name).
+        # ritual name goes in new_value (`chaotic await` matches on it
+        # there), and the approver's note, when there is one, in
+        # field_name, where an INTENT_CANCELED row keeps its reason too.
         try:
             await OxydeIssueActivity.objects.create(
                 issue_id=issue_id,
                 user_id=approver_id,
                 activity_type=ActivityType.RITUAL_APPROVED,
+                field_name=note,
                 new_value=ritual.name,
             )
         except Exception:
@@ -1920,6 +1960,8 @@ class RitualService:
                 "Failed to resolve review-requested inbox entries for ritual=%s issue=%s",
                 ritual_id, issue_id,
             )
+
+        await self._tell_attester_of_note(ritual, attestation)
 
         return attestation
 

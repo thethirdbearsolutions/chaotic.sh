@@ -74,7 +74,7 @@ class WriteScreensTest {
     private val calls = mutableListOf<String>()
 
     private val homeWrites = HomeWrites(
-        onApprove = { calls += "approve:${it.id}" },
+        onApprove = { entry, note -> calls += listOfNotNull("approve", entry.id, note).joinToString(":") },
         onReject = { entry, note -> calls += "reject:${entry.id}:$note" },
         onMarkRead = { calls += "read:${it.id}" },
         onArchive = { calls += "archive:${it.id}" },
@@ -122,6 +122,39 @@ class WriteScreensTest {
 
         assertEquals(listOf("reject:g1:Needs tests"), calls)
         compose.onNodeWithText("Reject CHT-1611?").assertDoesNotExist()
+    }
+
+    /** CHT-2359. */
+    @Test
+    fun aGateOrReviewCanBeApprovedWithANote() {
+        home(HomeState(inbox = InboxSections.of(listOf(gate))))
+
+        compose.onNodeWithText("Approve with a note…").performClick()
+        compose.onNodeWithText("Approve CHT-1611?").assertIsDisplayed()
+        assertEquals(emptyList(), calls)
+        compose.onNodeWithText("Note (optional: the requester gets it)").performTextInput("Option B")
+        compose.onNodeWithText("Approve").performClick()
+
+        assertEquals(listOf("approve:g1:Option B"), calls)
+        compose.onNodeWithText("Approve CHT-1611?").assertDoesNotExist()
+    }
+
+    /** An older server's review takes no note, so none is asked for. */
+    @Test
+    fun noNoteIsOfferedWhereTheApprovalTakesNone() {
+        val approve = InboxAction(InboxAction.APPROVE, "/api/rituals/r1/approve-issue/i1", "none")
+        home(HomeState(inbox = InboxSections.of(listOf(gate.copy(actions = listOf(approve))))))
+
+        compose.onNodeWithText("Approve with a note…").assertDoesNotExist()
+    }
+
+    @Test
+    fun anAnswerShowsWhatWasSaid() {
+        val answer = gate.copy(kind = "review_approved", title = "Ada approved your review", body = "Option B")
+        home(HomeState(inbox = InboxSections.of(listOf(answer.copy(actions = emptyList()), mention.copy(body = "hm")))))
+
+        compose.onNodeWithText("Option B").assertIsDisplayed()
+        compose.onNodeWithText("hm").assertDoesNotExist()
     }
 
     @Test

@@ -227,7 +227,7 @@ def _event_matches_scope(event: dict, scope: dict) -> bool:
                 return False
         elif activity_type == "ritual_approved":
             # RITUAL_APPROVED stores the ritual name in `new_value`
-            # (`field_name` is by convention an issue column name).
+            # (`field_name` holds the approver's note, if any: CHT-2359).
             if event.get("new_value") != rn:
                 return False
         else:

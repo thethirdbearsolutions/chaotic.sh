@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -107,7 +109,12 @@ private fun LazyListScope.section(
     }
     items(entries, key = { it.id }) { entry ->
         SwipeRow(swipeRight = rightAction(entry, actions), swipeLeft = leftAction(entry, actions)) {
-            InboxRow(entry, nowMillis, onOpen = { onOpen(entry) })
+            InboxRow(
+                entry,
+                nowMillis,
+                onOpen = { onOpen(entry) },
+                onApproveWithNote = { actions.onApproveWithNote(entry) },
+            )
         }
         HorizontalDivider()
     }
@@ -236,8 +243,14 @@ private fun BoxScope.SwipeBackground(swipe: Swipe, fromStart: Boolean) {
     }
 }
 
+/** Kinds that carry a person's answer to something you asked. */
+private val ANSWER_KINDS = setOf("review_approved", "gate_rejected")
+
+/** How much of that answer a row shows; the issue has the rest. */
+private const val ANSWER_LINES = 4
+
 @Composable
-private fun InboxRow(entry: InboxEntry, nowMillis: Long, onOpen: () -> Unit) {
+private fun InboxRow(entry: InboxEntry, nowMillis: Long, onOpen: () -> Unit, onApproveWithNote: () -> Unit) {
     val opens = entry.issueId != null
     Row(
         verticalAlignment = Alignment.Top,
@@ -281,11 +294,26 @@ private fun InboxRow(entry: InboxEntry, nowMillis: Long, onOpen: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            // What a person answered is the point of the row (CHT-2359).
+            entry.body?.takeIf { entry.kind in ANSWER_KINDS }?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = ANSWER_LINES,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 kindLabel(entry.kind),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val approve = entry.action(InboxAction.APPROVE)
+            if (approve != null && approve.note != InboxAction.NOTE_NONE) {
+                TextButton(onClick = onApproveWithNote, contentPadding = PaddingValues(0.dp)) {
+                    Text(stringResource(R.string.inbox_approve_with_note))
+                }
+            }
         }
     }
 }

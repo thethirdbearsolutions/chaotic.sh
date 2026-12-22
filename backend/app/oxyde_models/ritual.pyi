@@ -1576,6 +1576,7 @@ class OxydeRitualAttestation(Model):
     artifact_ref: str | None
     approved_by: str | None
     approved_at: datetime | None
+    approval_note: str | None
     ritual_id: str | None
     sprint_id: str | None
     issue_id: str | None
@@ -1602,6 +1603,16 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
     def filter(
         self,
         *args: Any,
+        approval_note: str | None = None,
+        approval_note__contains: str | None = None,
+        approval_note__icontains: str | None = None,
+        approval_note__startswith: str | None = None,
+        approval_note__istartswith: str | None = None,
+        approval_note__endswith: str | None = None,
+        approval_note__iendswith: str | None = None,
+        approval_note__iexact: str | None = None,
+        approval_note__in: list[str] | None = None,
+        approval_note__isnull: bool | None = None,
         approved_at: datetime | None = None,
         approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
@@ -1713,6 +1724,16 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
     def exclude(
         self,
         *args: Any,
+        approval_note: str | None = None,
+        approval_note__contains: str | None = None,
+        approval_note__icontains: str | None = None,
+        approval_note__startswith: str | None = None,
+        approval_note__istartswith: str | None = None,
+        approval_note__endswith: str | None = None,
+        approval_note__iendswith: str | None = None,
+        approval_note__iexact: str | None = None,
+        approval_note__in: list[str] | None = None,
+        approval_note__isnull: bool | None = None,
         approved_at: datetime | None = None,
         approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
@@ -1821,7 +1842,7 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["approved_at", "-approved_at", "approved_by", "-approved_by", "artifact_ref", "-artifact_ref", "attested_at", "-attested_at", "attested_by", "-attested_by", "id", "-id", "issue", "-issue", "issue_id", "-issue_id", "note", "-note", "ritual", "-ritual", "ritual_id", "-ritual_id", "sprint", "-sprint", "sprint_id", "-sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["approval_note", "-approval_note", "approved_at", "-approved_at", "approved_by", "-approved_by", "artifact_ref", "-artifact_ref", "attested_at", "-attested_at", "attested_by", "-attested_by", "id", "-id", "issue", "-issue", "issue_id", "-issue_id", "note", "-note", "ritual", "-ritual", "ritual_id", "-ritual_id", "sprint", "-sprint", "sprint_id", "-sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -1837,7 +1858,7 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["approval_note", "approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -1861,7 +1882,7 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["approval_note", "approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -1869,11 +1890,11 @@ class OxydeRitualAttestationQuery(Query[OxydeRitualAttestation]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["approval_note", "approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"], flat: bool = False) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["approval_note", "approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"], flat: bool = False) -> "OxydeRitualAttestationQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -1997,6 +2018,16 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
     def filter(
         self,
         *args: Any,
+        approval_note: str | None = None,
+        approval_note__contains: str | None = None,
+        approval_note__icontains: str | None = None,
+        approval_note__startswith: str | None = None,
+        approval_note__istartswith: str | None = None,
+        approval_note__endswith: str | None = None,
+        approval_note__iendswith: str | None = None,
+        approval_note__iexact: str | None = None,
+        approval_note__in: list[str] | None = None,
+        approval_note__isnull: bool | None = None,
         approved_at: datetime | None = None,
         approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
@@ -2108,6 +2139,16 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
     def exclude(
         self,
         *args: Any,
+        approval_note: str | None = None,
+        approval_note__contains: str | None = None,
+        approval_note__icontains: str | None = None,
+        approval_note__startswith: str | None = None,
+        approval_note__istartswith: str | None = None,
+        approval_note__endswith: str | None = None,
+        approval_note__iendswith: str | None = None,
+        approval_note__iexact: str | None = None,
+        approval_note__in: list[str] | None = None,
+        approval_note__isnull: bool | None = None,
         approved_at: datetime | None = None,
         approved_at__in: list[datetime] | None = None,
         approved_at__isnull: bool | None = None,
@@ -2216,11 +2257,11 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> OxydeRitualAttestationQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["approval_note", "approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"]) -> OxydeRitualAttestationQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"], flat: bool = False) -> OxydeRitualAttestationQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["approval_note", "approved_at", "approved_by", "artifact_ref", "attested_at", "attested_by", "id", "issue", "issue_id", "note", "ritual", "ritual_id", "sprint", "sprint_id"], flat: bool = False) -> OxydeRitualAttestationQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -2371,6 +2412,7 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
         instance: OxydeRitualAttestation | None = None,
         client: Any | None = None,
         using: str | None = None,
+        approval_note: str | None = None,
         approved_at: datetime | None = None,
         approved_by: str | None = None,
         artifact_ref: str | None = None,

@@ -60,10 +60,11 @@ def _state(entry: OxydeInboxEntry) -> InboxEntryState:
 
 # The approve call for each entry kind that waits on a human decision, and
 # whether it takes a note. A GATE is completed; a REVIEW attestation is
-# approved. Both are rejected the same way, with a required note (CHT-1606).
+# approved. Either takes an optional note (CHT-2359), and both are rejected
+# the same way, with a required one (CHT-1606).
 _APPROVE = {
     InboxEntryKind.GATE_PENDING: ("complete-issue", InboxActionNote.OPTIONAL),
-    InboxEntryKind.REVIEW_REQUESTED: ("approve-issue", InboxActionNote.NONE),
+    InboxEntryKind.REVIEW_REQUESTED: ("approve-issue", InboxActionNote.OPTIONAL),
 }
 
 # A sprint ritual's entry (CHT-2032) has no issue: the call is the
@@ -129,7 +130,7 @@ def _decision_actions(
     segment = _SPRINT_APPROVE.get(mode) if entry.kind == InboxEntryKind.SPRINT_RITUAL else None
     if segment and can_decide and entry.ritual_id and entry.project_id:
         if mode == ApprovalMode.REVIEW:
-            note = InboxActionNote.NONE
+            note = InboxActionNote.OPTIONAL
         else:
             note = InboxActionNote.REQUIRED if note_required else InboxActionNote.OPTIONAL
         actions.append(InboxEntryAction(

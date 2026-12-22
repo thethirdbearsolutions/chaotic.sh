@@ -9331,6 +9331,12 @@ button.stat-card-link:hover .stat-note {
     color: #fca5a5;
 }
 
+/* CHT-2359: an approval that came with a note */
+.badge-inbox-review_approved {
+    background: #14532d;
+    color: #86efac;
+}
+
 .gate-rejection-note,
 .ticket-ritual-rejection {
     font-size: var(--font-sm);

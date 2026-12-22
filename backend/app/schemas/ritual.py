@@ -298,6 +298,19 @@ class RitualAttestationCreate(BaseModel):
     url: str | None = None
 
 
+class RitualApproveCreate(BaseModel):
+    """The body of an approve (CHT-2359). The note is optional: what the
+    approver wants whoever asked to know, such as which option they pick.
+    A blank note is no note, and so is no body at all."""
+
+    note: str | None = Field(default=None, max_length=10_000)
+
+    @field_validator("note")
+    @classmethod
+    def blank_is_none(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
+
+
 class RitualRejectCreate(BaseModel):
     """The body of a reject (CHT-1606). The reason is required: it is what
     the attesting agent reads to know what to fix."""
@@ -370,6 +383,7 @@ class RitualAttestationResponse(HasPrincipals, BaseModel):
     approved_by: str | None
     approved_by_name: str | None = None  # Approver's display name
     approved_at: DateTimeUTC | None
+    approval_note: str | None = None  # What the approver said, if anything (CHT-2359)
     # Who, as a person or an agent (CHT-1500); see app.schemas.principal.
     attester: PrincipalSummary | None = None
     approver: PrincipalSummary | None = None
@@ -495,6 +509,7 @@ class RitualAttestationHistoryItem(HasPrincipals, BaseModel):
     note: str | None = None
     approved_by_name: str | None = None
     approved_at: DateTimeUTC | None = None
+    approval_note: str | None = None  # What the approver said, if anything (CHT-2359)
     # Who, as a person or an agent (CHT-1500); see app.schemas.principal.
     attested_by: str | None = None
     approved_by: str | None = None

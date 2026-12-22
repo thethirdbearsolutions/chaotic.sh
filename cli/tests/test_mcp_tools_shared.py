@@ -1207,6 +1207,15 @@ class TestInboxTools:
         assert result["entries"][0]["body"] == "@agent please look"
         assert result["unread_only"] is True
 
+    @pytest.mark.parametrize("kind", ["review_approved", "gate_rejected"])
+    async def test_a_humans_answer_carries_its_body(self, fake, kind):
+        """CHT-2359: what they wrote is the point, so the compact row has
+        it; other kinds do not grow one."""
+        fake.inbox[0].update(kind=kind, body="Option B, please")
+        rows = (await _tools(fake)["inbox_list"]())["entries"]
+        assert rows[0]["body"] == "Option B, please"
+        assert "body" not in rows[1]
+
     async def test_mark_read_and_mark_all(self, fake):
         entry = await _tools(fake)["inbox_mark_read"]("in-1")
         assert entry["id"] == "in-1" and entry["read_at"] == "now"

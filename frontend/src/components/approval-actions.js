@@ -27,17 +27,19 @@ function dataAttrs(data) {
  * @param {'review'|'gate'} mode the ritual's approval mode
  * @param {object} ctx
  * @param {string} ctx.approveAction delegated action of the primary button
+ * @param {string} [ctx.noteAction] delegated action of "Approve with a note…"
+ *     (reviews only: a sign-off's dialog asks for its note); omitted, no such button
  * @param {string} [ctx.sendBackAction] delegated action of "Send back…"; omitted, no send-back
  * @param {object} [ctx.data] data-* attributes both buttons carry (camelCase keys)
  * @param {boolean} [ctx.busy] the primary step is in flight
  * @param {string} [ctx.size] 'sm' for a compact primary button
- * @param {string} [ctx.sendBackClass] the class of "Send back…": a plain text
+ * @param {string} [ctx.secondaryClass] the class of the other buttons: a plain text
  *     button by default; a row of outlined buttons (the Inbox) passes its own
  * @returns {string[]} the buttons, primary first
  */
 export function renderApprovalActions(mode, {
-    approveAction, sendBackAction = null, data = {}, busy = false, size = '',
-    sendBackClass = 'ticket-gate-text-btn',
+    approveAction, noteAction = null, sendBackAction = null, data = {}, busy = false, size = '',
+    secondaryClass = 'ticket-gate-text-btn',
 } = {}) {
     const attrs = dataAttrs(data);
     const state = busy ? ' aria-disabled="true" aria-busy="true"' : '';
@@ -45,8 +47,11 @@ export function renderApprovalActions(mode, {
     const buttons = [
         `<button type="button" class="${cls}" data-action="${escapeAttr(approveAction)}" ${attrs}${state}>${approvalVerb(mode)}</button>`,
     ];
+    if (noteAction && mode !== 'gate') {
+        buttons.push(`<button type="button" class="${escapeAttr(secondaryClass)}" data-action="${escapeAttr(noteAction)}" ${attrs}${state}>Approve with a note…</button>`);
+    }
     if (sendBackAction) {
-        buttons.push(`<button type="button" class="${escapeAttr(sendBackClass)}" data-action="${escapeAttr(sendBackAction)}" ${attrs}${state}>Send back…</button>`);
+        buttons.push(`<button type="button" class="${escapeAttr(secondaryClass)}" data-action="${escapeAttr(sendBackAction)}" ${attrs}${state}>Send back…</button>`);
     }
     return buttons;
 }

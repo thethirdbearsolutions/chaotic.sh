@@ -68,6 +68,10 @@ describe('renderTicketGatePanel', () => {
         expect(approve.dataset.ritualId).toBe('r-review');
         expect(approve.dataset.issueId).toBe('i1');
         expect(el.querySelector('[data-action="reject-ticket-ritual"]').textContent).toContain('Send back');
+        // CHT-2359: a yes with something to add, beside the one-click yes.
+        const withNote = el.querySelector('[data-action="approve-ticket-ritual-note"]');
+        expect(withNote.textContent).toBe('Approve with a note…');
+        expect(withNote.dataset.ritualName).toBe(approve.dataset.ritualName);
         expect(el.querySelector('.ticket-gate-note').textContent).toContain('All green');
         expect(el.querySelector('.ticket-gate-then').textContent).toBe('Then: sign off on human-qa.');
         expect(el.querySelector('.ticket-gate-list summary').textContent).toBe('1 of 3 rituals done');

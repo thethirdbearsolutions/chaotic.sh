@@ -51,6 +51,17 @@ class TestInboxList:
         assert result.exit_code == 0
         assert 'PRJ-1' in result.output
 
+    @pytest.mark.parametrize("kind", ["review_approved", "gate_rejected"])
+    def test_an_answer_prints_what_the_human_wrote(self, cli_runner, kind):
+        """CHT-2359: the title alone does not say it; other kinds stay short."""
+        from cli.main import cli, client
+
+        client.get_inbox = MagicMock(return_value=[_ENTRY, {**_ENTRY, "kind": kind, "body": "Pick B"}])
+        result = cli_runner.invoke(cli, ['inbox'])
+        assert result.exit_code == 0, result.output
+        assert 'Pick B' in result.output
+        assert 'Did you deploy' not in result.output
+
     def test_list_empty_shows_message(self, cli_runner):
         from cli.main import cli, client
 

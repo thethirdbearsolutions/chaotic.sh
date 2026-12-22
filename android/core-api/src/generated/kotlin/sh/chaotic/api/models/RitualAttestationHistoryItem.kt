@@ -50,6 +50,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param note 
  * @param approvedByName 
  * @param approvedAt 
+ * @param approvalNote 
  * @param attestedBy 
  * @param approvedBy 
  * @param attester 
@@ -102,6 +103,9 @@ data class RitualAttestationHistoryItem (
 
     @SerialName(value = "approved_at")
     val approvedAt: kotlin.String? = null,
+
+    @SerialName(value = "approval_note")
+    val approvalNote: kotlin.String? = null,
 
     @SerialName(value = "attested_by")
     val attestedBy: kotlin.String? = null,

@@ -83,6 +83,9 @@ class OxydeRitualAttestation(Model):
     artifact_ref: str | None = Field(default=None)
     approved_by: str | None = Field(default=None)
     approved_at: DateTimeUTC | None = Field(default=None)
+    # What the approver said when approving a REVIEW attestation, if
+    # anything (CHT-2359). `note` is the attester's.
+    approval_note: str | None = Field(default=None)
 
     @property
     def attester(self):

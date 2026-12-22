@@ -72,6 +72,10 @@
           "http_status"
         ]
       },
+      "inbox_answer_kinds_with_body": [
+        "review_approved",
+        "gate_rejected"
+      ],
       "issue_view_comment_cap": 20,
       "issue_view_fetch_limit": 10000,
       "offset_probe_sort_keys": [
@@ -442,7 +446,7 @@
       }
     },
     "inbox_list": {
-      "description": "List the calling identity's inbox: what is waiting on YOU, newest first.\n\nThis is the human-to-agent handoff channel: an @mention of you in a\ncomment, an assignment, a GATE ritual an admin must complete, a\nREVIEW attestation awaiting approval. Check it when you start work\nand between tasks; nothing else on this surface delivers it. Rows\ncarry `kind`, a `title`, and the issue identifier / document title\nthey point at; `read_at` is null until inbox_mark_read.",
+      "description": "List the calling identity's inbox: what is waiting on YOU, newest first.\n\nThis is the human-to-agent handoff channel: an @mention of you in a\ncomment, an assignment, a GATE ritual an admin must complete, a\nREVIEW attestation awaiting approval. Check it when you start work\nand between tasks; nothing else on this surface delivers it. Rows\ncarry `kind`, a `title`, and the issue identifier / document title\nthey point at; `read_at` is null until inbox_mark_read. A\n`review_approved` or `gate_rejected` row is a human's answer to a\nritual you attested or asked for: its `body` is what they wrote, so\nread it before you carry on.",
       "inputSchema": {
         "properties": {
           "detail": {
