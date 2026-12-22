@@ -770,3 +770,21 @@ class TestServerCaps:
         await _holder(0)
         response = await _signup(client, email="held0@example.com")
         assert response.json()["detail"]["error_code"] == "email_registered_mailed"
+
+
+class TestSignupCapComesFirst:
+    async def test_a_capped_signup_for_a_held_address_mails_nothing(self, client, test_user, outbox, monkeypatch):
+        """CHT-1860 (PR #733 re-review): the per-source signup cap is checked
+        before the address is looked up, so a refused probe neither learns
+        anything nor makes the server mail the holder."""
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            await _signup(client)
+            assert len(outbox.sent) == 1
+            refused = await _signup(client)
+        finally:
+            get_settings.cache_clear()
+        assert refused.status_code == 429
+        assert refused.json()["detail"]["error_code"] == "signup_rate_limited"
+        assert len(outbox.sent) == 1
