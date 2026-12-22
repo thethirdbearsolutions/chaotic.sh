@@ -37,6 +37,7 @@ from ..errors import (
     backend_error_payload,
 )
 from ..estimates import off_scale_warning
+from ..ready import count_wheres, nothing_ready_message, todo_only
 from ..shapes import (
     COMPACT_ISSUE_FIELDS,
     DETAIL_ISSUE_DESC,
@@ -934,7 +935,12 @@ async def issue_ready(
 ) -> dict:
     """List issues that are open, unblocked, and unclaimed -- what you can start right now.
 
-    Open + not-started (backlog/todo) only; excludes anything already
+    Open + not-started only: backlog and todo, or just todo in a project
+    whose `ready_statuses` is `todo` (see project_list). There the backlog
+    is a memory, not a queue: with nothing chosen the list is empty and
+    `message` says so with `backlog_count`. Report that rather than
+    picking from the backlog yourself; a ticket you were asked for by name
+    can still be started with issue_start. Excludes anything already
     in_progress/in_review/done/canceled, and excludes issues with an
     unresolved blocking relation. Priority-sorted (urgent first), then
     oldest first. Unassigned by default -- `mine` restricts to your own
@@ -970,7 +976,46 @@ async def issue_ready(
         include_assigned=include_assigned,
         limit=limit + 1,
     )
-    return listing("issues", issues, limit, COMPACT_ISSUE_FIELDS, detail)
+    result = listing("issues", issues, limit, COMPACT_ISSUE_FIELDS, detail)
+    if not issues:
+        result.update(await _nothing_ready(
+            backend, project_id, team_id, mine=mine, include_assigned=include_assigned,
+        ))
+    return result
+
+
+async def _nothing_ready(
+    backend: Backend, project_id: str | None, team_id: str, *, mine: bool, include_assigned: bool,
+) -> dict:
+    """What an empty issue_ready adds where only todo counts as ready
+    (CHT-2357): ``message`` and ``backlog_count``. Empty elsewhere, and
+    when a lookup fails: the empty list is still the right answer."""
+    try:
+        ids = None
+        if project_id:
+            if not todo_only(await backend.get_project(project_id)):
+                return {}
+        else:
+            ids = [p["id"] for p in await backend.list_projects(team_id, 1000) if todo_only(p)]
+            if not ids:
+                return {}
+        totals = {"todo": 0, "backlog": 0}
+        for status in totals:
+            for where in count_wheres(status, mine=mine, project_ids=ids):
+                answer = await backend.query_issues(
+                    project_id=project_id, team_id=None if project_id else team_id,
+                    where=where, filter_json=None, order=None, limit=1,
+                )
+                totals[status] += answer["total"]
+    except (BackendError, TransportError):
+        return {}
+    return {
+        "message": nothing_ready_message(
+            totals["todo"], totals["backlog"], mine=mine,
+            include_assigned=include_assigned, team_wide=not project_id,
+        ),
+        "backlog_count": totals["backlog"],
+    }
 
 
 async def issue_revisions(

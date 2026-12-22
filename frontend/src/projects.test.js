@@ -1522,6 +1522,7 @@ describe('project settings send only changed fields (CHT-1940)', () => {
         <select id="ps-estimate-scale"><option value="fibonacci">f</option><option value="linear">l</option></select>
         <input type="number" id="ps-default-sprint-budget">
         <select id="ps-unestimated-handling"><option value="default_one_point">d</option></select>
+        <select id="ps-ready-statuses"><option value="backlog_and_todo">b</option><option value="todo">t</option></select>
         <input type="checkbox" id="ps-human-rituals-required">
         <input type="checkbox" id="ps-require-estimate-on-claim">
         <input type="checkbox" id="ps-require-assignee-on-claim">
@@ -1562,6 +1563,19 @@ describe('project settings send only changed fields (CHT-1940)', () => {
     await saveProjectSettingsRules();
     expect(api.updateProject).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalledWith('No changes to save', 'info');
+  });
+
+  it('loads and saves what counts as ready (CHT-2357)', async () => {
+    const chosen = { ...loadedProject, ready_statuses: 'todo' };
+    await openSettings();
+    // A project from a server without the setting shows the default.
+    expect(document.getElementById('ps-ready-statuses').value).toBe('backlog_and_todo');
+    api.updateProject.mockResolvedValue(chosen);
+    api.getProjects.mockResolvedValue([chosen]);
+    document.getElementById('ps-ready-statuses').value = 'todo';
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { ready_statuses: 'todo' });
+    expect(document.getElementById('ps-ready-statuses').value).toBe('todo');
   });
 
   it('an untouched general form sends nothing', async () => {

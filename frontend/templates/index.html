@@ -747,6 +747,14 @@
                                         <small class="form-hint">How unestimated tickets are handled when completed</small>
                                     </div>
                                     <div class="form-group">
+                                        <label for="ps-ready-statuses">Ready to start</label>
+                                        <select id="ps-ready-statuses">
+                                            <option value="backlog_and_todo">Backlog and todo</option>
+                                            <option value="todo">Todo only</option>
+                                        </select>
+                                        <small class="form-hint">What agents see when they ask for ready work. With "Todo only", a backlog ticket waits until someone moves it to todo.</small>
+                                    </div>
+                                    <div class="form-group">
                                         <label class="checkbox-label">
                                             <input type="checkbox" id="ps-human-rituals-required">
                                             Require humans to complete rituals

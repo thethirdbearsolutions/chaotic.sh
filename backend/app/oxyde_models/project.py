@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from app.utils.datetimes import DateTimeUTC
 from oxyde import Model, Field, Index
-from app.enums import EstimateScale, UnestimatedHandling
+from app.enums import EstimateScale, ReadyStatuses, UnestimatedHandling
 from app.oxyde_models.enums import DbEnum
 
 
@@ -38,6 +38,9 @@ class OxydeProject(Model):
     # foreign key (SQLite cannot add one without a table rebuild): a
     # deleted or closed epic is simply not used.
     default_epic_id: str | None = Field(default=None)
+    # CHT-2357: what `issue ready` lists. TODO keeps the backlog out of it,
+    # so a ticket is picked up only once someone has chosen it.
+    ready_statuses: DbEnum(ReadyStatuses) = Field(default=ReadyStatuses.BACKLOG_AND_TODO)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
 

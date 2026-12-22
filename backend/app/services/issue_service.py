@@ -2827,8 +2827,9 @@ class IssueService:
     ) -> list[OxydeIssue]:
         """'What can I start right now' -- Beads' bd-ready equivalent (CHT-1245).
 
-        Open (BACKLOG/TODO), unblocked (no unresolved incoming BLOCKS
-        relation), sorted urgent-first then oldest-first within a
+        Open (BACKLOG/TODO, or TODO alone in a project whose
+        ``ready_statuses`` says so, CHT-2357), unblocked (no unresolved
+        incoming BLOCKS relation), sorted urgent-first then oldest-first within a
         priority tier. ``assignee_id`` is a plain filter, not a
         CLI-flag translator: pass ``None`` for "unassigned only" (the
         default 'ready' semantics -- claimed work isn't ready), a user
@@ -2857,7 +2858,8 @@ class IssueService:
         await self.release_expired_leases(project_id=project_id, team_id=team_id)
 
         conditions = [
-            "i.status IN ('BACKLOG', 'TODO')",
+            # Each issue follows its own project's setting, team-wide too.
+            "(i.status = 'TODO' OR (i.status = 'BACKLOG' AND p.ready_statuses != 'TODO'))",
             # Epics are containers, not startable work (finding 5).
             "i.issue_type != 'EPIC'",
         ]
@@ -2865,11 +2867,10 @@ class IssueService:
         if project_id:
             conditions.append("i.project_id = ?")
             params.append(project_id)
-            from_clause = "FROM issues i"
         else:
             conditions.append("p.team_id = ?")
             params.append(team_id)
-            from_clause = "FROM issues i JOIN projects p ON i.project_id = p.id"
+        from_clause = "FROM issues i JOIN projects p ON i.project_id = p.id"
 
         if assignee_id == "any":
             pass  # --include-assigned: no assignee filter

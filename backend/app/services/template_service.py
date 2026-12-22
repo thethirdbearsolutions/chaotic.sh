@@ -5,7 +5,7 @@ scoped to a team. Snapshot captures a project's active rituals (name,
 prompt, trigger, approval mode, note_required, is_active) and its
 settings (estimate scale, unestimated handling, default sprint budget,
 human_rituals_required, require_estimate_on_claim,
-require_assignee_on_claim, require_epic_on_close). A project's default
+require_assignee_on_claim, require_epic_on_close, ready_statuses). A project's default
 epic is one of its own rows, so it is not portable and not snapshotted.
 
 Apply semantics (idempotent by design):
@@ -62,6 +62,7 @@ _SETTINGS_FIELDS = (
     "require_estimate_on_claim",
     "require_assignee_on_claim",
     "require_epic_on_close",
+    "ready_statuses",
 )
 
 
@@ -129,6 +130,7 @@ class TemplateService:
                     require_estimate_on_claim=project.require_estimate_on_claim,
                     require_assignee_on_claim=project.require_assignee_on_claim,
                     require_epic_on_close=project.require_epic_on_close,
+                    ready_statuses=project.ready_statuses,
                 ).model_dump(mode="json", exclude_unset=True),
             },
         )
@@ -266,6 +268,7 @@ class TemplateService:
                 require_estimate_on_claim=project.require_estimate_on_claim,
                 require_assignee_on_claim=project.require_assignee_on_claim,
                 require_epic_on_close=project.require_epic_on_close,
+                ready_statuses=project.ready_statuses,
             )
             to_set: dict = {}
             for field in _SETTINGS_FIELDS:

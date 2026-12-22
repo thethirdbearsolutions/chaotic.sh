@@ -24,6 +24,7 @@
 package sh.chaotic.api.models
 
 import sh.chaotic.api.models.EstimateScale
+import sh.chaotic.api.models.ReadyStatuses
 import sh.chaotic.api.models.UnestimatedHandling
 
 import kotlinx.serialization.Serializable
@@ -51,6 +52,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param requireAssigneeOnClaim 
  * @param requireEpicOnClose 
  * @param defaultEpicId 
+ * @param readyStatuses 
  */
 @Serializable
 
@@ -93,7 +95,10 @@ data class ProjectUpdate (
     val requireEpicOnClose: kotlin.Boolean? = null,
 
     @SerialName(value = "default_epic_id")
-    val defaultEpicId: kotlin.String? = null
+    val defaultEpicId: kotlin.String? = null,
+
+    @Contextual @SerialName(value = "ready_statuses")
+    val readyStatuses: ReadyStatuses? = null
 
 ) {
 

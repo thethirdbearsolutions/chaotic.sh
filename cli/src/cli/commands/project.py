@@ -13,6 +13,9 @@ def _main():
     return sys.modules['cli.main']
 
 
+READY_LABELS = {"backlog_and_todo": "Backlog and todo", "todo": "Todo only"}
+
+
 def _yes_no(value) -> str:
     return "Yes" if value else "No"
 
@@ -225,6 +228,7 @@ def register(cli):
             f"Require Estimate on Claim: {esc(_yes_no(p.get('require_estimate_on_claim')))}\n"
             f"Require Assignee on Claim: {esc(_yes_no(p.get('require_assignee_on_claim')))}\n"
             f"Require Epic on Close: {esc(_yes_no(p.get('require_epic_on_close')))}\n"
+            f"Ready Statuses: {esc(READY_LABELS.get(p.get('ready_statuses'), 'Backlog and todo'))}\n"
             f"Default Epic: {esc(_default_epic_label(p))}",
             title="Project Details"
         ))
@@ -248,6 +252,9 @@ def register(cli):
     @click.option("--require-epic-on-close/--no-require-epic-on-close", default=None,
                   help="Agents must file a ticket under an epic before closing it "
                        "(the default epic is used when one is set)")
+    @click.option("--ready-statuses", type=click.Choice(list(READY_LABELS), case_sensitive=False),
+                  help="What 'issue ready' lists: todo leaves the backlog out until someone "
+                       "moves a ticket to todo (default: backlog_and_todo)")
     @click.option("--default-epic", metavar="ISSUE",
                   help="Epic (e.g. CHT-12) that new tickets without a parent are filed under")
     @click.option("--no-default-epic", is_flag=True, help="Stop filing new tickets under a default epic")
@@ -255,7 +262,7 @@ def register(cli):
     @_main().handle_error
     def project_update(name, description, color, estimate_scale, default_sprint_budget, no_default_sprint_budget,
                        unestimated_handling, require_estimate_on_claim, require_assignee_on_claim,
-                       require_epic_on_close, default_epic, no_default_epic):
+                       require_epic_on_close, ready_statuses, default_epic, no_default_epic):
         """Update the current project."""
         m = _main()
         if default_epic and no_default_epic:
@@ -282,6 +289,8 @@ def register(cli):
         ):
             if value is not None:
                 data[field] = value
+        if ready_statuses:
+            data["ready_statuses"] = ready_statuses
         if no_default_epic:
             data["default_epic_id"] = None
         elif default_epic:
@@ -291,7 +300,13 @@ def register(cli):
             console.print("[yellow]No updates provided.[/yellow]")
             return
 
-        _client().update_project(m.get_current_project(), **data)
+        updated = _client().update_project(m.get_current_project(), **data)
+        if ready_statuses and updated.get("ready_statuses") != ready_statuses:
+            # An older server ignores a field it does not know.
+            others = " Other changes were saved." if len(data) > 1 else ""
+            raise click.ClickException(
+                f"This server is too old to store --ready-statuses; upgrade it first.{others}"
+            )
         console.print("[green]Project updated.[/green]")
 
     return project

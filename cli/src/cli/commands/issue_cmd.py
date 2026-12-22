@@ -20,6 +20,7 @@ from chaotic_mcp_tools.attachments import (
     removal_note,
     with_attachment_lines,
 )
+from chaotic_mcp_tools.ready import count_wheres, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
 from .ritual_cmd import print_approval_note
@@ -400,6 +401,36 @@ def _comments_after(issue_id: str, *, after=None, since=None, limit=None) -> lis
     return out
 
 
+def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | None:
+    """What an empty `issue ready` says where only todo counts as ready
+    (CHT-2357), or None: a project on the default, or a failed lookup,
+    which must not turn an empty answer into an error."""
+    project_id = scope.get("project_id")
+    # Late-bound like _client(): see team_wide_or_agent_project.
+    APIError = _main().APIError
+    try:
+        ids = None
+        if project_id:
+            if not todo_only(_client().get_project(project_id)):
+                return None
+        else:
+            ids = [p["id"] for p in _client().get_projects(scope["team_id"], limit=1000) if todo_only(p)]
+            if not ids:
+                return None
+        totals = [
+            sum(
+                _client().query_issues(**scope, where=where, limit=1)["total"]
+                for where in count_wheres(status, mine=mine, project_ids=ids)
+            )
+            for status in ("todo", "backlog")
+        ]
+    except (APIError, httpx.HTTPError):
+        return None
+    return nothing_ready_message(
+        *totals, mine=mine, include_assigned=include_assigned, team_wide=not project_id,
+    )
+
+
 def register(cli):
     """Register issue commands on the CLI group."""
 
@@ -646,7 +677,11 @@ def register(cli):
         oldest-first.
 
         Open + not-started (backlog/todo) issues only -- excludes
-        anything already in_progress/in_review/done/canceled. Excludes
+        anything already in_progress/in_review/done/canceled. A project
+        can count only todo as ready ('chaotic project update
+        --ready-statuses todo'); then the backlog is never listed, and an
+        empty answer says how big it is (on stderr with --json). 'issue
+        start' still takes a backlog issue you name. Excludes
         issues with an unresolved blocking relation (a 'blocks' relation
         whose blocker isn't done or canceled). Unassigned by default;
         --mine restricts to your own assigned-but-not-started issues;
@@ -664,9 +699,11 @@ def register(cli):
                 "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
             )
 
+        scope = {"project_id": m.get_current_project()}
         if all_projects:
             # Team-wide; a project-scoped agent gets its own project (CHT-1955).
             def ready(confined_to):
+                nonlocal scope
                 scope = {"project_id": confined_to} if confined_to else {"team_id": m.get_current_team()}
                 return _client().get_ready_issues(
                     **scope, mine=mine, include_assigned=include_assigned, limit=limit,
@@ -675,16 +712,19 @@ def register(cli):
             issues = team_wide_or_agent_project(m.get_current_team(), ready)
         else:
             issues = _client().get_ready_issues(
-                project_id=m.get_current_project(), mine=mine,
-                include_assigned=include_assigned, limit=limit,
+                **scope, mine=mine, include_assigned=include_assigned, limit=limit,
             )
 
+        # An empty page asked for (--limit 0) says nothing about the queue.
+        nothing_chosen = None if issues or limit < 1 else _nothing_ready(scope, mine, include_assigned)
         if m.is_json_output():
+            if nothing_chosen:
+                console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json
             m.output_json(issues)
             return
 
         if not issues:
-            console.print("[yellow]No ready issues.[/yellow]")
+            console.print(f"[yellow]{esc(nothing_chosen or 'No ready issues.')}[/yellow]")
             return
 
         project_keys = {}
