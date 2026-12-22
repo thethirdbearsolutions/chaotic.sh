@@ -209,6 +209,9 @@ class TestRequestTarget:
             ("x=a:token=abc", f"x={REDACTED}"),
             ("x=a|token=abc", f"x={REDACTED}"),
             ("x=(token=abc)", f"x={REDACTED}"),
+            # A JSON-escaped separator (PR #725 re-review, N1).
+            ("x=%7B%22u%22%3A%22%2Fcb%3Fa%3D1%5Cu0026token%3Dabc%22%7D", f"x={REDACTED}"),
+            ("x=%7B%22u%22%3A%22%2Fcb%3Ftoken%5Cu003Dabc%22%7D", f"x={REDACTED}"),
 
             # Separators, a bare secret and repeats.
             ("a=1;token=x&b=2", f"a=1;token={REDACTED}&b=2"),

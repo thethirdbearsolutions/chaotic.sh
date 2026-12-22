@@ -162,12 +162,20 @@ def _is_name_char(ch: str) -> bool:
     return ch.isalnum() or ch in "_-.[]"
 
 
+# A JSON or JavaScript string escape for ``&`` or ``=`` (``\\u0026``,
+# ``\\u003d``): a nested query inside a JSON value carries its separators
+# this way (PR #725 re-review, N1).
+_ESCAPED_SEPARATOR = re.compile(r"\\u00(?:26|3[dD])")
+
+
 def _nested_names(layer: str):
     """The name before each ``=`` in ``layer``: the run of name characters
     just before it, after any whitespace (``token =``, PR #725 review, I1).
     Splitting on ``=`` and walking back from each piece's end keeps the
     work linear; a regex for ``name=`` searched from every position would
     be quadratic on a long run with no ``=``."""
+    if "\\u00" in layer:
+        layer = _ESCAPED_SEPARATOR.sub(lambda m: "&" if m.group(0)[-2:] == "26" else "=", layer)
     for piece in layer.split("=")[:-1]:
         piece = piece.rstrip()
         start = len(piece)
