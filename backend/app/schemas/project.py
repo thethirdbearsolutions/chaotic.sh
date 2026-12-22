@@ -1,6 +1,6 @@
 """Project schemas."""
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.enums import EstimateScale, UnestimatedHandling
+from app.enums import EstimateScale, ReadyStatuses, UnestimatedHandling
 from app.utils import DateTimeUTC
 
 
@@ -20,6 +20,7 @@ class ProjectCreate(BaseModel):
     require_estimate_on_claim: bool = False
     require_assignee_on_claim: bool = False
     require_epic_on_close: bool = False
+    ready_statuses: ReadyStatuses = ReadyStatuses.BACKLOG_AND_TODO
 
 
 class ProjectUpdate(BaseModel):
@@ -39,6 +40,8 @@ class ProjectUpdate(BaseModel):
     require_epic_on_close: bool | None = None
     # An epic's issue id in this project; null clears it (CHT-1900).
     default_epic_id: str | None = None
+    # What `issue ready` lists: "todo" leaves the backlog out (CHT-2357).
+    ready_statuses: ReadyStatuses | None = None
 
 
 class ProjectResponse(BaseModel):
@@ -61,6 +64,7 @@ class ProjectResponse(BaseModel):
     require_assignee_on_claim: bool = False
     require_epic_on_close: bool = False
     default_epic_id: str | None = None
+    ready_statuses: ReadyStatuses = ReadyStatuses.BACKLOG_AND_TODO
     created_at: DateTimeUTC
     updated_at: DateTimeUTC
 
@@ -88,4 +92,16 @@ class ProjectResponse(BaseModel):
                 return UnestimatedHandling[v]
             except KeyError:
                 return UnestimatedHandling(v)
+        return v
+
+    @field_validator("ready_statuses", mode="before")
+    @classmethod
+    def coerce_ready_statuses(cls, v):
+        if isinstance(v, ReadyStatuses):
+            return v
+        if isinstance(v, str):
+            try:
+                return ReadyStatuses[v]
+            except KeyError:
+                return ReadyStatuses(v)
         return v

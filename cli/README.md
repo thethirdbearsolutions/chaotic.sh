@@ -281,7 +281,9 @@ Beads' `bd-ready` equivalent: open (`backlog`/`todo`), unblocked (no
 unresolved `blocks` relation), unassigned by default, priority-sorted
 (`urgent` first, then oldest-first within a tier). Epics are excluded
 -- they're containers for work, not startable work; their sub-issues
-surface individually.
+surface individually. A project can leave its backlog out with
+`chaotic project update --ready-statuses todo`; an empty answer then says
+how big the backlog is.
 
 ```bash
 chaotic issue ready --json                 # unassigned, unblocked, open work

@@ -189,3 +189,67 @@ class TestIssueReadyOutput:
         assert result.exit_code == 0, result.output
         assert "Project" in result.output
         assert "CHT" in result.output
+
+
+class TestNothingChosen:
+    """CHT-2357: where only todo counts as ready, an empty answer says how
+    big the backlog is; everywhere else it is what it was."""
+
+    def _client(self, *, ready_statuses="todo", todo=0, backlog=539):
+        from cli.main import client
+
+        project = {"id": "test-project-123", "key": "ENG"}
+        if ready_statuses:
+            project["ready_statuses"] = ready_statuses
+        client.get_ready_issues = MagicMock(return_value=[])
+        client.get_project = MagicMock(return_value=project)
+        client.get_projects = MagicMock(return_value=[project, {"id": "p2", "key": "OPS"}])
+        client.query_issues = MagicMock(
+            side_effect=lambda **kw: {"total": todo if "status=todo" in kw["where"] else backlog},
+        )
+        return client
+
+    def _run(self, cli_runner, *args):
+        from cli.main import cli
+
+        result = cli_runner.invoke(cli, ["issue", "ready", *args])
+        assert result.exit_code == 0, result.output
+        return result
+
+    def test_says_so_with_the_backlogs_size(self, cli_runner, mock_dependencies):
+        self._client()
+        assert "Nothing is chosen. 539 in the backlog." in self._run(cli_runner).output
+
+    def test_chosen_but_not_free(self, cli_runner, mock_dependencies):
+        self._client(todo=2)
+        output = " ".join(self._run(cli_runner).output.split())
+        assert "Nothing chosen is free to start: 2 in todo, all assigned or blocked. 539 in the backlog." in output
+
+    def test_json_stays_a_list_and_the_sentence_goes_to_stderr(self, cli_runner, mock_dependencies):
+        self._client()
+        result = self._run(cli_runner, "--json")
+        assert result.stdout.strip() == "[]"
+        assert "Nothing is chosen." in result.stderr
+
+    def test_mine_counts_only_mine(self, cli_runner, mock_dependencies):
+        client = self._client(backlog=4)
+        assert "Nothing of yours is chosen. 4 of yours in the backlog." in self._run(cli_runner, "--mine").output
+        assert all("assignee=me" in c[1]["where"] for c in client.query_issues.call_args_list)
+
+    def test_all_projects_counts_the_projects_set_that_way(self, cli_runner, mock_dependencies):
+        client = self._client()
+        assert "Nothing is chosen." in self._run(cli_runner, "--all-projects").output
+        assert all(c[1]["where"].endswith("project=ENG") for c in client.query_issues.call_args_list)
+
+    @pytest.mark.parametrize("setting", [None, "backlog_and_todo"])
+    def test_the_default_says_what_it_always_said(self, cli_runner, mock_dependencies, setting):
+        client = self._client(ready_statuses=setting)
+        assert self._run(cli_runner).output.strip() == "No ready issues."
+        client.query_issues.assert_not_called()
+
+    def test_a_failed_count_is_not_an_error(self, cli_runner, mock_dependencies):
+        from cli.main import APIError
+
+        client = self._client()
+        client.query_issues = MagicMock(side_effect=APIError("boom"))
+        assert "No ready issues." in self._run(cli_runner).output

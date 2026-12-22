@@ -299,7 +299,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/projects/{project_id}/issues/ready
         * List Project Ready Issues
-        * What can I start right now, project-scoped (CHT-1245). New endpoint, path-nested from the start per CHT-1223&#39;s convention -- see module docstring.
+        * What can I start right now, project-scoped (CHT-1245): only &#x60;todo&#x60; in a project whose &#x60;ready_statuses&#x60; is &#x60;todo&#x60; (CHT-2357). New endpoint, path-nested from the start per CHT-1223&#39;s convention -- see module docstring.
          * @param projectId  
          * @param mine  (optional, default to false)
          * @param includeAssigned  (optional, default to false)
@@ -575,7 +575,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/teams/{team_id}/issues/ready
         * List Team Ready Issues
-        * What can I start right now, team-wide -- &#x60;&#x60;--all-projects&#x60;&#x60; (CHT-1245).
+        * What can I start right now, team-wide -- &#x60;&#x60;--all-projects&#x60;&#x60; (CHT-1245). Each project&#39;s own &#x60;ready_statuses&#x60; applies.
          * @param teamId  
          * @param mine  (optional, default to false)
          * @param includeAssigned  (optional, default to false)

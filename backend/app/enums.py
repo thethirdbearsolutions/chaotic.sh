@@ -178,6 +178,12 @@ class UnestimatedHandling(str, Enum):
     BLOCK_UNTIL_ESTIMATED = "block_until_estimated"  # Block completion
 
 
+class ReadyStatuses(str, Enum):
+    """Which not-started statuses `issue ready` lists (CHT-2357)."""
+    BACKLOG_AND_TODO = "backlog_and_todo"  # Everything filed and not started
+    TODO = "todo"  # Only what someone moved to todo
+
+
 # --- Ticket limbo enums ---
 
 class LimboType(str, Enum):

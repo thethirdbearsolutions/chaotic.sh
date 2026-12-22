@@ -18,6 +18,7 @@ from app.enums import (
     ApprovalMode,
     EstimateScale,
     RitualTrigger,
+    ReadyStatuses,
     UnestimatedHandling,
 )
 from app.schemas.ritual import _coerce_enum
@@ -105,6 +106,7 @@ class TemplateSettings(BaseModel):
     require_estimate_on_claim: bool | None = None
     require_assignee_on_claim: bool | None = None
     require_epic_on_close: bool | None = None
+    ready_statuses: ReadyStatuses | None = None
 
     @field_validator("estimate_scale", mode="before")
     @classmethod
@@ -119,6 +121,13 @@ class TemplateSettings(BaseModel):
         if v is None:
             return None
         return _coerce_enum(UnestimatedHandling, v)
+
+    @field_validator("ready_statuses", mode="before")
+    @classmethod
+    def coerce_ready_statuses(cls, v):
+        if v is None:
+            return None
+        return _coerce_enum(ReadyStatuses, v)
 
 
 class TemplateBody(BaseModel):

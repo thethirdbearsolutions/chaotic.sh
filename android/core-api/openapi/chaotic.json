@@ -9114,7 +9114,7 @@
           "nested-aliases"
         ],
         "summary": "List Project Ready Issues",
-        "description": "What can I start right now, project-scoped (CHT-1245). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
+        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
         "operationId": "list_project_ready_issues_api_projects__project_id__issues_ready_get",
         "security": [
           {
@@ -9200,7 +9200,7 @@
           "nested-aliases"
         ],
         "summary": "List Team Ready Issues",
-        "description": "What can I start right now, team-wide -- ``--all-projects`` (CHT-1245).",
+        "description": "What can I start right now, team-wide -- ``--all-projects``\n(CHT-1245). Each project's own `ready_statuses` applies.",
         "operationId": "list_team_ready_issues_api_teams__team_id__issues_ready_get",
         "security": [
           {
@@ -16944,6 +16944,10 @@
             "type": "boolean",
             "title": "Require Epic On Close",
             "default": false
+          },
+          "ready_statuses": {
+            "$ref": "#/components/schemas/ReadyStatuses",
+            "default": "backlog_and_todo"
           }
         },
         "type": "object",
@@ -17058,6 +17062,10 @@
               }
             ],
             "title": "Default Epic Id"
+          },
+          "ready_statuses": {
+            "$ref": "#/components/schemas/ReadyStatuses",
+            "default": "backlog_and_todo"
           },
           "created_at": {
             "type": "string",
@@ -17237,6 +17245,16 @@
               }
             ],
             "title": "Default Epic Id"
+          },
+          "ready_statuses": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadyStatuses"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17792,6 +17810,15 @@
         ],
         "title": "QueryRow",
         "description": "One filter row: ``field op values``."
+      },
+      "ReadyStatuses": {
+        "type": "string",
+        "enum": [
+          "backlog_and_todo",
+          "todo"
+        ],
+        "title": "ReadyStatuses",
+        "description": "Which not-started statuses `issue ready` lists (CHT-2357)."
       },
       "RitualApproveCreate": {
         "properties": {

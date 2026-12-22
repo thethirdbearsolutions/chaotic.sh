@@ -323,3 +323,33 @@ class TestProjectEpicKnobs:
         assert "Require Epic on Close: Yes" in result.output
         assert "Require Assignee on Claim: No" in result.output
         assert "CHT-12 Goal" in result.output
+
+
+class TestProjectReadyStatuses:
+    """CHT-2357: what counts as ready."""
+
+    def test_update_sends_it(self, cli_runner):
+        from cli.main import cli, client
+
+        client.update_project = MagicMock(return_value={"ready_statuses": "todo"})
+        result = cli_runner.invoke(cli, ['project', 'update', '--ready-statuses', 'todo'])
+        assert result.exit_code == 0, result.output
+        client.update_project.assert_called_once_with('test-project-123', ready_statuses='todo')
+
+    def test_an_older_server_that_ignored_it_is_an_error(self, cli_runner):
+        from cli.main import cli, client
+
+        client.update_project = MagicMock(return_value={"name": "P"})
+        result = cli_runner.invoke(cli, ['project', 'update', '--ready-statuses', 'todo', '--name', 'P'])
+        assert result.exit_code == 1
+        assert "too old" in result.output and "Other changes were saved" in result.output
+
+    @pytest.mark.parametrize("stored, shown", [
+        ("todo", "Ready Statuses: Todo only"), (None, "Ready Statuses: Backlog and todo"),
+    ])
+    def test_show(self, cli_runner, mock_project, stored, shown):
+        from cli.main import cli, client
+
+        client.get_project = MagicMock(return_value={**mock_project, "ready_statuses": stored})
+        result = cli_runner.invoke(cli, ['project', 'show'])
+        assert shown in result.output

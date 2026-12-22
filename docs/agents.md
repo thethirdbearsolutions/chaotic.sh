@@ -31,8 +31,9 @@ chaotic issue ready --all-projects --json        # team-wide instead of current 
 
 An issue is "ready" when all of the following hold:
 
-- **Open and not started**: status is `backlog` or `todo`. Anything
-  `in_progress`, `in_review`, `done`, or `canceled` is excluded.
+- **Open and not started**: status is `backlog` or `todo`, or only `todo`
+  in a project set that way (next section). Anything `in_progress`,
+  `in_review`, `done`, or `canceled` is excluded.
 - **Unassigned** (the default) — pass `--mine` to see your own
   assigned-but-not-started backlog instead, or `--include-assigned` to
   widen the query to every assignee.
@@ -50,8 +51,31 @@ up next.
 
 This is the CLI's Beads-`bd-ready`-equivalent and the first command an
 agent should shell out to when looking for work, before touching
-`issue list`'s many filter flags. Available via the CLI as of CHT-1245;
-not yet exposed as an MCP tool -- see the MCP section below.
+`issue list`'s many filter flags. The MCP tool is `issue_ready`.
+
+### Only what someone chose: `ready_statuses`
+
+By default, filing a ticket puts it in the ready list. A project with a
+large backlog can make ready a choice instead (CHT-2357):
+
+```bash
+chaotic project update --ready-statuses todo              # ready = todo only
+chaotic project update --ready-statuses backlog_and_todo  # the default
+```
+
+With `todo`, a backlog ticket is never listed as ready; moving it to
+`todo` puts it there. `--mine`, `--include-assigned` and the REST routes
+follow the same setting, and `--all-projects` applies each project's own.
+
+- **Nothing chosen**: the list is empty, and Chaotic says so with the size
+  of the backlog, for example "Nothing is chosen. 539 in the backlog."
+  With `--json` the output is still `[]` and the sentence goes to stderr;
+  `issue_ready` returns it as `message`, with `backlog_count`. Don't pick
+  from the backlog yourself: tell whoever chooses the work.
+- **Named tickets still start**: `issue start ENG-123` works on a backlog
+  ticket. Naming it is choosing it.
+- **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
+  in the MCP `project_list` rows and in `GET /api/projects/{id}`.
 
 ## Claim leases
 

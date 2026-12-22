@@ -191,7 +191,8 @@ async def list_project_ready_issues(
     include_assigned: bool = False,
     limit: LimitParam = 50,
 ):
-    """What can I start right now, project-scoped (CHT-1245). New
+    """What can I start right now, project-scoped (CHT-1245): only `todo`
+    in a project whose `ready_statuses` is `todo` (CHT-2357). New
     endpoint, path-nested from the start per CHT-1223's convention --
     see module docstring."""
     return await _issues.list_ready_issues(
@@ -209,7 +210,8 @@ async def list_team_ready_issues(
     include_assigned: bool = False,
     limit: LimitParam = 50,
 ):
-    """What can I start right now, team-wide -- ``--all-projects`` (CHT-1245)."""
+    """What can I start right now, team-wide -- ``--all-projects``
+    (CHT-1245). Each project's own `ready_statuses` applies."""
     return await _issues.list_ready_issues(
         current_user, team_id=team_id,
         mine=mine, include_assigned=include_assigned, limit=limit,

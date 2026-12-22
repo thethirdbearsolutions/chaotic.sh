@@ -744,6 +744,8 @@ function readRulesSettings() {
   if (requireAssignee) data.require_assignee_on_claim = requireAssignee.checked;
   const requireEpic = document.getElementById('ps-require-epic-on-close');
   if (requireEpic) data.require_epic_on_close = requireEpic.checked;
+  const ready = document.getElementById('ps-ready-statuses');
+  if (ready) data.ready_statuses = ready.value;
   // Disabled until the epics load: then the setting is left alone.
   const defaultEpic = document.getElementById('ps-default-epic');
   if (defaultEpic && !defaultEpic.disabled) data.default_epic_id = defaultEpic.value || null;
@@ -775,6 +777,7 @@ const SETTINGS_CONTROLS = {
   require_estimate_on_claim: 'ps-require-estimate-on-claim',
   require_assignee_on_claim: 'ps-require-assignee-on-claim',
   require_epic_on_close: 'ps-require-epic-on-close',
+  ready_statuses: 'ps-ready-statuses',
 };
 
 /**
@@ -822,6 +825,8 @@ function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
   document.getElementById('ps-require-estimate-on-claim').checked = project.require_estimate_on_claim === true;
   setCheckedIfPresent('ps-require-assignee-on-claim', project.require_assignee_on_claim === true);
   setCheckedIfPresent('ps-require-epic-on-close', project.require_epic_on_close === true);
+  const ready = document.getElementById('ps-ready-statuses');
+  if (ready) ready.value = project.ready_statuses || 'backlog_and_todo';
 
   loadedGeneral = readGeneralSettings();
   loadedRules = readRulesSettings();

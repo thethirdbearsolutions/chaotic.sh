@@ -16,7 +16,8 @@ async def project_list(
     detail: Annotated[bool, Field(description=DETAIL_PROJECT_DESC)] = False,
 ) -> dict:
     """List the projects in your team: key, name, issue count, and the
-    budget/ritual settings that govern work in each.
+    budget/ritual settings that govern work in each. `ready_statuses` is
+    what issue_ready lists there: `backlog_and_todo` or only `todo`.
 
     The one call that answers "what projects exist" -- every other tool
     takes a `project` filter but none enumerate them. Scoped to the

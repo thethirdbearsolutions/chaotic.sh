@@ -71,6 +71,7 @@ class ProjectService:
                 require_estimate_on_claim=project_in.require_estimate_on_claim,
                 require_assignee_on_claim=project_in.require_assignee_on_claim,
                 require_epic_on_close=project_in.require_epic_on_close,
+                ready_statuses=project_in.ready_statuses,
             )
         except IntegrityError:
             existing = await self.get_by_key(team_id, project_in.key)
@@ -137,6 +138,7 @@ class ProjectService:
         for field in (
             "human_rituals_required", "require_estimate_on_claim",
             "require_assignee_on_claim", "require_epic_on_close",
+            "ready_statuses",
         ):
             if field in update_data and update_data[field] is None:
                 del update_data[field]
