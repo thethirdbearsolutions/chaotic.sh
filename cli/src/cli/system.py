@@ -34,10 +34,9 @@ from pathlib import Path
 from typing import Literal
 
 import click
-from rich.console import Console
 from rich.markup import escape
 
-from .markup import esc
+from .markup import LineConsole, esc
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, set_api_url
 from . import server_settings
@@ -87,7 +86,7 @@ def validate_host(host: str) -> bool:
         return True
     return False
 
-console = Console()
+console = LineConsole()  # plain lines copy whole, as the shared console's (CHT-2211)
 
 
 def _display_host(host: str) -> str:
@@ -5454,7 +5453,7 @@ def _settings_problems(server_info: dict) -> tuple[list[str], list[str]]:
 
 def _print_problems(errors: list[str], warnings: list[str]) -> None:
     for error in errors:
-        console.print(f"[red]Error:[/red] {escape(error)}")
+        console.print(f"[red]Error:[/red] {escape(error)}", soft_wrap=True)
     for warning in warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 

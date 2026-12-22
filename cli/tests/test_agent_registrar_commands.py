@@ -335,8 +335,10 @@ class TestKeyHintNeverWraps:
 
     def _assert_whole(self, output):
         lines = output.splitlines()
-        # The narrow console really was in effect: other text wrapped.
-        assert "API Key (save this - it won't be shown again!):" not in lines
+        # The narrow console really was in effect (PR #730 re-review, N3):
+        # plain lines no longer wrap (CHT-2211), so check its width.
+        from cli.commands.shared import console
+        assert console._stdout_console.width == 40
         assert f"  chaotic auth set-key {self.KEY}" in lines
         assert self.KEY in lines
 
@@ -345,8 +347,8 @@ class TestKeyHintNeverWraps:
         client.create_team_agent = MagicMock(return_value={"id": "a", "name": "bot", "api_key": self.KEY})
         with self._narrow():
             result = cli_runner.invoke(cli, ["agent", "create", "bot"])
-        assert result.exit_code == 0, result.output
-        self._assert_whole(result.output)
+            assert result.exit_code == 0, result.output
+            self._assert_whole(result.output)
 
     def test_agent_key_create(self, cli_runner):
         from cli.main import cli, client
@@ -354,8 +356,8 @@ class TestKeyHintNeverWraps:
         client.create_agent_key = MagicMock(return_value={"key": self.KEY})
         with self._narrow():
             result = cli_runner.invoke(cli, ["agent", "keys", "create", "bot"])
-        assert result.exit_code == 0, result.output
-        self._assert_whole(result.output)
+            assert result.exit_code == 0, result.output
+            self._assert_whole(result.output)
 
 
 def test_agent_create_help_keeps_its_examples_on_their_own_lines(cli_runner):
@@ -372,5 +374,5 @@ def test_auth_keys_create_key_never_wraps(cli_runner):
     client.create_api_key = MagicMock(return_value={"name": "laptop", "key": t.KEY})
     with t._narrow():
         result = cli_runner.invoke(cli, ["auth", "keys", "create", "laptop"])
-    assert result.exit_code == 0, result.output
-    t._assert_whole(result.output)
+        assert result.exit_code == 0, result.output
+        t._assert_whole(result.output)

@@ -434,7 +434,7 @@ def register(cli):
 
         # Check if note is required (reject empty/whitespace-only notes)
         if rit.get("note_required", True) and not (note and note.strip()):
-            console.print("[red]Error: Attestation requires a note.[/red]")
+            console.print("[red]Error: Attestation requires a note.[/red]", soft_wrap=True)
             console.print()
             console.print(f"[bold]This ritual asks:[/bold] \"{esc(rit['prompt'])}\"")
             console.print()

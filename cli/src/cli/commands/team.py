@@ -608,7 +608,7 @@ def register(cli):
                 m.output_json({"error": str(e), "error_code": "invitation_pending",
                                "invitation_id": inv_id, "hint": hint})
             else:
-                console.print(f"[red]Error: {esc(str(e))}[/red]")
+                console.print(f"[red]Error: {esc(str(e))}[/red]", soft_wrap=True)
                 console.print(f"[yellow]{esc(hint)}[/yellow]")
             raise SystemExit(1)
         invitation = invitation if isinstance(invitation, dict) else {}

@@ -145,14 +145,14 @@ def register(cli):
 
         # Reject "default" — it maps to config.json, not default.json
         if name == "default":
-            console.print("[red]Error: 'default' is reserved (it maps to config.json).[/red]")
+            console.print("[red]Error: 'default' is reserved (it maps to config.json).[/red]", soft_wrap=True)
             console.print("[dim]Use a descriptive name like 'claude' or 'codex'.[/dim]")
             raise SystemExit(1)
 
         # Check if profile already exists
         existing = m.list_profiles()
         if name in existing:
-            console.print(f"[red]Error: Profile '{esc(name)}' already exists.[/red]")
+            console.print(f"[red]Error: Profile '{esc(name)}' already exists.[/red]", soft_wrap=True)
             raise SystemExit(1)
 
         # Validate the name by attempting to resolve the config file path
@@ -160,7 +160,7 @@ def register(cli):
             m.set_profile(name)
             m.get_global_config_file()
         except m.ProfileError as e:
-            console.print(f"[red]Error: {esc(e)}[/red]")
+            console.print(f"[red]Error: {esc(e)}[/red]", soft_wrap=True)
             raise SystemExit(1)
         finally:
             m.set_profile(None)
@@ -177,7 +177,7 @@ def register(cli):
         try:
             m.save_global_config(config)
         except (OSError, PermissionError) as e:
-            console.print(f"[red]Error writing profile: {esc(e)}[/red]")
+            console.print(f"[red]Error writing profile: {esc(e)}[/red]", soft_wrap=True)
             raise SystemExit(1)
         finally:
             m.set_profile(None)
@@ -200,7 +200,7 @@ def register(cli):
         if name not in existing and name not in m.non_file_profiles():
             if m.is_json_output():
                 m.output_json({"error": f"Profile '{name}' not found.", "error_code": "profile_not_found"})
-            console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
+            console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]", soft_wrap=True)
             console.print(f"[dim]Available profiles: {esc(', '.join(existing) if existing else 'none')}[/dim]")
             raise SystemExit(1)
 
@@ -235,7 +235,7 @@ def register(cli):
 
         # Reject "default" — it maps to config.json, not default.json
         if name == "default":
-            console.print("[red]Error: Cannot delete 'default' profile (it maps to config.json).[/red]")
+            console.print("[red]Error: Cannot delete 'default' profile (it maps to config.json).[/red]", soft_wrap=True)
             raise SystemExit(1)
 
         # Check profile exists
@@ -249,13 +249,13 @@ def register(cli):
                     raise m.not_a_file_error(m.get_global_config_file())
                 finally:
                     m.set_profile(None)
-            console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]")
+            console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]", soft_wrap=True)
             raise SystemExit(1)
 
         # Prevent deleting the active profile
         current = m.get_effective_profile()
         if name == current:
-            console.print(f"[red]Error: Cannot delete the active profile '{esc(name)}'.[/red]")
+            console.print(f"[red]Error: Cannot delete the active profile '{esc(name)}'.[/red]", soft_wrap=True)
             console.print("[dim]Switch to a different profile first.[/dim]")
             raise SystemExit(1)
 
@@ -264,7 +264,7 @@ def register(cli):
         try:
             config_file = m.get_global_config_file()
         except m.ProfileError as e:
-            console.print(f"[red]Error: {esc(e)}[/red]")
+            console.print(f"[red]Error: {esc(e)}[/red]", soft_wrap=True)
             raise SystemExit(1)
         finally:
             m.set_profile(None)

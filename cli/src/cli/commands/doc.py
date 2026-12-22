@@ -56,7 +56,7 @@ def _stale_current_project(m, team_id: str):
     if m.is_json_output():
         m.output_json({"error": message, "error_code": STALE_CURRENT_PROJECT})
     else:
-        console.print(f"[red]Error: {esc(message)}[/red]")
+        console.print(f"[red]Error: {esc(message)}[/red]", soft_wrap=True)
     raise SystemExit(1)
 
 

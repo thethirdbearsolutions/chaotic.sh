@@ -1283,3 +1283,68 @@ def test_sprint_create_json_warns_on_stderr_only():
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["name"] == "Sprint 2"
     assert "ignored" in result.stderr
+def test_a_long_error_is_not_wrapped_mid_command(cli_runner, monkeypatch):
+    """CHT-2211: Rich hard-wrapped `Error: …` at the terminal width, so the
+    suggested command in an arrears refusal came out split across lines and
+    a copied command carried the line break into the shell."""
+    from cli.main import APIError, cli, client
+    from cli.commands.shared import console
+
+    # Pin the width (Rich reads COLUMNS once, at import: PR #730 review, M1).
+    monkeypatch.setattr(console._stdout_console, "_width", 80)
+    message = (
+        "Sprint 'Sprint 30' is over budget (in arrears by 3 points). "
+        "Run `chaotic sprint close 0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f --project APP` to start the next one."
+    )
+    client.get_current_sprint = MagicMock(side_effect=APIError(message))
+    with patch('cli.main.get_current_project', return_value='test-project-123'):
+        result = cli_runner.invoke(cli, ['sprint', 'current'])
+
+    assert result.exit_code == 1
+    assert f"Error: {message}" in result.output
+
+
+
+@pytest.mark.parametrize("width", [40, 80])
+def test_hints_and_warnings_print_unwrapped_too(cli_runner, monkeypatch, width):
+    """PR #730 review, I1-I3: not only `Error:` lines. Every plain line the
+    CLI prints, a hint naming a command or a warning, copies in one piece."""
+    from cli.commands.shared import console
+
+    monkeypatch.setattr(console._stdout_console, "_width", width)
+    with console._stdout_console.capture() as captured:
+        console.print("Run `chaotic sprint close 0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f --project APP` to continue.")
+    assert captured.get().count("\n") == 1
+
+
+def test_not_authenticated_hint_prints_unwrapped(cli_runner, monkeypatch):
+    """PR #730 review, I1: the not-signed-in hint is printed outside
+    handle_error, and was still broken mid-command."""
+    from cli.main import cli
+    from cli.commands.shared import console
+
+    monkeypatch.setattr(console._stdout_console, "_width", 40)
+    with patch('cli.main.get_token', return_value=None), patch('cli.main.get_api_key', return_value=None):
+        result = cli_runner.invoke(cli, ['sprint', 'current'])
+    assert result.exit_code != 0
+    # The whole hint, on one line (PR #730 re-review, N2).
+    hint = next(line for line in result.output.splitlines() if "chaotic auth" in line)
+    assert len(hint) > 40, hint
+
+
+def test_panels_and_markdown_still_lay_out_to_the_width(monkeypatch):
+    """PR #730 re-review, N1: soft wrap applies to plain lines only. A
+    Panel or Markdown wraps to the width and loses nothing."""
+    from rich.markdown import Markdown
+    from rich.panel import Panel
+
+    from cli.commands.shared import console
+
+    monkeypatch.setattr(console._stdout_console, "_width", 40)
+    long = "a long issue title that is much wider than forty columns and ends here"
+    for renderable in (Panel(long), Markdown(f"- {long}")):
+        with console._stdout_console.capture() as captured:
+            console.print(renderable)
+        text = " ".join(captured.get().replace("│", " ").replace("•", " ").split())
+        assert "ends here" in text, captured.get()
+        assert all(len(line) <= 40 for line in captured.get().splitlines())
