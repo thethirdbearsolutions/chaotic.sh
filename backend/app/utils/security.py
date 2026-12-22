@@ -75,13 +75,14 @@ _dummy_hashes: dict[int, str] = {}
 
 
 def dummy_password_hash() -> str:
-    """A real bcrypt hash of nothing anyone knows, at the configured
-    rounds: what a sign-in for an unknown address is checked against, so
+    """A real bcrypt hash at the configured rounds: what a sign-in for an unknown address is checked against, so
     it costs as long as a wrong password and its timing doesn't say
     whether the address has an account (PR #724 review, M2)."""
     rounds = get_settings().bcrypt_rounds
     if rounds not in _dummy_hashes:
-        _dummy_hashes[rounds] = get_password_hash(os.urandom(16).hex())
+        # Not a secret: what it checks against is thrown away, so a
+        # password that matches it signs nobody in.
+        _dummy_hashes[rounds] = get_password_hash("no account has this password")
     return _dummy_hashes[rounds]
 
 
