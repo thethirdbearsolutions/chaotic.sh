@@ -22,7 +22,7 @@ const sources = [path.join(root, 'templates', 'index.html'), ...modules(path.joi
 // A <button ...> whose content is only a multiplication or cross sign, in
 // any spelling (PR #728 review, F1 and F5). Quoted attribute values may
 // hold `>` (an arrow function in a handler), so they are skipped whole.
-const CROSS = '(?:×|&times;|&#215;|&#x[dD]7;|✕|✖|⨯)';
+const CROSS = '(?:×|&times;|&#0*215;|&#[xX]0*[dD]7;|✕|✖|⨯)\\uFE0F?';
 const ICON_ONLY_CLOSE = new RegExp(`<button\\b((?:[^>"']|"[^"]*"|'[^']*')*)>\\s*${CROSS}\\s*</button>`, 'g');
 
 function iconOnlyCloseButtons(text) {
@@ -38,7 +38,7 @@ describe('icon-only × buttons have an accessible name (CHT-2197)', () => {
     for (const file of sources) {
         it(`${path.relative(root, file)}`, () => {
             const missing = iconOnlyCloseButtons(fs.readFileSync(file, 'utf-8'))
-                .filter((tag) => !/\baria-label="\s*[^"\s][^"]*"/.test(tag));
+                .filter((tag) => !/\saria-label="\s*[^"\s][^"]*"/.test(tag));
             expect(missing).toEqual([]);
         });
     }
@@ -65,7 +65,12 @@ describe('icon-only × buttons have an accessible name (CHT-2197)', () => {
             '<button onclick="(e) => go(e)" aria-label="A">&#215;</button>',
             '<button type="button">&#xd7;</button>',
             '<button>✕</button>',
+            '<button>&times;</button>', '<button>✖\uFE0F</button>', '<button>⨯</button>',
+            '<button>&#XD7;</button>', '<button>&#0215;</button>',
         ].join('');
-        expect(iconOnlyCloseButtons(probe)).toHaveLength(3);
+        expect(iconOnlyCloseButtons(probe)).toHaveLength(8);
+        expect(iconOnlyCloseButtons('<button>Close</button><span>×</span>')).toHaveLength(0);
+        // A data- attribute is not a name (PR #728 re-review, N2).
+        expect(/\saria-label="\s*[^"\s][^"]*"/.test('<button data-aria-label="x">×</button>')).toBe(false);
     });
 });
