@@ -18,6 +18,14 @@ REGISTRAR_HEADER = "X-Chaotic-Registrar-Key"
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
+
+def owner_label(agent: dict) -> str:
+    """The Owner cell of `agent list`: the parent's name, marked
+    "(inherited)" when the agent passed to them from a member who left;
+    they manage it only while a team owner or admin (CHT-2200)."""
+    owner = agent.get("parent_user_name", "Unknown")
+    return f"{owner} (inherited)" if agent.get("parent_inherited_at") else owner
+
 def _header_mode() -> bool:
     """Does a proxy supply the registrar key (CHT-1906)? A bad setting
     reads as no here; the request that needs it reports it."""
@@ -362,11 +370,7 @@ def register(cli):
                 # under its name: the table has no width for a column.
                 handle_markup = f"[dim]@{esc(a['mention_handle'])}[/dim]"
                 name_markup = f"{name_markup}\n    {handle_markup}" if nested else f"{name_markup}\n{handle_markup}"
-            owner = a.get("parent_user_name", "Unknown")
-            if a.get("parent_inherited_at"):
-                # Passed on from a member who left (CHT-2200): the owner
-                # manages it only while a team owner or admin.
-                owner = f"{owner} (inherited)"
+            owner = owner_label(a)
             created_at = a["created_at"][:10]
             table.add_row(agent_id, markup(name_markup), scope, kind, owner, created_at)
 
