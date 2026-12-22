@@ -97,6 +97,7 @@ def _no_socket_activation_by_default(monkeypatch, tmp_path_factory):
     gate_dir = tmp_path_factory.mktemp("gate")
     monkeypatch.setattr(system, "DEPLOY_GATE", gate_dir / "deploy.lock")
     monkeypatch.setattr(system, "DEPLOY_HOLD", gate_dir / "deploy.hold")
+    monkeypatch.setattr(system, "STOPPED_BY_HAND", gate_dir / "stopped-by-hand")
     # A developer's own socket-activated install must not make older
     # tests take the gated paths (PR #510 review).
     monkeypatch.setattr(system, "get_socket_file_path", lambda: gate_dir / "no-such.socket")

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -81,4 +82,27 @@ def get_version_info(repo_root: str, frontend_dir: str) -> dict:
         # The rich comment editor, loaded by app.bundle.js on demand (CHT-2028).
         "editor_hash": asset_cache_buster(os.path.join(static, "js", "editor.bundle.js")),
         "css_hash": asset_cache_buster(os.path.join(static, "css", "style.css")),
+    }
+
+
+_AUTO_UPGRADE_OUTCOMES = ("waiting", "running", "upgraded", "nothing_new", "held", "skipped", "failed")
+
+
+def last_auto_upgrade(database: str | None) -> dict | None:
+    """How this server's last unattended upgrade went (CHT-1461), from the
+    file `chaotic system upgrade --unattended` leaves beside the database
+    (cli/src/cli/auto_upgrade.py). None when there is none. Only the known
+    fields, as short strings: the endpoint is unauthenticated."""
+    if database is None:
+        return None
+    try:
+        with open(os.path.join(os.path.dirname(database), "auto-upgrade.json")) as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("outcome") not in _AUTO_UPGRADE_OUTCOMES:
+        return None
+    return {
+        key: value[:1000] if isinstance(value := record.get(key), str) else None
+        for key in ("outcome", "at", "from_commit", "to_commit", "reason")
     }

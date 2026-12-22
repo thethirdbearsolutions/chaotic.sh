@@ -1,7 +1,7 @@
 """System commands for self-hosted server management.
 
 The system commands manage the lifecycle of a local Chaotic server installation:
-install, status, start, stop, reconfigure, config, logs, upgrade, backup, audit.
+install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, audit.
 
 There is no standalone `migrate` command -- migrations run automatically
 inside install/upgrade -- and no `uninstall` command.
@@ -38,8 +38,8 @@ from rich.markup import escape
 
 from .markup import LineConsole, esc
 
-from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, set_api_url
-from . import server_settings
+from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
+from . import auto_upgrade, server_settings
 from .server_settings import SETTINGS_KEY, stored_settings
 
 
@@ -146,6 +146,9 @@ DEPLOY_GATE = GLOBAL_CONFIG_DIR / "deploy.lock"
 # leaves the server down, as it did before CHT-1970, never running a
 # half-checked-out tree (PR #510 review). `chaotic system start` clears it.
 DEPLOY_HOLD = GLOBAL_CONFIG_DIR / "deploy.hold"
+# Left by `chaotic system stop`, removed by any start: a server stopped on
+# purpose, which an unattended upgrade leaves alone (CHT-1461).
+STOPPED_BY_HAND = GLOBAL_CONFIG_DIR / "stopped-by-hand"
 # How long an activation may wait at the gate: the upgrade's window, with
 # room. It bounds ExecStartPre only; uvicorn's own start is not counted
 # for a Type=simple service.
@@ -1157,17 +1160,45 @@ class _HangupOrTerminate(KeyboardInterrupt):
     here too, instead of the CLI dying and leaving them running."""
 
 
+def _print_to_nowhere() -> None:
+    """The terminal is gone: what the rollback prints would fail with EIO
+    and cut it short. Let it print to nowhere instead."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, 1)
+        os.dup2(devnull, 2)
+        os.close(devnull)
+    except OSError:
+        pass
+
+
+class _MayGoSilent:
+    """A standard stream whose terminal may close: from the first failed
+    write on, everything goes nowhere."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+    def write(self, text):
+        try:
+            return self._stream.write(text)
+        except OSError:
+            _print_to_nowhere()
+            return len(text)
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except OSError:
+            _print_to_nowhere()
+
+
 def _upgrade_lock_signal(signum, frame):
     if signum == getattr(signal, "SIGHUP", None):
-        # The terminal is gone: what the rollback prints would fail with
-        # EIO and cut it short. Let it print to nowhere instead.
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, 1)
-            os.dup2(devnull, 2)
-            os.close(devnull)
-        except OSError:
-            pass
+        _print_to_nowhere()
     raise _HangupOrTerminate(f"signal {signum}")
 
 
@@ -1347,6 +1378,7 @@ def _refuse_if_upgrade_locked(label: str) -> None:
     console.print("The lock clears when that process exits; do not delete")
     console.print(f"{esc(UPGRADE_LOCK)}.")
     console.print("Nothing was changed.")
+    auto_upgrade.lock_busy()
     raise SystemExit(1)
 
 
@@ -1386,6 +1418,7 @@ def start_service() -> bool:
     is up, CHT-1474)."""
     os_type = get_os()
     try:
+        STOPPED_BY_HAND.unlink(missing_ok=True)
         if os_type == "linux":
             # An activation waiting at the deploy gate, and this start,
             # both need it open (CHT-1970); first, so no failure below can
@@ -2674,6 +2707,7 @@ def run_migrations(
         # If user specified --fake-initial, mark the initial schema migration
         # as applied without running it (for pre-Oxyde databases)
         progress["migrate_started"] = True
+        auto_upgrade.phase("updating the database", blame=True)
         if fake_initial:
             run_command(
                 ["uv", "run", "--frozen", "oxyde", "migrate", "0001_initial", "--fake"],
@@ -3090,6 +3124,9 @@ def system():
     pass
 
 
+system.add_command(auto_upgrade.auto_upgrade)
+
+
 @system.command("install")
 @click.option("--version", "git_version", default=None, help="Git tag/branch to install (default: latest release)")
 @click.option("--host", default="127.0.0.1", help="Host/IP to bind to (use 0.0.0.0 for all interfaces)")
@@ -3108,6 +3145,7 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     configures a system service (systemd on Linux, launchd on macOS),
     and starts the server.
     """
+    require_profile_choice()  # it ends by writing the profile's api_url
     # Check OS
     os_type = get_os()
     if os_type == "unsupported":
@@ -3577,6 +3615,11 @@ def system_status():
         size_mb = DATABASE_PATH.stat().st_size / (1024 * 1024)
         console.print(f"  Database: {esc(DATABASE_PATH)} ({size_mb:.1f} MB)")
 
+    auto = auto_upgrade.installed_settings()
+    if auto:
+        console.print(f"  Upgrades: by itself, daily at {esc(auto['at'])}, following {esc(auto['branch'])}")
+        console.print(f"            last run {esc(auto_upgrade.last_run_text() or 'unknown')}")
+
 
 @system.command("start")
 @_releases_upgrade_lock
@@ -3639,6 +3682,7 @@ def system_stop():
     # An idle chaotic.socket still holds the port and starts the server on
     # the next request (CHT-1970): stopping means closing it too.
     if not is_service_running() and not _socket_active():
+        _mark_stopped_by_hand()
         console.print("[yellow]Server is not running.[/yellow]")
         raise SystemExit(0)
 
@@ -3654,6 +3698,14 @@ def system_stop():
         # "not reported as running" (an unreadable state is not a stop).
         if up or service_state() not in _STOPPED_STATES:
             raise SystemExit(1)
+    _mark_stopped_by_hand()
+
+
+def _mark_stopped_by_hand() -> None:
+    try:
+        STOPPED_BY_HAND.touch()
+    except OSError:
+        pass  # only unattended upgrades read it
 
 
 def _current_service_file() -> tuple[Path | None, str | None, _ParsedService | None]:
@@ -3735,6 +3787,7 @@ def system_reconfigure(host, port, yes, force):
         console.print()
         console.print("Use --host and/or --port to change settings.")
         return
+    require_profile_choice()  # it ends by writing the profile's api_url
 
     # Validate inputs before anything else
     if host is not None and not validate_host(host):
@@ -4236,6 +4289,8 @@ def _roll_back(
     (a process the service unit does not own), and copying a backup over a
     file that process has open would lose the restore or corrupt the file.
     """
+    auto_upgrade.rolled_back(False)  # until the end below: this may be interrupted
+    whole = True
     # A stop still in progress reads as "not active" and uvicorn closes its
     # listener on SIGTERM, so neither database_in_use() nor the port proves
     # the dying process has let go of the database. Restore only after a
@@ -4268,9 +4323,11 @@ def _roll_back(
         elif restore_service_file(service_update):
             console.print(f"Restored the previous service file from {esc(service_update.backup)}.")
         else:
+            whole = False
             console.print(
                 f"[red]Could not restore the previous service file; it is at {esc(service_update.backup)}.[/red]"
             )
+    restored = backup_path is None
     if backup_path:
         if checkout_failed:
             console.print(
@@ -4300,7 +4357,7 @@ def _roll_back(
             if not restored:
                 console.print(f"[red]Database restore failed. Backup is at {esc(backup_path)}[/red]")
     if checked_out:
-        _resync_for_rollback(current_commit, cli, abandoned_commit)
+        whole = _resync_for_rollback(current_commit, cli, abandoned_commit) and whole
     if not was_running:
         console.print(
             "[yellow]The server was not running before this upgrade; starting the previous "
@@ -4310,6 +4367,7 @@ def _roll_back(
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
     else:
         console.print("[yellow]Rolled back to previous version.[/yellow]")
+    auto_upgrade.rolled_back(checked_out and restored and whole)
     _print_service_state(port, host)
 
 
@@ -4336,11 +4394,18 @@ def _signals_deferred():
 
 @contextlib.contextmanager
 def _hangups_ignored():
-    """While recovering from an interrupt, ignore SIGHUP and SIGTERM: the
+    """While rolling back, ignore SIGHUP and SIGTERM: the
     terminal is gone and sshd or logind follow a hang-up with SIGTERM,
     which would cut the rollback short between the checkout and the
     database restore (PR #674 review I1, I2). Ctrl-C still reaches it:
-    an operator who presses it again means it."""
+    an operator who presses it again means it.
+
+    Ignored, not handled: the commands a rollback runs inherit that, and a
+    closing terminal signals them too. So nothing says when the output has
+    nowhere to go, and the streams find out for themselves, from here on."""
+    for name in ("stdout", "stderr"):
+        if not isinstance(getattr(sys, name), (_MayGoSilent, type(None))):  # None: started with it closed
+            setattr(sys, name, _MayGoSilent(getattr(sys, name)))
     previous = {}
     for signum in _STOP_SIGNALS:
         if signum == signal.SIGINT:
@@ -4364,8 +4429,8 @@ def _on_window_interrupt(
     port: int | None = None, host: str = "127.0.0.1", was_running: bool = True,
     progress: dict | None = None,
 ) -> None:
-    """Ctrl-C, a hang-up or SIGTERM between the upgrade's stop and its start
-    (CHT-2054, CHT-2055). Never leaves the server down behind deploy.hold:
+    """Ctrl-C, a hang-up or SIGTERM between the upgrade's stop and the new
+    version answering (CHT-2054, CHT-2055). Never leaves the server down behind deploy.hold:
 
     - nothing changed yet (the stop, the backup): the server is started
       again if it was running, and the gate opened if it was not;
@@ -4429,7 +4494,7 @@ def _start_after_interrupted_rollback(port: int | None, host: str, backup_path: 
         console.print("[red]The start was interrupted too. Run 'chaotic system start'.[/red]")
 
 
-def _resync_for_rollback(previous_commit: str, cli: str, abandoned_commit: str | None) -> None:
+def _resync_for_rollback(previous_commit: str, cli: str, abandoned_commit: str | None) -> bool:
     """The upgrade synced the server's venv for the commit being abandoned;
     put it back for the previous one before it is restarted (CHT-1694),
     and say which CLI is installed afterwards. The CLI the upgrade
@@ -4441,7 +4506,8 @@ def _resync_for_rollback(previous_commit: str, cli: str, abandoned_commit: str |
 
     A failure here, a Ctrl-C included, is reported and the restart still
     happens: the server back on the old code is worth more than a clean
-    environment, and a rollback must never start another rollback."""
+    environment, and a rollback must never start another rollback.
+    Returns whether it worked."""
     reinstall = cli == "partial"
     what = "dependencies and the CLI" if reinstall else "dependencies"
     console.print(f"Re-syncing {esc(what)} for the previous version...")
@@ -4477,6 +4543,7 @@ def _resync_for_rollback(previous_commit: str, cli: str, abandoned_commit: str |
         console.print(f"CLI: reinstalled from the previous version ({esc(previous_commit[:7])}) and verified.")
     else:
         console.print("[red]CLI: may be half-installed; reinstall it with the command above.[/red]")
+    return ok
 
 
 def _cli_state(progress: dict) -> str:
@@ -4518,6 +4585,12 @@ def _opens_gate_on_handled_exit(func):
     help="Permit a target that is older than (or diverged from) the deployed commit. "
          "Off by default: an upgrade must never move a server backwards by accident (CHT-1357).",
 )
+@click.option(
+    "--unattended", is_flag=True,
+    help="Run with nobody watching, as `chaotic system auto-upgrade` does: no questions, to origin/deploy/live "
+         "unless --version is given, and hold back from anything that changes existing data.",
+)
+@auto_upgrade.runs_unattended
 @_releases_upgrade_lock
 @_opens_gate_on_handled_exit
 def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade):
@@ -4564,6 +4637,11 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     record after the first (CHT-2263). The flag can be used even when
     already on the latest code version — it will skip the checkout but
     still run migrations.
+
+    With --unattended nothing is asked, and the server is left as it is
+    when the new version has a migration that deletes or rewrites existing
+    data, when the server was stopped by hand, or when this version already
+    failed here. `chaotic system auto-upgrade status` shows the outcome.
     """
     if not is_server_installed():
         console.print("[red]Chaotic server is not installed.[/red]")
@@ -4591,11 +4669,14 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # Get current version
     current_version = get_current_version()
     current_commit = get_current_commit()
+    auto_upgrade.phase("checking the server", from_commit=current_commit)
+    auto_upgrade.check_server(current_commit)
+    auto_upgrade.phase("fetching the new version")
     console.print(f"Current version: {esc(current_version or 'unknown')}")
 
     # Fetch updates
     console.print("Fetching updates...")
-    if not fetch_updates():
+    if not auto_upgrade.fetch(target_version):
         console.print("[red]Failed to fetch updates.[/red]")
         raise SystemExit(1)
 
@@ -4620,6 +4701,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # `system upgrade` would have checked out older code, shown an empty
     # changelog, passed its health check and reported success.
     direction = upgrade_direction(current_commit, target_commit)
+    auto_upgrade.phase("checking the new version", to_commit=target_commit)
+    auto_upgrade.check_direction(direction)
     if direction in ("backward", "diverged"):
         current_desc = describe_commit(current_commit)
         target_desc = describe_commit(target_commit)
@@ -4656,6 +4739,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # when HEAD sits exactly on the tag).
     already_current = direction == "same" or (direction == "unknown" and current_version == target_version)
     if already_current and not fake_initial:
+        auto_upgrade.nothing_new()
         # The CLI is reinstalled after the server is up (CHT-2000), so an
         # upgrade can finish the server and fail the CLI. Its retry lands
         # here and must finish the CLI, not report success (PR #520 review).
@@ -4674,6 +4758,10 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 raise SystemExit(130)
         console.print("\n[green]Already on the latest version.[/green]")
         raise SystemExit(0)
+
+    auto_upgrade.check_holds(target_commit)
+    auto_upgrade.phase("preparing the new version")
+    auto_upgrade.hand_over(target_commit)
 
     gated = socket_mode_installed()
     if gated and not _justfile_serves_socket(target_commit):
@@ -4777,16 +4865,22 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # must not leave the server down behind deploy.hold. Before anything
     # changed, the server is started again as it was; after the checkout
     # or the migrations began, the upgrade is rolled back as on any
-    # failure. A rollback already under way is not started twice.
+    # failure. A rollback already under way is not started twice. The window
+    # ends once the new version has answered as itself: until then nothing
+    # has shown that it works (CHT-1461).
     backup_path = None
     progress: dict = {}
-    window = {"changed": False, "migrating": False, "rolling_back": False, "service_update": None}
+    window = {"changed": False, "migrating": False, "rolling_back": False, "service_update": None, "started": False}
 
     def _window_roll_back(*args, **kwargs) -> None:
         window["rolling_back"] = True
-        _roll_back(*args, **kwargs)
+        # SIGTERM (a reboot) and SIGHUP wait for it: cut short, it leaves
+        # the server down, or old code on a migrated database (CHT-1461).
+        with _hangups_ignored():
+            _roll_back(*args, **kwargs)
         window["rolling_back"] = False  # finished: no later "rollback interrupted" (review M3)
 
+    auto_upgrade.phase("stopping the server", stopped=must_stop)
     try:
         if must_stop:
             console.print("Stopping server..." if was_running else f"Stopping server (service state '{esc(state)}')...")
@@ -4806,6 +4900,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
 
         # Backup database (now safe since server is stopped)
         backup_path = None
+        auto_upgrade.phase("backing up the database")
         if not no_backup and DATABASE_PATH.exists():
             console.print("Backing up database...")
             try:
@@ -4832,6 +4927,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             # The commit staging prepared, not the ref: a ref that moved since
             # would check out code nobody synced or built (PR #504 review).
             window["changed"] = True
+            auto_upgrade.phase("checking out the new version", changed=True)
             ok, err = checkout_version(target_commit, force=True)
             if not ok:
                 console.print(f"[red]Failed to checkout version.[/red]")
@@ -4841,7 +4937,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 window["rolling_back"] = True
                 if current_commit:
                     console.print("Rolling back...")
-                    checkout_version(current_commit, force=True)
+                    auto_upgrade.rolled_back(checkout_version(current_commit, force=True)[0])
                 if was_running:
                     if not start_service():
                         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
@@ -4852,6 +4948,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         # Sync dependencies and run database migrations. The CLI is
         # reinstalled once the new server is up, outside the window (CHT-2000).
         console.print("Syncing dependencies and running migrations...")
+        auto_upgrade.phase("syncing its dependencies", stopped=True, changed=True)
         window["changed"] = window["migrating"] = True
         interrupted = False
         try:
@@ -4922,6 +5019,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         else:
             console.print(f"  [yellow]{esc(fe_msg)}[/yellow]")
             console.print("  [yellow]Continuing; UI may be stale until the next successful build.[/yellow]")
+        auto_upgrade.frontend(fe_ok, fe_msg)
 
         # Regenerate the service file while the server is down (CHT-1476):
         # install and reconfigure were the only writers, so fixes to the unit
@@ -4964,59 +5062,68 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             console.print("Starting server (it was not running before the upgrade)...")
         else:
             console.print("Starting server...")
+        auto_upgrade.phase("starting the new version", blame=True)
         if not start_service():
             console.print("[red]Failed to start server.[/red]")
             console.print("Rolling back...")
             _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
                        service_update=service_update, cli=_cli_state(progress))
             raise SystemExit(1)
+        window["started"] = True
+        lap("start")
+
+        # Health check
+        console.print("Waiting for health check...", end=" ")
+        if not health_check(port, host=host):
+            console.print("[red]FAILED[/red]")
+            console.print("\nHealth check failed. Rolling back...")
+            _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+                              service_update=service_update, cli=_cli_state(progress))
+            raise SystemExit(1)
+        console.print("[green]OK[/green]")
+
+        # Liveness is not identity (CHT-1363): /health answering proves that
+        # SOMETHING is on the port. If the new process failed to start while
+        # an old one still held the port, the old code passes the health
+        # check and "Upgraded to X" would be a lie. /health reports the
+        # commit it is running; insist it is the one we checked out.
+        new_commit = get_current_commit()
+        if new_commit:
+            console.print("Verifying the new process took over...", end=" ")
+            matched, served = verify_deployed_commit(port, new_commit, host=host)
+            if matched is False or (matched is None and auto_upgrade.unattended()):
+                # Unattended, unconfirmed is not good enough: every version
+                # that can be the target of such a run reports its commit.
+                console.print("[red]FAILED[/red]")
+                console.print(
+                    f"\nPort {esc(port)} is answering, but with {esc(served or 'no commit')}, not "
+                    f"{esc(new_commit[:7])}: the new process did not take over. Rolling back..."
+                )
+                _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+                           service_update=service_update, cli=_cli_state(progress))
+                raise SystemExit(1)
+            if matched is None:
+                # A server too old to report git_sha (before 4a9db89) or a
+                # git-less host. Nothing on the port disagreed with us, but
+                # nothing confirmed us either; say so instead of failing a
+                # deliberate downgrade that can never pass this check.
+                console.print("[yellow]UNVERIFIED[/yellow]")
+                console.print(
+                    f"  /health on port {esc(port)} reports no git_sha, so whether the new process took over "
+                    "could not be confirmed. Check `chaotic system status` after this finishes."
+                )
+            else:
+                console.print("[green]OK[/green]")
+        lap("health")
     except KeyboardInterrupt:
+        if window["started"] and not window["rolling_back"] and backup_path is None and progress.get("migrate_started"):
+            # --no-backup: the old code would refuse the migrated database.
+            console.print("\n[yellow]Interrupted. The new version was started but not checked, and there is no "
+                          "backup to go back to, so it is left running. Check 'chaotic system status'.[/yellow]")
+            raise SystemExit(130)
         _on_window_interrupt(window, current_commit, backup_path, port=port, host=host,
                              was_running=was_running, progress=progress)
         raise SystemExit(130)
-    lap("start")
-
-    # Health check
-    console.print("Waiting for health check...", end=" ")
-    if not health_check(port, host=host):
-        console.print("[red]FAILED[/red]")
-        console.print("\nHealth check failed. Rolling back...")
-        _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
-                   service_update=service_update, cli=_cli_state(progress))
-        raise SystemExit(1)
-    console.print("[green]OK[/green]")
-
-    # Liveness is not identity (CHT-1363): /health answering proves that
-    # SOMETHING is on the port. If the new process failed to start while
-    # an old one still held the port, the old code passes the health
-    # check and "Upgraded to X" would be a lie. /health reports the
-    # commit it is running; insist it is the one we checked out.
-    new_commit = get_current_commit()
-    if new_commit:
-        console.print("Verifying the new process took over...", end=" ")
-        matched, served = verify_deployed_commit(port, new_commit, host=host)
-        if matched is False:
-            console.print("[red]FAILED[/red]")
-            console.print(
-                f"\nPort {esc(port)} is answering, but with {esc(served)}, not "
-                f"{esc(new_commit[:7])}: the new process did not take over. Rolling back..."
-            )
-            _roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
-                       service_update=service_update, cli=_cli_state(progress))
-            raise SystemExit(1)
-        if matched is None:
-            # A server too old to report git_sha (before 4a9db89) or a
-            # git-less host. Nothing on the port disagreed with us, but
-            # nothing confirmed us either; say so instead of failing a
-            # deliberate downgrade that can never pass this check.
-            console.print("[yellow]UNVERIFIED[/yellow]")
-            console.print(
-                f"  /health on port {esc(port)} reports no git_sha, so whether the new process took over "
-                "could not be confirmed. Check `chaotic system status` after this finishes."
-            )
-        else:
-            console.print("[green]OK[/green]")
-    lap("health")
     if down_since is not None:
         steps = ", ".join(f"{step} {seconds:.1f}s" for step, seconds in window_steps)
         console.print(f"[dim]Server was down for {time.monotonic() - down_since:.1f}s ({esc(steps)}).[/dim]")
@@ -5034,6 +5141,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # longer holds the window open. A failure here leaves the server
     # upgraded and running, and says so; nothing is rolled back.
     console.print("Reinstalling the CLI...")
+    auto_upgrade.phase(auto_upgrade.CLI)
+    auto_upgrade.server_upgraded(current_commit, target_commit)
     cli_ok, cli_message, cli_interrupted = _reinstall_cli_after_upgrade(progress)
     if cli_ok:
         console.print(f"  [dim]{escape(cli_message)}[/dim]")
