@@ -1,6 +1,8 @@
 """Security utilities for authentication."""
 import asyncio
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
 import bcrypt
@@ -45,14 +47,48 @@ def get_password_hash(password: str) -> str:
 # it. Run from an async handler, it would stall the event loop, and so
 # every other request and websocket on the worker, for that long. These
 # run it on a worker thread instead, as API-key validation does (CHT-2199).
+#
+# On a pool of its own, one thread per core (PR #724 review, I2 and M6):
+# on asyncio's shared default pool a burst of sign-ins would queue ahead of
+# every other `to_thread` caller (attachment sweeps inside a delete's
+# transaction, mail sends, API-key checks), and more threads than cores
+# would only fight the event loop for CPU. A sign-in flood now delays
+# sign-ins, nothing else.
+_BCRYPT_POOL = ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1), thread_name_prefix="bcrypt")
+
+
+async def _off_loop(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(_BCRYPT_POOL, fn, *args)
+
+
 async def verify_password_off_loop(plain_password: str, hashed_password: str | None) -> bool:
-    """`verify_password` on a worker thread, for async callers."""
-    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
+    """`verify_password` on the bcrypt pool, for async callers."""
+    return await _off_loop(verify_password, plain_password, hashed_password)
 
 
 async def get_password_hash_off_loop(password: str) -> str:
-    """`get_password_hash` on a worker thread, for async callers."""
-    return await asyncio.to_thread(get_password_hash, password)
+    """`get_password_hash` on the bcrypt pool, for async callers."""
+    return await _off_loop(get_password_hash, password)
+
+
+_dummy_hashes: dict[int, str] = {}
+
+
+def dummy_password_hash() -> str:
+    """A real bcrypt hash of nothing anyone knows, at the configured
+    rounds: what a sign-in for an unknown address is checked against, so
+    it costs as long as a wrong password and its timing doesn't say
+    whether the address has an account (PR #724 review, M2)."""
+    rounds = get_settings().bcrypt_rounds
+    if rounds not in _dummy_hashes:
+        _dummy_hashes[rounds] = get_password_hash(os.urandom(16).hex())
+    return _dummy_hashes[rounds]
+
+
+async def burn_a_password_check_off_loop(plain_password: str) -> None:
+    """Check ``plain_password`` against `dummy_password_hash` on the bcrypt
+    pool (the first call per process also makes the dummy hash there)."""
+    await _off_loop(lambda: verify_password(plain_password, dummy_password_hash()))
 
 
 # A claim on session JWTs minted for the web app's own login (CHT-1519

@@ -8,7 +8,7 @@ from oxyde import IntegrityError, execute_raw
 from app.oxyde_models.user import OxydeUser
 from app.schemas.user import UserCreate, UserUpdate
 from app.utils.email_address import fold_email
-from app.utils.security import get_password_hash_off_loop, verify_password_off_loop
+from app.utils.security import burn_a_password_check_off_loop, get_password_hash_off_loop, verify_password_off_loop
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
@@ -302,9 +302,14 @@ class UserService:
         # Oxyde uses a global connection registry, no session injection needed.
         pass
 
-    async def create(self, user_in: UserCreate, *, verified_at: datetime | None = None) -> OxydeUser:
+    async def create(
+        self, user_in: UserCreate, *, verified_at: datetime | None = None, hashed_password: str | None = None,
+    ) -> OxydeUser:
         """Create a new user; ``verified_at`` marks the address verified
-        (a signup that proved the mailbox, CHT-1793).
+        (a signup that proved the mailbox, CHT-1793). ``hashed_password``,
+        when given, is ``user_in.password`` already hashed: a caller inside
+        a transaction that holds SQLite's writer lock hashes first, so the
+        lock is never held while bcrypt waits its turn (PR #724 review, I1).
 
         EmailTakenError if an account already has this address, ignoring
         case: `users.email_folded` is unique (migration 0034, CHT-1804),
@@ -319,7 +324,7 @@ class UserService:
             user = await OxydeUser.objects.create(
                 email=user_in.email,
                 email_folded=fold_email(user_in.email),
-                hashed_password=await get_password_hash_off_loop(user_in.password),
+                hashed_password=hashed_password or await get_password_hash_off_loop(user_in.password),
                 name=user_in.name,
                 email_verified_at=verified_at,
                 created_at=now,
@@ -403,6 +408,9 @@ class UserService:
         like an unknown one (CHT-1535)."""
         user = await self.get_by_email_ignoring_case(email)
         if not user or user.is_agent:
+            # Spend what a wrong password costs, so the time taken doesn't
+            # say whether the address has an account (PR #724 review, M2).
+            await burn_a_password_check_off_loop(password)
             return None
         if not await verify_password_off_loop(password, user.hashed_password):
             return None
@@ -557,9 +565,19 @@ class UserService:
             )
         if await verify_password_off_loop(new_password, user.hashed_password):
             raise PasswordChangeRefused(400, "password_unchanged", "That is already your password.")
-        await OxydeUser.objects.filter(id=user.id).update(
-            hashed_password=await get_password_hash_off_loop(new_password), updated_at=datetime.now(timezone.utc),
+        new_hash = await get_password_hash_off_loop(new_password)
+        # Only over the hash the current password was checked against: two
+        # changes racing through the checks above cannot both land, the
+        # second sees the first's hash and is refused (PR #724 review, M3).
+        changed = await OxydeUser.objects.filter(id=user.id, hashed_password=user.hashed_password).update(
+            hashed_password=new_hash, updated_at=datetime.now(timezone.utc),
         )
+        if not changed:
+            raise PasswordChangeRefused(
+                409, "password_changed_meanwhile",
+                "The password was not changed: it was changed by another request meanwhile. "
+                "Sign in again and retry.",
+            )
         logger.info("account %s changed its password (CHT-2136)", user.id)
         email_service = EmailService()
         if email_service.is_configured():
