@@ -127,6 +127,16 @@ class TestNoteIsKept:
         assert (await OxydeRitualAttestation.objects.get(id=att.id)).approval_note == NOTE
         assert {e.body for e in await _answers()} == {NOTE}
 
+    async def test_a_resend_with_the_same_key_tells_the_asker_once(
+        self, client, auth_headers, owner, test_issue, agent, review_close_ritual,
+    ):
+        await _attested(test_issue, agent, review_close_ritual)
+        headers = {**auth_headers, "Idempotency-Key": "approve-1"}
+        for _ in range(2):
+            resp = await _approve(client, headers, review_close_ritual, test_issue, json={"note": NOTE})
+            assert resp.status_code == 200, resp.text
+        assert sorted(e.recipient_user_id for e in await _answers()) == sorted([agent.id, owner.id])
+
 
 class TestTheAskerSeesIt:
     async def test_attester_and_owner_but_not_the_approver(
@@ -263,3 +273,20 @@ class TestSprintRitual:
         history = await client.get(f"/api/rituals/history?project_id={test_project.id}", headers=auth_headers)
         assert history.status_code == 200, history.text
         assert NOTE in [h["approval_note"] for h in history.json()]
+
+    @pytest.mark.parametrize("body", [None, {"note": NOTE}])
+    async def test_the_sprint_moves_on_with_or_without_a_note(
+        self, client, auth_headers, test_project, agent, make_ritual, body,
+    ):
+        ritual = await make_ritual(trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.REVIEW)
+        await SprintService().ensure_sprints_exist(test_project.id)
+        closing = await SprintService().get_current_sprint(test_project.id)
+        await SprintService().close_sprint(closing)
+        project = f"project_id={test_project.id}"
+        await client.post(
+            f"/api/rituals/{ritual.id}/attest?{project}", json={"note": "Report"}, headers=_headers(agent),
+        )
+        resp = await client.post(f"/api/rituals/{ritual.id}/approve?{project}", json=body, headers=auth_headers)
+        assert resp.status_code == 200, resp.text
+        now = await SprintService().get_current_sprint(test_project.id)
+        assert now.id != closing.id and not now.limbo
