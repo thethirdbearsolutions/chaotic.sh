@@ -76,11 +76,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
+import time
 from typing import NoReturn
 
 from oxyde import execute_raw
 
+from app.config import get_settings
+from app.oauth.ratelimit import SlidingWindowLimiter, address_bucket
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
 from app.oxyde_models.user import OxydeUser
 from app.schemas.user import UserCreate
@@ -99,6 +103,8 @@ from app.services.email_verification_service import (
 )
 from app.utils.datetimes import ensure_utc
 from app.utils.email_address import fold_email
+
+logger = logging.getLogger(__name__)
 
 # Columns that refer to a user without a foreign key. Each row in one of
 # them makes the user not replaceable, as does a row in any column with
@@ -131,6 +137,92 @@ NOT_RELEASABLE = VerificationRefused(
     "The account holding this email address has verified it or now holds data, so it cannot be "
     "replaced. Ask this server's admin to release the address.",
 )
+
+
+# Caps on the mails signups make, over every address (CHT-2259): a script
+# naming every registered address it knows could otherwise make the server
+# mail each of them five times an hour, burning the SMTP quota or getting
+# the sender flagged. In memory and per process, like the OAuth limiters
+# (app.oauth.ratelimit): a server run as several workers allows each its
+# own budget, which is still a bound. Settings
+# ``signup_mails_max_per_hour`` and ``signup_mails_max_per_ip_per_hour``.
+signup_mails = SlidingWindowLimiter(3600)
+signup_mails_by_ip = SlidingWindowLimiter(3600)
+_ALL = "*"
+
+
+# When each cap's refusal was last logged: once per cap and source bucket
+# every ten minutes, so a client looping refused signups cannot flood the
+# log (PR #726 review, I1).
+_LOG_EVERY = 600.0
+_last_logged: dict[str, float] = {}
+
+
+def _warn_throttled(key: str, message: str, *args) -> None:
+    now = time.monotonic()
+    if now - _last_logged.get(key, float("-inf")) < _LOG_EVERY:
+        return
+    if len(_last_logged) > 10_000:  # bounded like the limiters
+        _last_logged.clear()
+    _last_logged[key] = now
+    logger.warning(message, *args)
+
+
+def _check_mail_caps(source_ip: str | None) -> str | None:
+    """Raise 429 if the server-wide or the source address's hourly cap on
+    signup mails is reached; otherwise count this mail against both and
+    return the source bucket, for `_give_back_mail_caps`."""
+    settings = get_settings()
+    bucket = address_bucket(source_ip) if source_ip else None
+    retry = signup_mails.retry_after(_ALL, settings.signup_mails_max_per_hour)
+    if retry:
+        # An operator's only sign that legitimate claim mails are being
+        # refused, perhaps because someone spent the budget on purpose.
+        _warn_throttled(
+            _ALL,
+            "signup mail refused: the server-wide cap of %d an hour (SIGNUP_MAILS_MAX_PER_HOUR) is reached",
+            settings.signup_mails_max_per_hour,
+        )
+        raise _rate_limited(
+            "This server has sent too many sign-up emails in the last hour. "
+            f"Try again in {(retry + 59) // 60} min, or sign in if you already have an account.", retry,
+        )
+    if bucket is not None:
+        retry = signup_mails_by_ip.retry_after(bucket, settings.signup_mails_max_per_ip_per_hour)
+        if retry:
+            _warn_throttled(
+                bucket,
+                "signup mail refused: %s reached the cap of %d an hour (SIGNUP_MAILS_MAX_PER_IP_PER_HOUR)",
+                bucket, settings.signup_mails_max_per_ip_per_hour,
+            )
+            raise _rate_limited(
+                "Too many sign-up emails requested from your network in the last hour. "
+                f"Try again in {(retry + 59) // 60} min, or sign in if you already have an account.", retry,
+            )
+    # Nothing awaits between the checks above and these, so neither can
+    # refuse; checked rather than assumed (PR #726 review, M7), and not
+    # with `assert`, which `python -O` drops along with the count itself
+    # (re-review, N1).
+    if bucket is not None and not signup_mails_by_ip.allow(bucket, settings.signup_mails_max_per_ip_per_hour):
+        raise RuntimeError("signup mail cap changed between its check and its count")
+    if not signup_mails.allow(_ALL, settings.signup_mails_max_per_hour):
+        if bucket is not None:
+            signup_mails_by_ip.give_back(bucket)
+        raise RuntimeError("signup mail cap changed between its check and its count")
+    return bucket
+
+
+def _give_back_mail_caps(bucket: str | None) -> None:
+    """Return the server-wide slot `_check_mail_caps` took for a mail that
+    never went out, and ``bucket``'s too when given, so an SMTP outage does
+    not turn into an hour of 429s once it is over (PR #726 review, I3).
+
+    `give_back` drops the newest hit, which under concurrency may be
+    another request's: the count stays right, and a slot frees at most a
+    few seconds early, never late (re-review, N5)."""
+    signup_mails.give_back(_ALL)
+    if bucket is not None:
+        signup_mails_by_ip.give_back(bucket)
 
 
 def registered_mailed() -> VerificationRefused:
@@ -266,12 +358,16 @@ class SignupClaimService:
     def __init__(self, email_service: EmailService | None = None):
         self.email = email_service or EmailService()
 
-    async def answer_taken(self, email: str, holders: list[OxydeUser]) -> NoReturn:
+    async def answer_taken(
+        self, email: str, holders: list[OxydeUser], *, source_ip: str | None = None,
+    ) -> NoReturn:
         """Mail the holding account about a signup for ``email``, then
         raise the one answer (400 ``email_registered_mailed``). The mail
         carries a code only when ``holders`` is one replaceable account;
         an agent is not mailed. Raises 429 over the limits (checked
-        before anything else) and 502 when the send failed."""
+        before anything else: the address's own, then the server-wide
+        and ``source_ip``'s caps on signup mails, CHT-2259) and 502 when
+        the send failed."""
         from app.db.transactions import atomic
 
         holder = holders[0]
@@ -284,44 +380,64 @@ class SignupClaimService:
         # writer lock (taken first, CHT-1411), so two racing requests
         # cannot both pass and a refused one leaves no row behind
         # (PR #648 re-review, R4). The mail is sent after the commit.
-        async with atomic():
-            await execute_raw("UPDATE team_members SET role = role WHERE 0")
-            await codes.filter(created_at__lte=now - FAILURE_WINDOW).delete()
-            recent = await codes.filter(
-                email_hash=email_hash, created_at__gt=now - HOURLY_WINDOW,
-            ).order_by("created_at").all()
-            if recent and ensure_utc(recent[-1].created_at) > now - RESEND_INTERVAL:
-                retry = _seconds_until(ensure_utc(recent[-1].created_at) + RESEND_INTERVAL, now)
-                raise _rate_limited(
-                    f"An email was sent to this address less than a minute ago. Wait {retry} s before trying again.",
-                    retry,
+        # The caps' slots are taken under the lock with the row; anything
+        # that fails before the outcome (the insert, the commit, the
+        # replaceability probes, the send itself raising, a cancelled
+        # request) gives them back (PR #726 review, I3 and re-review N4).
+        bucket, counted = None, False
+        try:
+            async with atomic():
+                await execute_raw("UPDATE team_members SET role = role WHERE 0")
+                await codes.filter(created_at__lte=now - FAILURE_WINDOW).delete()
+                recent = await codes.filter(
+                    email_hash=email_hash, created_at__gt=now - HOURLY_WINDOW,
+                ).order_by("created_at").all()
+                if recent and ensure_utc(recent[-1].created_at) > now - RESEND_INTERVAL:
+                    retry = _seconds_until(ensure_utc(recent[-1].created_at) + RESEND_INTERVAL, now)
+                    raise _rate_limited(
+                        f"An email was sent to this address less than a minute ago. Wait {retry} s before trying again.",
+                        retry,
+                    )
+                if len(recent) >= HOURLY_LIMIT:
+                    retry = _seconds_until(ensure_utc(recent[-HOURLY_LIMIT].created_at) + HOURLY_WINDOW, now)
+                    raise _rate_limited(
+                        f"Too many emails sent to this address in the last hour ({HOURLY_LIMIT} at most). "
+                        f"Try again in {(retry + 59) // 60} min.", retry,
+                    )
+                # Counted for an agent's no-mail too, so the caps cannot tell
+                # an agent's address from a person's.
+                bucket = _check_mail_caps(source_ip)
+                counted = True
+                row = await codes.create(
+                    email_hash=email_hash,
+                    user_id=holder.id,
+                    code_hash=hash_claim_code(holder.id, code),
+                    armed=False,
+                    expires_at=now + CODE_TTL,
+                    attempts=0,
+                    created_at=now,
                 )
-            if len(recent) >= HOURLY_LIMIT:
-                retry = _seconds_until(ensure_utc(recent[-HOURLY_LIMIT].created_at) + HOURLY_WINDOW, now)
-                raise _rate_limited(
-                    f"Too many emails sent to this address in the last hour ({HOURLY_LIMIT} at most). "
-                    f"Try again in {(retry + 59) // 60} min.", retry,
-                )
-            row = await codes.create(
-                email_hash=email_hash,
-                user_id=holder.id,
-                code_hash=hash_claim_code(holder.id, code),
-                armed=False,
-                expires_at=now + CODE_TTL,
-                attempts=0,
-                created_at=now,
-            )
 
-        # Only now, and always in full (module docstring).
-        replaceable = await is_replaceable(holder) and len(holders) == 1
-        sent = True
-        if not holder.is_agent:
-            subject, body = render_claim_email(code) if replaceable else render_registered_notice()
-            sent = await self.email.send(holder.email, subject, body)
-        # The same write on every path (re-review, R3): armed only for a
-        # code that went out.
-        await codes.filter(id=row.id).update(armed=replaceable and sent)
+
+            # Only now, and always in full (module docstring).
+            replaceable = await is_replaceable(holder) and len(holders) == 1
+            sent = True
+            if not holder.is_agent:
+                subject, body = render_claim_email(code) if replaceable else render_registered_notice()
+                sent = await self.email.send(holder.email, subject, body)
+            # The same write on every path (re-review, R3): armed only for a
+            # code that went out.
+            await codes.filter(id=row.id).update(armed=replaceable and sent)
+        except BaseException:
+            if counted:
+                _give_back_mail_caps(bucket)
+            raise
         if not sent:
+            # The relay refused or failed: the server-wide slot comes back,
+            # so an outage is not followed by an hour of 429s; the source's
+            # stays, so addresses a relay refuses cannot be used to open
+            # SMTP sessions without bound (re-review, N2).
+            _give_back_mail_caps(None)
             raise VerificationRefused(
                 502, "email_send_failed",
                 "The email to this address could not be sent: the server's mail relay failed. "

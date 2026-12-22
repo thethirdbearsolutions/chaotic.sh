@@ -262,8 +262,35 @@ nothing, and nobody can use up or kill the owner's code. A code lasts
 15 minutes and only the newest mail's code works; an address gets one
 mail a minute and five an hour (429 with `Retry-After`), counted
 separately from verification codes, so signups cannot spend the
-holding account's verification limits. A verified account is never
-replaced. **Without
+holding account's verification limits. Over every address, the server
+answers at most `SIGNUP_MAILS_MAX_PER_HOUR` (default 100) such signups
+an hour, and at most `SIGNUP_MAILS_MAX_PER_IP_PER_HOUR` (default 10)
+from one source address (an IPv4 address or an IPv6 /64), so a script
+naming every address it knows can't burn the SMTP quota; past either,
+signup answers the same 429 with `Retry-After`. A signup for an agent's
+address counts though no mail goes to an agent. One whose mail failed to
+send counts only against its source's cap, not the server-wide one
+(CHT-2259).
+
+- The counts are kept in memory per server process: changing a cap
+  (`chaotic system config set`) takes effect at the restart, which also
+  resets them.
+- Reaching a cap logs a warning naming the setting, at most once per
+  cap and source every ten minutes.
+- The server-wide cap is a trade-off: someone with a dozen source
+  addresses, each kept just under its own cap, can spend it on their own
+  registered addresses, and real claimants then wait out the hour. The
+  server-wide warning names no source, and such a spread never trips a
+  per-source warning, so the log cannot tell that from a real surge of
+  signups. If the server-wide warning recurs and you expect no such
+  surge, raise `SIGNUP_MAILS_MAX_PER_HOUR` (or lower the per-source cap)
+  and restart; the access log's signup requests show where they came from.
+- The source address is the one the server sees. Behind a reverse proxy
+  that is the proxy's, so every signup shares one per-source budget,
+  unless the proxy is trusted to name the client (`FORWARDED_ALLOW_IPS`,
+  above). A server listening on a Unix socket sees no source address
+  and applies only the server-wide cap.
+A verified account is never replaced. **Without
 SMTP** nothing can prove the mailbox: signup answers "Email already
 registered" and nothing is replaced. Releasing an address that cannot
 be replaced this way is the operator's job, and there is no command
