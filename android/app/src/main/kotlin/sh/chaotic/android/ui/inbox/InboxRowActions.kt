@@ -112,9 +112,9 @@ fun RejectPanel(entry: InboxEntry, onReject: (String) -> Unit, onCancel: () -> U
 @Composable
 fun ApprovePanel(entry: InboxEntry, onApprove: (String) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val required = entry.action(InboxAction.APPROVE)?.note == InboxAction.NOTE_REQUIRED
+    // Only a review's note is sent to whoever asked; a gate's stays on the ticket.
     val hint = when {
         required -> R.string.approve_note_required
-        // Only a review's note is sent to whoever asked; a gate's stays on the ticket.
         entry.kind == REVIEW_REQUESTED -> R.string.approve_note
         else -> R.string.approve_note_kept
     }

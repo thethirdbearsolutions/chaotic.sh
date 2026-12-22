@@ -360,7 +360,13 @@ class WriteScreensTest {
     @Test
     fun anApprovalOnTheIssueShowsItsNote() {
         val approved = Activity(
-            "a1", "i1", "ritual_approved", "Option B", null, "design-review", Principal("ada", "Ada"), now,
+            id = "a1",
+            issueId = "i1",
+            type = "ritual_approved",
+            field = "Option B",
+            newValue = "design-review",
+            actor = Principal("ada", "Ada"),
+            createdAtMillis = now,
         )
         issue(IssueState(IssueDetail(issue, emptyList(), listOf(approved)), Fetch.DONE))
 
