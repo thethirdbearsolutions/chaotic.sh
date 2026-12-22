@@ -1269,7 +1269,7 @@ def test_sprint_create_bare_warns_nothing(cli_runner):
     assert "ignored" not in result.output
 
 
-def test_sprint_create_json_warns_on_stderr_only(cli_runner):
+def test_sprint_create_json_warns_on_stderr_only():
     """PR #729 review, I1: under --json the warning used to be skipped;
     now it goes to stderr and stdout stays one JSON value."""
     from click.testing import CliRunner
