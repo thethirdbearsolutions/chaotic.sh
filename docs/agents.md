@@ -1445,7 +1445,10 @@ there's no local profile to fall back on the way the stdio server has:
   joined the team first (among owners with an active account), whoever
   removed them, so an admin who removes a member does not become the
   agents' owner. If no owner can act, they pass to the admin who removed
-  the member. The new owner manages them as their creator would. The
+  the member. The new owner manages them only while an owner or admin:
+  an agent passed this way is marked inherited, and inheriting it gives
+  no rights of its own, so an heir later made a plain member no longer
+  manages it (CHT-2200). The
   team's owners and admins, other than whoever removed them, get an
   inbox entry for each affected
   agent, so

@@ -54,6 +54,13 @@ class OxydeUser(Model):
     # RESTRICT, not CASCADE: UserService.delete removes a human's agents
     # itself, behind the authored-content guard (CHT-1467, migration 0020).
     parent_user: "OxydeUser | None" = Field(default=None, db_on_delete="RESTRICT")
+    # When `parent_user` was set by inheritance, not creation: a removed
+    # member's agents pass to the team's first-joined owner
+    # (AgentService.release_member_agents). Inherited parenthood gives no
+    # rights of its own: only an owner or admin manages such an agent, so
+    # an heir later made a plain member loses it (CHT-2200). NULL for an
+    # agent its parent created, and for a human.
+    parent_inherited_at: DateTimeUTC | None = Field(default=None)
     # Every agent has a team (CHT-1837): a team-scoped agent's own, a
     # project-scoped agent's project's team. `derive_on_create` refuses
     # to insert an agent without one, and migration 0036 backfilled the

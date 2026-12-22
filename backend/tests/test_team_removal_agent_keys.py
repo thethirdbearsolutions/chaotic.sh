@@ -134,6 +134,48 @@ class TestAdminRemovesTheCreator:
         allowed = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["owner_headers"])
         assert allowed.status_code == 201, allowed.text
 
+    async def test_an_heir_who_hands_the_team_on_and_is_demoted_loses_the_agent(self, client, world):
+        """CHT-2200: the owner inherits Bob's agent, transfers ownership to
+        Carol, and Carol makes them a plain member. They inherited the
+        agent, never created it, so they may no longer mint its keys."""
+        w = world
+        await self._remove(client, w)
+        agent = await OxydeUser.objects.get(id=w["agent_id"])
+        assert agent.parent_user_id == w["owner"].id
+        assert agent.parent_inherited_at is not None
+
+        handed = await client.post(
+            f"/api/teams/{w['team'].id}/transfer-ownership",
+            json={"user_id": w["carol"].id}, headers=w["owner_headers"],
+        )
+        assert handed.status_code == 200, handed.text
+        demoted = await client.patch(
+            f"/api/teams/{w['team'].id}/members/{w['owner'].id}",
+            json={"role": "member"}, headers=w["carol_headers"],
+        )
+        assert demoted.status_code == 200, demoted.text
+
+        for attempt in (
+            client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["owner_headers"]),
+            client.patch(f"/api/agents/{w['agent_id']}", json={"name": "renamed"}, headers=w["owner_headers"]),
+        ):
+            refused = await attempt
+            assert refused.status_code == 403, refused.text
+        allowed = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["carol_headers"])
+        assert allowed.status_code == 201, allowed.text
+
+    async def test_a_creator_demoted_to_member_keeps_their_own_agents(self, client, world):
+        """CHT-2200 changes inherited parenthood only: an admin who created
+        an agent still manages it after being made a member."""
+        w = world
+        made = await client.post(f"/api/teams/{w['team'].id}/agents", json={"name": "carolbot"}, headers=w["carol_headers"])
+        assert made.status_code == 201, made.text
+        await OxydeTeamMember.objects.filter(team_id=w["team"].id, user_id=w["carol"].id).update(role=TeamRole.MEMBER)
+
+        minted = await client.post(f"/api/agents/{made.json()['id']}/keys", headers=w["carol_headers"])
+        assert minted.status_code == 201, minted.text
+        assert (await OxydeUser.objects.get(id=made.json()["id"])).parent_inherited_at is None
+
     async def test_other_admins_are_told_but_not_the_actor_or_the_ex_member(self, client, world):
         w = world
         await self._remove(client, w)

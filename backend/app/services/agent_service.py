@@ -154,7 +154,9 @@ class AgentService:
         list the keys of, or revoke a key of `agent`?
 
         Admins (and owners) of the agent's team may. The agent's creator
-        may only while still a member of that team: being removed from
+        may only while still a member of that team (a parent that only
+        inherited it, ``parent_inherited_at``, gets nothing beyond its
+        role, CHT-2200): being removed from
         the team ends the creator's rights over its agents, or an
         ex-member could mint a fresh key and act in the team as the agent
         (CHT-1508). A project-scoped agent needs nothing more, because a
@@ -172,7 +174,10 @@ class AgentService:
             return False
         if member.role in (TeamRole.OWNER, TeamRole.ADMIN):
             return True
-        return agent.parent_user_id == user.id
+        # Only the agent's creator: a parent who inherited it from a
+        # removed member manages it only while an owner or admin, so a
+        # later demotion ends that (CHT-2200).
+        return agent.parent_user_id == user.id and agent.parent_inherited_at is None
 
     async def list_keys(self, agent_id: str) -> list[OxydeAPIKey]:
         """Every API key that signs in as the agent, newest first, whoever
@@ -193,7 +198,9 @@ class AgentService:
         holder by migration 0021 (CHT-1537). The agents stay. Agents they
         created pass to `new_owner_id`, so someone in the team can mint
         replacement keys; with no new owner the agent stays put and any
-        team admin can still manage it.
+        team admin can still manage it. A passed agent is stamped
+        ``parent_inherited_at``: its new parent manages it only while an
+        owner or admin (``can_manage``, CHT-2200).
 
         Then ends, through the RevocationService (CHT-1523), the holder
         sessions the leaver answers for in the team (the OAuth connections
@@ -219,8 +226,12 @@ class AgentService:
             reassigned = False
             if agent.parent_user_id == removed_user_id:
                 if new_owner_id:
-                    await OxydeUser.objects.filter(id=agent.id).update(parent_user_id=new_owner_id)
+                    inherited_at = datetime.now(timezone.utc)
+                    await OxydeUser.objects.filter(id=agent.id).update(
+                        parent_user_id=new_owner_id, parent_inherited_at=inherited_at,
+                    )
                     agent.parent_user_id = new_owner_id
+                    agent.parent_inherited_at = inherited_at
                     reassigned = True
             if revoked or reassigned:
                 changed.append((agent, revoked, reassigned))
