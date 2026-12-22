@@ -45,7 +45,9 @@ class WriteQueueApprovalNoteTest {
 
     @Test
     fun aRefusedApprovalKeepsItsNote() = runTest {
-        remote.answerWrite = { Remote.HttpError(409, "ritual_already_resolved", message = "Already approved by Grace.") }
+        remote.answerWrite = {
+            Remote.HttpError(409, "ritual_already_resolved", message = "Already approved by Grace.")
+        }
         assertNotNull(queue.approve(gate, note = "Option B", undoMillis = 0))
         queue.flush()
 
