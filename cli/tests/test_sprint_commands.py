@@ -1209,3 +1209,77 @@ class TestSprintCloseProject:
             result = cli_runner.invoke(cli, ['sprint', 'close'])
         assert result.exit_code == 0, result.output
         assert "closed" in result.output
+
+
+def test_sprint_help_lines_say_what_each_command_does(cli_runner):
+    """CHT-2212: `sprint create` was listed as "Show the current sprint.",
+    a copy of `current`'s line, so nobody could tell it creates nothing.
+    Every subcommand's one-line help is distinct."""
+    from cli.main import cli
+
+    result = cli_runner.invoke(cli, ["sprint", "--help"])
+    assert result.exit_code == 0, result.output
+    commands = result.output.split("Commands:", 1)[1]
+    lines = {}
+    for row in commands.strip().splitlines():
+        name, _, help_line = row.strip().partition(" ")
+        lines[name] = help_line.strip()
+    # The row's start only: a long sibling name narrows the column (PR #729 review, M5).
+    assert lines["create"].startswith("Sprints are created automatically")
+    others = {name: line for name, line in lines.items() if name != "status"}  # status is current's alias
+    assert len(set(others.values())) == len(others), others
+
+
+@pytest.mark.parametrize("args", [
+    ["Sprint Q1"], ["--budget", "5"], ["--budget", "0"], ["--no-budget"], [""],
+    ["--description", ""], ["--description", "@missing.txt"],
+])
+def test_sprint_create_says_what_it_ignored(cli_runner, args):
+    """CHT-2212 loop: `sprint create NAME` printed the current sprint and
+    exited 0, silently dropping the name."""
+    from cli.main import cli, client
+
+    client.get_current_sprint = MagicMock(return_value={
+        "id": "s1", "name": "Sprint 2", "status": "active", "budget": 20, "points_spent": 0,
+        "activated_at": None, "closed_at": None, "limbo": False, "project_id": "test-project-123",
+    })
+    with patch('cli.main.get_current_project', return_value='test-project-123'):
+        result = cli_runner.invoke(cli, ['sprint', 'create', *args])
+    assert result.exit_code == 0, result.output
+    assert "The name and options given were ignored" in result.output
+    assert "chaotic sprint close" in result.output
+
+
+def _current_sprint_client():
+    from cli.main import client
+
+    client.get_current_sprint = MagicMock(return_value={
+        "id": "s1", "name": "Sprint 2", "status": "active", "budget": 20, "points_spent": 0,
+        "activated_at": None, "closed_at": None, "limbo": False, "project_id": "test-project-123",
+    })
+
+
+def test_sprint_create_bare_warns_nothing(cli_runner):
+    from cli.main import cli
+
+    _current_sprint_client()
+    with patch('cli.main.get_current_project', return_value='test-project-123'):
+        result = cli_runner.invoke(cli, ['sprint', 'create'])
+    assert result.exit_code == 0, result.output
+    assert "ignored" not in result.output
+
+
+def test_sprint_create_json_warns_on_stderr_only(cli_runner):
+    """PR #729 review, I1: under --json the warning used to be skipped;
+    now it goes to stderr and stdout stays one JSON value."""
+    from click.testing import CliRunner
+
+    from cli.main import cli
+
+    _current_sprint_client()
+    runner = CliRunner(mix_stderr=False) if "mix_stderr" in CliRunner.__init__.__code__.co_varnames else CliRunner()
+    with patch('cli.main.get_current_project', return_value='test-project-123'):
+        result = runner.invoke(cli, ['sprint', 'create', 'Q1', '--budget', '5', '--json'])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["name"] == "Sprint 2"
+    assert "ignored" in result.stderr

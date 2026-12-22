@@ -84,23 +84,38 @@ def register(cli):
     @click.argument("name", required=False)
     @click.option("--budget", type=int, hidden=True)
     @click.option("--no-budget", is_flag=True, hidden=True)
-    @click.option("--description", hidden=True, callback=resolve_content_value)
+    # Not read as @file or - (stdin): the value is ignored, so reading it
+    # would only block on stdin or fail on a missing file (PR #729 review, M2).
+    @click.option("--description", hidden=True)
     @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_create(name, budget, no_budget, description):
-        """Show the current sprint.
+        """Sprints are created automatically: shows the current one.
 
-        Sprints are managed automatically. Use 'sprint close' to rotate.
-        This command returns the current active sprint.
+        A project always has an active sprint and a planned next one;
+        'sprint close' ends the active sprint and starts the next. A name
+        or option given here is ignored, with a warning (CHT-2212).
         """
         m = _main()
+        if name is not None or budget is not None or no_budget or description is not None:
+            # Say so rather than drop them (loop review). A warning, not an
+            # error: agents call `sprint create` to make sure a sprint
+            # exists, and it does (PR #729 review, M6). The console sends
+            # it to stderr under --json, so stdout stays one JSON value (I1).
+            console.print(
+                "[yellow]The name and options given were ignored: "
+                "sprints are created and named automatically.[/yellow]"
+            )
         project_id = m.get_current_project()
         result = _client().get_current_sprint(project_id)
         if m.is_json_output():
             m.output_json(result)
             return
-        console.print(f"[yellow]Sprints are managed automatically. Current sprint:[/yellow]")
+        console.print(
+            "[yellow]Sprints are managed automatically. Current sprint (run 'chaotic sprint close' "
+            "to end it and start the next):[/yellow]"
+        )
         print_sprint_panel(result)
 
     @sprint.command("list")

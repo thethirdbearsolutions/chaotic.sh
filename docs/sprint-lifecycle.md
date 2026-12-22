@@ -65,9 +65,10 @@ and no button/command that means "start the sprint" — a project always
 has exactly one `ACTIVE` and one `PLANNED` sprint once anything has
 touched it.
 
-This is why `chaotic sprint create`'s docstring says "Sprints are
-managed automatically" and just returns the current sprint instead of
-creating a new, distinct one.
+This is why `chaotic sprint create` says "Sprints are created
+automatically: shows the current one" and returns the current sprint
+instead of creating a new, distinct one; a name or option given to it
+is ignored with a warning (CHT-2212).
 
 ## Advancing: `close`, not `complete`
 
