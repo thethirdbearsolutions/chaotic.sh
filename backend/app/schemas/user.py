@@ -319,13 +319,18 @@ AGENT_EMAIL_DOMAIN = "agent.local"
 _AGENT_ADDRESS = re.compile(
     r"(?:agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|session-[0-9a-f]{32})"
     + "@" + re.escape(AGENT_EMAIL_DOMAIN),
-    re.IGNORECASE,
+    # ASCII only: `ſ` (U+017F) or a dotless `ı` must not pass for `s`/`i`
+    # under IGNORECASE (PR #727 review, M2).
+    re.IGNORECASE | re.ASCII,
 )
 
 
 def is_agent_address(value: str) -> bool:
-    """Whether ``value`` is shaped like an agent's account address."""
-    return _AGENT_ADDRESS.fullmatch(value.strip()) is not None
+    """Whether ``value`` is shaped like an agent's account address. Only
+    plain spaces around it are ignored: anything else (a newline, a
+    no-break space, a control character) gets the email validator's
+    answer, as before (PR #727 review, M1)."""
+    return _AGENT_ADDRESS.fullmatch(value.strip(" ")) is not None
 
 
 class UserLogin(BaseModel):
@@ -340,7 +345,7 @@ class UserLogin(BaseModel):
     @classmethod
     def _address(cls, value: str) -> str:
         if is_agent_address(value):
-            return value.strip()
+            return value.strip(" ")
         return validate_email(value)[1]
     # "web": the web app's own login form. Its JWT carries the web-login
     # claim that OAuth consent requires (CHT-1519); the CLI never sends it.

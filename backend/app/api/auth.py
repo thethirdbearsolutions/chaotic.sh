@@ -93,8 +93,9 @@ async def login(user_in: UserLogin):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={
                 "error_code": "agent_uses_api_key",
-                "message": "That is an agent's account. Agents sign in with an API key, "
-                "not a password: in the CLI, chaotic auth set-key.",
+                "message": "That is an agent's account. Agents never sign in with a password: "
+                "they use an API key (in the CLI, chaotic auth set-key) or the connection "
+                "that created them.",
             },
             headers={"WWW-Authenticate": "Bearer"},
         )

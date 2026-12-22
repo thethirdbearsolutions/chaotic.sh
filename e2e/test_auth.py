@@ -47,7 +47,7 @@ class TestLogin:
         with pytest.raises(APIError) as caught:
             unauthenticated_client.login("agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local", "password")
         assert caught.value.status_code == 401
-        assert "Agents sign in with an API key" in str(caught.value)
+        assert "Agents never sign in with a password" in str(caught.value)
 
 
 class TestGetMe:

@@ -253,6 +253,7 @@ async def test_login_with_an_agents_address_says_agents_use_a_key(client, addres
     assert response.headers["WWW-Authenticate"] == "Bearer"
     detail = response.json()["detail"]
     assert detail["error_code"] == "agent_uses_api_key"
+    assert "Agents never sign in with a password" in detail["message"]
     assert "chaotic auth set-key" in detail["message"]
 
 
@@ -279,6 +280,56 @@ async def test_login_with_a_real_agents_address_gets_the_same_answer(client, db,
 async def test_login_still_validates_other_addresses(client, address):
     response = await client.post("/api/auth/login", json={"email": address, "password": "whatever123"})
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address", [
+    # PR #727 review: padding other than plain spaces (M1), and non-ASCII
+    # letters that IGNORECASE would fold to `s`/`i` (M2), keep the old 422.
+    "agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local\n",
+    "\u00a0agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local",
+    "\x1cagent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local",
+    "\u017fession-0123456789abcdef0123456789abcdef@agent.local",
+    "sess\u0131on-0123456789abcdef0123456789abcdef@agent.local",
+])
+async def test_only_the_minted_shapes_get_the_agent_answer(client, address):
+    response = await client.post("/api/auth/login", json={"email": address, "password": "whatever123"})
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+async def test_a_session_identitys_minted_address_gets_the_agent_answer(client):
+    """PR #727 review, M6: an address the registration service actually
+    mints, not only a hand-typed one."""
+    from app.services.registration_service import session_email
+
+    response = await client.post("/api/auth/login", json={"email": session_email(), "password": "x"})
+    assert response.status_code == 401
+    assert response.json()["detail"]["error_code"] == "agent_uses_api_key"
+
+
+@pytest.mark.parametrize("address", [
+    "bob@example.com", "Bob@EXAMPLE.com", "  bob@example.com  ", "Bob <bob@example.com>",
+    "bøb@exämple.com", "bob@xn--exmple-cua.com", "bob@localhost", "not-an-address", "",
+    "bob@agent.local", "x" * 300 + "@example.com",
+])
+def test_ordinary_addresses_validate_exactly_as_emailstr(address):
+    """PR #727 review, M6: UserLogin's address is EmailStr's for anything
+    not shaped like an agent's, accepted or refused alike."""
+    from pydantic import BaseModel, EmailStr, ValidationError
+
+    from app.schemas.user import UserLogin
+
+    class Old(BaseModel):
+        email: EmailStr
+
+    def outcome(model, **kw):
+        try:
+            return ("ok", model(**kw).email)
+        except ValidationError as error:
+            return ("error", [e["type"] for e in error.errors()])
+
+    assert outcome(UserLogin, email=address, password="x") == outcome(Old, email=address)
 
 
 @pytest.mark.asyncio
