@@ -206,6 +206,17 @@ def _answers_as(commit: str | None) -> bool:
         _system.verify_deployed_commit(port, commit, host=host)[0] is True)
 
 
+def _stopped_by_hand() -> bool:
+    """`chaotic system stop` closes chaotic.socket; a crash does not. The
+    service's own state cannot tell: its process exits non-zero when it is
+    told to stop, which systemd calls failed. Without the socket (an older
+    install) only a clean stop is recognised."""
+    if not _system.socket_mode_installed():
+        return _system.service_state() == "inactive"
+    return (_systemctl("is-active", _system.SYSTEMD_SOCKET).stdout.strip() == "inactive"
+            and _system.service_state() in _system._STOPPED_STATES)
+
+
 def check_server(commit: str | None) -> None:
     """Before anything else: is the server running, as the checkout says?
 
@@ -216,9 +227,7 @@ def check_server(commit: str | None) -> None:
     if _run is None:
         return
     died = _run.down or _system.DEPLOY_HOLD.exists()
-    # Behind a listening chaotic.socket an idle service is not a stopped
-    # server: the next request starts it.
-    if not died and _system.service_state() == "inactive" and not _system._socket_active():
+    if not died and _stopped_by_hand():
         _stop("skipped", "The server was stopped, so the upgrade left it alone.")
     _run.answering = _answers_as(commit)
     if died and not _run.answering:

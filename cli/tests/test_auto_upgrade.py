@@ -113,14 +113,19 @@ class TestOutcomes:
         m["stop_service"].assert_called_once()
         assert not auto_upgrade.record_path().exists()
 
-    def test_a_server_stopped_by_hand_stays_stopped(self):
-        result, m = _nightly(service_state=dict(return_value="inactive"), _socket_active=dict(return_value=False))
+    # systemd calls a stopped server failed: its process exits non-zero.
+    @pytest.mark.parametrize("socket, state", [(True, "failed"), (True, "inactive"), (False, "inactive")])
+    def test_a_server_stopped_by_hand_stays_stopped(self, socket, state):
+        result, m = _nightly(service_state=dict(return_value=state), socket_mode_installed=dict(return_value=socket),
+                             run_command=dict(return_value=MagicMock(returncode=3, stdout="inactive\n")))
         assert result.exit_code == 0, result.output
         assert _record()["outcome"] == "skipped"
         m["start_service"].assert_not_called()
 
-    def test_an_idle_server_behind_its_socket_is_not_stopped(self):
-        result, _ = _nightly(service_state=dict(return_value="inactive"), _socket_active=dict(return_value=True))
+    def test_a_crashed_server_is_not_one_stopped_by_hand(self):
+        result, _ = _nightly(service_state=dict(return_value="failed"), socket_mode_installed=dict(return_value=True),
+                             _justfile_serves_socket=dict(return_value=True), hold_deploy_gate=dict(return_value=True),
+                             run_command=dict(return_value=MagicMock(returncode=0, stdout="active\n")))
         assert _record()["outcome"] == "upgraded", result.output
 
     def test_another_command_running(self):
@@ -273,7 +278,7 @@ class TestAfterARunThatDied:
 
     def _dead(self, commit, answers, **more):
         return _nightly(get_current_commit=dict(return_value=commit), service_state=dict(return_value="inactive"),
-                        _socket_active=dict(return_value=False), health_check=dict(side_effect=answers),
+                        health_check=dict(side_effect=answers),
                         verify_deployed_commit=dict(return_value=(True, commit)),
                         _installed_cli_is_stale=dict(return_value=False), **more)
 
