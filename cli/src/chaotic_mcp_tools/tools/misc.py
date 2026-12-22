@@ -48,7 +48,7 @@ async def server_info(backend: Backend) -> dict:
     or could not compute it (CHT-1401).
 
     `last_auto_upgrade` is how the server's own unattended upgrade last
-    went (null when that is off): `outcome` (waiting, running, upgraded,
+    went (null when it has none): `outcome` (waiting, running, upgraded,
     nothing_new, held, skipped or failed), `at` (UTC), `from_commit`,
     `to_commit` and, unless all went well, `reason`.
     """

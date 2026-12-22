@@ -435,10 +435,9 @@ class TestTurningItOnAndOff:
 
 def test_several_profiles_do_not_stop_the_timer(monkeypatch):
     """`system` acts on this machine, so it never asks which profile."""
-    from cli import config, main
-    for name in ("one", "two"):
-        path = config.GLOBAL_CONFIG_DIR / "profiles" / name
-        path.mkdir(parents=True, exist_ok=True)
-        (path / "config.json").write_text("{}")
+    from cli import main
+    monkeypatch.setattr("cli.config.list_profiles", lambda: ["one", "two"])
+    monkeypatch.delenv("CHAOTIC_PROFILE", raising=False)
     result = CliRunner().invoke(main.cli, ["system", "auto-upgrade", "status"])
     assert result.exit_code == 0, result.output
+    assert CliRunner().invoke(main.cli, ["issue", "list"]).exit_code == 1

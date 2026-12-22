@@ -888,11 +888,11 @@ def cli(ctx, profile, json_output, yes):
     # `system` acts on this machine's server, not as anyone: like --help, it
     # is asked to choose only if it reads a profile after all (CHT-1461: a
     # nightly upgrade has no one to pass --profile).
-    help_only = (ProfileGroup._help_requested or ctx.invoked_subcommand == "system") and not get_profile()
-    defer_profile_ambiguity_check(help_only)
+    deferred = (ProfileGroup._help_requested or ctx.invoked_subcommand == "system") and not get_profile()
+    defer_profile_ambiguity_check(deferred)
     # The deferral lasts for this run only (PR #715 review 3).
     ctx.call_on_close(lambda: defer_profile_ambiguity_check(False))
-    if not help_only and ctx.invoked_subcommand not in ("profile", "upgrade"):
+    if not deferred and ctx.invoked_subcommand not in ("profile", "upgrade"):
         try:
             check_profile_ambiguity()
         except ProfileAmbiguityError as e:

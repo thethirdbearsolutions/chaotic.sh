@@ -8,7 +8,8 @@ declares at module level:
     changes_existing_data = "removes every closed sprint's draft notes"
 
 The string is the reason, shown to whoever runs the server. The upgrade
-code holds back on a string, and on a migration that declares nothing.
+code holds back on a string, and on a migration that declares nothing
+(`declared_data_change` in cli/src/cli/auto_upgrade.py; docs/self-upgrade.md).
 
 These tests keep the declaration honest: every migration after 0067 must
 have one, and one that says False is run, statement by statement, on a

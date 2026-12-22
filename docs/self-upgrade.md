@@ -1,0 +1,90 @@
+# A server that upgrades itself
+
+`chaotic system auto-upgrade on` makes a server upgrade itself once a day,
+with nobody watching. It is off unless you turn it on, and it needs Linux
+with systemd, like `chaotic system install` there.
+
+```bash
+chaotic system auto-upgrade on                      # daily at 04:00, server time
+chaotic system auto-upgrade on --at "14:15 UTC"     # or at a time you choose
+chaotic system auto-upgrade status                  # on or off, next run, how the last one went
+chaotic system auto-upgrade off
+```
+
+It follows a branch, `deploy/live` unless you pass `--branch`. Someone has to
+move that branch; the server only takes what is on it. Each run is an
+ordinary `chaotic system upgrade`: it builds the new version while the old
+one serves, backs up the database, restarts, checks that the new version
+answers, and puts the old version and its data back if it does not.
+
+## What a run can end in
+
+| Outcome | Meaning |
+|---|---|
+| `upgraded` | The server is on the new version. |
+| `nothing_new` | It was already there, or past it. Nothing was restarted. |
+| `held` | It could upgrade but will not on its own; see below. The server is as it was. |
+| `skipped` | The server was stopped, or another `chaotic system` command was running. |
+| `failed` | It went wrong. The reason says at what step, and whether the old version is back. |
+| `running` | It has started. An hour later, that means it was killed. |
+| `waiting` | Turned on; no run yet. |
+
+The outcome, its time and its reason are in `chaotic system auto-upgrade
+status`, and in `last_auto_upgrade` from `GET /api/version` and the MCP tool
+`server_info`, so you can check from elsewhere. `GET /api/version` needs no
+login: the reason never contains a command's output or a path. The full
+output is on the server: `journalctl --user -u chaotic-upgrade`.
+
+## When it holds back
+
+- **The new version deletes or rewrites existing data.** Each database
+  migration says whether it does. If one that has yet to run does, or does
+  not say, the upgrade stops before touching anything and gives the
+  migration's reason and the command that goes ahead. It holds back every
+  night until you run that command. Added tables, columns and indexes do not
+  count.
+- **This version already failed here.** It is not tried again every night. The
+  next version is, or run the command it gives to retry this one.
+
+## Moving the branch
+
+Move `deploy/live` only forward, only to commits of `main` on which `just ci`
+passed:
+
+```bash
+git push origin <commit>:refs/heads/deploy/live
+```
+
+Without `--force`, git refuses to move it backwards. To see whether a server
+took it, compare `git_sha` from `server_info` with the branch: the same
+commit, or a later one, is a success. Otherwise read `last_auto_upgrade`; an
+`at` more than a day old means the timer is not running.
+
+A migration that ships to `deploy/live` must declare, at module level, one of:
+
+```python
+changes_existing_data = False
+changes_existing_data = "removes the draft notes of closed sprints"
+```
+
+`backend/tests/test_migration_data_changes.py` runs each new migration and
+fails if it changes existing data and says it does not, or says nothing.
+
+## Good to know
+
+- **The `chaotic` command keeps up by itself.** When the new version's CLI
+  differs from the installed one, the run continues with the new one, and
+  installs it at the end. The CLI that turns this on must have
+  `auto-upgrade`, so the first upgrade to a version with it is by hand.
+- **Backups rotate.** Every upgrade makes one and only the newest 5 are kept,
+  those you made by hand included. Copy one elsewhere to keep it.
+- **It runs at low priority**, and if memory runs out it is what dies, not the
+  server. Building takes about 350 MB beside the server.
+- **Environment.** The timer remembers the `PATH` of the shell that turned it
+  on. If you move `node` or `uv`, run `on` again. Anything else it needs, a
+  proxy say, goes in a drop-in: `systemctl --user edit chaotic-upgrade.service`.
+- **A power cut in the few seconds an upgrade has the server stopped** can
+  leave it down until someone looks, as with an upgrade by hand. A reboot
+  or `systemctl stop` does not: the upgrade puts the old version back first.
+- **On macOS**, have your own scheduler run
+  `chaotic system upgrade --unattended`.

@@ -1105,7 +1105,9 @@ count is the one thing you can compare against a client's tool list; the
 fingerprint (SHA-256 over every tool definition as served on `/mcp`,
 `team` parameters included, so not the hash of the stdio snapshot
 `docs/mcp-toolset-schema.json`) also catches a same-count schema change,
-and is for comparing a server against itself across an upgrade.
+and is for comparing a server against itself across an upgrade. On a
+server that upgrades itself (docs/self-upgrade.md), `last_auto_upgrade`
+says how the last run went.
 
 Protocol notes: the server is built on mcp 2.x, so it negotiates both
 the 2025-06-18 protocol revision and the 2026-07-28 "modern" era --

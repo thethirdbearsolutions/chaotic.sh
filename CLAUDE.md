@@ -335,7 +335,12 @@ Using SQLite with Oxyde ORM and Oxyde migrations.
 3. **Regenerate the stubs**: `just stubs`. `makemigrations` rewrites the
    `.pyi` stubs in Oxyde's raw form, which is not valid stub syntax;
    `just stubs` writes the cleaned form the stub test expects (CHT-1386).
-4. **Review the generated migration** in `backend/migrations/`
+4. **Review the generated migration** in `backend/migrations/`, and declare
+   in it, at module level, whether it deletes or rewrites existing data:
+   `changes_existing_data = False`, or a sentence saying what it changes.
+   A server that upgrades itself holds back on the sentence
+   (docs/self-upgrade.md); `tests/test_migration_data_changes.py` fails if
+   the declaration is missing or untrue (CHT-1461).
 5. **Apply migration**:
    ```bash
    oxyde migrate

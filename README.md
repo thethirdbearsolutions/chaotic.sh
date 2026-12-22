@@ -84,6 +84,9 @@ By default the server binds to `127.0.0.1` (localhost only). If you're
 running this on a box you plan to reach over a network, read
 [docs/self-hosting-security.md](docs/self-hosting-security.md) first.
 
+`chaotic system upgrade` moves the server to the newest release. On Linux it can
+also upgrade itself each night: see [docs/self-upgrade.md](docs/self-upgrade.md).
+
 ### Talking to your tracker from an agent
 
 `chaotic mcp` gives any local MCP-speaking harness (Claude Code, etc.)
