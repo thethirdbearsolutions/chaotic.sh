@@ -108,7 +108,11 @@ NEW = {"kind", "external_ref", "registered_by_id", "can_register"}
 # email_folded with its unique index (0034, CHT-1804), backfilled.
 # bio, pronouns and tagline (0045, CHT-1979), never backfilled.
 # first_word_changed_at (0061, CHT-1740), never backfilled.
-LATER = {"email_verified_at", "email_folded", "bio", "pronouns", "tagline", "first_word_changed_at"}
+# parent_inherited_at (0065, CHT-2200), never backfilled.
+LATER = {
+    "email_verified_at", "email_folded", "bio", "pronouns", "tagline", "first_word_changed_at",
+    "parent_inherited_at",  # 0065 (CHT-2200)
+}
 LATER_INDEXES = {"ux_users_email_folded"}
 
 
