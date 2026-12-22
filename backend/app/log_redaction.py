@@ -24,6 +24,10 @@ logged request target it redacts
   ``/mcp/<key>`` path scrub uses (``app.mcp_server.auth``);
 * a query name or value that hides such a secret under percent-encoding,
   up to ``_MAX_DECODE`` layers deep (``cb=http%3A%2F%2Fx%2F%3Fkey%3Dck_...``);
+* the whole value of a parameter that nests a credential parameter, as it
+  is or percent-encoded up to ``_MAX_DECODE`` layers
+  (``redirect=%2Fcb%3Ftoken%3D<jwt>``, ``x=token=abc``, ``=token=abc``),
+  whatever the nested value looks like (CHT-2222);
 * the path segment after ``/invite/`` or ``/invitations/``: a team
   invitation token is not a minted secret (``token_urlsafe``) and travels
   there, in the web page's ``/invite/<token>`` and the API's
@@ -150,6 +154,38 @@ def _name_holds_value(name: str) -> bool:
     return layer is not None and "=" in layer
 
 
+# What ends the name before a nested ``=``: the characters that separate
+# URL parts and pairs (``redirect=/cb?token=...``, ``x=a&token=...``).
+_NAME_SEPARATORS = re.compile(r"[&;?#/\s]")
+
+
+def _nested_names(layer: str):
+    """The name before each ``=`` in ``layer``. Splitting on ``=`` first
+    keeps the work linear; a regex for ``name=`` searched from every
+    position would be quadratic on a long run with no ``=``."""
+    for piece in layer.split("=")[:-1]:
+        yield _NAME_SEPARATORS.split(piece)[-1]
+
+
+def _nests_credential(value: str) -> bool:
+    """True if ``value``, as it is or percent-decoded up to
+    ``_MAX_DECODE`` layers, holds ``<credential name>=`` anywhere: a
+    credential nested inside another parameter's value, such as a login
+    JWT in a redirect URL (CHT-2222)."""
+    # An ``=`` at any depth reads ``=`` or ends in ``3D`` (``%3D``,
+    # ``%253D``): without one there is nothing to decode for.
+    if "=" not in value and "3d" not in value.lower():
+        return False
+    for _ in range(_MAX_DECODE + 1):
+        if any(_bare_name(name) in CREDENTIAL_PARAMS for name in _nested_names(value)):
+            return True
+        decoded = unquote_plus(value)
+        if decoded == value:
+            return False
+        value = decoded
+    return False
+
+
 def redact_query(query: str) -> str:
     """Redact credentials in a raw query string; pairs split on ``&`` and
     ``;`` (the app ignores ``;``, the log does not), separators kept."""
@@ -161,7 +197,7 @@ def redact_query(query: str) -> str:
         name, eq, value = part.partition("=")
         if _hides_secret(name) or _name_holds_value(name):
             part = REDACTED
-        elif eq and (_is_credential_name(name) or _hides_secret(value)):
+        elif eq and (_is_credential_name(name) or _hides_secret(value) or _nests_credential(value)):
             part = f"{name}={REDACTED}"
         parts[i] = part
     return "".join(parts)

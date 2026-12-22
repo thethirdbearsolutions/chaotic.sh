@@ -167,11 +167,23 @@ class TestRequestTarget:
             ("q=foo+ck_{hex}", "q=foo+ck_...abab"),
             ("q=%22ck_{hex}%22", "q=%22ck_...abab%22"),
             ("q=\"ck_{hex}\"", "q=\"ck_...abab\""),
-            ("cb=http%3A%2F%2Fx%2F%3Fkey%3Dck_{hex}", "cb=http%3A%2F%2Fx%2F%3Fkey%3Dck_...abab"),
+            # A nested `key=` is a credential name, so the whole value
+            # goes, not only the minted secret (CHT-2222).
+            ("cb=http%3A%2F%2Fx%2F%3Fkey%3Dck_{hex}", f"cb={REDACTED}"),
+            ("cb=http%3A%2F%2Fx%2F%3Fq%3Dck_{hex}", "cb=http%3A%2F%2Fx%2F%3Fq%3Dck_...abab"),
             # Hidden under encoding: the whole value goes.
             ("q=%63k_{hex}", f"q={REDACTED}"),
             ("q=%2563k_{hex}", f"q={REDACTED}"),
             ("%63k_{hex}=1", REDACTED),
+            # A credential nested in another parameter's value (CHT-2222):
+            # the whole value goes, whatever the credential looks like.
+            ("redirect=%3Ftoken%3DSECRET", f"redirect={REDACTED}"),
+            ("redirect=%2Fcb%3Ftoken%3D" + JWT, f"redirect={REDACTED}"),
+            ("next=https%253A%252F%252Fx%252Fcb%253Fcode%253Dabc%2526state%253Ds", f"next={REDACTED}"),
+            ("x=token=abc", f"x={REDACTED}"),
+            ("=token=abc", f"={REDACTED}"),
+            ("r=/cb?Code_Verifier[]=abc&b=2", f"r={REDACTED}&b=2"),
+            ("r=%2Fcb%3Fa%3D1%26PASSWORD%3Dhunter2", f"r={REDACTED}"),
             # Separators, a bare secret and repeats.
             ("a=1;token=x&b=2", f"a=1;token={REDACTED}&b=2"),
             ("ck_{hex}", "ck_...abab"),
@@ -193,6 +205,9 @@ class TestRequestTarget:
             "/plain",
             # A name that only ends like one, or has text after the suffix.
             "/p?my_code=1&code[]x=2&notapassword[]=3",
+            # A nested query with no credential in it stays (CHT-2222).
+            "/p?redirect=%2Fissues%3Fproject%3Deng%26status%3Dtodo",
+            "/p?next=/issues?my_code=1&q=tokens",
         ],
     )
     def test_left_alone(self, target):
@@ -242,6 +257,19 @@ class TestScanCap:
         import time
 
         query = (name + "=v")[: log_redaction.MAX_SCANNED]
+        started = time.perf_counter()
+        redact_request_target("/p?" + query)
+        assert time.perf_counter() - started < 0.2
+
+    @pytest.mark.parametrize("value", [
+        "a" * 8000 + "3d", "a=" * 4000, "%253D" * 1600, "/" * 7998 + "3d", "[" * 7998 + "=x",
+    ])
+    def test_a_crafted_nested_value_costs_linear_time(self, value):
+        """CHT-2222: looking for a credential name inside a value must not
+        go quadratic on a long value."""
+        import time
+
+        query = ("v=" + value)[: log_redaction.MAX_SCANNED]
         started = time.perf_counter()
         redact_request_target("/p?" + query)
         assert time.perf_counter() - started < 0.2
