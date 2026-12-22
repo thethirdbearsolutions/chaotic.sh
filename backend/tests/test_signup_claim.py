@@ -633,24 +633,52 @@ class TestServerCaps:
             await scs.SignupClaimService().answer_taken(second.email, [second], source_ip="2001:db8::ffff")
         assert answer.value.status_code == 429
 
-    async def test_a_failed_send_spends_no_cap(self, db, outbox, monkeypatch):
-        """PR #726 review, I3: a mail that never went out gives its slots
-        back, so an SMTP outage is not followed by an hour of 429s."""
+    async def test_a_failed_send_gives_back_the_server_wide_slot_only(self, db, outbox, monkeypatch):
+        """PR #726 review I3 and re-review N2: an unsent mail returns the
+        server-wide slot, so an SMTP outage is not followed by an hour of
+        429s, but keeps its source's, so addresses a relay refuses cannot
+        open SMTP sessions without bound."""
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_HOUR", "1")
         monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
         get_settings.cache_clear()
-        first, second = await _holder(0), await _holder(1)
+        first, second, third = await _holder(0), await _holder(1), await _holder(2)
+        service = scs.SignupClaimService()
 
         async def failing(self, to, subject, body):
             return False
 
         monkeypatch.setattr(EmailService, "send", failing)
         with pytest.raises(scs.VerificationRefused) as answer:
-            await scs.SignupClaimService().answer_taken(first.email, [first], source_ip="192.0.2.5")
+            await service.answer_taken(first.email, [first], source_ip="192.0.2.5")
         assert answer.value.status_code == 502
         monkeypatch.setattr(EmailService, "send", lambda self, to, subject, body: outbox.send(self, to, subject, body))
         with pytest.raises(scs.VerificationRefused) as answer:
-            await scs.SignupClaimService().answer_taken(second.email, [second], source_ip="192.0.2.5")
-        assert answer.value.status_code == 400  # mailed: the failed one took no slot
+            await service.answer_taken(second.email, [second], source_ip="192.0.2.5")
+        assert answer.value.status_code == 429  # the source's slot was kept
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await service.answer_taken(third.email, [third], source_ip="198.51.100.5")
+        assert answer.value.status_code == 400  # the server-wide one came back
+
+    async def test_a_failure_before_the_send_gives_both_slots_back(self, db, outbox, monkeypatch):
+        """Re-review N4: the probes or the commit failing after the count."""
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        first, second = await _holder(0), await _holder(1)
+
+        async def boom(holder):
+            raise RuntimeError("probe failed")
+
+        monkeypatch.setattr(scs, "is_replaceable", boom)
+        with pytest.raises(RuntimeError):
+            await scs.SignupClaimService().answer_taken(first.email, [first], source_ip="192.0.2.6")
+        monkeypatch.undo()
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
+        monkeypatch.setattr(EmailService, "send", lambda self, to, subject, body: outbox.send(self, to, subject, body))
+        get_settings.cache_clear()
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await scs.SignupClaimService().answer_taken(second.email, [second], source_ip="192.0.2.6")
+        assert answer.value.status_code == 400
 
     async def test_the_cap_answers_an_agents_address_like_a_persons(self, db, test_user, test_team, outbox, monkeypatch):
         """PR #726 review, M3: an agent's held address (never mailed) and a

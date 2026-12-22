@@ -268,8 +268,9 @@ an hour, and at most `SIGNUP_MAILS_MAX_PER_IP_PER_HOUR` (default 10)
 from one source address (an IPv4 address or an IPv6 /64), so a script
 naming every address it knows can't burn the SMTP quota; past either,
 signup answers the same 429 with `Retry-After`. A signup for an agent's
-address counts though no mail goes to an agent, and one whose mail
-failed to send counts not at all (CHT-2259).
+address counts though no mail goes to an agent. One whose mail failed to
+send counts only against its source's cap, not the server-wide one
+(CHT-2259).
 
 - The counts are kept in memory per server process: changing a cap
   (`chaotic system config set`) takes effect at the restart, which also
@@ -277,9 +278,13 @@ failed to send counts not at all (CHT-2259).
 - Reaching a cap logs a warning naming the setting, at most once per
   cap and source every ten minutes.
 - The server-wide cap is a trade-off: someone with a dozen source
-  addresses can spend it on their own registered addresses, and real
-  claimants then wait out the hour. If the log shows that, raise
-  `SIGNUP_MAILS_MAX_PER_HOUR` (or lower the per-source cap) and restart.
+  addresses, each kept just under its own cap, can spend it on their own
+  registered addresses, and real claimants then wait out the hour. The
+  server-wide warning names no source, and such a spread never trips a
+  per-source warning, so the log cannot tell that from a real surge of
+  signups. If the server-wide warning recurs and you expect no such
+  surge, raise `SIGNUP_MAILS_MAX_PER_HOUR` (or lower the per-source cap)
+  and restart; the access log's signup requests show where they came from.
 - The source address is the one the server sees. Behind a reverse proxy
   that is the proxy's, so every signup shares one per-source budget,
   unless the proxy is trusted to name the client (`FORWARDED_ALLOW_IPS`,
