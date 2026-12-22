@@ -335,8 +335,8 @@ class TestKeyHintNeverWraps:
 
     def _assert_whole(self, output):
         lines = output.splitlines()
-        # The narrow console really was in effect: other text wrapped.
-        assert "API Key (save this - it won't be shown again!):" not in lines
+        # Since CHT-2211 no plain line wraps at any width, so the narrow
+        # console shows only in that the key lines stay whole regardless.
         assert f"  chaotic auth set-key {self.KEY}" in lines
         assert self.KEY in lines
 

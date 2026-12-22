@@ -83,8 +83,12 @@ class _JsonAwareConsole:
     """
 
     def __init__(self):
-        self._stdout_console = Console()
-        self._stderr_console = Console(stderr=True)
+        # soft_wrap: a line of text (an error, a hint naming a command to
+        # run) is printed whole and left to the terminal to wrap, never
+        # broken with a newline at the width, so a command copies in one
+        # piece (CHT-2211). Tables and panels still lay out to the width.
+        self._stdout_console = Console(soft_wrap=True)
+        self._stderr_console = Console(stderr=True, soft_wrap=True)
 
     @property
     def _target(self):

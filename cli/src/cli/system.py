@@ -87,7 +87,7 @@ def validate_host(host: str) -> bool:
         return True
     return False
 
-console = Console()
+console = Console(soft_wrap=True)  # lines copy whole, as the shared console's (CHT-2211)
 
 
 def _display_host(host: str) -> str:
