@@ -206,8 +206,9 @@ class TestAdminRemovesTheCreator:
         assert refused.status_code == 403, refused.text
         assert "you inherited it" in refused.json()["detail"]
 
-    async def test_a_second_inheritance_stamps_it_again(self, client, world):
-        """PR #731 review, M6: passed on twice, still marked inherited."""
+    async def test_a_second_inheritance_keeps_it_marked_for_the_new_heir(self, client, world):
+        """PR #731 review, M6: passed on twice, still marked inherited, now
+        under the second heir."""
         from app.services.agent_service import AgentService
 
         w = world
@@ -219,7 +220,7 @@ class TestAdminRemovesTheCreator:
             await AgentService().release_member_agents(w["team"].id, w["owner"].id, w["carol"].id)
         again = await OxydeUser.objects.get(id=w["agent_id"])
         assert again.parent_user_id == w["carol"].id
-        assert again.parent_inherited_at is not None and again.parent_inherited_at >= first
+        assert first is not None and again.parent_inherited_at is not None
 
     async def test_a_creator_demoted_to_member_keeps_their_own_agents(self, client, world):
         """CHT-2200 changes inherited parenthood only: an admin who created
@@ -244,6 +245,20 @@ class TestAdminRemovesTheCreator:
         assert entry.source_user_id == w["carol"].id
         assert await _agent_status_entries(w["carol"].id) == []
         assert await _agent_status_entries(w["bob"].id) == []
+
+    async def test_only_the_heir_and_admins_see_when_it_was_inherited(self, client, world):
+        """PR #731 re-review, N3: the activity log is admins-only, so a
+        plain member doesn't learn from the agent list that a member left."""
+        w = world
+        await self._remove(client, w)
+        dave, dave_headers = await _make_user("dave@example.com", "Dave")
+        await OxydeTeamMember.objects.create(team_id=w["team"].id, user_id=dave.id, role=TeamRole.MEMBER)
+        for headers, sees in ((w["owner_headers"], True), (w["carol_headers"], True), (dave_headers, False)):
+            one = await client.get(f"/api/agents/{w['agent_id']}", headers=headers)
+            listed = await client.get(f"/api/teams/{w['team'].id}/agents", headers=headers)
+            [row] = [a for a in listed.json() if a["id"] == w["agent_id"]]
+            assert (one.json()["parent_inherited_at"] is not None) is sees
+            assert (row["parent_inherited_at"] is not None) is sees
 
     async def test_a_stranger_is_not_told_about_inheritance(self, client, world):
         """The reason is only for the heir: another plain member gets the

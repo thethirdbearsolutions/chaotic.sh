@@ -54,7 +54,8 @@ class AgentResponse(BaseModel):
     parent_user_name: str | None = None
     # When the parent inherited the agent from a member who left the team;
     # null when the parent created it. An inherited parent manages it only
-    # while a team owner or admin (CHT-2200).
+    # while a team owner or admin (CHT-2200). Shown to that parent and the
+    # team's admins only; null for other members.
     parent_inherited_at: DateTimeUTC | None = None
     agent_team_id: str
     agent_project_id: str | None
