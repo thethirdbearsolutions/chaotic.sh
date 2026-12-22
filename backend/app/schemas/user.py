@@ -330,7 +330,9 @@ def is_agent_address(value: str) -> bool:
     plain spaces around it are ignored: anything else (a newline, a
     no-break space, a control character) gets the email validator's
     answer, as before (PR #727 review, M1)."""
-    return _AGENT_ADDRESS.fullmatch(value.strip(" ")) is not None
+    # Over the validator's own length limit, the validator answers, as it
+    # would for any address (PR #727 re-review, N1).
+    return len(value) <= 254 and _AGENT_ADDRESS.fullmatch(value.strip(" ")) is not None
 
 
 class UserLogin(BaseModel):

@@ -291,6 +291,8 @@ async def test_login_still_validates_other_addresses(client, address):
     "\x1cagent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local",
     "\u017fession-0123456789abcdef0123456789abcdef@agent.local",
     "sess\u0131on-0123456789abcdef0123456789abcdef@agent.local",
+    # Past the length limit the validator answers (re-review, N1).
+    " " * 3000 + "agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local",
 ])
 async def test_only_the_minted_shapes_get_the_agent_answer(client, address):
     response = await client.post("/api/auth/login", json={"email": address, "password": "whatever123"})
