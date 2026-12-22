@@ -280,6 +280,18 @@ async def is_eligible_project_member(user: User | None, team_id: str, project_id
     return eligible_on_project_work(user, team_id, project_id, is_member=is_member)
 
 
+def agent_refusal(user: User, agent: User, text: str) -> str:
+    """The 403 text for ``user`` who may not manage ``agent``: ``text``,
+    plus why when they are its parent only by inheritance (CHT-2200), so
+    someone listed as an agent's owner learns why they can't manage it."""
+    if agent.parent_user_id == user.id and getattr(agent, "parent_inherited_at", None) is not None:
+        return (
+            f"{text}: you inherited it from a member who left the team, and only the team's "
+            "owners and admins manage an inherited agent"
+        )
+    return text
+
+
 async def can_manage_agent(user: User, agent: User) -> bool:
     """May `user` manage `agent`? See ``AgentService.can_manage``: team
     admins, and the agent's creator while still in the agent's team

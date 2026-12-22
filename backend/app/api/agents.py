@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from app.auth.access import reads, registers, writes
 from app.api.deps import (
-    CurrentPrincipal, CurrentUser, NotAppSession, can_manage_agent, check_not_app_session,
+    CurrentPrincipal, CurrentUser, NotAppSession, agent_refusal, can_manage_agent, check_not_app_session,
     get_api_key_record,
 )
 from app.api.visibility import team_hidden, visible_agent, visible_project, visible_team
@@ -50,6 +50,16 @@ async def sees_external_ref(viewer, agent, *, admin: bool | None = None) -> bool
     return admin if admin is not None else await _is_team_admin(viewer, agent.agent_team_id)
 
 
+async def sees_inheritance(viewer, agent, *, admin: bool | None = None) -> bool:
+    """`parent_inherited_at` says a member left and that the listed owner
+    didn't create the agent. Shown only to that owner and the team's
+    admins, who see the team's activity anyway; other members see null
+    (CHT-2200, PR #731 re-review N3)."""
+    if agent.parent_inherited_at is None or viewer.id == agent.parent_user_id:
+        return True
+    return admin if admin is not None else await _is_team_admin(viewer, agent.agent_team_id)
+
+
 async def _refuse_member_name(team_id: str, name: str) -> None:
     """Rule 8 for every agent name, not only registered ones: an agent may
     not carry a person's name in its team (normalized, CHT-1498)."""
@@ -73,10 +83,12 @@ async def _create_named_agent(agent_in: AgentCreate, parent_user, *, team_id: st
 
 
 def agent_response(
-    agent, *, show_ref: bool = True, last_used_at=None, mention_handle: str | None = None,
+    agent, *, show_inherited: bool, show_ref: bool = True, last_used_at=None,
+    mention_handle: str | None = None,
 ) -> AgentResponse:
     """The wire form of an agent row (with `parent_user` joined).
-    `show_ref`: see ``sees_external_ref``. `last_used_at`: from
+    `show_ref`: see ``sees_external_ref``. `show_inherited`: see
+    ``sees_inheritance``; required, so no response path forgets it. `last_used_at`: from
     ``AgentService.session_last_used``, for a session identity.
     `mention_handle`: from ``MentionDirectory.handle_for`` (CHT-1731)."""
     return AgentResponse(
@@ -92,6 +104,7 @@ def agent_response(
         is_active=agent.is_active,
         parent_user_id=agent.parent_user_id,
         parent_user_name=agent.parent_user.name if agent.parent_user else None,
+        parent_inherited_at=agent.parent_inherited_at if show_inherited else None,
         agent_team_id=agent.agent_team_id,
         agent_project_id=agent.agent_project_id,
         created_at=agent.created_at,
@@ -253,6 +266,7 @@ async def list_team_agents(
     responses = [
         agent_response(
             agent, show_ref=await sees_external_ref(current_user, agent, admin=admin),
+            show_inherited=await sees_inheritance(current_user, agent, admin=admin),
             last_used_at=last_used.get(agent.id), mention_handle=directory.handle_for(agent.id),
         )
         for agent in agents
@@ -272,7 +286,8 @@ async def get_agent(
     agent = await visible_agent(current_user, agent_id)
 
     return agent_response(
-        agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
+        agent, show_ref=await sees_external_ref(current_user, agent),
+        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
         mention_handle=await _mention_handle(agent),
     )
 
@@ -427,7 +442,7 @@ async def update_agent(
     if not (self_edit or await can_manage_agent(current_user, agent)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to update this agent",
+            detail=agent_refusal(current_user, agent, "Not authorized to update this agent"),
         )
 
     if agent_in.can_register is not None and (
@@ -465,7 +480,8 @@ async def update_agent(
         agent = await agent_service.update(agent, agent_in)
 
     response = agent_response(
-        agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
+        agent, show_ref=await sees_external_ref(current_user, agent),
+        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
     )
     return AgentUpdated(**response.model_dump(), warnings=warnings)
 
@@ -482,7 +498,7 @@ async def _picture_target(current_user: OxydeUser, agent_id: str) -> OxydeUser:
     if not (current_user.id == agent.id or await can_manage_agent(current_user, agent)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to change this agent's picture",
+            detail=agent_refusal(current_user, agent, "Not authorized to change this agent's picture"),
         )
     return agent
 
@@ -490,7 +506,8 @@ async def _picture_target(current_user: OxydeUser, agent_id: str) -> OxydeUser:
 async def _picture_response(current_user: OxydeUser, agent: OxydeUser) -> AgentResponse:
     agent = await AgentService().get_by_id(agent.id)  # with parent_user joined
     return agent_response(
-        agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
+        agent, show_ref=await sees_external_ref(current_user, agent),
+        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
         mention_handle=await _mention_handle(agent),
     )
 
@@ -543,7 +560,7 @@ async def create_agent_key(
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to mint a key for this agent",
+            detail=agent_refusal(current_user, agent, "Not authorized to mint a key for this agent"),
         )
 
     try:
@@ -587,7 +604,7 @@ async def list_agent_keys(
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to list this agent's keys",
+            detail=agent_refusal(current_user, agent, "Not authorized to list this agent's keys"),
         )
 
     keys = await agent_service.list_keys(agent.id)
@@ -652,7 +669,7 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Not authorized to {action} this agent",
+            detail=agent_refusal(current_user, agent, f"Not authorized to {action} this agent"),
         )
 
     retired = None
@@ -681,7 +698,8 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
         await sweep_team(agent.agent_team_id)
 
     response = agent_response(
-        agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
+        agent, show_ref=await sees_external_ref(current_user, agent),
+        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
     )
     response.deactivated_identities = retired
     return response
@@ -752,7 +770,7 @@ async def delete_agent(
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to delete this agent",
+            detail=agent_refusal(current_user, agent, "Not authorized to delete this agent"),
         )
 
     try:
@@ -797,7 +815,8 @@ async def register_agent(
         response.status_code = status.HTTP_200_OK
     return AgentRegistered(
         agent=agent_response(
-            reg.agent, last_used_at=await _last_used(reg.agent),
+            reg.agent, show_inherited=await sees_inheritance(current_user, reg.agent),
+            last_used_at=await _last_used(reg.agent),
             mention_handle=await _mention_handle(reg.agent),
         ),
         created=reg.created,

@@ -206,6 +206,46 @@ class TestAgentList:
         assert 'claude-bot' in result.output
         assert 'Alice' in result.output
 
+    def test_agent_list_marks_an_inherited_owner(self, cli_runner):
+        """CHT-2200: an owner who inherited the agent manages it only while
+        a team owner or admin, so the list says it was inherited."""
+        from cli.main import cli, client
+
+        client.get_team_agents = MagicMock(return_value=[
+            {"id": "agent-uuid-1", "name": "made-bot", "agent_project_id": None,
+             "parent_user_name": "Alice", "created_at": "2026-02-10T12:00:00"},
+            {"id": "agent-uuid-2", "name": "passed-bot", "agent_project_id": None,
+             "parent_user_name": "Alice", "parent_inherited_at": "2026-12-01T09:00:00Z",
+             "created_at": "2026-02-10T12:00:00"},
+        ])
+
+        result = cli_runner.invoke(cli, ['agent', 'list'])
+
+        assert result.exit_code == 0, result.output
+        # The table wraps its cells at narrow widths, so the cell text is
+        # checked through the helper that makes it.
+        from cli.commands.agent import owner_label
+
+        assert owner_label({"parent_user_name": "Alice", "parent_inherited_at": "2026-12-01T09:00:00Z"}) \
+            == "Alice (inherited)"
+        assert owner_label({"parent_user_name": "Alice", "parent_inherited_at": None}) == "Alice"
+        assert owner_label({"parent_user_name": None, "parent_inherited_at": "x"}) == "Unknown (inherited)"
+
+    def test_agent_list_uses_the_owner_label(self, cli_runner):
+        """PR #731 review, M5: the list's Owner cell comes from owner_label."""
+        from cli.main import cli, client
+
+        client.get_team_agents = MagicMock(return_value=[
+            {"id": "agent-uuid-2", "name": "passed-bot", "agent_project_id": None,
+             "parent_user_name": "Alice", "parent_inherited_at": "2026-12-01T09:00:00Z",
+             "created_at": "2026-02-10T12:00:00"},
+        ])
+        with patch("cli.commands.agent.owner_label", return_value="OWNER-CELL") as label:
+            result = cli_runner.invoke(cli, ['agent', 'list'])
+        assert result.exit_code == 0, result.output
+        label.assert_called_once()
+        assert "OWNER-CELL" in result.output
+
     def test_agent_list_no_agents(self, cli_runner):
         """agent list with no agents shows message."""
         from cli.main import cli, client

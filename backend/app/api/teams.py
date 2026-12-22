@@ -210,7 +210,12 @@ async def _agents_manageable_by(user: OxydeUser, agents) -> set[str]:
     return {
         a.id for a in agents
         if a.agent_team_id in roles
-        and (roles[a.agent_team_id] in (TeamRole.OWNER, TeamRole.ADMIN) or a.parent_user_id == user.id)
+        and (
+            roles[a.agent_team_id] in (TeamRole.OWNER, TeamRole.ADMIN)
+            # Its creator only: an inherited parent has no rights of its
+            # own (CHT-2200, PR #731 review I4).
+            or (a.parent_user_id == user.id and a.parent_inherited_at is None)
+        )
     }
 
 

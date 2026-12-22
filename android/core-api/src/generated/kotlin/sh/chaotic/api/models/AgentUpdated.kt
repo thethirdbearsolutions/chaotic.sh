@@ -50,6 +50,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param pronouns 
  * @param tagline 
  * @param parentUserName 
+ * @param parentInheritedAt 
  * @param kind 
  * @param externalRef 
  * @param registeredById 
@@ -102,6 +103,9 @@ data class AgentUpdated (
 
     @SerialName(value = "parent_user_name")
     val parentUserName: kotlin.String? = null,
+
+    @SerialName(value = "parent_inherited_at")
+    val parentInheritedAt: kotlin.String? = null,
 
     @Contextual @SerialName(value = "kind")
     val kind: AgentKind? = null,
