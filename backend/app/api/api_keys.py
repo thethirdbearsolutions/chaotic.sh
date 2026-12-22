@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.db.transactions import atomic
 from app.auth.access import reads, writes
 from app.api.paging import LimitParam, SkipParam
-from app.api.deps import CurrentUser, NotAppSession, can_manage_agent, is_in_team_directory, get_api_key_record
+from app.api.deps import CurrentUser, NotAppSession, agent_refusal, can_manage_agent, is_in_team_directory, get_api_key_record
 from app.schemas.api_key import APIKeyCreate, APIKeyResponse, APIKeyCreated
 from app.services.agent_service import AgentService
 from app.services.api_key_service import APIKeyService
@@ -128,6 +128,7 @@ async def revoke_api_key(
     # key's 404, so a key id does not say it exists (CHT-1785). Someone in
     # that team who may not manage the agent gets the 403.
     allowed = current_user.id in (api_key.holder_user_id, api_key.principal_user_id)
+    agent = None
     if not allowed:
         agent_service = AgentService()
         agent = await agent_service.get_by_id(api_key.principal_user_id)
@@ -140,7 +141,8 @@ async def revoke_api_key(
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to revoke this API key",
+            detail=agent_refusal(current_user, agent, "Not authorized to revoke this API key")
+            if agent is not None else "Not authorized to revoke this API key",
         )
 
     await api_key_service.revoke(api_key, actor_id=current_user.id)

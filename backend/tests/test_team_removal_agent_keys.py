@@ -169,6 +169,58 @@ class TestAdminRemovesTheCreator:
         allowed = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["carol_headers"])
         assert allowed.status_code == 201, allowed.text
 
+    async def _inherit_then_demote(self, client, w):
+        await self._remove(client, w)
+        await client.post(
+            f"/api/teams/{w['team'].id}/transfer-ownership",
+            json={"user_id": w["carol"].id}, headers=w["owner_headers"],
+        )
+        demoted = await client.patch(
+            f"/api/teams/{w['team'].id}/members/{w['owner'].id}",
+            json={"role": "member"}, headers=w["carol_headers"],
+        )
+        assert demoted.status_code == 200, demoted.text
+
+    async def test_a_re_promoted_heir_manages_it_again(self, client, world):
+        """PR #731 review, M6: the rights follow the role."""
+        w = world
+        await self._inherit_then_demote(client, w)
+        await OxydeTeamMember.objects.filter(team_id=w["team"].id, user_id=w["owner"].id).update(role=TeamRole.ADMIN)
+        minted = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["owner_headers"])
+        assert minted.status_code == 201, minted.text
+
+    async def test_the_roster_does_not_offer_a_demoted_heir_edit_controls(self, client, world):
+        """PR #731 review, I4: the roster's can_edit follows the same rule."""
+        w = world
+        await self._inherit_then_demote(client, w)
+        roster = await client.get(f"/api/teams/{w['team'].id}/roster", headers=w["owner_headers"])
+        assert roster.status_code == 200, roster.text
+        [entry] = [e for e in roster.json() if e.get("user_id") == w["agent_id"]]
+        assert entry["can_edit"] is False
+
+    async def test_a_demoted_heir_told_why_when_revoking_its_key(self, client, world):
+        """PR #731 review, M2: the key-revoke refusal explains too."""
+        w = world
+        await self._inherit_then_demote(client, w)
+        refused = await client.delete(f"/api/api-keys/{w['k2_id']}", headers=w["owner_headers"])
+        assert refused.status_code == 403, refused.text
+        assert "you inherited it" in refused.json()["detail"]
+
+    async def test_a_second_inheritance_stamps_it_again(self, client, world):
+        """PR #731 review, M6: passed on twice, still marked inherited."""
+        from app.services.agent_service import AgentService
+
+        w = world
+        await self._remove(client, w)
+        first = (await OxydeUser.objects.get(id=w["agent_id"])).parent_inherited_at
+        from app.services.credential_events import revoking
+
+        async with revoking():
+            await AgentService().release_member_agents(w["team"].id, w["owner"].id, w["carol"].id)
+        again = await OxydeUser.objects.get(id=w["agent_id"])
+        assert again.parent_user_id == w["carol"].id
+        assert again.parent_inherited_at is not None and again.parent_inherited_at >= first
+
     async def test_a_creator_demoted_to_member_keeps_their_own_agents(self, client, world):
         """CHT-2200 changes inherited parenthood only: an admin who created
         an agent still manages it after being made a member."""

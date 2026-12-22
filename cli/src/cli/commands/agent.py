@@ -23,8 +23,9 @@ def owner_label(agent: dict) -> str:
     """The Owner cell of `agent list`: the parent's name, marked
     "(inherited)" when the agent passed to them from a member who left;
     they manage it only while a team owner or admin (CHT-2200)."""
-    owner = agent.get("parent_user_name", "Unknown")
+    owner = agent.get("parent_user_name") or "Unknown"
     return f"{owner} (inherited)" if agent.get("parent_inherited_at") else owner
+
 
 def _header_mode() -> bool:
     """Does a proxy supply the registrar key (CHT-1906)? A bad setting
