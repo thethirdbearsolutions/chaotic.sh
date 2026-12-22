@@ -1164,7 +1164,7 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
       ? doc.labels.map(label => `
           <span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">
             ${escapeHtml(label.name)}
-            <button type="button" class="btn-remove-label" data-action="remove-label-from-doc" data-document-id="${escapeAttr(doc.id)}" data-label-id="${escapeAttr(label.id)}" title="Remove label" aria-label="Remove label ${escapeAttr(label.name)}">&times;</button>
+            <button type="button" class="btn-remove-label" data-action="remove-label-from-doc" data-document-id="${escapeAttr(doc.id)}" data-label-id="${escapeAttr(label.id)}" title="Remove label ${escapeAttr(label.name)}" aria-label="Remove label ${escapeAttr(label.name)}">&times;</button>
           </span>
         `).join('')
       : '<span class="text-muted">No Labels</span>';
@@ -1178,7 +1178,7 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
           <div class="linked-item">
             <span class="linked-item-id">${escapeHtml(issue.identifier)}</span>
             <span class="linked-item-title">${escapeHtml(issue.title)}</span>
-            <button type="button" class="btn btn-danger btn-tiny" data-action="unlink-document-issue" data-document-id="${escapeAttr(doc.id)}" data-issue-id="${escapeAttr(issue.id)}" title="Unlink" aria-label="Unlink ${escapeAttr(issue.identifier)}">&times;</button>
+            <button type="button" class="btn btn-danger btn-tiny" data-action="unlink-document-issue" data-document-id="${escapeAttr(doc.id)}" data-issue-id="${escapeAttr(issue.id)}" title="Unlink ${escapeAttr(issue.identifier)}" aria-label="Unlink ${escapeAttr(issue.identifier)}">&times;</button>
           </div>
         `).join('');
       }

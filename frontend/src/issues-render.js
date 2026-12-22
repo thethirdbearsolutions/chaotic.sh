@@ -645,7 +645,7 @@ export function updateFilterChips() {
         <span class="filter-chip" title="${escapeAttr(chip.label)}: ${escapeAttr(chip.value)}">
             <span class="filter-chip-label">${chip.label}:</span>
             <span class="filter-chip-value">${escapeHtml(chip.value)}</span>
-            <button type="button" class="filter-chip-remove" data-action="${chip.clearAction}" title="Remove filter" aria-label="Remove filter ${escapeAttr(chip.label)}: ${escapeAttr(chip.value)}">×</button>
+            <button type="button" class="filter-chip-remove" data-action="${chip.clearAction}" title="Remove filter ${escapeAttr(chip.label)}: ${escapeAttr(chip.value)}" aria-label="Remove filter ${escapeAttr(chip.label)}: ${escapeAttr(chip.value)}">×</button>
         </span>
     `).join('');
 

@@ -1847,7 +1847,7 @@ export function showAddRelationModal(issueId) {
             <div id="selected-issue-display" class="selected-issue-display" style="display: none;">
                 <span class="selected-issue-label">Selected:</span>
                 <span id="selected-issue-info"></span>
-                <button type="button" class="btn btn-danger btn-tiny" data-action="clear-selected-relation">&#215;</button>
+                <button type="button" class="btn btn-danger btn-tiny" data-action="clear-selected-relation" aria-label="Clear the selected issue" title="Clear the selected issue">&#215;</button>
             </div>
             <button type="submit" class="btn btn-primary" id="add-relation-btn" disabled>Add Relation</button>
         </form>

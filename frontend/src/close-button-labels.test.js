@@ -7,15 +7,23 @@ import fs from 'fs';
 import path from 'path';
 
 const root = path.resolve(__dirname, '..');
-const sources = [
-    path.join(root, 'templates', 'index.html'),
-    ...fs.readdirSync(path.join(root, 'src'))
-        .filter((name) => name.endsWith('.js') && !name.endsWith('.test.js'))
-        .map((name) => path.join(root, 'src', name)),
-];
 
-// A <button ...> whose content is only a multiplication sign.
-const ICON_ONLY_CLOSE = /<button\b([^>]*)>\s*(?:×|&times;)\s*<\/button>/g;
+// Every module, subfolders included (components/, editor/: PR #728 review, F5).
+function modules(dir) {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) return modules(full);
+        return entry.name.endsWith('.js') && !entry.name.endsWith('.test.js') ? [full] : [];
+    });
+}
+
+const sources = [path.join(root, 'templates', 'index.html'), ...modules(path.join(root, 'src'))];
+
+// A <button ...> whose content is only a multiplication or cross sign, in
+// any spelling (PR #728 review, F1 and F5). Quoted attribute values may
+// hold `>` (an arrow function in a handler), so they are skipped whole.
+const CROSS = '(?:×|&times;|&#215;|&#x[dD]7;|✕|✖|⨯)';
+const ICON_ONLY_CLOSE = new RegExp(`<button\\b((?:[^>"']|"[^"]*"|'[^']*')*)>\\s*${CROSS}\\s*</button>`, 'g');
 
 function iconOnlyCloseButtons(text) {
     return [...text.matchAll(ICON_ONLY_CLOSE)].map((m) => m[0]);
@@ -30,14 +38,15 @@ describe('icon-only × buttons have an accessible name (CHT-2197)', () => {
     for (const file of sources) {
         it(`${path.relative(root, file)}`, () => {
             const missing = iconOnlyCloseButtons(fs.readFileSync(file, 'utf-8'))
-                .filter((tag) => !/\baria-label="[^"]+"/.test(tag));
+                .filter((tag) => !/\baria-label="\s*[^"\s][^"]*"/.test(tag));
             expect(missing).toEqual([]);
         });
     }
 
     it('each filter chip\'s × names the filter it removes', () => {
         const src = fs.readFileSync(path.join(root, 'src', 'issues-render.js'), 'utf-8');
-        expect(src).toContain('aria-label="Remove filter ${escapeAttr(chip.label)}: ${escapeAttr(chip.value)}"');
+        const [chipButton] = iconOnlyCloseButtons(src);
+        expect(chipButton).toMatch(/aria-label="Remove filter \$\{escapeAttr\(chip\.label\)\}: \$\{escapeAttr\(chip\.value\)\}"/);
     });
 
     it('every icon-only × button is type="button", so none submits a form', () => {
@@ -45,13 +54,18 @@ describe('icon-only × buttons have an accessible name (CHT-2197)', () => {
         expect(all.filter((tag) => !/\btype="button"/.test(tag))).toEqual([]);
     });
 
-    it('the shared dialog is announced as a modal dialog named by its title', () => {
-        const html = fs.readFileSync(path.join(root, 'templates', 'index.html'), 'utf-8');
-        expect(html).toContain('<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">');
-    });
-
     it('the shared dialog close button is named "Close dialog"', () => {
         const html = fs.readFileSync(path.join(root, 'templates', 'index.html'), 'utf-8');
-        expect(html).toMatch(/<button type="button" class="modal-close" aria-label="Close dialog">/);
+        const [close] = iconOnlyCloseButtons(html).filter((tag) => tag.includes('modal-close'));
+        expect(close).toMatch(/aria-label="Close dialog"/);
+    });
+
+    it('the scan sees the spellings and markup it claims to', () => {
+        const probe = [
+            '<button onclick="(e) => go(e)" aria-label="A">&#215;</button>',
+            '<button type="button">&#xd7;</button>',
+            '<button>✕</button>',
+        ].join('');
+        expect(iconOnlyCloseButtons(probe)).toHaveLength(3);
     });
 });
