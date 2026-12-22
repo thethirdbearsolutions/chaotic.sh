@@ -35,6 +35,21 @@ describe('icon-only × buttons have an accessible name (CHT-2197)', () => {
         });
     }
 
+    it('each filter chip\'s × names the filter it removes', () => {
+        const src = fs.readFileSync(path.join(root, 'src', 'issues-render.js'), 'utf-8');
+        expect(src).toContain('aria-label="Remove filter ${escapeAttr(chip.label)}: ${escapeAttr(chip.value)}"');
+    });
+
+    it('every icon-only × button is type="button", so none submits a form', () => {
+        const all = sources.flatMap((file) => iconOnlyCloseButtons(fs.readFileSync(file, 'utf-8')));
+        expect(all.filter((tag) => !/\btype="button"/.test(tag))).toEqual([]);
+    });
+
+    it('the shared dialog is announced as a modal dialog named by its title', () => {
+        const html = fs.readFileSync(path.join(root, 'templates', 'index.html'), 'utf-8');
+        expect(html).toContain('<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">');
+    });
+
     it('the shared dialog close button is named "Close dialog"', () => {
         const html = fs.readFileSync(path.join(root, 'templates', 'index.html'), 'utf-8');
         expect(html).toMatch(/<button type="button" class="modal-close" aria-label="Close dialog">/);

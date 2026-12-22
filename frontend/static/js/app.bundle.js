@@ -588,13 +588,13 @@ Please report this to https://github.com/markedjs/marked.`,e){const i="<p>An err
     `}}function n0(e,t,n=null){const i=document.getElementById("new-doc-comment");if(!i)return;const s=ah(e);s&&(i.value=s),i.addEventListener("input",()=>{Qi(e,i.value)},{signal:t}),av(i,t),i.addEventListener("keydown",o=>{var a;o.key==="Enter"&&(o.metaKey||o.ctrlKey)&&(o.preventDefault(),(a=i.closest("form"))==null||a.requestSubmit())},{signal:t}),ml("new-doc-comment","doc-mention-suggestions",{projectId:n})}async function Ee(e,t=!0,{refresh:n=!1}={}){if(n&&pv()){fv(e);return}const i=n?Au:++Au,s=++uv,o=()=>i!==Au||n&&(s!==uv||!bl(e));try{t&&ht();const a=await g.getDocument(e);if(o())return;na=a.id,t&&history.pushState({documentId:e},"",`/document/${e}`);const r=document.getElementById("document-detail-view");n||(document.querySelectorAll(".view").forEach(S=>S.classList.add("hidden")),r.classList.remove("hidden"));const l=await t0(a);let c=null,d=null,p=!1;if(a.project_id){const j=le().find(D=>D.id===a.project_id);if(c=j?j.name:null,a.sprint_id)try{const D=await g.getSprint(a.sprint_id);d=D?D.name:null}catch(D){console.error("Failed to load sprint name:",D),p=!0}}let m=a.content||"";const h=ee.lexer(m);a.title&&h.length>0&&h[0].type==="heading"&&h[0].depth===1&&h[0].text.trim()===a.title.trim()&&(m=m.slice(h[0].raw.length).trimStart());const v=Ux(),b=v.findIndex(S=>S.id===a.id),_=b>0?v[b-1]:null,y=b>=0&&b<v.length-1?v[b+1]:null,$=b>=0,k=A()||"documents",I=a.labels&&a.labels.length>0?a.labels.map(S=>`
           <span class="issue-label" style="background: ${re(S.color)}20; color: ${re(S.color)}">
             ${u(S.name)}
-            <button class="btn-remove-label" data-action="remove-label-from-doc" data-document-id="${f(a.id)}" data-label-id="${f(S.id)}" title="Remove label" aria-label="Remove label ${f(S.name)}">&times;</button>
+            <button type="button" class="btn-remove-label" data-action="remove-label-from-doc" data-document-id="${f(a.id)}" data-label-id="${f(S.id)}" title="Remove label" aria-label="Remove label ${f(S.name)}">&times;</button>
           </span>
         `).join(""):'<span class="text-muted">No Labels</span>';let M='<span class="text-muted">None</span>';try{const S=await g.getDocumentIssues(a.id);S.length>0&&(M=S.map(j=>`
           <div class="linked-item">
             <span class="linked-item-id">${u(j.identifier)}</span>
             <span class="linked-item-title">${u(j.title)}</span>
-            <button class="btn btn-danger btn-tiny" data-action="unlink-document-issue" data-document-id="${f(a.id)}" data-issue-id="${f(j.id)}" title="Unlink" aria-label="Unlink ${f(j.identifier)}">&times;</button>
+            <button type="button" class="btn btn-danger btn-tiny" data-action="unlink-document-issue" data-document-id="${f(a.id)}" data-issue-id="${f(j.id)}" title="Unlink" aria-label="Unlink ${f(j.identifier)}">&times;</button>
           </div>
         `).join(""))}catch(S){console.error("Failed to load linked issues:",S),M=`<span class="sidebar-load-error">Couldn't load linked issues</span>`}if(o())return;if(n&&pv()){fv(e);return}const F=n?sv(r):null,R=n?window.scrollY:null;r.querySelector("#document-detail-content").innerHTML=`
       <div class="detail-layout">
@@ -1712,7 +1712,7 @@ Follow the project default anyway?`))return;const s=c=>c==null?"unlimited":`${c}
         <span class="filter-chip" title="${f(d.label)}: ${f(d.value)}">
             <span class="filter-chip-label">${d.label}:</span>
             <span class="filter-chip-value">${u(d.value)}</span>
-            <button type="button" class="filter-chip-remove" data-action="${d.clearAction}" title="Remove filter" aria-label="Remove filter">×</button>
+            <button type="button" class="filter-chip-remove" data-action="${d.clearAction}" title="Remove filter" aria-label="Remove filter ${f(d.label)}: ${f(d.value)}">×</button>
         </span>
     `).join("");t.length>1&&(c+='<button class="filter-chips-clear-all" data-action="clear-all-filters">Clear all</button>'),e.innerHTML=c}function ze(){const e=document.getElementById("filter-count-badge");if(!e)return;const t=Zu();t===0?e.classList.add("hidden"):(e.textContent=t,e.classList.remove("hidden"))}async function fb(){const e=document.getElementById("sprint-filter");if(!e)return!0;const t=G();if(!t)return e.innerHTML='<option value="">All Sprints</option>',e.value="",np(null),!0;let n=`
         <option value="">All Sprints</option>
