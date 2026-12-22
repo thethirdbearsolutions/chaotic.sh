@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- A server now accepts at most 20 sign-ups an hour from one IP address, which slows anyone using sign-up to test which email addresses have accounts; more are refused for a while. Change the limit with `chaotic system config set SIGNUP_MAX_PER_IP_PER_HOUR 50`, then restart (CHT-1860).
 - A server now limits the emails it sends when someone signs up with an already-registered address (by default 100 an hour, 10 per IP address), so a script can't drain your mail quota; past that, sign-up is refused for a while. Change them with `chaotic system config set SIGNUP_MAILS_MAX_PER_HOUR 200` (or `SIGNUP_MAILS_MAX_PER_IP_PER_HOUR`), then restart (CHT-2259).
 - `chaotic ritual create NAME --prompt-file retro.md` reads the ritual's prompt from a file, and `--prompt-file -` from stdin; `ritual update` takes it too. Use it for prompts with `backticks` or `$VARS`: inside double quotes the shell runs or expands them before Chaotic sees the prompt (CHT-2190).
 - `chaotic doc view <id>` now shows a document, the same as `doc show`, matching `chaotic issue view` and the MCP tool `doc_view`. Before, it failed with "No such command" (CHT-2328).

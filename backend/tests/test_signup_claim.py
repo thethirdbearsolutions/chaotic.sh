@@ -46,6 +46,14 @@ def outbox(monkeypatch):
     monkeypatch.setattr(EmailService, "send", send)
     return box
 
+@pytest.fixture
+def many_signups(monkeypatch):
+    """Lift the per-source signup cap (CHT-1860) for a test that sends many
+    signups from the one test client to check codes, not rates."""
+    monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1000")
+    get_settings.cache_clear()
+
+
 SIGNUP = "/api/auth/signup"
 NEW = {"email": "test@example.com", "password": "newpassword123", "name": "Real Owner"}
 
@@ -186,7 +194,7 @@ class TestReclaim:
         assert refused.value.error_code == "invalid_verification_code"
         assert await OxydeUser.objects.get_or_none(id=test_user.id) is not None
 
-    async def test_a_wrong_code_is_refused_and_changes_nothing(self, client, test_user, outbox):
+    async def test_a_wrong_code_is_refused_and_changes_nothing(self, client, test_user, outbox, many_signups):
         await _signup(client)
         [before] = await _claim_rows()
         for _ in range(20):
@@ -227,9 +235,13 @@ class TestReclaim:
         assert response.json()["detail"]["error_code"] == "invalid_verification_code"
         assert outbox.sent == []
 
-    async def test_a_strangers_wrong_code_loop_does_not_stop_the_owner(self, client, test_user, outbox):
+    async def test_a_strangers_wrong_code_loop_does_not_stop_the_owner(
+        self, client, test_user, outbox, many_signups,
+    ):
         """PR #648 re-review, R1: wrong codes, as many as anyone sends,
-        neither use up nor kill the owner's code."""
+        neither use up nor kill the owner's code. (The stranger and owner
+        share the test client's address here; in use they don't, and the
+        per-source signup cap, CHT-1860, slows only the stranger.)"""
         await _signup(client)
         code = _claim_code(outbox)
         for i in range(200):
@@ -758,3 +770,21 @@ class TestServerCaps:
         await _holder(0)
         response = await _signup(client, email="held0@example.com")
         assert response.json()["detail"]["error_code"] == "email_registered_mailed"
+
+
+class TestSignupCapComesFirst:
+    async def test_a_capped_signup_for_a_held_address_mails_nothing(self, client, test_user, outbox, monkeypatch):
+        """CHT-1860 (PR #733 re-review): the per-source signup cap is checked
+        before the address is looked up, so a refused probe neither learns
+        anything nor makes the server mail the holder."""
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            await _signup(client)
+            assert len(outbox.sent) == 1
+            refused = await _signup(client)
+        finally:
+            get_settings.cache_clear()
+        assert refused.status_code == 429
+        assert refused.json()["detail"]["error_code"] == "signup_rate_limited"
+        assert len(outbox.sent) == 1

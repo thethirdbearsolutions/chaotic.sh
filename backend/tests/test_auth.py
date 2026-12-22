@@ -338,3 +338,143 @@ def test_ordinary_addresses_validate_exactly_as_emailstr(address):
 async def test_login_normalises_an_address_as_before(client, test_user):
     response = await client.post("/api/auth/login", json={"email": "test@EXAMPLE.com", "password": "testpassword123"})
     assert response.status_code == 200
+
+class TestSignupRateLimit:
+    """CHT-1860: signup says whether an address has an account, so how fast
+    one source can ask is bounded."""
+
+    async def test_past_the_cap_from_one_source_signup_is_refused(self, client, monkeypatch):
+        from app.config import get_settings
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "3")
+        get_settings.cache_clear()
+        try:
+            for n in range(3):
+                ok = await client.post("/api/auth/signup", json={
+                    "name": "Ada", "email": f"ada{n}@example.com", "password": "password123"})
+                assert ok.status_code == 201, ok.text
+            refused = await client.post("/api/auth/signup", json={
+                "name": "Ada", "email": "ada9@example.com", "password": "password123"})
+        finally:
+            get_settings.cache_clear()
+        assert refused.status_code == 429
+        assert refused.json()["detail"]["error_code"] == "signup_rate_limited"
+        assert 0 < int(refused.headers["Retry-After"]) <= 3600
+        # Refused before anything was looked up or written.
+        from app.oxyde_models.user import OxydeUser
+        assert await OxydeUser.objects.get_or_none(email="ada9@example.com") is None
+
+    async def test_held_and_new_addresses_count_alike(self, client, test_user, monkeypatch):
+        """Probing taken addresses spends the same budget, and the 429 is
+        the same whatever the address."""
+        from app.config import get_settings
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "2")
+        monkeypatch.delenv("SMTP_HOST", raising=False)
+        get_settings.cache_clear()
+        try:
+            taken = await client.post("/api/auth/signup", json={
+                "name": "X", "email": test_user.email, "password": "password123"})
+            assert taken.status_code == 400
+            await client.post("/api/auth/signup", json={
+                "name": "X", "email": "new1@example.com", "password": "password123"})
+            to_taken = await client.post("/api/auth/signup", json={
+                "name": "X", "email": test_user.email, "password": "password123"})
+            to_new = await client.post("/api/auth/signup", json={
+                "name": "X", "email": "new2@example.com", "password": "password123"})
+        finally:
+            get_settings.cache_clear()
+        assert to_taken.status_code == to_new.status_code == 429
+        assert to_taken.json() == to_new.json()
+        assert to_taken.headers["Retry-After"] == to_new.headers["Retry-After"]
+
+    async def test_a_rejected_body_is_not_counted(self, client, monkeypatch):
+        """A 422 depends on the body alone, says nothing about any address,
+        and spends nothing (PR #733 review, M4)."""
+        from app.config import get_settings
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            for _ in range(3):
+                bad = await client.post("/api/auth/signup", json={"name": "Ada", "email": "not-an-address"})
+                assert bad.status_code == 422
+            ok = await client.post("/api/auth/signup", json={
+                "name": "Ada", "email": "ada@example.com", "password": "password123"})
+        finally:
+            get_settings.cache_clear()
+        assert ok.status_code == 201, ok.text
+
+    async def test_an_ipv6_slash_64_is_one_source(self, db, monkeypatch):
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            scs.check_signup_rate("2001:db8:1:2::1")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("2001:db8:1:2:ffff::9")
+            scs.check_signup_rate("2001:db8:1:3::1")  # the next /64
+        finally:
+            get_settings.cache_clear()
+
+    async def test_a_port_does_not_make_a_new_source(self, db, monkeypatch):
+        """A forwarded address with a port (PR #733 review, M2)."""
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            scs.check_signup_rate("192.0.2.7:1111")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("192.0.2.7:2222")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("192.0.2.7")
+            scs.check_signup_rate("[2001:db8::1]:1111")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("[2001:db8::2]:2222")
+        finally:
+            get_settings.cache_clear()
+
+    async def test_a_local_source_is_logged_as_maybe_every_client(self, db, monkeypatch, caplog):
+        """Behind a proxy that doesn't forward the client, every signup
+        comes from loopback; the warning says so (PR #733 review, I2)."""
+        import logging
+
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            with caplog.at_level(logging.WARNING):
+                scs.check_signup_rate("127.0.0.1")
+                with pytest.raises(scs.VerificationRefused):
+                    scs.check_signup_rate("127.0.0.1")
+                scs.check_signup_rate("198.51.100.4")
+                with pytest.raises(scs.VerificationRefused):
+                    scs.check_signup_rate("198.51.100.4")
+        finally:
+            get_settings.cache_clear()
+        messages = [r.getMessage() for r in caplog.records if "signup refused" in r.getMessage()]
+        assert len(messages) == 2
+        assert "FORWARDED_ALLOW_IPS" in messages[0]
+        assert "FORWARDED_ALLOW_IPS" not in messages[1]
+
+    async def test_another_source_is_not_affected(self, db, monkeypatch):
+        from app.config import get_settings
+        from app.services import signup_claim_service as scs
+
+        monkeypatch.setenv("SIGNUP_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        try:
+            scs.check_signup_rate("192.0.2.1")
+            with pytest.raises(scs.VerificationRefused):
+                scs.check_signup_rate("192.0.2.1")
+            scs.check_signup_rate("198.51.100.1")
+            scs.check_signup_rate(None)  # no source address: nothing counted
+            scs.check_signup_rate(None)
+        finally:
+            get_settings.cache_clear()

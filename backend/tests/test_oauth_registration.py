@@ -774,6 +774,10 @@ class TestAddressBucket:
         ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
         ("2001:db8:1:2::1%eth0", "2001:db8:1:2::/64"),
         ("testclient", "testclient"),
+        ("198.51.100.1:5678", "198.51.100.1"),
+        ("[2001:db8:1:2::1]:5678", "2001:db8:1:2::/64"),
+        ("[2001:db8:1:2::1]", "2001:db8:1:2::/64"),
+        ("testclient:80", "testclient:80"),
     ])
     def test_bucket(self, ip, bucket):
         assert ratelimit.address_bucket(ip) == bucket

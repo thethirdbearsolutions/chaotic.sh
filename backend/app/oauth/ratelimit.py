@@ -23,11 +23,25 @@ import time
 from collections import OrderedDict, deque
 
 
+def _parse_address(ip: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """``ip`` as an address, also when a proxy sent it with a port
+    (``192.0.2.1:5678``, ``[2001:db8::1]:5678``) or in brackets: a port
+    must not make each request its own bucket (PR #733 review, M2)."""
+    text = ip.strip()
+    if text.startswith("["):
+        text = text[1:].split("]", 1)[0]
+    elif text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    try:
+        return ipaddress.ip_address(text.split("%", 1)[0])
+    except ValueError:
+        return None
+
+
 def address_bucket(ip: str) -> str:
     """The rate-limit key for a source address (see module docstring)."""
-    try:
-        parsed = ipaddress.ip_address(ip.split("%", 1)[0])
-    except ValueError:
+    parsed = _parse_address(ip)
+    if parsed is None:
         return ip
     if isinstance(parsed, ipaddress.IPv6Address):
         if parsed.ipv4_mapped is not None:

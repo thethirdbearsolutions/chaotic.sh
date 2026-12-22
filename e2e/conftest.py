@@ -189,14 +189,18 @@ def _no_session_identity(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def reset_ws_refusal_limits():
-    """Each test starts with no /ws refusals counted (CHT-1635): the caps
-    on refusals in flight and the refusal-log limiter are process-wide,
-    and would otherwise carry from one test to the next. The e2e server
-    runs in this process, so this resets its state."""
+def reset_process_limits():
+    """Each test starts with no /ws refusals (CHT-1635), signups or signup
+    mails (CHT-1860, CHT-2259) counted: those caps are process-wide and
+    would otherwise carry from one test to the next. The e2e server runs
+    in this process, so this resets its state."""
     from app import ws_auth
+    from app.services import signup_claim_service
 
     ws_auth.reset_refusal_limits()
+    for limiter in (signup_claim_service.signups_by_ip, signup_claim_service.signup_mails,
+                    signup_claim_service.signup_mails_by_ip):
+        limiter.clear()
     yield
 
 
