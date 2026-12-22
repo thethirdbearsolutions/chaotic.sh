@@ -46,6 +46,11 @@ async def server_info(backend: Backend) -> dict:
     changes whenever the toolset's shape does, so it also catches
     same-count schema changes. A null field means the server predates it
     or could not compute it (CHT-1401).
+
+    `last_auto_upgrade` is how the server's own unattended upgrade last
+    went (null when that is off): `outcome` (waiting, running, upgraded,
+    nothing_new, held, skipped or failed), `at` (UTC), `from_commit`,
+    `to_commit` and, unless all went well, `reason`.
     """
     from importlib.metadata import PackageNotFoundError, version
 
@@ -57,6 +62,7 @@ async def server_info(backend: Backend) -> dict:
         for key in (
             "git_sha", "git_sha_short", "git_commit_time", "git_dirty",
             "app_version", "start_time", "mcp_toolset_fingerprint", "mcp_tool_count",
+            "last_auto_upgrade",
         )
     }
     try:

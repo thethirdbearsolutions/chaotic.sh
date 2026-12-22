@@ -1,7 +1,7 @@
 """System commands for self-hosted server management.
 
 The system commands manage the lifecycle of a local Chaotic server installation:
-install, status, start, stop, reconfigure, config, logs, upgrade, backup, audit.
+install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, audit.
 
 There is no standalone `migrate` command -- migrations run automatically
 inside install/upgrade -- and no `uninstall` command.
@@ -39,7 +39,7 @@ from rich.markup import escape
 from .markup import LineConsole, esc
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, set_api_url
-from . import server_settings
+from . import auto_upgrade, server_settings
 from .server_settings import SETTINGS_KEY, stored_settings
 
 
@@ -1347,6 +1347,7 @@ def _refuse_if_upgrade_locked(label: str) -> None:
     console.print("The lock clears when that process exits; do not delete")
     console.print(f"{esc(UPGRADE_LOCK)}.")
     console.print("Nothing was changed.")
+    auto_upgrade.lock_busy()
     raise SystemExit(1)
 
 
@@ -3090,6 +3091,9 @@ def system():
     pass
 
 
+system.add_command(auto_upgrade.auto_upgrade)
+
+
 @system.command("install")
 @click.option("--version", "git_version", default=None, help="Git tag/branch to install (default: latest release)")
 @click.option("--host", default="127.0.0.1", help="Host/IP to bind to (use 0.0.0.0 for all interfaces)")
@@ -3576,6 +3580,11 @@ def system_status():
     if DATABASE_PATH.exists():
         size_mb = DATABASE_PATH.stat().st_size / (1024 * 1024)
         console.print(f"  Database: {esc(DATABASE_PATH)} ({size_mb:.1f} MB)")
+
+    auto = auto_upgrade.installed_settings()
+    if auto:
+        console.print(f"  Upgrades: by itself, daily at {esc(auto['at'])}, following {esc(auto['branch'])}")
+        console.print(f"            last run {esc(auto_upgrade.last_run_text() or 'unknown')}")
 
 
 @system.command("start")
@@ -4236,6 +4245,7 @@ def _roll_back(
     (a process the service unit does not own), and copying a backup over a
     file that process has open would lose the restore or corrupt the file.
     """
+    auto_upgrade.rolled_back(False)  # until the end below: this may be interrupted
     # A stop still in progress reads as "not active" and uvicorn closes its
     # listener on SIGTERM, so neither database_in_use() nor the port proves
     # the dying process has let go of the database. Restore only after a
@@ -4271,6 +4281,7 @@ def _roll_back(
             console.print(
                 f"[red]Could not restore the previous service file; it is at {esc(service_update.backup)}.[/red]"
             )
+    restored = backup_path is None
     if backup_path:
         if checkout_failed:
             console.print(
@@ -4310,6 +4321,7 @@ def _roll_back(
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
     else:
         console.print("[yellow]Rolled back to previous version.[/yellow]")
+    auto_upgrade.rolled_back(checked_out and restored)
     _print_service_state(port, host)
 
 
@@ -4518,6 +4530,12 @@ def _opens_gate_on_handled_exit(func):
     help="Permit a target that is older than (or diverged from) the deployed commit. "
          "Off by default: an upgrade must never move a server backwards by accident (CHT-1357).",
 )
+@click.option(
+    "--unattended", is_flag=True,
+    help="Run with nobody watching, as `chaotic system auto-upgrade` does: no questions, to origin/deploy/live "
+         "unless --version is given, and hold back from anything that changes existing data.",
+)
+@auto_upgrade.runs_unattended
 @_releases_upgrade_lock
 @_opens_gate_on_handled_exit
 def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade):
@@ -4564,6 +4582,11 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     record after the first (CHT-2263). The flag can be used even when
     already on the latest code version — it will skip the checkout but
     still run migrations.
+
+    With --unattended nothing is asked, and the server is left as it is
+    when the new version has a migration that deletes or rewrites existing
+    data, when the server was stopped by hand, or when this version already
+    failed here. `chaotic system auto-upgrade status` shows the outcome.
     """
     if not is_server_installed():
         console.print("[red]Chaotic server is not installed.[/red]")
@@ -4581,6 +4604,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # all act on state a second run would share. After the argument check
     # (a bad --version is reported as such), before anything reads state.
     _refuse_if_upgrade_locked("upgrade")
+    auto_upgrade.phase("fetching the new version", from_commit=get_current_commit() if auto_upgrade.unattended() else None)
 
     if fake_initial:
         blocker = _fake_initial_blocker(DATABASE_PATH)
@@ -4620,6 +4644,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # `system upgrade` would have checked out older code, shown an empty
     # changelog, passed its health check and reported success.
     direction = upgrade_direction(current_commit, target_commit)
+    auto_upgrade.phase("checking the new version", to_commit=target_commit)
+    auto_upgrade.check_direction(direction)
     if direction in ("backward", "diverged"):
         current_desc = describe_commit(current_commit)
         target_desc = describe_commit(target_commit)
@@ -4656,6 +4682,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # when HEAD sits exactly on the tag).
     already_current = direction == "same" or (direction == "unknown" and current_version == target_version)
     if already_current and not fake_initial:
+        auto_upgrade.nothing_new()
         # The CLI is reinstalled after the server is up (CHT-2000), so an
         # upgrade can finish the server and fail the CLI. Its retry lands
         # here and must finish the CLI, not report success (PR #520 review).
@@ -4674,6 +4701,10 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 raise SystemExit(130)
         console.print("\n[green]Already on the latest version.[/green]")
         raise SystemExit(0)
+
+    auto_upgrade.check_holds(target_commit)
+    auto_upgrade.phase("preparing the new version")
+    auto_upgrade.hand_over(target_commit)
 
     gated = socket_mode_installed()
     if gated and not _justfile_serves_socket(target_commit):
@@ -4787,6 +4818,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         _roll_back(*args, **kwargs)
         window["rolling_back"] = False  # finished: no later "rollback interrupted" (review M3)
 
+    auto_upgrade.phase("stopping the server", stopped=must_stop)
     try:
         if must_stop:
             console.print("Stopping server..." if was_running else f"Stopping server (service state '{esc(state)}')...")
@@ -4806,6 +4838,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
 
         # Backup database (now safe since server is stopped)
         backup_path = None
+        auto_upgrade.phase("backing up the database")
         if not no_backup and DATABASE_PATH.exists():
             console.print("Backing up database...")
             try:
@@ -4832,6 +4865,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             # The commit staging prepared, not the ref: a ref that moved since
             # would check out code nobody synced or built (PR #504 review).
             window["changed"] = True
+            auto_upgrade.phase("checking out the new version")
             ok, err = checkout_version(target_commit, force=True)
             if not ok:
                 console.print(f"[red]Failed to checkout version.[/red]")
@@ -4852,6 +4886,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         # Sync dependencies and run database migrations. The CLI is
         # reinstalled once the new server is up, outside the window (CHT-2000).
         console.print("Syncing dependencies and running migrations...")
+        auto_upgrade.phase("updating the database", stopped=True, blame=True)
         window["changed"] = window["migrating"] = True
         interrupted = False
         try:
@@ -4964,6 +4999,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             console.print("Starting server (it was not running before the upgrade)...")
         else:
             console.print("Starting server...")
+        auto_upgrade.phase("starting the new version")
         if not start_service():
             console.print("[red]Failed to start server.[/red]")
             console.print("Rolling back...")
@@ -5034,6 +5070,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # longer holds the window open. A failure here leaves the server
     # upgraded and running, and says so; nothing is rolled back.
     console.print("Reinstalling the CLI...")
+    auto_upgrade.phase(auto_upgrade.CLI)
+    auto_upgrade.refresh_units()
     cli_ok, cli_message, cli_interrupted = _reinstall_cli_after_upgrade(progress)
     if cli_ok:
         console.print(f"  [dim]{escape(cli_message)}[/dim]")

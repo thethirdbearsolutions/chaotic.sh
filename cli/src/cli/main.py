@@ -885,7 +885,10 @@ def cli(ctx, profile, json_output, yes):
 
     # Check for profile ambiguity (fail closed when multiple profiles exist)
     # Skip check for profile management and upgrade commands
-    help_only = ProfileGroup._help_requested and not get_profile()
+    # `system` acts on this machine's server, not as anyone: like --help, it
+    # is asked to choose only if it reads a profile after all (CHT-1461: a
+    # nightly upgrade has no one to pass --profile).
+    help_only = (ProfileGroup._help_requested or ctx.invoked_subcommand == "system") and not get_profile()
     defer_profile_ambiguity_check(help_only)
     # The deferral lasts for this run only (PR #715 review 3).
     ctx.call_on_close(lambda: defer_profile_ambiguity_check(False))

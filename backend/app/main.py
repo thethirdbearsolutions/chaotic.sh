@@ -18,7 +18,7 @@ from app.oxyde_db import init_oxyde, close_oxyde, bootstrap_if_empty, verify_mig
 from app.api import api_router
 from app.websocket import SocketOwner, manager
 from app.services import credential_events, email_service, push_sender
-from app.services.attachment_service import run_sweeper as run_attachment_sweeper
+from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
 from app.services.email_verification_service import log_invitation_gate, warn_if_app_base_url_is_local
 from app.services.push_service import PushService
 from app.services.user_service import warn_if_accounts_share_an_address
@@ -30,7 +30,7 @@ from app.oauth.cors import OAuthAwareCORS
 from app.oauth.discovery import router as oauth_discovery_router
 from app.api.oauth import public_router as oauth_router
 from app.oauth.errors import FRAME_HEADERS, OAuthHTTPError, oauth_error_handler
-from app.version import get_version_info
+from app.version import get_version_info, last_auto_upgrade
 from app.http_caching import ApiNoStoreMiddleware, CachedStaticFiles, CodingAwareGZipMiddleware, NO_STORE, REVALIDATE
 from app import log_redaction
 from app.utils import vapid
@@ -403,6 +403,9 @@ async def version_info():
         # upgrade` compares this before and after to say whether it must.
         "mcp_toolset_fingerprint": await _mcp_toolset_fingerprint(),
         "mcp_tool_count": len(ALL_TOOLS),
+        # Read per request, unlike the rest: an unattended upgrade that
+        # held back wrote it while this process was running (CHT-1461).
+        "last_auto_upgrade": last_auto_upgrade(sqlite_path(settings.database_url)),
     }
 
 

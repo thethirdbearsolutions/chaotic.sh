@@ -41,6 +41,7 @@ WITHOUT_JSON = {
     "mcp", "template delete",
     "system install", "system status", "system start", "system stop", "system reconfigure",
     "system logs", "system upgrade", "system backup",
+    "system auto-upgrade on", "system auto-upgrade off", "system auto-upgrade status",
     "system audit removed-members", "system audit shared-addresses",
     "system config list", "system config get", "system config set", "system config unset",
     "system config adopt", "system config check",
