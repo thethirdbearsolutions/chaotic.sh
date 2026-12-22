@@ -367,6 +367,16 @@ class TestRenderEventLine:
         assert '"Polling await command"' in line
         assert "by ali" in line
 
+    def test_an_approval_shows_the_approvers_note(self):
+        """CHT-2359: whoever waits on the review reads the answer here."""
+        event = {
+            "activity_type": "ritual_approved", "user_name": "bob", "issue_identifier": "ENG-1",
+            "new_value": "design-review", "field_name": "Option B, otherwise good",
+        }
+        line = _strip_ansi(await_cmd._render_event_line(event))
+        assert "→ design-review note: Option B, otherwise good" in line
+        assert "note:" not in _strip_ansi(await_cmd._render_event_line({**event, "field_name": None}))
+
     def test_status_change_shows_old_to_new(self):
         event = {
             "created_at": "2026-05-11T14:22:07Z",

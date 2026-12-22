@@ -345,7 +345,7 @@ describe('review fixes (PR #532)', () => {
         expect(showToast).toHaveBeenCalledWith('This is no longer waiting on a decision from you.', 'error');
     });
 
-    it('a plain Comment after a failed Comment and approve posts the comment', async () => {
+    it('a plain Comment after a failed approve posts the comment', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         api.approveTicketRitual.mockRejectedValueOnce(new Error('409'));
         await submitInboxComment(REVIEW.id, 'LGTM', { decide: true });
@@ -430,7 +430,7 @@ describe('deciding from the Inbox', () => {
         expect(getInboxEntries()).toHaveLength(1);
     });
 
-    it('Comment and approve sends the text as the approval note, not as a comment (CHT-2359)', async () => {
+    it('Approve with this note sends the text as the approval note, not as a comment (CHT-2359)', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         api.approveTicketRitual.mockRejectedValueOnce(new Error('flaky'));
         expect(await submitInboxComment(REVIEW.id, 'LGTM', { decide: true })).toBe(false);
@@ -456,6 +456,24 @@ describe('deciding from the Inbox', () => {
         expect(api.archiveInbox).toHaveBeenCalledWith(REVIEW.id);
     });
 
+    it('a failed approve from the comment dialog keeps the button for a retry', async () => {
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        showInboxCommentModal(REVIEW.id);
+        const form = document.getElementById('inbox-comment-form');
+        document.getElementById('inbox-comment-text').value = 'Option B';
+        api.approveTicketRitual.mockRejectedValueOnce(new Error('503'));
+        let reload;
+        api.getTicketRitualsStatus.mockReturnValueOnce(new Promise(r => { reload = r; }));
+        const submit = new Event('submit', { cancelable: true });
+        submit.submitter = form.querySelector('button[value="decide"]');
+        form.dispatchEvent(submit);
+        await flush();
+        expect(showApiError).toHaveBeenCalled();
+        expect(form.querySelector('button[value="decide"]')?.disabled).toBe(false);
+        reload({ pending_rituals: [RITUAL], completed_rituals: [] });
+        await flush();
+    });
+
     it('a refused approval with a note leaves the dialog open', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         press('approve-note-inbox-entry', { entryId: REVIEW.id, ritualName: 'design-review' });
@@ -473,20 +491,21 @@ describe('deciding from the Inbox', () => {
         };
         setInboxEntries([answered]);
         renderInbox();
-        expect(row('ans-1').textContent).toContain('Option B'); // folded too
+        expect(row('ans-1').textContent).toContain('Option B'); // folded, without the Markdown
         toggleInboxEntryExpand('ans-1');
         const el = row('ans-1');
-        expect(el.querySelector('.inbox-expanded-body').textContent).toBe('Option B');
+        // Rendered (and sanitised) as Markdown, like an attestation's note.
+        expect(el.querySelector('.inbox-expanded-body > .markdown-body').textContent).toContain('Option');
         expect(el.textContent).toContain('Approved');
         expect(el.querySelector('[data-action="approve-inbox-entry"]')).toBeNull();
     });
 
-    it('the comment dialog requires text and offers Comment and approve', async () => {
+    it('the comment dialog requires text and offers Approve with this note', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         showInboxCommentModal(REVIEW.id);
         const form = document.getElementById('inbox-comment-form');
         const labels = [...form.querySelectorAll('button')].map(b => b.textContent.trim());
-        expect(labels).toEqual(['Cancel', 'Comment', 'Comment and approve']);
+        expect(labels).toEqual(['Cancel', 'Comment', 'Approve with this note']);
         form.dispatchEvent(new Event('submit', { cancelable: true }));
         await flush();
         expect(document.getElementById('inbox-comment-error').classList.contains('hidden')).toBe(false);
@@ -1037,6 +1056,23 @@ describe('a settled entry (CHT-1942)', () => {
         recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [ASSIGNED.id], count: 1 });
         expect(closeModal).toHaveBeenCalled();
         expect(showToast).toHaveBeenCalledWith(expect.stringContaining('resolved in the meantime'), 'warning');
+        isModalOpen.mockReturnValue(false);
+    });
+
+    it('keeps a typed approval note on screen when its entry is resolved (CHT-2359)', async () => {
+        const { isModalOpen } = uiMocks;
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        showApproveWithNoteModal.mockImplementationOnce(() => {
+            document.getElementById('modal-content').innerHTML =
+                '<form id="approve-ritual-form"><textarea id="approve-ritual-note">Option B</textarea><button type="submit"></button></form>';
+        });
+        press('approve-note-inbox-entry', { entryId: REVIEW.id, ritualName: 'design-review' });
+        isModalOpen.mockReturnValue(true);
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        expect(closeModal).not.toHaveBeenCalled();
+        expect(document.getElementById('approve-ritual-note').value).toBe('Option B');
+        expect(document.querySelector('#approve-ritual-form button')).toBeNull();
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining('still here to copy'), 'warning');
         isModalOpen.mockReturnValue(false);
     });
 

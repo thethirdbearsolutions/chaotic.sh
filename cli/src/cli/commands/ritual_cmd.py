@@ -1068,7 +1068,11 @@ def register(cli):
             # Free text, cut to 40 characters; markup.Table escapes it
             # after the cut, so the cut cannot split an escape sequence
             # (CHT-1606, CHT-1526).
-            note = (entry.get("rejection_note") or entry.get("approval_note") or entry.get("note") or "")[:40]
+            note = entry.get("rejection_note") or entry.get("note") or ""
+            if entry.get("approval_note"):
+                # Named: the row's own column is "Attested By" (CHT-2359).
+                note = f"{entry.get('approved_by_name') or 'Approver'}: {entry['approval_note']}"
+            note = note[:40]
 
             table.add_row(
                 date,

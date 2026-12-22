@@ -56,10 +56,11 @@ class TestInboxList:
         """CHT-2359: the title alone does not say it; other kinds stay short."""
         from cli.main import cli, client
 
-        client.get_inbox = MagicMock(return_value=[_ENTRY, {**_ENTRY, "kind": kind, "body": "Pick B"}])
+        url = "https://example.com/designs/2026/header/option-b-final-version-with-a-long-name.html"
+        client.get_inbox = MagicMock(return_value=[_ENTRY, {**_ENTRY, "kind": kind, "body": "Pick B " + url}])
         result = cli_runner.invoke(cli, ['inbox'])
         assert result.exit_code == 0, result.output
-        assert 'Pick B' in result.output
+        assert f'Pick B {url}' in result.output  # never cut to fit the table
         assert 'Did you deploy' not in result.output
 
     def test_list_empty_shows_message(self, cli_runner):

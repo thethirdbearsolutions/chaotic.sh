@@ -353,13 +353,19 @@ function flushSettledAfterOwnActions() {
 /**
  * An Inbox dialog open on an entry that just settled has nothing left to
  * do (CHT-1942): close it and say why. Only one actually on screen, and
- * not while its own request runs (that is the reader's own action).
+ * not while its own request runs (that is the reader's own action). An
+ * approval note already typed stays on screen to copy (CHT-2359).
  */
 function closeMootDialog(settled) {
     if (!inboxDialog || !settled.has(inboxDialog.entryId)) return;
     const { entryId } = inboxDialog;
     if (!dialogOpenFor(entryId) || dialogBusyFor(entryId)) return;
     inboxDialog = null;
+    if (document.getElementById('approve-ritual-note')?.value.trim()) {
+        document.querySelector('#approve-ritual-form button[type="submit"]')?.remove();
+        showToast('That was resolved in the meantime, so your note was not sent. It is still here to copy.', 'warning');
+        return;
+    }
     closeModal();
     showToast('That was resolved in the meantime. Nothing is waiting on you there.', 'warning');
 }
@@ -1295,6 +1301,17 @@ function renderSettledDecisionBody(entry) {
     };
 }
 
+// A person's answer to something the reader asked. What they wrote is
+// Markdown, like the note of the attestation it answers (CHT-2359).
+const ANSWER_KINDS = new Set(['review_approved', 'gate_rejected']);
+
+function renderEntryText(entry) {
+    if (!entry.body) return '';
+    return ANSWER_KINDS.has(entry.kind)
+        ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(entry.body)}</div></div>`
+        : `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>`;
+}
+
 /** "Ada attested": who did what (CHT-2081). When is the row's own time. */
 function metaLine(who, verb) {
     return `${escapeHtml(who)} ${escapeHtml(verb)}`;
@@ -1526,7 +1543,7 @@ export function showInboxCommentModal(entryId) {
     const r = decidableRitual(entry);
     // A gate that needs an artifact is signed off in its own dialog.
     const canDecideHere = !!r && !(entry.kind === 'gate_pending' && r.artifact);
-    const decideLabel = entry.kind === 'review_requested' ? 'Comment and approve' : 'Comment and sign off';
+    const decideLabel = entry.kind === 'review_requested' ? 'Approve with this note' : 'Comment and sign off';
     const ref = entry.issue_identifier || 'the ticket';
     // Same shape as the "Reassign back" dialog (CHT-2029): required comment,
     // inline error, Cancel, ⌘/Ctrl+Enter submits the primary button.
@@ -1538,7 +1555,7 @@ export function showInboxCommentModal(entryId) {
                 <textarea id="inbox-comment-text" rows="5" required aria-describedby="inbox-comment-help"
                     placeholder="${escapeAttr(r ? 'Questions, or what has to change.' : 'Your comment')}"></textarea>
                 <p class="form-help" id="inbox-comment-help">${canDecideHere
-                    ? `Comment posts it on ${escapeHtml(ref)}; ${entry.kind === 'gate_pending' ? 'Comment and sign off saves it as the sign-off note' : 'Comment and approve saves it as the approval’s note, which whoever asked gets in their inbox'}.`
+                    ? `Comment posts it on ${escapeHtml(ref)}; ${entry.kind === 'gate_pending' ? 'Comment and sign off saves it as the sign-off note' : 'Approve with this note sends it to whoever asked, with the approval, and an @mention in it notifies nobody else'}.`
                     : `Posted on ${escapeHtml(ref)}.`}${r ? ' To stop it until something changes, use Send back instead.' : ''}</p>
                 <p class="form-error hidden" id="inbox-comment-error" role="alert">Add a comment first.</p>
             </div>
@@ -1582,9 +1599,11 @@ export function showInboxCommentModal(entryId) {
         }
         buttons.forEach(b => { if (document.contains(b)) b.disabled = false; });
         // The decision may have moved under us (someone else decided):
-        // offer only what is still possible.
+        // offer only what is still possible. While the ritual reloads
+        // nobody knows yet, and a retry must stay possible (CHT-2359).
         const current = getInboxEntries().find(x => x.id === entryId);
-        if (!current || !decidableRitual(current)) form.querySelector('button[value="decide"]')?.remove();
+        const reloading = decisionDetails.get(entryId)?.state !== 'ready' && current && !isInboxEntrySettled(current);
+        if (!reloading && (!current || !decidableRitual(current))) form.querySelector('button[value="decide"]')?.remove();
         flushSettledAfterOwnActions();
     });
     showModal();
@@ -1730,7 +1749,7 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
             : (fromSomeoneElse && verb ? metaLine(from, verb) : '');
     const body = decision
         ? decision.body
-        : (entry.body ? `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>` : '')
+        : renderEntryText(entry)
             + (settled
                 ? `<div class="inbox-decision-status" role="status">${gone ? `Resolved: the ${gone} was deleted.` : 'Resolved. Nothing is waiting on you here.'}</div>`
                 : '');

@@ -85,7 +85,7 @@ export function showApproveWithNoteModal(ritualName, approve) {
                 <label for="approve-ritual-note">Note (optional)</label>
                 <textarea id="approve-ritual-note" maxlength="10000" aria-describedby="approve-ritual-help"
                     placeholder="Which option you pick, or anything to keep in mind"></textarea>
-                <p class="form-help" id="approve-ritual-help">This approves it. Whoever asked gets your note in their inbox. To ask for changes first, send it back instead.</p>
+                <p class="form-help" id="approve-ritual-help">This approves it. Whoever asked gets your note in their inbox; an @mention in it notifies nobody else. To ask for changes first, send it back instead.</p>
             </div>
             <button type="submit" class="btn btn-primary">Approve</button>
         </form>

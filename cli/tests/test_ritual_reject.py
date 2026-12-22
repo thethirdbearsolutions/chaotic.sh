@@ -194,6 +194,18 @@ class TestRejectionShown:
         assert "Rejected" in result.output
         assert "Coverage" in result.output
 
+    def test_history_names_who_wrote_an_approval_note(self, cli_runner):
+        """CHT-2359: beside "Attested By", a bare note would read as the attester's."""
+        from cli.main import cli, client
+        client.get_ritual_history = MagicMock(return_value=[{
+            "attested_at": "2026-10-13T00:00:00Z", "ritual_name": "design-review", "ritual_trigger": "ticket_close",
+            "issue_identifier": "ENG-1", "attested_by_name": "Bot", "note": "A or B?", "approval_mode": "review",
+            "approved_at": "2026-10-13T01:00:00Z", "approved_by_name": "Bob", "approval_note": "B",
+        }])
+        result = cli_runner.invoke(cli, ["ritual", "history"])
+        assert result.exit_code == 0, result.output
+        assert "Bob: B" in result.output
+
 
 class TestMarkupInTheReason:
     """PR #353 review finding 2: a reason is free text, not Rich markup."""

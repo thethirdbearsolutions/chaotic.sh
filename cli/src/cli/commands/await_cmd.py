@@ -398,6 +398,9 @@ def _render_event_line(event: dict) -> str:
             ))
         elif new_val:
             parts.append(click.style(f"→ {_summarize_value(new_val)}", fg="cyan"))
+        if activity == "ritual_approved" and event.get("field_name"):
+            # What the approver said with it (CHT-2359), cut to one line.
+            parts.append(click.style(f"note: {_summarize_value(event['field_name'])}", fg="cyan"))
     elif new_val:
         parts.append(click.style(f"({_summarize_value(new_val)})", dim=True))
 
