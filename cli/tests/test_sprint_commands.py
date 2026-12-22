@@ -1209,3 +1209,21 @@ class TestSprintCloseProject:
             result = cli_runner.invoke(cli, ['sprint', 'close'])
         assert result.exit_code == 0, result.output
         assert "closed" in result.output
+
+
+def test_sprint_help_lines_say_what_each_command_does(cli_runner):
+    """CHT-2212: `sprint create` was listed as "Show the current sprint.",
+    a copy of `current`'s line, so nobody could tell it creates nothing.
+    Every subcommand's one-line help is distinct."""
+    from cli.main import cli
+
+    result = cli_runner.invoke(cli, ["sprint", "--help"])
+    assert result.exit_code == 0, result.output
+    commands = result.output.split("Commands:", 1)[1]
+    lines = {}
+    for row in commands.strip().splitlines():
+        name, _, help_line = row.strip().partition(" ")
+        lines[name] = help_line.strip()
+    assert lines["create"] == "Sprints are created automatically: shows the current one."
+    others = {name: line for name, line in lines.items() if name != "status"}  # status is current's alias
+    assert len(set(others.values())) == len(others), others

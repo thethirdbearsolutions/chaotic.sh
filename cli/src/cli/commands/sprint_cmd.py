@@ -89,10 +89,11 @@ def register(cli):
     @_main().require_project
     @_main().handle_error
     def sprint_create(name, budget, no_budget, description):
-        """Show the current sprint.
+        """Sprints are created automatically: shows the current one.
 
-        Sprints are managed automatically. Use 'sprint close' to rotate.
-        This command returns the current active sprint.
+        Nothing is created. A project always has an active sprint and a
+        planned next one; 'sprint close' ends the active sprint and starts
+        the next (CHT-2212).
         """
         m = _main()
         project_id = m.get_current_project()
