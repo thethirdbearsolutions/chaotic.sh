@@ -115,8 +115,8 @@ async def test_login_wrong_password(client, test_user):
 async def test_an_agents_address_never_signs_in(client, test_user, test_team):
     """CHT-1535: an agent has no password hash, and bcrypt raises on an
     empty one. The login route never gets that far (an ``agent.local``
-    address is not a deliverable one, so 422), so this is defence in
-    depth: the service itself refuses an agent before bcrypt."""
+    address gets 401 ``agent_uses_api_key``, CHT-2195), so this is
+    defence in depth: the service itself refuses an agent before bcrypt."""
     from app.schemas.agent import AgentCreate
     from app.services.agent_service import AgentService
     from app.services.user_service import UserService
@@ -124,7 +124,9 @@ async def test_an_agents_address_never_signs_in(client, test_user, test_team):
     agent, _key, _ = await AgentService().create(AgentCreate(name="Robo"), test_user, test_team.id)
     for password in ("anything", ""):
         response = await client.post("/api/auth/login", json={"email": agent.email, "password": password})
-        assert response.status_code == 422, response.text
+        # Refused on the address's shape before any lookup (CHT-2195).
+        assert response.status_code == 401, response.text
+        assert response.json()["detail"]["error_code"] == "agent_uses_api_key"
         assert await UserService().authenticate(agent.email, password) is None
 
 
@@ -235,3 +237,46 @@ async def test_get_me_reports_an_agents_scope(db, client, test_user, test_team, 
     assert (project_me["agent_team_id"], project_me["agent_project_id"]) == (test_project.team_id, test_project.id)
     human_me = (await client.get("/api/auth/me", headers=auth_headers)).json()
     assert (human_me["agent_team_id"], human_me["agent_project_id"]) == (None, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address", [
+    "agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local",
+    "session-0123456789abcdef0123456789abcdef@agent.local",
+    "  Agent-X@Agent.Local ",
+])
+async def test_login_with_an_agents_address_says_agents_use_a_key(client, address):
+    """CHT-2195: the email validator called such an address invalid, which
+    told a person who copied it from an agent's profile nothing."""
+    response = await client.post("/api/auth/login", json={"email": address, "password": "whatever123"})
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    detail = response.json()["detail"]
+    assert detail["error_code"] == "agent_uses_api_key"
+    assert "chaotic auth set-key" in detail["message"]
+
+
+@pytest.mark.asyncio
+async def test_login_with_a_real_agents_address_gets_the_same_answer(client, db, test_team, test_user):
+    """Decided on the address alone: a real agent's address answers exactly
+    like a made-up one, so the answer says nothing about which exist."""
+    agent, _key, _ = await AgentService().create(AgentCreate(name="Helper Bot"), test_user, test_team.id)
+    real = await client.post("/api/auth/login", json={"email": agent.email, "password": "whatever123"})
+    made_up = await client.post(
+        "/api/auth/login", json={"email": "agent-00000000-0000-0000-0000-000000000000@agent.local", "password": "x"},
+    )
+    assert real.status_code == made_up.status_code == 401
+    assert real.json() == made_up.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address", ["not-an-address", "bob@localhost", "bob@agent.local.example@x"])
+async def test_login_still_validates_other_addresses(client, address):
+    response = await client.post("/api/auth/login", json={"email": address, "password": "whatever123"})
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_login_normalises_an_address_as_before(client, test_user):
+    response = await client.post("/api/auth/login", json={"email": "test@EXAMPLE.com", "password": "testpassword123"})
+    assert response.status_code == 200

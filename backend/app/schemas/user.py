@@ -3,6 +3,7 @@ import re
 import unicodedata
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic.networks import validate_email
 from pydantic_core import PydanticCustomError
 from app.enums import AgentKind
 from app.utils import DateTimeUTC
@@ -305,11 +306,31 @@ class PasswordChange(BaseModel):
         return _fits_bcrypt(value)
 
 
+# Every agent's account address is in this domain (``agent-<uuid>@`` or
+# ``session-<hex>@``). It is a reserved name, so the email validator
+# refuses it with text that tells nobody why (CHT-2195).
+AGENT_EMAIL_DOMAIN = "agent.local"
+
+
+def is_agent_address(value: str) -> bool:
+    """Whether ``value`` is shaped like an agent's account address."""
+    return value.strip().lower().endswith("@" + AGENT_EMAIL_DOMAIN)
+
+
 class UserLogin(BaseModel):
     """Schema for user login."""
 
-    email: EmailStr
+    # An email address; an agent's address is let through as typed, so
+    # the login route can say agents sign in with a key (CHT-2195).
+    email: str = Field(json_schema_extra={"format": "email"})
     password: str
+
+    @field_validator("email")
+    @classmethod
+    def _address(cls, value: str) -> str:
+        if is_agent_address(value):
+            return value.strip()
+        return validate_email(value)[1]
     # "web": the web app's own login form. Its JWT carries the web-login
     # claim that OAuth consent requires (CHT-1519); the CLI never sends it.
     client: Literal["web"] | None = None

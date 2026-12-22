@@ -16,6 +16,7 @@ from app.schemas.user import (
     UserCreate,
     UserLogin,
     UserResponse,
+    is_agent_address,
 )
 from app.services.email_service import EmailService
 from app.services.email_verification_service import EmailVerificationService, VerificationRefused
@@ -79,7 +80,23 @@ async def signup(user_in: UserCreate) -> UserResponse:
 @router.post("/login", response_model=Token)
 @writes("session.create")
 async def login(user_in: UserLogin):
-    """Login and get access token."""
+    """Login and get access token.
+
+    401 "Incorrect email or password" for a wrong address or password.
+    An agent's address (``…@agent.local``) gets 401 ``agent_uses_api_key``
+    instead, decided on the address's shape alone: agents sign in with an
+    API key, never a password (CHT-2195).
+    """
+    if is_agent_address(user_in.email):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "error_code": "agent_uses_api_key",
+                "message": "That is an agent's account. Agents sign in with an API key "
+                "(`chaotic auth set-key`), not a password.",
+            },
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     user_service = UserService()
 
     user = await user_service.authenticate(user_in.email, user_in.password)

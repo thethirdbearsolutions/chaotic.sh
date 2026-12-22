@@ -54,7 +54,7 @@
           "auth"
         ],
         "summary": "Login",
-        "description": "Login and get access token.",
+        "description": "Login and get access token.\n\n401 \"Incorrect email or password\" for a wrong address or password.\nAn agent's address (``\u2026@agent.local``) gets 401 ``agent_uses_api_key``\ninstead, decided on the address's shape alone: agents sign in with an\nAPI key, never a password (CHT-2195).",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
