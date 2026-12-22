@@ -83,6 +83,23 @@ class TestOutcomes:
         assert "not answering" in _record()["reason"]
         m["start_service"].assert_not_called()
 
+        # Its own crash is not an earlier upgrade's doing: the fix is taken.
+        result, m = _nightly(service_state=dict(return_value="failed"),
+                             health_check=dict(side_effect=[False, True]))
+        assert _record()["outcome"] == "upgraded", result.output
+        assert "was not answering before" in _record()["reason"]
+
+    @pytest.mark.parametrize("more, outcome, says", [
+        (dict(is_ancestor=dict(side_effect=lambda a, b: (a, b) == (NEW, OLD))), "failed", "nothing newer"),
+        (dict(holds=["Migration x changes existing data."]), "held", "Migration x"),
+    ])
+    def test_a_dead_server_is_never_reported_quietly(self, more, outcome, says):
+        result, _ = _nightly(health_check=dict(return_value=False), service_state=dict(return_value="failed"), **more)
+        assert result.exit_code == 1
+        assert _record()["outcome"] == outcome
+        assert "is not answering" in _record()["reason"] and says in _record()["reason"]
+        assert not _record()["down"]
+
     def test_already_past_the_branch_is_nothing_new(self):
         result, m = _nightly(is_ancestor=dict(side_effect=lambda older, newer: (older, newer) == (NEW, OLD)))
         assert result.exit_code == 0, result.output
@@ -298,6 +315,16 @@ class TestAfterARunThatDied:
             assert "earlier upgrade stopped partway" in _record()["reason"]
             m["stop_service"].assert_not_called()
 
+    def test_one_then_stopped_by_hand_is_left_alone(self):
+        self._dead(OLD, [False] * 9)
+        with patch.object(system, "is_service_running", return_value=False), \
+                patch.object(system, "is_server_installed", return_value=True):
+            CliRunner().invoke(system.system, ["stop"])
+        result, m = self._dead(OLD, [False] * 9)
+        assert _record()["outcome"] == "skipped", result.output
+        m["start_service"].assert_not_called()
+        assert _record()["down"]  # still so once it is started again
+
     def test_turning_it_off_and_on_does_not_forget(self):
         auto_upgrade._set_outcome("off")
         auto_upgrade._set_outcome("waiting")
@@ -309,6 +336,85 @@ def test_an_upgrade_by_hand_replaces_what_the_last_run_said():
     _nightly(holds=["Migration x changes existing data."])
     _attended()
     assert (_record()["outcome"], _record()["reason"]) == ("upgraded", "It was upgraded by hand.")
+
+
+class TestByHandToo:
+    """What auto-upgrade changed for an upgrade someone is watching."""
+
+    def test_without_a_backup_an_interrupt_leaves_the_started_version(self):
+        def migrates(progress, **kwargs):
+            progress["migrate_started"] = True
+            return True, "ok"
+        result, m = _attended(run_migrations=dict(side_effect=migrates), health_check=dict(side_effect=KeyboardInterrupt))
+        assert result.exit_code == 130
+        assert [c.args[0] for c in m["checkout_version"].call_args_list] == [NEW]
+        assert "left running" in _flat(result.output)
+
+    def test_a_run_that_finds_it_answering_forgets_the_stop(self):
+        system.STOPPED_BY_HAND.touch()
+        _nightly()
+        assert not system.STOPPED_BY_HAND.exists()
+
+    def test_any_start_forgets_the_stop(self):
+        system.STOPPED_BY_HAND.touch()
+        with patch.object(system, "run_command"):
+            system.start_service()
+        assert not system.STOPPED_BY_HAND.exists()
+
+    def test_a_terminal_closing_does_not_cut_the_rollback_short(self, tmp_path):
+        """A real terminal: writing to one that is gone fails with EIO."""
+        import pty
+        import select
+        import time
+        log = tmp_path / "log"
+        log.write_text("")
+
+        def note(line):
+            with open(log, "a") as f:
+                f.write(line + "\n")
+
+        def stop(*args, **kwargs):
+            note("stop")
+            if log.read_text().count("stop") == 2:
+                time.sleep(1)  # the terminal closes now, in the rollback
+            return True
+
+        pid, terminal = pty.fork()
+        if pid == 0:
+            try:
+                # On fd 1, as in a shell, not what pytest captures into.
+                with open(1, "w", closefd=False) as out:
+                    system.console.file = out
+                    commits = iter([OLD])
+                    with patch.multiple(
+                            system, is_server_installed=lambda: True, get_current_version=lambda: "v1",
+                            get_current_commit=lambda: next(commits, NEW), fetch_updates=lambda: True,
+                            resolve_commit=lambda ref: NEW, is_ancestor=lambda a, b: a == OLD,
+                            run_command=MagicMock(return_value=MagicMock(returncode=0, stdout="")),
+                            wait_for_service_settled=lambda: "inactive", service_state=lambda: "active",
+                            is_service_running=lambda: True, stop_service=stop,
+                            wait_for_service_stop=lambda timeout=0: True, health_check=lambda *a, **k: False,
+                            start_service=lambda: note("start") or True, load_server_json=lambda: {},
+                            get_remote_version=lambda *a, **k: None, resync_checkout=lambda **k: (True, "ok"),
+                            checkout_version=lambda c, force=False: note(f"checkout {c}") or (True, ""),
+                            run_migrations=lambda **k: (False, "broke"),
+                            prepare_release=lambda c: PreparedRelease(True, "x", staged=True, bundle=None,
+                                                                      frontend_message="skipped", commit=c)):
+                        system.system.main(["upgrade", "--yes", "--version", "x"])
+            except BaseException as e:  # noqa: BLE001
+                note(f"ended {type(e).__name__} {e}")
+            os._exit(0)
+        end = time.time() + 20
+        while log.read_text().count("stop") < 2 and time.time() < end:
+            if select.select([terminal], [], [], 0.05)[0]:
+                try:
+                    os.read(terminal, 9999)
+                except OSError:
+                    break
+        os.close(terminal)
+        os.waitpid(pid, 0)
+        assert log.read_text().splitlines()[1:] == [
+            f"checkout {NEW}", "stop", f"checkout {OLD}", "start", "ended SystemExit 1"]
 
 
 class TestRefusals:
@@ -328,6 +434,7 @@ class TestDeclarations:
         ("changes_existing_data = True", None),
         ("changes_existing_data = ''", None),
         ("changes_existing_data = f()", None),
+        ("changes_existing_data = 'x'\nchanges_existing_data = False", None),
         ("def upgrade(ctx):\n    changes_existing_data = False", None),
         ("", None),
         ("this is not python", None),

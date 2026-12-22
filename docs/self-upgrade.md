@@ -23,7 +23,7 @@ answers, and puts the old version and its data back if it does not.
 |---|---|
 | `upgraded` | The server is on the new version. A reason, if any, is what did not come along. |
 | `nothing_new` | It was already there, or past it, and is answering. Nothing was restarted. |
-| `held` | It could upgrade but will not on its own; see below. The server is as it was. |
+| `held` | It could upgrade but will not on its own; see below. The server is as it was, and if it is not answering, the reason says so. |
 | `skipped` | The server was stopped, or another `chaotic system` command was running. |
 | `failed` | It went wrong. The reason says at what step, and whether the old version is back. |
 | `running` | It has started. An hour later, that means it was killed; the next run looks into it. |
@@ -89,5 +89,8 @@ fails if it changes existing data and says it does not, or says nothing.
   run and every later one ends in `failed` and says so. A `systemctl stop`
   is safe: the upgrade puts the old version back first. So is a reboot,
   unless putting it back takes longer than the two minutes systemd allows.
+- **To keep it off a stopped server**, stop it with `chaotic system stop`.
+  The upgrade leaves it stopped until something starts it. A server that
+  crashed is another matter: a newer version is still tried on it.
 - **On macOS**, have your own scheduler run
   `chaotic system upgrade --unattended`.

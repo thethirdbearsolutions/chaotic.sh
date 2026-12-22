@@ -28,7 +28,8 @@ database at its predecessor to see what it touches. What counts:
   test database is empty, so a branch that depends on the data is not
   reached, and a statement put together from values cannot be judged;
 - there too, a call that drops, renames or alters a table or column (an
-  alter is a table rebuild on SQLite), and an import that reaches files.
+  alter is a table rebuild on SQLite), open(), and an import that reaches
+  files or the application's own code.
 
 Adding tables, columns and indexes, filling in a column the migration
 itself added, and inserting rows do not count.
@@ -77,12 +78,13 @@ def run():
 _SCHEMA_TABLES = {"sqlite_master", "sqlite_schema", "sqlite_temp_master"}
 _EDITS_SCHEMA = re.compile(r"\b(UPDATE|DELETE|INTO)\b.{0,40}?\bsqlite_(master|schema)\b", re.I | re.S)
 _TRIGGER = re.compile(r"\bCREATE\s+(TEMP(ORARY)?\s+)?TRIGGER\b", re.I)
-_FILES = {"os", "shutil", "pathlib", "subprocess", "sqlite3"}
+_REACHES_OUT = {"os", "io", "shutil", "pathlib", "subprocess", "sqlite3", "app"}
 _REPLACES = re.compile(r"\bREPLACE\s+INTO\b|\bOR\s+REPLACE\b", re.I)
 _SUSPECT = re.compile(
     # Lower case only where it can be nothing but SQL: "update" is a word.
     r"\b(UPDATE|DELETE|DROP|REPLACE|RENAME|(?i:delete\s+from|drop\s+(table|column)|replace\s+into|or\s+replace"
-    r"|rename\s+(to|column)|do\s+update|update\s.*\sset))\b", re.S)
+    r"|rename\s+(to|column)|do\s+update|update\s.*\sset))\b"
+    r"|^\s*(?i:update|delete|drop|replace|alter\s+table\s+\S*\s*(drop|rename))\b", re.S)
 
 
 def _collect_statements(path, migration) -> list[str]:
@@ -169,7 +171,9 @@ def _found_by_reading(source, statements) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [node.module or ""] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
-            found.update(f"imports {name}" for name in names if name.split(".")[0] in _FILES)
+            found.update(f"imports {name}" for name in names if name.split(".")[0] in _REACHES_OUT)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "open":
+            found.add("opens a file")
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in (
                 "drop_table", "drop_column", "alter_column", "rename_table", "rename_column"):
             found.add(f"calls {node.func.attr}")
@@ -184,11 +188,9 @@ def _data_changes(path, migration) -> set[str]:
 def _declared(migration):
     """The declaration, or None. A plain literal on one module-level
     assignment: the upgrade reads it without running the file."""
-    for node in ast.parse(migration.read_text()).body:
-        if isinstance(node, ast.Assign) and [ast.unparse(t) for t in node.targets] == ["changes_existing_data"]:
-            if isinstance(node.value, ast.Constant):
-                return node.value.value
-    return None
+    values = [node.value for node in ast.parse(migration.read_text()).body
+              if isinstance(node, ast.Assign) and "changes_existing_data" in map(ast.unparse, node.targets)]
+    return values[0].value if len(values) == 1 and isinstance(values[0], ast.Constant) else None
 
 
 def _undeclared(path, migration) -> str | None:
@@ -295,6 +297,9 @@ def _check(tmp_path, current, body, declaration="changes_existing_data = False",
      'ctx.execute("UPDATE main.sqlite_master SET sql = sql WHERE name = \'issues\'")', "edits the stored schema"),
     ('ctx.execute("CREATE TRIGGER tidy AFTER INSERT ON labels BEGIN DELETE FROM issues; END")', "adds a trigger"),
     ('import shutil\nshutil.rmtree("/nowhere", ignore_errors=True)', "imports shutil"),
+    ('from app.services.attachment_service import BlobStore', "imports app.services"),
+    ('if False:\n    open("/nowhere", "w")', "opens a file"),
+    ('for t in []:\n    ctx.execute("update " + t + " set title = 1")', "did not run"),
     ('if False:\n    ctx.alter_column("issues", "title", nullable=True)', "calls alter_column"),
 ])
 def test_a_silent_data_change_is_caught(tmp_path, current, body, names):
@@ -318,7 +323,7 @@ def test_additions_do_not_count(tmp_path, current, body):
 
 @pytest.mark.parametrize("declaration", [
     "", "changes_existing_data = True", "changes_existing_data = None", "changes_existing_data = ''",
-    "changes_existing_data = not True", "x = 1; y = 'changes_existing_data'",
+    "changes_existing_data = not True", "changes_existing_data = 'x'\nchanges_existing_data = False", "x = 1; y = 'changes_existing_data'",
 ])
 def test_a_missing_or_unreadable_declaration_is_caught(tmp_path, current, declaration):
     assert "must say whether" in _check(tmp_path, current, "pass", declaration)

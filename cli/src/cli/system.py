@@ -146,6 +146,9 @@ DEPLOY_GATE = GLOBAL_CONFIG_DIR / "deploy.lock"
 # leaves the server down, as it did before CHT-1970, never running a
 # half-checked-out tree (PR #510 review). `chaotic system start` clears it.
 DEPLOY_HOLD = GLOBAL_CONFIG_DIR / "deploy.hold"
+# Left by `chaotic system stop`, removed by any start: a server stopped on
+# purpose, which an unattended upgrade leaves alone (CHT-1461).
+STOPPED_BY_HAND = GLOBAL_CONFIG_DIR / "stopped-by-hand"
 # How long an activation may wait at the gate: the upgrade's window, with
 # room. It bounds ExecStartPre only; uvicorn's own start is not counted
 # for a Type=simple service.
@@ -1157,17 +1160,21 @@ class _HangupOrTerminate(KeyboardInterrupt):
     here too, instead of the CLI dying and leaving them running."""
 
 
+def _print_to_nowhere(*_signal) -> None:
+    """The terminal is gone: what the rollback prints would fail with EIO
+    and cut it short. Let it print to nowhere instead."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, 1)
+        os.dup2(devnull, 2)
+        os.close(devnull)
+    except OSError:
+        pass
+
+
 def _upgrade_lock_signal(signum, frame):
     if signum == getattr(signal, "SIGHUP", None):
-        # The terminal is gone: what the rollback prints would fail with
-        # EIO and cut it short. Let it print to nowhere instead.
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, 1)
-            os.dup2(devnull, 2)
-            os.close(devnull)
-        except OSError:
-            pass
+        _print_to_nowhere()
     raise _HangupOrTerminate(f"signal {signum}")
 
 
@@ -1387,6 +1394,7 @@ def start_service() -> bool:
     is up, CHT-1474)."""
     os_type = get_os()
     try:
+        STOPPED_BY_HAND.unlink(missing_ok=True)
         if os_type == "linux":
             # An activation waiting at the deploy gate, and this start,
             # both need it open (CHT-1970); first, so no failure below can
@@ -3650,6 +3658,7 @@ def system_stop():
     # An idle chaotic.socket still holds the port and starts the server on
     # the next request (CHT-1970): stopping means closing it too.
     if not is_service_running() and not _socket_active():
+        _mark_stopped_by_hand()
         console.print("[yellow]Server is not running.[/yellow]")
         raise SystemExit(0)
 
@@ -3665,6 +3674,14 @@ def system_stop():
         # "not reported as running" (an unreadable state is not a stop).
         if up or service_state() not in _STOPPED_STATES:
             raise SystemExit(1)
+    _mark_stopped_by_hand()
+
+
+def _mark_stopped_by_hand() -> None:
+    try:
+        STOPPED_BY_HAND.touch()
+    except OSError:
+        pass  # only unattended upgrades read it
 
 
 def _current_service_file() -> tuple[Path | None, str | None, _ParsedService | None]:
@@ -4353,17 +4370,19 @@ def _signals_deferred():
 
 @contextlib.contextmanager
 def _hangups_ignored():
-    """While recovering from an interrupt, ignore SIGHUP and SIGTERM: the
+    """While rolling back, let SIGHUP and SIGTERM not interrupt: the
     terminal is gone and sshd or logind follow a hang-up with SIGTERM,
     which would cut the rollback short between the checkout and the
     database restore (PR #674 review I1, I2). Ctrl-C still reaches it:
-    an operator who presses it again means it."""
+    an operator who presses it again means it. A hang-up still sends the
+    output nowhere: the first one can arrive here."""
     previous = {}
     for signum in _STOP_SIGNALS:
         if signum == signal.SIGINT:
             continue
         try:
-            previous[signum] = signal.signal(signum, signal.SIG_IGN)
+            previous[signum] = signal.signal(
+                signum, signal.SIG_IGN if signum == signal.SIGTERM else _print_to_nowhere)
         except (ValueError, OSError):
             pass  # not the main thread
     try:
@@ -4822,7 +4841,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # has shown that it works (CHT-1461).
     backup_path = None
     progress: dict = {}
-    window = {"changed": False, "migrating": False, "rolling_back": False, "service_update": None}
+    window = {"changed": False, "migrating": False, "rolling_back": False, "service_update": None, "started": False}
 
     def _window_roll_back(*args, **kwargs) -> None:
         window["rolling_back"] = True
@@ -5021,6 +5040,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
                        service_update=service_update, cli=_cli_state(progress))
             raise SystemExit(1)
+        window["started"] = True
         lap("start")
 
         # Health check
@@ -5067,6 +5087,11 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 console.print("[green]OK[/green]")
         lap("health")
     except KeyboardInterrupt:
+        if window["started"] and not window["rolling_back"] and backup_path is None and progress.get("migrate_started"):
+            # --no-backup: the old code would refuse the migrated database.
+            console.print("\n[yellow]Interrupted. The new version was started but not checked, and there is no "
+                          "backup to go back to, so it is left running. Check 'chaotic system status'.[/yellow]")
+            raise SystemExit(130)
         _on_window_interrupt(window, current_commit, backup_path, port=port, host=host,
                              was_running=was_running, progress=progress)
         raise SystemExit(130)

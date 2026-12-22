@@ -174,12 +174,18 @@ def fetch_branch(branch: str) -> bool:
 
 
 def _stop(outcome: str, reason: str | None) -> None:
-    """End the run here, on purpose, with the server untouched."""
+    """End the run here, on purpose, with the server untouched. Not
+    quietly if the server is not answering, unless it was stopped."""
+    if outcome != "skipped" and not _run.answering:
+        if outcome == "nothing_new":
+            _run.reason = "There is nothing newer to move to."
+            raise SystemExit(1)
+        reason = f"The server is not answering. {reason}"
     _run.outcome, _run.reason = outcome, reason
     if reason:
         console.print(f"[yellow]{esc(reason)}[/yellow]")
     console.print("Nothing was changed and the server was not stopped.")
-    raise SystemExit(0)
+    raise SystemExit(0 if outcome == "skipped" or _run.answering else 1)
 
 
 def check_direction(direction: str) -> None:
@@ -206,15 +212,22 @@ def _answers_as(commit: str | None) -> bool:
         _system.verify_deployed_commit(port, commit, host=host)[0] is True)
 
 
-def _stopped_by_hand() -> bool:
-    """`chaotic system stop` closes chaotic.socket; a crash does not. The
-    service's own state cannot tell: its process exits non-zero when it is
-    told to stop, which systemd calls failed. Without the socket (an older
-    install) only a clean stop is recognised."""
-    if not _system.socket_mode_installed():
-        return _system.service_state() == "inactive"
-    return (_systemctl("is-active", _system.SYSTEMD_SOCKET).stdout.strip() == "inactive"
-            and _system.service_state() in _system._STOPPED_STATES)
+def _stopped_by_hand(died: bool) -> bool:
+    """`chaotic system stop` leaves a mark. For one stopped with systemctl:
+    that closes chaotic.socket too, or leaves the service inactive, unless
+    it was an upgrade that `died` which did it. The service's state alone
+    cannot tell: its process exits non-zero when it is told to stop, which
+    systemd calls failed, as it does a crash."""
+    state = _system.service_state()
+    if state not in _system._STOPPED_STATES or _system._socket_active():
+        return False
+    if _system.STOPPED_BY_HAND.exists():
+        return True
+    if died:
+        return False
+    return state == "inactive" or (
+        _system.socket_mode_installed()
+        and _systemctl("is-active", _system.SYSTEMD_SOCKET).stdout.strip() == "inactive")
 
 
 def check_server(commit: str | None) -> None:
@@ -227,9 +240,11 @@ def check_server(commit: str | None) -> None:
     if _run is None:
         return
     died = _run.down or _system.DEPLOY_HOLD.exists()
-    if not died and _stopped_by_hand():
+    if _stopped_by_hand(died):
         _stop("skipped", "The server was stopped, so the upgrade left it alone.")
     _run.answering = _answers_as(commit)
+    if _run.answering:
+        _system.STOPPED_BY_HAND.unlink(missing_ok=True)  # started with systemctl since
     if died and not _run.answering:
         console.print("An earlier upgrade did not finish. Starting the server...")
         _run.answering = _system.start_service() and _answers_as(commit)
@@ -250,8 +265,7 @@ def nothing_new() -> None:
     if _run is None:
         return
     if not _run.answering:
-        _run.reason = "There is nothing newer, but the server is not answering as the version it should be."
-        raise SystemExit(1)
+        _stop("nothing_new", None)
     _run.outcome = "nothing_new"
 
 
@@ -292,10 +306,13 @@ def declared_data_change(source: str) -> str | bool | None:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return None
-    value = None
+    value, seen = None, False
     for node in tree.body:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
         if any(isinstance(t, ast.Name) and t.id == "changes_existing_data" for t in targets):
+            if seen:
+                return None  # said twice
+            seen = True
             try:
                 value = ast.literal_eval(node.value)
             except (ValueError, TypeError):
@@ -446,8 +463,9 @@ def _finish(run: UnattendedRun, code: int) -> int:
         reason = reason or f"It {'was interrupted' if interrupted else 'failed'} while {run.phase}."
         if run.down:
             reason += " Someone has to look at it."
-        elif not run.stopped and run.answering:
-            reason += " The server was not stopped."
+        elif not run.stopped and run.intact:
+            reason += " The server was not stopped." if run.answering else (
+                " The server is not answering, or not as the version it should be.")
         else:
             reason += f" {_state_after(run)}"
         if run.blame and interrupted:
@@ -596,6 +614,8 @@ def server_upgraded(from_commit: str | None, to_commit: str) -> None:
     """The new version answers. Called by every upgrade, by hand too."""
     if _run is not None:
         _run.failed, _run.down = {}, False
+        if not _run.answering:
+            _run.notes.append("The server was not answering before, so it was started.")
     elif read_record().get("outcome", "off") != "off":
         # What the last run said (held, failed) is no longer so.
         write_record("upgraded", from_commit=from_commit, to_commit=to_commit, reason="It was upgraded by hand.")
