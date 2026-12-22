@@ -243,7 +243,7 @@ async def test_get_me_reports_an_agents_scope(db, client, test_user, test_team, 
 @pytest.mark.parametrize("address", [
     "agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local",
     "session-0123456789abcdef0123456789abcdef@agent.local",
-    "  Agent-X@Agent.Local ",
+    "  AGENT-0B4E7C1A-2F8D-4C55-9B0E-1A2B3C4D5E6F@Agent.Local ",
 ])
 async def test_login_with_an_agents_address_says_agents_use_a_key(client, address):
     """CHT-2195: the email validator called such an address invalid, which
@@ -270,7 +270,12 @@ async def test_login_with_a_real_agents_address_gets_the_same_answer(client, db,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("address", ["not-an-address", "bob@localhost", "bob@agent.local.example@x"])
+@pytest.mark.parametrize("address", [
+    "not-an-address", "bob@localhost", "bob@agent.local.example@x",
+    # In the agents' domain but not a shape the server mints (loop review).
+    "bob@agent.local", "@agent.local", "a@b@agent.local", "agent-nope@agent.local",
+    "agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@sub.agent.local",
+])
 async def test_login_still_validates_other_addresses(client, address):
     response = await client.post("/api/auth/login", json={"email": address, "password": "whatever123"})
     assert response.status_code == 422

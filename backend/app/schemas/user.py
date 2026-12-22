@@ -312,9 +312,20 @@ class PasswordChange(BaseModel):
 AGENT_EMAIL_DOMAIN = "agent.local"
 
 
+# The two shapes the server mints: ``agent-<uuid4>`` for an agent made in
+# a team (AgentService.create), ``session-<32 hex>`` for a session
+# identity (registration_service). Anything else in the domain is not an
+# agent's address and gets the validator's answer, as before.
+_AGENT_ADDRESS = re.compile(
+    r"(?:agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|session-[0-9a-f]{32})"
+    + "@" + re.escape(AGENT_EMAIL_DOMAIN),
+    re.IGNORECASE,
+)
+
+
 def is_agent_address(value: str) -> bool:
     """Whether ``value`` is shaped like an agent's account address."""
-    return value.strip().lower().endswith("@" + AGENT_EMAIL_DOMAIN)
+    return _AGENT_ADDRESS.fullmatch(value.strip()) is not None
 
 
 class UserLogin(BaseModel):

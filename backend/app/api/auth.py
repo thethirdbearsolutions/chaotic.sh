@@ -83,7 +83,8 @@ async def login(user_in: UserLogin):
     """Login and get access token.
 
     401 "Incorrect email or password" for a wrong address or password.
-    An agent's address (``…@agent.local``) gets 401 ``agent_uses_api_key``
+    An agent's address (``agent-<uuid>@agent.local`` or
+    ``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``
     instead, decided on the address's shape alone: agents sign in with an
     API key, never a password (CHT-2195).
     """
@@ -92,8 +93,8 @@ async def login(user_in: UserLogin):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={
                 "error_code": "agent_uses_api_key",
-                "message": "That is an agent's account. Agents sign in with an API key "
-                "(`chaotic auth set-key`), not a password.",
+                "message": "That is an agent's account. Agents sign in with an API key, "
+                "not a password: in the CLI, chaotic auth set-key.",
             },
             headers={"WWW-Authenticate": "Bearer"},
         )
