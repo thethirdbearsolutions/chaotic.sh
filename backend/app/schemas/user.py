@@ -3,6 +3,7 @@ import re
 import unicodedata
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic.networks import validate_email
 from pydantic_core import PydanticCustomError
 from app.enums import AgentKind
 from app.utils import DateTimeUTC
@@ -305,11 +306,49 @@ class PasswordChange(BaseModel):
         return _fits_bcrypt(value)
 
 
+# Every agent's account address is in this domain (``agent-<uuid>@`` or
+# ``session-<hex>@``). It is a reserved name, so the email validator
+# refuses it with text that tells nobody why (CHT-2195).
+AGENT_EMAIL_DOMAIN = "agent.local"
+
+
+# The two shapes the server mints: ``agent-<uuid4>`` for an agent made in
+# a team (AgentService.create), ``session-<32 hex>`` for a session
+# identity (registration_service). Anything else in the domain is not an
+# agent's address and gets the validator's answer, as before.
+_AGENT_ADDRESS = re.compile(
+    r"(?:agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|session-[0-9a-f]{32})"
+    + "@" + re.escape(AGENT_EMAIL_DOMAIN),
+    # ASCII only: `ſ` (U+017F) or a dotless `ı` must not pass for `s`/`i`
+    # under IGNORECASE (PR #727 review, M2).
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def is_agent_address(value: str) -> bool:
+    """Whether ``value`` is shaped like an agent's account address. Only
+    plain spaces around it are ignored: anything else (a newline, a
+    no-break space, a control character) gets the email validator's
+    answer, as before (PR #727 review, M1)."""
+    # Over the validator's own length limit, the validator answers, as it
+    # would for any address (PR #727 re-review, N1).
+    return len(value) <= 254 and _AGENT_ADDRESS.fullmatch(value.strip(" ")) is not None
+
+
 class UserLogin(BaseModel):
     """Schema for user login."""
 
-    email: EmailStr
+    # An email address; an agent's address is let through as typed, so
+    # the login route can say agents sign in with a key (CHT-2195).
+    email: str = Field(json_schema_extra={"format": "email"})
     password: str
+
+    @field_validator("email")
+    @classmethod
+    def _address(cls, value: str) -> str:
+        if is_agent_address(value):
+            return value.strip(" ")
+        return validate_email(value)[1]
     # "web": the web app's own login form. Its JWT carries the web-login
     # claim that OAuth consent requires (CHT-1519); the CLI never sends it.
     client: Literal["web"] | None = None

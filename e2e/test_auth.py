@@ -42,6 +42,13 @@ class TestLogin:
         with pytest.raises(APIError):
             unauthenticated_client.login("nobody@example.com", "password")
 
+    def test_login_with_an_agents_address_says_agents_use_a_key(self, unauthenticated_client):
+        """CHT-2195: the CLI shows why, not "not a valid email address"."""
+        with pytest.raises(APIError) as caught:
+            unauthenticated_client.login("agent-0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f@agent.local", "password")
+        assert caught.value.status_code == 401
+        assert "Agents never sign in with a password" in str(caught.value)
+
 
 class TestGetMe:
     def test_get_me_authenticated(self, api_client, test_user):

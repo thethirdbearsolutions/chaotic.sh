@@ -185,7 +185,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/auth/login
         * Login
-        * Login and get access token.
+        * Login and get access token.  401 \&quot;Incorrect email or password\&quot; for a wrong address or password. An agent&#39;s address (&#x60;&#x60;agent-&lt;uuid&gt;@agent.local&#x60;&#x60; or &#x60;&#x60;session-&lt;hex&gt;@agent.local&#x60;&#x60;) gets 401 &#x60;&#x60;agent_uses_api_key&#x60;&#x60; instead, decided on the address&#39;s shape alone: agents sign in with an API key, never a password (CHT-2195).
          * @param userLogin  
          * @return Token
         */
