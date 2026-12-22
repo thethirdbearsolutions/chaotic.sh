@@ -324,7 +324,10 @@ class UserService:
             user = await OxydeUser.objects.create(
                 email=user_in.email,
                 email_folded=fold_email(user_in.email),
-                hashed_password=hashed_password or await get_password_hash_off_loop(user_in.password),
+                hashed_password=(
+                    hashed_password if hashed_password is not None
+                    else await get_password_hash_off_loop(user_in.password)
+                ),
                 name=user_in.name,
                 email_verified_at=verified_at,
                 created_at=now,
@@ -575,8 +578,8 @@ class UserService:
         if not changed:
             raise PasswordChangeRefused(
                 409, "password_changed_meanwhile",
-                "The password was not changed: it was changed by another request meanwhile. "
-                "Sign in again and retry.",
+                "The password was not changed: another request changed it (or removed the account) "
+                "meanwhile. Retry with the password that is now in effect.",
             )
         logger.info("account %s changed its password (CHT-2136)", user.id)
         email_service = EmailService()

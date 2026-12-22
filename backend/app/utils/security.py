@@ -51,10 +51,22 @@ def get_password_hash(password: str) -> str:
 # On a pool of its own, one thread per core (PR #724 review, I2 and M6):
 # on asyncio's shared default pool a burst of sign-ins would queue ahead of
 # every other `to_thread` caller (attachment sweeps inside a delete's
-# transaction, mail sends, API-key checks), and more threads than cores
+# transaction, mail sends, API-key checks), and more threads than CPUs
 # would only fight the event loop for CPU. A sign-in flood now delays
 # sign-ins, nothing else.
-_BCRYPT_POOL = ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1), thread_name_prefix="bcrypt")
+def _usable_cpus() -> int:
+    """CPUs this process may run on (its affinity mask, which a container's
+    cpuset narrows), not the host's count, capped at 8: past that, more
+    bcrypt threads only steal CPU from the event loop (PR #724 re-review,
+    N3)."""
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):  # macOS and Windows have no affinity mask
+        count = os.cpu_count() or 1
+    return max(1, min(count, 8))
+
+
+_BCRYPT_POOL = ThreadPoolExecutor(max_workers=_usable_cpus(), thread_name_prefix="bcrypt")
 
 
 async def _off_loop(fn, *args):

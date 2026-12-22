@@ -188,3 +188,15 @@ async def test_a_claim_signup_hashes_before_taking_the_writer_lock(db, test_user
         get_settings.cache_clear()
     assert claimed.email_verified_at is not None
     assert seen == [False], seen
+
+
+def test_the_pool_is_sized_to_usable_cpus_and_capped(monkeypatch):
+    """PR #724 re-review, N3: the host's CPU count overstates a container's."""
+    import os
+
+    from app.utils import security
+
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1}, raising=False)
+    assert security._usable_cpus() == 2
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(64)), raising=False)
+    assert security._usable_cpus() == 8
