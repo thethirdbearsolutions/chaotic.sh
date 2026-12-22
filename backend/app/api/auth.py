@@ -1,5 +1,5 @@
 """Authentication API routes."""
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
 from app.auth.actor import get_current_actor
@@ -28,7 +28,7 @@ router = APIRouter()
 
 @router.post("/signup", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 @writes("account.signup")
-async def signup(user_in: UserCreate) -> UserResponse:
+async def signup(user_in: UserCreate, request: Request) -> UserResponse:
     """Register a new user.
 
     The password is at least 8 characters and at most 72 bytes of UTF-8,
@@ -46,7 +46,10 @@ async def signup(user_in: UserCreate) -> UserResponse:
     ``address_not_releasable`` when the holding account verified or
     gained data after the code was mailed; 429
     ``email_verification_rate_limited`` (Retry-After) past one mail a
-    minute or five an hour to the address; 502 ``email_send_failed``.
+    minute or five an hour to the address, or past the server's hourly
+    caps on signup mails in all and per source address (settings
+    ``SIGNUP_MAILS_MAX_PER_HOUR``, ``SIGNUP_MAILS_MAX_PER_IP_PER_HOUR``,
+    CHT-2259); 502 ``email_send_failed``.
     """
     user_service = UserService()
 
@@ -63,7 +66,9 @@ async def signup(user_in: UserCreate) -> UserResponse:
             # Nothing can prove the mailbox, so nothing is replaced.
             raise EmailTakenError(user_in.email)
         elif user_in.verification_code is None:
-            await SignupClaimService().answer_taken(user_in.email, holders)
+            await SignupClaimService().answer_taken(
+                user_in.email, holders, source_ip=request.client.host if request.client else None,
+            )
         else:
             user = await SignupClaimService().claim(user_in, holders)
     except VerificationRefused as refused:

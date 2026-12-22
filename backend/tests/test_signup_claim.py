@@ -586,3 +586,82 @@ class TestNothingTellsTheCasesApart:
         assert sorted([first.status_code, second.status_code]) == [400, 429]
         assert len(outbox.sent) == 1
         assert len(await _claim_rows()) == 1
+
+
+async def _holder(n: int) -> OxydeUser:
+    return await OxydeUser.objects.create(
+        email=f"held{n}@example.com", hashed_password=get_password_hash("password123"), name=f"Held {n}",
+    )
+
+
+class TestServerCaps:
+    """Caps on signup mails over every address (CHT-2259): a script naming
+    many registered addresses can't make the server mail them all."""
+
+    async def test_per_source_address(self, client, outbox, monkeypatch):
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "2")
+        get_settings.cache_clear()
+        for n in range(3):
+            await _holder(n)
+        for n in range(2):
+            response = await _signup(client, email=f"held{n}@example.com")
+            assert response.json()["detail"]["error_code"] == "email_registered_mailed"
+        response = await _signup(client, email="held2@example.com")
+        assert response.status_code == 429
+        assert response.json()["detail"]["error_code"] == "email_verification_rate_limited"
+        assert "your network" in response.json()["detail"]["message"]
+        assert 0 < int(response.headers["Retry-After"]) <= 3600
+        assert len(outbox.sent) == 2
+        # Refused before any row was written, so the address's own limit
+        # is untouched.
+        assert await _claim_rows("held2@example.com") == []
+        # Another address (an IPv6 /64 counts as one) still gets its mail.
+        holder = await OxydeUser.objects.get(email="held2@example.com")
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await scs.SignupClaimService().answer_taken(holder.email, [holder], source_ip="2001:db8::1")
+        assert answer.value.status_code == 400
+        assert len(outbox.sent) == 3
+
+    async def test_ipv6_addresses_in_one_64_share_a_cap(self, db, outbox, monkeypatch):
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        first, second = await _holder(0), await _holder(1)
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await scs.SignupClaimService().answer_taken(first.email, [first], source_ip="2001:db8::1")
+        assert answer.value.status_code == 400
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await scs.SignupClaimService().answer_taken(second.email, [second], source_ip="2001:db8::ffff")
+        assert answer.value.status_code == 429
+
+    async def test_server_wide(self, db, outbox, monkeypatch):
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_HOUR", "2")
+        get_settings.cache_clear()
+        holders = [await _holder(n) for n in range(3)]
+        service = scs.SignupClaimService()
+        for n, holder in enumerate(holders[:2]):
+            with pytest.raises(scs.VerificationRefused) as answer:
+                await service.answer_taken(holder.email, [holder], source_ip=f"192.0.2.{n}")
+            assert answer.value.status_code == 400
+        with pytest.raises(scs.VerificationRefused) as answer:
+            await service.answer_taken(holders[2].email, [holders[2]], source_ip="198.51.100.7")
+        assert answer.value.status_code == 429
+        assert "This server has sent too many" in answer.value.message
+        assert int(answer.value.headers["Retry-After"]) > 0
+        assert len(outbox.sent) == 2
+
+    async def test_a_new_address_is_not_counted(self, client, outbox, monkeypatch):
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        for n in range(3):
+            response = await _signup(client, email=f"fresh{n}@example.com")
+            assert response.status_code == 201
+        assert outbox.sent == []
+
+    async def test_the_address_limit_refusal_spends_no_cap(self, client, test_user, outbox, monkeypatch):
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "2")
+        get_settings.cache_clear()
+        await _signup(client)
+        assert (await _signup(client)).status_code == 429  # one a minute to the address
+        await _holder(0)
+        response = await _signup(client, email="held0@example.com")
+        assert response.json()["detail"]["error_code"] == "email_registered_mailed"

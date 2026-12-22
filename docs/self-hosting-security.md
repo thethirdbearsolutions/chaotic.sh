@@ -262,8 +262,14 @@ nothing, and nobody can use up or kill the owner's code. A code lasts
 15 minutes and only the newest mail's code works; an address gets one
 mail a minute and five an hour (429 with `Retry-After`), counted
 separately from verification codes, so signups cannot spend the
-holding account's verification limits. A verified account is never
-replaced. **Without
+holding account's verification limits. Over every address, the server
+sends at most `SIGNUP_MAILS_MAX_PER_HOUR` (default 100) such mails an
+hour, and at most `SIGNUP_MAILS_MAX_PER_IP_PER_HOUR` (default 10) for
+one source address (an IPv4 address or an IPv6 /64), so a script naming
+every address it knows can't burn the SMTP quota; past either, signup
+answers the same 429 with `Retry-After`. Both are counted in memory per
+server process; set them with `chaotic system config set` (CHT-2259).
+A verified account is never replaced. **Without
 SMTP** nothing can prove the mailbox: signup answers "Email already
 registered" and nothing is replaced. Releasing an address that cannot
 be replaced this way is the operator's job, and there is no command

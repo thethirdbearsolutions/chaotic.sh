@@ -81,6 +81,8 @@ from typing import NoReturn
 
 from oxyde import execute_raw
 
+from app.config import get_settings
+from app.oauth.ratelimit import SlidingWindowLimiter, address_bucket
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
 from app.oxyde_models.user import OxydeUser
 from app.schemas.user import UserCreate
@@ -131,6 +133,40 @@ NOT_RELEASABLE = VerificationRefused(
     "The account holding this email address has verified it or now holds data, so it cannot be "
     "replaced. Ask this server's admin to release the address.",
 )
+
+
+# Caps on the mails signups make, over every address (CHT-2259): a script
+# naming every registered address it knows could otherwise make the server
+# mail each of them five times an hour, burning the SMTP quota or getting
+# the sender flagged. In memory and per process, like the OAuth limiters
+# (app.oauth.ratelimit): a server run as several workers allows each its
+# own budget, which is still a bound. Settings
+# ``signup_mails_max_per_hour`` and ``signup_mails_max_per_ip_per_hour``.
+signup_mails = SlidingWindowLimiter(3600)
+signup_mails_by_ip = SlidingWindowLimiter(3600)
+_ALL = "*"
+
+
+def _check_mail_caps(source_ip: str | None) -> None:
+    """Raise 429 if the server-wide or the source address's hourly cap on
+    signup mails is reached; otherwise count this mail against both."""
+    settings = get_settings()
+    bucket = address_bucket(source_ip) if source_ip else None
+    retry = signup_mails.retry_after(_ALL, settings.signup_mails_max_per_hour)
+    if retry:
+        raise _rate_limited(
+            "This server has sent too many sign-up emails in the last hour. "
+            f"Try again in {(retry + 59) // 60} min.", retry,
+        )
+    if bucket is not None:
+        retry = signup_mails_by_ip.retry_after(bucket, settings.signup_mails_max_per_ip_per_hour)
+        if retry:
+            raise _rate_limited(
+                "Too many sign-up emails requested from your network in the last hour. "
+                f"Try again in {(retry + 59) // 60} min.", retry,
+            )
+        signup_mails_by_ip.allow(bucket, settings.signup_mails_max_per_ip_per_hour)
+    signup_mails.allow(_ALL, settings.signup_mails_max_per_hour)
 
 
 def registered_mailed() -> VerificationRefused:
@@ -266,12 +302,16 @@ class SignupClaimService:
     def __init__(self, email_service: EmailService | None = None):
         self.email = email_service or EmailService()
 
-    async def answer_taken(self, email: str, holders: list[OxydeUser]) -> NoReturn:
+    async def answer_taken(
+        self, email: str, holders: list[OxydeUser], *, source_ip: str | None = None,
+    ) -> NoReturn:
         """Mail the holding account about a signup for ``email``, then
         raise the one answer (400 ``email_registered_mailed``). The mail
         carries a code only when ``holders`` is one replaceable account;
         an agent is not mailed. Raises 429 over the limits (checked
-        before anything else) and 502 when the send failed."""
+        before anything else: the address's own, then the server-wide
+        and ``source_ip``'s caps on signup mails, CHT-2259) and 502 when
+        the send failed."""
         from app.db.transactions import atomic
 
         holder = holders[0]
@@ -302,6 +342,9 @@ class SignupClaimService:
                     f"Too many emails sent to this address in the last hour ({HOURLY_LIMIT} at most). "
                     f"Try again in {(retry + 59) // 60} min.", retry,
                 )
+            # Counted for an agent's no-mail too, so the caps cannot tell
+            # an agent's address from a person's.
+            _check_mail_caps(source_ip)
             row = await codes.create(
                 email_hash=email_hash,
                 user_id=holder.id,

@@ -33,7 +33,7 @@ SETTINGS_KEY = "settings"  # in server.json
 
 @dataclass(frozen=True)
 class Setting:
-    kind: str  # bool | url | proxies | origins | port | days | vapid | keyids | date | text
+    kind: str  # bool | url | proxies | origins | port | days | count | vapid | keyids | date | text
     default: str  # the server's default, for display only
     help: str
     secret: bool = False
@@ -65,6 +65,13 @@ KNOWN: dict[str, Setting] = {
     "SMTP_USER": Setting("text", "", "Outgoing mail user name."),
     "SMTP_PASSWORD": Setting("text", "", "Outgoing mail password.", secret=True),
     "SMTP_FROM": Setting("text", "noreply@chaotic.sh", "From address of outgoing mail."),
+    "SIGNUP_MAILS_MAX_PER_HOUR": Setting(
+        "count", "100",
+        "Most emails signups may make this server send in an hour, in all: the code or notice mailed when "
+        "someone signs up with an address that already has an account. Past it, signup answers 429."),
+    "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR": Setting(
+        "count", "10",
+        "The same, per source address (an IPv4 address or an IPv6 /64)."),
     "CHAOTIC_ATTACHMENTS_DIR": Setting(
         "text", "",
         "Where the server keeps attachment files. Empty: attachments/ beside the database. "
@@ -105,6 +112,7 @@ _FALSE = frozenset({"false", "0", "no", "off"})
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_DAYS = 3650  # the server's bound (app.config)
+MAX_COUNT = 1_000_000  # a whole-number cap such as SIGNUP_MAILS_MAX_PER_HOUR (CHT-2259)
 
 
 def _encodable(value: str) -> bool:
@@ -379,6 +387,11 @@ def normalize(name: str, value: str) -> tuple[str, str | None]:
         if not (digits.isascii() and digits.isdigit()) or not 1 <= int(digits) <= 65535:
             return value, f"{name} must be a port number (1-65535), not {shown}"
         value = str(int(value.strip()))
+    elif kind == "count":
+        digits = value.strip()
+        if not (digits.isascii() and digits.isdigit()) or not 1 <= int(digits) <= MAX_COUNT:
+            return value, f"{name} must be a whole number (1-{MAX_COUNT}), not {shown}"
+        value = str(int(digits))
     elif kind == "days":
         digits = value.strip()
         if not (digits.isascii() and digits.isdigit()) or not 0 <= int(digits) <= MAX_DAYS:

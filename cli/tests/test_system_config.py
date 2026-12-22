@@ -993,6 +993,17 @@ class TestVapidSetting:
         problem = ss.normalize("PUSH_DEVICE_SILENT_DAYS", value)[1]
         assert problem and "whole number of days" in problem
 
+    @pytest.mark.parametrize("name", ["SIGNUP_MAILS_MAX_PER_HOUR", "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR"])
+    @pytest.mark.parametrize(("value", "stored"), [("1", "1"), (" 50 ", "50"), ("0100", "100"), ("1000000", "1000000")])
+    def test_signup_mail_caps_accept_whole_numbers(self, name, value, stored):
+        """CHT-2259."""
+        assert ss.normalize(name, value) == (stored, None)
+
+    @pytest.mark.parametrize("value", ["", "0", "-1", "1.5", "1000001", "ten", "\u0667"])
+    def test_signup_mail_caps_refuse_the_rest(self, value):
+        problem = ss.normalize("SIGNUP_MAILS_MAX_PER_HOUR", value)[1]
+        assert problem and "whole number (1-1000000)" in problem
+
 
 # --- drift between server.json, the unit and its drop-ins (CHT-1676) --------
 #

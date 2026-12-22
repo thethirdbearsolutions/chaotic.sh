@@ -186,6 +186,10 @@ async def db(tmp_path, schema_template):
     # bug there cannot hide behind a passing test (PR #357 review,
     # finding 6). A test that means to cause one clears push_errors.
     push_errors.clear()
+    # The signup mail caps (CHT-2259) are in memory: each test starts empty.
+    from app.services import signup_claim_service
+    signup_claim_service.signup_mails.clear()
+    signup_claim_service.signup_mails_by_ip.clear()
     for name in _PUSH_LOGGERS:
         logging.getLogger(name).addHandler(_push_error_handler)
 
