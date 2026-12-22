@@ -568,7 +568,7 @@ def handle_error(f):
                 # Server text (issue titles, rejection reasons) is not
                 # markup: escape it so a `[/]` cannot crash the print or
                 # a `[x]` vanish (CHT-1606).
-                console.print(f"[red]Error: {escape(str(e))}[/red]")
+                console.print(f"[red]Error: {escape(str(e))}[/red]", soft_wrap=True)
             raise SystemExit(1)
         except click.ClickException as e:
             if is_json_output():
@@ -583,7 +583,7 @@ def handle_error(f):
             if is_json_output():
                 output_json(error_fields(e))
             else:
-                console.print(f"[red]{esc(error_fields(e)['error'])}[/red]")
+                console.print(f"[red]{esc(error_fields(e)['error'])}[/red]", soft_wrap=True)
             raise SystemExit(1)
         except click.exceptions.Abort:
             # SIGINT / EOF on a prompt: what ProfileGroup.main answers too.

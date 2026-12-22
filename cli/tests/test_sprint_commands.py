@@ -1209,3 +1209,22 @@ class TestSprintCloseProject:
             result = cli_runner.invoke(cli, ['sprint', 'close'])
         assert result.exit_code == 0, result.output
         assert "closed" in result.output
+
+
+def test_a_long_error_is_not_wrapped_mid_command(cli_runner, monkeypatch):
+    """CHT-2211: Rich hard-wrapped `Error: …` at the terminal width, so the
+    suggested command in an arrears refusal came out split across lines and
+    a copied command carried the line break into the shell."""
+    from cli.main import APIError, cli, client
+
+    monkeypatch.setenv("COLUMNS", "80")  # what a pipe gets
+    message = (
+        "Sprint 'Sprint 30' is over budget (in arrears by 3 points). "
+        "Run `chaotic sprint close 0b4e7c1a-2f8d-4c55-9b0e-1a2b3c4d5e6f --project APP` to start the next one."
+    )
+    client.get_current_sprint = MagicMock(side_effect=APIError(message))
+    with patch('cli.main.get_current_project', return_value='test-project-123'):
+        result = cli_runner.invoke(cli, ['sprint', 'current'])
+
+    assert result.exit_code == 1
+    assert f"Error: {message}" in result.output

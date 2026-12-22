@@ -285,7 +285,7 @@ def register(cli):
             if m.is_json_output():
                 m.output_json({"error": message, "error_code": "not_a_session_identity"})
             else:
-                console.print(f"[red]Error: {escape(message)}[/red]")
+                console.print(f"[red]Error: {escape(message)}[/red]", soft_wrap=True)
             raise SystemExit(1)
         agent = _client().update_agent(me["id"], name=name)
         if m.is_json_output():
@@ -395,7 +395,7 @@ def register(cli):
                 if m.is_json_output():
                     m.output_json({"error": str(e), "error_code": "email_verification_rate_limited", "hint": hint})
                 else:
-                    console.print(f"[red]Error: {escape(str(e))}[/red]")
+                    console.print(f"[red]Error: {escape(str(e))}[/red]", soft_wrap=True)
                     console.print(f"[dim]{escape(hint)}[/dim]")
                 raise SystemExit(1)
             if m.is_json_output():

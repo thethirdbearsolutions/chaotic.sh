@@ -35,6 +35,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- CLI error messages are no longer broken across lines at the terminal width, so a command an error suggests, such as `chaotic sprint close <id> --project APP`, can be copied and pasted whole (CHT-2211).
 - Open issue, epic and document pages in the web app now show document links and unlinks as they happen, whether made in the web app, with `chaotic doc link` or with the MCP `doc_link` tool; before, you had to reload. Integrations listening to live updates get a `document_link` event marked `linked` or `unlinked` (CHT-2187).
 - In the web app, the preview card you see when hovering an issue link now shows the issue's current title and status, and updates if someone renames it or changes its status while it is open. The card also closes when its link disappears from the page, instead of staying stuck on screen (CHT-2191).
 - Editing a ritual in the web app no longer changes which tickets it applies to: saving used to turn "has an estimate" into "has no estimate". "Is empty" is now a yes/no choice, priority, status and type offer a list, and conditions you leave alone are saved exactly as they were (CHT-2189).

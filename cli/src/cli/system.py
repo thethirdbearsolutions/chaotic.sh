@@ -5454,7 +5454,7 @@ def _settings_problems(server_info: dict) -> tuple[list[str], list[str]]:
 
 def _print_problems(errors: list[str], warnings: list[str]) -> None:
     for error in errors:
-        console.print(f"[red]Error:[/red] {escape(error)}")
+        console.print(f"[red]Error:[/red] {escape(error)}", soft_wrap=True)
     for warning in warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
