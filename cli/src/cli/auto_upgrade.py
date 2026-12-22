@@ -75,10 +75,6 @@ class UnattendedRun:
 _run: UnattendedRun | None = None
 
 
-def unattended() -> bool:
-    return _run is not None
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

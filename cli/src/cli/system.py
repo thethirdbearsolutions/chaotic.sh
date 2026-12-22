@@ -4604,7 +4604,6 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # all act on state a second run would share. After the argument check
     # (a bad --version is reported as such), before anything reads state.
     _refuse_if_upgrade_locked("upgrade")
-    auto_upgrade.phase("fetching the new version", from_commit=get_current_commit() if auto_upgrade.unattended() else None)
 
     if fake_initial:
         blocker = _fake_initial_blocker(DATABASE_PATH)
@@ -4615,6 +4614,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # Get current version
     current_version = get_current_version()
     current_commit = get_current_commit()
+    auto_upgrade.phase("fetching the new version", from_commit=current_commit)
     console.print(f"Current version: {esc(current_version or 'unknown')}")
 
     # Fetch updates

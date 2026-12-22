@@ -168,6 +168,33 @@ class TestVersionEndpoint:
         assert "T" in body["start_time"]
 
     @pytest.mark.asyncio
+    async def test_version_reports_the_last_auto_upgrade(self, client, monkeypatch, tmp_path):
+        """CHT-1461: what the upgrade left beside the database, read afresh,
+        and only the fields meant to be public."""
+        from app import main
+
+        monkeypatch.setattr(main, "settings", main.settings.model_copy(
+            update={"database_url": f"sqlite+aiosqlite:///{tmp_path}/chaotic.db"}))
+
+        async def reported():
+            return (await client.get("/api/version")).json()["last_auto_upgrade"]
+
+        assert await reported() is None
+        record = tmp_path / "auto-upgrade.json"
+        record.write_text('{"outcome": "held", "at": "2026-12-22T04:00:00Z", "from_commit": "a", "to_commit": "b", '
+                          '"reason": "x", "failed_commit": "c", "path": "/home/ada"}')
+        assert await reported() == {"outcome": "held", "at": "2026-12-22T04:00:00Z", "from_commit": "a",
+                                    "to_commit": "b", "reason": "x"}
+        record.write_text('{"outcome": "failed", "at": 5, "reason": null}')
+        assert await reported() == {"outcome": "failed", "at": None, "from_commit": None, "to_commit": None,
+                                    "reason": None}
+        for junk in ("", "[]", '{"outcome": "<b>"}', '{"outcome": []}'):
+            record.write_text(junk)
+            assert await reported() is None
+        record.write_bytes(b"\xff\xfe")
+        assert await reported() is None
+
+    @pytest.mark.asyncio
     async def test_version_reports_the_mcp_toolset_fingerprint(self, client):
         """CHT-1364: the surface a connector may have cached is identifiable
         in one unauthenticated request, and stable across calls."""
