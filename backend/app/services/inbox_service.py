@@ -699,8 +699,10 @@ class InboxService:
             )
         if new_owner is not None:
             parts.append(
-                "You now own the agent." if new_owner.id == recipient_user_id
-                else f"{new_owner.name} now owns the agent."
+                # Inherited, so only while an owner or admin (CHT-2200).
+                "You now own the agent, for as long as you are an owner or admin of this team."
+                if new_owner.id == recipient_user_id
+                else f"{new_owner.name} now owns the agent, for as long as they are an owner or admin of this team."
             )
         parts.append("Mint a replacement key with `chaotic agent keys create` if it is still in use.")
         entry = await OxydeInboxEntry.objects.create(

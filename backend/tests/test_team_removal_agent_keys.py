@@ -161,6 +161,11 @@ class TestAdminRemovesTheCreator:
         ):
             refused = await attempt
             assert refused.status_code == 403, refused.text
+            # It says why: they are listed as its owner (loop review).
+            assert "you inherited it from a member who left the team" in refused.json()["detail"]
+        shown = await client.get(f"/api/agents/{w['agent_id']}", headers=w["owner_headers"])
+        assert shown.json()["parent_user_id"] == w["owner"].id
+        assert shown.json()["parent_inherited_at"] is not None
         allowed = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=w["carol_headers"])
         assert allowed.status_code == 201, allowed.text
 
@@ -183,10 +188,21 @@ class TestAdminRemovesTheCreator:
         [entry] = await _agent_status_entries(w["owner"].id)
         assert entry.title == "Test User 2 was removed from the team: agent bobbot needs attention"
         assert "2 API keys they held for it were revoked" in entry.body
-        assert "You now own the agent." in entry.body
+        assert "You now own the agent, for as long as you are an owner or admin of this team." in entry.body
         assert entry.source_user_id == w["carol"].id
         assert await _agent_status_entries(w["carol"].id) == []
         assert await _agent_status_entries(w["bob"].id) == []
+
+    async def test_a_stranger_is_not_told_about_inheritance(self, client, world):
+        """The reason is only for the heir: another plain member gets the
+        plain refusal."""
+        w = world
+        await self._remove(client, w)
+        dave, dave_headers = await _make_user("dave@example.com", "Dave")
+        await OxydeTeamMember.objects.create(team_id=w["team"].id, user_id=dave.id, role=TeamRole.MEMBER)
+        refused = await client.post(f"/api/agents/{w['agent_id']}/keys", headers=dave_headers)
+        assert refused.status_code == 403
+        assert refused.json()["detail"] == "Not authorized to mint a key for this agent"
 
     async def test_rejoining_does_not_revive_revoked_keys_or_ownership(self, client, world):
         w = world
@@ -207,7 +223,7 @@ class TestAdminRemovesTheCreator:
         agent = await client.get(f"/api/agents/{w['agent_id']}", headers=w["owner_headers"])
         assert agent.json()["parent_user_id"] == w["owner"].id
         [entry] = await _agent_status_entries(w["owner"].id)
-        assert "You now own the agent." in entry.body
+        assert "You now own the agent, for as long as you are an owner or admin of this team." in entry.body
         assert await _agent_status_entries(w["carol"].id) == []
 
     async def test_with_no_owner_who_can_act_the_removing_admin_takes_the_agent(self, client, world):
@@ -268,7 +284,7 @@ class TestCreatorLeavesOnTheirOwn:
         [to_owner] = await _agent_status_entries(w["owner"].id)
         [to_carol] = await _agent_status_entries(w["carol"].id)
         assert to_owner.title == "Test User 2 left the team: agent bobbot needs attention"
-        assert "Test User now owns the agent." in to_carol.body
+        assert "Test User now owns the agent, for as long as they are an owner or admin of this team." in to_carol.body
         assert await _agent_status_entries(w["bob"].id) == []
 
 

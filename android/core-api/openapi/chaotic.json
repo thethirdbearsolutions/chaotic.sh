@@ -10700,6 +10700,18 @@
             ],
             "title": "Parent User Name"
           },
+          "parent_inherited_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Inherited At"
+          },
           "agent_team_id": {
             "type": "string",
             "title": "Agent Team Id"
@@ -10968,6 +10980,18 @@
               }
             ],
             "title": "Parent User Name"
+          },
+          "parent_inherited_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Inherited At"
           },
           "agent_team_id": {
             "type": "string",

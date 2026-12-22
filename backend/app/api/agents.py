@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from app.auth.access import reads, registers, writes
 from app.api.deps import (
-    CurrentPrincipal, CurrentUser, NotAppSession, can_manage_agent, check_not_app_session,
+    CurrentPrincipal, CurrentUser, NotAppSession, agent_refusal, can_manage_agent, check_not_app_session,
     get_api_key_record,
 )
 from app.api.visibility import team_hidden, visible_agent, visible_project, visible_team
@@ -92,6 +92,7 @@ def agent_response(
         is_active=agent.is_active,
         parent_user_id=agent.parent_user_id,
         parent_user_name=agent.parent_user.name if agent.parent_user else None,
+        parent_inherited_at=agent.parent_inherited_at,
         agent_team_id=agent.agent_team_id,
         agent_project_id=agent.agent_project_id,
         created_at=agent.created_at,
@@ -427,7 +428,7 @@ async def update_agent(
     if not (self_edit or await can_manage_agent(current_user, agent)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to update this agent",
+            detail=agent_refusal(current_user, agent, "Not authorized to update this agent"),
         )
 
     if agent_in.can_register is not None and (
@@ -482,7 +483,7 @@ async def _picture_target(current_user: OxydeUser, agent_id: str) -> OxydeUser:
     if not (current_user.id == agent.id or await can_manage_agent(current_user, agent)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to change this agent's picture",
+            detail=agent_refusal(current_user, agent, "Not authorized to change this agent's picture"),
         )
     return agent
 
@@ -543,7 +544,7 @@ async def create_agent_key(
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to mint a key for this agent",
+            detail=agent_refusal(current_user, agent, "Not authorized to mint a key for this agent"),
         )
 
     try:
@@ -587,7 +588,7 @@ async def list_agent_keys(
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to list this agent's keys",
+            detail=agent_refusal(current_user, agent, "Not authorized to list this agent's keys"),
         )
 
     keys = await agent_service.list_keys(agent.id)
@@ -652,7 +653,7 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Not authorized to {action} this agent",
+            detail=agent_refusal(current_user, agent, f"Not authorized to {action} this agent"),
         )
 
     retired = None
@@ -752,7 +753,7 @@ async def delete_agent(
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to delete this agent",
+            detail=agent_refusal(current_user, agent, "Not authorized to delete this agent"),
         )
 
     try:

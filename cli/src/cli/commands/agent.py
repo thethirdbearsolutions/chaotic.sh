@@ -363,6 +363,10 @@ def register(cli):
                 handle_markup = f"[dim]@{esc(a['mention_handle'])}[/dim]"
                 name_markup = f"{name_markup}\n    {handle_markup}" if nested else f"{name_markup}\n{handle_markup}"
             owner = a.get("parent_user_name", "Unknown")
+            if a.get("parent_inherited_at"):
+                # Passed on from a member who left (CHT-2200): the owner
+                # manages it only while a team owner or admin.
+                owner = f"{owner} (inherited)"
             created_at = a["created_at"][:10]
             table.add_row(agent_id, markup(name_markup), scope, kind, owner, created_at)
 
