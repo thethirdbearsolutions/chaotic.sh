@@ -37,7 +37,7 @@ from ..errors import (
     backend_error_payload,
 )
 from ..estimates import off_scale_warning
-from ..ready import count_where, nothing_ready_message, todo_only
+from ..ready import count_wheres, nothing_ready_message, todo_only
 from ..shapes import (
     COMPACT_ISSUE_FIELDS,
     DETAIL_ISSUE_DESC,
@@ -991,23 +991,23 @@ async def _nothing_ready(
     (CHT-2357): ``message`` and ``backlog_count``. Empty elsewhere, and
     when a lookup fails: the empty list is still the right answer."""
     try:
-        keys = None
+        ids = None
         if project_id:
             if not todo_only(await backend.get_project(project_id)):
                 return {}
         else:
-            keys = [p["key"] for p in await backend.list_projects(team_id, 1000) if todo_only(p)]
-            if not keys:
+            ids = [p["id"] for p in await backend.list_projects(team_id, 1000) if todo_only(p)]
+            if not ids:
                 return {}
-        totals = {}
-        for status in ("todo", "backlog"):
-            answer = await backend.query_issues(
-                project_id=project_id, team_id=None if project_id else team_id,
-                where=count_where(status, mine=mine, project_keys=keys),
-                filter_json=None, order=None, limit=1,
-            )
-            totals[status] = answer["total"]
-    except BackendError:
+        totals = {"todo": 0, "backlog": 0}
+        for status in totals:
+            for where in count_wheres(status, mine=mine, project_ids=ids):
+                answer = await backend.query_issues(
+                    project_id=project_id, team_id=None if project_id else team_id,
+                    where=where, filter_json=None, order=None, limit=1,
+                )
+                totals[status] += answer["total"]
+    except (BackendError, TransportError):
         return {}
     return {
         "message": nothing_ready_message(

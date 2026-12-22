@@ -104,6 +104,18 @@ class TestSetting:
         template_in = await TemplateService().snapshot_project("Base", project)
         assert template_in.body.sections["settings"]["ready_statuses"] == "todo"
 
+    async def test_applying_a_template_sets_it(self, client, auth_headers, test_project):
+        r = await client.post(
+            f"/api/teams/{test_project.team_id}/templates", headers=auth_headers,
+            json={"name": "Chosen", "body": {"sections": {"settings": {"ready_statuses": "todo"}}}},
+        )
+        assert r.status_code == 201, r.text
+        r = await client.post(
+            f"/api/templates/{r.json()['id']}/apply", headers=auth_headers, json={"project_id": test_project.id},
+        )
+        assert r.status_code == 200, r.text
+        assert (await OxydeProject.objects.get(id=test_project.id)).ready_statuses == ReadyStatuses.TODO
+
 
 @pytest.mark.asyncio
 class TestStillStartable:
@@ -136,7 +148,14 @@ class TestToolSaysNothingIsChosen:
             result = await tools.issue_ready(**scope)
             assert result["issues"] == []
             assert result["backlog_count"] == 3
-            assert result["message"].startswith("Nothing is chosen. 3 in the backlog")
+            assert result["message"].endswith("Nothing is chosen. 3 in the backlog.")
+        assert result["message"].startswith("In the projects where only todo counts as ready: ")
+
+    async def test_counts_by_id_when_another_projects_name_is_the_key(self, test_project, test_user):
+        await _todo_only(test_project)
+        await OxydeProject.objects.create(team_id=test_project.team_id, name=test_project.key, key="AAA")
+        await _make_issue(test_project, test_user, status=IssueStatus.BACKLOG)
+        assert (await tools.issue_ready(all_projects=True))["backlog_count"] == 1
 
     async def test_chosen_but_blocked_says_that(self, test_project, test_user):
         await _todo_only(test_project)

@@ -239,7 +239,7 @@ class TestNothingChosen:
     def test_all_projects_counts_the_projects_set_that_way(self, cli_runner, mock_dependencies):
         client = self._client()
         assert "Nothing is chosen." in self._run(cli_runner, "--all-projects").output
-        assert all(c[1]["where"].endswith("project=ENG") for c in client.query_issues.call_args_list)
+        assert all(c[1]["where"].endswith("project=test-project-123") for c in client.query_issues.call_args_list)
 
     @pytest.mark.parametrize("setting", [None, "backlog_and_todo"])
     def test_the_default_says_what_it_always_said(self, cli_runner, mock_dependencies, setting):
@@ -253,3 +253,28 @@ class TestNothingChosen:
         client = self._client()
         client.query_issues = MagicMock(side_effect=APIError("boom"))
         assert "No ready issues." in self._run(cli_runner).output
+
+    @pytest.mark.parametrize("args", [[], ["--all-projects"]])
+    @pytest.mark.parametrize("error", ["api", "timeout"])
+    def test_a_failed_setting_lookup_is_not_an_error(self, cli_runner, mock_dependencies, args, error):
+        """Every empty answer makes this lookup, on default projects too."""
+        import httpx
+        from cli.main import APIError
+
+        client = self._client()
+        failure = MagicMock(side_effect=APIError("boom") if error == "api" else httpx.ReadTimeout("slow"))
+        client.get_project = client.get_projects = failure
+        assert self._run(cli_runner, "--json", *args).stdout.strip() == "[]"
+        failure.assert_called_once()
+
+    def test_an_empty_page_asked_for_explains_nothing(self, cli_runner, mock_dependencies):
+        self._client(todo=5)
+        assert self._run(cli_runner, "--limit", "0").output.strip() == "No ready issues."
+
+    def test_many_projects_are_counted_in_parts(self, cli_runner, mock_dependencies):
+        client = self._client(backlog=2)
+        client.get_projects = MagicMock(
+            return_value=[{"id": f"p{n}", "key": f"K{n}", "ready_statuses": "todo"} for n in range(101)],
+        )
+        output = " ".join(self._run(cli_runner, "--all-projects").output.split())
+        assert "Nothing is chosen. 6 in the backlog." in output

@@ -20,7 +20,7 @@ from chaotic_mcp_tools.attachments import (
     removal_note,
     with_attachment_lines,
 )
-from chaotic_mcp_tools.ready import count_where, nothing_ready_message, todo_only
+from chaotic_mcp_tools.ready import count_wheres, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
 from .ritual_cmd import print_approval_note
@@ -409,21 +409,22 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
     # Late-bound like _client(): see team_wide_or_agent_project.
     APIError = _main().APIError
     try:
-        keys = None
+        ids = None
         if project_id:
             if not todo_only(_client().get_project(project_id)):
                 return None
         else:
-            keys = [p["key"] for p in _client().get_projects(scope["team_id"]) if todo_only(p)]
-            if not keys:
+            ids = [p["id"] for p in _client().get_projects(scope["team_id"], limit=1000) if todo_only(p)]
+            if not ids:
                 return None
         totals = [
-            _client().query_issues(
-                **scope, where=count_where(status, mine=mine, project_keys=keys), limit=1,
-            )["total"]
+            sum(
+                _client().query_issues(**scope, where=where, limit=1)["total"]
+                for where in count_wheres(status, mine=mine, project_ids=ids)
+            )
             for status in ("todo", "backlog")
         ]
-    except APIError:
+    except (APIError, httpx.HTTPError):
         return None
     return nothing_ready_message(
         *totals, mine=mine, include_assigned=include_assigned, team_wide=not project_id,
@@ -714,7 +715,8 @@ def register(cli):
                 **scope, mine=mine, include_assigned=include_assigned, limit=limit,
             )
 
-        nothing_chosen = None if issues else _nothing_ready(scope, mine, include_assigned)
+        # An empty page asked for (--limit 0) says nothing about the queue.
+        nothing_chosen = None if issues or limit < 1 else _nothing_ready(scope, mine, include_assigned)
         if m.is_json_output():
             if nothing_chosen:
                 console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json

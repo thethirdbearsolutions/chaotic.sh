@@ -1247,6 +1247,15 @@ class TestScopeDefaults:
         (_, kwargs), = fake.calls_to("list_ready_issues")
         assert kwargs["project_id"] == "proj-1" and kwargs["team_id"] is None
 
+    async def test_issue_ready_stays_empty_when_the_setting_cannot_be_read(self, fake):
+        """CHT-2357: over stdio a timeout is a TransportError."""
+        async def unreachable(*a, **kw):
+            raise TransportError("timed out", "timeout")
+        fake.get_project = fake.list_projects = unreachable
+        for kwargs in ({}, {"all_projects": True}):
+            result = await _tools(fake)["issue_ready"](**kwargs)
+            assert result["issues"] == [] and "message" not in result
+
     async def test_doc_list_all_projects_goes_team_wide(self, fake):
         await _tools(fake)["doc_list"](all_projects=True)
         (args, kwargs), = fake.calls_to("list_documents")

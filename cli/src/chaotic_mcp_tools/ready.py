@@ -17,27 +17,39 @@ def todo_only(project: dict) -> bool:
     return project.get("ready_statuses") == TODO_ONLY
 
 
-def count_where(status: str, *, mine: bool, project_keys: list[str] | None = None) -> str:
-    """The issue query that counts one status as ``issue ready`` sees it:
-    no epics, the caller's own under ``mine``, and team-wide only the
-    projects in ``project_keys``."""
+# Projects named in one count: a query takes at most 100 values and 4,000
+# characters, and an id is 36.
+_PROJECTS_PER_COUNT = 50
+
+
+def count_wheres(status: str, *, mine: bool, project_ids: list[str] | None = None) -> list[str]:
+    """The issue queries whose totals add up to one status as ``issue
+    ready`` sees it: no epics, the caller's own under ``mine``, and
+    team-wide only the projects in ``project_ids``. Ids, because a key can
+    also be another project's name."""
     clauses = [f"status={status}", "type!=epic"]
     if mine:
         clauses.append("assignee=me")
-    if project_keys:
-        clauses.append(f"project={','.join(project_keys)}")
-    return " ".join(clauses)
+    base = " ".join(clauses)
+    if not project_ids:
+        return [base]
+    return [
+        f"{base} project={','.join(project_ids[i:i + _PROJECTS_PER_COUNT])}"
+        for i in range(0, len(project_ids), _PROJECTS_PER_COUNT)
+    ]
 
 
 def nothing_ready_message(
     todo: int, backlog: int, *, mine: bool, include_assigned: bool, team_wide: bool,
 ) -> str:
-    """One or two sentences for an empty answer where only todo counts."""
+    """What an empty answer says where only todo counts. Team-wide it
+    speaks only for the projects set that way: others may have todo
+    tickets that are assigned or blocked."""
     of_yours = " of yours" if mine else ""
     if todo:
         why = "blocked" if mine or include_assigned else "assigned or blocked"
         first = f"Nothing chosen{of_yours} is free to start: {todo} in todo, all {why}."
     else:
         first = f"Nothing{of_yours} is chosen."
-    where = "the backlog of the projects where only todo counts as ready" if team_wide else "the backlog"
-    return f"{first} {backlog}{of_yours} in {where}."
+    text = f"{first} {backlog}{of_yours} in the backlog."
+    return f"In the projects where only todo counts as ready: {text}" if team_wide else text

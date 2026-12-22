@@ -287,7 +287,7 @@ how big the backlog is.
 
 ```bash
 chaotic issue ready --json                 # unassigned, unblocked, open work
-chaotic issue ready --mine                 # your own assigned-but-not-started backlog
+chaotic issue ready --mine                 # your own assigned-but-not-started work
 chaotic issue ready --include-assigned     # widen: include everyone's claims too
 chaotic issue ready --all-projects         # team-wide instead of current project
 chaotic issue ready --limit 5

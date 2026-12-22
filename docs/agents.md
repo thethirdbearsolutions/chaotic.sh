@@ -71,7 +71,8 @@ follow the same setting, and `--all-projects` applies each project's own.
   of the backlog, for example "Nothing is chosen. 539 in the backlog."
   With `--json` the output is still `[]` and the sentence goes to stderr;
   `issue_ready` returns it as `message`, with `backlog_count`. Don't pick
-  from the backlog yourself: tell whoever chooses the work.
+  from the backlog yourself, and don't change the setting to get at it:
+  tell whoever chooses the work.
 - **Named tickets still start**: `issue start ENG-123` works on a backlog
   ticket. Naming it is choosing it.
 - **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
@@ -190,7 +191,8 @@ done
 
 `chaotic issue ready --mine` first means: if a ticket is still yours
 but not in progress (its lease lapsed while the harness was paused or
-restarting, or someone assigned it to you), resume that instead of
+restarting, or someone assigned it to you; where only `todo` counts as
+ready, a backlog ticket assigned to you is not listed), resume that instead of
 grabbing something new. Either way `issue start` runs before the work:
 on a resumed ticket it takes a fresh lease, which is what stops anyone
 else's `issue start` from taking it over.
