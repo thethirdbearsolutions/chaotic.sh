@@ -633,6 +633,18 @@ class TestServerCaps:
             await scs.SignupClaimService().answer_taken(second.email, [second], source_ip="2001:db8::ffff")
         assert answer.value.status_code == 429
 
+    async def test_reaching_a_cap_is_logged(self, db, outbox, monkeypatch, caplog):
+        monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_IP_PER_HOUR", "1")
+        get_settings.cache_clear()
+        first, second = await _holder(0), await _holder(1)
+        for holder in (first, second):
+            with pytest.raises(scs.VerificationRefused):
+                await scs.SignupClaimService().answer_taken(holder.email, [holder], source_ip="192.0.2.9")
+        assert any(
+            "SIGNUP_MAILS_MAX_PER_IP_PER_HOUR" in r.getMessage() and "192.0.2.9" in r.getMessage()
+            for r in caplog.records if r.levelname == "WARNING"
+        )
+
     async def test_server_wide(self, db, outbox, monkeypatch):
         monkeypatch.setenv("SIGNUP_MAILS_MAX_PER_HOUR", "2")
         get_settings.cache_clear()

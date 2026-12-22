@@ -133,8 +133,8 @@ class Settings(BaseSettings):
     # CHT-1793), per rolling hour (per server process): in all, and per
     # source address (an IPv4 address or an IPv6 /64). Over either, signup
     # answers 429 with Retry-After, like the per-address limit (CHT-2259).
-    signup_mails_max_per_hour: int = Field(100, ge=1)
-    signup_mails_max_per_ip_per_hour: int = Field(10, ge=1)
+    signup_mails_max_per_hour: int = Field(100, ge=1, le=1_000_000)
+    signup_mails_max_per_ip_per_hour: int = Field(10, ge=1, le=1_000_000)
     # Token lifetimes (CHT-1516; design doc §2.5, decision D4). An access
     # token lives 10 minutes. A refresh token is single use; its session
     # stays refreshable while used at least once per idle window, up to the

@@ -76,6 +76,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 from typing import NoReturn
 
@@ -101,6 +102,8 @@ from app.services.email_verification_service import (
 )
 from app.utils.datetimes import ensure_utc
 from app.utils.email_address import fold_email
+
+logger = logging.getLogger(__name__)
 
 # Columns that refer to a user without a foreign key. Each row in one of
 # them makes the user not replaceable, as does a row in any column with
@@ -154,16 +157,26 @@ def _check_mail_caps(source_ip: str | None) -> None:
     bucket = address_bucket(source_ip) if source_ip else None
     retry = signup_mails.retry_after(_ALL, settings.signup_mails_max_per_hour)
     if retry:
+        # An operator's only sign that legitimate claim mails are being
+        # refused, perhaps because someone spent the budget on purpose.
+        logger.warning(
+            "signup mail refused: the server-wide cap of %d an hour (SIGNUP_MAILS_MAX_PER_HOUR) is reached",
+            settings.signup_mails_max_per_hour,
+        )
         raise _rate_limited(
             "This server has sent too many sign-up emails in the last hour. "
-            f"Try again in {(retry + 59) // 60} min.", retry,
+            f"Try again in {(retry + 59) // 60} min, or sign in if you already have an account.", retry,
         )
     if bucket is not None:
         retry = signup_mails_by_ip.retry_after(bucket, settings.signup_mails_max_per_ip_per_hour)
         if retry:
+            logger.warning(
+                "signup mail refused: %s reached the cap of %d an hour (SIGNUP_MAILS_MAX_PER_IP_PER_HOUR)",
+                bucket, settings.signup_mails_max_per_ip_per_hour,
+            )
             raise _rate_limited(
                 "Too many sign-up emails requested from your network in the last hour. "
-                f"Try again in {(retry + 59) // 60} min.", retry,
+                f"Try again in {(retry + 59) // 60} min, or sign in if you already have an account.", retry,
             )
         signup_mails_by_ip.allow(bucket, settings.signup_mails_max_per_ip_per_hour)
     signup_mails.allow(_ALL, settings.signup_mails_max_per_hour)
