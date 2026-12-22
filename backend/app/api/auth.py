@@ -53,7 +53,9 @@ async def signup(user_in: UserCreate, request: Request) -> UserResponse:
 
     Any signup is refused with 429 ``signup_rate_limited`` (Retry-After)
     past ``SIGNUP_MAX_PER_IP_PER_HOUR`` (default 20) from one source
-    address in an hour, checked before anything is looked up (CHT-1860).
+    address (IPv4 address, IPv6 /64) in an hour, checked before anything
+    is looked up (CHT-1860). The source is the client as the server sees
+    it: behind a proxy, as ``FORWARDED_ALLOW_IPS`` lets it read it.
     """
     source_ip = request.client.host if request.client else None
     try:

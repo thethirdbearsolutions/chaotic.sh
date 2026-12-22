@@ -74,8 +74,9 @@ KNOWN: dict[str, Setting] = {
         "The same, per source address (an IPv4 address or an IPv6 /64)."),
     "SIGNUP_MAX_PER_IP_PER_HOUR": Setting(
         "count", "20",
-        "Most sign-ups this server accepts from one source address in an hour, new or already-registered "
-        "address alike. Past it, signup answers 429."),
+        "Most sign-ups this server accepts from one source address (an IPv4 address or an IPv6 /64) in an "
+        "hour, new or already-registered address alike. Past it, signup answers 429. Behind a reverse proxy "
+        "it counts per client only if FORWARDED_ALLOW_IPS trusts the proxy to name the client."),
     "CHAOTIC_ATTACHMENTS_DIR": Setting(
         "text", "",
         "Where the server keeps attachment files. Empty: attachments/ beside the database. "
