@@ -32,6 +32,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -173,6 +174,9 @@ def fetch_branch(branch: str) -> bool:
         return False
 
 
+_NOT_ANSWERING = "The server is not answering, or not as the version it should be."
+
+
 def _stop(outcome: str, reason: str | None) -> None:
     """End the run here, on purpose, with the server untouched. Not
     quietly if the server is not answering, unless it was stopped."""
@@ -180,7 +184,7 @@ def _stop(outcome: str, reason: str | None) -> None:
         if outcome == "nothing_new":
             _run.reason = "There is nothing newer to move to."
             raise SystemExit(1)
-        reason = f"The server is not answering. {reason}"
+        reason = f"{_NOT_ANSWERING} {reason}"
     _run.outcome, _run.reason = outcome, reason
     if reason:
         console.print(f"[yellow]{esc(reason)}[/yellow]")
@@ -221,13 +225,24 @@ def _stopped_by_hand(died: bool) -> bool:
     state = _system.service_state()
     if state not in _system._STOPPED_STATES or _system._socket_active():
         return False
-    if _system.STOPPED_BY_HAND.exists():
+    if _marked_since_boot():
         return True
     if died:
         return False
-    return state == "inactive" or (
-        _system.socket_mode_installed()
-        and _systemctl("is-active", _system.SYSTEMD_SOCKET).stdout.strip() == "inactive")
+    if _system.socket_mode_installed():
+        return _systemctl("is-active", _system.SYSTEMD_SOCKET).stdout.strip() == "inactive"
+    return state == "inactive"
+
+
+def _marked_since_boot() -> bool:
+    """A boot starts the server without removing the mark."""
+    try:
+        marked = _system.STOPPED_BY_HAND.stat().st_mtime
+        return marked > time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    except FileNotFoundError:
+        return False
+    except (OSError, AttributeError):  # CLOCK_BOOTTIME is Linux only
+        return True
 
 
 def check_server(commit: str | None) -> None:
@@ -464,8 +479,7 @@ def _finish(run: UnattendedRun, code: int) -> int:
         if run.down:
             reason += " Someone has to look at it."
         elif not run.stopped and run.intact:
-            reason += " The server was not stopped." if run.answering else (
-                " The server is not answering, or not as the version it should be.")
+            reason += " The server was not stopped." if run.answering else f" {_NOT_ANSWERING}"
         else:
             reason += f" {_state_after(run)}"
         if run.blame and interrupted:
@@ -480,7 +494,9 @@ def _state_after(run: UnattendedRun) -> str:
     than assumed."""
     short = (run.from_commit or "")[:8]
     back = _answers_as(run.from_commit)
-    run.down = not back
+    # One that was dead before, and was put back whole, is as this run found
+    # it: a newer version may still be the cure.
+    run.down = not back and (run.answering or not run.intact)
     if back and run.intact:
         return f"The server is back on {short} with its data as it was before."
     if back:

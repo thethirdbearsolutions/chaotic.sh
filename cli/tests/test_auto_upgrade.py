@@ -89,6 +89,16 @@ class TestOutcomes:
         assert _record()["outcome"] == "upgraded", result.output
         assert "was not answering before" in _record()["reason"]
 
+    def test_a_fix_that_fails_does_not_bar_the_next_one(self):
+        result, _ = _nightly(health_check=dict(return_value=False), service_state=dict(return_value="failed"))
+        assert result.exit_code == 1
+        assert (_record()["failed_commit"], _record()["down"]) == (NEW, False)
+
+    def test_a_server_it_took_down_is_started_first(self):
+        result, _ = _nightly(health_check=dict(side_effect=[True] + [False] * 9))
+        assert result.exit_code == 1
+        assert _record()["down"]
+
     @pytest.mark.parametrize("more, outcome, says", [
         (dict(is_ancestor=dict(side_effect=lambda a, b: (a, b) == (NEW, OLD))), "failed", "nothing newer"),
         (dict(holds=["Migration x changes existing data."]), "held", "Migration x"),
@@ -355,6 +365,19 @@ class TestByHandToo:
         _nightly()
         assert not system.STOPPED_BY_HAND.exists()
 
+    def test_a_mark_from_before_the_boot_does_not_count(self):
+        system.STOPPED_BY_HAND.touch()
+        assert auto_upgrade._marked_since_boot()
+        os.utime(system.STOPPED_BY_HAND, (1, 1))
+        assert not auto_upgrade._marked_since_boot()
+
+    @pytest.mark.parametrize("socket, stopped", [("failed", False), ("inactive", True)])
+    def test_a_socket_that_failed_is_not_a_stop(self, socket, stopped):
+        with patch.multiple(system, service_state=lambda: "inactive", _socket_active=lambda: False,
+                            socket_mode_installed=lambda: True), \
+                patch.object(auto_upgrade, "_systemctl", return_value=MagicMock(stdout=socket)):
+            assert auto_upgrade._stopped_by_hand(False) is stopped
+
     def test_any_start_forgets_the_stop(self):
         system.STOPPED_BY_HAND.touch()
         with patch.object(system, "run_command"):
@@ -376,7 +399,8 @@ class TestByHandToo:
         def stop(*args, **kwargs):
             note("stop")
             if log.read_text().count("stop") == 2:
-                time.sleep(1)  # the terminal closes now, in the rollback
+                # The terminal closes now, in the rollback. It signals this too.
+                note(f"child {subprocess.run(['sleep', '1']).returncode}")
             return True
 
         pid, terminal = pty.fork()
@@ -384,7 +408,7 @@ class TestByHandToo:
             try:
                 # On fd 1, as in a shell, not what pytest captures into.
                 with open(1, "w", closefd=False) as out:
-                    system.console.file = out
+                    system.sys.stdout = out
                     commits = iter([OLD])
                     with patch.multiple(
                             system, is_server_installed=lambda: True, get_current_version=lambda: "v1",
@@ -414,7 +438,7 @@ class TestByHandToo:
         os.close(terminal)
         os.waitpid(pid, 0)
         assert log.read_text().splitlines()[1:] == [
-            f"checkout {NEW}", "stop", f"checkout {OLD}", "start", "ended SystemExit 1"]
+            f"checkout {NEW}", "stop", "child 0", f"checkout {OLD}", "start", "ended SystemExit 1"]
 
 
 class TestRefusals:

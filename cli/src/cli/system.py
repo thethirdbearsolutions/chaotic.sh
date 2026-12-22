@@ -1160,7 +1160,7 @@ class _HangupOrTerminate(KeyboardInterrupt):
     here too, instead of the CLI dying and leaving them running."""
 
 
-def _print_to_nowhere(*_signal) -> None:
+def _print_to_nowhere() -> None:
     """The terminal is gone: what the rollback prints would fail with EIO
     and cut it short. Let it print to nowhere instead."""
     try:
@@ -1170,6 +1170,30 @@ def _print_to_nowhere(*_signal) -> None:
         os.close(devnull)
     except OSError:
         pass
+
+
+class _MayGoSilent:
+    """A standard stream whose terminal may close: from the first failed
+    write on, everything goes nowhere."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+    def write(self, text):
+        try:
+            return self._stream.write(text)
+        except OSError:
+            _print_to_nowhere()
+            return len(text)
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except OSError:
+            _print_to_nowhere()
 
 
 def _upgrade_lock_signal(signum, frame):
@@ -4370,19 +4394,24 @@ def _signals_deferred():
 
 @contextlib.contextmanager
 def _hangups_ignored():
-    """While rolling back, let SIGHUP and SIGTERM not interrupt: the
+    """While rolling back, ignore SIGHUP and SIGTERM: the
     terminal is gone and sshd or logind follow a hang-up with SIGTERM,
     which would cut the rollback short between the checkout and the
     database restore (PR #674 review I1, I2). Ctrl-C still reaches it:
-    an operator who presses it again means it. A hang-up still sends the
-    output nowhere: the first one can arrive here."""
+    an operator who presses it again means it.
+
+    Ignored, not handled: the commands a rollback runs inherit that, and a
+    closing terminal signals them too. So nothing says when the output has
+    nowhere to go, and the streams find out for themselves, from here on."""
+    for name in ("stdout", "stderr"):
+        if not isinstance(getattr(sys, name), _MayGoSilent):
+            setattr(sys, name, _MayGoSilent(getattr(sys, name)))
     previous = {}
     for signum in _STOP_SIGNALS:
         if signum == signal.SIGINT:
             continue
         try:
-            previous[signum] = signal.signal(
-                signum, signal.SIG_IGN if signum == signal.SIGTERM else _print_to_nowhere)
+            previous[signum] = signal.signal(signum, signal.SIG_IGN)
         except (ValueError, OSError):
             pass  # not the main thread
     try:
