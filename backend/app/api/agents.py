@@ -83,11 +83,12 @@ async def _create_named_agent(agent_in: AgentCreate, parent_user, *, team_id: st
 
 
 def agent_response(
-    agent, *, show_ref: bool = True, show_inherited: bool = True, last_used_at=None,
+    agent, *, show_inherited: bool, show_ref: bool = True, last_used_at=None,
     mention_handle: str | None = None,
 ) -> AgentResponse:
     """The wire form of an agent row (with `parent_user` joined).
-    `show_ref`: see ``sees_external_ref``. `last_used_at`: from
+    `show_ref`: see ``sees_external_ref``. `show_inherited`: see
+    ``sees_inheritance``; required, so no response path forgets it. `last_used_at`: from
     ``AgentService.session_last_used``, for a session identity.
     `mention_handle`: from ``MentionDirectory.handle_for`` (CHT-1731)."""
     return AgentResponse(
@@ -479,7 +480,8 @@ async def update_agent(
         agent = await agent_service.update(agent, agent_in)
 
     response = agent_response(
-        agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
+        agent, show_ref=await sees_external_ref(current_user, agent),
+        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
     )
     return AgentUpdated(**response.model_dump(), warnings=warnings)
 
@@ -504,7 +506,8 @@ async def _picture_target(current_user: OxydeUser, agent_id: str) -> OxydeUser:
 async def _picture_response(current_user: OxydeUser, agent: OxydeUser) -> AgentResponse:
     agent = await AgentService().get_by_id(agent.id)  # with parent_user joined
     return agent_response(
-        agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
+        agent, show_ref=await sees_external_ref(current_user, agent),
+        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
         mention_handle=await _mention_handle(agent),
     )
 
@@ -695,7 +698,8 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
         await sweep_team(agent.agent_team_id)
 
     response = agent_response(
-        agent, show_ref=await sees_external_ref(current_user, agent), last_used_at=await _last_used(agent),
+        agent, show_ref=await sees_external_ref(current_user, agent),
+        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
     )
     response.deactivated_identities = retired
     return response
@@ -811,7 +815,8 @@ async def register_agent(
         response.status_code = status.HTTP_200_OK
     return AgentRegistered(
         agent=agent_response(
-            reg.agent, last_used_at=await _last_used(reg.agent),
+            reg.agent, show_inherited=await sees_inheritance(current_user, reg.agent),
+            last_used_at=await _last_used(reg.agent),
             mention_handle=await _mention_handle(reg.agent),
         ),
         created=reg.created,

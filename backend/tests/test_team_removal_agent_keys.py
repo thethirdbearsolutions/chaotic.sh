@@ -260,6 +260,16 @@ class TestAdminRemovesTheCreator:
             assert (one.json()["parent_inherited_at"] is not None) is sees
             assert (row["parent_inherited_at"] is not None) is sees
 
+    async def test_the_agent_itself_does_not_see_it_on_a_self_edit(self, client, world):
+        """PR #731 re-review, N4: every response path decides, not only the reads."""
+        w = world
+        await self._remove(client, w)
+        edited = await client.patch(
+            f"/api/agents/{w['agent_id']}", json={"tagline": "hello"}, headers=_bearer(w["k2"]),
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["parent_inherited_at"] is None
+
     async def test_a_stranger_is_not_told_about_inheritance(self, client, world):
         """The reason is only for the heir: another plain member gets the
         plain refusal."""
