@@ -1142,7 +1142,8 @@ class TestSprintCloseProject:
 
     def test_rotation_reports_new_active_sprint_unblocked(self, cli_runner):
         result, client, _, _ = self._invoke(
-            cli_runner, ['sprint', 'close'], {"name": "Sprint 30", "limbo": False},
+            cli_runner, ['sprint', 'close'],
+            {"name": "Sprint 30", "limbo": False, "budget": 20, "points_spent": 23},
         )
         assert result.exit_code == 0, result.output
         assert "Sprint 30" in result.output and "CUR" in result.output
@@ -1209,3 +1210,34 @@ class TestSprintCloseProject:
             result = cli_runner.invoke(cli, ['sprint', 'close'])
         assert result.exit_code == 0, result.output
         assert "closed" in result.output
+
+
+class TestSprintCloseArrearsLine:
+    """CHT-2216: "KEY is no longer in arrears." only when the closed
+    sprint was in arrears; otherwise it read as if something had been wrong."""
+
+    @pytest.mark.parametrize("closed, active", [
+        ({"budget": None, "points_spent": 7}, {"name": "Sprint 31", "budget": None, "points_spent": 0}),
+        ({"budget": 20, "points_spent": 20}, {"name": "Sprint 31", "budget": 20, "points_spent": 0}),
+        ({"budget": 20, "points_spent": 3}, {"name": "Sprint 31", "budget": None, "points_spent": 0}),
+        ({}, {"name": "Sprint 31", "budget": 20, "points_spent": 0}),
+    ])
+    def test_not_said_when_never_in_arrears(self, cli_runner, closed, active):
+        result, _, _, _ = TestSprintCloseProject._invoke(
+            None, cli_runner, ['sprint', 'close'], {"name": "Sprint 30", "limbo": False, **closed}, active=active,
+        )
+        assert result.exit_code == 0, result.output
+        assert "Now active: 'Sprint 31'" in result.output
+        assert "arrears" not in result.output
+
+    @pytest.mark.parametrize("active", [
+        {"name": "Sprint 31", "budget": None, "points_spent": 0},
+        {"name": "Sprint 31", "budget": 20, "points_spent": 0},
+    ])
+    def test_said_when_the_closed_sprint_was_in_arrears(self, cli_runner, active):
+        result, _, _, _ = TestSprintCloseProject._invoke(
+            None, cli_runner, ['sprint', 'close'],
+            {"name": "Sprint 30", "limbo": False, "budget": 20, "points_spent": 21}, active=active,
+        )
+        assert result.exit_code == 0, result.output
+        assert "CUR is no longer in arrears." in result.output
