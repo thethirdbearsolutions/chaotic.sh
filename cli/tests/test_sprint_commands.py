@@ -1255,4 +1255,24 @@ def test_not_authenticated_hint_prints_unwrapped(cli_runner, monkeypatch):
     with patch('cli.main.get_token', return_value=None), patch('cli.main.get_api_key', return_value=None):
         result = cli_runner.invoke(cli, ['sprint', 'current'])
     assert result.exit_code != 0
-    assert "chaotic auth set-key" in result.output or "chaotic auth login" in result.output
+    # The whole hint, on one line (PR #730 re-review, N2).
+    hint = next(line for line in result.output.splitlines() if "chaotic auth" in line)
+    assert len(hint) > 40, hint
+
+
+def test_panels_and_markdown_still_lay_out_to_the_width(monkeypatch):
+    """PR #730 re-review, N1: soft wrap applies to plain lines only. A
+    Panel or Markdown wraps to the width and loses nothing."""
+    from rich.markdown import Markdown
+    from rich.panel import Panel
+
+    from cli.commands.shared import console
+
+    monkeypatch.setattr(console._stdout_console, "_width", 40)
+    long = "a long issue title that is much wider than forty columns and ends here"
+    for renderable in (Panel(long), Markdown(f"- {long}")):
+        with console._stdout_console.capture() as captured:
+            console.print(renderable)
+        text = " ".join(captured.get().replace("│", " ").replace("•", " ").split())
+        assert "ends here" in text, captured.get()
+        assert all(len(line) <= 40 for line in captured.get().splitlines())

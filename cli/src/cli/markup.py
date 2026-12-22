@@ -13,6 +13,7 @@ or `[red]` in one restyled the terminal.
   `markup(...)`, which keeps None as an empty cell), with any server text
   inside it already escaped.
 """
+from rich.console import Console
 from rich.markup import escape
 from rich.style import Style
 from rich.table import Table as _RichTable
@@ -77,3 +78,21 @@ class Table(_RichTable):
 
     def add_row(self, *renderables, **kwargs):
         return super().add_row(*(_text(cell) for cell in renderables), **kwargs)
+
+
+
+class LineConsole(Console):
+    """A Rich console that prints a plain line of text whole (CHT-2211).
+
+    `print` of nothing but strings (an error, the hint under it naming a
+    command, a warning) is soft-wrapped: no newline is inserted at the
+    terminal width, the terminal wraps it for display, and a command in it
+    copies in one piece. Anything else (a Panel, Table, Markdown, Padding)
+    lays out to the width as usual: soft wrap there would crop each line
+    with no ellipsis (PR #730 re-review, N1). An explicit `soft_wrap=`
+    always wins."""
+
+    def print(self, *objects, **kwargs):
+        if "soft_wrap" not in kwargs:
+            kwargs["soft_wrap"] = bool(objects) and all(isinstance(o, str) for o in objects)
+        return super().print(*objects, **kwargs)

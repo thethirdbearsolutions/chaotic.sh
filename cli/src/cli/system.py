@@ -34,10 +34,9 @@ from pathlib import Path
 from typing import Literal
 
 import click
-from rich.console import Console
 from rich.markup import escape
 
-from .markup import esc
+from .markup import LineConsole, esc
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, set_api_url
 from . import server_settings
@@ -87,7 +86,7 @@ def validate_host(host: str) -> bool:
         return True
     return False
 
-console = Console(soft_wrap=True)  # lines copy whole, as the shared console's (CHT-2211)
+console = LineConsole()  # plain lines copy whole, as the shared console's (CHT-2211)
 
 
 def _display_host(host: str) -> str:
