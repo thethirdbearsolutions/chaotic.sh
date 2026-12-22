@@ -1,4 +1,5 @@
 """Security utilities for authentication."""
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
@@ -38,6 +39,20 @@ def get_password_hash(password: str) -> str:
     # that copy can predate the test environment's BCRYPT_ROUNDS.
     rounds = get_settings().bcrypt_rounds
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=rounds)).decode("utf-8")
+
+
+# bcrypt costs ~250 ms at production rounds and holds the thread that runs
+# it. Run from an async handler, it would stall the event loop, and so
+# every other request and websocket on the worker, for that long. These
+# run it on a worker thread instead, as API-key validation does (CHT-2199).
+async def verify_password_off_loop(plain_password: str, hashed_password: str | None) -> bool:
+    """`verify_password` on a worker thread, for async callers."""
+    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
+
+
+async def get_password_hash_off_loop(password: str) -> str:
+    """`get_password_hash` on a worker thread, for async callers."""
+    return await asyncio.to_thread(get_password_hash, password)
 
 
 # A claim on session JWTs minted for the web app's own login (CHT-1519
