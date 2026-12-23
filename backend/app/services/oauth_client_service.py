@@ -44,7 +44,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from oxyde import IntegrityError, execute_raw
+from oxyde import IntegrityError, Q
 from app.db.transactions import atomic
 
 from app.config import get_settings
@@ -330,14 +330,11 @@ class OAuthClientService:
                 created_at=now,
             )
             if ip_hash is not None:
-                # Raw SQL, written before every timestamp took ORM range
-                # lookups (CHT-1782); kept as is. Enums are stored by name.
-                rows = await execute_raw(
-                    "SELECT COUNT(*) AS n FROM oauth_clients "
-                    "WHERE registration = ? AND registered_ip_hash = ? AND created_at >= ?",
-                    [OAuthClientRegistration.DCR.name, ip_hash, now - DCR_RATE_WINDOW],
-                )
-                if rows[0]["n"] > settings.oauth_dcr_max_per_ip_per_hour:
+                recent = await OxydeOAuthClient.objects.filter(
+                    registration=OAuthClientRegistration.DCR, registered_ip_hash=ip_hash,
+                    created_at__gte=now - DCR_RATE_WINDOW,
+                ).count()
+                if recent > settings.oauth_dcr_max_per_ip_per_hour:
                     raise _too_many("too many client registrations from this address; try again later")
             if await self._count_pending(OAuthClientRegistration.DCR) > settings.oauth_dcr_max_pending_clients:
                 raise _too_many("this server has too many unused client registrations; try again later")
@@ -347,14 +344,9 @@ class OAuthClientService:
     async def _count_pending(registration: OAuthClientRegistration) -> int:
         """Clients of this kind never used to authorize, not counting the
         known clients (which are exempt from the CIMD cap)."""
-        known = sorted(KNOWN_CLIENT_IDS)
-        placeholders = ", ".join("?" for _ in known) or "''"
-        rows = await execute_raw(
-            "SELECT COUNT(*) AS n FROM oauth_clients WHERE registration = ? "
-            f"AND last_authorized_at IS NULL AND id NOT IN ({placeholders})",
-            [registration.name, *known],
-        )
-        return rows[0]["n"]
+        return await OxydeOAuthClient.objects.filter(
+            registration=registration, last_authorized_at=None,
+        ).exclude(id__in=sorted(KNOWN_CLIENT_IDS)).count()
 
     @staticmethod
     def _validate_registration(metadata: dict) -> dict:
@@ -417,16 +409,11 @@ class OAuthClientService:
         request to the cascade. A collected CIMD client is simply fetched
         again next time."""
         now = now or _now()
-        rows = await execute_raw(
-            "DELETE FROM oauth_clients WHERE last_authorized_at IS NULL AND ("
-            "(registration = ? AND created_at <= ?) "
-            "OR (registration = ? AND created_at <= ? AND cache_expires_at <= ?)) RETURNING id",
-            [
-                OAuthClientRegistration.DCR.name,
-                now - DCR_UNUSED_TTL - DCR_GC_GRACE,
-                OAuthClientRegistration.CIMD.name,
-                now - DCR_UNUSED_TTL,
-                now - CIMD_GC_CACHE_GRACE,
-            ],
-        )
-        return len(rows)
+        return await OxydeOAuthClient.objects.filter(
+            Q(registration=OAuthClientRegistration.DCR, created_at__lte=now - DCR_UNUSED_TTL - DCR_GC_GRACE)
+            | Q(
+                registration=OAuthClientRegistration.CIMD, created_at__lte=now - DCR_UNUSED_TTL,
+                cache_expires_at__lte=now - CIMD_GC_CACHE_GRACE,
+            ),
+            last_authorized_at=None,
+        ).delete()

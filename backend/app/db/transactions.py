@@ -68,7 +68,7 @@ Flush = Callable[[list], Awaitable[None]]
 class _Frame:
     """What the outermost transaction of one task has registered."""
 
-    __slots__ = ("task", "events", "rollback")
+    __slots__ = ("task", "events", "rollback", "writer")
 
     def __init__(self) -> None:
         self.task = asyncio.current_task()
@@ -76,6 +76,8 @@ class _Frame:
         # order; on_drop is None unless the callback came through defer().
         self.events: list[tuple[str, Any, Any]] = []
         self.rollback = False
+        # Whether the transaction holds SQLite's writer lock.
+        self.writer = False
 
 
 _frame: ContextVar[_Frame | None] = ContextVar("app_transaction_frame", default=None)
@@ -115,6 +117,7 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
             await self._inner.__aenter__()
         if outer is None:
             self._frame = _Frame()
+            self._frame.writer = self._turn is not None
             self._token = _frame.set(self._frame)
         else:
             self._frame, self._mark = outer, len(outer.events)
@@ -133,6 +136,7 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
                 # A write that changes nothing: BEGIN IMMEDIATE, which
                 # Oxyde cannot say.
                 with write_queue.busy_as_writer_busy():
+                    # raw: a write that changes nothing, to take SQLite's writer lock
                     await execute_raw("UPDATE users SET id = id WHERE 0")
             except BaseException as exc:
                 await self._inner.__aexit__(type(exc), exc, exc.__traceback__)
@@ -311,6 +315,20 @@ def defer(callback: Callback, on_drop: Callable[[], None] | None = None) -> bool
 def active() -> bool:
     """Whether this task is inside this module's atomic()."""
     return _current() is not None
+
+
+async def take_writer_lock() -> None:
+    """Say that what is read next must not change before it is written:
+    a check that a write depends on, two of which may not both pass.
+
+    It costs nothing. ``atomic()`` has held SQLite's writer lock since
+    before its first statement (CHT-1411), so every other writer has
+    either committed, and is seen here, or waits. Outside a transaction
+    there is no such lock, whatever the caller believes, nor in one on
+    another database, so there it raises (CHT-2479)."""
+    frame = _current()
+    if frame is None or not frame.writer:
+        raise RuntimeError("the writer lock is held only inside app.db.transactions.atomic() (CHT-2479)")
 
 
 async def on_commit(callback: Callback) -> None:
