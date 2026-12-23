@@ -124,9 +124,11 @@ Under `--json`:
   hanging on (or leaking) a prompt.
 - An error object is `{"error": "<message>", "error_code": "<code>"}`,
   and sometimes a `"hint"`: what to run next. The code is the server's
-  (e.g. `sprint_in_arrears`); for a refusal it gave none, one for its HTTP
-  status (`bad_request`, `unauthorized`, `forbidden`, `not_found`,
-  `conflict`, `validation_error`, `rate_limited`, `server_error`); or the
+  (e.g. `sprint_in_arrears`); for a refusal it gave none, the one its API gives:
+  `label_not_found` and so on for a missing row, else one for the HTTP
+  status (`bad_request`, `not_authenticated`, `forbidden`, `not_found`,
+  `conflict`, `validation_error`, `too_many_requests`, `unavailable`,
+  `unexpected`); or the
   CLI's own, such as `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
   `not_authenticated`, `no_team`, `several_teams` (say which), `no_project`,
@@ -941,7 +943,7 @@ Every tool returns a JSON object. Failures come back as
 `{"error": {"message": "...", "error_code": "...", ...}}` (ADR-0006) rather
 than an MCP protocol-level error -- a bad identifier or missing team/project
 context is data for the caller to read, not a crash. `message` is always a
-sentence; `error_code` names the failure when it has a stable name. (This
+sentence; `error_code` names the failure. (This
 CLI's own `--json` mode keeps its flat `{"error": "..."}` string.)
 
 No destructive tools (delete) are exposed -- those need a human in the

@@ -688,10 +688,12 @@ ritual's prompt (CHT-1359).
 Every tool returns a JSON object. Failures come back as
 `{"error": {"message": "...", "error_code": "...", ...}}` rather than an
 MCP protocol-level error (ADR-0006): `message` is always a sentence you
-can show or reason over, `error_code` is present whenever the failure has
-a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
+can show or reason over, `error_code` is what to switch on (`sprint_in_arrears`, `claim_rituals_pending`,
 `already_claimed`, `assignee_changed`, `tool_input`, `unknown_argument`,
-`scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
+`scope_mismatch`, `validation_error`, `unexpected`, ...). A refusal the
+server gave no code of its own has the one its REST error would
+(`not_authenticated`, `label_not_found`, `forbidden`, `conflict`, ...; an
+older hosted server, or `chaotic mcp` from an older CLI, may send none). A key scoped to
 a project that has been deleted gets `scoped_project_gone` from the tools
 that need a project (both MCP transports, CHT-1986) rather than
 `tool_input`; team-wide tools still run. The CLI and the stdio MCP server
