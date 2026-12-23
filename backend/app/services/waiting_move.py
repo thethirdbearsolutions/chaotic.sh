@@ -815,8 +815,8 @@ async def apply(
         async with atomic():
             for intent in [i for i in intents if i.id == intent_id] or intents[-1:]:
                 intent.cleared_at = intent.cleared_at or datetime.now(timezone.utc)
-                intent.move_due = False
-                await intent.save(update_fields={"cleared_at", "move_due"})
+                intent.move_due, intent.keeps_turn = False, True
+                await intent.save(update_fields={"cleared_at", "move_due", "keeps_turn"})
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue.id, user_id=user_id,
                     activity_type=ActivityType.INTENT_CANCELED,
@@ -858,10 +858,31 @@ async def _no_longer_due(intent_id: str) -> None:
     await OxydeTicketLimbo.objects.filter(id=intent_id).update(move_due=False)
 
 
-async def _forget(intent_id: str) -> None:
-    """`_no_longer_due` where a failure must not fail the answer."""
+async def _refused(intent_id: str) -> None:
+    """It was answered and its ticket is not moved: asking again is not to
+    ask for another ritual (CHT-2518)."""
+    await OxydeTicketLimbo.objects.filter(id=intent_id).update(move_due=False, keeps_turn=True)
+
+
+async def keeping_their_turn(issue_id: str, limbo_type: LimboType) -> list[OxydeTicketLimbo]:
+    """This ticket's requests that were answered but not acted on, newest first."""
+    return await OxydeTicketLimbo.objects.filter(
+        issue_id=issue_id, limbo_type=limbo_type, keeps_turn=True).order_by("-cleared_at").all()
+
+
+async def turn_taken(issue_id: str, status: IssueStatus) -> None:
+    """The ticket started or closed, whoever moved it: call in that
+    transaction. If it is reopened, its next close takes a new turn."""
+    over = {IssueStatus.IN_PROGRESS: [LimboType.CLAIM], IssueStatus.DONE: [LimboType.CLAIM, LimboType.CLOSE]}
+    if status in over:
+        await OxydeTicketLimbo.objects.filter(
+            issue_id=issue_id, limbo_type__in=over[status], keeps_turn=True).update(keeps_turn=False)
+
+
+async def _forget(intent_id: str, what: Callable[[str], Awaitable[None]]) -> None:
+    """`what`, where a failure must not fail the answer."""
     try:
-        await _no_longer_due(intent_id)
+        await what(intent_id)
     except Exception:
         logger.exception("Request %s still says its ticket is to move", intent_id)
 
@@ -907,13 +928,13 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
             return None
         if issue.status == target:
             # It moved; what failed came after, before the event below.
-            await _forget(intent.id)
+            await _forget(intent.id, _no_longer_due)
             await _tell(
                 issue, user_id, intent.limbo_type, ActivityType.INTENT_CLEARED, reason=await _instead(intent.id))
             return _started_for_a_close(issue, intent)
         try:
             async with atomic():
-                await _no_longer_due(intent.id)
+                await _refused(intent.id)
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue.id, user_id=user_id, activity_type=ActivityType.INTENT_CANCELED,
                     new_value=intent.limbo_type.value, field_name=reason,
@@ -922,7 +943,7 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
             logger.exception("Failed to record why issue=%s did not move", issue_id)
             # Whoever answered is told now that it did not move, so a later
             # start of the server must not move it after all.
-            await _forget(intent.id)
+            await _forget(intent.id, _refused)
         await announce(
             issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED, extra={"reason": reason},
         )

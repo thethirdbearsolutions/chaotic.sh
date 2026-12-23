@@ -829,7 +829,8 @@ class RitualService:
     ) -> dict[str, str]:
         """group id -> the member a blocker on one of this ticket's open
         intents (plus `intent_id`) names, for the groups whose selection
-        is one member. A blocker whose ritual is no longer in `rituals`
+        is one member. After those, one of a request that was answered and
+        then not acted on: the ticket keeps its turn (CHT-2518). A blocker whose ritual is no longer in `rituals`
         (deleted, deactivated, conditions no longer matching) pins
         nothing, and the group is selected afresh."""
         if trigger == RitualTrigger.TICKET_CLAIM:
@@ -859,15 +860,12 @@ class RitualService:
             for held in await claim_review.rituals_waiting_on(issue_id):
                 if held.id in candidates:
                     pins.setdefault(candidates[held.id].group_id, held.id)
-        if not intent_ids:
-            return pins
-        blockers = await OxydeTicketLimboBlocker.objects.filter(
-            limbo_id__in=sorted(intent_ids),
-        ).order_by("id").all()
-        for blocker in blockers:
-            ritual = candidates.get(blocker.ritual_id)
-            if ritual is not None:
-                pins.setdefault(ritual.group_id, ritual.id)
+        kept = [i.id for i in await waiting_move.keeping_their_turn(issue_id, limbo_type) if i.id not in intent_ids]
+        for ids in ([sorted(intent_ids)] if intent_ids else []) + [[i] for i in kept]:
+            for blocker in await OxydeTicketLimboBlocker.objects.filter(limbo_id__in=ids).order_by("id").all():
+                ritual = candidates.get(blocker.ritual_id)
+                if ritual is not None:
+                    pins.setdefault(ritual.group_id, ritual.id)
         return pins
 
     async def prepare_ticket_rotation(

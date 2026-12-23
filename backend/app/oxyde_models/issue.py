@@ -212,6 +212,10 @@ class OxydeTicketLimbo(Model):
     # A CLAIM asked for by trying to close a ticket nobody had claimed. Its
     # answers start the ticket; the close still has to be asked for (CHT-2517).
     for_close: bool = Field(default=False)
+    # Answered in full, and the ticket was then not moved: it keeps its turn
+    # in a round-robin group until it is, so that asking again does not ask
+    # for another ritual (CHT-2518).
+    keeps_turn: bool = Field(default=False)
 
     class Meta:
         is_table = True
