@@ -63,7 +63,7 @@ from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
-from app.services.ritual_service import held_intents
+from app.services.ritual_service import RitualService, held_intents
 from app.services.document_service import DocumentService
 from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
@@ -1580,6 +1580,7 @@ async def _update_issue(
 
     issue, project = await visible_issue(current_user, issue_id)
     old_status = issue.status
+    old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
     # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
     await _validate_owner(issue_in.owner_id, project, issue.owner_id)
@@ -1659,6 +1660,13 @@ async def _update_issue(
                 "assignee_id": e.assignee_id,
             },
         )
+
+    if (issue.owner_id, issue.assignee_id, issue.status) != old_work:
+        # After the commit: the change stands whether or not they hear of it.
+        try:
+            await RitualService.ask_again(project.id, issue_id=issue.id)
+        except Exception:
+            logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
 
     base = await issue_response(issue)
     # The warnings are the editor's alone: the broadcast sends `base`.

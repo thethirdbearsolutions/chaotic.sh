@@ -3,7 +3,7 @@ from typing import ClassVar
 import json
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.partial import PartialUpdate
-from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, SelectionMode
+from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, OwnerReview, SelectionMode
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
@@ -181,6 +181,11 @@ class RitualCreate(BaseModel):
     # (CHT-1379). ticket_claim rituals in review mode only, and only a
     # person signed in to the web app can turn it on.
     claim_before_approval: bool = False
+    # Let whoever looks after the ticket's part answer it, never whoever did
+    # the work (CHT-2456), and what to do when nobody can: `wait` for a team
+    # admin, or `pass` with a note that nobody else looked. Ticket rituals in
+    # review mode only; only a person signed in to the web app can turn it on.
+    owner_review: OwnerReview | None = None
     conditions: dict | None = None  # Django-style conditions e.g. {"estimate__gte": 3}
     group_id: str | None = None  # Optional group membership
     weight: float = Field(default=1.0, ge=0)  # Weight for random selection
@@ -228,6 +233,9 @@ class RitualUpdate(PartialUpdate):
     artifact: RitualArtifact | None = None  # CHT-1359; an explicit null unsets it
     # See RitualCreate. Moving the ritual off ticket_claim or review turns it off.
     claim_before_approval: bool | None = None
+    # See RitualCreate. null turns it off, as does moving the ritual to a
+    # sprint or out of review.
+    owner_review: OwnerReview | None = None
     conditions: dict | None = None  # Django-style conditions e.g. {"estimate__gte": 3}
     group_id: str | None = None  # Optional group membership (use "" to remove from group)
     weight: float | None = Field(default=None, ge=0)  # Weight for random selection
@@ -273,6 +281,7 @@ class RitualResponse(BaseModel):
     note_required: bool
     artifact: RitualArtifact | None = None
     claim_before_approval: bool = False  # Attested is enough to claim; the review comes after (CHT-1379)
+    owner_review: OwnerReview | None = None  # Whoever looks after the ticket's part may answer (CHT-2456)
     conditions: dict | None = None  # Django-style conditions
     group_id: str | None = None
     group_name: str | None = None  # Populated from relationship
@@ -402,6 +411,11 @@ class RitualAttestationResponse(HasPrincipals, BaseModel):
     approval_note: str | None = None  # What the approver said, if anything (CHT-2359)
     # When the ticket was claimed on this attestation, ahead of its approval (CHT-1379).
     claimed_unapproved_at: DateTimeUTC | None = None
+    # The owners asked to answer it, by name (CHT-2456). Said when attesting;
+    # empty when a team admin was asked.
+    asked: list[str] = []
+    # Why no owner was, where the ritual would let one answer.
+    no_owner_because: str | None = None
     # Who, as a person or an agent (CHT-1500); see app.schemas.principal.
     attester: PrincipalSummary | None = None
     approver: PrincipalSummary | None = None

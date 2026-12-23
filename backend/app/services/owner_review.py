@@ -1,0 +1,133 @@
+"""Who may answer a review ritual besides a team admin (CHT-2456): the
+owner of the ticket's part, never whoever did the work.
+
+A ticket's part is its owner's (``issues.owner_id``). When the owner did
+the work or is no longer here, it falls to those who review that whole
+part. Nobody may choose their own reviewer, so two things don't count:
+
+* what someone looks after, until a team admin has said it
+  (``project_owners.set_by_admin``): anyone who can work in a project may
+  write in that list;
+* whose part a ticket is, when whoever did the work said so, unless that
+  is a team admin, who could answer it anyway.
+
+When nobody is left, ``why_nobody`` says why, and the ritual's
+``owner_review`` decides: wait for an admin, or pass. It passes only where
+there never was anybody to ask (``never_anybody``). Whatever took a
+reviewer away may have been done by whoever would gain from it, so then
+it waits.
+"""
+from dataclasses import dataclass
+
+from chaotic_mcp_tools.owners import matches, name_of
+
+from app.enums import ActivityType, IssueStatus
+from app.oxyde_models.issue import OxydeIssueActivity
+from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.ritual import OxydeRitualRejection
+from app.oxyde_models.user import OxydeUser
+from app.schemas.owner import ProjectOwnerResponse
+
+
+@dataclass(frozen=True)
+class Answers:
+    """``owners`` may answer; empty, and ``why_nobody`` ends a sentence
+    that says so."""
+
+    owners: tuple[ProjectOwnerResponse, ...] = ()
+    why_nobody: str | None = None
+    never_anybody: bool = False
+
+
+#: Statuses that a ticket reaches by being worked on.
+_UNDER_WAY = {s.value for s in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW, IssueStatus.DONE)}
+
+
+def _workers(issue, ritual, history, attested_by: str | None) -> set[str]:
+    """Whoever attested ``ritual``, now or before, everyone who has had the
+    ticket, so that handing it on does not make its last holder somebody
+    else, and whoever moved it along without taking it."""
+    who, moves = {attested_by, issue.assignee_id}, []
+    for row in history:
+        if row.field_name == "assignee_id":
+            who |= {row.old_value, row.new_value}
+        elif row.activity_type == ActivityType.RITUAL_ATTESTED and row.field_name == ritual.name:
+            who.add(row.user_id)
+        elif row.activity_type == ActivityType.STATUS_CHANGED:
+            moves.append(row)
+            if row.new_value in _UNDER_WAY:
+                who.add(row.user_id)
+    if (moves[0].old_value if moves else issue.status.value) in _UNDER_WAY:
+        who.add(issue.creator_id)  # filed as already under way
+    return who - {None, ""}
+
+
+def _may_meet(a: str, b: str) -> bool:
+    """Whether a file could be in both: they name the same folders until
+    one of them ends or has a star."""
+    for one, other in zip(a.split("/"), b.split("/")):
+        if "*" in one or "*" in other:
+            return True
+        if one != other:
+            return False
+    return True
+
+
+async def _is_admin(user_id: str, project) -> bool:
+    from app.services.team_service import TeamService
+
+    user = await OxydeUser.objects.get_or_none(id=user_id)
+    return user is not None and not user.is_agent and await TeamService().is_team_admin(project.team_id, user_id)
+
+
+async def who_answers(issue, ritual, *, attested_by: str | None) -> Answers:
+    from app.services.owner_service import OwnerService
+
+    history = await OxydeIssueActivity.objects.filter(issue_id=issue.id).order_by("created_at").all()
+    named = [row for row in history if row.field_name == "owner_id" and row.activity_type == ActivityType.UPDATED]
+    had_another = any(row.old_value for row in named)
+    if not issue.owner_id:
+        why = "the ticket has no owner any more" if had_another else "the ticket has no owner"
+        return Answers(why_nobody=why, never_anybody=not had_another)
+    project = await OxydeProject.objects.get(id=issue.project_id)
+    owners = await OwnerService().in_project(project)
+    owner = next((o for o in owners if o.user_id == issue.owner_id), None)
+    if owner is None:
+        return Answers(why_nobody="the ticket's owner no longer looks after anything here")
+    name = name_of(owner.model_dump())
+    if not owner.set_by_admin:
+        return Answers(why_nobody=f"no team admin has confirmed what {name} looks after")
+    worked = _workers(issue, ritual, history, attested_by) | {
+        # By id: the history has the ritual's name, which can change.
+        r.attested_by_id
+        for r in await OxydeRitualRejection.objects.filter(ritual_id=ritual.id, issue_id=issue.id).all()
+        if r.attested_by_id
+    }
+    named_by = named[-1].user_id if named else issue.creator_id
+    # Taking a ticket nobody had into your own part only rules you out.
+    if named_by in worked and (had_another or named_by != owner.user_id) and not await _is_admin(named_by, project):
+        return Answers(why_nobody=f"whoever did the work also said that it is in {name}'s part")
+
+    def may(o: ProjectOwnerResponse) -> bool:
+        return o.here and o.user_id not in worked
+
+    if may(owner):
+        return Answers(owners=(owner,))
+    reviewers = [
+        o for o in owners
+        if o.user_id != owner.user_id and o.set_by_admin and owner.builds
+        and all(any(matches(theirs, part) for theirs in (*o.reviews, *o.always_review)) for part in owner.builds)
+    ]
+    if others := tuple(o for o in reviewers if may(o)):
+        return Answers(owners=others)
+    # Someone who has a piece of it is not nobody.
+    has_a_piece = any(
+        _may_meet(theirs, part)
+        for o in owners if o.user_id != owner.user_id
+        for theirs in (*o.reviews, *o.always_review) for part in owner.builds
+    )
+    did = f"{name} did the work" if owner.user_id in worked else f"{name} is no longer here"
+    return Answers(
+        why_nobody=f"{did}, and nobody else who can answer reviews that part",
+        never_anybody=attested_by == owner.user_id and not has_a_piece,
+    )

@@ -233,7 +233,11 @@ async def _build_responses(
             ) if work else None,
             actions=_actions(
                 entry, state,
-                can_decide=entry.recipient_user_id == viewer.id and entry.team_id in decide_teams,
+                can_decide=entry.recipient_user_id == viewer.id and (
+                    entry.team_id in decide_teams
+                    # An owner it was asked of (CHT-2456).
+                    or (entry.kind == InboxEntryKind.REVIEW_REQUESTED and bool(ritual and ritual.owner_review))
+                ),
                 ritual_mode=(ritual.approval_mode, bool(ritual.note_required)) if ritual else None,
                 decide_archived=decide_archived,
                 can_answer=bool(issue or document),

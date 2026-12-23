@@ -102,6 +102,14 @@ class RitualArtifact(str, Enum):
     URL = "url"            # a link (a PR review comment, a report) outside Chaotic
 
 
+class OwnerReview(str, Enum):
+    """What a REVIEW ritual does when the owner of the ticket's part may
+    answer it and nobody can (CHT-2456). None on the ritual: only a team
+    admin answers."""
+    WAIT = "wait"  # for a team admin, as every review does
+    PASS = "pass"  # let it through, saying that nobody else looked
+
+
 class SelectionMode(str, Enum):
     """How rituals in a group are selected."""
     RANDOM_ONE = "random_one"      # Pick one ritual randomly (weighted)

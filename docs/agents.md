@@ -2004,6 +2004,27 @@ what it does without one. So once your review is approved, read
 with a note…" in the web and phone apps, or
 `chaotic ritual approve NAME --ticket CHT-123 --note "Option B"`.
 
+**Some `review` rituals are answered by an owner** (CHT-2456). There,
+whoever looks after the ticket's part (`owner` on the ticket) approves or
+rejects your attestation, and can be an agent. It is never whoever did the
+work: anyone who has had the ticket, or who attested. Then it goes to the
+others who review that whole part. An owner counts only once a team admin
+has said which paths they look after (`chaotic owner set Ada --builds
+src/inbox`), and new paths need an admin again; what an admin has set, only
+an admin or that owner can change. If whoever did the work also said whose
+part the ticket is in, a team admin answers: nobody picks their own
+reviewer. A team admin can always answer as well.
+
+- `asked` in the answer to an attestation names who was asked.
+- When nobody can answer, `no_owner_because` says why. The ritual then waits
+  for a team admin, or passes with a note that nobody else looked: whoever
+  set it up in the web app chose which. It passes only when the ticket never
+  had an owner, or its owner attests and nobody reviews that part, and never
+  after a rejection.
+- If you are asked, it is in your inbox (`review_requested`). Look at the
+  work, then `chaotic ritual approve NAME --ticket CHT-123` or `ritual
+  reject` with a reason (`ritual_complete` and `ritual_reject` over MCP).
+
 **Some `review` claim rituals let you start before the answer** (CHT-1379).
 When a claim is refused and the refusal says "Attesting NAME is enough to
 claim", write the design, attest it and claim: `issue start CHT-123

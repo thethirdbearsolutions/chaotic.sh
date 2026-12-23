@@ -2031,7 +2031,7 @@
       }
     },
     "ritual_complete": {
-      "description": "Complete a GATE-mode ritual, which only a human may sign off.\n\nExpect a permission error if you aren't allowed to. Everything else goes\nthrough ritual_attest.\n`warnings` is as in ritual_attest.",
+      "description": "Answer a ritual somebody else waits on: sign off a `gate`, which only\na human may, or approve a ticket's `review`, for a human or, where the\nritual lets owners answer, whoever looks after the ticket's part. Look\nat the work first; ritual_reject sends it back. Never your own work.\n\nExpect a permission error if it isn't yours to answer.\n`warnings` is as in ritual_attest.",
       "inputSchema": {
         "properties": {
           "document": {
@@ -2176,7 +2176,7 @@
       }
     },
     "ritual_reject": {
-      "description": "Reject a ticket's GATE request or REVIEW attestation, with a reason.\nOnly a human team admin may.\n\nThe ticket does not move. A REVIEW attestation is withdrawn, so the\nattester attests again; a GATE request stays open until they ask again.\nThe reason reaches them in the inbox and in ritual_pending's\n`last_rejection`. One already decided is a conflict saying who decided\nit and when.",
+      "description": "Reject a ticket's GATE request or REVIEW attestation, with a reason.\nFor whoever may approve it (see ritual_complete).\n\nThe ticket does not move. A REVIEW attestation is withdrawn, so the\nattester attests again; a GATE request stays open until they ask again.\nThe reason reaches them in the inbox and in ritual_pending's\n`last_rejection`. One already decided is a conflict saying who decided\nit and when.",
       "inputSchema": {
         "properties": {
           "identifier": {

@@ -45,7 +45,7 @@ async def set_owner(
 async def clear_owner(project_id: str, user_id: str, current_user: CurrentUser) -> None:
     """They look after nothing in the project any more."""
     project = await visible_project(current_user, project_id)
-    if not await OwnerService().clear(project, user_id):
+    if not await OwnerService().clear(current_user, project, user_id):
         raise not_found("Owner not found")
 
 

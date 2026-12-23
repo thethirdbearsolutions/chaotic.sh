@@ -49,6 +49,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param alwaysReview 
  * @param asleep 
  * @param setById 
+ * @param setByAdmin 
  * @param setBy 
  */
 @Serializable
@@ -90,6 +91,9 @@ data class ProjectOwnerResponse (
 
     @SerialName(value = "set_by_id")
     val setById: kotlin.String? = null,
+
+    @SerialName(value = "set_by_admin")
+    val setByAdmin: kotlin.Boolean? = false,
 
     @SerialName(value = "set_by")
     val setBy: PrincipalSummary? = null

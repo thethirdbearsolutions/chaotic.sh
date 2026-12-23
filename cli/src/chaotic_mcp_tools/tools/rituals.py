@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import Field
 
 from ..backend import Backend
-from ..constants import AWAITING_APPROVAL_NEXT, AWAITING_APPROVAL_NEXT_SPRINT, TEAM_FIELD_DESC
+from ..constants import AWAITING_APPROVAL_NEXT_SPRINT, TEAM_FIELD_DESC, awaiting_next
 from ..errors import ToolInputError
 
 _TICKET_TRIGGERS = ("ticket_close", "ticket_claim")
@@ -266,7 +266,7 @@ async def ritual_attest(
             "attestation": result,
         }
         if not out["approved"]:
-            out["next"] = AWAITING_APPROVAL_NEXT
+            out["next"] = awaiting_next(result)
         return _with_warnings(out)
 
     result = await backend.attest_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
@@ -309,10 +309,12 @@ async def ritual_complete(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Complete a GATE-mode ritual, which only a human may sign off.
+    """Answer a ritual somebody else waits on: sign off a `gate`, which only
+    a human may, or approve a ticket's `review`, for a human or, where the
+    ritual lets owners answer, whoever looks after the ticket's part. Look
+    at the work first; ritual_reject sends it back. Never your own work.
 
-    Expect a permission error if you aren't allowed to. Everything else goes
-    through ritual_attest.
+    Expect a permission error if it isn't yours to answer.
     `warnings` is as in ritual_attest.
     """
     project_id, _ = await backend.resolve_project(project, team)
@@ -322,6 +324,9 @@ async def ritual_complete(
     if _trigger_of(rit) in _TICKET_TRIGGERS:
         _needs_identifier(rit, identifier)
         iss = await backend.get_issue(identifier)
+        if rit.get("approval_mode") == "review":
+            result = await backend.approve_ritual_for_issue(rit["id"], iss["id"], note)
+            return {"scope": "ticket", "ritual": rit["name"], "identifier": identifier, "attestation": result}
         result = await backend.complete_gate_ritual_for_issue(
             rit["id"], iss["id"], note, document_id=document_id, url=url,
         )
@@ -354,7 +359,7 @@ async def ritual_reject(
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
     """Reject a ticket's GATE request or REVIEW attestation, with a reason.
-    Only a human team admin may.
+    For whoever may approve it (see ritual_complete).
 
     The ticket does not move. A REVIEW attestation is withdrawn, so the
     attester attests again; a GATE request stays open until they ask again.

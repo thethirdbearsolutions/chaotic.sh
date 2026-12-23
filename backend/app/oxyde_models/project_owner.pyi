@@ -27,6 +27,7 @@ class OxydeProjectOwner(Model):
     builds: str
     reviews: str
     always_review: str
+    set_by_admin: bool
     set_by: OxydeUser | None
     created_at: datetime
     updated_at: datetime
@@ -122,6 +123,9 @@ class OxydeProjectOwnerQuery(Query[OxydeProjectOwner]):
         set_by: OxydeUser | None = None,
         set_by__in: list[OxydeUser] | None = None,
         set_by__isnull: bool | None = None,
+        set_by_admin: bool | None = None,
+        set_by_admin__in: list[bool] | None = None,
+        set_by_admin__isnull: bool | None = None,
         set_by_id: str | None = None,
         set_by_id__contains: str | None = None,
         set_by_id__icontains: str | None = None,
@@ -242,6 +246,9 @@ class OxydeProjectOwnerQuery(Query[OxydeProjectOwner]):
         set_by: OxydeUser | None = None,
         set_by__in: list[OxydeUser] | None = None,
         set_by__isnull: bool | None = None,
+        set_by_admin: bool | None = None,
+        set_by_admin__in: list[bool] | None = None,
+        set_by_admin__isnull: bool | None = None,
         set_by_id: str | None = None,
         set_by_id__contains: str | None = None,
         set_by_id__icontains: str | None = None,
@@ -281,7 +288,7 @@ class OxydeProjectOwnerQuery(Query[OxydeProjectOwner]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["always_review", "-always_review", "builds", "-builds", "created_at", "-created_at", "id", "-id", "project", "-project", "project_id", "-project_id", "reviews", "-reviews", "rule", "-rule", "set_by", "-set_by", "set_by_id", "-set_by_id", "updated_at", "-updated_at", "user", "-user", "user_id", "-user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["always_review", "-always_review", "builds", "-builds", "created_at", "-created_at", "id", "-id", "project", "-project", "project_id", "-project_id", "reviews", "-reviews", "rule", "-rule", "set_by", "-set_by", "set_by_admin", "-set_by_admin", "set_by_id", "-set_by_id", "updated_at", "-updated_at", "user", "-user", "user_id", "-user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -297,7 +304,7 @@ class OxydeProjectOwnerQuery(Query[OxydeProjectOwner]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_id", "updated_at", "user", "user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_admin", "set_by_id", "updated_at", "user", "user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -321,7 +328,7 @@ class OxydeProjectOwnerQuery(Query[OxydeProjectOwner]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_id", "updated_at", "user", "user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_admin", "set_by_id", "updated_at", "user", "user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -329,11 +336,11 @@ class OxydeProjectOwnerQuery(Query[OxydeProjectOwner]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_id", "updated_at", "user", "user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_admin", "set_by_id", "updated_at", "user", "user_id"]) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_id", "updated_at", "user", "user_id"], flat: bool = False) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_admin", "set_by_id", "updated_at", "user", "user_id"], flat: bool = False) -> "OxydeProjectOwnerQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -535,6 +542,9 @@ class OxydeProjectOwnerManager(QueryManager[OxydeProjectOwner]):
         set_by: OxydeUser | None = None,
         set_by__in: list[OxydeUser] | None = None,
         set_by__isnull: bool | None = None,
+        set_by_admin: bool | None = None,
+        set_by_admin__in: list[bool] | None = None,
+        set_by_admin__isnull: bool | None = None,
         set_by_id: str | None = None,
         set_by_id__contains: str | None = None,
         set_by_id__icontains: str | None = None,
@@ -655,6 +665,9 @@ class OxydeProjectOwnerManager(QueryManager[OxydeProjectOwner]):
         set_by: OxydeUser | None = None,
         set_by__in: list[OxydeUser] | None = None,
         set_by__isnull: bool | None = None,
+        set_by_admin: bool | None = None,
+        set_by_admin__in: list[bool] | None = None,
+        set_by_admin__isnull: bool | None = None,
         set_by_id: str | None = None,
         set_by_id__contains: str | None = None,
         set_by_id__icontains: str | None = None,
@@ -694,11 +707,11 @@ class OxydeProjectOwnerManager(QueryManager[OxydeProjectOwner]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_id", "updated_at", "user", "user_id"]) -> OxydeProjectOwnerQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_admin", "set_by_id", "updated_at", "user", "user_id"]) -> OxydeProjectOwnerQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_id", "updated_at", "user", "user_id"], flat: bool = False) -> OxydeProjectOwnerQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["always_review", "builds", "created_at", "id", "project", "project_id", "reviews", "rule", "set_by", "set_by_admin", "set_by_id", "updated_at", "user", "user_id"], flat: bool = False) -> OxydeProjectOwnerQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -858,6 +871,7 @@ class OxydeProjectOwnerManager(QueryManager[OxydeProjectOwner]):
         reviews: str | None = None,
         rule: str | None = None,
         set_by: OxydeUser | None = None,
+        set_by_admin: bool | None = None,
         set_by_id: str | None = None,
         updated_at: datetime | None = None,
         user: OxydeUser | None = None,

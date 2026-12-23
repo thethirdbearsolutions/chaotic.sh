@@ -1,0 +1,422 @@
+"""A ritual the owner of the ticket's part may answer (CHT-2456): never
+whoever did the work, then others who review that part, then a team admin
+or, where the project says so, nobody."""
+import pytest
+import pytest_asyncio
+
+from app.enums import ApprovalMode, InboxEntryKind, OwnerReview, RitualTrigger
+from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
+from app.oxyde_models.project_owner import OxydeProjectOwner
+from app.oxyde_models.ritual import OxydeRitualRejection
+from app.oxyde_models.user import OxydeUser
+
+from .test_claim_before_approval import _headers, web  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def crew(db, test_team, test_user):
+    """Three agents: Ada works, Post looks after the part, Bea reviews it."""
+    return {
+        name: await OxydeUser.objects.create(
+            email=f"{name}@example.com", hashed_password="x", name=name, is_agent=True,
+            parent_user_id=test_user.id, agent_team_id=test_team.id)
+        for name in ("Ada", "Post", "Bea")
+    }
+
+
+@pytest_asyncio.fixture
+async def part(client, auth_headers, crew, test_project):
+    """A team admin says who has what, unless told it is someone else."""
+    async def call(name, headers=auth_headers, **what):
+        r = await client.patch(
+            f"/api/projects/{test_project.id}/owners/{crew[name].id}", headers=headers, json=what)
+        assert r.status_code == 200, r.text
+        return r.json()
+    await call("Post", builds=["src/inbox"])
+    return call
+
+
+@pytest_asyncio.fixture
+async def ritual(make_ritual):
+    return await make_ritual(
+        name="looked-at", trigger=RitualTrigger.TICKET_CLOSE, approval_mode=ApprovalMode.REVIEW,
+        owner_review=OwnerReview.WAIT)
+
+
+@pytest_asyncio.fixture
+async def ticket(test_issue, crew):
+    issue = test_issue
+    await OxydeIssue.objects.filter(id=issue.id).update(owner_id=crew["Post"].id, assignee_id=crew["Ada"].id)
+    return await OxydeIssue.objects.get(id=issue.id)
+
+
+@pytest_asyncio.fixture
+async def attest(client, ritual, ticket):
+    async def call(who):
+        r = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{ticket.id}", headers=_headers(who), json={"note": "Done."})
+        assert r.status_code == 200, r.text
+        return r.json()
+    return call
+
+
+@pytest_asyncio.fixture
+async def decide(client, ritual, ticket):
+    async def call(who, verb="approve", status=200, **body):
+        r = await client.post(
+            f"/api/rituals/{ritual.id}/{verb}-issue/{ticket.id}", headers=_headers(who), json=body)
+        assert r.status_code == status, r.text
+        return r.json()
+    return call
+
+
+async def _asked(ticket):
+    rows = await OxydeInboxEntry.objects.filter(
+        issue_id=ticket.id, kind=InboxEntryKind.REVIEW_REQUESTED, resolved_at=None).all()
+    return {r.recipient_user_id: r for r in rows}
+
+
+async def test_the_owner_answers(part, crew, ticket, attest, decide, client):
+    assert (await attest(crew["Ada"]))["asked"] == ["Post"]
+    assert set(await _asked(ticket)) == {crew["Post"].id}, "and nobody else is told"
+    [entry] = (await client.get("/api/inbox", headers=_headers(crew["Post"]))).json()
+    assert {"approve", "reject"} <= {a["kind"] for a in entry["actions"]}
+    assert "Post can approve this" in (await decide(crew["Bea"], status=403))["detail"]
+    assert (await decide(crew["Post"]))["approved_by"] == crew["Post"].id
+    assert not await _asked(ticket)
+
+
+async def test_the_owner_sends_it_back(part, crew, attest, decide):
+    await attest(crew["Ada"])
+    assert (await decide(crew["Post"], "reject", note="Not yet"))["rejected_by"] == crew["Post"].id
+
+
+async def test_a_team_admin_still_can(part, crew, attest, decide, test_user):
+    await attest(crew["Ada"])
+    await decide(test_user)
+
+
+async def test_never_whoever_did_the_work(part, crew, ticket, attest, decide, client, auth_headers):
+    """Not after handing the ticket on, either; it falls to a reviewer of the part."""
+    await part("Bea", reviews=["src"])
+    for who in ("Post", "Ada"):
+        await client.patch(f"/api/issues/{ticket.id}", headers=auth_headers, json={"assignee_id": crew[who].id})
+    assert (await attest(crew["Ada"]))["asked"] == ["Bea"]
+    await decide(crew["Post"], status=403)
+    await decide(crew["Ada"], status=403)
+    await decide(crew["Bea"])
+
+
+async def test_whoever_attests_did_the_work(part, crew, attest, decide, test_user, ticket):
+    answer = await attest(crew["Post"])
+    assert answer["asked"] == [] and answer["no_owner_because"].startswith("Post did the work, and nobody else")
+    asked = await _asked(ticket)
+    assert set(asked) == {test_user.id} and "Post did the work" in asked[test_user.id].body
+    assert "Only a team admin can approve this: Post did the work" in (await decide(crew["Post"], status=403))["detail"]
+
+
+async def test_reviewing_one_file_of_a_part_is_not_reviewing_the_part(part, crew, attest):
+    await part("Bea", reviews=["src/inbox/mail.py"])
+    assert (await attest(crew["Post"]))["asked"] == []
+
+
+async def test_an_owner_no_admin_named_does_not_count(part, crew, attest, decide):
+    """New paths from anyone else need an admin again; a new sentence does not."""
+    assert (await part("Post", _headers(crew["Post"]), rule="who hears"))["set_by_admin"]
+    assert not (await part("Post", _headers(crew["Post"]), builds=["src"]))["set_by_admin"]
+    answer = await attest(crew["Ada"])
+    assert answer["no_owner_because"] == "no team admin has confirmed what Post looks after"
+    await decide(crew["Post"], status=403)
+    await part("Post", rule="who hears")
+    await decide(crew["Post"], status=403)
+    await part("Post", builds=["src/inbox"])
+    await decide(crew["Post"])
+
+
+@pytest.mark.parametrize("unowned", [True, False])
+async def test_it_passes_when_nobody_can_and_says_so(part, crew, ritual, ticket, attest, unowned):
+    ritual.owner_review = OwnerReview.PASS
+    await ritual.save(update_fields=["owner_review"])
+    if unowned:
+        await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=None)
+    answer = await attest(crew["Post"])
+    assert answer["approved_at"] and answer["approved_by"] is None
+    assert answer["approval_note"].startswith("Nobody else looked at this: ")
+    assert not await _asked(ticket)
+    [shown] = await OxydeIssueActivity.objects.filter(issue_id=ticket.id, new_value=ritual.name).all()
+    assert shown.field_name == answer["approval_note"] and shown.user_id is None
+
+
+async def test_it_does_not_pass_while_somebody_can(part, crew, ritual, attest):
+    ritual.owner_review = OwnerReview.PASS
+    await ritual.save(update_fields=["owner_review"])
+    assert not (await attest(crew["Ada"]))["approved_at"]
+
+
+async def test_a_new_owner_is_asked(part, crew, ticket, attest, decide, client, auth_headers):
+    await part("Bea", builds=["src/web"])
+    await attest(crew["Ada"])
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=auth_headers, json={"owner_id": crew["Bea"].id})
+    assert r.status_code == 200, r.text
+    assert crew["Bea"].id in await _asked(ticket)
+    await decide(crew["Post"], status=403)
+    await decide(crew["Bea"])
+
+
+async def test_without_the_setting_only_an_admin_answers(part, crew, ritual, attest, decide, ticket, test_user):
+    ritual.owner_review = None
+    await ritual.save(update_fields=["owner_review"])
+    assert (await attest(crew["Ada"]))["asked"] == []
+    assert set(await _asked(ticket)) == {test_user.id}
+    await decide(crew["Post"], status=403)
+
+
+async def test_only_a_person_in_the_web_app_turns_it_on(client, auth_headers, web, ritual, test_project):  # noqa: F811
+    async def patch(headers, **body):
+        return await client.patch(f"/api/rituals/{ritual.id}", headers=headers, json=body)
+
+    r = await patch(auth_headers, owner_review="pass")
+    assert r.status_code == 403 and r.json()["detail"]["error_code"] == "human_session_required"
+    assert (await patch(web, owner_review="pass")).json()["owner_review"] == "pass"
+    assert (await patch(auth_headers, owner_review="wait")).json()["owner_review"] == "wait", "stricter"
+    assert (await patch(auth_headers, owner_review=None)).json()["owner_review"] is None
+    assert (await patch(auth_headers, owner_review="wait")).status_code == 403
+    assert (await patch(web, owner_review="wait")).status_code == 200
+    assert (await patch(auth_headers, approval_mode="gate")).json()["owner_review"] is None
+    assert (await patch(web, owner_review="wait")).status_code == 400, "a gate is for a person"
+    body = {"name": "new", "prompt": "?", "trigger": "ticket_close", "approval_mode": "review", "owner_review": "wait"}
+    url = f"/api/projects/{test_project.id}/rituals"
+    assert (await client.post(url, headers=auth_headers, json=body)).status_code == 403
+    assert (await client.post(url, headers=web, json=body)).json()["owner_review"] == "wait"
+
+
+async def test_a_part_an_agent_set_is_not_confirmed(part, crew, test_project):
+    await part("Bea", _headers(crew["Bea"]), builds=["src/web"])
+    [row] = await OxydeProjectOwner.objects.filter(user_id=crew["Bea"].id).all()
+    assert row.set_by_id == crew["Bea"].id and not row.set_by_admin
+
+
+@pytest.fixture
+def edit(client, ticket):
+    async def call(who, **body):
+        r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(who), json=body)
+        assert r.status_code == 200, r.text
+    return call
+
+
+@pytest_asyncio.fixture
+async def passing(ritual):
+    ritual.owner_review = OwnerReview.PASS
+    await ritual.save(update_fields=["owner_review"])
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+@pytest.mark.parametrize("trick", ["clear the owner", "hand it over and back", "clear the part", "change the part", "name me"])
+async def test_the_worker_cannot_make_it_pass(
+    part, crew, attest, decide, edit, passing, client, test_project, trick, rejected,
+):
+    """Taking the reviewer away leaves it with a team admin."""
+    ada, post = crew["Ada"], crew["Post"]
+    if rejected:
+        await attest(ada)
+        await decide(post, "reject", note="No")
+    url = f"/api/projects/{test_project.id}/owners/{post.id}"
+    if trick == "clear the owner":
+        await edit(ada, owner_id=None)
+    elif trick == "hand it over and back":
+        await edit(ada, assignee_id=post.id)
+        await edit(ada, assignee_id=ada.id)
+    elif trick == "clear the part":
+        assert (await client.delete(url, headers=_headers(ada))).status_code == 403
+    elif trick == "change the part":
+        assert (await client.patch(url, headers=_headers(ada), json={"builds": ["src/inbox"]})).status_code == 403
+    else:
+        await part("Ada", _headers(ada), builds=["mine"])
+        await edit(ada, owner_id=ada.id)
+    assert not (await attest(ada))["approved_at"]
+
+
+async def test_it_does_not_pass_after_a_no(part, crew, ticket, passing, attest, decide, test_user):
+    await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=None)
+    ritual_id = (await attest(crew["Ada"]))["ritual_id"]
+    assert ritual_id
+    from app.oxyde_models.ritual import OxydeRitualAttestation
+    await OxydeRitualAttestation.objects.filter(ritual_id=ritual_id).update(approved_at=None, approval_note=None)
+    await decide(test_user, "reject", note="No")
+    assert not (await attest(crew["Ada"]))["approved_at"]
+
+
+async def test_it_does_not_pass_while_a_reviewer_was_made_a_worker(part, crew, passing, attest, edit):
+    """Post has reviewers; that this one can't answer now is not "nobody"."""
+    await part("Bea", reviews=["src"])
+    await edit(crew["Post"], assignee_id=crew["Bea"].id)
+    await edit(crew["Post"], assignee_id=crew["Post"].id)
+    assert not (await attest(crew["Post"]))["approved_at"]
+
+
+async def test_the_worker_does_not_choose_who_answers(part, crew, attest, decide, edit):
+    await part("Bea", builds=["src/web"])
+    await edit(crew["Ada"], owner_id=crew["Bea"].id)
+    answer = await attest(crew["Ada"])
+    assert answer["no_owner_because"] == "whoever did the work also said that it is in Bea's part"
+    await decide(crew["Bea"], status=403)
+
+
+async def test_taking_a_ticket_nobody_had_into_your_part(part, crew, ticket, attest, edit):
+    await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=None)
+    await part("Bea", reviews=["src"])
+    await edit(crew["Post"], owner_id=crew["Post"].id, assignee_id=crew["Post"].id)
+    assert (await attest(crew["Post"]))["asked"] == ["Bea"]
+
+
+async def test_whoever_attested_before_or_started_it_did_the_work(part, crew, ticket, attest, decide, edit, test_user):
+    await attest(crew["Post"])
+    await decide(test_user, "reject", note="No")
+    assert (await attest(crew["Ada"]))["asked"] == []
+    await OxydeIssueActivity.objects.filter(issue_id=ticket.id).delete()
+    await OxydeRitualRejection.objects.filter(issue_id=ticket.id).delete()
+    await decide(crew["Post"])
+
+
+async def test_starting_a_ticket_without_taking_it_is_work(part, crew, ticket, attest, edit):
+    await OxydeIssue.objects.filter(id=ticket.id).update(assignee_id=None)
+    await edit(crew["Post"], status="in_progress")
+    await OxydeIssue.objects.filter(id=ticket.id).update(assignee_id=None)
+    await OxydeIssueActivity.objects.filter(issue_id=ticket.id, field_name="assignee_id").delete()
+    assert (await attest(crew["Ada"]))["asked"] == []
+
+
+async def test_a_reviewer_of_half_the_part_is_not_asked(part, crew, attest):
+    await part("Post", builds=["src/inbox", "src/auth"])
+    await part("Bea", reviews=["src/inbox"])
+    assert (await attest(crew["Post"]))["asked"] == []
+
+
+async def test_an_approval_is_for_what_was_checked(part, crew, ritual, ticket, attest, decide, monkeypatch):
+    """Post is checked against Ada's attestation, then sends it back and
+    attests again: the approval must not land on Post's own."""
+    from app.api import rituals as api
+    from app.oxyde_models.ritual import OxydeRitualAttestation
+
+    await attest(crew["Ada"])
+    checked = api._check_owner_answers
+
+    async def then_swap(*args):
+        await checked(*args)
+        monkeypatch.setattr(api, "_check_owner_answers", checked)
+        await decide(crew["Post"], "reject", note="Mine now")
+        await attest(crew["Post"])
+
+    monkeypatch.setattr(api, "_check_owner_answers", then_swap)
+    assert "rejected meanwhile" in (await decide(crew["Post"], status=400))["detail"]
+    [mine] = await OxydeRitualAttestation.objects.filter(ritual_id=ritual.id, issue_id=ticket.id).all()
+    assert mine.attested_by == crew["Post"].id and mine.approved_at is None
+
+
+async def test_whoever_can_answer_now_is_asked(
+    part, crew, ritual, ticket, attest, edit, client, auth_headers, web, test_user, test_project,  # noqa: F811
+):
+    """And whoever no longer can is not asked any more."""
+    admin, post = {test_user.id}, {crew["Post"].id}
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == post
+    r = await client.patch(f"/api/rituals/{ritual.id}", headers=auth_headers, json={"owner_review": None})
+    assert r.status_code == 200 and set(await _asked(ticket)) == admin
+    await client.patch(f"/api/rituals/{ritual.id}", headers=web, json={"owner_review": "wait"})
+    assert set(await _asked(ticket)) == post
+    await part("Bea", builds=["src/web"])
+    assert (await _asked(ticket))[crew["Post"].id].read_at is None
+    await edit(test_user, owner_id=crew["Bea"].id)
+    assert set(await _asked(ticket)) == {crew["Bea"].id}
+    r = await client.delete(f"/api/projects/{test_project.id}/owners/{crew['Bea'].id}", headers=auth_headers)
+    assert r.status_code == 204 and set(await _asked(ticket)) == admin
+    await edit(test_user, owner_id=crew["Post"].id)
+    assert set(await _asked(ticket)) == post
+    await edit(test_user, assignee_id=crew["Post"].id)
+    assert set(await _asked(ticket)) == admin
+
+
+async def test_a_part_an_admin_set_is_for_them_or_its_owner_to_change(part, crew, client, test_project):
+    url = f"/api/projects/{test_project.id}/owners/{crew['Post'].id}"
+    assert (await client.patch(url, headers=_headers(crew["Bea"]), json={"rule": "x"})).status_code == 403
+    assert (await client.patch(url, headers=_headers(crew["Post"]), json={"builds": ["a"]})).status_code == 200
+    assert (await client.patch(url, headers=_headers(crew["Bea"]), json={"rule": "x"})).status_code == 200
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject"])
+async def test_an_owner_answers_a_claim_that_went_ahead(part, crew, ritual, ticket, attest, decide, edit, verb):
+    ritual.trigger, ritual.claim_before_approval = RitualTrigger.TICKET_CLAIM, True
+    await ritual.save(update_fields=["trigger", "claim_before_approval"])
+    await attest(crew["Ada"])
+    await edit(crew["Ada"], status="in_progress")
+    await decide(crew["Post"], verb, note="Read it")
+    now = await OxydeIssue.objects.get(id=ticket.id)
+    assert (now.status.value, now.assignee_id) == (
+        ("in_progress", crew["Ada"].id) if verb == "approve" else ("todo", None))
+
+
+async def test_passing_lets_a_waiting_close_through(part, crew, ticket, passing, attest, client, test_user):
+    await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=None)
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Ada"]), json={"status": "done"})
+    assert r.status_code >= 400, "it waits on the ritual"
+    await attest(crew["Ada"])
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Ada"]), json={"status": "done"})
+    assert r.status_code == 200, r.text
+
+
+async def test_attesting_something_else_is_not_the_work(part, crew, ticket, attest, decide, make_ritual, client):
+    other = await make_ritual(name="read-it", trigger=RitualTrigger.TICKET_CLOSE)
+    await attest(crew["Ada"])
+    r = await client.post(
+        f"/api/rituals/{other.id}/attest-issue/{ticket.id}", headers=_headers(crew["Post"]), json={"note": "I read it"})
+    assert r.status_code == 200, r.text
+    await decide(crew["Post"])
+
+
+async def test_an_admin_who_started_it_still_says_whose_part_it_is(part, crew, attest, edit, test_user):
+    await part("Bea", builds=["src/web"])
+    await edit(test_user, owner_id=crew["Bea"].id)
+    await edit(test_user, status="in_progress")
+    assert (await attest(crew["Ada"]))["asked"] == ["Bea"]
+
+
+@pytest.mark.parametrize("how", ["filed under way", "moved to review"])
+async def test_moving_a_ticket_along_is_work(part, crew, ritual, client, test_project, auth_headers, how):
+    body = {"title": "T", "owner_id": crew["Post"].id, "status": "in_progress" if how == "filed under way" else "todo"}
+    r = await client.post(
+        f"/api/projects/{test_project.id}/issues", headers=_headers(crew["Post"]), json=body)
+    assert r.status_code == 201, r.text
+    url = f"/api/issues/{r.json()['id']}"
+    if how == "moved to review":
+        r = await client.patch(url, headers=_headers(crew["Post"]), json={"status": "in_review"})
+        assert r.status_code == 200, r.text
+    r = await client.post(
+        f"/api/rituals/{ritual.id}/attest-issue/{url.rsplit('/')[-1]}", headers=_headers(crew["Ada"]), json={"note": "x"})
+    assert r.json()["asked"] == [] and r.json()["no_owner_because"]
+
+
+@pytest.mark.parametrize("builds, reviews, passes", [
+    ("src", "**/*.sql", False), ("src/**/*.py", "src/inbox", False), ("src", "docs", True), ("src/*.py", "web/*.py", True)])
+async def test_a_pattern_may_meet_the_part(part, crew, passing, attest, builds, reviews, passes):
+    await part("Post", builds=[builds])
+    await part("Bea", reviews=[reviews])
+    assert bool((await attest(crew["Post"]))["approved_at"]) is passes
+
+
+async def test_renaming_the_ritual_forgets_nobody(part, crew, ritual, attest, decide, test_user):
+    await attest(crew["Post"])
+    await decide(test_user, "reject", note="No")
+    ritual.name = "another-name"
+    await ritual.save(update_fields=["name"])
+    assert (await attest(crew["Ada"]))["asked"] == []
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_it_does_not_pass_when_somebody_reviews_a_piece(part, crew, passing, attest, confirmed):
+    """They may not answer for the whole part, or not yet; a person does."""
+    await part("Post", builds=["src/inbox", "src/auth"])
+    await part("Bea", **({} if confirmed else {"headers": _headers(crew["Bea"])}), reviews=["src/inbox/mail.py"])
+    assert not (await attest(crew["Post"]))["approved_at"]

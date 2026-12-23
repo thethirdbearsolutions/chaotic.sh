@@ -8,6 +8,7 @@ from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic
 
 from app.enums import (
+    OwnerReview,
     RitualArtifact,
     ApprovalMode,
     RitualTrigger,
@@ -16,9 +17,9 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
-from app.services import claim_review, sprint_rotation
+from app.services import claim_review, owner_review, sprint_rotation
 from app.services.notices import (
-    GateCompleted, RejectionAnswered, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
+    AnswerersChanged, GateCompleted, RejectionAnswered, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
     RitualRejected, SprintRitualApproved, tell, tickets_asked_about, try_to_tell,
 )
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
@@ -422,6 +423,25 @@ class RitualService:
                 "Ask a team admin to turn it on in the project's ritual settings."
             )
 
+    @staticmethod
+    def _check_owner_review(
+        wanted: OwnerReview, trigger: RitualTrigger, mode: ApprovalMode, by_person: bool,
+    ) -> None:
+        """May ``owner_review`` be turned on, or changed to let more
+        through (CHT-2456)? Like ``claim_before_approval``, it loosens a
+        gate someone set, so it takes a signed-in person."""
+        if trigger == RitualTrigger.EVERY_SPRINT or mode != ApprovalMode.REVIEW:
+            raise ValueError(
+                "owner_review applies only to a ticket_close or ticket_claim ritual in review mode: "
+                "whoever looks after the ticket's part answers it."
+            )
+        if not by_person:
+            raise PersonRequiredError(
+                "Only a person signed in to the web app can let owners answer a ritual"
+                + (", or let it pass when nobody can" if wanted == OwnerReview.PASS else "") + ". "
+                "Ask a team admin to turn it on in the project's ritual settings."
+            )
+
     async def create(
         self, ritual_in: RitualCreate, project_id: str, *, by_person: bool = False,
     ) -> OxydeRitual:
@@ -430,6 +450,8 @@ class RitualService:
         ``claim_before_approval`` needs."""
         if ritual_in.claim_before_approval:
             self._check_claim_before_approval(ritual_in.trigger, ritual_in.approval_mode, by_person)
+        if ritual_in.owner_review:
+            self._check_owner_review(ritual_in.owner_review, ritual_in.trigger, ritual_in.approval_mode, by_person)
         # Check for duplicate name
         existing = await self.get_by_name(project_id, ritual_in.name)
         if existing:
@@ -478,6 +500,7 @@ class RitualService:
                 note_required=ritual_in.note_required,
                 artifact=ritual_in.artifact,
                 claim_before_approval=ritual_in.claim_before_approval,
+                owner_review=ritual_in.owner_review,
                 conditions=conditions_json,
                 group_id=ritual_in.group_id,
                 weight=ritual_in.weight,
@@ -518,6 +541,11 @@ class RitualService:
             # It means nothing there, and must not come back by itself if
             # the ritual does.
             update_data["claim_before_approval"] = False
+        wanted = update_data.get("owner_review", ritual.owner_review)
+        if wanted and wanted != ritual.owner_review and ritual.owner_review != OwnerReview.PASS:
+            self._check_owner_review(wanted, trigger, mode, by_person)
+        elif wanted and (trigger == RitualTrigger.EVERY_SPRINT or mode != ApprovalMode.REVIEW):
+            update_data["owner_review"] = None
         lets_go = (
             trigger != RitualTrigger.TICKET_CLAIM or mode == ApprovalMode.AUTO
             or update_data.get("is_active") is False
@@ -585,6 +613,7 @@ class RitualService:
 
         # A mode change moves what each issue waits on (CHT-1626).
         mode_changed = update_data.get("approval_mode", ritual.approval_mode) != ritual.approval_mode
+        owners_changed = update_data.get("owner_review", ritual.owner_review) != ritual.owner_review
         # A sprint ritual's entries (CHT-2032) follow its mode and trigger,
         # and its coming back: a limbo may now wait on it, or no longer.
         was_sprint = ritual.trigger == RitualTrigger.EVERY_SPRINT
@@ -603,6 +632,8 @@ class RitualService:
             let_go = await self._let_claims_go(ritual) if lets_go else []
             if mode_changed and ritual.is_active:
                 await self._carry_decisions_to_mode(ritual)
+            elif owners_changed and ritual.is_active:
+                await self.ask_again(ritual.project_id, ritual=ritual)
 
         await self._announce_let_go(let_go)
         if deactivating:
@@ -1389,9 +1420,20 @@ class RitualService:
                 note=note,
                 artifact_ref=artifact_ref,
             )
+            passes = answers = None
             if ritual.approval_mode == ApprovalMode.AUTO:
                 data["approved_by"] = user_id
                 data["approved_at"] = datetime.now(timezone.utc)
+            elif ritual.owner_review == OwnerReview.PASS and not await self.latest_rejection(ritual_id, issue_id):
+                # Never after somebody said no to it. The ticket as it is now:
+                # ``issue`` was read before this transaction.
+                now = await OxydeIssue.objects.get(id=issue_id)
+                answers = await owner_review.who_answers(now, ritual, attested_by=user_id)
+            if answers and answers.never_anybody:
+                passes = answers.why_nobody
+                # Approved by nobody, and it says so wherever it is shown.
+                data["approved_at"] = datetime.now(timezone.utc)
+                data["approval_note"] = f"Nobody else looked at this: {passes}."
 
             attestation = await OxydeRitualAttestation.objects.create(**data)
             await OxydeIssueActivity.objects.create(
@@ -1403,8 +1445,13 @@ class RitualService:
             )
             # A re-attest answers an earlier rejection (CHT-1606).
             await self.supersede_rejections(ritual_id, issue_id)
-            # AUTO attestation is also approval, so it clears limbo.
-            if ritual.approval_mode == ApprovalMode.AUTO:
+            if passes:
+                await OxydeIssueActivity.objects.create(
+                    issue_id=issue_id, user_id=None, activity_type=ActivityType.RITUAL_APPROVED,
+                    field_name=attestation.approval_note, new_value=ritual_name,
+                )
+            # An attestation that is also the approval clears limbo.
+            if attestation.approved_at:
                 cleared = await self._clear_limbo_for_auto_attest(ritual, issue_id, user_id)
             # A REVIEW attestation waits on an admin, who is asked here:
             # attesting again returns the row there is and asks nobody, so
@@ -1422,6 +1469,30 @@ class RitualService:
         await self._fire_cleared_intents(issue_id, cleared, user_id, warnings)
 
         return attestation
+
+    @staticmethod
+    async def ask_again(
+        project_id: str, *, issue_id: str | None = None, ritual: OxydeRitual | None = None,
+    ) -> None:
+        """Who may answer the reviews that wait may have changed (CHT-2456):
+        a ticket's owner or holder, what somebody looks after, or
+        ``ritual`` itself. Whoever can answer now is asked, and whoever no
+        longer can is not. The rituals that ask admins are left alone."""
+        rituals = [ritual] if ritual else await OxydeRitual.objects.filter(
+            project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, owner_review__isnull=False,
+        ).all()
+        by_id = {r.id: r for r in rituals if r.trigger != RitualTrigger.EVERY_SPRINT}
+        if not by_id:
+            return
+        about = {"issue_id": issue_id} if issue_id else {"issue_id__isnull": False}
+        waiting = await OxydeRitualAttestation.objects.filter(
+            ritual_id__in=list(by_id), approved_at__isnull=True, **about).all()
+        project = await OxydeProject.objects.get_or_none(id=project_id) if waiting else None
+        for attestation in waiting:
+            issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
+            if project is not None and issue is not None:
+                await tell(AnswerersChanged(
+                    ritual=by_id[attestation.ritual_id], issue=issue, team_id=project.team_id, attestation=attestation))
 
     async def _clear_limbo_for_auto_attest(
         self, ritual: OxydeRitual, issue_id: str, user_id: str,
@@ -1666,6 +1737,8 @@ class RitualService:
             id=attestation.id, approved_at=None,
         ).update(approved_by=approver_id, approved_at=now, approval_note=note)
         if not updated:
+            if not await OxydeRitualAttestation.objects.filter(id=attestation.id).exists():
+                raise ValueError("This attestation was rejected meanwhile; it can't be approved.")
             raise ValueError(
                 "Attestation is already approved; cannot approve again."
             )
