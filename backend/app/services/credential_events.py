@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 
 from oxyde.db.transaction import get_active_transaction
 
-from app.db import transactions
+from app.db import transactions, write_queue
 from app.db.transactions import atomic, on_commit_collect
 
 logger = logging.getLogger(__name__)
@@ -200,7 +200,10 @@ async def _run_hooks(hooks: list[Hook], events: list[CredentialsEnded], left: di
         name = _hook_name(hook)
         for event in events:
             try:
-                await asyncio.wait_for(hook(event), HOOK_TIMEOUT_SECONDS)
+                # Ahead of the other writers: in line, a hook could spend
+                # its whole time waiting (app.db.write_queue).
+                with write_queue.ahead():
+                    await asyncio.wait_for(hook(event), HOOK_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
                 logger.error(
                     "credential-ended hook %s timed out after %ss (reason=%s)",

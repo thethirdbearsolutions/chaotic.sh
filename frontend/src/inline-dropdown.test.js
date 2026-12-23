@@ -932,6 +932,16 @@ describe('inline-dropdown', () => {
             expect(hidden()).toBe(true);
         });
 
+        it('hides the question with its button, and shows both on a rollback (CHT-2146)', () => {
+            document.getElementById('issue-detail-view').insertAdjacentHTML('beforeend', '<section class="ticket-ask"><button class="reassign-back-btn"></button></section>');
+            const hidden = () => document.querySelector('.ticket-ask').classList.contains('hidden');
+            updateDetailViewField('assignee_id', { assignee_id: 'u-bob', status: 'todo' });
+            expect(hidden()).toBe(true);
+            updateDetailViewField('assignee_id', { assignee_id: 'u-me', status: 'todo' });
+            expect(hidden()).toBe(false);
+            expect(document.querySelector('.reassign-back-btn').classList.contains('hidden')).toBe(false);
+        });
+
         it('updates a row under the title, outside the sidebar (CHT-2093)', () => {
             document.getElementById('issue-detail-view').insertAdjacentHTML('afterbegin', `
                 <div class="issue-state">

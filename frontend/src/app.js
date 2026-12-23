@@ -2,6 +2,7 @@
  * Chaotic - Main Application
  */
 
+import { holdsNewIssueFiles } from './new-issue-files.js';
 import { appendPendingRows } from './issue-list.js';
 import { api } from './api.js';
 import { initEventDelegation, registerActions } from './event-delegation.js';
@@ -301,6 +302,12 @@ registerViews({
     },
 });
 
+// A draft keeps an issue's text but not its files: ask before a stray click
+// loses them (CHT-2148).
+function closeUnlessFilesHeld() {
+    if (!holdsNewIssueFiles() || window.confirm(modalCloseQuestion())) closeModal();
+}
+
 /**
  * Initialize modal event listeners (CHT-1057)
  * Replaces inline onclick handlers on the modal overlay and close button.
@@ -311,11 +318,11 @@ function initModal() {
         // Close modal only when clicking outside the modal box (CHT-1117)
         // Uses closest() check instead of stopPropagation (CHT-1121)
         overlay.addEventListener('click', (e) => {
-            if (!e.target.closest('.modal')) closeModal();
+            if (!e.target.closest('.modal')) closeUnlessFilesHeld();
         });
     }
     const closeBtn = document.querySelector('.modal-close');
-    if (closeBtn) closeBtn.addEventListener('click', () => closeModal());
+    if (closeBtn) closeBtn.addEventListener('click', closeUnlessFilesHeld);
 }
 
 // initActionButtons removed (CHT-1120) — all actions now use event delegation via registerActions()
