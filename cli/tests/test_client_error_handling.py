@@ -9,7 +9,7 @@ from pathlib import Path
 import json
 import pytest
 from unittest.mock import patch, MagicMock
-from cli.client import Client, APIError
+from cli.client import Client, APIError, _is_web_app_refusing_a_write
 
 
 class MockResponse:
@@ -767,6 +767,13 @@ class TestWriteToTheWebApp:
                 Client()._request("POST", "/projects/p1/issues", {"title": "x"})
         assert "answered POST /projects/p1/issues as the web app" in str(exc_info.value)
         assert "http://127.0.0.1:24267/api" in str(exc_info.value)
+
+    def test_a_newer_server_says_more_beside_detail(self):
+        class Fuller(_Bare405):
+            def json(self):
+                return {"detail": "Method Not Allowed", "error": {"message": "x", "error_code": "method_not_allowed"}}
+
+        assert _is_web_app_refusing_a_write(Fuller()) and _is_web_app_refusing_a_write(_Bare405())
 
     def test_an_api_405_with_more_methods_is_left_alone(self, mock_client_request):
         response = MockResponse(405, {"detail": "Method Not Allowed"})

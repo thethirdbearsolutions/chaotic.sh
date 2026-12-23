@@ -819,6 +819,16 @@ export class ApiClient {
         return this.request('GET', `/teams/${teamId}/roster${query}`);
     }
 
+    // Who looks after which part of a project (CHT-2454).
+    async getOwners(projectId) {
+        return this.request('GET', `/projects/${projectId}/owners`);
+    }
+
+    // What one person or agent looks after, in every project you can see.
+    async getLooksAfter(userId) {
+        return this.request('GET', `/users/${encodeURIComponent(userId)}/looks-after`);
+    }
+
     async getTeamAgents(teamId) {
         return this.request('GET', `/teams/${teamId}/agents`);
     }

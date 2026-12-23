@@ -65,6 +65,11 @@ project use APP
 project show
 project update --default-sprint-budget 50
 project attachments
+owner set me --rule 'who gets told' --builds src/inbox
+owner list
+owner show me
+owner for src/inbox/send.py
+owner clear me
 project clear-attachments --closed-for 1d --yes
 label create infra => label=id
 label list

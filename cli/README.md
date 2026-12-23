@@ -409,6 +409,22 @@ chaotic label create           # Create a new label
 chaotic label delete <id>      # Delete a label
 ```
 
+## Who looks after what
+
+```bash
+chaotic owner set me --rule "who gets told, and how" --builds src/inbox   # a part of the project is yours
+chaotic owner set Ada --reviews migrations   # paths someone reviews when others change them
+chaotic owner list                           # Everyone, and whose paths are inside another's
+chaotic owner show me
+chaotic owner for src/inbox/send.py          # Whose part a file is in
+chaotic owner for --range main...HEAD        # The same for a whole change
+chaotic owner for --all                      # Who has how much here, and what nobody looks after
+chaotic owner clear me
+```
+
+It locks nobody out of a file. How paths match: `docs/agents.md`, "Say
+what an owner looks after".
+
 ## Documents
 
 ```bash
@@ -882,6 +898,9 @@ registers them; the canonical descriptions and schemas are in
 | `team_roster` | `team roster` |
 | `team_member` | `team whois` |
 | `profile_update` | `auth profile` (with options) |
+| `owner_list` | `owner list`, `owner show` |
+| `owner_for` | `owner for` |
+| `owner_set` | `owner set`, `owner clear` |
 | `label_list` | `label list` |
 | `activity_recent` | `activity` |
 | `project_list` | `project list` |

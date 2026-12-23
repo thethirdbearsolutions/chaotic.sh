@@ -32,6 +32,7 @@ from pathlib import Path
 
 from . import auto_upgrade
 from .markup import LineConsole, esc
+from .server_ops import ServerOps
 
 console = LineConsole()
 
@@ -240,12 +241,12 @@ def not_served_yet() -> None:
     _system._fsync_dir(path.parent)
 
 
-def may_have_served(commit: str) -> bool:
+def may_have_served(ops: ServerOps, commit: str) -> bool:
     """Whether a server of `commit` (or anything else) may have taken
     requests on this database since not_served_yet()."""
     if not not_served_file().exists():
         return True
-    can_say = _system._git_query(["cat-file", "-e", f"{commit}:{_SAYS_IT_SERVED}"])
+    can_say = ops.git.git_query(["cat-file", "-e", f"{commit}:{_SAYS_IT_SERVED}"])
     return can_say is None or can_say.returncode != 0
 
 
@@ -276,33 +277,33 @@ def _parse(data) -> Unfinished | None:
     return entry if commits and entry.phase in _PHASES else None
 
 
-def answers(commit: str | None) -> bool:
+def answers(ops: ServerOps, commit: str | None) -> bool:
     """The server is up, and nothing says it runs another version."""
-    return bool(commit) and _is_up() and _may_be(commit)
+    return bool(commit) and _is_up(ops) and _may_be(ops, commit)
 
 
-def _is_up() -> bool:
-    info = _system.load_server_json()
-    return _system.health_check(info.get("port", _system.DEFAULT_PORT), host=info.get("host", "127.0.0.1"),
+def _is_up(ops: ServerOps) -> bool:
+    info = ops.service.load_server_json()
+    return ops.probe.health_check(info.get("port", _system.DEFAULT_PORT), host=info.get("host", "127.0.0.1"),
                                 already_running=True)
 
 
-def _may_be(commit: str) -> bool:
-    info = _system.load_server_json()
-    return _system.verify_deployed_commit(
+def _may_be(ops: ServerOps, commit: str) -> bool:
+    info = ops.service.load_server_json()
+    return ops.probe.verify_deployed_commit(
         info.get("port", _system.DEFAULT_PORT), commit, host=info.get("host", "127.0.0.1"))[0] is not False
 
 
-def _checkout_is_whole() -> bool:
+def _checkout_is_whole(ops: ServerOps) -> bool:
     """git moves HEAD last (or first), so a reset that was cut short leaves
     files of another version under it. The web bundles are committed, and
     every upgrade puts its own build over them."""
-    changed = _system._git_query(["status", "--porcelain", "--untracked-files=no", "--", ".",
+    changed = ops.git.git_query(["status", "--porcelain", "--untracked-files=no", "--", ".",
                                   ":(exclude)frontend/static/js/*.bundle.js"])
     return changed is not None and changed.returncode == 0 and not changed.stdout.strip()
 
 
-def find(current_commit: str | None) -> Unfinished | None:
+def find(ops: ServerOps, current_commit: str | None) -> Unfinished | None:
     """The upgrade a kill left unfinished, or None. It is over if the
     server answers as what is checked out, all of it: a server refuses a
     database that is not of its version. Except while CHANGING to a new version that came
@@ -319,40 +320,40 @@ def find(current_commit: str | None) -> Unfinished | None:
         return None
     if entry.phase == CHANGING and current_commit != entry.from_commit:
         return entry
-    entry.silent = not _is_up()
-    if entry.silent or not current_commit or not _may_be(current_commit) or not _checkout_is_whole():
+    entry.silent = not _is_up(ops)
+    if entry.silent or not current_commit or not _may_be(ops, current_commit) or not _checkout_is_whole(ops):
         return entry
     end()
     return None
 
 
-def should_undo(entry: Unfinished) -> bool:
+def should_undo(ops: ServerOps, entry: Unfinished) -> bool:
     """Whether to go back rather than on: a rollback was under way, or this
     is the nightly run and the new version was already running (its migrations,
     then itself) when an earlier one died, so it may be what killed it. Never
     if it works now."""
-    return not _works(entry) and (
+    return not _works(ops, entry) and (
         entry.phase in (ROLLING_BACK, ROLLED_BACK) or (auto_upgrade.unattended() and _failed(entry)))
 
 
-def _works(entry: Unfinished) -> bool:
+def _works(ops: ServerOps, entry: Unfinished) -> bool:
     """The new version is up. Waits for an answer once, not each time."""
-    entry.silent = entry.silent or not _is_up()
-    return not entry.silent and auto_upgrade._answers_as(entry.to_commit)
+    entry.silent = entry.silent or not _is_up(ops)
+    return not entry.silent and auto_upgrade._answers_as(ops, entry.to_commit)
 
 
 def _failed(entry: Unfinished) -> bool:
     return entry.to_commit in entry.failed or auto_upgrade.failed_before(entry.to_commit)
 
 
-def is_stuck(entry: Unfinished, current_commit: str | None) -> bool:
+def is_stuck(ops: ServerOps, entry: Unfinished, current_commit: str | None) -> bool:
     """The new version is in place, has not been shown to work, and going
     back would lose data. A newer one may be the cure."""
-    return (current_commit == entry.to_commit and _failed(entry) and not _works(entry)
-            and isinstance(way_back(entry), str))
+    return (current_commit == entry.to_commit and _failed(entry) and not _works(ops, entry)
+            and isinstance(way_back(ops, entry), str))
 
 
-def way_back(entry: Unfinished) -> WayBack | str:
+def way_back(ops: ServerOps, entry: Unfinished) -> WayBack | str:
     """How to undo it, or why that would lose data. Ask with the server
     stopped: until then it may still be used.
 
@@ -363,7 +364,7 @@ def way_back(entry: Unfinished) -> WayBack | str:
     if not _system.DATABASE_PATH.exists():
         return WayBack(entry.from_commit, None, as_it_is=True)
     applied = auto_upgrade._applied_migrations()
-    old, new = migrations_at(entry.from_commit), migrations_at(entry.to_commit)
+    old, new = migrations_at(ops, entry.from_commit), migrations_at(ops, entry.to_commit)
     if applied is None or old is None or new is None:
         if entry.phase == ROLLED_BACK:  # it was put back
             return WayBack(entry.from_commit, None, as_it_is=True)
@@ -372,7 +373,7 @@ def way_back(entry: Unfinished) -> WayBack | str:
         if entry.backup is None or not entry.backup.exists():
             return "database changes were already undone for the older version, and there is no backup from before"
         # With only some of them undone, neither version starts on it.
-        if not applied - new and may_have_served(entry.to_commit):
+        if not applied - new and may_have_served(ops, entry.to_commit):
             return "database changes were already undone for the older version, and it may have been used since"
         return WayBack(entry.from_commit, entry.backup)
     if applied <= old:
@@ -381,21 +382,21 @@ def way_back(entry: Unfinished) -> WayBack | str:
         return "the database was already changed for the new version, and no backup was taken before"
     if not entry.backup.exists():
         return f"the database was already changed for the new version, and the backup {entry.backup} is gone"
-    if new - applied or not may_have_served(entry.to_commit):
+    if new - applied or not may_have_served(ops, entry.to_commit):
         return WayBack(entry.from_commit, entry.backup)
     return "the database was already changed for the new version, and may have been used since"
 
 
-def migrations_at(commit: str) -> set[str] | None:
+def migrations_at(ops: ServerOps, commit: str) -> set[str] | None:
     """The names of the migrations `commit` has; None when git cannot say."""
-    listing = _system._git_query(["ls-tree", "--name-only", commit, f"{auto_upgrade.MIGRATIONS}/"])
+    listing = ops.git.git_query(["ls-tree", "--name-only", commit, f"{auto_upgrade.MIGRATIONS}/"])
     if listing is None or listing.returncode != 0 or not isinstance(listing.stdout, str) or not listing.stdout.strip():
         return None
     names = [Path(path) for path in listing.stdout.split()]
     return {path.stem for path in names if path.suffix == ".py" and path.name[:1].isdigit()}
 
 
-def remove_leftover_migrations(commit: str) -> None:
+def remove_leftover_migrations(ops: ServerOps, commit: str) -> None:
     """After a reset to `commit`: the migrations of the other versions this
     upgrade had to do with. If a power cut damaged git's index, git may not
     know them as its own and leave them, and a server refuses to start beside
@@ -404,24 +405,24 @@ def remove_leftover_migrations(commit: str) -> None:
     while entry is not None:
         others |= {entry.from_commit, entry.to_commit, *entry.failed}
         entry = _parse(entry.earlier)
-    wanted = migrations_at(commit) if others else None
+    wanted = migrations_at(ops, commit) if others else None
     if wanted is None:
         return
     for other in others:
-        for name in (migrations_at(other) or set()) - wanted:
+        for name in (migrations_at(ops, other) or set()) - wanted:
             (_system.SERVER_DIR / auto_upgrade.MIGRATIONS / f"{name}.py").unlink(missing_ok=True)
 
 
-def whats_missing(current_commit: str | None) -> str | None:
+def whats_missing(ops: ServerOps, current_commit: str | None) -> str | None:
     """Why a server whose checkout is on the latest version is still not on
     it, or None. For upgrades killed without a journal: by a CLI from
     before there was one, or not by `system upgrade` at all."""
     applied = auto_upgrade._applied_migrations()
-    wanted = migrations_at(current_commit) if current_commit and applied is not None else None
+    wanted = migrations_at(ops, current_commit) if current_commit and applied is not None else None
     pending = sorted(wanted - applied) if wanted else []
     if pending:
         return f"{len(pending)} database migration(s) have not run ({', '.join(pending)})"
-    if not answers(current_commit) and not auto_upgrade._marked_since_boot():
+    if not answers(ops, current_commit) and not auto_upgrade._marked_since_boot():
         return "the server is not answering as that version"
     return None
 
@@ -450,16 +451,16 @@ def remove_stale_git_locks(killed: bool) -> None:
             pass  # git then says what is wrong
 
 
-def mend_index() -> None:
+def mend_index(ops: ServerOps) -> None:
     """A power cut can leave git's index cut short, and then every git
     command refuses, a fetch too. Make it again from HEAD, so that git still
     knows which files are its own to remove. Then have it compare the files:
     a reset rewrites those it is not sure of, and for a newer pyproject.toml
     uv builds the server again as it starts, which needs a network."""
-    listing = _system._git_query(["ls-files"])
+    listing = ops.git.git_query(["ls-files"])
     if listing is not None and listing.returncode != 0:
-        _system._git_query(["read-tree", "HEAD"])
-        _system._git_query(["update-index", "-q", "--refresh"])
+        ops.git.git_query(["read-tree", "HEAD"])
+        ops.git.git_query(["update-index", "-q", "--refresh"])
 
 
 # Last, as in auto_upgrade.py: system.py imports this module at its top.

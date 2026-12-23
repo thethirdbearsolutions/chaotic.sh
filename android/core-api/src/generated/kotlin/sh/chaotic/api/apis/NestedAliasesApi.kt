@@ -382,15 +382,16 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/projects/{project_id}/sprints
         * List Project Sprints
-        * List a project&#39;s sprints (CHT-1223). Replaces &#x60;&#x60;GET /sprints?project_id&#x3D;...&#x60;&#x60;.  &#x60;&#x60;sprint_status&#x60;&#x60; filters by status (e.g. &#x60;&#x60;active&#x60;&#x60;); dropping it silently made callers like &#x60;&#x60;chaotic sprint transactions&#x60;&#x60; (no-arg) resolve the wrong sprint (CHT-1295).
+        * List a project&#39;s sprints (CHT-1223). Replaces &#x60;&#x60;GET /sprints?project_id&#x3D;...&#x60;&#x60;.  &#x60;&#x60;status&#x60;&#x60; filters by status (e.g. &#x60;&#x60;active&#x60;&#x60;) and may be repeated, as on every list; &#x60;&#x60;sprint_status&#x60;&#x60; is its older name here, for one value, and counts only without &#x60;&#x60;status&#x60;&#x60; (CHT-2483). Dropping it silently made callers like &#x60;&#x60;chaotic sprint transactions&#x60;&#x60; (no-arg) resolve the wrong sprint (CHT-1295).
          * @param projectId  
          * @param sprintStatus  (optional)
          * @param skip How many rows to skip before the page. (optional, default to 0)
          * @param limit The most rows to return. (optional, default to 100)
+         * @param status  (optional)
          * @return kotlin.collections.List<SprintResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listProjectSprintsApiProjectsProjectIdSprintsGet(projectId: kotlin.String, sprintStatus: SprintStatus? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 100): HttpResponse<kotlin.collections.List<SprintResponse>> {
+        open suspend fun listProjectSprintsApiProjectsProjectIdSprintsGet(projectId: kotlin.String, sprintStatus: SprintStatus? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 100, status: kotlin.collections.List<SprintStatus>? = null): HttpResponse<kotlin.collections.List<SprintResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -401,6 +402,7 @@ import io.ktor.http.ParametersBuilder
             sprintStatus?.apply { localVariableQuery["sprint_status"] = listOf("$sprintStatus") }
             skip?.apply { localVariableQuery["skip"] = listOf("$skip") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
+            status?.apply { localVariableQuery["status"] = toMultiValue(this, "multi") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 

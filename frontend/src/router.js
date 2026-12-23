@@ -96,7 +96,7 @@ export function getValidViews() {
 // Views that read getCurrentProject()/getCurrentView() to scope their data
 // and so should round-trip ?project= in the URL (CHT-1211 item 5). Every
 // one follows the sidebar's project switcher (CHT-2058).
-const viewsWithProject = ['issues', 'query', 'board', 'sprints', 'epics', 'documents', 'rituals', 'my-issues'];
+const viewsWithProject = ['issues', 'query', 'board', 'sprints', 'epics', 'documents', 'rituals', 'my-issues', 'owners'];
 
 // The sidebar section each detail route belongs to, keyed by the first URL
 // segment (CHT-1752). Used only when a detail page is the first page loaded:
@@ -114,7 +114,7 @@ const detailRouteSection = {
 // Views with no sidebar item of their own, and the item that stands for
 // them (CHT-2076): Board is the Issues list in another layout, and the
 // rituals route opens Project settings, reached from Projects.
-const navItemFor = { board: 'issues', rituals: 'projects' };
+const navItemFor = { board: 'issues', rituals: 'projects', owners: 'people' };
 
 /**
  * The address of `view`, for a plain click (navigateTo) and for a link's

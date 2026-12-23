@@ -1890,6 +1890,12 @@ def whoami():
     console.print(f"[bold]Config:[/bold] {esc(config_file)}", soft_wrap=True)
 
 
+def json_option(f):
+    """Does nothing: every command has --json already (CHT-2470). Kept so
+    that a branch written before that still loads when it lands."""
+    return f
+
+
 # Register command modules and system commands
 from .commands import label as _label_mod, agent as _agent_mod
 from .commands import config_cmd as _config_mod, profile_cmd as _profile_mod
@@ -1903,6 +1909,7 @@ from .commands import await_cmd as _await_mod
 from .commands import mcp_cmd as _mcp_mod
 from .commands import inbox_cmd as _inbox_mod
 from .commands import quota_cmd as _quota_mod
+from .commands import owner_cmd as _owner_mod
 from .commands import pace_cmd as _pace_mod
 from .commands import template_cmd as _template_mod
 from .commands import wake_cmd as _wake_mod
@@ -1923,6 +1930,7 @@ _await_mod.register(cli)
 _mcp_mod.register(cli)
 _inbox_mod.register(cli)
 _quota_mod.register(cli)
+_owner_mod.register(cli)
 _pace_mod.register(cli)
 _template_mod.register(cli)
 _wake_mod.register(cli)

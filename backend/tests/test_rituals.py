@@ -142,7 +142,7 @@ class TestRitualGroupServiceValidation:
             for i, group_id in enumerate(("", "missing-group"))
         ]
         assert [r.status_code for r in responses] == [400, 400], [r.text for r in responses]
-        assert responses[0].json() == {"detail": "Ritual group '' not found in this project"}
+        assert responses[0].json()["detail"] == "Ritual group '' not found in this project"
 
     async def test_create_ritual_in_other_project_group(self, db, test_project, test_team):
         """Test that creating a ritual in a group from another project fails."""
@@ -208,8 +208,8 @@ class TestRitualGroupServiceValidation:
         ), test_project.id)
         with pytest.raises(ValueError, match="must share a trigger"):
             await service.update(second, RitualUpdate(trigger=RitualTrigger.TICKET_CLAIM))
-        with pytest.raises(ValueError, match="trigger cannot be null"):
-            await service.update(second, RitualUpdate(trigger=None))
+        kept = await service.update(second, RitualUpdate(trigger=None))
+        assert kept.trigger == RitualTrigger.EVERY_SPRINT
 
         # Compatible moves are fine: a ticket group takes the loose ticket
         # ritual, and the only member of a group may change trigger.
