@@ -7,7 +7,9 @@ import pytest
 from app.enums import InboxEntryKind, IssueStatus, LimboType
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.services import waiting_move
+from app.services.inbox_service import InboxService
 from app.services.issue_service import IssueService
+from app.services.notices import SubIssuesDone, tell
 
 
 async def _create(client, headers, project_id, **fields):
@@ -211,35 +213,35 @@ async def _race_setup(client, auth_headers, test_project):
 
 
 def _blind_exists_check(monkeypatch):
-    """Both racers pass the service's exists check."""
+    """Both racers pass the service's check for a standing entry."""
     real_filter = OxydeInboxEntry.objects.filter
 
     class _Blind:
-        async def exists(self):
-            return False
+        async def first(self):
+            return None
 
     def blind_filter(*args, **kwargs):
-        if kwargs.get("kind") == InboxEntryKind.CHILDREN_CLOSED.name and "resolved_at" in kwargs:
+        if kwargs.get("kind") == InboxEntryKind.CHILDREN_CLOSED and "resolved_at" in kwargs:
             return _Blind()
         return real_filter(*args, **kwargs)
 
     monkeypatch.setattr(OxydeInboxEntry.objects, "filter", blind_filter)
 
 
-def _record_announcements(monkeypatch, service):
+def _record_announcements(monkeypatch):
     broadcast, pushed = [], []
-    real_broadcast, real_push = service._broadcast, service._push
+    real_announce, real_push = InboxService.announce, InboxService.push
 
-    async def record_broadcast(team_id, event, entry):
+    async def record_announce(self, entry):
         broadcast.append(entry.id)
-        await real_broadcast(team_id, event, entry)
+        await real_announce(self, entry)
 
-    async def record_push(entries, actor_id):
+    async def record_push(self, entries, actor_id):
         pushed.extend(e.id for e in entries)
-        await real_push(entries, actor_id)
+        await real_push(self, entries, actor_id)
 
-    monkeypatch.setattr(service, "_broadcast", record_broadcast)
-    monkeypatch.setattr(service, "_push", record_push)
+    monkeypatch.setattr(InboxService, "announce", record_announce)
+    monkeypatch.setattr(InboxService, "push", record_push)
     return broadcast, pushed
 
 
@@ -252,21 +254,19 @@ async def test_a_racing_second_entry_is_skipped_not_raised(client, auth_headers,
     transaction); inside one, the savepoint keeps it writable."""
     from app.db.transactions import atomic
     from app.oxyde_models.issue import OxydeIssue
-    from app.services.inbox_service import InboxService
 
     epic, parent, project = await _race_setup(client, auth_headers, test_project)
-    service = InboxService()
-    await service.notify_children_closed(parent=parent, project=project, actor_id=agent_user.id, how="was deleted")
+    await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=agent_user.id, how="was deleted"))
 
     _blind_exists_check(monkeypatch)
-    broadcast, pushed = _record_announcements(monkeypatch, service)
+    broadcast, pushed = _record_announcements(monkeypatch)
     if in_transaction:
         async with atomic():
-            await service.notify_children_closed(parent=parent, project=project, actor_id=agent_user.id, how="was deleted")
+            await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=agent_user.id, how="was deleted"))
             # The caller's transaction is still usable after the skipped insert.
             await OxydeIssue.objects.filter(id=parent.id).update(title="Still writable")
     else:
-        await service.notify_children_closed(parent=parent, project=project, actor_id=agent_user.id, how="was deleted")
+        await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=agent_user.id, how="was deleted"))
     monkeypatch.undo()
     assert [e.recipient_user_id for e in await _entries(epic["id"])] == [test_user.id]
     assert (broadcast, pushed) == ([], [])
@@ -280,18 +280,16 @@ async def test_a_skipped_duplicate_keeps_the_new_entry_beside_it(client, auth_he
     entry is written and announced, the owner's duplicate is skipped."""
     from app.oxyde_models.issue import OxydeIssue
     from app.oxyde_models.user import OxydeUser
-    from app.services.inbox_service import InboxService
 
     await OxydeUser.objects.filter(id=agent_user.id).update(parent_user_id=test_user.id)
     epic, parent, project = await _race_setup(client, auth_headers, test_project)
-    service = InboxService()
-    await service.notify_children_closed(parent=parent, project=project, actor_id=None, how="was deleted")
+    await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=None, how="was deleted"))
     await OxydeIssue.objects.filter(id=parent.id).update(assignee_id=agent_user.id)
     parent = await OxydeIssue.objects.get(id=parent.id)
 
     _blind_exists_check(monkeypatch)
-    broadcast, pushed = _record_announcements(monkeypatch, service)
-    await service.notify_children_closed(parent=parent, project=project, actor_id=None, how="was deleted")
+    broadcast, pushed = _record_announcements(monkeypatch)
+    await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=None, how="was deleted"))
     monkeypatch.undo()
     entries = await _entries(epic["id"])
     assert sorted(e.recipient_user_id for e in entries) == sorted([test_user.id, agent_user.id])
@@ -303,7 +301,6 @@ async def test_a_skipped_duplicate_keeps_the_new_entry_beside_it(client, auth_he
 async def test_another_constraint_failure_still_raises(client, auth_headers, test_project, monkeypatch, db):
     """Review 1: only the unique index is a skipped duplicate."""
     from oxyde import IntegrityError
-    from app.services.inbox_service import InboxService
 
     _epic, parent, project = await _race_setup(client, auth_headers, test_project)
 
@@ -312,7 +309,7 @@ async def test_another_constraint_failure_still_raises(client, auth_headers, tes
 
     monkeypatch.setattr(OxydeInboxEntry.objects, "create", fk_failure)
     with pytest.raises(IntegrityError):
-        await InboxService().notify_children_closed(parent=parent, project=project, actor_id=None, how="was deleted")
+        await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=None, how="was deleted"))
 
 
 @pytest.mark.asyncio

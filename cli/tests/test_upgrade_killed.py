@@ -428,7 +428,8 @@ class TestWhatAFailedRollbackSays:
         out = _flat(result.output)
         assert "is damaged" in out and "was not touched" in out
         assert "Your data is safe" not in out and "system upgrade --yes" not in out
-        assert ("backup --restore 0'" in out) == older and ("There is no older backup" in out) == (not older)
+        assert ("backup --restore 0'" in out) == older and ("there is no older backup" in out) == (not older)
+        assert ("backup --restore 1 --even-if-damaged'" in out) == (not older)
 
 
 class TestNoWriteIsLost:

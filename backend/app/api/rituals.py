@@ -45,6 +45,7 @@ from app.services.team_service import TeamService
 from app.services.sprint_service import SprintService
 from app.enums import ApprovalMode, RitualTrigger, ActivityType
 from app.services.principals import fill_principals, load_principals
+from app.services.notices import NothingToDecide, try_to_tell
 from app.websocket import broadcast_attestation_event
 
 # Idempotency-Key on the app's writes (CHT-1621): the @idempotent routes.
@@ -440,11 +441,7 @@ async def force_clear_ticket_limbo(
 
     # Nothing on the ticket waits on a decision now: settle the gate and
     # review inbox entries, so a syncing client drops them (CHT-1607).
-    try:
-        from app.services.inbox_service import InboxService
-        await InboxService().resolve_for_issue(issue_id, decisions_only=True)
-    except Exception:
-        logger.exception("Failed to resolve inbox entries after force-clear issue=%s", issue_id)
+    await try_to_tell(NothingToDecide(issue_id=issue_id))
 
     return {
         "message": f"Cleared {len(limbo_records)} ticket limbo record(s)",
