@@ -2341,6 +2341,9 @@ def verify_deployed_commit(
         time.sleep(1)
 
 
+_INDEX_IS_DAMAGED = re.compile(r"index file (smaller than expected|corrupt)|bad index file|bad signature 0x")
+
+
 def checkout_version(version: str, force: bool = False) -> tuple[bool, str]:
     """Checkout a specific version (tag, branch, or commit).
 
@@ -2357,11 +2360,14 @@ def checkout_version(version: str, force: bool = False) -> tuple[bool, str]:
                 run_command(reset, cwd=SERVER_DIR, own_group=True)
             except subprocess.CalledProcessError as e:
                 # A power cut can leave git's index cut short, which git
-                # refuses. The reset writes it anew (CHT-2369).
-                if "index file" not in f"{e.stderr}{e.stdout}":
+                # refuses. Make it again from HEAD, so that git still knows
+                # which files are its own to remove (CHT-2369).
+                if not _INDEX_IS_DAMAGED.search(f"{e.stderr}{e.stdout}"):
                     raise
                 (SERVER_DIR / ".git" / "index").unlink(missing_ok=True)
+                run_command(["git", "read-tree", "HEAD"], cwd=SERVER_DIR)
                 run_command(reset, cwd=SERVER_DIR, own_group=True)
+            upgrade_journal.remove_leftover_migrations(version)
         else:
             run_command(["git", "checkout", version], cwd=SERVER_DIR)
         return True, ""
@@ -4527,7 +4533,8 @@ def _leave_new_version(unfinished: "upgrade_journal.Unfinished", why: str, port:
             "To go back all the same, losing what was written since: 'chaotic system stop', "
             f"'git reset --hard {esc(unfinished.from_commit)}' in {esc(SERVER_DIR)}, 'just sync' there, "
             f"'chaotic system backup --restore {esc(unfinished.backup.name)}', then 'chaotic system start'.")
-    console.print("Once there is a newer version, 'chaotic system upgrade' moves on to it.")
+    console.print("Once there is a newer version, 'chaotic system upgrade' moves on to it "
+                  "(with --version origin/<branch> if this server follows a branch).")
     if not start_service():
         console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
     _print_service_state(port, host)
@@ -4898,15 +4905,20 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     if unfinished is not None:
         if upgrade_journal.should_undo(unfinished):
             _finish_rollback(unfinished, yes)
-        if upgrade_journal.is_stuck(unfinished, current_commit) and auto_upgrade.fetch(target_version):
-            newer = resolve_commit(target_version or get_latest_version() or "origin/main")
+        if upgrade_journal.is_stuck(unfinished, current_commit) and auto_upgrade.started_after_all(current_commit):
+            unfinished = upgrade_journal.find(current_commit)  # it was only down
+    if unfinished is not None:
+        if upgrade_journal.is_stuck(unfinished, current_commit):
+            newer = None
+            if auto_upgrade.fetch(target_version):
+                newer = resolve_commit(target_version or get_latest_version() or "origin/main")
             if (newer and upgrade_direction(current_commit, newer) == "forward"
                     and not (auto_upgrade.unattended() and newer in unfinished.failed)):
                 console.print(f"[yellow]An earlier upgrade to {esc(describe_commit(unfinished.to_commit))} was cut "
                               "short, and that version does not work. Moving on to a newer one.[/yellow]")
                 superseded, unfinished = unfinished, None
             else:
-                auto_upgrade.nothing_newer(unfinished.to_commit)
+                auto_upgrade.nothing_newer()
     if unfinished is not None:
         console.print(f"[yellow]An earlier upgrade to {esc(describe_commit(unfinished.to_commit))} was cut short. "
                       "Finishing it.[/yellow]")

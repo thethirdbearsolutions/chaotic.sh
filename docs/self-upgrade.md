@@ -97,8 +97,8 @@ fails if it changes existing data and says it does not, or says nothing.
   and without that file the backup does not go back by itself: the new
   version stays, even one that starts but does not work, and the command says
   how to go back by hand. The next upgrade, nightly or by hand, takes a newer
-  version as soon as there is one. The nightly run never starts one again that
-  it has seen fail. When an upgrade fails its last check, the database it replaces is
+  version as soon as there is one. Until then the nightly run only tries to
+  start the one it has seen fail; it does not upgrade to it again. When an upgrade fails its last check, the database it replaces is
   kept as a backup and named.
 - **The version that does the repair must know how.** The first upgrade to a
   version with this repair is still run by the older command, and an older

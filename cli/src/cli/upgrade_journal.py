@@ -366,6 +366,23 @@ def migrations_at(commit: str) -> set[str] | None:
     return {path.stem for path in names if path.suffix == ".py" and path.name[:1].isdigit()}
 
 
+def remove_leftover_migrations(commit: str) -> None:
+    """After a reset to `commit`: the migrations of the other versions this
+    upgrade had to do with. If a power cut damaged git's index, git may not
+    know them as its own and leave them, and a server refuses to start beside
+    a migration it has not run."""
+    entry, others = read(), set()
+    while entry is not None:
+        others |= {entry.from_commit, entry.to_commit, *entry.failed}
+        entry = _parse(entry.earlier)
+    wanted = migrations_at(commit) if others else None
+    if wanted is None:
+        return
+    for other in others:
+        for name in (migrations_at(other) or set()) - wanted:
+            (_system.SERVER_DIR / auto_upgrade.MIGRATIONS / f"{name}.py").unlink(missing_ok=True)
+
+
 def whats_missing(current_commit: str | None) -> str | None:
     """Why a server whose checkout is on the latest version is still not on
     it, or None. For upgrades killed without a journal: by a CLI from

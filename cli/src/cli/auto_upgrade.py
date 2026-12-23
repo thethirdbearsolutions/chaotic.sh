@@ -281,10 +281,19 @@ def failed_before(commit: str) -> bool:
     return _run is not None and _run.failed["failed_commit"] == commit
 
 
-def nothing_newer(commit: str) -> None:
+def started_after_all(commit: str) -> bool:
+    """Unattended: whether all a version that does not answer needed was a
+    start. By hand, the upgrade that follows starts it."""
+    if _run is None:
+        return False
+    _run.answering = _system.start_service() and _answers_as(commit)
+    return _run.answering
+
+
+def nothing_newer() -> None:
     """The version on the server does not work, going back would lose data,
-    and there is no other to move to. Returns if all it took was a start."""
-    if _run is not None and not (_system.start_service() and _answers_as(commit)):
+    and there is no other to move to, or none can be fetched."""
+    if _run is not None:
         _stop("held", "The version on it was tried and does not work, and going back would lose data. A newer version "
                       "will be taken. To try this one again, run `chaotic system upgrade --yes` on the server.")
 

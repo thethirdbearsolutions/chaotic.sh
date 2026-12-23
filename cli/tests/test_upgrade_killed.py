@@ -19,6 +19,7 @@ from test_service_stop_start import _COMMITS, _flat, _upgrade
 from test_upgrade_lock import holder_with_a_child  # noqa: F401
 
 OLD, NEW = _COMMITS
+_migrations_at = upgrade_journal.migrations_at
 MIGRATIONS = {OLD: {"0001"}, NEW: {"0001", "0002"}}
 
 
@@ -472,6 +473,18 @@ class TestAStuckVersion:
         assert _checkouts(m) == ["fixed"]
         assert upgrade_journal.read() is None
 
+    def test_one_that_never_ran_is_finished_first(self, database, backup):
+        database("0001", "0002")
+        _killed(CHANGING, backup, served=True)
+        _, m = self._upgrade_by_hand()
+        assert _checkouts(m) == [NEW]
+
+    def test_by_hand_a_newer_one_that_failed_may_be_tried_again(self, database, backup):
+        database("0001", "0002")
+        _killed(STARTING, backup, served=True, failed=[NEW, "fixed"])
+        _, m = self._upgrade_by_hand()
+        assert _checkouts(m) == ["fixed"]
+
     def test_without_one_it_is_tried_again(self, database, backup):
         database("0001", "0002")
         _killed(STARTING, backup, served=True, failed=[NEW])
@@ -626,6 +639,7 @@ class TestTheNightlyRun:
         with patch.object(auto_upgrade, "check_holds"):
             self._tonight(resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
                           is_ancestor=dict(side_effect=lambda older, newer: older == NEW),
+                          health_check=dict(return_value=False),
                           checkout_version=dict(side_effect=[(False, "No space"), (True, "")]))
         assert upgrade_journal.read().backup == backup
 
@@ -644,7 +658,7 @@ class TestTheNightlyRun:
                                    resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref))
         assert _checkouts(m) == [NEW]
 
-    @pytest.mark.parametrize("newest, went_to", [("fixed", "fixed"), (NEW, NEW)])
+    @pytest.mark.parametrize("newest, went_to", [("fixed", ["fixed"]), (NEW, [])])
     def test_when_that_cannot_be_undone_a_newer_version_is_taken(self, database, backup, newest, went_to):
         database("0001", "0002")
         _killed(STARTING, backup, served=True)
@@ -652,8 +666,36 @@ class TestTheNightlyRun:
         with patch.object(auto_upgrade, "check_holds"):
             _, m, _, record = self._tonight(resolve_commit=dict(side_effect=lambda ref: newest if "/" in ref else ref),
                                             is_ancestor=dict(side_effect=lambda older, newer: older == NEW))
-        assert _checkouts(m) == [went_to], record
+        assert _checkouts(m) == went_to, record
         m["restore_backup"].assert_not_called()
+
+    def _stuck(self, database, backup, **overrides):
+        database("0001", "0002")
+        _killed(STARTING, backup, served=True, failed=[NEW])
+        return self._tonight(resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
+                             is_ancestor=dict(side_effect=lambda older, newer: older == NEW), **overrides)
+
+    def test_one_that_was_only_down_is_started(self, database, backup):
+        """And not kept down because the newer one is held."""
+        def held(_):
+            raise SystemExit(0)
+        with patch.object(auto_upgrade, "check_holds", side_effect=held):
+            _, m, _, _ = self._stuck(database, backup)
+        m["start_service"].assert_called_once()
+        m["stop_service"].assert_not_called()
+        assert upgrade_journal.read() is None
+
+    def test_without_a_network_one_that_failed_is_not_upgraded_to_again(self, database, backup):
+        with patch.object(auto_upgrade, "fetch", return_value=False):
+            _, m, _, record = self._stuck(database, backup, health_check=dict(return_value=False))
+        assert (_checkouts(m), record["outcome"]) == ([], "held")
+        m["stop_service"].assert_not_called()
+
+    def test_it_looks_for_a_newer_one(self, database, backup):
+        with patch.object(auto_upgrade, "fetch", return_value=True) as fetch, patch.object(auto_upgrade, "check_holds"):
+            _, m, _, _ = self._stuck(database, backup, health_check=dict(return_value=False))
+        assert fetch.call_args_list[0].args == ("origin/deploy/live",)
+        assert _checkouts(m)[0] == "newest"
 
     def test_leaves_one_stopped_by_hand_alone(self, database, backup):
         database("0001", "0002")
@@ -723,11 +765,53 @@ class TestGitCutShort:
         monkeypatch.setattr(system, "SERVER_DIR", server)
         return server
 
-    def test_an_index_lost_to_a_power_cut_is_made_again(self, server):
-        (server / ".git" / "index").write_bytes(b"")
+    @pytest.fixture
+    def versions(self, server, monkeypatch):
+        """The checkout is on the newer one, which adds a migration."""
+        monkeypatch.setattr(system, "_git_query", lambda args: subprocess.run(
+            ["git", *args], cwd=server, capture_output=True, text=True))
+        monkeypatch.setattr(upgrade_journal, "migrations_at", _migrations_at)
+        git = ["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-C", str(server)]
+        added = server / "backend" / "migrations" / "0002_new.py"
+        added.parent.mkdir(parents=True)
+        for name, path in (("two", added.with_name("0001_old.py")), ("three", added)):
+            path.write_text("")
+            if name == "three":
+                (server / "new.py").write_text("")
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-qm", name], check=True)
+        old, new = (subprocess.run([*git, "rev-parse", ref], capture_output=True, text=True).stdout.strip()
+                    for ref in ("HEAD~1", "HEAD"))
+        upgrade_journal._write(Unfinished(old, new, None, ROLLING_BACK, 0))
+        return old, new
+
+    @pytest.mark.parametrize("index", [b"", b"x" * 60])
+    def test_an_index_lost_to_a_power_cut_is_made_again(self, server, versions, index):
+        """And nothing of the newer version stays behind: a server refuses to
+        start beside a migration it has not run."""
+        (server / ".git" / "index").write_bytes(index)
         (server / "a").write_text("half")
-        assert system.checkout_version("HEAD", force=True) == (True, "")
+        assert system.checkout_version(versions[0], force=True) == (True, "")
         assert (server / "a").read_text() == "1"
+        assert not (server / "new.py").exists()
+        assert [p.name for p in (server / "backend" / "migrations").iterdir()] == ["0001_old.py"]
+
+    def test_nor_when_git_does_not_notice(self, server, versions):
+        """HEAD is on the old version already, with the newer one's files."""
+        git = ["git", "-C", str(server)]
+        left = server / "backend" / "migrations" / "0002_new.py"
+        subprocess.run([*git, "reset", "-q", "--hard", versions[0]], check=True)
+        left.write_text("")
+        own = left.with_name("0009_somebody_s.py")
+        own.write_text("")
+        assert system.checkout_version(versions[0], force=True)[0]
+        assert not left.exists() and own.exists()
+
+    def test_another_error_does_not_cost_the_index(self, server):
+        error = subprocess.CalledProcessError(128, "git", "", "error: Could not write new index file.")
+        with patch.object(system, "run_command", side_effect=error):
+            assert system.checkout_version("HEAD", force=True)[0] is False
+        assert (server / ".git" / "index").exists()
 
     def test_locks_of_a_git_that_was_killed_go(self, server, monkeypatch):
         ref = server / ".git" / "refs" / "remotes" / "origin" / "main.lock"
