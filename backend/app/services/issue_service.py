@@ -155,8 +155,6 @@ _PARENT_WALK_LIMIT = 1000
 # Statuses after which a ticket is closed (done or abandoned).
 CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 
-# The reason an INTENT_CANCELED row gives when its ticket was canceled
-# (CHT-2193); the feeds show it after "Canceled the pending close".
 # SQL: nothing has happened to issue ``i``'s status or assignee since a
 # lapsed lease released it.
 _LEASE_LAPSED = """(
@@ -510,8 +508,6 @@ class IssueService:
         """May ``user_id`` be assigned work in ``project_id`` now? The
         API's assignee rule (``is_eligible_project_member``, CHT-1830)."""
         from app.api.deps import is_eligible_project_member
-        from app.oxyde_models.project import OxydeProject
-        from app.oxyde_models.user import OxydeUser
 
         project = await OxydeProject.objects.get_or_none(id=project_id)
         if project is None:
