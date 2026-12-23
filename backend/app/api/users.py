@@ -124,8 +124,9 @@ async def delete_my_avatar(current_user: CurrentUser, _app_session: NotAppSessio
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 @writes("account.manage")
 async def delete_me(current_user: CurrentUser, _app_session: NotAppSession):
-    """Delete the current user and their agents. Refused (409) when the
-    user or any of their agents authored anything, or a non-agent row
+    """Delete the current user and their agents. An agent that authored
+    work, or that they inherited, passes to its team's first owner instead
+    (CHT-2353). Refused (409) when the user authored anything, or a non-agent row
     names the user as its parent (CHT-1467), or the user is a team's only
     owner (CHT-1865): transfer ownership or delete the team first."""
     if current_user.is_agent:
