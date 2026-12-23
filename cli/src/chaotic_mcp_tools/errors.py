@@ -1,7 +1,7 @@
 """The one MCP error envelope (CHT-1350, ADR-0006) and the three exception
 types a ``Backend`` adapter raises so the shared boundary can build it.
 
-``{"error": {"message": str, "error_code"?: str, "http_status"?: int, ...}}``
+``{"error": {"message": str, "error_code": str, "http_status"?: int, ...}}``
 -- ``message`` is always a human/agent readable sentence; everything else
 is additive structure a caller can switch on without parsing prose.
 Identical on both transports because it is built in exactly one place.
@@ -139,6 +139,8 @@ def backend_error_payload(e: BackendError) -> dict:
         }
     else:
         payload = {"message": e.message if e.message is not None else str(detail)}
+    # Always one to switch on (CHT-2536).
+    payload["error_code"] = payload.get("error_code") or code_for_status(e.http_status)
     if e.http_status is not None:
         payload.setdefault("http_status", e.http_status)
     return payload

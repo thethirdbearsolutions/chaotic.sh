@@ -497,46 +497,19 @@ def fetch_all_comments(issue_id: str) -> list:
             return comments
 
 
-def resolve_label_id(label_value: str, team_id: str) -> str:
-    """Resolve a label value to a label ID.
-
-    Resolution order (first match wins):
-    1. Full UUID → passed through
-    2. Label name → matched case-insensitively
-    3. UUID prefix → matched against team labels
-
-    Raises ClickException on ambiguity or not found.
-    """
-    # Fetch all labels for resolution: the API default page is 100, and a
-    # real label past it would surface as "no label matching 'x'" -- a
-    # false negative that reads like user error (CHT-1351, CHT-1711).
+def resolve_label_ids(names, team_id: str) -> list[str]:
+    """The ids of the team's labels that `names` mean, in order: one rule
+    with the MCP tools (CHT-2231). Every page is read, or a label past the
+    first would be "not found" (CHT-1351, CHT-1711)."""
     labels = fetch_all_labels(team_id)
     if not labels:
         raise click.ClickException("No labels exist. Create one with 'chaotic label create'.")
+    return [_found(lookup.find_label, labels, name)["id"] for name in names]
 
-    # Try exact ID match first
-    exact = [l for l in labels if l["id"] == label_value]
-    if exact:
-        return exact[0]["id"]
 
-    # Try matching by name (case-insensitive, with null-safety)
-    name_matches = [l for l in labels if (l.get("name") or "").lower() == label_value.lower()]
-    if len(name_matches) == 1:
-        return name_matches[0]["id"]
-    if len(name_matches) > 1:
-        names = "\n".join(f"  {l['id']}  ({l['name']})" for l in name_matches)
-        raise click.ClickException(f"Ambiguous label name '{label_value}'. Matches:\n{names}")
-
-    # Try UUID prefix match
-    prefix_matches = [l for l in labels if l["id"].startswith(label_value)]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]["id"]
-    if len(prefix_matches) > 1:
-        names = "\n".join(f"  {l['id']}  ({l.get('name', 'Unnamed')})" for l in prefix_matches)
-        raise click.ClickException(f"Ambiguous label ID prefix '{label_value}'. Matches:\n{names}")
-
-    # No match found
-    raise click.ClickException(f"Label '{label_value}' not found. Use 'chaotic label list' to see available labels.")
+def resolve_label_id(label_value: str, team_id: str) -> str:
+    """The id of the one label `label_value` means."""
+    return resolve_label_ids([label_value], team_id)[0]
 
 
 def resolve_team_id(team_value: str) -> str:

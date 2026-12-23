@@ -1294,7 +1294,7 @@ class TestUpdateAssignee:
         update, resolve = self._update(cli_runner, "--assignee", "Ada", "--status", "todo")
         update.assert_called_once_with("i1", assignee_id="u1", status="todo")
         # Looked up in the issue's own team, not the current one.
-        resolve.assert_called_once_with("Ada", "t2")
+        resolve.assert_called_once_with("Ada", "t2", "other")
 
     def test_unassigned_clears_it(self, cli_runner):
         update, resolve = self._update(cli_runner, "--assignee", "Unassigned")

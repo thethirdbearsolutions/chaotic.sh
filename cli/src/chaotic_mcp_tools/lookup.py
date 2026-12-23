@@ -1,4 +1,4 @@
-"""Which document, sprint or project a value means, among the ones the
+"""Which document, sprint, project or label a value means, among the ones the
 caller can see: one rule and one set of words (CHT-2486).
 
 The CLI (and through it ``chaotic mcp``) and the hosted server fetch their
@@ -84,6 +84,26 @@ def find_sprint(sprints, value: str):
     if found is None:
         known = _listed([_get(s, "name") for s in sprints]) or "none"
         raise LookupFailed(f"Sprint '{value}' not found in this project. Sprints here: {known}.")
+    return found
+
+
+def find_label(labels, value: str):
+    """By id, name, then the start of an id. Labels whose names differ only
+    in case are never told apart by it: which of them was meant is a guess,
+    so the name is refused (CHT-2231)."""
+    value = value.strip()
+    if not value:
+        raise LookupFailed("A label name or id is blank.")
+    if not labels:
+        raise NotFound("No labels exist in this team yet.")
+    found = (
+        _only(_by_id(labels, value), "label ID", value, "name")
+        or _only(_called(labels, value, "name"), "label name", value, "name")
+        or _only(_by_prefix(labels, value), "label ID prefix", value, "name")
+    )
+    if found is None:
+        known = _listed(sorted(_get(label, "name") for label in labels))
+        raise NotFound(f"Label '{value}' not found in this team. Available: {known}.")
     return found
 
 

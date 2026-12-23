@@ -293,14 +293,18 @@ def handle_error(f):
     return wrapper
 
 
-def resolve_assignee_id(assignee_value: str, team_id: str | None = None) -> str:
+def resolve_assignee_id(assignee_value: str, team_id: str | None = None, project_id: str | None = None) -> str:
     """Resolve an assignee string to a user/agent ID, among the members
     and agents of ``team_id`` (the current team when not given)."""
-    return resolve_teammate(assignee_value, team_id).id
+    return resolve_teammate(assignee_value, team_id, project_id).id
 
 
-def resolve_teammate(assignee_value: str, team_id: str | None = None) -> names.Teammate:
-    """``resolve_assignee_id``, with who it is, to name them in a prompt."""
+def resolve_teammate(assignee_value: str, team_id: str | None = None,
+                     project_id: str | None = None) -> names.Teammate:
+    """``resolve_assignee_id``, with who it is, to name them in a prompt.
+    ``project_id``, when work there is being given: a name means an agent
+    confined to another project only if nobody else has it, since the
+    server would refuse that agent (CHT-2495)."""
     if not assignee_value:
         raise click.ClickException("Assignee is required.")
 
@@ -314,6 +318,8 @@ def resolve_teammate(assignee_value: str, team_id: str | None = None) -> names.T
             "No team selected. Run 'chaotic team use <team_id>' first."
         )
 
+    agents = client.get_team_agents(team_id)
+    elsewhere = {a["id"] for a in agents if project_id and a.get("agent_project_id") not in (None, project_id)}
     everyone = [
         names.Teammate(
             id=member.get("user_id") or member.get("id"),
@@ -323,9 +329,9 @@ def resolve_teammate(assignee_value: str, team_id: str | None = None) -> names.T
             active=member.get("is_active", True),
         )
         for member in client.get_team_members(team_id)
-    ] + [agent_teammate(agent) for agent in client.get_team_agents(team_id)]
+    ] + [agent_teammate(agent) for agent in agents]
     # The rule every surface shares: whoever is here now (CHT-2408).
-    matches = names.find(everyone, assignee_value)
+    matches = names.find(everyone, assignee_value, prefer=lambda t: t.here and t.id not in elsewhere)
     if not matches:
         raise click.ClickException(
             f"Assignee not found: '{assignee_value}'. Use a user/agent ID, name, @handle, email, or 'me'."
