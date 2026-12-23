@@ -3,6 +3,7 @@ import sys
 
 import click
 import httpx
+from chaotic_mcp_tools.shapes import with_budget_state
 from rich.panel import Panel
 from ..markup import Table, esc
 
@@ -36,6 +37,7 @@ def _parse_budget_amount(value):
 
 def _print_budget_panel(result):
     """Render the read-only budget breakdown panel for a sprint."""
+    result = with_budget_state(result)
     name = result["name"]
     budget = result.get("budget")
     spent = result.get("points_spent", 0)
@@ -52,11 +54,10 @@ def _print_budget_panel(result):
         ))
         return
 
-    remaining = budget - spent
-    if remaining < 0:
-        status_markup = f"Arrears: [red]{esc(abs(remaining))} points over budget[/red]\nStatus: [red bold]BLOCKED - close sprint to continue[/red bold]"
+    if result["in_arrears"]:
+        status_markup = f"Arrears: [red]{esc(result['arrears_by'])} points over budget[/red]\nStatus: [red bold]BLOCKED - close sprint to continue[/red bold]"
     else:
-        status_markup = f"Remaining: {esc(remaining)} points\nStatus: [green]OK[/green]"
+        status_markup = f"Remaining: {esc(result['points_remaining'])} points\nStatus: [green]OK[/green]"
 
     console.print(Panel(
         f"[bold]{esc(name)}[/bold]\n"
@@ -378,16 +379,16 @@ def register(cli):
             active = _client().get_current_sprint(project_id)
         except Exception:
             return result
+        state = with_budget_state(active)
         budget = active.get("budget")
         spent = active.get("points_spent") or 0
         # "No longer in arrears" only when the closed sprint was: on a
         # project that never went over budget it read as if something had
         # been wrong (CHT-2216).
-        closed_budget = result.get("budget")
-        was_in_arrears = closed_budget is not None and (result.get("points_spent") or 0) > closed_budget
+        was_in_arrears = with_budget_state(result)["in_arrears"]
         if budget is None:
             console.print(f"Now active: '{esc(active.get('name'))}' (no budget).")
-        elif spent > budget:
+        elif state["in_arrears"]:
             console.print(
                 f"[red]Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points), "
                 f"which is itself over budget.[/red]"
@@ -396,7 +397,7 @@ def register(cli):
             console.print(
                 f"Now active: '{esc(active.get('name'))}' ({esc(spent)}/{esc(budget)} points)."
             )
-        if was_in_arrears and (budget is None or spent <= budget):
+        if was_in_arrears and not state["in_arrears"]:
             console.print(f"{esc(key)} is no longer in arrears.")
         return {**result, "active_sprint": active}
 

@@ -21,6 +21,7 @@ from app.enums import IssueStatus, SprintStatus
 from app.oxyde_models.issue import OxydeBudgetTransaction, OxydeIssue
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
+from app.services import sprint_gate
 from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
 from app.services.sprint_service import SprintService
@@ -340,8 +341,8 @@ async def test_close_with_no_active_sprint_is_logged(db, test_project, test_user
         number=2, title="orphan close", estimate=1, creator_id=test_user.id,
     )
 
-    with caplog.at_level(logging.WARNING, logger="app.services.issue_service"):
-        await IssueService()._deduct_from_sprint_budget(issue, test_user.id)
+    with caplog.at_level(logging.WARNING, logger="app.services.sprint_gate"):
+        await IssueService()._charge_sprint(issue, test_user.id)
 
     assert any(
         "no active one" in r.getMessage() and "charged to a new one" in r.getMessage()
@@ -360,8 +361,8 @@ async def test_arrears_gate_with_no_active_sprint_is_logged(db, test_project, ca
         project_id=test_project.id, name="Done", status=SprintStatus.COMPLETED,
         budget=5, points_spent=9,
     )
-    with caplog.at_level(logging.WARNING, logger="app.services.issue_service"):
-        await IssueService()._check_sprint_arrears(test_project.id)
+    with caplog.at_level(logging.WARNING, logger="app.services.sprint_gate"):
+        await sprint_gate.refuse_if_stopped(test_project.id)
 
     assert any(
         "no active one" in r.getMessage() and "arrears gate is off" in r.getMessage()
@@ -375,7 +376,7 @@ async def test_project_without_sprints_closes_quietly(db, test_project, test_use
         project_id=test_project.id, identifier=f"{test_project.key}-3",
         number=3, title="no sprints at all", estimate=1, creator_id=test_user.id,
     )
-    with caplog.at_level(logging.WARNING, logger="app.services.issue_service"):
-        await IssueService()._check_sprint_arrears(test_project.id)
-        await IssueService()._deduct_from_sprint_budget(issue, test_user.id)
+    with caplog.at_level(logging.WARNING, logger="app.services.sprint_gate"):
+        await sprint_gate.refuse_if_stopped(test_project.id)
+        await IssueService()._charge_sprint(issue, test_user.id)
     assert not any("no active one" in r.getMessage() for r in caplog.records)

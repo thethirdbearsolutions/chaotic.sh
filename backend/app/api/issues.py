@@ -66,9 +66,6 @@ from app.services.issue_service import (
     IssueService,
     RelationConflictError,
     RelationCycleError,
-    SprintInArrearsError,
-    SprintInLimboError,
-    limbo_heal_failed_message,
     TicketRitualsError,
     ClaimRitualsError,
     ClaimUnreviewedError,
@@ -81,6 +78,7 @@ from app.services.issue_service import (
 )
 from app.services.principals import fill_principals, load_principals
 from app.services.project_service import ProjectService
+from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
 from app.services.sprint_service import SprintService
 from app.services.team_service import TeamService
 from app.oxyde_models.user import OxydeUser
