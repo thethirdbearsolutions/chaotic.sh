@@ -374,9 +374,24 @@ class DocumentService:
         *, warnings: list[str] | None = None,
     ) -> OxydeDocumentComment:
         """Create a comment on a document. `warnings`, when given, receives
-        the author's @mention warnings (CHT-1735, see notify_mentions)."""
+        the author's @mention warnings (CHT-1735). As for an issue's
+        comment, it is saved with everyone it mentions told, or not at all
+        (CHT-2427)."""
+        from app.services.inbox_service import InboxService
+        from app.services.user_service import UserService
+
+        inbox = InboxService()
         # Get the document to access team_id for activity logging
         document = await self.get_by_id(document_id)
+        author = await UserService().get_by_id(author_id) if document else None
+        recipient_ids: list[str] = []
+        mention_warnings: list[str] = []
+        if author is not None:
+            # Before the transaction: every other writer waits for that.
+            recipient_ids, mention_warnings = await inbox.resolve_mentions(
+                content=comment_in.content, team_id=document.team_id, author=author,
+                project_id=document.project_id,
+            )
 
         async with atomic():
             comment = await OxydeDocumentComment.objects.create(
@@ -395,35 +410,17 @@ class DocumentService:
                     document_title=document.title,
                     document_icon=document.icon,
                 )
+            if author is not None:
+                await inbox.write_mention_entries(
+                    recipient_ids=recipient_ids, content=comment_in.content,
+                    team_id=document.team_id, author=author, document=document,
+                )
 
         await comment.refresh()
-
-        if document:
-            try:
-                mention_warnings = await self._notify_comment_mentions(document, comment_in.content, author_id)
-            except Exception:
-                logger.exception(
-                    "Failed to write mention inbox entries for document=%s comment=%s",
-                    document_id, comment.id,
-                )
-            else:
-                if warnings is not None:
-                    warnings.extend(mention_warnings)
+        if warnings is not None:
+            warnings.extend(mention_warnings)
 
         return await self.get_comment_by_id(comment.id)
-
-    async def _notify_comment_mentions(self, document, content: str, author_id: str) -> list[str]:
-        """CHT-1250: @mention fan-out for a document comment; returns the
-        author's warnings."""
-        from app.services.inbox_service import InboxService
-        from app.services.user_service import UserService
-
-        author = await UserService().get_by_id(author_id)
-        if author is None:
-            return []
-        return await InboxService().notify_mentions(
-            content=content, team_id=document.team_id, author=author, document=document,
-        )
 
     async def get_comment_by_id(self, comment_id: str) -> OxydeDocumentComment | None:
         """Get comment by ID."""

@@ -7,7 +7,7 @@ import logging
 import re
 import random
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from oxyde import execute_raw, IntegrityError, Q
@@ -41,6 +41,7 @@ from app.enums import LimboType
 from app.enums import ApprovalMode, ReadyStatuses, RitualTrigger
 from app.services import claim_review
 from app.services.issue_numbers import take_number
+from app.services.mention_handles import MentionDirectory
 from app.services.ritual_service import RitualService
 from app.schemas.issue import (
     IssueCreate,
@@ -557,6 +558,19 @@ def identifier_lookup_sql(scope_clause: str) -> str:
 EARLIER_DESCRIPTIONS = 100
 
 
+@dataclass(frozen=True)
+class _Mentions:
+    """Who may be @mentioned in a description, and by whom."""
+
+    author: object
+    directory: MentionDirectory
+    #: An edit's earlier descriptions, newest first: the last one, then
+    #: the @handles of the others.
+    before: Sequence[str | None] = ()
+    #: The newest revision among them.
+    seen: int = 0
+
+
 class IssueService:
     """Service for issue operations."""
 
@@ -835,9 +849,7 @@ class IssueService:
         # Rituals that got a genuinely NEW blocker row in this call (as
         # opposed to a repeat/idempotent re-raise against an
         # already-blocked intent) -- these are the ones that just became
-        # "pending for a human" and should fan out an inbox entry
-        # (CHT-1250). Collected inside the atomic block, acted on after
-        # it commits, same deferral reasoning as broadcast_intent_opened.
+        # "pending for a human", so the admins are asked (CHT-1250).
         newly_blocked_rituals: list = []
 
         # A stale intent canceled during the takeover path (CHT-1326):
@@ -931,6 +943,17 @@ class IssueService:
                 # re-issue — only the initial open is the canonical
                 # event.
 
+            # The request and the entries that ask the admins are saved
+            # together (CHT-2427): a request nobody was told of would
+            # answer "waiting for a human" for ever, and asking again
+            # adds no blocker, so it would tell nobody either.
+            gate_rituals = [r for r in newly_blocked_rituals if r.approval_mode == ApprovalMode.GATE]
+            again, answered_rejection_ids = await self._rejected_gates_asked_again(
+                issue, pending_rituals, gate_rituals,
+            )
+            if gate_rituals or again:
+                await self._notify_gate_pending(issue, user_id, [*gate_rituals, *again])
+
         # Atomic block exited successfully — safe to broadcast.
         if canceled_stale_intent is not None:
             await self._broadcast_intent_event(
@@ -943,25 +966,6 @@ class IssueService:
             await self._broadcast_intent_event(
                 issue, user_id, limbo_type, ActivityType.INTENT_OPENED,
             )
-
-        gate_rituals = [r for r in newly_blocked_rituals if r.approval_mode == ApprovalMode.GATE]
-        answered_rejection_ids: set[str] = set()
-        try:
-            again, answered_rejection_ids = await self._rejected_gates_asked_again(
-                issue, pending_rituals, gate_rituals,
-            )
-            gate_rituals += again
-        except Exception:
-            logger.exception(
-                "Failed to check rejected gates for issue=%s", issue.id,
-            )
-        if gate_rituals:
-            try:
-                await self._notify_gate_pending(issue, user_id, gate_rituals)
-            except Exception:
-                logger.exception(
-                    "Failed to fan out gate-pending inbox/email for issue=%s", issue.id,
-                )
 
         raise error_class(
             issue.identifier, rituals=pending_rituals, issue_pk=issue.id,
@@ -1009,9 +1013,8 @@ class IssueService:
     async def _notify_gate_pending(self, issue, requester_id: str, gate_rituals: list) -> None:
         """CHT-1250/CHT-1251: a GATE ritual just became blocking on
         `issue`. Fan an inbox entry + email out to every team admin, one
-        per newly-blocked ritual. Best-effort -- caller wraps this in a
-        try/except so a notification hiccup never turns into a failed
-        claim/close attempt.
+        per newly-blocked ritual, in the request's transaction. The
+        email, the push and the live event wait for its commit.
         """
         from app.services.inbox_service import InboxService
         from app.services.user_service import UserService
@@ -1883,6 +1886,8 @@ class IssueService:
             lease_expires_at = datetime.now(timezone.utc) + timedelta(
                 seconds=get_settings().default_lease_minutes * 60,
             )
+        # Read before the transaction: every other writer waits for that.
+        mentions = await self._description_mentions(issue_in.description, project, creator_id)
         for attempt in range(max_retries):
             try:
                 async with atomic():
@@ -1947,8 +1952,11 @@ class IssueService:
                     if issue_in.status == IssueStatus.DONE:
                         await self._deduct_from_sprint_budget(issue, creator_id)
 
+                    said = await self._tell_whom_it_names(
+                        issue, project, creator_id, assignee_id=issue.assignee_id, mentions=mentions,
+                    )
+
                 await self.rederive_parents([issue.parent_id], creator_id)
-                said = await self._notify_on_create(issue, project, creator_id)
                 if warnings is not None:
                     warnings.extend(said)
                 # Reload with relations
@@ -2048,8 +2056,8 @@ class IssueService:
         # Track changes for activity log
         activities = []
         # CHT-1250: the new assignee (if this update actually (re)assigns
-        # the issue), for an inbox-entry fan-out after the transaction
-        # commits. None for unassignment/no-op/non-human updates.
+        # the issue), who is told in the same transaction. None for
+        # unassignment/no-op/non-human updates.
         new_assignee_id = None
         if user_id:
             for field, new_value in update_data.items():
@@ -2329,6 +2337,16 @@ class IssueService:
             # lease (CHT-2011).
             update_data["lease_expires_at"] = None
 
+        # Read before the transaction: every other writer waits for that.
+        project = mentions = None
+        if new_assignee_id or description_changed:
+            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+        if description_changed:
+            mentions = await self._description_mentions(
+                update_data["description"], project, user_id, before=description_before, issue_id=issue.id,
+            )
+        said: list[str] = []
+
         canceled_intents: list = []
         ended_intents: list = []
         was_claimed = issue.claimed_at is not None
@@ -2438,6 +2456,17 @@ class IssueService:
 
             if description_changed:
                 revision = await self._snapshot_description_revision(issue, user_id)
+                if mentions is not None:
+                    # Those saved since the others were read, so of several
+                    # edits at once that add the same person, one tells them.
+                    since = await OxydeIssueDescriptionRevision.objects.filter(
+                        issue_id=issue.id, version__gt=mentions.seen, version__lt=revision.version,
+                    ).order_by("-version").all()
+                    mentions = replace(mentions, before=[*(r.description for r in since), *mentions.before])
+            if new_assignee_id or mentions is not None:
+                said = await self._tell_whom_it_names(
+                    issue, project, user_id, assignee_id=new_assignee_id, mentions=mentions,
+                )
 
             # Deduct from sprint budget inside transaction (CHT-974 review fix)
             if needs_budget_deduction:
@@ -2496,113 +2525,82 @@ class IssueService:
             # PATCH response only asks about a close (CHT-1909 review).
             await self.notify_children_closed(old_parent_id, user_id, "moved to another parent")
 
-        if new_assignee_id:
-            try:
-                await self._notify_assignment(issue, user_id, new_assignee_id)
-            except Exception:
-                logger.exception(
-                    "Failed to write assignment inbox entry for issue=%s", issue.id,
-                )
-                new_assignee_id = None  # not told, so a mention may tell them
-        if description_changed:
-            said = await self._notify_description_edit(issue, user_id, revision, description_before, new_assignee_id)
-            if warnings is not None:
-                warnings.extend(said)
+        if warnings is not None:
+            warnings.extend(said)
 
         # Reload with relations
         return await self.get_by_id(issue.id)
 
-    async def _notify_on_create(self, issue: OxydeIssue, project, creator_id: str) -> list[str]:
-        """Inbox entries a new issue owes (CHT-2201): the assignee gets the
-        "assigned you" entry a later reassignment would give them, and
-        @mentions in the description notify as a comment's do. The
-        assignee is told once, by the assignment, not again by a mention.
-        Best-effort, like every other notification: the issue exists
-        whatever happens here. Returns the author's warnings."""
+    async def _description_mentions(
+        self, description: str | None, project, author_id: str | None, *, before: str | None = None,
+        issue_id: str | None = None,
+    ) -> "_Mentions | None":
+        """What it takes to tell whoever a description @mentions, read
+        ahead of the transaction that saves it; None when it adds no
+        @handle to ``before``, or there is nobody to say it is from. An
+        edit gives ``issue_id``: its earlier descriptions are read and
+        searched here, since a long history takes a while."""
+        from app.services.inbox_service import adds_mentions, only_mentions
         from app.services.user_service import UserService
 
-        try:
-            author = await UserService().get_by_id(creator_id)
-        except Exception:
-            logger.exception("Failed to load the creator of new issue=%s", issue.id)
-            return []
-        told = None
-        if issue.assignee_id:
-            try:
-                await self._notify_assignment(issue, creator_id, issue.assignee_id, project=project, actor=author)
-                told = issue.assignee_id
-            except Exception:
-                logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
-        return await self._notify_description_mentions(issue, project, author, told=told)
-
-    async def _notify_description_mentions(
-        self, issue: OxydeIssue, project, author, *, before: Sequence[str | None] = (), told: str | None = None,
-    ) -> list[str]:
-        """Tell whoever the description @mentions, by a comment's rules; for
-        an edit, only people no earlier text in `before` (newest first)
-        mentions (CHT-2270). `told` just
-        got an assignment entry, so no second one. Returns the author's
-        warnings about handles that reached nobody. Best-effort."""
-        from app.services.inbox_service import InboxService, from_first_added_mention
-
-        if not issue.description or author is None or project is None:
-            return []
-        warnings: list[str] = []
-        try:
-            inbox = InboxService()
-            recipient_ids, warnings = await inbox.resolve_mentions(
-                content=issue.description, team_id=project.team_id, author=author,
-                project_id=issue.project_id, before=before, what="description",
-            )
-            await inbox.write_mention_entries(
-                recipient_ids=[i for i in recipient_ids if i != told],
-                content=from_first_added_mention(issue.description, before[0]) if before else issue.description,
-                team_id=project.team_id, author=author, issue=issue,
-            )
-        except Exception:
-            logger.exception("Failed to write mention inbox entries for issue=%s", issue.id)
-        return warnings
-
-    async def _notify_description_edit(
-        self, issue: OxydeIssue, user_id: str | None, revision: OxydeIssueDescriptionRevision,
-        before: str | None, told: str | None,
-    ) -> list[str]:
-        """_notify_description_mentions for an edit by `user_id`, which made
-        `revision`. The revisions before it say who was told already, so of
-        several edits at once that add the same person, one tells them;
-        `before` stands in when the issue had none."""
-        from app.services.inbox_service import adds_mentions
-        from app.services.user_service import UserService
-
-        if not adds_mentions(issue.description, before):
-            return []
-        try:
-            author = await UserService().get_by_id(user_id) if user_id else None
-            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-            earlier = await OxydeIssueDescriptionRevision.objects.filter(
-                issue_id=issue.id, version__lt=revision.version,
-            ).order_by("-version").limit(EARLIER_DESCRIPTIONS).all()
-        except Exception:
-            logger.exception("Failed to load who edited the description of issue=%s", issue.id)
-            return []
-        return await self._notify_description_mentions(
-            issue, project, author, before=[r.description for r in earlier] or [before], told=told,
+        if project is None or not author_id or not adds_mentions(description, before):
+            return None
+        author = await UserService().get_by_id(author_id)
+        if author is None:
+            return None
+        directory = await MentionDirectory.for_team(project.team_id)
+        if issue_id is None:
+            return _Mentions(author, directory)
+        earlier = await OxydeIssueDescriptionRevision.objects.filter(
+            issue_id=issue_id,
+        ).order_by("-version").limit(EARLIER_DESCRIPTIONS).all()
+        if not earlier:
+            return _Mentions(author, directory, [before])
+        last, *others = earlier
+        return _Mentions(
+            author, directory, [last.description, only_mentions(r.description for r in others)], last.version,
         )
 
-    async def _notify_assignment(
-        self, issue, actor_id: str | None, assignee_id: str, *, project=None, actor=None,
-    ) -> None:
+    async def _tell_whom_it_names(
+        self, issue: OxydeIssue, project, actor_id: str | None, *,
+        assignee_id: str | None, mentions: "_Mentions | None",
+    ) -> list[str]:
+        """The inbox entries a new or edited issue owes (CHT-2201): its new
+        assignee's, and those of whoever its description @mentions, by a
+        comment's rules; for an edit, only people no earlier text mentions
+        (CHT-2270). The assignee is told once, by the assignment.
+
+        Runs in the transaction that saves the issue, and lets its errors
+        out: an assignment nobody was told of would answer as a success
+        (CHT-2427). Returns the author's warnings about handles that
+        reached nobody."""
+        from app.services.inbox_service import InboxService, from_first_added_mention
+
+        if assignee_id and project is not None:
+            await self._notify_assignment(
+                issue, actor_id, assignee_id, project=project, actor=mentions.author if mentions else None,
+            )
+        if mentions is None:
+            return []
+        inbox, before = InboxService(), mentions.before
+        recipient_ids, warnings = await inbox.resolve_mentions(
+            content=issue.description, team_id=project.team_id, author=mentions.author,
+            project_id=issue.project_id, before=before, what="description", directory=mentions.directory,
+        )
+        await inbox.write_mention_entries(
+            recipient_ids=[i for i in recipient_ids if i != assignee_id],
+            content=from_first_added_mention(issue.description, before[0]) if before else issue.description,
+            team_id=project.team_id, author=mentions.author, issue=issue,
+        )
+        return warnings
+
+    async def _notify_assignment(self, issue, actor_id: str | None, assignee_id: str, *, project, actor=None) -> None:
         """CHT-1250: an inbox entry for the new assignee. Skips
-        self-assignment (see InboxService.notify_assignment). `project`
-        and `actor`, when the caller has them, save their lookups.
-        """
+        self-assignment (see InboxService.notify_assignment). `actor`,
+        when the caller has it, saves the lookup."""
         from app.services.inbox_service import InboxService
         from app.services.user_service import UserService
 
-        if project is None:
-            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-        if project is None:
-            return
         if actor is None and actor_id:
             actor = await UserService().get_by_id(actor_id)
         await InboxService().notify_assignment(
@@ -3537,14 +3535,14 @@ class IssueService:
         *, warnings: list[str] | None = None,
     ) -> OxydeIssueComment:
         """Create a comment on an issue. `warnings`, when given, receives
-        the author's @mention warnings (CHT-1735, see notify_mentions).
+        the author's @mention warnings (CHT-1735, see resolve_mentions).
 
         Who the comment's @mentions reach is resolved once, just before,
         and recorded in the comment's own transaction
         (OxydeIssueCommentRecipient, CHT-2247), so `await --for-me` never
-        sees the comment before its recipients. The inbox entries are written from that result after
-        commit. A failed resolution records nobody (the comment reads as a
-        broadcast) rather than losing the comment.
+        sees the comment before its recipients. Their inbox entries are
+        written in it too: a comment is saved with everyone it mentions
+        told, or not at all, and the author can post it again (CHT-2427).
         """
         from app.services.inbox_service import InboxService
 
@@ -3554,16 +3552,12 @@ class IssueService:
         # SQLite's write lock (PR #643 review).
         recipient_ids: list[str] = []
         mention_warnings: list[str] = []
-        try:
-            issue, project, author = await self._comment_context(issue_id, author_id)
-            if issue is not None:
-                recipient_ids, mention_warnings = await inbox.resolve_mentions(
-                    content=comment_in.content, team_id=project.team_id, author=author,
-                    project_id=issue.project_id,
-                )
-        except Exception:
-            logger.exception("Failed to resolve mentions for issue=%s", issue_id)
-            issue, recipient_ids, mention_warnings = None, [], []
+        issue, project, author = await self._comment_context(issue_id, author_id)
+        if issue is not None:
+            recipient_ids, mention_warnings = await inbox.resolve_mentions(
+                content=comment_in.content, team_id=project.team_id, author=author,
+                project_id=issue.project_id,
+            )
         async with atomic():
             comment = await OxydeIssueComment.objects.create(
                 issue_id=issue_id,
@@ -3580,21 +3574,14 @@ class IssueService:
                 new_value=comment_in.content,
                 comment_id=comment.id,
             )
-        await comment.refresh()
-
-        if issue is not None:
-            try:
+            if issue is not None:
                 await inbox.write_mention_entries(
                     recipient_ids=recipient_ids, content=comment_in.content,
                     team_id=project.team_id, author=author, issue=issue,
                 )
-            except Exception:
-                logger.exception(
-                    "Failed to write mention inbox entries for issue=%s comment=%s",
-                    issue_id, comment.id,
-                )
-            if warnings is not None:
-                warnings.extend(mention_warnings)
+        await comment.refresh()
+        if warnings is not None:
+            warnings.extend(mention_warnings)
 
         return await self.get_comment_by_id(comment.id)
 
