@@ -1,10 +1,14 @@
 """Who looks after what in a project (CHT-2454): who may say it, what is
 kept, and what is read back."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
+from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.schemas.agent import AgentCreate
-from app.services.agent_service import AgentService
+from app.services.agent_service import IDLE_SESSION_AFTER, AgentService
 
 pytestmark = pytest.mark.asyncio
 
@@ -26,12 +30,12 @@ async def quill(test_user, test_team):
 class TestSaying:
     async def test_a_part_is_made_then_read_back(self, client, auth_headers, url, quill, test_user):
         said = await client.patch(f"{url}/{quill.id}", headers=auth_headers, json={
-            "rule": "  who gets\n told ", "builds": ["./backend/inbox/", "/push.py", "push.py"], "reviews": ["docs/**"],
+            "rule": "  who gets\n told ", "builds": ["./backend/inbox/", "/push.py", "push.py"], "reviews": ["docs/**", "**/*.sql"],
         })
         assert said.status_code == 200, said.text
         assert (await client.get(url, headers=auth_headers)).json() == [said.json()]
         row = said.json()
-        assert (row["rule"], row["builds"], row["reviews"]) == ("who gets told", ["backend/inbox", "push.py"], ["docs/**"])
+        assert (row["rule"], row["builds"], row["reviews"]) == ("who gets told", ["backend/inbox", "push.py"], ["docs", "**/*.sql"])
         assert row["user"]["name"] == "Quill" and row["user"]["is_agent"] and row["here"]
         assert row["set_by"]["id"] == test_user.id
 
@@ -54,6 +58,14 @@ class TestSaying:
     async def test_a_path_that_names_nothing_is_refused(self, client, auth_headers, url, quill, path):
         r = await client.patch(f"{url}/{quill.id}", headers=auth_headers, json={"builds": [path]})
         assert r.status_code == 422, path
+
+    async def test_two_first_writes_at_once_are_one_part(self, client, auth_headers, url, quill):
+        said = await asyncio.gather(*(
+            client.patch(f"{url}/{quill.id}", headers=auth_headers, json=change)
+            for change in ({"rule": "bills"}, {"builds": ["a"]}, {"reviews": ["b"]})))
+        assert [r.status_code for r in said] == [200] * 3
+        [row] = (await client.get(url, headers=auth_headers)).json()
+        assert (row["rule"], row["builds"], row["reviews"]) == ("bills", ["a"], ["b"])
 
     async def test_clearing(self, client, auth_headers, url, quill):
         await client.patch(f"{url}/{quill.id}", headers=auth_headers, json={"rule": "x"})
@@ -80,6 +92,18 @@ class TestWho:
         assert not row["here"] and row["user"]["name"] == "Quill"
         r = await client.patch(f"{url}/{quill.id}", headers=auth_headers, json={"builds": ["b"]})
         assert r.status_code == 200 and not r.json()["here"]
+
+    async def test_a_session_nobody_uses_any_more_looks_after_nothing(self, client, auth_headers, url, test_team):
+        registrar = (await client.post(
+            f"/api/teams/{test_team.id}/agents", json={"name": "Registrar", "can_register": True}, headers=auth_headers)).json()
+        session = (await client.post(
+            "/api/agents/register", json={"external_ref": "app:session:one"},
+            headers={"Authorization": f"Bearer {registrar['api_key']}"})).json()["agent"]
+        assert (await client.patch(f"{url}/{session['id']}", headers=auth_headers, json={"builds": ["a"]})).json()["here"]
+        then = datetime.now(timezone.utc) - IDLE_SESSION_AFTER - timedelta(hours=1)
+        await OxydeAPIKey.objects.filter(principal_user_id=session["id"]).update(created_at=then, last_used_at=then)
+        [row] = (await client.get(url, headers=auth_headers)).json()
+        assert not row["here"] and not row["asleep"]
 
     async def test_what_one_owner_looks_after_in_the_projects_you_see(
         self, client, auth_headers, url, test_user, test_team, test_project,

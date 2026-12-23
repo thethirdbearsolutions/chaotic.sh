@@ -2530,6 +2530,7 @@ class TestOwnerTools:
         found = self._call("owner_for", fake, paths=["./billing/a.py", "web/x.js"])
         assert [(r["name"], r["paths"]) for r in found["builds"]] == [("Ada", ["billing/a.py"])]
         assert found["nobody"] == ["web/x.js"], "whoever built it has left"
+        assert (found["builds"][0]["files"], found["nobody_files"]) == (1, 1)
         assert not fake.calls_to("set_owner")
 
     def test_set_sends_only_what_was_passed(self):
@@ -2543,6 +2544,30 @@ class TestOwnerTools:
         fake = FakeBackend()
         assert "Pass at least one" in self._call("owner_set", fake, who="me", **args)["error"]["message"]
         assert not fake.calls
+
+    def test_a_file_git_put_in_quotes(self):
+        found = self._call("owner_for", FakeBackend(), paths=['"billing/caf\\303\\251.md"', "/billing/a", ""])
+        assert found["builds"][0]["paths"] == ["billing/café.md", "billing/a"] and found["nobody"] == []
+
+    def test_set_says_whose_path_it_is(self):
+        class Two(FakeBackend):
+            async def list_owners(self, project_id):
+                ada, _ = await super().list_owners(project_id)
+                return [ada, {**ada, "user_id": "user-me", "user": {"name": "Me"}, "builds": ["billing/a"]}]
+
+        [met] = self._call("owner_set", Two(), who="me", builds=["billing/a"])["overlaps"]
+        assert (met["name"], met["inside_name"], met["inside"]) == ("Me", "Ada", "billing")
+        assert "overlaps" not in self._call("owner_set", Two(), who="me", rule="x")
+        assert "overlaps" not in self._call("owner_set", FakeBackend(), who="me", builds=["x"])
+
+    def test_the_part_of_someone_who_left_can_be_changed(self):
+        class Left(FakeBackend):
+            async def resolve_assignee(self, value, team_id, project_id=None, purpose="assign"):
+                raise ToolInputError(f"no {value}")
+
+        fake = Left()
+        assert self._call("owner_set", fake, who="Gone", builds=["x"])["user_id"] == "u-gone"
+        assert "no Nobody" in self._call("owner_set", fake, who="Nobody", builds=["x"])["error"]["message"]
 
     def test_someone_who_left_can_be_cleared(self):
         fake = FakeBackend()

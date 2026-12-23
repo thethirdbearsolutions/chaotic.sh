@@ -9,26 +9,33 @@ passed to a tool) matches them here.
 * A path names a file, a folder and everything in it, or a pattern: ``*``
   is any run of characters within one name, ``**`` is any number of
   folders. It starts at the top of the repository.
-* A file has one builder. When several claim it, the most specific path
-  has it; two equally specific ones share it, which is said, not guessed.
+* A file has one builder. When several claim it, the path that spells out
+  more names has it (``specificity``); two that spell out as much share
+  it, which is said, not guessed.
 * It can have any number of reviewers. Its builder is not also one.
-* An owner who can no longer work in the project looks after nothing.
+* An owner who is not here (left, deactivated, or a session identity
+  nobody has used for a week) looks after nothing.
 """
 from __future__ import annotations
 
+import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator
 
 from . import names
 
 MAX_PATH = 300
-MAX_PATHS = 200
+MAX_PATHS = 100
+#: Stars in one path. With the two limits above, what keeps matching quick.
+MAX_STARS = 10
 
 
 def clean_path(path: str) -> str:
-    """`path` as it is kept: no ``./`` or slash around it. ``.`` (or
-    ``/``) is the whole repository, ``**``. ValueError says what is wrong
-    with one that cannot name anything in a repository."""
+    """`path` as it is kept, so that two ways to write the same files are
+    one: no ``./`` or slash around it, and a folder without the ``/*`` or
+    ``/**`` that everything in it goes without saying. ``.`` (or ``/``) is
+    the whole repository, ``**``. ValueError says what is wrong with one
+    that cannot name anything in a repository."""
     path = path.strip()
     if not path:
         raise ValueError("a path is empty")
@@ -36,62 +43,122 @@ def clean_path(path: str) -> str:
         raise ValueError(f"a path is longer than {MAX_PATH} characters")
     if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in path):
         raise ValueError("a path has a character that cannot be shown")
-    parts = [p for p in path.split("/") if p not in ("", ".")]
-    if ".." in parts:
+    given = [p for p in path.split("/") if p not in ("", ".")]
+    if ".." in given:
         raise ValueError(f"{path} leaves the repository; give a path from its top")
+    parts: list[str] = []
+    for part in given:
+        part = "**" if len(part) > 1 and not part.strip("*") else re.sub(r"\*+", "*", part)
+        if not (part == "**" and parts[-1:] == ["**"]):
+            parts.append(part)
+    # `a/**` is `a`. So is `a/*`, unless `a` is itself a pattern: `a*/*` has
+    # no file `ab`, which `a*` has.
+    while parts and (parts[-1] == "**" or (parts[-1] == "*" and (len(parts) == 1 or parts[-2] == "**" or "*" not in parts[-2]))):
+        parts.pop()
+    if sum(p.count("*") for p in parts) > MAX_STARS:
+        raise ValueError(f"a path has more than {MAX_STARS} stars")
     return "/".join(parts) or "**"
 
 
-def _glob(pattern: Sequence[str], text: Sequence[str], star: str, same) -> bool:
-    """Does `pattern` match all of `text`, `star` standing for any run?
-    Greedy with one step back, so it never takes more than
-    len(pattern) * len(text) comparisons."""
+#: A path inside double quotes, as git prints one with a character outside ASCII.
+_QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_ESCAPED = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
+_LETTERS = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r"}
+
+
+def named_file(path: str) -> str:
+    """A file name as people and git write it, from the top of the
+    repository: ``"docs/caf\\303\\251.md"`` is ``docs/café.md``."""
+    path = path.strip()
+    if quoted := _QUOTED.fullmatch(path):
+        path = _ESCAPED.sub(
+            lambda m: bytes([int(m[1], 8) & 255]) if len(m[1]) == 3 else _LETTERS.get(m[1], m[1]),
+            quoted[1].encode("utf-8", "surrogateescape"),
+        ).decode("utf-8", "replace")
+    return "/".join(p for p in path.split("/") if p not in ("", "."))
+
+
+def _name_matches(pattern: str, name: str) -> bool:
+    """One name against one, ``*`` standing for any run of characters."""
+    first, *rest = pattern.split("*")
+    if not rest:
+        return pattern == name
+    last = rest.pop()
+    if len(name) < len(first) + len(last) or not (name.startswith(first) and name.endswith(last)):
+        return False
+    at, end = len(first), len(name) - len(last)
+    for piece in rest:
+        at = name.find(piece, at, end)
+        if at < 0:
+            return False
+        at += len(piece)
+    return True
+
+
+def _rest_matches(pattern: tuple[str, ...], names: list[str]) -> bool:
+    """`pattern`, or a folder it names, against `names`. ``**`` is any run
+    of names; greedy with one step back, so no more than
+    len(pattern) * len(names) comparisons."""
+    pattern = (*pattern, "**")
     p = t = 0
     last_star, resume = -1, 0
-    while t < len(text):
-        if p < len(pattern) and pattern[p] == star:
+    while t < len(names):
+        if p < len(pattern) and pattern[p] == "**":
+            if p == len(pattern) - 1:
+                return True
             last_star, resume = p, t
             p += 1
-        elif p < len(pattern) and same(pattern[p], text[t]):
+        elif p < len(pattern) and _name_matches(pattern[p], names[t]):
             p, t = p + 1, t + 1
         elif last_star >= 0:
             resume += 1
             p, t = last_star + 1, resume
         else:
             return False
-    return all(rest == star for rest in pattern[p:])
+    return all(rest == "**" for rest in pattern[p:])
 
 
 def matches(pattern: str, path: str) -> bool:
     """Is `path` what `pattern` names, or inside it?"""
-    parts = [*pattern.split("/"), "**"]
-    return _glob(parts, path.split("/"), "**", lambda name, part: _glob(name, part, "*", str.__eq__))
+    return _rest_matches(tuple(pattern.split("/")), path.split("/"))
 
 
-def specificity(pattern: str) -> tuple[int, int, int]:
-    """More of the path spelled out is more specific; then more folders
-    deep; then fewer wildcards."""
-    parts = pattern.split("/")
+def specificity(pattern: str) -> tuple[int, int, int, int]:
+    """Which of two paths has a file both claim: the one that spells out
+    more names (``src/app`` before ``src``, and before ``**/*_test.py``),
+    then the one with more names at all (``src/push_*`` before ``src``),
+    then the one with more of its part-spelled names spelled, then the one
+    with fewer stars. How long a whole name is never matters."""
+    parts = [p for p in pattern.split("/") if p != "**"]
     return (
-        sum(len(p.replace("*", "")) for p in parts),
-        sum(p != "**" for p in parts),
+        sum("*" not in p for p in parts),
+        len(parts),
+        sum(len(p) - p.count("*") for p in parts if "*" in p),
         -pattern.count("*"),
     )
 
 
-def _best(patterns: Iterable[str], path: str) -> tuple[int, int, int] | None:
-    return max((specificity(p) for p in patterns if matches(p, path)), default=None)
+class _Claims:
+    """Every path of some owners, found by the folders above a file rather
+    than tried one by one: a path is kept under the names it begins with,
+    up to the first star."""
 
+    def __init__(self, owners: list[dict], what: str):
+        self._under: dict[tuple[str, ...], list] = {}
+        for owner in owners:
+            for path in owner[what] if owner["here"] else ():
+                parts = path.split("/")
+                plain = next((i for i, p in enumerate(parts) if "*" in p), len(parts))
+                claim = (tuple(parts[plain:]), specificity(path), path, owner)
+                self._under.setdefault(tuple(parts[:plain]), []).append(claim)
 
-def looks_after(owners: list[dict], path: str) -> tuple[list[dict], list[dict]]:
-    """``(builders, reviewers)`` of `path`, from the project's `owners` as
-    the server lists them. More than one builder: they claim it equally."""
-    here = [o for o in owners if o["here"]]
-    claims = [(best, o) for o in here if (best := _best(o["builds"], path)) is not None]
-    top = max((best for best, _ in claims), default=None)
-    builders = [o for best, o in claims if best == top]
-    reviewers = [o for o in here if o not in builders and _best(o["reviews"], path) is not None]
-    return builders, reviewers
+    def on(self, path: str) -> Iterator[tuple[tuple, str, dict]]:
+        """``(specificity, path, owner)`` for each claim on `path`."""
+        names = path.split("/")
+        for depth in range(len(names) + 1):
+            for rest, how, claimed, owner in self._under.get(tuple(names[:depth]), ()):
+                if not rest or _rest_matches(rest, names[depth:]):
+                    yield how, claimed, owner
 
 
 def name_of(owner: dict) -> str:
@@ -102,6 +169,10 @@ def _who(owner: dict) -> dict:
     return {"user_id": owner["user_id"], "name": name_of(owner), "asleep": owner["asleep"]}
 
 
+def _in_order(owners: list[dict], ids: set[str]) -> list[dict]:
+    return [o for o in owners if o["user_id"] in ids] if ids else []
+
+
 def for_paths(owners: list[dict], paths: Iterable[str]) -> dict:
     """Who looks after these files:
 
@@ -110,11 +181,15 @@ def for_paths(owners: list[dict], paths: Iterable[str]) -> dict:
     - `shared`: files two builders claim equally, ``{path, names}``;
     - `nobody`: files with no builder. A reviewer may still see them.
     """
+    builds, reviews = _Claims(owners, "builds"), _Claims(owners, "reviews")
     building: dict[str, dict] = {}
     reviewing: dict[str, dict] = {}
     shared, nobody = [], []
     for path in dict.fromkeys(paths):
-        builders, reviewers = looks_after(owners, path)
+        claims = list(builds.on(path))
+        top = max((how for how, _, _ in claims), default=None)
+        builders = _in_order(owners, {o["user_id"] for how, _, o in claims if how == top})
+        reviewers = _in_order(owners, {o["user_id"] for _, _, o in reviews.on(path)} - {o["user_id"] for o in builders})
         for rows, found in ((building, builders), (reviewing, reviewers)):
             for owner in found:
                 row = rows.setdefault(owner["user_id"], {**_who(owner), "rule": owner["rule"], "paths": []})
@@ -131,23 +206,27 @@ def for_paths(owners: list[dict], paths: Iterable[str]) -> dict:
 
 
 def overlaps(owners: list[dict]) -> list[dict]:
-    """Where one builder's path is inside another's, ``{path, name,
-    inside, inside_name, shared}``: `name` has it, unless `shared` (both
-    named the same path). Read from the paths alone, so two patterns that
-    only meet in some file are not found here; ``for_paths`` finds them."""
-    claims = [(path, o) for o in owners if o["here"] for path in o["builds"]]
-    found = []
-    for i, (path, owner) in enumerate(claims):
-        for j, (outer, other) in enumerate(claims):
-            if owner is other or not matches(outer, path):
-                continue
-            shared = specificity(outer) == specificity(path)
-            if shared and (j < i and matches(path, outer)):
-                continue  # said already, the other way round
-            found.append({
-                "path": path, "name": name_of(owner), "inside": outer, "inside_name": name_of(other), "shared": shared,
-            })
-    return found
+    """Where two builders' paths meet, ``{path, name, user_id, inside,
+    inside_name, inside_user_id, shared}``: `name` has `path`, unless
+    `shared`, when both spelled out as much. Read from the paths alone, so
+    two patterns that only meet in some file are not found here;
+    ``for_paths`` finds them."""
+    claims = _Claims(owners, "builds")
+    found: dict[tuple, dict] = {}
+    for owner in owners:
+        for path in owner["builds"] if owner["here"] else ():
+            mine = (specificity(path), path, owner)
+            for theirs in claims.on(path):
+                if theirs[2]["user_id"] == owner["user_id"]:
+                    continue
+                (how, has, who), (less, inside, other) = (theirs, mine) if theirs[0] > mine[0] else (mine, theirs)
+                pair = frozenset(((has, who["user_id"]), (inside, other["user_id"])))
+                found.setdefault(pair, {
+                    "path": has, "name": name_of(who), "user_id": who["user_id"],
+                    "inside": inside, "inside_name": name_of(other), "inside_user_id": other["user_id"],
+                    "shared": how == less,
+                })
+    return list(found.values())
 
 
 def folders(some: Iterable[str], every: Iterable[str]) -> list[str]:
@@ -163,13 +242,30 @@ def folders(some: Iterable[str], every: Iterable[str]) -> list[str]:
         return counts
 
     some = list(some)
-    have, total = under(some), under(every)
+    have, total = under(some), under(dict.fromkeys(every))
     out: dict[str, None] = {}
     for path in some:
         parts = path.split("/")
         ups = ("/".join(parts[:d]) + "/" for d in range(1, len(parts)))
         out[next((f for f in ups if have[f] == total.get(f)), path)] = None
     return list(out)
+
+
+def shortened(found: dict, every: list[str], at_most: int = 50) -> dict:
+    """``for_paths``'s answer about `every` file, for a reader who pays for
+    each line: `files` counts what is in each list, and a list longer than
+    `at_most` says ``docs/`` for every file there, and stops at `at_most`."""
+    def short(paths):
+        return paths if len(paths) <= at_most else folders(paths, every)[:at_most]
+
+    def rows(kind):
+        return [{**row, "files": len(row["paths"]), "paths": short(row["paths"])} for row in found[kind]]
+
+    return {
+        "builds": rows("builds"), "reviews": rows("reviews"),
+        "shared": found["shared"][:at_most], "shared_files": len(found["shared"]),
+        "nobody": short(found["nobody"]), "nobody_files": len(found["nobody"]),
+    }
 
 
 def find_owner(owners: list[dict], who: str) -> dict | None:

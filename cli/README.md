@@ -408,7 +408,7 @@ chaotic label delete <id>      # Delete a label
 ```bash
 chaotic owner set me --rule "who gets told, and how" --builds src/inbox   # a part of the project is yours
 chaotic owner set Ada --reviews migrations   # paths someone reviews when others change them
-chaotic owner list                           # Everyone, and where two parts meet
+chaotic owner list                           # Everyone, and whose paths are inside another's
 chaotic owner show me
 chaotic owner for src/inbox/send.py          # Whose part a file is in
 chaotic owner for --range main...HEAD        # The same for a whole change

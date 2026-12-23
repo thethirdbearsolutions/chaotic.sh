@@ -27,7 +27,7 @@ async def set_owner(
     project_id: str, user_id: str, change: ProjectOwnerUpdate, current_user: CurrentUser,
 ) -> ProjectOwnerResponse:
     """Say what a person or an agent looks after, or change it: their
-    part is made if they have none. They must be able to work in the
+    part is made if they have none, which answers 200 too. They must be able to work in the
     project. It refuses nobody else's changes to those files."""
     project = await visible_project(current_user, project_id)
     service = OwnerService()

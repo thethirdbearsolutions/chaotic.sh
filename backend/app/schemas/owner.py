@@ -52,7 +52,8 @@ class ProjectOwnerResponse(HasPrincipals, BaseModel):
     rule: str | None = None
     builds: list[str]
     reviews: list[str]
-    # False: they left the team or were deactivated, so nobody looks after this part now.
+    # False: nobody looks after this part now. They left the team, were
+    # deactivated, or are a session identity unused for a week.
     here: bool
     # A lasting owner nobody is awake as.
     asleep: bool = False

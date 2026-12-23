@@ -27,7 +27,8 @@ def _say(line: str = "") -> None:
 def _git(*args: str, cwd: str | None = None) -> list[str]:
     """The NUL-separated paths a git command prints."""
     try:
-        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="surrogateescape")
+        done = subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="surrogateescape")
     except FileNotFoundError:
         raise click.ClickException("git is not installed here.") from None
     if done.returncode:
@@ -38,7 +39,7 @@ def _git(*args: str, cwd: str | None = None) -> list[str]:
 def _top() -> str | None:
     """The top of the checkout this runs in, None outside one."""
     try:
-        done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, encoding="utf-8")
     except FileNotFoundError:
         return None
     return done.stdout.rstrip("\n") if done.returncode == 0 else None
@@ -49,7 +50,8 @@ def changed_files(commits: str) -> list[str]:
     names: it left one part and entered another."""
     if commits.startswith("-"):
         raise click.UsageError("--range takes commits, such as main...HEAD.")
-    return _git("diff", "--name-only", "--no-renames", "-z", commits, "--")
+    # -c: with diff.relative on, git names files from this folder, or not at all.
+    return _git("-c", "diff.relative=false", "diff", "--name-only", "--no-renames", "-z", commits, "--")
 
 
 def named_files(paths: tuple[str, ...]) -> list[str]:
@@ -59,18 +61,22 @@ def named_files(paths: tuple[str, ...]) -> list[str]:
     top = _top()
     if top is None:
         return [_clean(p) for p in paths]
-    prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], capture_output=True, text=True).stdout.rstrip("\n")
+    prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], capture_output=True, encoding="utf-8").stdout.rstrip("\n")
     found = []
     for path in paths:
         tracked = _git("--literal-pathspecs", "ls-files", "-z", "--full-name", "--", path)
-        found += tracked or [_clean(_from_top(prefix, path, top))]
+        if not tracked and (name := _clean(_from_top(prefix, path, top))) != "**":
+            tracked = [name]
+        found += tracked
     return found
 
 
 def _from_top(prefix: str, path: str, top: str) -> str:
     import os.path
 
-    full = os.path.normpath(path if os.path.isabs(path) else os.path.join(top, prefix, path))
+    full = os.path.normpath(os.path.join(top, prefix, path))
+    if os.path.isabs(path):  # git's `top` has no symlink in it; this may
+        full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
     return os.path.relpath(full, top)
 
 
@@ -127,7 +133,11 @@ def register(cli):
     @m.require_auth
     @m.handle_error
     def owner_list(project):
-        """List who looks after what, and where two builders' paths meet."""
+        """List who looks after what, and whose paths are inside another's.
+
+        Two patterns can also meet in a file without being listed here:
+        `chaotic owner for --all` goes by the files.
+        """
         owners = m.client.get_owners(in_project(project))
         overlaps = rule.overlaps(owners)
         if m.is_json_output():
@@ -164,7 +174,7 @@ def register(cli):
             return
         _part(found)
         for overlap in rule.overlaps(owners):
-            if rule.name_of(found) in (overlap["name"], overlap["inside_name"]):
+            if found["user_id"] in (overlap["user_id"], overlap["inside_user_id"]):
                 _say(f"  {_overlap(overlap)}")
 
     def _among(owners, who):
@@ -187,8 +197,8 @@ def register(cli):
     def owner_for(paths, commits, every, project):
         """Say who looks after PATHs, a change, or everything here.
 
-        Tells nobody and changes nothing. A file has one builder, whoever
-        named the more specific path, and any number of reviewers.
+        Tells nobody and changes nothing. A file has one builder, whoever's
+        path spells out more names, and any number of reviewers.
 
         \b
         Examples: chaotic owner for src/inbox.py docs
@@ -255,11 +265,25 @@ def register(cli):
         if not change:
             raise click.UsageError("Say what they look after: --rule, --builds or --reviews.")
         project_id = in_project(project)
-        row = m.client.set_owner(project_id, m.require_team(m.resolve_assignee_id)(who), **change)
+        try:
+            user_id = m.require_team(m.resolve_assignee_id)(who)
+        except click.ClickException:
+            # Nobody here has that name; someone who left may still have a part.
+            found = rule.find_owner(m.client.get_owners(project_id), who)
+            if found is None:
+                raise
+            user_id = found["user_id"]
+        row = m.client.set_owner(project_id, user_id, **change)
+        met = [
+            o for o in (rule.overlaps(m.client.get_owners(project_id)) if change.get("builds") else ())
+            if user_id in (o["user_id"], o["inside_user_id"])
+        ]
         if m.is_json_output():
-            m.output_json(row)
+            m.output_json({**row, "overlaps": met} if met else row)
             return
         _part(row)
+        for overlap in met:
+            _say(f"  {_overlap(overlap)}")
 
     @owner.command("clear")
     @click.argument("who")

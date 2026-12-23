@@ -1,7 +1,9 @@
 """Who looks after a file (CHT-2454): the matching rule both MCP servers and
 the CLI share, and `chaotic owner`."""
+import itertools
 import json
 import subprocess
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -46,11 +48,13 @@ class TestPaths:
 
     @pytest.mark.parametrize("given, kept", [
         ("./src/", "src"), ("/src//a", "src/a"), (".", "**"), ("/", "**"), (" a b ", "a b"),
+        ("src/**", "src"), ("src/*", "src"), ("a/**/*", "a"), ("a/**/**/b", "a/**/b"), ("*", "**"), ("**/*", "**"),
+        ("a*/*", "a*/*"), ("*/*", "*/*"), ("a***b", "a*b"), ("a/***/b", "a/**/b"),
     ])
     def test_clean(self, given, kept):
         assert rule.clean_path(given) == kept
 
-    @pytest.mark.parametrize("bad", ["", "  ", "..", "a/../b", "a\x1bb", "x" * 301])
+    @pytest.mark.parametrize("bad", ["", "  ", "..", "a/../b", "a\x1bb", "x" * 301, "*a" * 11])
     def test_a_path_that_names_nothing(self, bad):
         with pytest.raises(ValueError):
             rule.clean_path(bad)
@@ -64,7 +68,7 @@ class TestWho:
             ("Ada", ["cli/src/system.py"]), ("Cable", ["cli/src/main.py"])]
         assert found["nobody"] == ["README.md"] and found["shared"] == []
 
-    @pytest.mark.parametrize("more, less", [("src/a/*", "src/a"), ("src/inbox_*", "src"), ("a.py", "**/a.py"), ("src", "**")])
+    @pytest.mark.parametrize("more, less", [("backend/app", "**/*_service.py"), ("b/a", "**/*_very_long_service.py"), ("src/inbox_*", "src"), ("a.py", "**/a.py"), ("src", "**")])
     def test_what_counts_as_more_specific(self, more, less):
         assert rule.specificity(more) > rule.specificity(less)
 
@@ -85,6 +89,52 @@ class TestWho:
         assert rule.for_paths([gone, _owner("Bob", ["**"])], ["src/a"])["builds"][0]["name"] == "Bob"
         assert rule.overlaps([gone, _owner("Bob", ["src"])]) == []
 
+    def test_two_ways_to_write_a_folder_are_the_same_claim(self):
+        owners = [_owner("Ada", [rule.clean_path("src/**")]), _owner("Bob", ["src"])]
+        assert rule.for_paths(owners, ["src/x.py"])["shared"][0]["names"] == ["Ada", "Bob"]
+        assert [o["shared"] for o in rule.overlaps(owners)] == [True]
+
+    def test_overlaps_name_whoever_has_the_files(self):
+        """Against every small pattern: the paths and the files agree."""
+        names = ["a", "b", "*", "**", "a*"]
+        patterns = {rule.clean_path("/".join(p)) for n in (1, 2, 3) for p in itertools.product(names, repeat=n)}
+        files = ["/".join(p) for n in (1, 2, 3) for p in itertools.product(["a", "b", "ab"], repeat=n)]
+        for one, two in itertools.combinations(sorted(patterns), 2):
+            owners = [_owner("Ada", [one]), _owner("Bob", [two])]
+            found = rule.for_paths(owners, files)
+            both = {f for f in files if rule.matches(one, f) and rule.matches(two, f)}
+            had = {r["name"]: both.intersection(r["paths"]) for r in found["builds"]}
+            for met in rule.overlaps(owners):
+                if met["shared"]:
+                    assert had["Ada"] == had["Bob"] == both, (one, two)
+                else:
+                    assert had.get(met["name"], set()) == both and not had.get(met["inside_name"]), (one, two)
+
+    def test_quick_at_the_most_a_project_can_hold(self):
+        plain = [_owner(f"P{i}", [f"src/part{i}/dir{j}" for j in range(rule.MAX_PATHS)]) for i in range(20)]
+        hostile = _owner("H", ["*a" * rule.MAX_STARS + str(j) for j in range(rule.MAX_PATHS)])
+        files = [f"src/part{n % 20}/dir{n % 100}/x/file{n}.py" for n in range(4990)] + ["a" * 1000 + "b"] * 10
+        began = time.process_time()
+        found = rule.for_paths([*plain, hostile], files)
+        rule.overlaps([*plain, hostile])
+        assert time.process_time() - began < 5, "half a second when written"
+        assert len(found["builds"]) == 20
+
+    @pytest.mark.parametrize("given, name", [
+        ('"docs/caf\\303\\251.md"', "docs/café.md"), ('"a\\"b\\\\c\\td"', 'a"b\\c\td'),
+        ("/docs/a", "docs/a"), ("./docs//a ", "docs/a"), ('"half', '"half'), ("docs/café.md", "docs/café.md"),
+    ])
+    def test_a_file_as_git_names_it(self, given, name):
+        assert rule.named_file(given) == name
+
+    def test_a_long_answer_is_shortened_and_counted(self):
+        files = [f"docs/{i}" for i in range(60)] + ["src/a"] + [f"web{i}/x" for i in range(70)]
+        found = rule.shortened(rule.for_paths([_owner("Ada", ["docs", "src"])], files), files)
+        assert found["builds"][0]["files"] == 61 and found["builds"][0]["paths"] == ["docs/", "src/"]
+        assert found["nobody_files"] == 70 and len(found["nobody"]) == 50
+        few = rule.shortened(rule.for_paths([_owner("Ada", ["docs"])], ["docs/1"]), ["docs/1"])
+        assert few["builds"][0]["paths"] == ["docs/1"], "a short list keeps its file names"
+
     def test_overlaps(self):
         found = rule.overlaps([_owner("Cable", ["cli", "docs"]), _owner("Ada", ["cli/system.py", "docs"]), _owner("Bob", ["web"])])
         assert [(o["path"], o["name"], o["inside_name"], o["shared"]) for o in found] == [
@@ -94,6 +144,7 @@ class TestWho:
         every = ["docs/a", "docs/deep/b", "src/a", "src/b", "x"]
         assert rule.folders(["docs/a", "docs/deep/b", "src/a", "x"], every) == ["docs/", "src/a", "x"]
         assert rule.folders([], every) == []
+        assert rule.folders(["a/x"], ["a/x", "a/x", "a/x"]) == ["a/"], "git lists a conflicted file three times"
 
     def test_find_owner(self):
         owners = [_owner("Ada"), _owner("Bob", here=False), _owner("Cy"), _owner("cy")]
@@ -170,6 +221,23 @@ class TestCommands:
         assert [(r["name"], r["paths"]) for r in found["builds"]] == [("Cable", ["cli/main.py"])]
         assert found["nobody"] == ["docs/main.py"]
 
+    def test_a_change_is_named_from_the_top_wherever_you_are(self, cli_runner, client, repo, monkeypatch):
+        subprocess.run(["git", "config", "diff.relative", "true"], cwd=repo, check=True)
+        monkeypatch.chdir(repo / "docs")
+        found = json.loads(_run(cli_runner, "for", "--range", "HEAD~1..HEAD", "--json"))
+        assert found["builds"][0]["paths"] == ["cli/main.py"] and found["nobody"] == ["docs/main.py"]
+
+    def test_an_absolute_path_through_a_link(self, cli_runner, client, repo, tmp_path_factory):
+        link = tmp_path_factory.mktemp("links") / "here"
+        link.symlink_to(repo)
+        found = json.loads(_run(cli_runner, "for", str(link / "cli" / "new.py"), "--json"))
+        assert found["builds"][0]["paths"] == ["cli/new.py"]
+
+    def test_everything_in_an_empty_repository_is_nothing(self, cli_runner, client, tmp_path, monkeypatch):
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        monkeypatch.chdir(tmp_path)
+        assert "No files." in _run(cli_runner, "for", ".")
+
     def test_a_range_that_is_not_one(self, cli_runner, client, repo):
         assert "--range takes commits" in _run(cli_runner, "for", "--range=--output=x", code=2)
         assert "nope" in _run(cli_runner, "for", "--range", "nope..HEAD", code=1)
@@ -201,6 +269,17 @@ class TestCommands:
         client.set_owner.assert_called_with("p1", "id-Ada", rule="", reviews=[])
         assert "Say what they look after" in _run(cli_runner, "set", "me", code=2)
         assert "leaves the repository" in _run(cli_runner, "set", "me", "--builds", "../x", code=2)
+
+    def test_set_says_whose_path_it_is_in(self, cli_runner, client):
+        assert "cli/system.py: Ada has it, inside Cable's cli" in _run(cli_runner, "set", "me", "--builds", "cli/system.py")
+        assert "Cable's" not in _run(cli_runner, "set", "me", "--rule", "x")
+
+    def test_the_part_of_someone_who_left_can_be_changed(self, cli_runner, client):
+        client.get_team_members = MagicMock(return_value=[])
+        client.get_team_agents = MagicMock(return_value=[])
+        _run(cli_runner, "set", "Gone", "--rule", "x", "--project", "ENG")
+        client.set_owner.assert_called_with("p1", "id-Gone", rule="x")
+        assert "not found" in _run(cli_runner, "set", "Nobody", "--rule", "x", code=1)
 
     def test_clear(self, cli_runner, client):
         assert "Gone looks after nothing" in _run(cli_runner, "clear", "Gone", "--project", "ENG")

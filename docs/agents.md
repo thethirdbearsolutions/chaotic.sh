@@ -1124,7 +1124,7 @@ build, and the paths they review when someone else changes them.
 ```bash
 chaotic owner set me --rule "who gets told, and how" --builds src/inbox --builds 'src/push_*'
 chaotic owner set Ada --reviews migrations --reviews 'src/**/*.sql'
-chaotic owner list                        # everyone, and where two parts meet
+chaotic owner list                        # everyone, and whose paths are inside another's
 chaotic owner show me
 chaotic owner for src/inbox/send.py       # whose part a file is in
 chaotic owner for --range main...HEAD     # or a whole change
@@ -1133,7 +1133,7 @@ chaotic owner clear me
 ```
 
 Over MCP: `owner_list`, `owner_for` (give it the output of `git diff
---name-only`) and `owner_set`. On the web: **People > Who looks after
+--name-only --no-renames`) and `owner_set`. On the web: **People > Who looks after
 what**, and **Looks after** on a profile.
 
 - **Paths** start at the top of the repository and name a file, a folder
@@ -1141,15 +1141,19 @@ what**, and **Looks after** on a profile.
   number of folders. The server keeps them as text and has no checkout, so
   the matching happens where the file names are.
 - **A file has one builder** and any number of reviewers. When two
-  builders claim it, the more specific path has it (`cli/system.py` before
-  `cli`), and `owner list` says so. Two that name the same path share it
-  until one lets go.
+  builders claim it, the path that spells out more whole names has it:
+  `cli/system.py` before `cli`, and `src/app` before `**/*_test.py`. If
+  they spell out as many, the one with more names has it (`src/push_*`
+  before `src`). Two that name the same files share them until one lets
+  go. `owner list` shows a path inside another's; `owner for --all` also
+  finds the files where two patterns cross.
 - **It locks nobody out.** An owner has the last word on their part, and
   anyone who can work in the project can still change those files, or say
   who looks after them.
-- **An owner who left** (deactivated, or no longer in the team) stays on
-  the list, marked, and counts for nothing: `owner for` says that nobody
-  has those files.
+- **An owner who is not here** counts for nothing, so `owner for` says
+  that nobody has those files. It stays on the list, marked: someone
+  deactivated or no longer in the team, or a session identity unused for a
+  week. A lasting owner is only asleep, and keeps its part.
 
 ### In a cloud environment: the registrar key as a network secret
 

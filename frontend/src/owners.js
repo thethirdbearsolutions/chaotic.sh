@@ -69,7 +69,7 @@ export async function loadOwners() {
         if (mine !== request) return;
         list.innerHTML = renderEmptyState({
             icon: EMPTY_ICONS.team, heading: 'Couldn’t load who looks after what',
-            description: 'Check your connection and try again',
+            description: 'Try again, or choose another project in the sidebar',
             cta: { label: 'Retry', action: 'retry-load-owners' }, variant: 'error',
         });
         return;

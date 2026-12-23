@@ -22,7 +22,7 @@ from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.owner import ProjectOwnerResponse, ProjectOwnerUpdate
-from app.services.agent_service import AgentService, is_asleep
+from app.services.agent_service import AgentService, is_asleep, is_idle
 from app.services.principals import fill_principals
 from app.services.team_service import eligible_on_project_work
 
@@ -31,8 +31,8 @@ class OwnerService:
 
     async def in_project(self, project) -> list[ProjectOwnerResponse]:
         """Everyone with a part of ``project``, by name. Those who can no
-        longer work in it are listed too, with ``here`` false: their part
-        has nobody."""
+        longer work in it, and session identities unused for a week, are
+        listed too, with ``here`` false: their part has nobody."""
         return await self._responses([project], await OxydeProjectOwner.objects.filter(project_id=project.id).all())
 
     async def set(self, actor, project, user_id: str, change: ProjectOwnerUpdate) -> ProjectOwnerResponse:
@@ -48,7 +48,9 @@ class OwnerService:
             for field, value in sent.items():
                 setattr(row, field, value)
             if row.rule is None and row.builds == row.reviews == "[]":
-                raise HTTPException(422, "Say what they look after: a rule, a path they build, or a path they review.")
+                raise HTTPException(422, (
+                    "Say what they look after: a rule, a path they build, or a path they review. "
+                    "If that is nothing any more, clear them instead."))
             row.set_by_id = actor.id
             row.updated_at = datetime.now(timezone.utc)
             # A new row's id is set already, so save() would UPDATE nothing.
@@ -101,7 +103,7 @@ class OwnerService:
                 user_id=row.user_id, rule=row.rule, builds=json.loads(row.builds), reviews=json.loads(row.reviews),
                 here=eligible_on_project_work(
                     users.get(row.user_id), project.team_id, project.id,
-                    is_member=(project.team_id, row.user_id) in members),
+                    is_member=(project.team_id, row.user_id) in members) and not is_idle(uses.get(row.user_id)),
                 asleep=is_asleep(uses.get(row.user_id)), set_by_id=row.set_by_id, updated_at=row.updated_at,
             ))
         await fill_principals(found)
