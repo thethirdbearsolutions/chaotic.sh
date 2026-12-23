@@ -8,7 +8,10 @@ copy next to a stale WAL would replay that WAL onto the restored file.
 import hashlib
 import io
 import os
+import signal
 import sqlite3
+import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -106,6 +109,128 @@ class TestCreateBackup:
         finally:
             holder.close()
         assert list(tmp_path.glob("chaotic.db.backup-*")) == []
+
+
+# Backs up the database of the directory it is given, and kills itself at
+# the named moment, as a power cut or the out-of-memory killer would.
+_KILLED = """
+import os, signal, sys
+from pathlib import Path
+from cli import system
+
+home, moment = Path(sys.argv[1]), sys.argv[2]
+system.DATA_DIR, system.DATABASE_PATH = home, home / "chaotic.db"
+system.attachments_dir = lambda: home / "attachments"
+
+
+def die(*a, **k):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+if moment == "copying":
+    calls = iter(range(100))
+    real, system.time.monotonic = system.time.monotonic, lambda: die() if next(calls) > 5 else real()
+elif moment == "archiving":
+    system.tarfile.open = die
+else:
+    real_replace = os.replace
+    os.replace = lambda src, dst: die() if "attachments" not in str(dst) else real_replace(src, dst)
+system.create_backup()
+"""
+
+
+class TestACutOffBackup:
+    """CHT-2397: a backup that was killed halfway is not one."""
+
+    @pytest.fixture
+    def big_db(self, live_db):
+        db, writer = live_db
+        writer.executemany("INSERT INTO issues (title) VALUES (?)", [("x" * 4000,)] * 4000)
+        writer.commit()
+        (db.parent / "attachments").mkdir()
+        return db
+
+    @pytest.mark.parametrize("moment", ["copying", "archiving", "naming"])
+    def test_killed_it_is_not_listed_and_the_next_one_clears_it_away(self, big_db, moment):
+        killed = subprocess.run([sys.executable, "-c", _KILLED, str(big_db.parent), moment],
+                                env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+        assert killed.returncode == -signal.SIGKILL
+        left = {p.name for p in big_db.parent.glob("*backup*")}
+        assert any(name.startswith("chaotic.db.unfinished-backup-") for name in left)
+        assert system.list_backups() == []
+        assert not list(big_db.parent.glob("chaotic.db.backup-*")), "an older CLI lists by this pattern"
+
+        backup = system.create_backup()
+
+        assert system.list_backups() == [backup] and _count(backup) == 4050
+        assert not [p for p in big_db.parent.iterdir() if "unfinished" in p.name or p.name.endswith(".partial")]
+
+    @pytest.fixture
+    def from_an_older_cli(self, live_db):
+        """What one leaves when it is killed: no first page, and a journal."""
+        db, _ = live_db
+        half = db.with_name("chaotic.db.backup-20260101-000000")
+        half.write_bytes(b"\0" * 8192)
+        half.with_name(half.name + "-journal").write_bytes(b"\0" * 512)
+        return half
+
+    def test_one_an_older_cli_left_is_not_listed_and_is_cleared_away(self, from_an_older_cli):
+        assert system.list_backups() == []
+        backup = system.create_backup()
+        assert system.list_backups() == [backup]
+        assert not from_an_older_cli.exists()
+        assert not from_an_older_cli.with_name(from_an_older_cli.name + "-journal").exists()
+
+    def test_what_only_looks_odd_is_left_alone(self, live_db):
+        """Someone's own file, and a backup someone has open."""
+        db, _ = live_db
+        own = db.with_name("chaotic.db.backup-before-the-move.gz")
+        own.write_bytes(b"\x1f\x8b compressed")
+        opened = system.create_backup()
+        opened.with_name(opened.name + "-journal").write_bytes(b"\0" * 512)
+        system.create_backup()
+        assert own.exists() and opened.exists() and len(system.list_backups()) == 3
+
+    @pytest.mark.parametrize("damage", ["no first page", "cut short", "empty with a journal"])
+    def test_a_damaged_backup_never_replaces_the_database(self, big_db, capsys, damage):
+        backup = system.create_backup()
+        whole = backup.read_bytes()
+        if damage == "no first page":
+            backup.write_bytes(b"\0" * 4096 + whole[4096:])
+        elif damage == "cut short":
+            backup.write_bytes(whole[:len(whole) // 2])
+        else:
+            backup.write_bytes(b"")
+            backup.with_name(backup.name + "-journal").write_bytes(b"\0" * 512)
+
+        assert system.restore_backup(backup) is False
+
+        assert "Your database was not touched" in capsys.readouterr().out.replace("\n", " ")
+        assert _count(big_db) == 4050, "with what is still in its WAL"
+        assert not list(big_db.parent.glob("chaotic.db.restoring*"))
+
+
+class TestBackupsInTheSameSecond:
+    """CHT-2449: one never replaces another."""
+
+    def test_each_has_its_own_name(self, live_db, monkeypatch):
+        _, writer = live_db
+        monkeypatch.setattr(system.time, "time", lambda: 1767225599.5)
+        backups = []
+        for _ in range(2):
+            backups.append(system.create_backup(attachments=False))
+            writer.execute("DELETE FROM issues")
+            writer.commit()
+        assert [b.name for b in backups] == [
+            "chaotic.db.backup-20251231-235959", "chaotic.db.backup-20260101-000000"]
+        assert [_count(b) for b in backups] == [50, 0]
+        assert system.list_backups() == backups[::-1]
+
+    def test_an_archive_that_is_there_is_not_taken_for_this_backups(self, live_db, monkeypatch):
+        db, _ = live_db
+        monkeypatch.setattr(system.time, "time", lambda: 1767225599.5)
+        db.with_name("attachments.backup-20251231-235959.tar").write_bytes(b"another one's")
+        assert not system.attachments_backup_for(system.create_backup(attachments=False)).exists()
 
 
 class TestRestoreBackup:
@@ -305,7 +430,7 @@ class TestAttachmentsBackup:
         db, _ = live_db
         _blob(store, b"x")
         stamps = iter(["20260101-000000", "20260102-000000"])
-        monkeypatch.setattr(system, "get_backup_path", lambda ts=None: db.parent / f"chaotic.db.backup-{next(stamps)}")
+        monkeypatch.setattr(system, "_new_backup_path", lambda: db.parent / f"chaotic.db.backup-{next(stamps)}")
         old = system.create_backup()
         os.utime(old, (1, 1))
         new = system.create_backup()
@@ -344,8 +469,7 @@ class TestAttachmentsBackup:
         from click.testing import CliRunner
 
         db, writer = live_db
-        # Not of this second: the rollback keeps a copy of its own.
-        backup = system.create_backup().rename(db.with_name("chaotic.db.backup-20260101-000000"))
+        backup = system.create_backup()  # the rollback keeps a copy of its own, in the same second
         writer.execute("DELETE FROM issues")
         writer.commit()
         writer.close()

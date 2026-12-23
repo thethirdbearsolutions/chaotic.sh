@@ -1946,15 +1946,63 @@ def _backup_stamp(backup_path: Path) -> str:
 
 
 def list_backups() -> list[Path]:
-    """List all backup files, sorted newest first."""
+    """List all backup files, sorted newest first. Not what a kill cut off
+    halfway (CHT-2397)."""
     if not DATA_DIR.exists():
         return []
-    backups = sorted(
-        DATA_DIR.glob("chaotic.db.backup-*"),
+    return sorted(
+        (path for path in DATA_DIR.glob("chaotic.db.backup-*")
+         if not path.name.endswith(_SQLITE_COMPANIONS) and not _cut_off(path)),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    return backups
+
+
+# A backup has its own name only once it is whole. Until then it has this
+# one, which no version of `system backup --list` takes for a backup.
+_UNFINISHED_BACKUP = "chaotic.db.unfinished-backup-"
+_SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
+
+
+def _cut_off(backup_path: Path) -> bool:
+    """A backup that a CLI from before CHT-2397, which wrote it under its
+    final name, was killed over: SQLite writes the first page last, and its
+    journal is still there. Nothing can be read from such a file."""
+    if not backup_path.with_name(backup_path.name + "-journal").exists():
+        return False
+    try:
+        with open(backup_path, "rb") as f:
+            return f.read(16) != b"SQLite format 3\0"
+    except OSError:
+        return False
+
+
+def _clear_unfinished_backups() -> None:
+    """Remove what killed backups left: they can be as big as the database.
+    Only with UPGRADE_LOCK held, as every command that makes a backup does:
+    without it, one of these could be another command's, being written."""
+    cut_off = [path for path in DATA_DIR.glob("chaotic.db.backup-*")
+               if not path.name.endswith(_SQLITE_COMPANIONS) and _cut_off(path)]
+    leftovers = [*DATA_DIR.glob(f"{_UNFINISHED_BACKUP}*"), *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
+                 *(path.with_name(path.name + "-journal") for path in cut_off)]
+    for path in leftovers:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # only disk space
+
+
+def _new_backup_path() -> Path:
+    """A name no backup has. They are named after the second they are made
+    in, so a second one in the same second takes the next (CHT-2449): one
+    may be all there is to go back to. An attachments archive counts too,
+    or it would pass for this backup's."""
+    now = int(time.time())
+    while True:
+        path = get_backup_path(time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)))
+        if not os.path.lexists(path) and not os.path.lexists(attachments_backup_for(path)):
+            return path
+        now += 1
 
 
 def _sidecars(db_path: Path) -> list[Path]:
@@ -1988,6 +2036,10 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     running. The result is verified with `PRAGMA quick_check` before it
     is reported as a backup.
 
+    It gets its name last, once it and its archive are whole and on disk,
+    so one that is cut off halfway is never listed (CHT-2397), and never
+    the name of a backup that is there already (CHT-2449).
+
     Raises BackupError (never a bare sqlite3 error) when the source cannot
     be read, the copy fails verification, or the backup does not finish
     within `timeout` seconds. The last case exists because the backup API
@@ -1997,7 +2049,10 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     if not DATABASE_PATH.exists():
         return None
 
-    backup_path = get_backup_path()
+    _clear_unfinished_backups()
+    backup_path = _new_backup_path()
+    unfinished = backup_path.with_name(_UNFINISHED_BACKUP + _backup_stamp(backup_path))
+    archive = None
     deadline = time.monotonic() + timeout
 
     def _check_deadline(_status, _remaining, _total):
@@ -2010,7 +2065,7 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     try:
         src = sqlite3.connect(f"file:{DATABASE_PATH}?mode=ro", uri=True)
         try:
-            dst = sqlite3.connect(backup_path)
+            dst = sqlite3.connect(unfinished)
             try:
                 src.backup(dst, pages=256, progress=_check_deadline, sleep=0.05)
                 # The copy inherits the WAL flag from the live file; flip the
@@ -2022,21 +2077,21 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
                 dst.close()
         finally:
             src.close()
-    except (sqlite3.Error, TimeoutError, OSError) as e:
-        backup_path.unlink(missing_ok=True)  # never leave a half-written backup behind
-        raise BackupError(f"Backup failed: {e}") from e
-    except BaseException:
-        backup_path.unlink(missing_ok=True)
+        if not ok:
+            raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
+        with open(unfinished, "rb") as f:
+            os.fsync(f.fileno())
+        if attachments:
+            archive = backup_attachments(backup_path, store)
+        os.replace(unfinished, backup_path)
+    except BaseException as e:
+        # Never leave a half-written backup behind.
+        for path in (unfinished, *([archive] if archive else []), *(unfinished.with_name(unfinished.name + end) for end in _SQLITE_COMPANIONS)):
+            path.unlink(missing_ok=True)
+        if isinstance(e, (sqlite3.Error, TimeoutError, OSError)):
+            raise BackupError(f"Backup failed: {e}") from e
         raise
-    if not ok:
-        backup_path.unlink(missing_ok=True)
-        raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
-    if attachments:
-        try:
-            backup_attachments(backup_path, store)
-        except BaseException:
-            backup_path.unlink(missing_ok=True)
-            raise
+    _fsync_dir(DATA_DIR)
     return backup_path
 
 
@@ -2097,6 +2152,14 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         shutil.copy2(backup_path, staging)
         with open(staging, "rb") as f:
             os.fsync(f.fileno())
+        damage = _damage(staging)
+        if damage or _cut_off(backup_path):
+            # Better the database that is there than one nothing can read.
+            staging.unlink(missing_ok=True)
+            console.print(f"[red]Refusing to restore {esc(backup_path.name)}: this backup is damaged or was cut off "
+                          f"halfway{esc(f' ({damage})' if damage else '')}. Your database was not touched. "
+                          "'chaotic system backup --list' shows the other backups.[/red]")
+            return False
         # The sidecars belong to the file being replaced, and a WAL replayed
         # onto the restored one would undo the restore. Remove them (durably)
         # BEFORE the rename, so there is no moment, crash included, in which
@@ -2116,6 +2179,17 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
                       f"The database file {esc(DATABASE_PATH)} was not replaced.[/red]")
         return False
     return True
+
+
+def _damage(db_path: Path) -> str | None:
+    """What SQLite finds wrong with a database file that nothing has open,
+    or None. Leaves no -wal or -shm beside it."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            found = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+    except sqlite3.Error as e:
+        return str(e)
+    return None if found == "ok" else str(found)
 
 
 def _fsync_dir(directory: Path) -> None:
