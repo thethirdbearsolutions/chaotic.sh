@@ -2453,6 +2453,14 @@ CLI_TOOL_NAME = "chaotic-cli"
 CLI_PACKAGES = ("cli", "chaotic_mcp_tools")
 
 
+def _python_running_the_tool() -> str | None:
+    """The interpreter that the installed CLI, if that is what runs this,
+    was put on. None from a checkout's own environment."""
+    if not (Path(sys.prefix) / "uv-receipt.toml").is_file():
+        return None
+    return getattr(sys, "_base_executable", None)
+
+
 def reinstall_cli(low_priority: bool = False) -> tuple[bool, str]:
     """Reinstall the CLI binary from the server repo so it picks up new code,
     then check that it did.
@@ -2468,17 +2476,33 @@ def reinstall_cli(low_priority: bool = False) -> tuple[bool, str]:
     `low_priority` runs the build under `nice` (when there is one): after
     an upgrade's start it shares the CPU with a server answering the
     requests that queued through the window (CHT-2000).
+
+    uv is told to keep the Python the tool is on. Left to choose, it may
+    prefer another, such as the one it has just downloaded for the backend,
+    and then deletes the whole environment under this very process, which
+    fails at its next import (CHT-2422). If the new CLI cannot use that
+    Python, uv chooses after all.
     """
     cli_dir = PROJECT_DIR / "cli"
     nice = shutil.which("nice") if low_priority else None
-    try:
+    python = _python_running_the_tool()
+
+    def install(*options: str) -> None:
         run_command(
             [*([nice, "-n", "10"] if nice else []),
-             "uv", "tool", "install", "--force", "--reinstall-package", CLI_TOOL_NAME, str(cli_dir)],
+             "uv", "tool", "install", "--force", "--reinstall-package", CLI_TOOL_NAME, *options, str(cli_dir)],
             cwd=PROJECT_DIR,
             timeout=120,
             own_group=True,
         )
+
+    try:
+        try:
+            install(*(["--python", python] if python else []))
+        except subprocess.CalledProcessError:
+            if not python:
+                raise
+            install()
     except subprocess.CalledProcessError as e:
         return False, f"CLI reinstall failed:\n{_command_output(e)}"
     except subprocess.TimeoutExpired:
