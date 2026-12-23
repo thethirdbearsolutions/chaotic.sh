@@ -90,7 +90,8 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.schemas.issue import IssueUpdate
-from app.services import claim_review, epics, issue_responses
+from app.services import epics, issue_responses
+from app.services.issue_errors import StartHeldError
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, NothingToDecide, RejectionAnswered, tell
 from app.services.user_service import UserService
@@ -130,9 +131,6 @@ class UndoneClaim:
 
 class Tickets(Protocol):
     """What this module asks of tickets."""
-
-    async def keeps_from_starting(self, issue: OxydeIssue, intent_id: str | None) -> str | None:
-        """Why the ticket may not start whatever was answered, or None."""
 
     async def authorize_move(self, issue: OxydeIssue, intent: OxydeTicketLimbo, user_id: str) -> None:
         """Raise unless the caller's policy allows the `move` this settled
@@ -763,7 +761,8 @@ async def apply(
     intent_id: str | None = None,
 ) -> str | None:
     """Fire the auto-transition for a fully-cleared intent. Returns why
-    the ticket did not move, None if it did or was there already.
+    it ended the intent instead (the ticket is canceled), None if the
+    ticket moved or was there already. Raises what refuses the move.
 
     Called when the last limbo block on an intent
     is resolved. Bypasses ritual checks because the gate has already
@@ -802,23 +801,10 @@ async def apply(
             await _tell(issue, user_id, limbo_type, ActivityType.INTENT_CLEARED, reason=await _instead(intent_id))
         return None
 
-    ended = None
-    held_by = await _tickets().keeps_from_starting(issue, intent_id) if limbo_type == LimboType.CLAIM else None
     if issue.status == IssueStatus.CANCELED:
         # A canceled ticket is not claimed or closed by its rituals
         # clearing: the intent ends instead (PR #720 review 1). Covers
         # a ticket canceled while its intent was open before CHT-2193.
-        ended = TICKET_CANCELED_REASON
-    elif held_by:
-        # Nor is one started that a label keeps out (CHT-2150) or that
-        # nobody has chosen (CHT-2452): the setting came after the
-        # intent, or a close opened it, since a ticket never claimed
-        # passes its claim rituals first. The rituals stay passed, so
-        # the close can be asked for again.
-        ended = held_by
-    elif limbo_type == LimboType.CLOSE and await claim_review.rituals_waiting_on(issue.id):
-        ended = CLAIM_UNREVIEWED_REASON
-    if ended:
         intents = await OxydeTicketLimbo.objects.filter(
             issue_id=issue.id, limbo_type=limbo_type,
         ).all()
@@ -830,13 +816,13 @@ async def apply(
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue.id, user_id=user_id,
                     activity_type=ActivityType.INTENT_CANCELED,
-                    new_value=limbo_type.value, field_name=ended,
+                    new_value=limbo_type.value, field_name=TICKET_CANCELED_REASON,
                 )
         await announce(
             issue, user_id, limbo_type, ActivityType.INTENT_CANCELED,
-            extra={"reason": ended},
+            extra={"reason": TICKET_CANCELED_REASON},
         )
-        return ended
+        return TICKET_CANCELED_REASON
 
     await _tickets().move(issue, new_status, user_id, intent_id)
 
@@ -906,14 +892,16 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
     (`chaotic await`, the ticket's activity) rather than wait on."""
     close = intent.limbo_type == LimboType.CLOSE
     target = IssueStatus.DONE if close else IssueStatus.IN_PROGRESS
-    held = False
+    not_to_start = False
     try:
         reason = await apply(
             issue_id, intent.limbo_type, user_id, intent_id=intent.id,
         )
         detail = as_sentence(reason) if reason else None
-        held = bool(reason)
     except Exception as exc:
+        # The rule came after the intent, or a close opened it, since a
+        # ticket never claimed passes its claim rituals first.
+        not_to_start = isinstance(exc, StartHeldError)
         reason, detail = _tickets().why_not_moved(exc)
         if reason is None:
             logger.exception(
@@ -952,7 +940,7 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
     said = f"Your answer is saved, but {issue.identifier} was not {'closed' if close else 'started'}. {detail}"
     if reason == TICKET_CANCELED_REASON:
         return said
-    if held and intent.for_close:
+    if not_to_start and intent.for_close:
         # A label or the backlog keeps a ticket from being started, not from
         # being closed (CHT-1672).
         return f"{said} That does not keep it from being closed: ask for the close again."
