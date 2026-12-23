@@ -78,19 +78,26 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     }
 
 
-def same_name(client, me: dict) -> list[str]:
-    """The @handles of other active agents on the team with this owner's
-    name, for a new owner to be told of: none of them can then be
+def _alike(name: str) -> str:
+    """How the server compares names, near enough: spaces, invisible
+    characters, width and case do not count."""
+    folded = unicodedata.normalize("NFKC", name)
+    return "".join("".join(c for c in folded if unicodedata.category(c) != "Cf").split()).casefold()
+
+
+def same_name(client, me: dict) -> list[dict]:
+    """The other active agents on the team with this owner's name, as
+    {id, handle}, for a new owner to be told of: none of them can then be
     mentioned by the plain name. Best effort: [] when it cannot be read."""
-    if not me.get("name"):
+    if not me.get("name") or not me.get("agent_team_id"):
         return []
     try:
-        agents = client.get_team_agents(me.get("agent_team_id"))
+        agents = client.get_team_agents(me["agent_team_id"])
     except (APIError, httpx.HTTPError):
         return []
     return [
-        a.get("mention_handle") or a["id"] for a in agents
-        if a["id"] != me.get("id") and a.get("is_active", True) and a["name"].casefold() == me["name"].casefold()
+        {"id": a["id"], "handle": a.get("mention_handle")} for a in agents
+        if a["id"] != me.get("id") and a.get("is_active", True) and _alike(a["name"]) == _alike(me["name"])
     ]
 
 

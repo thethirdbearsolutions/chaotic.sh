@@ -404,9 +404,9 @@ class TestCommands:
         assert "too old" in run("wake", OWNER).output
 
     def test_a_new_owner_is_told_who_has_its_name(self, run):
-        self.namesakes = ["search.6cbc4de0"]
+        self.namesakes = [{"id": "a", "handle": "search.6cbc4de0"}, {"id": "b", "handle": None}]
         first = run("wake", OWNER).output
-        assert "@search.6cbc4de0" in first and "chaotic auth rename" in first
+        assert "too (@search.6cbc4de0), so" in first and "chaotic auth rename" in first
         # Not on every waking: it has had its say.
         assert "chaotic auth rename" not in run("wake", OWNER).output
 
@@ -440,3 +440,24 @@ def test_sleep_and_wake_in_two_processes_wait_for_each_other(server):
         with pytest.raises(BlockingIOError):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         os.close(fd)
+
+
+def test_a_sleep_during_the_first_wake_waits_for_it(server, monkeypatch):
+    """The choice is not written yet when it starts."""
+    import threading
+
+    slept = []
+    sleeping = threading.Thread(target=lambda: slept.append(si.sleep()))
+    real = si.session_key
+
+    def meanwhile(*args, **kwargs):
+        monkeypatch.setattr(si, "session_key", real)
+        sleeping.start()
+        sleeping.join(0.3)
+        assert sleeping.is_alive()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(si, "session_key", meanwhile)
+    si.wake(OWNER)
+    sleeping.join(10)
+    assert slept == [OWNER] and si.active_ref() != OWNER and not server.awake

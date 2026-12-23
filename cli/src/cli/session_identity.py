@@ -70,6 +70,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import click
 import httpx
 
 from cli import config as _config
@@ -435,9 +436,13 @@ def sleep() -> str | None:
     subagent) would otherwise find its key revoked and wake the owner
     again. A key that cannot be revoked is remembered, so running it again
     tries again."""
-    if not os.path.lexists(owner_path()):
-        return None
+    if not owner_path().parent.is_dir():
+        return None  # nothing here ever woke
+    awake = os.path.lexists(owner_path())
     with _changing_owner() as trusted:
+        # Looked at again with the lock: a wake may just have finished.
+        if not os.path.lexists(owner_path()) and (trusted or not awake):
+            return None
         return _sleep(trusted)
 
 
@@ -910,6 +915,13 @@ def _registrar_team(credential: str, api_url: str) -> str:
     if len(teams) == 1:
         return teams[0]["id"]
     if teams:
+        if credential == _config.get_api_key():
+            try:
+                chosen = _config.project_team()  # CHAOTIC_PROJECT's (CHT-2214)
+            except click.ClickException as exc:
+                raise SessionIdentityError(f"{exc.format_message()} {NO_FALLBACK}") from exc
+            if chosen:
+                return chosen
         options = ", ".join(f"{t.get('name')} ({t.get('key')})" for t in teams)
         raise SessionIdentityError(
             f"session_identity is auto but no team is selected, and the registrar is in several "

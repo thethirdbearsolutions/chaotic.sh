@@ -15,6 +15,7 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from .config import (
+    load_local_config,
     set_token, get_token, set_api_url, get_api_url, get_web_url,
     get_current_team, set_current_team,
     get_current_project, set_current_project,
@@ -259,6 +260,9 @@ def resolve_env_project() -> str:
     value = config.env_project()
     if not get_current_team():
         default_team()
+        known = config.known_env_project()
+        if known:
+            return known
     try:
         project = resolve_project(value)
     except click.ClickException as exc:
@@ -352,9 +356,7 @@ def default_team() -> str:
         # mcp`.
         raise NoTeamToDefault()
     if config.env_project():
-        team_id = _team_of_env_project(teams)
-        config.set_process_team(team_id)
-        return team_id
+        return _team_of_env_project(teams)
     raise click.ClickException(
         f"No team selected, and this key has access to several teams ({_team_options(teams)}). "
         f"Run 'chaotic team use <key>', or set {config.TEAM_ENV}=<key>."
@@ -363,19 +365,31 @@ def default_team() -> str:
 
 def _team_of_env_project(teams: list) -> str:
     """The one of `teams` that has the project CHAOTIC_PROJECT names, an
-    id before a key before a name, as resolve_project has it."""
+    id before a key before a name, as resolve_project has it; kept for
+    this process with the project. A team that will not list its projects
+    to this key is passed over."""
     from . import config
 
     value = config.env_project()
     lowered = value.lower()
-    projects = [
-        (team, project) for team in teams
-        for project in client.get_projects(team["id"], as_configured=_as_configured()) or []
-    ]
+    projects = []
+    for team in teams:
+        try:
+            rows = client.get_projects(team["id"], limit=1000, as_configured=_as_configured()) or []
+        except APIError as exc:
+            if getattr(exc, "status_code", None) not in (403, 404):
+                raise
+            continue
+        projects += [(team, project) for project in rows]
     for field in ("id", "key", "name"):
-        found = {t["id"]: t for t, p in projects if (p.get(field) or "").lower() == lowered}
+        matches = [(t, p) for t, p in projects if (p.get(field) or "").lower() == lowered]
+        found = {t["id"]: t for t, _ in matches}
         if len(found) == 1:
-            return next(iter(found))
+            team_id = next(iter(found))
+            config.set_env_project_team(team_id)
+            if len(matches) == 1:
+                config.set_env_project(matches[0][1]["id"])
+            return team_id
         if found:
             raise click.ClickException(
                 f"{config.PROJECT_ENV}={value!r} is in several teams: {_team_options(list(found.values()))}. "
@@ -417,34 +431,51 @@ def warn_env_override(kind: str) -> None:
         )
 
 
-def warn_setting_overridden(name: str, *, secret: bool = False) -> None:
-    """After saving a setting that the environment variable `name`
-    overrides: say so, or every later command goes on using the variable
-    after "saved" (CHT-2237)."""
-    value = os.environ.get(name)
+def shown_url(url: str) -> str:
+    """`url` without any user:password@ in it."""
+    scheme, sep, rest = url.partition("://")
+    authority, slash, path = rest.partition("/")
+    return f"{scheme}{sep}{authority.rpartition('@')[2]}{slash}{path}" if sep else url
+
+
+def warn_setting_overridden(variable: str, setting: str, saved: str, *, secret: bool = False) -> None:
+    """After saving `setting` in the global config: say so when the
+    environment `variable`, or a repository .chaotic, overrides it with
+    something else, or every later command goes on using that after
+    "saved" (CHT-2237)."""
+    value = os.environ.get(variable)
     if value:
-        shown = name if secret else f"{name}={value}"
+        name, remedy = variable, f"once {variable} is unset"
+    else:
+        value = (_quiet(load_local_config) or {}).get(setting)
+        name, remedy = f"{setting} in {find_local_config()}", "outside that directory"
+    if value and value != saved:
+        shown = name if secret else f"{name} ({shown_url(value)})"
         console.print(
-            f"[yellow]Warning: {esc(shown)} is set and overrides this, so it takes effect only once "
-            f"{esc(name)} is unset.[/yellow]", soft_wrap=True,
+            f"[yellow]Warning: {esc(shown)} is set and overrides this, so it takes effect only {esc(remedy)}.[/yellow]",
+            soft_wrap=True,
         )
 
 
 def server_in_use() -> tuple[str, str]:
-    """(API URL, where it came from: "env", "config" or "default")."""
+    """(API URL, where it came from: "env", "local", "config" or
+    "default"), without credentials in the URL."""
     if os.environ.get("CHAOTIC_API_URL"):
         source = "env"
+    elif (_quiet(load_local_config) or {}).get("api_url"):
+        source = "local"
     else:
         source = "config" if (_quiet(load_config) or {}).get("api_url") else "default"
-    return get_api_url(), source
-
-
-SERVER_SOURCE_TEXT = {"env": "from CHAOTIC_API_URL", "config": "saved", "default": "the default"}
+    return shown_url(get_api_url()), source
 
 
 def server_markup() -> str:
     url, source = server_in_use()
-    return f"{esc(url)} [dim]({esc(SERVER_SOURCE_TEXT[source])})[/dim]"
+    text = {
+        "env": "from CHAOTIC_API_URL", "local": f"from {find_local_config()}",
+        "config": "saved", "default": "the default",
+    }[source]
+    return f"{esc(url)} [dim]({esc(text)})[/dim]"
 
 
 def _register_env_resolvers() -> None:
@@ -453,7 +484,7 @@ def _register_env_resolvers() -> None:
     client applies."""
     from . import config
 
-    config.set_env_resolvers(lambda: resolve_env_team(), lambda: resolve_env_project())
+    config.set_env_resolvers(lambda: resolve_env_team(), lambda: resolve_env_project(), lambda: default_team())
 
 
 _register_env_resolvers()

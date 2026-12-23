@@ -865,6 +865,33 @@ class TestMcpDefaultTeam:
             Client()._request("GET", "/issues")
         assert teams_server.registrations == []
 
+    @pytest.mark.parametrize("first", ["request", "default team", "wake"])
+    def test_a_person_registrar_registers_in_the_team_of_chaotic_project(self, auto, teams_server, monkeypatch, first):
+        """CHT-2214, with a team that will not list its projects."""
+        import cli.main as m
+        teams_server.me = {"id": "u-1", "name": "Ada", "is_agent": False}
+        teams_server.teams += [{"id": "team-2", "name": "Beta", "key": "BET"}, {"id": "team-3", "name": "C", "key": "C"}]
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        base = teams_server.handler
+
+        def handler(request):
+            path = request.url.path
+            if path == "/api/teams/team-3/projects":
+                return httpx.Response(403, json={"detail": "Not authorized to access this team"})
+            if path.startswith("/api/teams/") and path.endswith("/projects"):
+                rows = [{"id": "p-1", "key": "APP", "name": "App"}] if "team-2" in path else []
+                return httpx.Response(200, json=rows)
+            return base(request)
+
+        teams_server.handler = handler
+        if first == "wake":
+            si.wake("app:search")
+        elif first == "default team":
+            assert m.default_team() == "team-2"
+        Client()._request("GET", "/issues")
+        assert {r["team_id"] for r in teams_server.registrations} == {"team-2"}
+        assert m.get_current_project() == "p-1"
+
     def test_a_person_registrar_registers_in_the_team_chaotic_team_names(self, auto, teams_server, monkeypatch):
         """CHT-1950: CHAOTIC_TEAM is a configured team, not a lookup
         default, so a person registrar in several teams registers there."""
@@ -1511,7 +1538,8 @@ class TestCliDefaultScope:
     def _new_process(self):
         """What a fresh `chaotic` process starts with: nothing in memory."""
         for memo in (cli_config._only_teams, cli_config._process_teams, cli_config._process_projects,
-                     cli_config._key_projects, cli_config._env_teams, cli_config._env_projects):
+                     cli_config._key_projects, cli_config._env_teams, cli_config._env_projects,
+                     cli_config._env_project_teams):
             memo.clear()
 
     def test_a_project_scoped_registrar_lists_issues_on_the_first_call(self, mode, monkeypatch, home):

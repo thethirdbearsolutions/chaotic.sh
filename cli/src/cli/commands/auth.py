@@ -211,7 +211,7 @@ def register(cli):
             raise SystemExit(1)
         _main().set_api_key(key)
         console.print("[green]API key set successfully![/green]")
-        _main().warn_setting_overridden("CHAOTIC_API_KEY", secret=True)
+        _main().warn_setting_overridden("CHAOTIC_API_KEY", "api_key", key, secret=True)
 
     @auth.command("clear-key")
     def auth_clear_key():

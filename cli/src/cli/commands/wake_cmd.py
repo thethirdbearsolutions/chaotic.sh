@@ -48,8 +48,9 @@ def register(cli):
             return
         click.echo(f"You are {life['me']['name'] or ref}.")
         if namesakes:
+            handles = ", ".join(f"@{n['handle']}" for n in namesakes if n["handle"])
             click.echo(
-                f"Another agent here has that name too (@{', @'.join(namesakes)}), so people can't tell you apart. "
+                f"Another agent here has that name too{f' ({handles})' if handles else ''}, so people can't tell you apart. "
                 "Rename yourself: `chaotic auth rename <name>`."
             )
         for line in owner_life.lines(life):

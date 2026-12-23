@@ -864,7 +864,8 @@ finish. Do steps 1 and 2 once; steps 3 to 5 are every session's.
 1. **One registrar for all of them.** As a person who is signed in:
    `chaotic agent create Crew --registrar`. Its key only registers and
    reads. An owner belongs to the registrar that first woke it, so use
-   this one everywhere: another registrar is refused the same ref.
+   this one everywhere: another in the same team is refused the same
+   ref, and one in another team would make a second owner.
 2. **One environment.** Add the registrar's key as a network secret for
    your server, in the header `X-Chaotic-Registrar-Key`, never as a
    variable. Install the CLI in the setup script, allow the server in
@@ -878,8 +879,10 @@ finish. Do steps 1 and 2 once; steps 3 to 5 are every session's.
    ```
 
    [More about this mode](#in-a-cloud-environment-the-registrar-key-as-a-network-secret).
-   On your own machine, `chaotic auth set-key` with the registrar's key
-   and `chaotic config set-session-identity auto` do the same.
+   On your own machine, give the registrar a profile of its own, so your
+   own key stays: `chaotic --profile crew auth set-key ck_...`, then
+   `chaotic --profile crew config set-session-identity auto`, and
+   `CHAOTIC_PROFILE=crew` in the sessions.
 3. **Wake first.** Start each session with `chaotic wake app:search`,
    its own ref for each owner (`app:billing`, `app:docs`). The first
    waking creates the owner. Write its bio then, for the next waking to
