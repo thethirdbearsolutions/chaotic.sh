@@ -126,6 +126,8 @@ def write_record(outcome: str, *, from_commit: str | None = None, to_commit: str
 
 def phase(name: str, *, from_commit: str | None = None, to_commit: str | None = None,
           stopped: bool = False, changed: bool = False, blame: bool = False) -> None:
+    if blame:
+        _system.upgrade_journal.tried()
     if _run is None:
         return
     write = _run.phase == LOCK or blame
@@ -245,18 +247,22 @@ def _marked_since_boot() -> bool:
         return True
 
 
-def check_server(commit: str | None) -> None:
+def check_server(commit: str | None, unfinished: bool = False) -> None:
     """Before anything else: is the server running, as the checkout says?
 
     One stopped by hand is left alone. One that an earlier run may have left
     down is started again, once; if that does not help, this run and every
     later one says so instead of upgrading over it. The start is safe: a
-    server refuses a database that does not match its code."""
+    server refuses a database that does not match its code. Not when that
+    run is still `unfinished` (CHT-2369): this one then finishes it."""
     if _run is None:
         return
-    died = _run.down or _system.DEPLOY_HOLD.exists()
+    died = _run.down or unfinished or _system.DEPLOY_HOLD.exists()
     if _stopped_by_hand(died):
         _stop("skipped", "The server was stopped, so the upgrade left it alone.")
+    if unfinished:
+        _run.answering = _run.down = False
+        return
     _run.answering = _answers_as(commit)
     if _run.answering:
         _system.STOPPED_BY_HAND.unlink(missing_ok=True)  # started with systemctl since
@@ -267,6 +273,29 @@ def check_server(commit: str | None) -> None:
     if _run.down:
         _run.reason = "An earlier upgrade stopped partway and the server could not be started again."
         raise SystemExit(1)
+
+
+def failed_before(commit: str) -> bool:
+    """Whether an earlier nightly run got as far as starting `commit` and
+    failed, or died."""
+    return _run is not None and _run.failed["failed_commit"] == commit
+
+
+def started_after_all(commit: str) -> bool:
+    """Unattended: whether all a version that does not answer needed was a
+    start. By hand, the upgrade that follows starts it."""
+    if _run is None:
+        return False
+    _run.answering = _system.start_service() and _answers_as(commit)
+    return _run.answering
+
+
+def nothing_newer() -> None:
+    """The version on the server does not work, going back would lose data,
+    and there is no other to move to, or none can be fetched."""
+    if _run is not None:
+        _stop("held", "The version on it was tried and does not work, and going back would lose data. A newer version "
+                      "will be taken. To try this one again, run `chaotic system upgrade --yes` on the server.")
 
 
 def lock_busy() -> None:

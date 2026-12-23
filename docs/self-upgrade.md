@@ -84,11 +84,33 @@ fails if it changes existing data and says it does not, or says nothing.
   on. If you move `node` or `uv`, run `on` again: without `node` the web app
   is not rebuilt, and the outcome says so. Anything else it needs, a
   proxy say, goes in a drop-in: `systemctl --user edit chaotic-upgrade.service`.
-- **A power cut in the few seconds an upgrade has the server stopped** can
-  leave it down. The next run starts it again; if that does not work, that
-  run and every later one ends in `failed` and says so. A `systemctl stop`
-  is safe: the upgrade puts the old version back first. So is a reboot,
-  unless putting it back takes longer than the two minutes systemd allows.
+- **A power cut in the middle of an upgrade** can leave the server down,
+  between two versions. `chaotic system status` then says so, and
+  `chaotic system upgrade --yes` puts it right: it finishes the upgrade, or
+  puts the old version and its data back if the new one does not work. The
+  next nightly run does the same, except that it does not start a version
+  again that was already running when the last run died, unless it answers
+  by now: it goes back.
+- **Nothing written after such a cut is thrown away.** The server may start by
+  itself and be used before anyone repairs it. A server removes
+  `chaotic.db.not-served` from beside the database before its first request,
+  and without that file the backup does not go back by itself: the new
+  version stays, even one that starts but does not work, and the command says
+  how to go back by hand. The next upgrade, nightly or by hand, takes a newer
+  version as soon as there is one. Until then the nightly run only tries to
+  start the one it has seen fail; it does not upgrade to it again. When an upgrade fails its last check, the database it replaces is
+  kept as a backup and named.
+- **The version that does the repair must know how.** The first upgrade to a
+  version with this repair is still run by the older command, and an older
+  command ignores what a newer one left. After a cut in that one, install the
+  new command as below, then upgrade.
+- **If git says a `.lock` file exists** after a cut that came before the server
+  was changed, remove that file, or wait: after an hour the next upgrade does.
+- **If the `chaotic` command itself was cut off** while it was being replaced,
+  first run `uv tool install --force --reinstall ~/.chaotic/server/cli`.
+- **A `systemctl stop` is safe**: the upgrade puts the old version back first.
+  So is a reboot, unless putting it back takes longer than the two minutes
+  systemd allows.
 - **To keep it off a stopped server**, stop it with `chaotic system stop`.
   The upgrade leaves it stopped until something starts it. A server that
   crashed is another matter: a newer version is still tried on it.

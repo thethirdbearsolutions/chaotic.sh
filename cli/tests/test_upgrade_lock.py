@@ -106,6 +106,7 @@ class TestSecondUpgradeIsRefused:
 
     def test_a_holder_that_names_itself_while_we_look_is_named(self, monkeypatch):
         """Between the holder's flock and its pid line, the file is empty."""
+        monkeypatch.setattr(system, "_process_exists", lambda pid: True)
         system.UPGRADE_LOCK.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(system.UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)

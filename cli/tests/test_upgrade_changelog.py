@@ -140,6 +140,8 @@ class TestUpgradeChangelog:
              patch("cli.system.get_current_commit", return_value="abc1234"), \
              patch("cli.system.fetch_updates", return_value=True), \
              patch("cli.system.resolve_commit", return_value="abc1234"), \
+             patch("cli.system.health_check", return_value=True), \
+             patch("cli.system.verify_deployed_commit", return_value=(True, "abc1234")), \
              patch("cli.system.get_latest_version", return_value="v1.0.0"):
             from cli.system import system
             result = cli_runner.invoke(system, ["upgrade"])

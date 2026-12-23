@@ -155,6 +155,8 @@ def _upgrade_lock_in_tmp(monkeypatch, tmp_path_factory):
     gets its own, and none leaves it held for the next."""
     from cli import system
     monkeypatch.setattr(system, "UPGRADE_LOCK", tmp_path_factory.mktemp("upgrade-lock") / "upgrade.lock")
+    # What a killed upgrade leaves for the next one (CHT-2369).
+    monkeypatch.setattr(system, "UPGRADE_JOURNAL", system.UPGRADE_LOCK.with_name("upgrade-in-progress.json"))
     system.release_upgrade_lock()
     yield
     system.release_upgrade_lock()

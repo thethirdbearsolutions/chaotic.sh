@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -202,19 +203,18 @@ class TestDeployGate:
         assert self._gate_free()
 
     def test_a_second_holder_is_refused(self):
-        # `flock -o`: the lock is not passed on to `sleep`, so killing
-        # flock releases it.
-        holder = subprocess.Popen(["flock", "-o", str(system.DEPLOY_GATE), "sleep", "30"],
-                                  start_new_session=True)
+        # One process that says when it has the lock and starts no other: a
+        # child of a killed flock(1) can hold it a moment longer (CHT-2380).
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1], 'w'); "
+             "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(60)", str(system.DEPLOY_GATE)],
+            stdout=subprocess.PIPE, text=True)
         try:
-            for _ in range(50):
-                if not self._gate_free():
-                    break
-                subprocess.run(["sleep", "0.05"])
+            assert holder.stdout.readline() == "held\n"
             assert not system.hold_deploy_gate()
         finally:
-            os.killpg(holder.pid, signal.SIGKILL)
-            holder.wait()
+            holder.kill()
+            holder.communicate()
         assert system.hold_deploy_gate()
         system.release_deploy_gate()
 
