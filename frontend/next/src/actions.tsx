@@ -17,7 +17,13 @@ let subject: () => Subject = () => ({ ids: [], label: '' });
 export const setSubject = (f: () => Subject) => { subject = f; };
 export const getSubject = () => subject();
 
-const rect = (el?: Element | null) => (el ?? document.querySelector('.row.on'))?.getBoundingClientRect() ?? null;
+/** Under the button you pressed, or beside the words of the row you are on. */
+const rect = (el?: Element | null) => {
+  el ??= document.querySelector('.desk .answer .button.main'); // on the desk, choices open where the answers are
+  if (el) return el.getBoundingClientRect();
+  const row = document.querySelector('.scroll > .row.on, .scroll > div > .row.on, .going .row.on')?.getBoundingClientRect(), words = document.querySelector('.row.on .words')?.getBoundingClientRect();
+  return row && words ? new DOMRect(words.left - 24, row.top, 0, row.height) : null;
+};
 const names = (ids: string[]) => (ids.length === 1 ? now().issues.get(ids[0])?.identifier ?? '' : count(ids.length, 'ticket'));
 const same = <K extends keyof Issue>(ids: string[], k: K): Issue[K] | undefined => {
   const v = now().issues.get(ids[0])?.[k];
@@ -108,7 +114,7 @@ export function first(id: string, el?: Element | null) {
   if (i.status === 'in_progress' && agent) {
     const open = [...s.issues.values()].filter((x) => x.id !== id && x.issue_type !== 'epic' && (x.status === 'todo' || x.status === 'backlog'))
       .sort((a, b) => +(b.project_id === i.project_id) - +(a.project_id === i.project_id) || PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || b.updated_at.localeCompare(a.updated_at));
-    over({ menu: { title: `${nameOf(agent)} stops ${i.identifier} and does…`, placeholder: 'Which ticket first?', anchor: rect(el), items: (q) => open.map((x) => [score(`${x.title} ${x.identifier}`, q), x] as const).filter(([n]) => n > 0).slice(0, 200).sort((a, b) => (q ? b[0] - a[0] : 0)).slice(0, 9)
+    over({ menu: { wide: true, title: `${nameOf(agent)} stops ${i.identifier} and does…`, placeholder: 'Which ticket first?', anchor: rect(el), items: (q) => open.map((x) => [score(`${x.title} ${x.identifier}`, q), x] as const).filter(([n]) => n > 0).slice(0, 200).sort((a, b) => (q ? b[0] - a[0] : 0)).slice(0, 9)
       .map(([, x]) => ({ key: x.id, label: x.title, icon: <PriorityMark is={x.priority} />, hint: x.identifier, run: () => redirect(agent, x.id) })) } });
   } else over({ menu: { title: `Who does ${i.identifier} first?`, placeholder: 'They stop what they are on', anchor: rect(el), items: people((p) => p && (s.people.get(p)!.is_agent ? redirect(p, id) : setTo.owner([id])(p)), undefined, false)
     .filter((x) => x.hint).sort((a, b) => +(b.hint === 'free') - +(a.hint === 'free')) } });
@@ -147,7 +153,7 @@ export function answer(a: Ask, verb: Verb, words = '') {
   const id = a.issue.id, key = a.issue.identifier, who = 'who' in a ? a.who : '';
   if (a.kind === 'approve' && verb !== 'reply') {
     const act = a.entry.actions.find((x) => x.kind === (verb === 'no' ? 'reject' : 'approve'))!;
-    hold([a.key], verb === 'no' ? `Turned down ${key}` : `Approved ${key}`, (ka) => call('POST', act.path, words ? { note: words } : {}, ka).then(() => { if (!ka) loadThread(id); }));
+    hold([a.key], verb === 'no' ? `Turned down ${key}` : `Approved ${key}${nameOf(a.who) !== 'You' ? `. ${nameOf(a.who)} can finish it` : ''}`, (ka) => call('POST', act.path, words ? { note: words } : {}, ka).then(() => { if (!ka) loadThread(id); }));
     return;
   }
   const said = verb === 'yes' ? 'Agreed. Go with what you recommend.' : verb === 'decide' ? "You decide. I'm happy either way." : verb === 'no' ? `No. ${words}` : words;
@@ -168,12 +174,14 @@ export function answer(a: Ask, verb: Verb, words = '') {
   hold(a.kind === 'approve' ? [] : [a.key], `Asked ${nameOf(who)} on ${key}`, async (ka) => { await comment(id, `${handle ? `@${handle} ` : ''}${words}`, ka); if (a.kind === 'quiet') { const put = { ...now().put, [a.key]: new Date().toISOString() }; save('put', put); set({ put }); } });
 }
 
+/** What F means for an ask: the ticket someone should drop everything for, or drop. */
+export const steerable = (a?: Ask): Issue | undefined => (a?.kind === 'quiet' || a?.kind === 'untouched' ? a.issue : a?.kind === 'going' && a.drifting ? a.report.unstarted[0] : undefined);
 export const openIssue = (id: string) => go(`/next/issue/${now().issues.get(id)!.identifier}`);
 export const why = (a: Ask): string => {
   const w = 'who' in a ? nameOf(a.who) : '', free = 'stopped' in a && a.stopped ? ', and has nothing else on' : '';
   switch (a.kind) {
     case 'approve': return `${w} wants a yes${free}`;
-    case 'question': return `${w} asks you${free}`;
+    case 'question': return `${w}: ${/[^.!?\n]*\?/.exec(a.text.replace(/[*_`#]|^@\S+/g, ''))?.[0].trim() ?? a.text.split('\n')[0]}`;
     case 'todo': return a.who === now().me ? 'Yours to do' : `${w} gave you this`;
     case 'sprint': return a.limbo ? `${a.project.name} is waiting between sprints` : `${a.project.name} has stopped: the sprint is spent`;
     case 'quiet': return `${w} has gone quiet, ${ago(a.at)} since the last word`;

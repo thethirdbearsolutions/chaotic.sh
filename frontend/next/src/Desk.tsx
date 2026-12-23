@@ -1,7 +1,7 @@
 // The front door. Left: what needs you, what is worth a look, what happened.
 // Right: the one you are on, with everything you need to answer it.
 import { useEffect, useMemo, useState } from 'react';
-import { answer, answerKeys, answers, changeKeys, openIssue, setSubject, why, type Verb } from './actions';
+import { answer, answerKeys, answers, changeKeys, first, openIssue, setSubject, steerable, why, type Verb } from './actions';
 import { desk, type Ask, type Desk as DeskT } from './desk';
 import { Thread } from './Issue';
 import { useKeys } from './keys';
@@ -26,7 +26,7 @@ export function Desk() {
   const id = a && 'issue' in a ? a.issue.id : undefined;
   useEffect(() => { [a, all[at + 1], all[at + 2]].forEach((x) => x && 'issue' in x && wantThread(x.issue.id)); }, [a?.key]);
   const open = () => { if (id) openIssue(id); else if (a?.kind === 'filed') go('/next/new'); else if (a?.kind === 'going' || a?.kind === 'sprint') go(`/next/${a.project.key.toLowerCase()}/going`); };
-  useKeys({ open, ...(id ? changeKeys(() => [id]) : {}), ...answerKeys(a, setWriting) });
+  useKeys({ open, ...(id ? changeKeys(() => [id]) : {}), ...answerKeys(a, setWriting), ...(steerable(a) && { first: () => first(steerable(a)!.id) }) });
   setSubject(() => ({ ids: id ? [id] : [], label: a && 'issue' in a ? `${a.issue.identifier} ${a.issue.title}` : a && 'project' in a ? a.project.name : '',
     answers: a ? answers(a).map((x) => ({ key: x.verb, label: x.label, k: x.verb, icon: <Icon is={x.verb === 'away' ? 'away' : 'words'} />, run: () => (x.words ? setWriting(x.verb) : answer(a, x.verb)) })) : [] }));
   let n = -1;
@@ -55,7 +55,7 @@ export const when = (iso: string) => {
 function Pane({ a, writing, setWriting, open }: { a: Ask; writing: Verb | null; setWriting: (v: Verb | null) => void; open: () => void }) {
   return (
     <>
-      <div className="scroll"><div className={`read ${a.kind}`}>{<Matter a={a} />}</div></div>
+      <div className="scroll"><div className={`read ${a.kind === 'approve' ? 'approve' : ''}`}>{<Matter a={a} />}</div></div>
       <Answer a={a} writing={writing} setWriting={setWriting} more={a.kind === 'skip' ? undefined : <Button k="open" onClick={open}>{'issue' in a ? 'Whole ticket' : a.kind === 'filed' ? 'Sort them' : 'Go through it'}</Button>} />
     </>
   );
@@ -102,10 +102,10 @@ export function Answer({ a, writing, setWriting, more }: { a: Ask; writing: Verb
       <div className="buttons"><span className="quiet"><Key k="back" /> never mind</span><Button main k="mod+Enter" onClick={send}>{w.send}</Button></div>
     </footer>
   );
-  const steer = a.kind === 'quiet' || a.kind === 'untouched';
+  const steer = steerable(a);
   return (
     <footer className="answer">
-      {steer && <Button k="first" main onClick={() => changeKeys(() => [a.issue.id]).first()}>{a.kind === 'quiet' ? 'Stop, do this first…' : 'Give to someone, first…'}</Button>}
+      {steer && <Button k="first" main onClick={() => first(steer.id)}>{a.kind === 'quiet' ? `Stop ${nameOf(a.who)}, do this first…` : a.kind === 'going' ? `Put someone on ${steer.identifier} first…` : 'Put someone on it first…'}</Button>}
       {list.map((x, i) => <Button key={x.verb} k={x.verb} main={i === 0 && !steer && a.kind !== 'going' && a.kind !== 'skip'} onClick={() => (x.words ? setWriting(x.verb) : answer(a, x.verb))}>{x.label}</Button>)}
       <span className="gap" />{more}
     </footer>

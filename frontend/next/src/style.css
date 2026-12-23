@@ -158,3 +158,5 @@ main > * { flex: 1; min-width: 0; }
 .signin { margin: auto; width: 300px; display: flex; flex-direction: column; gap: 10px; } .signin h1 { font-size: var(--t5); margin-bottom: 8px; } .signin input { height: 38px; padding: 0 12px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--ground); } .signin .button { justify-content: center; }
 @media (max-width: 1100px) { .side-list { width: 320px; } .beside { grid-template-columns: 1fr; } .theirs { padding: 0; border: 0; } .row .epic { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+.small { font-size: var(--t2); margin-top: 8px; }
+.menu.wide { width: 460px; }

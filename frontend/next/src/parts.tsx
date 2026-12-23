@@ -92,8 +92,8 @@ export function score(text: string, q: string): number {
   }
   return total + 1 / (t.length + 1);
 }
-export interface MenuProps { title?: ReactNode; items: Item[] | ((q: string) => Item[]); placeholder: string; anchor?: DOMRect | null; big?: boolean; many?: boolean; empty?: ReactNode; onQuery?: (q: string) => void; close: () => void }
-export function Menu({ title, items, placeholder, anchor, big, many, empty, onQuery, close }: MenuProps) {
+export interface MenuProps { title?: ReactNode; items: Item[] | ((q: string) => Item[]); placeholder: string; anchor?: DOMRect | null; big?: boolean; wide?: boolean; many?: boolean; empty?: ReactNode; onQuery?: (q: string) => void; close: () => void }
+export function Menu({ title, items, placeholder, anchor, big, wide, many, empty, onQuery, close }: MenuProps) {
   const [q, setQ] = useState(''), [at, setAt] = useState(0), box = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null);
   const list = useMemo(() => {
     if (typeof items === 'function') return items(q);
@@ -127,7 +127,7 @@ export function Menu({ title, items, placeholder, anchor, big, many, empty, onQu
   let group: string | undefined;
   return (
     <div className="veil" data-big={big || undefined} onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div ref={box} className={`menu ${big ? 'big' : ''}`} role="listbox">
+      <div ref={box} className={`menu ${big ? 'big' : ''} ${wide ? 'wide' : ''}`} role="listbox">
         {title && <div className="menu-title">{title}</div>}
         <input ref={field} value={q} placeholder={placeholder} spellCheck={false} onChange={(e) => { setQ(e.target.value); setAt(0); onQuery?.(e.target.value); }} aria-label={placeholder} />
         <div className="items">

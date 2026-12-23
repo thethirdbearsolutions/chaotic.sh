@@ -21,7 +21,8 @@ export function Going({ project, still }: { project: Project; still?: boolean })
     for (const id of s.blocked) { const i = s.issues.get(id); if (i?.project_id === project.id && !out.some((o) => o.issue.id === id) && i.sprint_id === sprint?.id) out.push({ issue: i, why: 'waits for another ticket' }); }
     return out;
   }, [s, project.id]);
-  const some = still ? 6 : 200, rows: Issue[] = [...way.map((w) => w.issue), ...r.goals.map((g) => g.epic), ...r.unasked.slice(0, some), ...r.unstarted];
+  const unstarted = r.unstarted.filter((i) => !way.some((w) => w.issue.id === i.id));
+  const some = still ? 6 : 200, rows: Issue[] = [...way.map((w) => w.issue), ...r.goals.map((g) => g.epic), ...unstarted, ...r.unasked.slice(0, some)];
   const [at, setAt_] = useState(kept.get(project.id) ?? 0), cur = rows[Math.min(at, rows.length - 1)];
   const setAt = (n: number) => { kept.set(project.id, n); setAt_(n); };
   const top = useRef<HTMLDivElement>(null);
@@ -38,11 +39,12 @@ export function Going({ project, still }: { project: Project; still?: boolean })
         <div className="split" role="img" aria-label={`${r.asked.length} asked for, ${r.unasked.length} not`}><i className="asked" style={{ flexGrow: r.asked.length }} /><i className={drift ? 'not warn' : 'not'} style={{ flexGrow: r.unasked.length }} /></div>
         <p className="key"><span><i className="asked" />{r.asked.length} asked for</span><span><i className={drift ? 'not warn' : 'not'} />{r.unasked.length} agents found for themselves</span><span className="quiet">{count(r.finished.length, 'ticket')}, {count(r.points, 'point')}, since {when(s.since)}</span></p>
       </>}
+      {!still && <p className="quiet small">Asked for means a person filed it, or a person made the epic it belongs to.</p>}
       {sprint && <p className="sprint"><b>{sprint.name}</b>{sprint.budget ? <><span className="meter"><i className={left! < 0 ? 'warn' : ''} style={{ width: `${Math.min(100, (100 * sprint.points_spent) / sprint.budget)}%` }} /></span>{sprint.points_spent} of {count(sprint.budget, 'point')} spent{left! < 0 ? '. It has to close before anything else can finish.' : `, ${left} to go`}</> : `${count(sprint.points_spent, 'point')} spent, no limit`}</p>}
       {way.length > 0 && <><Group n={way.length}>In the way</Group>{way.map((w) => row(w.issue, { end: <><span className="warn">{w.why}</span><Face id={w.issue.assignee_id} /></> }))}</>}
       {r.goals.length > 0 && <><Group>What you asked for</Group>{r.goals.map((g) => row(g.epic, { mark: <Icon is="epic" />, end: <>{g.done > 0 && `${g.done} finished`}{g.done > 0 && g.doing > 0 && ', '}{g.doing > 0 && `${g.doing} under way`}</> }))}</>}
+      {unstarted.length > 0 && <><Group n={unstarted.length}>You asked, and nobody has started</Group>{unstarted.map((i) => row(i, { mark: <PriorityMark is={i.priority} />, end: ago(i.created_at) }))}</>}
       {r.unasked.length > 0 && <><Group n={r.unasked.length}>What agents found for themselves</Group>{r.unasked.slice(0, some).map((i) => row(i, { end: <Face id={i.assignee_id} /> }))}</>}
-      {r.unstarted.length > 0 && <><Group n={r.unstarted.length}>You asked, and nobody has started</Group>{r.unstarted.map((i) => row(i, { mark: <PriorityMark is={i.priority} />, end: ago(i.created_at) }))}</>}
       {!still && r.asked.length > 0 && now().loadedAll && <><Group n={r.asked.length}>Finished, as asked</Group>{r.asked.map((i) => <Row key={i.id} id={i.identifier} mark={<StatusMark is={i.status} />} title={i.title} end={<Face id={i.assignee_id} />} onClick={() => openIssue(i.id)} />)}</>}
     </div>
   );
