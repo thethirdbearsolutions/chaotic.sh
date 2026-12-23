@@ -5603,9 +5603,10 @@ def system_backup(list_mode, restore_timestamp):
         raise SystemExit(1)
 
     if list_mode:
-        backups = list_backups()
+        busy = _upgrade_lock_taken()  # before the files: one may be finished meanwhile
         cut_off = _cut_off_backups()
-        if cut_off and _upgrade_lock_taken():
+        backups = list_backups()
+        if busy and cut_off:
             console.print("[yellow]Another `chaotic system` command is running, "
                           "and may still be making a backup.[/yellow]")
             cut_off = []
