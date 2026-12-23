@@ -1,6 +1,7 @@
 """Tests for ritual service and API endpoints."""
 import pytest
 
+from app.services import waiting_move
 from app.services.ritual_selection import select_by_percentage, select_random_one
 from datetime import datetime, timezone
 from pydantic import ValidationError
@@ -5659,7 +5660,7 @@ class TestOrphanedLimboCleanup:
         )
         await OxydeTicketLimboBlocker.objects.create(limbo_id=limbo.id, ritual_id=ritual.id)
 
-        # Simulate an approved attestation existing (as if _clear_ticket_limbo failed)
+        # Simulate an approved attestation existing (as if waiting_move.answered failed)
         attestation = await OxydeRitualAttestation.objects.create(
             ritual_id=ritual.id,
             issue_id=issue.id,
@@ -5829,7 +5830,7 @@ class TestOrphanedLimboCleanup:
 
         # Mock cleanup to raise an exception
         with patch(
-            "app.services.ritual_service.RitualService._cleanup_orphaned_ticket_limbo",
+            "app.services.waiting_move.settle_orphans",
             new_callable=AsyncMock,
             side_effect=Exception("DB connection lost"),
         ):
@@ -6181,7 +6182,7 @@ class TestGateCompletionEdgeCases:
 
 @pytest.mark.asyncio
 class TestCleanupOrphanedTicketLimbo:
-    """Tests for _cleanup_orphaned_ticket_limbo (CHT-885)."""
+    """Tests for waiting_move.settle_orphans (CHT-885)."""
 
     async def test_clears_orphaned_limbo_with_approved_attestation(self, db, test_project, test_issue, test_user):
         """Limbo records where attestation already approved should be cleared."""
@@ -6213,7 +6214,7 @@ class TestCleanupOrphanedTicketLimbo:
             approved_at=datetime.now(timezone.utc),
         )
 
-        cleared = await service._cleanup_orphaned_ticket_limbo(test_project.id)
+        cleared = await waiting_move.settle_orphans(test_project.id)
         assert cleared == 1
 
         # Re-fetch limbo to verify it is now cleared
@@ -6239,13 +6240,13 @@ class TestCleanupOrphanedTicketLimbo:
         )
         await OxydeTicketLimboBlocker.objects.create(limbo_id=limbo.id, ritual_id=ritual.id)
 
-        cleared = await service._cleanup_orphaned_ticket_limbo(test_project.id)
+        cleared = await waiting_move.settle_orphans(test_project.id)
         assert cleared == 0
 
     async def test_returns_zero_with_no_limbo(self, db, test_project):
         """Returns 0 when there are no limbo records."""
         service = RitualService()
-        cleared = await service._cleanup_orphaned_ticket_limbo(test_project.id)
+        cleared = await waiting_move.settle_orphans(test_project.id)
         assert cleared == 0
 
     async def test_clears_multiple_orphaned_records(self, db, test_project, test_user):
@@ -6289,7 +6290,7 @@ class TestCleanupOrphanedTicketLimbo:
             )
 
 
-        cleared = await service._cleanup_orphaned_ticket_limbo(test_project.id)
+        cleared = await waiting_move.settle_orphans(test_project.id)
         assert cleared == 3
 
         for limbo in limbos:
@@ -6317,7 +6318,7 @@ class TestCleanupOrphanedTicketLimbo:
         )
         await OxydeTicketLimboBlocker.objects.create(limbo_id=limbo.id, ritual_id=ritual.id)
 
-        cleared = await service._cleanup_orphaned_ticket_limbo(test_project.id)
+        cleared = await waiting_move.settle_orphans(test_project.id)
         assert cleared == 0
 
 
@@ -6435,7 +6436,6 @@ class TestAttestationIsSavedWhole:
         self, test_issue, test_user, make_ritual, monkeypatch,
     ):
         """The ticket's own move is a second act, after the commit."""
-        from app.services.issue_service import IssueService
 
         ritual = await make_ritual(approval_mode=ApprovalMode.AUTO)
         await self._ask_to_close(test_issue, test_user)
@@ -6443,7 +6443,7 @@ class TestAttestationIsSavedWhole:
         async def refused(*args, **kwargs):
             raise RuntimeError("the move was refused")
 
-        monkeypatch.setattr(IssueService, "apply_intent_transition", refused)
+        monkeypatch.setattr(waiting_move, "apply", refused)
         warnings = []
         await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done", warnings=warnings)
         assert await OxydeRitualAttestation.objects.filter(issue_id=test_issue.id).count() == 1
