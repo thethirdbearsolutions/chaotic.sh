@@ -1308,7 +1308,7 @@ export function renderRitualList(containerId, rituals, type) {
           ${!ritual.group_name && ritual.approval_mode === 'auto' ? 'Agent clears immediately' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'review' ? 'Requires human approval' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'gate' ? 'Human only' : ''}
-          ${ritual.claim_before_approval ? '<span class="badge badge-claim-before">work can start before approval</span>' : ''}
+          ${ritual.claim_before_approval ? '<span class="badge badge-claim-before">work can start before a person approves</span>' : ''}
           ${ritual.note_required === false ? '<span class="badge badge-no-note">no note</span>' : ''}
           ${ritual.artifact ? `<span class="badge badge-artifact">${escapeHtml(ritual.artifact)}</span>` : ''}
         </div>
@@ -1326,10 +1326,10 @@ export function renderRitualList(containerId, rituals, type) {
 function claimBeforeField(onClaim, mode, checked) {
   return `<div class="form-group${onClaim && mode === 'review' ? '' : ' hidden'}" id="ritual-claim-before-group">
         <label class="checkbox-label">
-          <input type="checkbox" id="ritual-claim-before"${checked ? ' checked' : ''}>
+          <input type="checkbox" id="ritual-claim-before" aria-describedby="ritual-claim-before-help"${checked ? ' checked' : ''}>
           Let work start before a person approves
         </label>
-        <p class="form-help">Unchecked, an agent waits for the approval before it starts. Checked, it can start once it has answered the prompt above, but the ticket can't be marked done until a person approves the answer. If they reject it, the ticket goes back to todo with nobody assigned.</p>
+        <p class="form-help" id="ritual-claim-before-help">Unchecked, an agent waits for the approval before it starts. Checked, it can start once it has answered the prompt above, unless another claim ritual is still holding the ticket. The ticket then can't be marked done until a person approves the answer. If they reject it, the work stops: the ticket goes back to todo with nobody assigned.</p>
       </div>`;
 }
 

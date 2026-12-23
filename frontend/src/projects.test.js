@@ -1243,7 +1243,7 @@ describe('showEditProjectRitualModal', () => {
     expect(content).toContain('Did you test?');
   });
 
-  it('sends "let work start before approval" only where it means something', async () => {
+  it('sends "let work start before a person approves" only where it means something', async () => {
     api.getProjects.mockResolvedValue([{ id: 'proj-1', name: 'Test', key: 'TEST' }]);
     api.getRituals.mockResolvedValue([
       { id: 'r-1', name: 'design', prompt: 'Written?', trigger: 'ticket_claim', approval_mode: 'review', claim_before_approval: true },
@@ -1253,7 +1253,7 @@ describe('showEditProjectRitualModal', () => {
 
     await viewProjectSettings('proj-1');
     await loadProjectSettingsRituals();
-    expect(document.getElementById('ps-claim-rituals-list').textContent).toContain('work can start before approval');
+    expect(document.getElementById('ps-claim-rituals-list').textContent).toContain('work can start before a person approves');
 
     const save = async () => {
       await handleUpdateProjectRitual({ preventDefault() {} }, 'r-1');
@@ -1302,6 +1302,12 @@ describe('showEditProjectRitualModal', () => {
     expect(shown()).toBe(false);
     choose('ritual-mode', 'review');
     expect(shown()).toBe(true);
+    document.getElementById('ritual-claim-before').checked = true;
+    choose('ritual-trigger', 'ticket_close');
+    expect(shown()).toBe(false);
+    choose('ritual-trigger', 'ticket_claim');
+    expect(shown()).toBe(true);
+    expect(document.getElementById('ritual-claim-before').checked).toBe(true);
   });
 });
 
