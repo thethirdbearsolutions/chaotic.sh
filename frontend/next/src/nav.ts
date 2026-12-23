@@ -1,9 +1,9 @@
 // Where you are: the place, the row, what's picked, what's narrowed, and whether
 // you're on the left (the list) or on the right (inside a ticket).
-import { batch, createMemo, createRoot, createSignal } from 'solid-js';
+import { batch, createDeferred, createMemo, createRoot, createSignal, untrack } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { get } from './api';
-import { arrived, askOf, asks, children, data, inProject, open, sprintNow, tell } from './store';
+import { arrived, askOf, asks, children, data, inProject, inTheWayOf, open, sprintNow, tell } from './store';
 import type { Ask, Issue } from './types';
 import { contains, isOpen, matches, PRIORITY, read, STATUS } from './words';
 import { source } from './store';
@@ -35,7 +35,7 @@ const FLOW = ['in_review', 'in_progress', 'todo', 'backlog', 'done', 'canceled']
 export function sort(p: 'issues' | 'sprint', text = narrow()): Group[] {
   if (p === 'sprint') {
     const s = sprintNow(), all = inProject().filter((i) => i.sprint_id === s?.id && i.issue_type !== 'epic');
-    const way = (i: Issue) => isOpen(i.status) && !!(data.blocked[i.id] || data.gates[i.id] || i.claim_pending_review || (i.status === 'todo' && i.priority === 'urgent'));
+    const way = (i: Issue) => !!inTheWayOf(i);
     return [
       { name: 'In the way', ids: all.filter(way).sort(byWeight) },
       ...FLOW.map((f) => ({ name: STATUS.find((x) => x[0] === f)![1], ids: all.filter((i) => i.status === f && !way(i)).sort(isOpen(f) ? byWeight : byDone) })),
@@ -85,10 +85,11 @@ const derived = createRoot(() => {
     return all.includes(c) ? c : all[Math.min(at[place()], all.length - 1)] ?? '';
   });
   /** How many rows would go somewhere else if the list were put in order now. */
+  const all = createDeferred(inProject, { timeoutMs: 400 });
   const moved = createMemo(() => {
-    const p = place();
+    const p = place(); all();
     if (p === 'needs') return 0;
-    const now = new Map(sort(p).flatMap((g) => g.ids.map((id) => [id, g.name] as const)));
+    const now = new Map(untrack(() => sort(p)).flatMap((g) => g.ids.map((id) => [id, g.name] as const)));
     let n = 0;
     for (const g of orders[p]) for (const id of g.ids) { if (now.get(id) !== g.name) n++; now.delete(id); }
     return n + now.size;
@@ -110,6 +111,8 @@ export function targets(): string[] {
   return v && data.issues[v] ? [v] : [];
 }
 
+/** What's said on a ticket, less the question already shown at the top. */
+export const said = (id: string) => { const a = ask(); return (data.threads[id]?.comments ?? []).filter((c) => !(a?.kind === 'mention' && c.content === a.text)); };
 /** The parts of a ticket you can stand on, top to bottom. */
 export function parts(): string[] {
   const id = viewing();
@@ -117,7 +120,7 @@ export function parts(): string[] {
   const t = data.threads[id];
   return [
     ...(ask()?.text ? ['ask'] : []), 'title', 'body', ...children(id).map((c) => 'child:' + c.id),
-    ...(t?.relations ?? []).map((r) => 'rel:' + r.related_issue_id), ...(t?.comments ?? []).map((c) => 'say:' + c.id),
+    ...(t?.relations ?? []).map((r) => 'rel:' + r.related_issue_id), ...said(id).map((c) => 'say:' + c.id),
   ];
 }
 

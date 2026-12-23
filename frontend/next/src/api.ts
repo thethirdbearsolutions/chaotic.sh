@@ -12,6 +12,9 @@ function reason(body: any, status: number): string {
   const d = body?.detail ?? body;
   if (typeof d === 'string') return d;
   if (Array.isArray(d)) return d.map((e) => e.msg).join('. ');
+  // What a person can act on, not the paragraph written for an agent.
+  if (d?.awaiting_approval?.length) return `${d.awaiting_approval.join(' and ')} needs a yes first`;
+  if (d?.unattested?.length) return `${d.unattested.join(' and ')} hasn't been done yet`;
   return d?.message ?? `The server said ${status}`;
 }
 

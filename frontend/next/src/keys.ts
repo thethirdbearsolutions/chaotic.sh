@@ -93,7 +93,12 @@ const usable = (k: Key) => !k.when || k.when();
 export const answers = (): Key[] => KEYS.filter((k) => 'ynrd'.includes(k.keys[0]) && usable(k)).map((k) => ({ ...k, hint: cap(k.now!()!) }));
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 /** What the next key will do, for the line at the bottom. */
-export const hints = (): Key[] => (ids().length ? KEYS : KEYS.filter((k) => ' /c'.includes(k.keys[0]))).filter((k) => k.now && usable(k)).map((k) => ({ ...k, hint: k.now!() })).filter((k) => k.hint);
+export const hints = (): Key[] => (ids().length ? KEYS : KEYS.filter((k) => ' /c'.includes(k.keys[0]))).filter((k) => k.now && usable(k)).map((k) => ({ ...k, hint: k.now!() })).filter((k) => k.hint)
+  .sort((a, b) => weight(a) - weight(b));
+/** Asked something, the answers come first. Otherwise it's reading and saying. */
+export const asked = () => !!ask()?.needsYou;
+const ORDER = ['Escape', 'Enter', ' ', 'x', 'd', 'r', 'ArrowRight', '/', 'c'];
+const weight = (k: Key) => (asked() && k.group === 'Answer' ? -1 : ORDER.indexOf(k.keys[0]));
 
 export function press(e: KeyboardEvent) {
   if (e.isComposing) return;

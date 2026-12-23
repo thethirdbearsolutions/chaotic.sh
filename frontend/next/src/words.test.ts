@@ -21,6 +21,8 @@ describe('reading a phrase', () => {
     expect(say('webhooks')).toEqual([[], ['webhooks']]);
   });
   it('leaves what it does not know to searching', () => expect(say('webhook 502')).toEqual([[], ['webhook', '502']]));
+  it('reads a phrase that is still being typed', () => expect(say('urgent to')).toEqual([['urgent', 'todo'], []]));
+  it('skips small words', () => expect(say('give to wren')).toEqual([['wren'], ['give']]));
   it('knows me and nobody', () => expect(say('me')).toEqual([['ada'], []]));
   it('lets the later of two win', () => expect(say('high low')).toEqual([['low'], []]));
   it('can say not, when finding', () => expect(say('not done bob', true)).toEqual([['not done', 'bob'], []]));

@@ -29,7 +29,7 @@ const ASK: Partial<Record<Mode, string>> = { do: 'Say what it should be, or find
 export function Box() {
   let input: HTMLTextAreaElement | undefined, menu: HTMLDivElement | undefined, second: HTMLTextAreaElement | undefined;
   // The field is always on the page, so the key after the one that opens the box has somewhere to go.
-  createEffect(() => { const b = box(); if (b) { input!.focus(); } else { input!.blur(); } });
+  createEffect(() => { const b = box(); if (b) { input?.focus(); } else { input?.blur(); } });
   createEffect(() => { sel(); menu?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); });
   const key = (e: KeyboardEvent) => {
     e.stopPropagation();

@@ -88,7 +88,7 @@ export function read(text: string, src: Source, finding = false): { said: Word[]
   next: while (i < tokens.length) {
     const t = tokens[i];
     if (finding && t === 'not' && i < tokens.length - 1) { not = true; i++; continue; }
-    if (FILLER.has(t) && tokens.length > 1) { i++; continue; }
+    if (FILLER.has(t) && i < tokens.length - 1) { i++; continue; }
     for (let n = Math.min(3, tokens.length - i); n > 1; n--) {
       const hit = best(tokens.slice(i, i + n).join(' '), plain, 3);
       if (hit) { take(hit, n); continue next; }
@@ -127,8 +127,11 @@ export function matches(issue: Issue, said: Word[], me: string, blocked: (id: st
     }
   };
   for (const word of said) if (word.not && one(word)) return false;
-  const kinds = new Set(said.filter((x) => !x.not).map((x) => (x.kind === 'is' ? 'is' + x.value : x.kind)));
-  for (const k of kinds) if (!said.some((x) => !x.not && (x.kind === 'is' ? 'is' + x.value : x.kind) === k && one(x))) return false;
+  for (const word of said) {
+    if (word.not) continue;
+    const same = (x: Word) => !x.not && x.kind === word.kind && (x.kind !== 'is' || x.value === word.value);
+    if (!one(word) && !said.some((x) => same(x) && one(x))) return false;
+  }
   return true;
 }
 

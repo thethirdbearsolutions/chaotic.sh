@@ -2,14 +2,14 @@
 import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from 'solid-js';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import { ask, follow, goIn, inside, part, parts, readAhead, setInside, setPart, trail, viewing, goOut, place } from './nav';
-import { arrived, children, data, decide, labelOf, clearAsk, person } from './store';
+import { ask, follow, goIn, inside, part, parts, readAhead, said, setInside, setPart, trail, viewing, goOut } from './nav';
+import { arrived, children, data, labelOf, person } from './store';
 import { ago, Cap, Face, Field as Text, PriorityIcon, Row, StatusIcon } from './parts';
 import { IssueRow } from './List';
 import { openBox, valueOf } from './box';
 import type { Activity } from './types';
 import type { Field } from './words';
-import { backTo, draft, keepDraft, send, startWriting, stopWriting, writing, type Writing } from './writing';
+import { backTo, draft, keepDraft, send, stopWriting, writing, type Writing } from './writing';
 import { CTRL } from './keys';
 
 const html = (md: string) => DOMPurify.sanitize(marked.parse(md, { async: false, gfm: true, breaks: true }) as string, { FORBID_TAGS: ['form', 'input', 'style'] });
@@ -70,7 +70,7 @@ export function Reader() {
     const t = thread();
     if (!t) return [];
     const quiet = t.activity.filter((a) => DID[a.activity_type]?.(a)).map((a) => ({ at: a.created_at, a, c: undefined }));
-    return [...quiet, ...t.comments.map((c) => ({ at: c.created_at, c, a: undefined }))].sort((x, y) => x.at.localeCompare(y.at));
+    return [...quiet, ...said(viewing()!).map((c) => ({ at: c.created_at, c, a: undefined }))].sort((x, y) => x.at.localeCompare(y.at));
   });
   const w = (kind: string) => (writing()?.kind === kind && writing()!.issue === viewing() ? writing()! : undefined);
   return (
@@ -80,12 +80,6 @@ export function Reader() {
           <Part k="ask" class="ask">
             <header><Face id={a().whoId} name={a().who} /><b>{a().who} {a().verb}</b><Show when={a().ritual}><span>{a().ritual}</span></Show><time>{a().at && ago(a().at)}</time></header>
             <Words md={a().text!} />
-            <div class="ends">
-              <Show when={a().approve}><button class="hint" onClick={(e) => { e.stopPropagation(); decide(a(), true); }}><Cap k="y" /> approve</button></Show>
-              <Show when={a().reject}><button class="hint" onClick={(e) => { e.stopPropagation(); startWriting({ kind: 'no', issue: viewing()!, ask: a() }); }}><Cap k="n" /> send back</button></Show>
-              <Show when={viewing()}><button class="hint" onClick={(e) => { e.stopPropagation(); startWriting({ kind: 'say', issue: viewing()!, ask: a() }); }}><Cap k="r" /> {a().kind === 'mention' ? 'answer' : 'reply'}</button></Show>
-              <Show when={a().entries.length && place() === 'needs'}><button class="hint" onClick={(e) => { e.stopPropagation(); clearAsk(a()); }}><Cap k="d" /> clear</button></Show>
-            </div>
           </Part>
         )}</Show>
         <Show when={issue()}>{(i) => (

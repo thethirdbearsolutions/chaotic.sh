@@ -1,7 +1,7 @@
 // The one place that holds data. Views read `data`; everything that changes
 // it goes through here, so that every change can be undone.
-import { batch, createSignal } from 'solid-js';
-import { createStore, produce, reconcile } from 'solid-js/store';
+import { batch, createMemo, createRoot, createSignal, untrack } from 'solid-js';
+import { createStore, produce, reconcile, unwrap } from 'solid-js/store';
 import { call, get, listen, Refused } from './api';
 import type { Activity, Ask, Comment, Entry, Gate, Issue, Label, Person, Project, Relation, Sprint } from './types';
 import { FIELD, isOpen, PRIORITY, STATUS, type Source, type Word } from './words';
@@ -20,7 +20,13 @@ export const [online, setOnline] = createSignal(true);
 export const [loaded, setLoaded] = createSignal(0);
 
 export const project = () => data.projects.find((p) => p.id === data.projectId);
-export const inProject = () => Object.values(data.issues).filter((i) => i.project_id === data.projectId);
+
+// Lists read every ticket at once, so they read the plain objects and are told
+// when any has changed, rather than watching 2,000 tickets field by field.
+const [version, bump] = createSignal(0);
+const setIssues = ((...path: any[]) => batch(() => { (set as any)('issues', ...path); bump((n) => n + 1); })) as (...path: any[]) => void;
+export const inProject = createRoot(() => createMemo(() => { version(); const id = data.projectId; return untrack(() => Object.values(unwrap(data.issues)).filter((i) => i.project_id === id)); }, undefined, { equals: false }));
+
 export const person = (id: string | null) => (id ? data.people.find((p) => p.user_id === id) : undefined);
 export const sprintNow = () => data.sprints.find((s) => s.status === 'active');
 export const children = (id: string) => inProject().filter((i) => i.parent_id === id);
@@ -61,7 +67,7 @@ export async function openProject(id: string) {
 }
 
 function keep(issues: Issue[]) {
-  set('issues', produce((all) => {
+  setIssues(produce<Record<string, Issue>>((all) => {
     // A list row has no description; don't lose one that's already been read.
     for (const i of issues) if (!busy.has(i.id)) all[i.id] = { ...i, description: i.description ?? all[i.id]?.description ?? null };
   }));
@@ -97,8 +103,8 @@ export function open(id: string): Promise<void> {
     p = Promise.all([
       get<Issue>(`/issues/${id}`), get<Comment[]>(`/issues/${id}/comments`), get<Activity[]>(`/issues/${id}/activities?limit=100`), get<Relation[]>(`/issues/${id}/relations`),
     ]).then(([issue, comments, activity, relations]) => batch(() => {
-      if (!busy.has(id)) set('issues', id, issue);
-      else set('issues', id, 'description', issue.description);
+      if (!busy.has(id)) setIssues(id, issue);
+      else setIssues(id, 'description', issue.description);
       const waiting = data.threads[id]?.comments.filter((c) => c.waiting) ?? [];
       set('threads', id, { comments: [...comments, ...waiting], activity, relations });
       setArrived(id, true);
@@ -115,7 +121,7 @@ const wayLater = () => { clearTimeout(wayTimer); wayTimer = window.setTimeout(()
 function onEvent(e: { type: string; entity: string; data: any }) {
   const d = e.data;
   if (e.entity === 'issue') {
-    if (e.type === 'deleted') set('issues', produce((all) => { delete all[d.id]; }));
+    if (e.type === 'deleted') setIssues(produce<Record<string, Issue>>((all) => { delete all[d.id]; }));
     else if (d.project_id === data.projectId || data.issues[d.id]) { keep([d]); if (data.threads[d.id]) reopen(d.id); }
     if (e.type === 'updated') wayLater();
   } else if (e.entity === 'comment' && d.issue_id) reopen(d.issue_id);
@@ -149,6 +155,14 @@ export function asks(): Ask[] {
       ritual: top.ritual_name ?? undefined, needsYou: place(top.kind) < 99,
     };
   }).sort((a, b) => place(a.kind) - place(b.kind) || b.at.localeCompare(a.at));
+}
+/** Why an open ticket isn't moving, in as few words as say it. */
+export function inTheWayOf(i: Issue): string | undefined {
+  if (!isOpen(i.status)) return;
+  const gate = data.gates[i.id]?.pending_approvals.find((p) => !p.rejected_by_name);
+  if ((gate || i.claim_pending_review) && !decided[i.id]) return 'waits on a yes';
+  if (data.blocked[i.id]) return 'blocked';
+  if (i.status === 'todo' && i.priority === 'urgent') return 'urgent, not started';
 }
 /** The ask on a ticket, whether or not it's in your inbox. */
 export function askOf(issueId: string): Ask | undefined {
@@ -206,10 +220,10 @@ export function redo() {
 type Patch = Partial<Issue> & { label_ids?: string[] };
 function write(id: string, patch: Patch, fail: (e: Error) => void) {
   const { label_ids, ...fields } = patch;
-  set('issues', id, { ...fields, ...(label_ids ? { labels: data.labels.filter((l) => label_ids.includes(l.id)) } : {}) });
+  setIssues(id, { ...fields, ...(label_ids ? { labels: data.labels.filter((l) => label_ids.includes(l.id)) } : {}) });
   settle(id);
   inLine(id, () => call<Issue & { parent_prompt?: { identifier: string; title: string } }>('PATCH', `/issues/${id}`, patch)).then((fresh) => {
-    if (!busy.has(id)) set('issues', id, fresh);
+    if (!busy.has(id)) setIssues(id, fresh);
     if (fresh.parent_prompt) tell(`That was the last open part of ${fresh.parent_prompt.identifier}, ${fresh.parent_prompt.title}`);
   }).catch(fail);
 }
@@ -248,7 +262,7 @@ function apply(ids: string[], patch: (i: Issue) => Patch, text: string) {
     const failed: string[] = [];
     for (const p of plan) write(p.id, p[way], (e) => {
       const undoIt = way === 'next' ? p.back : p.next;
-      if (data.issues[p.id]) set('issues', p.id, { ...undoIt, ...(undoIt.label_ids ? { labels: data.labels.filter((l) => undoIt.label_ids.includes(l.id)) } : {}) });
+      if (data.issues[p.id]) setIssues(p.id, { ...undoIt, ...(undoIt.label_ids ? { labels: data.labels.filter((l) => undoIt.label_ids.includes(l.id)) } : {}) });
       failed.push(data.issues[p.id]?.identifier ?? '');
       if (way === 'next') { plan.splice(plan.indexOf(p), 1); if (!plan.length) drop(step); }
       tell(`${failed.length > 3 ? `${failed.length} tickets` : failed.join(', ')} not changed. ${e.message}`, true);
@@ -262,10 +276,10 @@ export async function create(title: string, said: Word[], description?: string):
   const body: any = { title, description, ...patchFor({ labels: [] }, said) };
   try {
     let issue = await call<Issue>('POST', `/projects/${data.projectId}/issues`, body, crypto.randomUUID());
-    set('issues', issue.id, issue);
+    setIssues(issue.id, issue);
     did({
       text: `${issue.identifier} created`,
-      undo: () => { const id = issue.id; set('issues', produce((all) => { delete all[id]; })); inLine(id, () => call('DELETE', `/issues/${id}`)).catch((e) => tell(`Not deleted. ${e.message}`, true)); },
+      undo: () => { const id = issue.id; setIssues(produce<Record<string, Issue>>((all) => { delete all[id]; })); inLine(id, () => call('DELETE', `/issues/${id}`)).catch((e) => tell(`Not deleted. ${e.message}`, true)); },
     });
     return issue;
   } catch (e) { tell(`Not created. ${(e as Error).message}`, true); return null; }
@@ -323,9 +337,9 @@ export function say(issueId: string, text: string, o: { ask?: Ask; handBack?: st
       if (!data.threads[issueId]) set('threads', issueId, { comments: [], activity: [], relations: [] });
       set('threads', issueId, 'comments', (c) => [...c, temp]);
       if (o.ask) clear(o.ask, true);
-      if (o.handBack) set('issues', issueId, 'assignee_id', o.handBack);
+      if (o.handBack) setIssues(issueId, 'assignee_id', o.handBack);
     }),
-    hide: () => batch(() => { drop1(); if (o.ask) clear(o.ask, undefined); if (o.handBack) set('issues', issueId, 'assignee_id', before); o.back?.(); }),
+    hide: () => batch(() => { drop1(); if (o.ask) clear(o.ask, undefined); if (o.handBack) setIssues(issueId, 'assignee_id', before); o.back?.(); }),
     send: async () => {
       // Keyed, so sending again can't post it twice.
       const key = crypto.randomUUID();

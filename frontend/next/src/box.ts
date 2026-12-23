@@ -23,7 +23,7 @@ export function openBox(mode: Mode, ids = targets()) {
     setBox({ mode, ids, door: true }); putText(''); setWords(''); setSel(0);
   });
 }
-export const closeBox = () => setBox(null);
+export const closeBox = () => batch(() => { setBox(null); putText(''); });
 /** Out by one: from a list of values back to the box, from the box back to where you were. */
 export function boxOut() {
   const b = box()!;

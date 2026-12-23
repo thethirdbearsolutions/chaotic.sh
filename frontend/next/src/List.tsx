@@ -2,7 +2,7 @@
 import { createEffect, createMemo, createSignal, For, on, onMount, Show } from 'solid-js';
 import { askMap, cursor, goIn, goTo, ids, inside, lines, moved, narrow, picked, pickedIds, place, setInside, setNarrow, step, to, togglePick } from './nav';
 import { openBox } from './box';
-import { data, inProject, person, project, sprintNow } from './store';
+import { data, inProject, inTheWayOf, person, project, sprintNow } from './store';
 import { ago, Cap, Face, PriorityIcon, Row, StatusIcon } from './parts';
 import type { Ask } from './types';
 import { isOpen, points } from './words';
@@ -22,7 +22,7 @@ export function IssueRow(p: { id: string; part?: string; on?: boolean; pick?: bo
     <Show when={i()}>
       <Row on={p.on} part={p.part} picked={!!picked[p.id]} quiet={!isOpen(i().status)} id={i().identifier} title={i().title}
         lead={<><PriorityIcon p={i().priority} /><StatusIcon s={i().status} /></>}
-        tail={<><Show when={data.blocked[p.id]}><em>blocked</em></Show><Show when={i().estimate != null}><span class="pts">{i().estimate}</span></Show><Face id={i().assignee_id} /></>}
+        tail={<><Show when={place() === 'sprint' ? inTheWayOf(i()) : data.blocked[p.id] && isOpen(i().status) && 'blocked'}>{(why) => <em>{why()}</em>}</Show><Show when={i().estimate != null}><span class="pts">{i().estimate}</span></Show><Face id={i().assignee_id} /></>}
         onPick={p.pick ? (e) => { if (e.shiftKey) { const all = ids(), a = all.indexOf(cursor()), b = all.indexOf(p.id); all.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => !picked[x] && togglePick(x)); } else togglePick(p.id); to(p.id); } : undefined}
         onPress={p.press} onEnter={p.enter} onMenu={p.pick ? () => { if (!picked[p.id]) to(p.id); openBox('do'); } : undefined} />
     </Show>

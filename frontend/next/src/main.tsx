@@ -7,7 +7,7 @@ import { Box } from './Box';
 import { List } from './List';
 import { Reader } from './Reader';
 import { Cap } from './parts';
-import { hints, KEYS, press, setSheet, sheet } from './keys';
+import { asked, hints, KEYS, press, setSheet, sheet } from './keys';
 import { goTo, inside, jump, place, PLACES, setInside, tidy, viewing, type Place } from './nav';
 import { asks, byIdentifier, data, loaded, note, online, open, project, start, tell, undo } from './store';
 import { openBox, box } from './box';
@@ -40,7 +40,7 @@ function Bottom() {
   return (
     <footer class="bottom">
       <p classList={{ bad: note()?.bad }}><Show when={online()} fallback="Can’t reach the server. Trying again…"><span>{note()?.text}</span><Show when={note()?.undo}><button class="hint" onClick={undo}><Cap k="z" /> undo</button></Show></Show></p>
-      <div><Show when={!box() && !writing()}><For each={hints()}>{(k) => <button class="hint" onClick={k.run}><Cap k={k.cap} /> {k.hint}</button>}</For></Show><button class="hint" onClick={() => setSheet(!sheet())}><Cap k="?" /></button></div>
+      <div><Show when={!box() && !writing()}><For each={hints()}>{(k) => <button class="hint" classList={{ answer: asked() && k.group === 'Answer' }} onClick={k.run}><Cap k={k.cap} /> {k.hint}</button>}</For></Show><button class="hint" onClick={() => setSheet(!sheet())}><Cap k="?" /></button></div>
     </footer>
   );
 }
