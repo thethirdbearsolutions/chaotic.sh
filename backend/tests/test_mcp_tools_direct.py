@@ -14,8 +14,8 @@ import re
 import pytest
 
 from app.services import issue_relations, label_service, waiting_move
-from app.mcp_server import context, tools
-from .mcp_principal import api_key_principal
+from app.mcp_server import tools
+from .mcp_principal import api_key_principal, bind, unbind
 
 
 @pytest.fixture(autouse=True)
@@ -23,9 +23,9 @@ def _as(test_user):
     """Run every test in this file as test_user (mirrors auth.py setting
     the contextvar per-request, just without going through HTTP).
     """
-    token = context.current_mcp_principal.set(api_key_principal(test_user))
+    token = bind(api_key_principal(test_user))
     yield
-    context.current_mcp_principal.reset(token)
+    unbind(token)
 
 
 class TestIssueListBranches:
@@ -1693,13 +1693,13 @@ class TestReviewRegressions:
         from app.enums import TeamRole
         from app.oxyde_models.team import OxydeTeamMember
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=agent.id, role=TeamRole.OWNER)
-        token = context.current_mcp_principal.set(api_key_principal(agent))
+        token = bind(api_key_principal(agent))
         try:
             result = await tools.ritual_reject(
                 ritual="code-review", identifier=iss["identifier"], note="no", project=test_project.id,
             )
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
         assert "error" in result
         assert "Agents cannot reject" in str(result["error"])
         pending = await tools.ritual_pending(identifier=iss["identifier"])
@@ -1924,13 +1924,13 @@ class TestProjectList:
             is_agent=True,
             agent_team_id=test_team.id,
         )
-        token = context.current_mcp_principal.set(api_key_principal(agent))
+        token = bind(api_key_principal(agent))
         try:
             result = await tools.project_list()
             assert "error" not in result
             assert any(p["id"] == test_project.id for p in result["projects"])
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
 
     async def test_project_scoped_agent_sees_only_its_project(self, db, test_team, test_project):
         # project_list is the team's directory: a project-scoped agent gets
@@ -1950,7 +1950,7 @@ class TestProjectList:
             agent_project_id=test_project.id,
             agent_team_id=test_team.id,
         )
-        token = context.current_mcp_principal.set(api_key_principal(agent))
+        token = bind(api_key_principal(agent))
         try:
             result = await tools.project_list()
             assert "error" not in result, result
@@ -1960,7 +1960,7 @@ class TestProjectList:
             other = await tools.project_list(team="no-such-team")
             assert other["error"]["error_code"] == "tool_input"
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
 
 
 class TestDocViewFuzzyMatch:
@@ -2016,7 +2016,7 @@ class TestResolveDocumentIdAgentBranches:
             is_agent=True,
             agent_team_id=test_team.id,
         )
-        token = context.current_mcp_principal.set(api_key_principal(agent))
+        token = bind(api_key_principal(agent))
         try:
             # Agent-created docs require an emoji icon (CHT-631, enforced
             # in app.api.documents.create_document, unrelated to this
@@ -2026,7 +2026,7 @@ class TestResolveDocumentIdAgentBranches:
             resolved = await tools._resolve_document_id(agent, "Agent-visible doc")
             assert resolved == created["id"]
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
 
     async def test_project_scoped_agent_fuzzy_match(self, db, test_project):
         from app.oxyde_models.user import OxydeUser
@@ -2431,7 +2431,7 @@ class TestProfileUpdate:
         from .mcp_principal import acting_as
 
         app_session = Principal(
-            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
             scopes=frozenset({"chaotic:read", "chaotic:write"}), holder_via=HolderVia.APP,
         )
         with acting_as(app_session):

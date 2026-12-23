@@ -4,8 +4,9 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from app.oxyde_models.user import OxydeUser as User
-from app.auth.access import Access, access_of, authorize
+from app.auth.access import Access, access_of, admit
 from app.auth.actor import INTERACTIVE_HEADER, interactive_header, set_actor
+from app.auth.authorize import refuse_by_policy
 from app.auth.reach import (  # noqa: F401 -- the rules; routes import them from here
     accessible_project_ids,
     agent_refusal,
@@ -111,9 +112,14 @@ def presented_credential(request: Request, credentials: HTTPAuthorizationCredent
     return presented(request, credentials)[0]
 
 
-async def _sign_in(request: Request, credentials: HTTPAuthorizationCredentials | None) -> Principal:
-    """Whoever the request's credential stands for, if they may call its
-    route at all; else REST's 401 or 403."""
+async def get_current_user(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+) -> User:
+    """Get current authenticated user via JWT token or API key. The
+    credential itself is resolved by ``app.auth.credentials`` (CHT-1560),
+    shared with /mcp; this maps its failure to REST's 401/403. Which
+    header it comes from: ``presented_credential``."""
     credential, source = presented(request, credentials)
     try:
         principal = await rest_resolver.resolve(credential)
@@ -127,27 +133,16 @@ async def _sign_in(request: Request, credentials: HTTPAuthorizationCredentials |
     # The matched route's endpoint function (Starlette puts it in the
     # scope when routing), classified @reads/@writes/@registers
     # (app.auth.access, CHT-1561). Every authenticated REST route depends
-    # on get_current_user, so this is the one place the registrar rule and
+    # on this function, so this is the one place the registrar rule and
     # the scope rule (CHT-1562) need.
-    authorize(principal, request.scope.get("endpoint"))
-    return principal
-
-
-async def get_current_user(
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
-) -> User:
-    """Get current authenticated user via JWT token or API key. The
-    credential itself is resolved by ``app.auth.credentials`` (CHT-1560),
-    shared with /mcp; this maps its failure to REST's 401/403. Which
-    header it comes from: ``presented_credential``."""
-    principal = await _sign_in(request, credentials)
+    admit(principal, request.scope.get("endpoint"))
     # For a route that needs more than the user: which credential this
     # request came with (CurrentPrincipal).
     request.state.principal = principal
     # Who is acting, for the code below the route (CHT-1432): reset at
     # the end of the request by ActorScopeMiddleware.
     set_actor(principal, interactive=interactive_header(request.headers.get(INTERACTIVE_HEADER)))
+    await refuse_by_policy(request.scope.get("endpoint"))
     return principal.user
 
 
@@ -155,7 +150,7 @@ async def check_sign_in_again(request: Request) -> None:
     """For a request whose body is read after it signed in: refuse it as a
     new one would be, once the body has arrived (CHT-2579). A route that
     declares a JSON body needs none of this: FastAPI reads that first."""
-    await _sign_in(request, await security(request))
+    await get_current_user(request, await security(request))
 
 
 async def body_of(request: Request) -> AsyncIterator[bytes]:

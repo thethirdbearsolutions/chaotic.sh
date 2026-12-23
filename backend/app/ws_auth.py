@@ -95,7 +95,7 @@ from starlette.responses import Response
 
 from app.auth.reach import can_read_team_data
 from app.api.visibility import TEAM_HIDDEN_DETAIL
-from app.auth.access import authorize, reads
+from app.auth.access import admit, reads
 from app.auth.credentials import (
     CredentialError,
     CredentialFailure,
@@ -595,7 +595,7 @@ class PresentedCredential:
 
 @reads
 def realtime_feed():
-    """What /ws lets a principal do, for ``authorize``: read the team's
+    """What /ws lets a principal do, for ``admit``: read the team's
     live events. Never called."""
 
 
@@ -658,7 +658,7 @@ async def authenticate(token: str | None, team_id: str) -> Principal:
     if principal.user.is_agent:
         raise WsRefused(CLOSE_FORBIDDEN, "Agents cannot subscribe to the live feed")
     try:
-        authorize(principal, realtime_feed)
+        admit(principal, realtime_feed)
     except HTTPException:
         raise WsRefused(CLOSE_FORBIDDEN, "Credential scope does not allow reading") from None
     if not await can_read_team_data(principal.user, team_id):
