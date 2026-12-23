@@ -33,6 +33,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - In the web app, an open epic page now updates itself when someone comments on the epic, changes or adds a ticket anywhere under it, or edits a document linked to it, and goes to the Epics list if the epic is deleted. It holds an update while you have a dropdown or an approval request open (CHT-1490).
 - Several agent sessions working together can now follow a tested recipe for talking through Chaotic instead of session-to-session messages: one shared ticket as the chat, replies with `chaotic issue comment`, and `chaotic await issue` to wake when someone answers, without missing or repeating a message. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
 - When you rename yourself or an agent and the new name takes someone's @handle, Chaotic now warns you, and each person or agent whose handle changed, plus the agent's owner, gets an inbox note with the handle that reaches them now. Applies to `chaotic auth profile --name`, your web profile and `chaotic agent update --name` (CHT-1778).
+- In the web app, the People page can show only who is on one project, or only who is working right now, or both together. The project is the one chosen in the sidebar. Someone is on a project if they hold an open ticket in it, or are an agent made for it; working now means having a ticket in progress, and the list keeps itself current. If only an idle session matches, the page says so (CHT-2151).
 
 ### Changed
 

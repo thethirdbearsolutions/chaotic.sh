@@ -10322,6 +10322,12 @@ body.theme-light .picker-popover {
    ============================================================================ */
 #people-view .people-intro { color: var(--text-secondary); margin: 0 0 var(--space-2xl); }
 .people-idle-toggle { display: flex; align-items: center; gap: var(--space-sm); color: var(--text-secondary); font-size: 0.875rem; }
+/* Who the roster shows (CHT-2151): the inbox's segmented controls. */
+.people-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md); margin-bottom: var(--space-xl); }
+.people-filters .people-idle-toggle { margin-left: auto; }
+@media (max-width: 600px) {
+    .people-filters .people-idle-toggle { margin-left: 0; flex-basis: 100%; }
+}
 .people-section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-lg); }
 .people-section-header:first-child { margin-top: 0; }
 .people-section-header h3 { margin: 0; }
