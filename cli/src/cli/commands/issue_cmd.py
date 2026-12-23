@@ -18,6 +18,7 @@ from chaotic_mcp_tools.attachments import (
     attachment_markdown,
     read_local_file,
     removal_note,
+    lift_warnings,
     with_attachment_lines,
 )
 from chaotic_mcp_tools.tools.issues import ALREADY_ASSIGNED
@@ -39,6 +40,7 @@ from .shared import (
     print_ritual_prompt,
     resolve_content_value,
     team_wide_or_agent_project,
+    size_text,
 )
 
 
@@ -70,21 +72,11 @@ def _outcome_unknown(e: Exception) -> bool:
     return isinstance(detail, dict) and detail.get("error_code") == OUTCOME_UNKNOWN
 
 
-def _size_text(n) -> str:
-    if not isinstance(n, int):
-        return "?"
-    if n >= 1024 * 1024:
-        return f"{n / (1024 * 1024):.1f} MiB"
-    if n >= 1024:
-        return f"{n / 1024:.1f} KiB"
-    return f"{n} B"
-
-
 def _print_attachments(attachments) -> None:
     for a in attachments:
         console.print(
             f"  \u2022 {esc(a.get('filename'))} [dim]({esc(a.get('content_type'))}, "
-            f"{esc(_size_text(a.get('size')))}, id {esc(a.get('id'))})[/dim]"
+            f"{esc(size_text(a.get('size')))}, id {esc(a.get('id'))})[/dim]"
         )
 
 
@@ -1638,7 +1630,10 @@ def register(cli):
                 raise click.ClickException(f"The comment was not posted: {e}" + (f" ({note})." if note else ".")) from e
             raise _noted(m, e, "The comment was not posted: ", note) from e
         console.print(f"[green]Comment added to {esc(identifier)} with {esc(len(uploaded))} attachment(s).[/green]")
+        nearly_full = lift_warnings(uploaded)
         comment = _warn_if_already_assigned(comment, iss, assign_to, assignee_id)
+        if nearly_full:
+            comment = {**comment, "warnings": [*(comment.get("warnings") or []), *nearly_full]}
         for warning in comment.get("warnings") or []:
             console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
         return {**comment, "attachments": uploaded}
@@ -1700,6 +1695,10 @@ def register(cli):
             attached.append({**attachment, "markdown": attachment_markdown(attachment)})
             console.print(f"[green]Attached {esc(attachment['filename'])} to {esc(identifier)}[/green] [dim]({esc(attachment['id'])})[/dim]")
             console.print(f"  {esc(attachment_markdown(attachment))}")
+        # Once, after the last file: each upload past 90% carries it.
+        latest = next((a["warnings"] for a in reversed(attached) if a.get("warnings")), [])
+        for warning in latest:
+            console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
         return attached
 
     @issue.command("attachments")

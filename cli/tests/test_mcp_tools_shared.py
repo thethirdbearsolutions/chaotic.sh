@@ -2165,6 +2165,26 @@ async def test_issue_attach_reads_a_path_on_the_stdio_side():
     assert ("upload_attachment", ("i1", PNG, "shot.png"), {}) in backend.calls
 
 
+async def test_a_nearly_full_project_is_said_once_where_it_is_read():
+    """CHT-2409: beside issue_attach's answer, and on issue_comment's own
+    warnings rather than on each file; an empty list is left out."""
+    class Full(FakeBackend):
+        says = ["91% full"]
+
+        async def upload_attachment(self, issue_id, data, filename):
+            return {**await super().upload_attachment(issue_id, data, filename), "warnings": list(self.says)}
+
+    backend = Full()
+    tools = _tools(backend)
+    assert (await tools["issue_attach"](identifier="CHT-1", content_base64="aGk="))["warnings"] == ["91% full"]
+    comment = await tools["issue_comment"](
+        identifier="CHT-1", content="x", attach=[{"content_base64": "aGk="}, {"content_base64": "aGk="}])
+    assert comment["warnings"] == ["91% full"]
+    assert not any("warnings" in a for a in comment["attachments"])
+    backend.says = []
+    assert "warnings" not in await tools["issue_attach"](identifier="CHT-1", content_base64="aGk=")
+
+
 async def test_issue_attach_a_filename_overrides_the_paths():
     backend = FakeBackend()
     backend.local_files["/tmp/x"] = PNG

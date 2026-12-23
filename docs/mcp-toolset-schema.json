@@ -503,7 +503,7 @@
       }
     },
     "issue_attach": {
-      "description": "Attach a file to an issue with no comment: a screenshot as\nevidence, say. The file is a PNG, JPEG, GIF, WebP, PDF or UTF-8\nplain text, at most 10 MiB by default; sent as content_base64 to the\nhosted server, whose requests are capped at 4 MiB, at most about\n3 MiB (a larger request is refused with HTTP 413 before the tool\nruns). Returns the attachment; its\n`markdown` is the line that shows it in a comment. To attach files\nwith a comment, use issue_comment's `attach`.",
+      "description": "Attach a file to an issue with no comment: a screenshot as\nevidence, say. The file is a PNG, JPEG, GIF, WebP, PDF or UTF-8\nplain text, at most 10 MiB by default; sent as content_base64 to the\nhosted server, whose requests are capped at 4 MiB, at most about\n3 MiB (a larger request is refused with HTTP 413 before the tool\nruns). Returns the attachment; its\n`markdown` is the line that shows it in a comment. To attach files\nwith a comment, use issue_comment's `attach`. `warnings`, when\nthere, says the project's attachment space is nearly full: tell a\nperson.",
       "inputSchema": {
         "properties": {
           "content_base64": {
