@@ -2753,6 +2753,24 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
+ "owner_tell {\"identifier\": \"{identifier}\", \"paths\": [\"a\"]}": {
+  "cross": {
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider project_agent other_team_agent",
+   "ok": "member author admin owner two_teams owner_app team_agent sibling_agent",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "foreign": {
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar",
+   "ok": "outsider two_teams other_team_agent"
+  },
+  "home": {
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
+   "ok": "member author admin owner two_teams owner_app team_agent project_agent",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
  "pace_set {\"project\": \"NOPE\", \"team\": \"{team}\", \"until\": \"3d\", \"words\": \"steady\"}": {
   "foreign": {
    "tool_input: Project 'NOPE' not found in this team. Available: Q (QQQ).": "outsider two_teams other_team_agent",

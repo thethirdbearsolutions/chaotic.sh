@@ -23,7 +23,9 @@
 
 package sh.chaotic.api.apis
 
+import sh.chaotic.api.models.ChangedFiles
 import sh.chaotic.api.models.HTTPValidationError
+import sh.chaotic.api.models.OwnersTold
 import sh.chaotic.api.models.ProjectOwnerResponse
 import sh.chaotic.api.models.ProjectOwnerUpdate
 
@@ -168,6 +170,40 @@ import io.ktor.http.ParametersBuilder
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.PATCH,
             "/api/projects/{project_id}/owners/{user_id}".replace("{" + "project_id" + "}", "$projectId").replace("{" + "user_id" + "}", "$userId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * POST /api/issues/{issue_id}/tell-owners
+        * Tell Owners
+        * Tell the owners whose files a change for this ticket touches: a line in each one&#39;s inbox, which waits for them quietly. With &#x60;review&#x60;, or for a path they always want to review, it says it needs their review. Sent again, it rewrites the line rather than adding another. Files nobody looks after come back in &#x60;nobody&#x60;, which is never an error here; &#x60;require_owners&#x60; says whether the project calls it one.
+         * @param issueId  
+         * @param changedFiles  
+         * @return OwnersTold
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun tellOwnersApiIssuesIssueIdTellOwnersPost(issueId: kotlin.String, changedFiles: ChangedFiles): HttpResponse<OwnersTold> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = changedFiles
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/api/issues/{issue_id}/tell-owners".replace("{" + "issue_id" + "}", "$issueId"),
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,

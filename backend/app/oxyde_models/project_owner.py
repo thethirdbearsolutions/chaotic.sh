@@ -23,6 +23,8 @@ class OxydeProjectOwner(Model):
     # never matches them (chaotic_mcp_tools.owners does).
     builds: str = Field(default="[]")
     reviews: str = Field(default="[]")
+    # A change to one of these needs their review without being asked (CHT-2455).
+    always_review: str = Field(default="[]")
     set_by: OxydeUser | None = Field(default=None, db_on_delete="SET NULL")
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
