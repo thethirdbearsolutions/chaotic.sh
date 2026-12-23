@@ -3596,9 +3596,13 @@ class IssueService:
     async def update_comment(
         self, comment, comment_in: IssueCommentUpdate
     ) -> OxydeIssueComment:
-        """Update a comment, and the text its history row shows."""
+        """Update a comment, and the text its history row and the inboxes
+        of those it mentions show."""
+        from app.services.inbox_service import InboxService
+
         async with atomic():
             await self._rewrite_comment_activity(comment, comment_in.content)
+            await InboxService().reword_mentions(comment, comment_in.content)
             comment.content = comment_in.content
             comment.updated_at = datetime.now(timezone.utc)
             await comment.save(update_fields={"content", "updated_at"})
@@ -3606,9 +3610,13 @@ class IssueService:
         return await self.get_comment_by_id(comment.id)
 
     async def delete_comment(self, comment) -> None:
-        """Delete a comment. Its history row stays, without the text."""
+        """Delete a comment. Its history row and the inbox entries of those
+        it mentions stay, without the text."""
+        from app.services.inbox_service import InboxService
+
         async with atomic():
             await self._rewrite_comment_activity(comment, None)
+            await InboxService().reword_mentions(comment, None)
             await comment.delete()
 
     @staticmethod

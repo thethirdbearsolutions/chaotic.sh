@@ -20,7 +20,7 @@ fan out one entry per team admin, mirroring the authorization check.
 import logging
 import re
 from collections.abc import Iterable, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from oxyde import IntegrityError, execute_raw
@@ -352,6 +352,32 @@ class InboxService:
         if not entry_ids:
             return 0
         return await self.settle({"id__in": entry_ids})
+
+    async def reword_mentions(self, comment, text: str | None) -> None:
+        """A comment on a ticket or a document was edited to ``text``, or
+        deleted (None). A mention's entry carries the comment: it now says
+        what the comment says, or nothing, so that what was taken back is
+        not kept in other people's inboxes (CHT-2386). Nobody is told
+        again. Call it in the transaction that changes the comment, while
+        ``comment`` still has its old text.
+
+        An entry names no comment. It is the one written in the same
+        moment, just after the comment, and with its text, whole or cut
+        short. So one whose comment was edited before CHT-2386 is not
+        found, and keeps what it had."""
+        about = "issue_id" if hasattr(comment, "issue_id") else "document_id"
+        entries = await OxydeInboxEntry.objects.filter(
+            kind=InboxEntryKind.MENTION, source_user_id=comment.author_id, **{about: getattr(comment, about)},
+            created_at__gte=comment.created_at, created_at__lt=comment.created_at + timedelta(seconds=2),
+        ).all()
+        said, now = comment.content or "", datetime.now(timezone.utc)
+        for entry in entries:
+            body = entry.body or ""
+            if body != said and not (body.endswith("…") and said.startswith(body[:-1].rstrip())):
+                continue
+            entry.body, entry.updated_at = mention_body(text) if text else None, now
+            await entry.save(update_fields={"body", "updated_at"})
+            await self.announce(entry, "updated")
 
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
