@@ -74,6 +74,43 @@ async def server_info(backend: Backend) -> dict:
     return result
 
 
+async def quota_report(
+    backend: Backend,
+    used_percent: Annotated[
+        float,
+        Field(description="Share of the week's limit used now, as a percentage: 36, not 0.36.", ge=0)
+    ],
+    resets_at: Annotated[
+        str | int | None,
+        Field(description="When the week resets: Unix seconds or ISO 8601 (UTC). May be left out "
+                          "while the last reported reset is still ahead.")
+    ] = None,
+    free_reset_until: Annotated[
+        str | int | None,
+        Field(description="Only if your owner told you they have a free reset to use, and only once: until "
+                          "when, as ISO 8601 (a bare date means its first moment, UTC) or Unix seconds. Remembered until it is "
+                          "used or expires; if it has been used, a time already past takes it back.")
+    ] = None,
+) -> dict:
+    """Report how much of your weekly AI usage limit is used, and get back
+    how the week stands. It counts as your owner's: every agent of theirs
+    reports to it, and sees it as `quota` in issue_ready and issue_start.
+    Only report a number you read, never an estimate, and only if you run
+    on your owner's AI account.
+
+    In a Claude Code cloud session: call list_events on your own session
+    with kinds ["rate_limit_event"] and limit 100 (page back if it is
+    empty), and take the newest event's
+    rate_limit_info.unifiedWindows.seven_day. Its `utilization` is a
+    fraction, so 0.36 is reported as 36; pass its `resetsAt` as it is.
+    If that event's created_at is over 15 minutes ago, skip this: an old
+    number reported as current makes the forecast wrong.
+    On your own computer the same numbers are in the status line's input
+    as rate_limits.seven_day. If you can see neither, skip this.
+    """
+    return await backend.report_quota(used_percent, resets_at, free_reset_until)
+
+
 async def activity_recent(
     backend: Backend,
     limit: Annotated[int, Field(description="Maximum number of activity entries to return.", ge=1, le=200)] = 20,
