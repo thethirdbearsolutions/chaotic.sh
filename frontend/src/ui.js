@@ -385,6 +385,12 @@ export function registerDropdownClickOutside(dropdown, options = {}) {
   const { multiSelect = false, ignore = null } = options;
 
   const handler = (e) => {
+    // Closed another way (a key) meanwhile: this click is not outside the
+    // menu that is open now.
+    if (!dropdown.isConnected) {
+      document.removeEventListener('click', handler, true);
+      return;
+    }
     // For multi-select dropdowns, don't close when clicking inside
     if (multiSelect && dropdown.contains(e.target)) {
       return;
