@@ -186,7 +186,10 @@ class WriteScreensTest {
     @Test
     fun aRowNamesItsIssueAndSaysWhatWasAsked() {
         val review = gate.copy(
-            kind = "review_requested", issueTitle = "Dark mode", ritualName = "design-review", body = "Two options",
+            kind = "review_requested",
+            issueTitle = "Dark mode",
+            ritualName = "design-review",
+            body = "Two options",
         )
         home(HomeState(inbox = InboxSections.of(listOf(review))))
 

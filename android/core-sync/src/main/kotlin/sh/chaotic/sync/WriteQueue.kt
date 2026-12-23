@@ -607,8 +607,11 @@ class WriteQueue(
     private fun effect(write: PendingWrite, answer: Any?): WriteEffect? = when (write.kind) {
         WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY, WriteKind.ARCHIVE ->
             write.entryId?.let(WriteEffect::DropEntry)
+
         WriteKind.MARK_READ -> write.entryId?.let(WriteEffect::MarkRead)
+
         WriteKind.COMMENT -> (answer as? Comment)?.let(WriteEffect::AddComment)
+
         WriteKind.UPDATE_ISSUE -> (answer as? Issue)?.let(WriteEffect::UpdateIssue)
     }
 
