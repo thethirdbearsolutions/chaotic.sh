@@ -123,10 +123,9 @@ const decision: Kind<Decision> = {
 };
 /** What a ritual wants to hear before a ticket may move. */
 const answer: Kind = {
-    // `attest-issue` doesn't know about keys.
-    once: false, read: null, touched: null, words: ['note'], hold: 0,
-    async send(_c, { ritual_id, issue_id, mode, note }) {
-        await api('POST', `/rituals/${ritual_id}/${mode === 'gate' ? 'complete-issue' : 'attest-issue'}/${issue_id}`, { note });
+    once: true, read: null, touched: null, words: ['note'], hold: 0,
+    async send(c, { ritual_id, issue_id, mode, note }) {
+        await api('POST', `/rituals/${ritual_id}/${mode === 'gate' ? 'complete-issue' : 'attest-issue'}/${issue_id}`, { note }, { key: c.key });
         refresh('needs');
         return null;
     },
@@ -137,10 +136,10 @@ const entry: Kind<Entry> = {
 };
 const over = (s: Sprint) => !!s.closing || s.limbo || s.status === 'completed';
 const sprint: Kind<Sprint> = {
-    once: false, touched: null, hold: HOLD,
+    once: true, touched: null, hold: HOLD,
     get: (s, f) => (f === 'closing' ? over(s) : (s as any)[f]),
     read: (ref) => api<Sprint>('GET', `/sprints/${ref}`).catch(orNull),
-    async send(c) { const s = await api<Sprint>('POST', `/sprints/${c.ref}/close`); refresh('sprints', 'issues'); return s; },
+    async send(c) { const s = await api<Sprint>('POST', `/sprints/${c.ref}/close`, undefined, { key: c.key }); refresh('sprints', 'issues'); return s; },
 };
 const now = () => new Date().toISOString();
 
