@@ -877,6 +877,21 @@ class Client:
     def update_me(self, **kwargs) -> dict:
         return self._request("PATCH", "/users/me", kwargs)
 
+    def get_quota(self) -> dict:
+        """How your weekly AI quota stands (CHT-2371). A short wait: it
+        follows commands whose work is already done."""
+        return self._request("GET", "/users/me/quota", timeout=3)
+
+    def report_quota(
+        self, used_percent: float, resets_at: str | int | None = None, free_reset_until: str | int | None = None,
+    ) -> dict:
+        body = {"used_percent": used_percent}
+        if resets_at is not None:
+            body["resets_at"] = resets_at
+        if free_reset_until is not None:
+            body["free_reset_until"] = free_reset_until
+        return self._request("POST", "/users/me/quota", body)
+
     def upload_avatar(self, data: bytes) -> dict:
         """Upload your own profile picture (CHT-1992)."""
         return self._request("PUT", "/users/me/avatar", content=data)
@@ -985,8 +1000,11 @@ class Client:
         data = {"name": name, "key": key, **kwargs}
         return self._request("POST", f"/teams/{team_id}/projects", data)
 
-    def get_projects(self, team_id: str, limit: int | None = None, skip: int | None = None) -> list:
-        return self._request("GET", self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit))
+    def get_projects(
+        self, team_id: str, limit: int | None = None, skip: int | None = None, *, as_configured: bool = False,
+    ) -> list:
+        path = self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit)
+        return self._request("GET", path, **({"as_configured": True} if as_configured else {}))
 
     def get_project(self, project_id: str, **kwargs) -> dict:
         return self._request("GET", f"/projects/{project_id}", **kwargs)

@@ -20,7 +20,7 @@ from app.enums import InvitationStatus, TeamActivityAction, TeamRole
 from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamInvitation, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.services.team_service import (
-    LastOwnerError, MembershipChanged, NotAnOwnerCandidate, OwnerInvitationRefused, TeamService,
+    LastOwnerError, MembershipChanged, NotAnOwnerCandidate, InvitationRefused, TeamService,
 )
 
 
@@ -448,7 +448,7 @@ class TestOwnerInvitations:
         person = await _person("off@example.com")
         invitation = await self._owner_invitation(test_team.id, person.email, test_user.id)
         await _deactivate(person)
-        with pytest.raises(OwnerInvitationRefused):
+        with pytest.raises(InvitationRefused):
             await TeamService().accept_invitation(invitation, person)
         assert await _role(test_team.id, person.id) is None
         assert (await OxydeTeamInvitation.objects.get(id=invitation.id)).status == InvitationStatus.PENDING
@@ -514,7 +514,7 @@ class TestOwnerInvitations:
         await OxydeTeamMember.objects.filter(team_id=test_team.id, user_id=test_user2.id).update(
             role=TeamRole.MEMBER,
         )
-        with pytest.raises(OwnerInvitationRefused):
+        with pytest.raises(InvitationRefused):
             await TeamService().accept_invitation(invitation, alt)
         assert await _role(test_team.id, alt.id) is None
         assert (await OxydeTeamInvitation.objects.get(id=invitation.id)).status == InvitationStatus.EXPIRED

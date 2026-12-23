@@ -6123,7 +6123,8 @@ def _remedy(finding: dict, db_path: Path, logged: bool = False, other_owner: boo
         "chaotic system backup",
         f"sqlite3 {shlex.quote(str(db_path))} {shlex.quote(sql)}",
         f"then, as an owner of team {team}, revoke the keys user {user} holds for its agents "
-        "(chaotic agent keys list AGENT / chaotic agent keys revoke AGENT KEY)",
+        "(chaotic agent keys list AGENT / chaotic agent keys revoke AGENT KEY), and cancel the pending "
+        "invitations they sent that you don't want",
     ]
 
 

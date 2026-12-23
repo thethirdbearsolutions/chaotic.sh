@@ -78,6 +78,7 @@ CLI_EQUIVALENTS: dict[str, str] = {
     "label_list": "`label list`",
     "activity_recent": "`activity`",
     "project_list": "`project list`",
+    "quota_report": "`quota report`",
     "server_info": "`system status` (Commit / MCP lines, from `GET /api/version`); `system auto-upgrade status`",
 }
 

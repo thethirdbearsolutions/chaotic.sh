@@ -56,7 +56,7 @@ from .issues import (
     issue_view,
     label_list,
 )
-from .misc import activity_recent, project_list, server_info
+from .misc import activity_recent, project_list, quota_report, server_info
 from .rituals import ritual_attest, ritual_complete, ritual_list, ritual_pending, ritual_reject
 from .team import profile_update, team_member, team_roster
 from .sprints import (
@@ -79,7 +79,7 @@ ALL_TOOLS = (
     ritual_pending, ritual_list, ritual_attest, ritual_complete, ritual_reject,
     inbox_list, inbox_mark_read, inbox_mark_all_read,
     team_roster, team_member, profile_update,
-    activity_recent, project_list, server_info,
+    activity_recent, project_list, quota_report, server_info,
 )
 
 __all__ = ["ALL_TOOLS"] + [t.__name__ for t in ALL_TOOLS]

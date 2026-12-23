@@ -758,6 +758,9 @@ class IssueService:
         # its INTENT_CANCELED broadcast is deferred until after commit.
         canceled_stale_intent = None
 
+        # Serialised by atomic(), which is SQLite's writer from its start
+        # (app.db.write_queue, CHT-1411): of two callers here, the second
+        # reads what the first committed.
         async with atomic():
             existing_lock, canceled_stale_intent = await self._enforce_exclusive_intent_lock(
                 issue.id, limbo_type, user_id,
@@ -3214,16 +3217,37 @@ class IssueService:
     async def update_comment(
         self, comment, comment_in: IssueCommentUpdate
     ) -> OxydeIssueComment:
-        """Update a comment."""
-        comment.content = comment_in.content
-        comment.updated_at = datetime.now(timezone.utc)
-        await comment.save(update_fields={"content", "updated_at"})
+        """Update a comment, and the text its history row shows."""
+        async with atomic():
+            await self._rewrite_comment_activity(comment, comment_in.content)
+            comment.content = comment_in.content
+            comment.updated_at = datetime.now(timezone.utc)
+            await comment.save(update_fields={"content", "updated_at"})
         await comment.refresh()
         return await self.get_comment_by_id(comment.id)
 
     async def delete_comment(self, comment) -> None:
-        """Delete a comment."""
-        await comment.delete()
+        """Delete a comment. Its history row stays, without the text."""
+        async with atomic():
+            await self._rewrite_comment_activity(comment, None)
+            await comment.delete()
+
+    @staticmethod
+    async def _rewrite_comment_activity(comment, text: str | None) -> None:
+        """The COMMENTED row holds a copy of the comment: make it ``text``,
+        or a retracted secret would live on in the activity feed (CHT-2255)."""
+        rows = OxydeIssueActivity.objects.filter(issue_id=comment.issue_id, activity_type=ActivityType.COMMENTED)
+        if await rows.filter(comment_id=comment.id).update(new_value=text):
+            return
+        # A row from before CHT-2247 names no comment, but it was written in
+        # the same moment, just after it. Not matched by text: that may
+        # have been edited since, or be another comment's as well.
+        row = await rows.filter(
+            comment_id=None, user_id=comment.author_id, created_at__gte=comment.created_at,
+            created_at__lt=comment.created_at + timedelta(seconds=2),
+        ).order_by("created_at", "id").first()
+        if row is not None:
+            await OxydeIssueActivity.objects.filter(id=row.id).update(new_value=text)
 
     async def list_comments(
         self, issue_id: str, skip: int = 0, limit: int = 100,
@@ -3335,8 +3359,10 @@ class IssueService:
     async def _take_relation_write_lock(self) -> None:
         """Take SQLite's database-wide writer lock now, before reading.
 
-        Oxyde's atomic() begins a deferred transaction, so a transaction
-        that reads first only gets the writer lock at its first write; two
+        ``atomic()`` itself does this since CHT-1411, so here it only says
+        that the reads below depend on it. Why they do: Oxyde begins a
+        deferred transaction, and one that reads first would only get the
+        writer lock at its first write; two
         transactions can both read the same graph and both insert. A
         zero-row UPDATE is a write statement, so it takes the lock (or
         waits, up to the pool's busy_timeout, for the holder to commit)

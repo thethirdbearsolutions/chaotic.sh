@@ -478,7 +478,7 @@ class AgentService:
             # An agent holding a team role may have sent admin or owner
             # invitations; they go with it, as a person's do (CHT-1504).
             from app.services.team_service import TeamService
-            await TeamService().void_privileged_invitations_sent_by(agent.id)
+            await TeamService().void_privileged_invitations_sent_by(agent.id, actor_id=agent.id)
             await agent.delete()
         self._log_retired(identities, agent.id, None)
         return len(identities)

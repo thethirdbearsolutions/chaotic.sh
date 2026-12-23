@@ -1535,6 +1535,9 @@ class RitualService:
         # invisible to any future SELECT … cleared_at IS NULL — so it
         # can't lock out a legitimate claim/close, and it can't be
         # mistaken for a real intent by a concurrent peer attest.
+        # Serialised by atomic(), which is SQLite's writer from its start
+        # (app.db.write_queue, CHT-1411): of two callers here, the second
+        # reads what the first committed.
         now = datetime.now(timezone.utc)
         async with atomic():
             existing_intent = await OxydeTicketLimbo.objects.filter(

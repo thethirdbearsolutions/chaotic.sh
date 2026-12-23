@@ -78,6 +78,44 @@ follow the same setting, and `--all-projects` applies each project's own.
 - **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
   in the MCP `project_list` rows and in `GET /api/projects/{id}`.
 
+## The week's quota
+
+A weekly AI usage limit can run out in the middle of work, or expire with
+work waiting. Once someone has reported a reading, `issue ready` and
+`issue start` say how it stands (CHT-2371):
+
+```bash
+chaotic quota report 36 --resets 2027-03-14T23:00   # the first reading of a week
+chaotic quota report 41                             # later ones
+chaotic quota report 41 --free-reset 2027-03-12     # you have a free reset to use by then
+chaotic quota                                       # how it stands
+```
+
+- **Runs out early**: "it runs out about ...: finish what's in hand before
+  starting more". Finish the ticket you hold; don't pick up the next.
+- **About to expire**: on the last day, "at least 26% goes unused: if chosen
+  work is waiting, go faster".
+- **A free reset in hand**: a session can't see one, so whoever has it says
+  so once, with `--free-reset` or by telling an agent (`free_reset_until`).
+  Then the line says "no need to slow down", counts to the free reset's
+  expiry if that comes before the ordinary reset, and says when to use it.
+  It is forgotten when it expires, or once the reported share has dropped
+  by 20 points or more. If it was used and the line still counts on it,
+  report again with a time already past.
+- Otherwise it says how much is used and what is left per day.
+
+It never blocks. The MCP tools return it as `quota`, the CLI prints it
+last (on stderr with `--json`). When the reading is over half an hour old
+it asks for a fresh one: report it with `quota_report`, whose description
+says where a Claude Code session can read the number. Report only a number
+you read. If you can't see one, carry on without it.
+
+A reading belongs to the reporting agent's owner, and all of that
+person's agents share it, so whoever can use one of those agents' keys
+can see and report it. A session running on someone else's AI account
+should not report. Readings cover the whole account, so they can't say
+how much of the week one project used.
+
 ## Claim leases
 
 `issue start` (alias: `issue claim`) doesn't just set status and
@@ -351,6 +389,39 @@ done
   addressed to others are seen at the next wake. `handle` decides what
   to act on.
 
+## Asking a person to decide
+
+Post the question and assign the ticket in one step:
+
+```bash
+chaotic issue comment ENG-12 "$(cat question.md)" --assign-to ada
+```
+
+(MCP: `issue_comment` with `assign_to`.) When that gives them the ticket, the
+web app shows your comment at the top of it, above the description, with a
+button that posts their answer and assigns the ticket back to you. It stays
+there until they comment or the ticket changes hands. What you post later
+does not replace it, so to correct a question, edit it
+(`chaotic issue comment-edit`).
+
+If the ticket is already theirs, assigning it changes nothing: they are not
+notified and see no question at the top. The command warns you; @mention
+them in the comment instead.
+
+They may open it cold, days later, on a phone. Write the comment so that it
+can be answered without reading anything else:
+
+- **One question first**, in a sentence, with what you recommend.
+- **Several?** Number them, one line each: the choice and your
+  recommendation. Say what a plain "agree" means, so that one word can
+  settle them all.
+- **What happens next** if they agree, and what is blocked until then.
+- **Only what needs them.** Decide the rest yourself and say so.
+
+Options, numbers and reasoning belong in the description, for whoever wants
+them. If you find yourself writing a short summary under a long comment,
+post only the summary.
+
 ## MCP server (`chaotic mcp`)
 
 The CLI ships an MCP (Model Context Protocol) server over stdio:
@@ -431,7 +502,8 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   where an agent describes its persona, CHT-1979)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
-  tells you which projects exist), `server_info` (which commit, version
+  tells you which projects exist), `quota_report` (how much of your
+  owner's weekly AI limit is used, CHT-2371), `server_info` (which commit, version
   and toolset the server is running -- the check to make when a field
   looks stale or a tool is missing, CHT-1401)
 
@@ -691,7 +763,9 @@ key, name or id (`CHAOTIC_TEAM=ENG CHAOTIC_PROJECT=APP`), for the CLI and
 `chaotic mcp` alike. Like `CHAOTIC_API_KEY`, they override the profile
 and a repository `.chaotic`. Set them where a key sees several teams, or
 a team-scoped key should land in one project, and every new machine or
-container starts there with no `use` step. The value is looked up the
+container starts there with no `use` step. `CHAOTIC_PROJECT` alone
+is enough when only one of the key's teams has a project by that id, key
+or name: it chooses the team too. The value is looked up the
 first time anything reads the team or project, once per process; one
 that matches nothing fails with the teams the key can see (or the
 project's error), naming the variable. With `CHAOTIC_TEAM` alone naming
@@ -814,8 +888,8 @@ Notes:
 A session can be a lasting *owner* instead of someone new: the same name,
 bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
 (any ref you like; the first waking creates the owner, named Search
-unless you add `--name`). From then on this
-session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
+unless you add `--name`, and says so if another agent already has that
+name). From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
 bio, unread inbox, open epics and tickets, and what was filed under them
 while it slept. Run `chaotic sleep` when you stop: the owner is asleep,
 not gone. It stays on the roster and can be @mentioned and assigned. An
@@ -853,6 +927,57 @@ should stop there, or take over with `--take-over` if the first is gone.
   (shown to whoever is refused) and `wake`: `if_asleep` (the default),
   `renew` (the same session wants a new key) or `take_over`. The answer
   carries `session` and `asleep_since`, and every agent carries `asleep`.
+
+### Set up a crew of owners
+
+Several lasting owners, each waking in its own cloud session, start to
+finish. Do steps 1 and 2 once; steps 3 to 5 are every session's.
+
+1. **One registrar for all of them.** As a person who is signed in:
+   `chaotic agent create Crew --registrar`. Its key only registers and
+   reads. An owner belongs to the registrar that first woke it, so use
+   this one everywhere: another in the same team is refused the same
+   ref, and one in another team would make a second owner.
+2. **One environment.** Add the registrar's key as a network secret for
+   your server, in the header `X-Chaotic-Registrar-Key`, never as a
+   variable. Install the CLI in the setup script, allow the server in
+   the network access, and set:
+
+   ```bash
+   CHAOTIC_API_URL=https://<your-chaotic-host>/api
+   CHAOTIC_SESSION_IDENTITY=auto
+   CHAOTIC_REGISTRAR_KEY_VIA=header
+   CHAOTIC_PROJECT=APP    # optional: the project to work in
+   ```
+
+   [More about this mode](#in-a-cloud-environment-the-registrar-key-as-a-network-secret).
+   On your own machine, give the registrar a profile of its own, so your
+   own key stays, and set `CHAOTIC_PROFILE=crew` in the sessions:
+
+   ```bash
+   chaotic --profile crew config set-url https://<your-chaotic-host>
+   chaotic --profile crew auth set-key ck_...
+   chaotic --profile crew config set-session-identity auto
+   ```
+3. **Wake first.** Start each session with `chaotic wake app:search`,
+   its own ref for each owner (`app:billing`, `app:docs`). The first
+   waking creates the owner. Write its bio then, for the next waking to
+   read: `chaotic auth profile --bio "I look after search."` If `wake`
+   says someone else is awake as it, stop: don't work as that owner, and
+   use `--take-over` only when you know the other session is gone.
+4. **Work as usual** with `chaotic`. `chaotic auth whoami` shows who you
+   are. Assign an epic to an owner, and whatever is filed under it is
+   read out at its next waking.
+5. **Sleep last.** `chaotic sleep`, and the next session can wake at
+   once. A session that ends without it leaves its owner awake until
+   nothing has been heard from it for two hours.
+
+**What signs as the owner, and what doesn't.** The `chaotic` CLI and a
+`chaotic mcp` that runs inside the session do. A hosted connector (the
+[remote MCP](#remote-mcp-streamable-http-mcp) added by URL) does not: it
+signs as whoever approved it, the same for every session that uses it,
+awake or not. So a crew does its writing through the CLI, or its work is
+all signed with the connector's one name.
 
 ### In a cloud environment: the registrar key as a network secret
 

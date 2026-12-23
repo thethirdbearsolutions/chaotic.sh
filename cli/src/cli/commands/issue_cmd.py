@@ -20,9 +20,11 @@ from chaotic_mcp_tools.attachments import (
     removal_note,
     with_attachment_lines,
 )
+from chaotic_mcp_tools.tools.issues import ALREADY_ASSIGNED
 from chaotic_mcp_tools.ready import count_wheres, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
+from .quota_cmd import print_quota_line
 from .ritual_cmd import print_approval_note
 from .shared import (
     _warn_off_scale_estimate,
@@ -721,10 +723,12 @@ def register(cli):
             if nothing_chosen:
                 console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json
             m.output_json(issues)
+            print_quota_line(_client())
             return
 
         if not issues:
             console.print(f"[yellow]{esc(nothing_chosen or 'No ready issues.')}[/yellow]")
+            print_quota_line(_client())
             return
 
         project_keys = {}
@@ -759,6 +763,7 @@ def register(cli):
             table.add_row(*row)
 
         console.print(table)
+        print_quota_line(_client())
 
     @issue.command("search")
     @click.argument("query")
@@ -1437,7 +1442,11 @@ def register(cli):
         With --assign-to, the issue is assigned just before the comment is
         posted: if the assignment is refused, nothing is posted (and any
         files are removed again), so the command can be run again without
-        a duplicate comment.
+        a duplicate comment. Use it to ask a person to decide something:
+        when it gives them the ticket, the web app shows them your comment
+        at the top of it until they reply, with a button that answers and
+        hands it back to you. If the ticket was theirs already, they are
+        not notified: @mention them instead.
         """
         m = _main()
         body = "\n".join([content, note]) if note else content
@@ -1463,6 +1472,7 @@ def register(cli):
             raise _noted(m, e, "The comment was not posted: ", _ASSIGNED) from e
         console.print(f"[green]Comment added to {esc(identifier)}.[/green]")
         # @handles that reached nobody (CHT-1735); also in the --json output.
+        comment = _warn_if_already_assigned(comment, iss, assign_to, assignee_id)
         for warning in comment.get("warnings") or []:
             console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
         return comment
@@ -1622,9 +1632,17 @@ def register(cli):
                 raise click.ClickException(f"The comment was not posted: {e}" + (f" ({note})." if note else ".")) from e
             raise _noted(m, e, "The comment was not posted: ", note) from e
         console.print(f"[green]Comment added to {esc(identifier)} with {esc(len(uploaded))} attachment(s).[/green]")
+        comment = _warn_if_already_assigned(comment, iss, assign_to, assignee_id)
         for warning in comment.get("warnings") or []:
             console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
         return {**comment, "attachments": uploaded}
+
+    def _warn_if_already_assigned(comment, iss, assign_to, assignee_id):
+        """Assigning a ticket to whoever holds it changes nothing, so nobody
+        is told (CHT-2146). Not worth saying about yourself."""
+        if not assign_to or iss.get("assignee_id") != assignee_id or comment.get("author_id") == assignee_id:
+            return comment
+        return {**comment, "warnings": [*(comment.get("warnings") or []), ALREADY_ASSIGNED]}
 
     def _undo_uploads(uploaded) -> str:
         """Delete what a failed `comment --attach` uploaded; what became
@@ -2203,6 +2221,7 @@ def register(cli):
             kwargs["lease_seconds"] = int(lease_seconds)
         _client().update_issue(iss["id"], **kwargs)
         console.print(f"[green]Issue {esc(identifier)} claimed and moved to In Progress.[/green]")
+        print_quota_line(_client())
 
     @issue.command("start")
     @click.argument("identifier")

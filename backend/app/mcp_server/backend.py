@@ -53,9 +53,11 @@ from app.schemas.document import DocumentCreate, DocumentUpdate
 from app.schemas.issue import (
     AddLabelRequest, IssueCommentCreate, IssueCreate, IssueMoveRequest, IssueRelationCreate, IssueUpdate,
 )
+from app.schemas.quota import QuotaReport
 from app.schemas.ritual import RitualAttestationCreate, RitualRejectCreate
 from app.schemas.user import UserUpdate
 from app.services.attachment_service import too_large
+from app.db.write_queue import BUSY_DETAIL, WriterBusy
 from app.services.project_service import ProjectService
 
 
@@ -111,6 +113,9 @@ def _translated(api_fn):
                 raise translate_http_exception(e) from e
             except PydanticValidationError as e:
                 raise translate_validation_error(e) from e
+            except WriterBusy as e:
+                # REST's 503 (app.main.busy_exception_handler).
+                raise BackendError(None, 503, BUSY_DETAIL) from e
         wrapper.api_access = access
         wrapper.api_fn = None if isinstance(api_fn, Access) else api_fn
         return wrapper
@@ -654,6 +659,17 @@ class InProcessBackend:
         # does this, before it builds the body.
         check_not_app_session(get_current_mcp_principal())
         return _dump(await users_api.update_me(UserUpdate(**fields), self._user, None))
+
+    @_translated(users_api.get_my_quota)
+    async def get_quota(self) -> dict:
+        return _dump(await users_api.get_my_quota(self._user))
+
+    @_translated(users_api.report_my_quota)
+    async def report_quota(self, used_percent: float, resets_at, free_reset_until) -> dict:
+        reading = QuotaReport(
+            used_percent=used_percent, resets_at=resets_at, free_reset_until=free_reset_until,
+        )
+        return _dump(await users_api.report_my_quota(reading, self._user))
 
     @_translated(users_api.set_my_avatar)
     async def upload_avatar(self, data: bytes) -> dict:

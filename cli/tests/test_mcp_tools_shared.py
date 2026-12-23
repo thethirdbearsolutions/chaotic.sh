@@ -397,6 +397,14 @@ class FakeBackend:
         self._rec("delete_avatar")
         return {"id": "user-me", "name": "Ada", "avatar_url": None}
 
+    async def get_quota(self):
+        self._rec("get_quota")
+        return {"line": None, "stale": False}
+
+    async def report_quota(self, used_percent, resets_at, free_reset_until):
+        self._rec("report_quota", used_percent, resets_at, free_reset_until)
+        return {"line": "Week's quota: 36% used.", "stale": False}
+
     async def mark_all_inbox_read(self, team_id):
         self._rec("mark_all_inbox_read", team_id)
         n = sum(1 for e in self.inbox if e["read_at"] is None)
@@ -581,6 +589,7 @@ class TestBoundary:
         "ritual_reject": {"ritual": "close-gate", "identifier": "CHT-1", "note": "n"},
         "team_member": {"who": "@ada"},
         "profile_update": {"bio": "b"},
+        "quota_report": {"used_percent": 36},
     }
 
     def test_every_tool_is_guarded(self):
@@ -831,6 +840,14 @@ class TestIssueCommentBody:
         assert fake.calls_to("resolve_assignee") == []
         (_, kwargs), = fake.calls_to("update_issue")
         assert kwargs == {"assignee_id": "user-gone"}
+
+    async def test_asking_whoever_holds_it_says_they_were_not_notified(self, fake):
+        """CHT-2146: assigning it to them again changes nothing."""
+        fake.issues["CHT-1"]["assignee_id"] = "user-ada"
+        result = await _tools(fake)["issue_comment"]("CHT-1", "A or B?", assign_to="user-ada")
+        assert "did not notify them" in result["warnings"][-1]
+        result = await _tools(fake)["issue_comment"]("CHT-1", "hi")
+        assert "warnings" not in result
 
     async def test_a_refused_assignment_posts_nothing(self, fake):
         """CHT-1858: assigned before posting, so a retry after a refused

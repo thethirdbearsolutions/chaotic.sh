@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pydantic_core import PydanticUndefined
 from oxyde import AsyncDatabase
 from app.config import get_settings
+from app.db import write_queue
 
 
 _db: AsyncDatabase | None = None
@@ -209,6 +210,28 @@ def _patch_objects_create_to_apply_default_factory() -> None:
 _patch_objects_create_to_apply_default_factory()
 
 
+def _patch_execute_to_wait_its_turn() -> None:
+    """A writing statement outside a transaction stands in the same line
+    as the transactions do (app.db.write_queue, CHT-1411); without it, it
+    would only find SQLite's lock free by luck while they hand it on."""
+    if getattr(AsyncDatabase, "_chaotic_write_queue_patched", False):
+        return
+    execute = AsyncDatabase.execute
+
+    async def in_turn(self, ir):
+        if not (write_queue.writes(ir) and self.url.startswith("sqlite")):
+            return await execute(self, ir)
+        async with write_queue.turn():
+            with write_queue.busy_as_writer_busy():
+                return await execute(self, ir)
+
+    AsyncDatabase.execute = in_turn
+    AsyncDatabase._chaotic_write_queue_patched = True
+
+
+_patch_execute_to_wait_its_turn()
+
+
 # Pool defaults (CHT-2241). Without settings, oxyde-core opens at most
 # 10 connections (keeping 1), sqlx closes one idle for 10 minutes and
 # recycles each after 30, and every connection gets PRAGMA
@@ -252,9 +275,8 @@ def pool_settings():
     - OXYDE_IDLE_TIMEOUT_SECS closes a connection idle that long (default
       300). The last connection is always kept (oxyde's min_connections).
 
-    A pool of 8 can fill with idempotent writers: each holds a connection
-    while it waits for the write lock (busy_timeout 5 s), so 8 at once
-    make other requests wait to acquire one (up to 30 s).
+    Writers wait for each other in app.db.write_queue, without a
+    connection, so they use at most one of the pool at a time.
     """
     from oxyde import PoolSettings
 

@@ -2,6 +2,7 @@
 """Chaotic CLI - Command-line interface for Chaotic issue tracker."""
 import functools
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from .config import (
+    load_local_config,
     set_token, get_token, set_api_url, get_api_url, get_web_url,
     get_current_team, set_current_team,
     get_current_project, set_current_project,
@@ -251,10 +253,16 @@ def resolve_env_team() -> str:
 
 def resolve_env_project() -> str:
     """The project CHAOTIC_PROJECT names (an id, key or name), in the
-    current team (CHT-1950)."""
+    current team (CHT-1950), or with none in the default one, which it
+    helps to choose (CHT-2214)."""
     from . import config
 
     value = config.env_project()
+    if not get_current_team():
+        default_team()
+        known = config.known_env_project()
+        if known:
+            return known
     try:
         project = resolve_project(value)
     except click.ClickException as exc:
@@ -327,9 +335,10 @@ class NoTeamToDefault(click.ClickException):
 def default_team() -> str:
     """The team to use when none is configured (CHT-1950): what
     CHAOTIC_TEAM names, else the key's only team (as `chaotic mcp` does,
-    CHT-1687). Kept for this
-    process only, never written to a config file. Several teams, or none,
-    is an error that says what to run."""
+    CHT-1687), else, of several, the one with the project CHAOTIC_PROJECT
+    names (CHT-2214). Kept for this process only, never written to a
+    config file. No team, or no way to choose, is an error that says what
+    to run."""
     from . import config
 
     if config.env_team():
@@ -346,9 +355,49 @@ def default_team() -> str:
         # included, so none means no team to default to, as for `chaotic
         # mcp`.
         raise NoTeamToDefault()
+    if config.env_project():
+        return _team_of_env_project(teams)
     raise click.ClickException(
         f"No team selected, and this key has access to several teams ({_team_options(teams)}). "
         f"Run 'chaotic team use <key>', or set {config.TEAM_ENV}=<key>."
+    )
+
+
+def _team_of_env_project(teams: list) -> str:
+    """The one of `teams` that has the project CHAOTIC_PROJECT names, an
+    id before a key before a name, as resolve_project has it; kept for
+    this process with the project. A team that will not list its projects
+    to this key is passed over."""
+    from . import config
+
+    value = config.env_project()
+    lowered = value.lower()
+    projects = []
+    for team in teams:
+        try:
+            rows = client.get_projects(team["id"], limit=1000, as_configured=_as_configured()) or []
+        except APIError as exc:
+            if getattr(exc, "status_code", None) not in (403, 404):
+                raise
+            continue
+        projects += [(team, project) for project in rows]
+    for field in ("id", "key", "name"):
+        matches = [(t, p) for t, p in projects if (p.get(field) or "").lower() == lowered]
+        found = {t["id"]: t for t, _ in matches}
+        if len(found) == 1:
+            team_id = next(iter(found))
+            config.set_env_project_team(team_id)
+            if len(matches) == 1:
+                config.set_env_project(matches[0][1]["id"])
+            return team_id
+        if found:
+            raise click.ClickException(
+                f"{config.PROJECT_ENV}={value!r} is in several teams: {_team_options(list(found.values()))}. "
+                f"Set {config.TEAM_ENV}=<key> too."
+            )
+    raise click.ClickException(
+        f"{config.PROJECT_ENV}={value!r} matches no project in the teams this key can see "
+        f"({_team_options(teams)}). Set it to a project key, or unset it."
     )
 
 
@@ -382,13 +431,60 @@ def warn_env_override(kind: str) -> None:
         )
 
 
+def shown_url(url: str) -> str:
+    """`url` without any user:password@ in it. Everything up to the last
+    @ goes: a password may hold a / or an @ of its own."""
+    scheme, sep, rest = url.rpartition("://") if url.count("://") == 1 else ("", "", url)
+    return f"{scheme}{sep}{rest.rpartition('@')[2]}"
+
+
+def warn_setting_overridden(variable: str, setting: str, saved: str, *, secret: bool = False) -> None:
+    """After saving `setting` in the global config: say so when the
+    environment `variable`, or a repository .chaotic, overrides it with
+    something else, or every later command goes on using that after
+    "saved" (CHT-2237)."""
+    value = os.environ.get(variable)
+    if value:
+        name, remedy = variable, f"once {variable} is unset"
+    else:
+        value = (_quiet(load_local_config) or {}).get(setting)
+        name, remedy = f"{setting} in {find_local_config()}", "outside that directory"
+    if value and value != saved:
+        shown = name if secret else f"{name} ({shown_url(value)})"
+        console.print(
+            f"[yellow]Warning: {esc(shown)} is set and overrides this, so it takes effect only {esc(remedy)}.[/yellow]",
+            soft_wrap=True,
+        )
+
+
+def server_in_use() -> tuple[str, str]:
+    """(API URL, where it came from: "env", "local", "config" or
+    "default"), without credentials in the URL."""
+    if os.environ.get("CHAOTIC_API_URL"):
+        source = "env"
+    elif (_quiet(load_local_config) or {}).get("api_url"):
+        source = "local"
+    else:
+        source = "config" if (_quiet(load_config) or {}).get("api_url") else "default"
+    return shown_url(get_api_url()), source
+
+
+def server_markup() -> str:
+    url, source = server_in_use()
+    text = {
+        "env": "from CHAOTIC_API_URL", "local": f"from {find_local_config()}",
+        "config": "saved", "default": "the default",
+    }[source]
+    return f"{esc(url)} [dim]({esc(text)})[/dim]"
+
+
 def _register_env_resolvers() -> None:
     """Let config's getters resolve CHAOTIC_TEAM / CHAOTIC_PROJECT on
     first use (CHT-1950), through this module's names so a patched
     client applies."""
     from . import config
 
-    config.set_env_resolvers(lambda: resolve_env_team(), lambda: resolve_env_project())
+    config.set_env_resolvers(lambda: resolve_env_team(), lambda: resolve_env_project(), lambda: default_team())
 
 
 _register_env_resolvers()
@@ -1495,6 +1591,7 @@ SCOPE_SOURCE_TEXT = {
     ("team", "env"): "from CHAOTIC_TEAM",
     ("project", "env"): "from CHAOTIC_PROJECT",
     ("team", "only_team"): "your only team",
+    ("team", "env_project"): "the team of CHAOTIC_PROJECT",
     ("project", "key_project"): "your key's project",
 }
 # error_fields codes for a server that could not be reached.
@@ -1570,7 +1667,8 @@ def effective_scope(server_down: Exception | None = None) -> dict:
 
     `<kind>_source` names what supplied the value: "env" (CHAOTIC_TEAM /
     CHAOTIC_PROJECT), "config" (a config file, `<kind>_config_file`),
-    "only_team" or "key_project" (the defaults). It is set even when the
+    "only_team", "env_project" (of several teams, the one with the project
+    CHAOTIC_PROJECT names) or "key_project" (the defaults). It is set even when the
     value could not be resolved (an unknown CHAOTIC_TEAM, logged out, no
     team to look a project up in), so `team_source` can be "env" while
     `team_id` is null; null only when nothing supplied one.
@@ -1644,7 +1742,8 @@ def effective_scope(server_down: Exception | None = None) -> dict:
         team_id = get_current_team()
         if not team_id:
             team_id = default_team()
-            scope["team_source"] = "only_team"
+            only = config.known_only_team(get_api_url(), config.lookup_credential() or "")
+            scope["team_source"] = "only_team" if only == team_id else "env_project"
         scope["team_id"] = team_id
     except NoTeamToDefault:
         pass  # A key with no team at all: "No team selected", as before.
@@ -1777,6 +1876,9 @@ def status():
             # The global directory, absolute (CHT-1196): credentials come
             # from it even when a local config names the team/project.
             "global_config_dir": str(get_global_config_file().parent.absolute()),
+            # Which server, and what named it (CHT-2237).
+            "api_url": server_in_use()[0],
+            "api_url_source": server_in_use()[1],
             "authenticated": has_credential(),
             "user": user,
             "team_id": scope["team_id"],
@@ -1830,6 +1932,8 @@ def status():
 
     # soft_wrap: a long path stays on one line, copyable (CHT-1196).
     console.print(f"[bold]Current Context[/bold] {config_type_markup}\n", soft_wrap=True)
+
+    console.print(f"  Server: {server_markup()}", soft_wrap=True)
 
     # Auth status (CHT-478)
     if has_credential():
@@ -1992,6 +2096,7 @@ from .commands import issue_cmd as _issue_mod
 from .commands import await_cmd as _await_mod
 from .commands import mcp_cmd as _mcp_mod
 from .commands import inbox_cmd as _inbox_mod
+from .commands import quota_cmd as _quota_mod
 from .commands import template_cmd as _template_mod
 from .commands import wake_cmd as _wake_mod
 
@@ -2010,6 +2115,7 @@ _issue_mod.register(cli)
 _await_mod.register(cli)
 _mcp_mod.register(cli)
 _inbox_mod.register(cli)
+_quota_mod.register(cli)
 _template_mod.register(cli)
 _wake_mod.register(cli)
 

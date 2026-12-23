@@ -513,11 +513,11 @@ def known_only_team(api_url: str, credential: str) -> str | None:
 
 def configured_team() -> str | None:
     """The current team chosen by configuration (CHAOTIC_TEAM once
-    resolved, `chaotic team use`, a repository .chaotic), never the
-    process default."""
+    resolved, `chaotic team use`, a repository .chaotic, or, once looked
+    up, the team CHAOTIC_PROJECT chose), never the process default."""
     if env_team():
         return _env_resolved("team", _env_teams, env_team())
-    return load_config().get("current_team")
+    return load_config().get("current_team") or _env_choice(_env_project_teams, env_project())
 
 
 # CHAOTIC_TEAM / CHAOTIC_PROJECT (CHT-1950): a team or project named by
@@ -533,6 +533,8 @@ PROJECT_SCOPE_GONE = "This API key's scoped project no longer exists."
 PROJECT_ENV = "CHAOTIC_PROJECT"
 _env_teams: dict[tuple, str] = {}
 _env_projects: dict[tuple, str] = {}
+# The team CHAOTIC_PROJECT chose, of several, with no team set (CHT-2214).
+_env_project_teams: dict[tuple, str] = {}
 
 
 def env_team() -> str | None:
@@ -567,11 +569,14 @@ ENV_MISS_TTL = 60.0
 _clock = time.monotonic
 
 
-def set_env_resolvers(team, project) -> None:
+def set_env_resolvers(team, project, project_team=None) -> None:
     """Register the lookups that turn CHAOTIC_TEAM / CHAOTIC_PROJECT into
-    ids (cli.main's resolve_env_team / resolve_env_project). They raise
+    ids (cli.main's resolve_env_team / resolve_env_project, and
+    default_team for the team a project chooses). They raise
     click.ClickException when the value matches nothing."""
     _env_resolvers.update(team=team, project=project)
+    if project_team:
+        _env_resolvers["project_team"] = project_team
 
 
 def _resolving_here() -> set:
@@ -630,6 +635,28 @@ def set_env_team(team_id: str) -> None:
     slot = _process_team_slot()
     if slot and env_team():
         _env_teams[(slot, env_team())] = team_id
+
+
+def set_env_project_team(team_id: str) -> None:
+    """Record the team CHAOTIC_PROJECT chose, and use it from now on."""
+    set_process_team(team_id)
+    slot = _process_team_slot()
+    if slot and env_project():
+        _env_project_teams[(slot, env_project())] = team_id
+
+
+def project_team() -> str | None:
+    """The team, of several, that CHAOTIC_PROJECT chooses for the
+    configured credential, looked up when need be. None without the
+    variable or a resolver."""
+    if not env_project() or "project_team" not in _env_resolvers:
+        return None
+    return _env_choice(_env_project_teams, env_project()) or _env_resolvers["project_team"]()
+
+
+def known_env_project() -> str | None:
+    """The id CHAOTIC_PROJECT is already known to name in the current team."""
+    return _env_choice(_env_projects, get_current_team(), env_project())
 
 
 def set_env_project(project_id: str) -> None:

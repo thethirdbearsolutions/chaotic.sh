@@ -192,6 +192,8 @@ async def db(tmp_path, schema_template):
     signup_claim_service.signup_mails_by_ip.clear()
     signup_claim_service._last_logged.clear()
     signup_claim_service.signups_by_ip.clear()
+    from app.services import sign_in_limits
+    sign_in_limits.reset()
     for name in _PUSH_LOGGERS:
         logging.getLogger(name).addHandler(_push_error_handler)
 
@@ -276,6 +278,28 @@ async def db_session(db):
     """Alias for db fixture -- kept for backward compatibility with tests
     that use db_session in their signature."""
     yield db
+
+
+async def file_pool(busy_timeout_ms: int):
+    """The test's database, on four connections instead of one."""
+    from oxyde import AsyncDatabase, PoolSettings
+
+    from app.config import get_settings
+
+    url = get_settings().database_url.replace("sqlite+aiosqlite:///", "sqlite:///")
+    pool = AsyncDatabase(
+        url, overwrite=True, settings=PoolSettings(max_connections=4, sqlite_busy_timeout=busy_timeout_ms),
+    )
+    await pool.connect()
+    return pool
+
+
+@pytest_asyncio.fixture
+async def pool_of_four(client):
+    """The production shape: several connections, so writers meet on the
+    database rather than on a busy pool, with the production busy timeout
+    (Oxyde's 5000 ms)."""
+    return await file_pool(5000)
 
 
 @pytest_asyncio.fixture
