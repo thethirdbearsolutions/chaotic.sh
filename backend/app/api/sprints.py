@@ -1,6 +1,7 @@
 """Sprint API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser
@@ -58,6 +59,7 @@ async def create_sprint(
     sprint_service = SprintService()
 
     project = await visible_project(current_user, project_id)
+    await authorize("sprint.modify", project)
 
     # CHT-1225: this endpoint is a get-or-create no-op (see docstring), so
     # ensure_sprints_exist() runs unconditionally on every call -- broadcast
@@ -118,6 +120,7 @@ async def update_sprint(
     sprint_service = SprintService()
 
     sprint, project = await visible_sprint(current_user, sprint_id)
+    await authorize("sprint.modify", sprint)
 
     # Only a planned sprint follows the project default (CHT-1495): an
     # active or closed sprint's budget changes only by hand (CHT-1701).
@@ -159,6 +162,7 @@ async def close_sprint(sprint_id: str, current_user: CurrentUser) -> SprintRespo
     sprint_service = SprintService()
 
     sprint, project = await visible_sprint(current_user, sprint_id)
+    await authorize("sprint.modify", sprint)
 
     if sprint.status != SprintStatus.ACTIVE:
         raise HTTPException(

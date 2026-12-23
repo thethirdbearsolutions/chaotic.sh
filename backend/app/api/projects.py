@@ -1,6 +1,7 @@
 """Project API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
 from app.api.paging import LimitParam, SkipParam
 from app.api.deps import (
     CurrentUser, is_in_team_directory, can_read_team_data,
@@ -85,6 +86,7 @@ async def create_project(
 
     if not await can_read_team_data(current_user, team_id):
         raise await team_data_refused(current_user, team_id)
+    await authorize("project.create")
 
     existing_project = await project_service.get_by_key(team_id, project_in.key)
     if existing_project:
@@ -164,6 +166,7 @@ async def update_project(
 
     # A project the caller cannot see answers like a missing one (CHT-1785).
     project = await visible_project(current_user, project_id)
+    await authorize("project.configure", project)
 
     async def validate(current) -> None:
         # Inside the write's transaction, against the row as it stands
@@ -196,6 +199,7 @@ async def delete_project(project_id: str, current_user: CurrentUser):
 
     # Visible first (else 404, as if missing), then the admin rule (403).
     project = await visible_project(current_user, project_id)
+    await authorize("project.delete", project)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
