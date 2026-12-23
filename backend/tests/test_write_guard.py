@@ -1,5 +1,6 @@
 """A request that asked nobody writes nothing (CHT-2467)."""
 import ast
+import dataclasses
 import json
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 from oxyde.exceptions import ManagerError
 
 from app.api import issues
+from app.auth.credentials import CredentialResolver
 from app.db import write_guard
 from app.db.write_guard import UnauthorizedWrite, is_write, serving, system_work
 from app.oxyde_models.issue import OxydeIssueComment
@@ -69,7 +71,7 @@ async def test_both_ways_to_write_are_guarded(db):
         lambda: OxydeTeam.objects.filter(id=team.id).delete(),
         lambda: execute_raw("DELETE FROM teams"),
     ]
-    with serving(lambda: False):
+    with serving(lambda: False, lambda: True):
         for write in writes:
             with _refused():
                 await write()
@@ -81,7 +83,7 @@ async def test_both_ways_to_write_are_guarded(db):
             await writes[1]()
         with _refused():
             await writes[1]()
-    with serving(lambda: True):
+    with serving(lambda: True, lambda: True):
         await writes[2]()
     assert await OxydeTeam.objects.count() == 0
 
@@ -120,12 +122,43 @@ async def test_a_tool_that_forgets_to_ask_writes_nothing(client, bearer_headers,
     assert await OxydeIssueComment.objects.count() == 0
 
 
+@pytest.mark.parametrize("policy,saved", [("write", 1), ("worker", 0)])
+async def test_outside_the_tests_only_a_limited_credential_is_refused(
+    client, auth_headers, test_issue, forgets, monkeypatch, caplog, policy, saved,
+):
+    """`write` allows everything, so the question would have been a yes:
+    nobody loses what works today to a forgotten one."""
+    real = CredentialResolver.resolve
+
+    async def resolve(self, *args, **kwargs):
+        return dataclasses.replace(await real(self, *args, **kwargs), policy_name=policy)
+    monkeypatch.setattr(CredentialResolver, "resolve", resolve)
+    monkeypatch.setattr(write_guard, "STRICT", False)
+    sending = client.post(f"/api/issues/{test_issue.id}/comments", json={"content": "c"}, headers=auth_headers)
+    if saved:
+        assert (await sending).status_code == 201
+        assert "before anything asked whether it may" in caplog.text
+    else:
+        with _refused():
+            await sending
+    assert await OxydeIssueComment.objects.count() == saved
+
+
+async def test_a_refusal_is_kept_for_its_idempotency_key(client, auth_headers):
+    """Nothing was asked: the ticket is not there. The key's record is
+    still written, and the caller gets the refusal, not a 500."""
+    headers = {**auth_headers, "Idempotency-Key": "k-1"}
+    for _ in range(2):
+        sent = await client.post("/api/issues/nowhere/comments", json={"content": "c"}, headers=headers)
+        assert sent.status_code == 404, sent.text
+
+
 async def test_a_task_outlives_no_guard(db):
     """What a request starts is held to what the request asked."""
     import asyncio
 
-    with serving(lambda: False):
+    with serving(lambda: False, lambda: True):
         task = asyncio.create_task(OxydeTeam.objects.create(name="A", key="AAA"))
     with _refused():
         await task
-    assert write_guard._asked.get() is None
+    assert write_guard._request.get() is None

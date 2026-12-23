@@ -145,6 +145,13 @@ def _has_asked() -> bool:
     return actor is not None and actor.ledger.asked
 
 
+def _is_limited() -> bool:
+    """Whether the actor's policy is any but ``write``: always the built-in
+    one (``get_policy``), which allows everything."""
+    actor = get_current_actor()
+    return actor is not None and actor.policy != "write"
+
+
 class ActorScopeMiddleware:
     """Ends each request's actor with the request, and lets the request
     write only once it has asked (``app.db.write_guard``). Pure ASGI.
@@ -164,7 +171,7 @@ class ActorScopeMiddleware:
             return
         token = current_actor.set(None)
         try:
-            with write_guard.serving(_has_asked):
+            with write_guard.serving(_has_asked, _is_limited):
                 await self.app(scope, receive, send)
         finally:
             current_actor.reset(token)

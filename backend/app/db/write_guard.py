@@ -15,20 +15,32 @@ It cannot tell whether the right question was asked, only that one was:
 the tests of each module's writes are for that. A refusal is a bug in this
 server, so it is a 500 and no write.
 
+The bug matters only to a credential whose policy limits it. One that may
+do everything today's keys can, and a request with no credential at all,
+would have been told yes: refusing those would break what works over a
+question nobody needed. So for them it logs an error, and the write goes
+ahead. The tests set ``STRICT``, which refuses them too.
+
 Outside a request (startup, a script, a sweep started by the server) there
 is nothing to ask, and nothing is checked. A task that a request starts
 belongs to that request.
 """
 import contextlib
 import functools
+import logging
 import re
 from collections.abc import Callable
 from contextvars import ContextVar
 
 from oxyde.db import pool, transaction
 
-# While a request is served: whether it has asked yet.
-_asked: ContextVar[Callable[[], bool] | None] = ContextVar("write_guard_asked", default=None)
+logger = logging.getLogger(__name__)
+
+STRICT = False
+
+# While a request is served: whether it has asked yet, and whether its
+# credential is limited by its policy.
+_request: ContextVar[tuple[Callable[[], bool], Callable[[], bool]] | None] = ContextVar("write_guard_request", default=None)
 _system_work: ContextVar[str | None] = ContextVar("write_guard_system_work", default=None)
 
 _READS = re.compile(r"\s*(SELECT|PRAGMA|EXPLAIN)\b", re.IGNORECASE)
@@ -40,13 +52,14 @@ class UnauthorizedWrite(RuntimeError):
 
 
 @contextlib.contextmanager
-def serving(asked: Callable[[], bool]):
-    """Hold the writes made in here to ``asked()``."""
-    token = _asked.set(asked)
+def serving(asked: Callable[[], bool], limited: Callable[[], bool]):
+    """Hold the writes made in here to ``asked()``; ``limited()`` says
+    whether a policy could have said no."""
+    token = _request.set((asked, limited))
     try:
         yield
     finally:
-        _asked.reset(token)
+        _request.reset(token)
 
 
 class system_work:  # noqa: N801 -- reads as a statement
@@ -80,14 +93,20 @@ def is_write(ir: dict) -> bool:
 
 
 def check(ir: dict) -> None:
-    asked = _asked.get()
-    if asked is None or _system_work.get() is not None or not is_write(ir) or asked():
+    request = _request.get()
+    if request is None or _system_work.get() is not None or not is_write(ir):
+        return
+    asked, limited = request
+    if asked():
         return
     what = ir["sql"].strip()[:80] if ir.get("op") == "raw" else f"{ir['op']} {ir.get('table')}"
-    raise UnauthorizedWrite(
+    message = (
         f"a request got to a write before anything asked whether it may ({what}): call "
         "app.auth.authorize.authorize() first, or say whose work it is with system_work()"
     )
+    if STRICT or limited():
+        raise UnauthorizedWrite(message)
+    logger.error(message, stack_info=True)
 
 
 def _guarded(execute):

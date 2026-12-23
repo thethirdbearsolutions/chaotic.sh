@@ -365,6 +365,7 @@ def _still_claimed(claim: _Claim):
     )
 
 
+@system_work("an Idempotency-Key's own record")
 async def _answer(claim: _Claim, *, status_code: int, refused: bool, body: str | None,
                   headers: dict[str, str]) -> None:
     """Store the answer, inside the write's transaction, if the claim is

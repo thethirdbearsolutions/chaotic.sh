@@ -17,8 +17,12 @@ import pytest_asyncio
 from unittest.mock import patch
 from httpx import AsyncClient, ASGITransport
 
+from app.db import write_guard
 from app.utils.security import get_password_hash, create_access_token
 from app.enums import TeamRole
+
+# A write that nothing asked about fails the test, whoever makes it (CHT-2467).
+write_guard.STRICT = True
 
 
 # The test database is built by the real migration chain, once per session,
