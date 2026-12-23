@@ -36,16 +36,18 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
 
+from chaotic_mcp_tools.owners import name_of
 from oxyde import IntegrityError
 
 from app.db.transactions import atomic, on_commit
 from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueType, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.services.email_service import EmailService, fire_and_forget
+from app.services.owner_review import Answers, who_answers
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +85,10 @@ class Rule:
 RULES: dict[InboxEntryKind, Rule] = {
     # Someone has to decide before work goes on.
     InboxEntryKind.GATE_PENDING: Rule("every team admin", Wakes.NOW, Again.ASK_ANEW, email=True),
-    InboxEntryKind.REVIEW_REQUESTED: Rule("every team admin", Wakes.NOW, Again.ASK_ANEW),
+    InboxEntryKind.REVIEW_REQUESTED: Rule(
+        "every team admin; or, where the ritual lets them answer, whoever looks after the ticket's part, "
+        "with the admins only when nobody there can or all are asleep", Wakes.NOW, Again.ASK_ANEW,
+    ),
     InboxEntryKind.SPRINT_RITUAL: Rule("every team admin", Wakes.NOW, Again.SKIP),
     # The answer to what they asked.
     InboxEntryKind.GATE_REJECTED: Rule("whoever asked, an agent's owner, and whoever lost their claim by it", Wakes.YES),
@@ -618,7 +623,9 @@ class GateRequested(Event):
 @dataclass(frozen=True, kw_only=True)
 class ReviewRequested(Event):
     """An attestation of a REVIEW ``ritual`` on ``issue`` waits for an
-    admin. The body is what was attested, not what the ritual asks: the
+    admin, or for whoever looks after the ticket's part where the ritual
+    lets them answer (CHT-2456). When it does and nobody can, the admins
+    are told why it came to them. The body is what was attested, not what the ritual asks: the
     admin already knows the ritual, and the note is what they are deciding
     on (CHT-2031). The attester, when an admin, is not woken."""
 
@@ -626,16 +633,50 @@ class ReviewRequested(Event):
     issue: object
     team_id: str
     attestation: object
+    answers: Answers | None = None  # worked out here when not given
 
     async def notices(self) -> Sequence[Notice]:
         ritual, issue = self.ritual, self.issue
+        to, body = [], (self.attestation.note or "").strip()
+        if ritual.owner_review:
+            answers = self.answers or await who_answers(issue, ritual, attested_by=self.attestation.attested_by)
+            to, why = [o.user_id for o in answers.owners], answers.why_nobody
+            if answers.all_asleep:
+                to = list(dict.fromkeys([*to, *await _admins(self.team_id)]))
+                names = " and ".join(name_of(o.model_dump()) for o in answers.owners)
+                why = f"{names} can answer it, but may be asleep"
+            if why:
+                body = f"{body}\n\n_Asked of the team admins because {why}._".strip()
         return [Notice(
-            kind=InboxEntryKind.REVIEW_REQUESTED, to=await _admins(self.team_id),
+            kind=InboxEntryKind.REVIEW_REQUESTED, to=to or await _admins(self.team_id),
             title=f"Review requested: {ritual.name} on {issue.identifier}",
-            body=(self.attestation.note or "").strip() or None,
+            body=body or None,
             team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
             source_id=self.attestation.attested_by,
         )]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AnswerersChanged(ReviewRequested):
+    """The same review waits, perhaps for someone else (CHT-2456). Only
+    who was not asked yet is told; who can't answer now is not asked."""
+
+    async def settles(self) -> Sequence[dict]:
+        [asks] = await super().notices()
+        gone = set(await self._asked()) - set(asks.to)
+        return [{**self._about(), "recipient_user_id__in": sorted(gone)}] if gone else ()
+
+    async def notices(self) -> Sequence[Notice]:
+        [asks] = await super().notices()
+        asked = await self._asked()
+        return [replace(asks, to=[i for i in asks.to if i not in asked])]
+
+    def _about(self) -> dict:
+        return {"issue_id": self.issue.id, "ritual_id": self.ritual.id, "kind": InboxEntryKind.REVIEW_REQUESTED}
+
+    async def _asked(self) -> list[str]:
+        rows = await OxydeInboxEntry.objects.filter(**self._about(), resolved_at=None).all()
+        return [row.recipient_user_id for row in rows]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -644,7 +685,8 @@ class RitualAttested(ReviewRequested):
     REVIEW mode it waits for an admin."""
 
     async def notices(self) -> Sequence[Notice]:
-        return await super().notices() if self.ritual.approval_mode == ApprovalMode.REVIEW else ()
+        waits = self.ritual.approval_mode == ApprovalMode.REVIEW and not self.attestation.approved_at
+        return await super().notices() if waits else ()
 
     def live(self) -> TeamEvent:
         return _on_ticket("ritual_attested", self.ritual, self.issue, self.team_id, attestation_id=self.attestation.id)

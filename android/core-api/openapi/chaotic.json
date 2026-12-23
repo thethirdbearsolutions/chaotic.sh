@@ -5628,7 +5628,7 @@
           "rituals"
         ],
         "summary": "Reject Issue Attestation",
-        "description": "Reject a ticket-level GATE request or REVIEW attestation, with a\nrequired reason (CHT-1606). Same permission as approve: a human team\nadmin.\n\nThe gate stays pending. The ticket does not move, unless it was\nclaimed ahead of this review (CHT-1379): then the claim is undone and\nit goes back to todo, unassigned. A REVIEW attestation is withdrawn,\nso the agent attests again; a GATE request\nstays open until the requester asks again. The reason reaches the\nattester (and its owner) in the inbox, the issue's activity, and the\nritual's pending view. 409 when it was already approved or rejected,\n404 when nothing is waiting.",
+        "description": "Reject a ticket-level GATE request or REVIEW attestation, with a\nrequired reason (CHT-1606). Same permission as approve: a human team\nadmin, or on a REVIEW ritual that says so an owner (CHT-2456).\n\nThe gate stays pending. The ticket does not move, unless it was\nclaimed ahead of this review (CHT-1379): then the claim is undone and\nit goes back to todo, unassigned. A REVIEW attestation is withdrawn,\nso the agent attests again; a GATE request\nstays open until the requester asks again. The reason reaches the\nattester (and its owner) in the inbox, the issue's activity, and the\nritual's pending view. 409 when it was already approved or rejected,\n404 when nothing is waiting.",
         "operationId": "reject_issue_attestation_api_rituals__ritual_id__reject_issue__issue_id__post",
         "security": [
           {
@@ -18165,6 +18165,15 @@
         "title": "OverviewTicket",
         "description": "One ticket anywhere under an epic, as its page lists it (CHT-2097)."
       },
+      "OwnerReview": {
+        "type": "string",
+        "enum": [
+          "wait",
+          "pass"
+        ],
+        "title": "OwnerReview",
+        "description": "What a REVIEW ritual does when the owner of the ticket's part may\nanswer it and nobody can (CHT-2456). None on the ritual: only a team\nadmin answers."
+      },
       "OwnersTold": {
         "properties": {
           "owners": {
@@ -19521,6 +19530,11 @@
             ],
             "title": "Set By Id"
           },
+          "set_by_admin": {
+            "type": "boolean",
+            "title": "Set By Admin",
+            "default": false
+          },
           "set_by": {
             "anyOf": [
               {
@@ -20763,6 +20777,25 @@
             ],
             "title": "Claimed Unapproved At"
           },
+          "asked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Asked",
+            "default": []
+          },
+          "no_owner_because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Owner Because"
+          },
           "attester": {
             "anyOf": [
               {
@@ -21242,6 +21275,25 @@
             ],
             "title": "Claimed Unapproved At"
           },
+          "asked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Asked",
+            "default": []
+          },
+          "no_owner_because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Owner Because"
+          },
           "attester": {
             "anyOf": [
               {
@@ -21344,6 +21396,16 @@
             "type": "boolean",
             "title": "Claim Before Approval",
             "default": false
+          },
+          "owner_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "conditions": {
             "anyOf": [
@@ -21707,6 +21769,16 @@
             "title": "Claim Before Approval",
             "default": false
           },
+          "owner_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conditions": {
             "anyOf": [
               {
@@ -21875,6 +21947,16 @@
               }
             ],
             "title": "Claim Before Approval"
+          },
+          "owner_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "conditions": {
             "anyOf": [

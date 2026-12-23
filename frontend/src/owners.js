@@ -30,7 +30,9 @@ function renderPart(part) {
     const rule = part.rule ? `<p class="owner-rule">${escapeHtml(part.rule)}</p>` : '';
     const lists = paths('Builds', part.builds) + paths('Reviews', part.reviews)
         + paths('Always reviews', part.always_review || []);
-    return `${rule}${gone}${lists ? `<dl class="owner-paths">${lists}</dl>` : ''}`;
+    const unconfirmed = lists && part.set_by_admin === false
+        ? '<p class="owner-gone">A team admin has not set these paths, so they can’t answer a review ritual yet.</p>' : '';
+    return `${rule}${gone}${unconfirmed}${lists ? `<dl class="owner-paths">${lists}</dl>` : ''}`;
 }
 
 function renderOwner(part) {

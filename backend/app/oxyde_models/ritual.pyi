@@ -16,7 +16,7 @@ from oxyde import Model, Field, Index
 from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.sprint import OxydeSprint
-from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, SelectionMode
+from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, OwnerReview, SelectionMode
 from app.oxyde_models.enums import DbEnum
 
 class OxydeRitualGroup(Model):
@@ -665,6 +665,7 @@ class OxydeRitual(Model):
     note_required: bool
     artifact: RitualArtifact | None
     claim_before_approval: bool
+    owner_review: OwnerReview | None
     conditions: str | None
     group: OxydeRitualGroup | None
     weight: float
@@ -757,6 +758,9 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         note_required: bool | None = None,
         note_required__in: list[bool] | None = None,
         note_required__isnull: bool | None = None,
+        owner_review: OwnerReview | None = None,
+        owner_review__in: list[OwnerReview] | None = None,
+        owner_review__isnull: bool | None = None,
         percentage: float | None = None,
         percentage__gt: float | None = None,
         percentage__gte: float | None = None,
@@ -887,6 +891,9 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         note_required: bool | None = None,
         note_required__in: list[bool] | None = None,
         note_required__isnull: bool | None = None,
+        owner_review: OwnerReview | None = None,
+        owner_review__in: list[OwnerReview] | None = None,
+        owner_review__isnull: bool | None = None,
         percentage: float | None = None,
         percentage__gt: float | None = None,
         percentage__gte: float | None = None,
@@ -944,7 +951,7 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["approval_mode", "-approval_mode", "artifact", "-artifact", "claim_before_approval", "-claim_before_approval", "conditions", "-conditions", "created_at", "-created_at", "group", "-group", "group_id", "-group_id", "id", "-id", "is_active", "-is_active", "name", "-name", "note_required", "-note_required", "percentage", "-percentage", "project_id", "-project_id", "prompt", "-prompt", "trigger", "-trigger", "updated_at", "-updated_at", "weight", "-weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["approval_mode", "-approval_mode", "artifact", "-artifact", "claim_before_approval", "-claim_before_approval", "conditions", "-conditions", "created_at", "-created_at", "group", "-group", "group_id", "-group_id", "id", "-id", "is_active", "-is_active", "name", "-name", "note_required", "-note_required", "owner_review", "-owner_review", "percentage", "-percentage", "project_id", "-project_id", "prompt", "-prompt", "trigger", "-trigger", "updated_at", "-updated_at", "weight", "-weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -960,7 +967,7 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "owner_review", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -984,7 +991,7 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "owner_review", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -992,11 +999,11 @@ class OxydeRitualQuery(Query[OxydeRitual]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "owner_review", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> "OxydeRitualQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"], flat: bool = False) -> "OxydeRitualQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "owner_review", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"], flat: bool = False) -> "OxydeRitualQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -1190,6 +1197,9 @@ class OxydeRitualManager(QueryManager[OxydeRitual]):
         note_required: bool | None = None,
         note_required__in: list[bool] | None = None,
         note_required__isnull: bool | None = None,
+        owner_review: OwnerReview | None = None,
+        owner_review__in: list[OwnerReview] | None = None,
+        owner_review__isnull: bool | None = None,
         percentage: float | None = None,
         percentage__gt: float | None = None,
         percentage__gte: float | None = None,
@@ -1320,6 +1330,9 @@ class OxydeRitualManager(QueryManager[OxydeRitual]):
         note_required: bool | None = None,
         note_required__in: list[bool] | None = None,
         note_required__isnull: bool | None = None,
+        owner_review: OwnerReview | None = None,
+        owner_review__in: list[OwnerReview] | None = None,
+        owner_review__isnull: bool | None = None,
         percentage: float | None = None,
         percentage__gt: float | None = None,
         percentage__gte: float | None = None,
@@ -1377,11 +1390,11 @@ class OxydeRitualManager(QueryManager[OxydeRitual]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> OxydeRitualQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "owner_review", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"]) -> OxydeRitualQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"], flat: bool = False) -> OxydeRitualQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["approval_mode", "artifact", "claim_before_approval", "conditions", "created_at", "group", "group_id", "id", "is_active", "name", "note_required", "owner_review", "percentage", "project_id", "prompt", "trigger", "updated_at", "weight"], flat: bool = False) -> OxydeRitualQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -1543,6 +1556,7 @@ class OxydeRitualManager(QueryManager[OxydeRitual]):
         is_active: bool | None = None,
         name: str | None = None,
         note_required: bool | None = None,
+        owner_review: OwnerReview | None = None,
         percentage: float | None = None,
         project_id: str | None = None,
         prompt: str | None = None,

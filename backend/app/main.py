@@ -423,7 +423,10 @@ async def next_app(rest: str = ""):
     page = os.path.join(FRONTEND_DIR, "static", "next", "index.html")
     if not os.path.exists(page):
         return HTMLResponse(
-            "<p>/next is not built: run npm ci && npm run build in frontend/next.</p>",
+            "<p>The new web app is not built here yet.</p>"
+            "<p>On a server: run the same <code>chaotic system upgrade</code> command once more. "
+            "It builds this without stopping the server.</p>"
+            "<p>In a checkout: run <code>npm ci &amp;&amp; npm run build</code> in <code>frontend/next</code>.</p>",
             status_code=404, headers={**FRAME_HEADERS, **headers},
         )
     with open(page, encoding="utf-8") as f:

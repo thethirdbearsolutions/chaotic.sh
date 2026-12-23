@@ -9,7 +9,7 @@ import sqlite3
 import pytest
 from click.testing import CliRunner
 
-from cli import system
+from cli import system, system_audit
 
 SCHEMA = """
 CREATE TABLE users (
@@ -41,7 +41,7 @@ def run(*args):
 
 
 def test_report_lists_each_account_without_a_folded_address(db):
-    report = system.audit_shared_addresses(db)
+    report = system_audit.audit_shared_addresses(db)
     by_id = {f["user_id"]: f for f in report["findings"]}
     assert list(by_id) == ["variant", "orphan", "blob"]
     assert by_id["variant"]["status"] == "shared"
@@ -54,7 +54,7 @@ def test_report_lists_each_account_without_a_folded_address(db):
 
 def test_output_has_ids_and_no_addresses_by_default(db):
     result = run("--db", str(db))
-    assert result.exit_code == system.AUDIT_FINDINGS, result.output
+    assert result.exit_code == system_audit.AUDIT_FINDINGS, result.output
     assert "variant" in result.output and "older user holder" in result.output
     assert "@example.com" not in result.output
     assert "chaotic auth change-email" in result.output
@@ -67,7 +67,7 @@ def test_show_emails_prints_addresses(db):
 
 def test_json_has_no_addresses_unless_asked(db):
     result = run("--db", str(db), "--json")
-    assert result.exit_code == system.AUDIT_FINDINGS
+    assert result.exit_code == system_audit.AUDIT_FINDINGS
     report = json.loads(result.output)
     assert all("email" not in f for f in report["findings"])
     shown = json.loads(run("--db", str(db), "--json", "--show-emails").output)
@@ -82,7 +82,7 @@ def test_clean_database_exits_zero(tmp_path):
     conn.commit()
     conn.close()
     result = run("--db", str(path))
-    assert result.exit_code == system.AUDIT_CLEAN
+    assert result.exit_code == system_audit.AUDIT_CLEAN
     assert "Every account holds its own email address" in result.output
 
 
@@ -102,17 +102,17 @@ def test_not_a_migrated_database(tmp_path, schema, message):
     conn.executescript(schema)
     conn.close()
     result = run("--db", str(path), "--json")
-    assert result.exit_code == system.AUDIT_FAILED
+    assert result.exit_code == system_audit.AUDIT_FAILED
     assert message in json.loads(result.output)["error"]
 
 
 def test_missing_file(tmp_path):
     result = run("--db", str(tmp_path / "nope.db"))
-    assert result.exit_code == system.AUDIT_FAILED
+    assert result.exit_code == system_audit.AUDIT_FAILED
 
 
 def test_no_installed_server(monkeypatch):
     monkeypatch.setattr(system, "is_server_installed", lambda: False)
     result = run("--json")
-    assert result.exit_code == system.AUDIT_FAILED
+    assert result.exit_code == system_audit.AUDIT_FAILED
     assert "--db" in json.loads(result.output)["error"]

@@ -1171,6 +1171,7 @@ describe('handleCreateProjectRitual', () => {
       approval_mode: 'auto',
       note_required: true,
       claim_before_approval: false,
+      owner_review: null,
       artifact: null,
       conditions: null,
     });
@@ -1268,6 +1269,35 @@ describe('showEditProjectRitualModal', () => {
     await showEditProjectRitualModal('r-1');
     document.getElementById('ritual-claim-before').checked = false;
     expect(await save()).toBe(false);
+  });
+
+  it('lets an owner approve only on a ticket ritual in review mode (CHT-2456)', async () => {
+    api.getProjects.mockResolvedValue([{ id: 'proj-1', name: 'Test', key: 'TEST' }]);
+    api.getRituals.mockResolvedValue([
+      { id: 'r-1', name: 'seen', prompt: 'Seen?', trigger: 'ticket_close', approval_mode: 'review', owner_review: 'pass' },
+    ]);
+    api.getRitualGroups = vi.fn().mockResolvedValue([]);
+    api.updateRitual = vi.fn().mockResolvedValue({});
+
+    await viewProjectSettings('proj-1');
+    await loadProjectSettingsRituals();
+    expect(document.getElementById('ps-close-rituals-list').textContent).toContain('owners can approve, passes if nobody can');
+
+    const save = async () => {
+      await handleUpdateProjectRitual({ preventDefault() {} }, 'r-1');
+      return api.updateRitual.mock.lastCall[1].owner_review;
+    };
+    await showEditProjectRitualModal('r-1');
+    expect(document.getElementById('ritual-owner-review-group').classList.contains('hidden')).toBe(false);
+    expect(await save()).toBe('pass');
+    await showEditProjectRitualModal('r-1');
+    document.getElementById('ritual-owner-review').value = '';
+    expect(await save()).toBe(null);
+    await showEditProjectRitualModal('r-1');
+    document.getElementById('ritual-mode').value = 'gate';
+    toggleRitualConditions();
+    expect(document.getElementById('ritual-owner-review-group').classList.contains('hidden')).toBe(true);
+    expect(await save()).toBe(null);
   });
 
   it('shows that option only on a claim ritual a person reviews (CHT-2437)', async () => {

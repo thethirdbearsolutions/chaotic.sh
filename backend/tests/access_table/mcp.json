@@ -3263,28 +3263,21 @@
  },
  "ritual_complete {\"document\": \"{doc_title}\", \"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_doc_review_name}\"}": {
   "cross": {
-   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
-   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "tool_input: No document found matching 'SIB doc'.": "project_agent",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "tool_input: No document found matching 'QQQ doc'.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
-   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -3293,28 +3286,21 @@
  },
  "ritual_complete {\"document\": \"{document}\", \"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_doc_review_name}\"}": {
   "cross": {
-   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
-   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "tool_input: No document found matching '<SIB.document>'.": "project_agent",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "tool_input: No document found matching '<QQQ.document>'.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
-   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -3323,18 +3309,14 @@
  },
  "ritual_complete {\"document\": \"{team_doc}\", \"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_doc_review_name}\"}": {
   "foreign": {
-   "tool_input: No document found matching '<TB.team_doc>'.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
-   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "tool_input: No document found matching '<TA.team_doc>'.": "project_agent",
+   "tool_input: Approving a review takes no `document` or `url`: whoever attests it adds those.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -3344,7 +3326,7 @@
  "ritual_complete {\"identifier\": \"{identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_ritual_name}\"}": {
   "cross": {
    "bad_request: Ritual does not belong to this issue's project": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
+   "forbidden: Only admins can approve attestations": "member author team_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -3361,8 +3343,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "bad_request: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
+   "forbidden: Only admins can approve attestations": "member author team_agent project_agent",
+   "not_found: No attestation found for this ritual": "admin owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3400,8 +3382,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "bad_request: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
+   "forbidden: Only admins can approve attestations": "member author team_agent project_agent",
+   "not_found: No attestation found for this ritual": "admin owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3426,8 +3408,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "bad_request: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
-   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
+   "forbidden: Only admins can approve attestations": "member author team_agent project_agent",
+   "not_found: No attestation found for this ritual": "admin owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
