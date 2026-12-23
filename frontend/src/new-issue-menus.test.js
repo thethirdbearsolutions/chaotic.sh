@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('./api.js', () => ({ api: { getSprints: vi.fn(async () => [{ id: 's1', name: 'Sprint 1', status: 'active' }]) } }));
 vi.mock('./assignees.js', async (original) => ({ ...await original(), getAssigneeOptionList: vi.fn() }));
 
+import { api } from './api.js';
 import { getAssigneeOptionList } from './assignees.js';
 import { setProjects } from './projects.js';
 import { initEventDelegation } from './event-delegation.js';
@@ -18,8 +19,8 @@ const $ = (sel) => document.querySelector(sel);
 const chip = (type) => $(`.create-issue-modal [data-dropdown-type="${type}"]`);
 const menu = () => $('.inline-dropdown');
 const options = () => [...menu().querySelectorAll('.dropdown-option:not([hidden])')].map(o => o.textContent.trim().replace(/\s+/g, ' '));
-const key = (k) => {
-    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+const key = (k, more = {}) => {
+    const e = new KeyboardEvent('keydown', { ...more, key: k, bubbles: true, cancelable: true });
     document.activeElement.dispatchEvent(e);
     return e;
 };
@@ -123,4 +124,101 @@ it.each(['status', 'priority', 'type', 'estimate', 'sprint'])('the %s menu opens
     expect($(`#create-issue-${field}`).value).toBe(value);
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(chip(field));
+});
+
+it.each(['status', 'priority', 'type', 'estimate', 'assignee', 'sprint'])('Enter on the %s chip opens its menu, with no second click to pick from it', async (field) => {
+    await openAndSettle(showCreateIssueModal);
+    $('#create-issue-project').value = 'p1';
+    chip(field).focus();
+    expect(key('Enter').defaultPrevented).toBe(true);
+    await flush();
+    expect(menu().contains(document.activeElement)).toBe(true);
+});
+
+it.each([['Tab', {}], ['Tab', { shiftKey: true }]])('%s %o leaves the menu from its chip', async (name, more) => {
+    await openAndSettle(showCreateIssueModal);
+    chip('priority').click();
+    // The browser moves on from the focused element: the chip.
+    expect(key(name, more).defaultPrevented).toBe(false);
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(chip('priority'));
+});
+
+it('Space picks', async () => {
+    await openAndSettle(showCreateIssueModal);
+    chip('priority').click();
+    key('ArrowDown');
+    const { value } = document.activeElement.dataset;
+    expect(key(' ').defaultPrevented).toBe(true);
+    expect($('#create-issue-priority').value).toBe(value);
+    expect(menu()).toBeNull();
+});
+
+it('Ctrl+Enter in a menu picks, and leaves creating the issue to the next press', async () => {
+    await openAndSettle(showCreateIssueModal);
+    const reached = vi.fn();
+    document.addEventListener('keydown', reached);
+    chip('priority').click();
+    key('ArrowDown');
+    const { value } = document.activeElement.dataset;
+    reached.mockClear();
+    key('Enter', { ctrlKey: true });
+    expect(reached).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', reached);
+    expect($('#create-issue-priority').value).toBe(value);
+    chip('assignee').click();
+    type('bob');
+    key('Enter', { ctrlKey: true });
+    expect($('#create-issue-assignee').value).toBe('u2');
+});
+
+it('a click in the search box of a reopened menu leaves it open', async () => {
+    await openAndSettle(showCreateIssueModal);
+    chip('assignee').click();
+    await flush();
+    key('Escape');
+    chip('assignee').focus();
+    key('Enter');
+    await flush();
+    menu().querySelector('input').click();
+    expect(menu()).toBeTruthy();
+});
+
+describe('a sprint list that comes late', () => {
+    let arrive;
+    beforeEach(async () => {
+        api.getSprints.mockImplementationOnce(() => new Promise(r => { arrive = async () => { r([]); await flush(); }; }));
+        await openAndSettle(showCreateIssueModal);
+        $('#create-issue-project').value = 'p1';
+        chip('sprint').focus();
+        chip('sprint').click();
+        await flush();
+    });
+
+    it('says it is loading, then takes the focus', async () => {
+        expect(menu().textContent).toContain('Loading');
+        await arrive();
+        expect(menu().contains(document.activeElement)).toBe(true);
+    });
+
+    it('leaves you where you are typing', async () => {
+        $('#create-issue-title').focus();
+        await arrive();
+        expect(menu()).toBeNull();
+        expect(document.activeElement).toBe($('#create-issue-title'));
+    });
+
+    it('does not cover a menu opened since', async () => {
+        chip('assignee').click();
+        await arrive();
+        expect(document.querySelectorAll('.inline-dropdown')).toHaveLength(1);
+        expect(menu().textContent).toContain('Assignee');
+    });
+
+    it('does not show once the dialog is closed', async () => {
+        const { closeModal } = await import('./ui.js');
+        closeModal();
+        await arrive();
+        expect(menu()).toBeNull();
+    });
 });

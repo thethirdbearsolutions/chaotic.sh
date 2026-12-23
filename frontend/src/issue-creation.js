@@ -424,6 +424,11 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
         if (!projectId) {
             dropdown.innerHTML = `<div class="dropdown-header">Select a project first</div>`;
         } else {
+            // On the page while it loads, so that whatever closes a menu (a
+            // click elsewhere, another menu, closing the dialog) ends this one.
+            dropdown.innerHTML = '<div class="dropdown-header">Sprint</div><div class="dropdown-empty">Loading…</div>';
+            showCreateIssueDropdown(dropdown, rect);
+            const from = document.activeElement;
             try {
                 const projectSprints = await api.getSprints(projectId);
                 const available = projectSprints.filter(s => s.status !== 'completed');
@@ -443,9 +448,41 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
             } catch {
                 dropdown.innerHTML = `<div class="dropdown-header">Failed to load sprints</div>`;
             }
+            if (!dropdown.isConnected) return;
+            // You moved on with the keyboard: don't take the focus back.
+            if (![from, btn, document.body].includes(document.activeElement)) {
+                closeAllDropdowns();
+                return;
+            }
         }
     }
 
+    if (dropdown.isConnected) positionDropdown(dropdown, rect);
+    else showCreateIssueDropdown(dropdown, rect);
+    // Same keys as the menus on the issue page (CHT-2373). Escape and Tab
+    // are caught here, before the dialog's own handling of them: focus goes
+    // back to the chip, and Tab goes on from there.
+    dropdown.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            // In a menu this picks, like Enter. Pressed again, on the chip,
+            // it creates the issue; at once, it would send the old value.
+            e.preventDefault();
+            e.stopPropagation();
+            const search = e.target.closest('[data-dropdown-search]');
+            if (!search) e.target.closest('.dropdown-option')?.click();
+            else if (search.value.trim()) dropdown.querySelector('.dropdown-option[data-action]:not([hidden])')?.click();
+            return;
+        }
+        if (e.key !== 'Escape' && e.key !== 'Tab') return;
+        closeAllDropdowns();
+        btn.focus();
+        if (e.key === 'Escape') e.stopPropagation();
+    });
+    setupDropdownKeys(dropdown);
+}
+
+function showCreateIssueDropdown(dropdown, rect) {
     document.body.appendChild(dropdown);
     positionDropdown(dropdown, rect);
     requestAnimationFrame(() => {
@@ -453,17 +490,6 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
             dropdown.classList.remove('dropdown-positioning');
         });
     });
-    // Same keys as the menus on the issue page (CHT-2373). Escape and Tab
-    // are caught here, before the dialog's own handling of them: focus goes
-    // back to the chip, and Tab goes on from there.
-    dropdown.addEventListener('keydown', (e) => {
-        if (e.isComposing || e.keyCode === 229) return;
-        if (e.key !== 'Escape' && e.key !== 'Tab') return;
-        closeAllDropdowns();
-        btn.focus();
-        if (e.key === 'Escape') e.stopPropagation();
-    });
-    setupDropdownKeys(dropdown);
     registerDropdownClickOutside(dropdown, { ignore: dropdown.querySelector('[data-dropdown-search]') });
 }
 
@@ -609,6 +635,9 @@ export async function handleCreateIssueAndNew() {
 // Register delegated event handlers
 registerActions({
     'toggle-create-dropdown': (event, data, target) => {
+        // The menu takes the focus, and the browser's own click for this
+        // Enter would land in it and pick.
+        if (event.type === 'keydown') event.preventDefault();
         toggleCreateIssueDropdown(data.dropdownType, event, target);
     },
     'set-create-field': (event, data) => {

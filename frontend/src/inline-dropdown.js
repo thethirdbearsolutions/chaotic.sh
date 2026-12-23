@@ -478,7 +478,13 @@ export function setupDropdownKeys(dropdown, onNumber = () => false) {
     document.addEventListener('keydown', keyHandler);
 
     if (search) {
-        search.addEventListener('input', () => filterDropdownOptions(dropdown, search.value));
+        search.addEventListener('input', () => {
+            // As wide as with everyone in it, not a new width per letter.
+            dropdown.style.minWidth ||= `${dropdown.offsetWidth}px`;
+            filterDropdownOptions(dropdown, search.value);
+        });
+        // The current choice may be far down a long list.
+        dropdown.querySelector('.dropdown-option.selected')?.scrollIntoView?.({ block: 'nearest' });
         // On the dropdown itself, so it runs before the page's shortcut
         // handler on document: from an option, a typed character goes back
         // to the search box and ArrowUp from the first option returns
