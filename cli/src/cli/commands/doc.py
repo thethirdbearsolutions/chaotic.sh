@@ -5,6 +5,7 @@ from urllib.parse import quote
 import click
 from rich.markdown import Markdown
 from rich.panel import Panel
+from ..output import Fail, yes_option
 from ..markup import Table, esc, markup
 
 from ..principals import principal_markup
@@ -53,11 +54,7 @@ def _stale_current_project(m, team_id: str):
         "Run `chaotic project use <key>` to pick one of this team's projects, "
         "`chaotic team use <team>` to switch to the project's team, or pass --project or --all."
     )
-    if m.is_json_output():
-        m.output_json({"error": message, "error_code": STALE_CURRENT_PROJECT})
-    else:
-        console.print(f"[red]Error: {esc(message)}[/red]", soft_wrap=True)
-    raise SystemExit(1)
+    raise Fail(message, STALE_CURRENT_PROJECT)
 
 
 def _is_project_not_found(e) -> bool:
@@ -82,7 +79,6 @@ def register(cli):
     @click.option("--project", help="Filter by project (ID, key, or name)")
     @click.option("--sprint", help="Filter by sprint (name, 'current', 'next', or ID)")
     @click.option("--all", "show_all", is_flag=True, help="Show all docs (not just current project); --sprint then needs --project")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def doc_list(search, project, sprint, show_all):
@@ -155,7 +151,6 @@ def register(cli):
     @click.option("--project", help="Project to attach doc to (ID, key, or name). Omit for global/team-wide.")
     @click.option("--sprint", help="Sprint to attach doc to (ID, name, or 'current')")
     @click.option("--global", "is_global", is_flag=True, help="Create as global doc (not attached to current project)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def doc_create(title_words, title_opt, content, icon, project, sprint, is_global):
@@ -204,7 +199,6 @@ def register(cli):
     @doc.command("show")
     @click.argument("document_id")
     @click.option("--no-comments", is_flag=True, help="Hide document comments")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def doc_show(document_id, no_comments):
@@ -280,27 +274,24 @@ def register(cli):
     @doc.command("get")
     @click.argument("document_id")
     @click.option("--no-comments", is_flag=True, help="Hide document comments")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def doc_get(document_id, no_comments):
         """Show document content (alias for 'show')."""
-        doc_show.callback(document_id, no_comments)
+        return doc_show.callback(document_id, no_comments)
 
     @doc.command("read")
     @click.argument("document_id")
     @click.option("--no-comments", is_flag=True, help="Hide document comments")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def doc_read(document_id, no_comments):
         """Show document content (alias for 'show')."""
-        doc_show.callback(document_id, no_comments)
+        return doc_show.callback(document_id, no_comments)
 
     @doc.command("view")
     @click.argument("document_id")
     @click.option("--no-comments", is_flag=True, help="Hide document comments")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def doc_view(document_id, no_comments):
@@ -309,12 +300,11 @@ def register(cli):
         Named like `chaotic issue view` and the MCP tool `doc_view`.
         DOCUMENT_ID can be a full ID, title, or a prefix.
         """
-        doc_show.callback(document_id, no_comments)
+        return doc_show.callback(document_id, no_comments)
 
     @doc.command("history")
     @click.argument("document_id")
     @click.option("--version", "-v", type=int, help="Show the full snapshot for one version")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def doc_history(document_id, version):
@@ -374,10 +364,8 @@ def register(cli):
     @doc.command("comment")
     @click.argument("document_id")
     @click.argument("content")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def doc_comment(document_id, content):
         """Add a comment to a document.
 
@@ -394,10 +382,8 @@ def register(cli):
     @click.argument("document_id")
     @click.argument("comment_id")
     @click.argument("content")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def doc_comment_edit(document_id, comment_id, content):
         """Edit a comment on a document.
 
@@ -413,10 +399,9 @@ def register(cli):
     @doc.command("comment-delete")
     @click.argument("document_id")
     @click.argument("comment_id")
-    @_main().json_option
+    @yes_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def doc_comment_delete(document_id, comment_id):
         """Delete a comment on a document.
 
@@ -440,10 +425,8 @@ def register(cli):
     @click.option("--sprint", help="Attach to sprint (name, 'current', 'next', or ID)")
     @click.option("--no-sprint", "no_sprint", is_flag=True, help="Remove from sprint")
     @click.option("--global", "is_global", is_flag=True, help="Make global (remove from project)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def doc_update(document_id, title, content, icon, project, sprint, no_sprint, is_global):
         """Update a document.
 
@@ -483,10 +466,9 @@ def register(cli):
 
     @doc.command("delete")
     @click.argument("document_id")
-    @_main().json_option
+    @yes_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def doc_delete(document_id):
         """Delete a document.
 
@@ -505,10 +487,8 @@ def register(cli):
     @doc.command("link")
     @click.argument("document_id")
     @click.argument("issue_identifier")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def doc_link(document_id, issue_identifier):
         """Link a document to an issue.
 
@@ -532,10 +512,8 @@ def register(cli):
     @doc.command("unlink")
     @click.argument("document_id")
     @click.argument("issue_identifier")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def doc_unlink(document_id, issue_identifier):
         """Unlink a document from an issue.
 

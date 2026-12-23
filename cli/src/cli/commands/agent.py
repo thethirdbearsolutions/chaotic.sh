@@ -5,6 +5,7 @@ import sys
 
 import click
 from rich.markup import escape
+from ..output import Fail, yes_option
 from ..markup import Table, esc, markup
 
 from chaotic_mcp_tools import names
@@ -113,7 +114,6 @@ def register(cli):
         "--registrar", is_flag=True,
         help="Make it a registrar: its key may only register session identities and read (see docs/agents.md)",
     )
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_create(name, project, registrar):
@@ -179,7 +179,6 @@ def register(cli):
         "--registrar/--no-registrar", default=None,
         help="Turn the registrar capability on or off (CHT-1498)",
     )
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_update(agent_ref, name, registrar):
@@ -229,7 +228,6 @@ def register(cli):
     @click.option("--name", default=None, help="Display name (a new identity only; default '<registrar> · <random tail>')")
     @click.option("--project", "project_ref", default=None,
                   help="Narrow the identity to one project of the registrar's team (id or key)")
-    @_main().json_option
     @_require_auth_or_proxy_registrar
     @_main().handle_error
     def agent_register(external_ref, name, project_ref):
@@ -284,8 +282,7 @@ def register(cli):
                 # A person registers for themself, in a team they name.
                 team_id = m.get_current_team()
                 if not team_id and not project_ref:
-                    console.print("[red]No team selected.[/red] Run 'chaotic team use <team>' first.")
-                    raise SystemExit(1)
+                    raise Fail("No team selected. Run 'chaotic team use <team>' first.", "no_team")
                 kwargs["team_id"] = team_id
             try:
                 # In header mode the proxy's key is the registrar, so no
@@ -319,7 +316,6 @@ def register(cli):
     @agent.command("list")
     @click.option("--all", "show_all", is_flag=True,
                   help="Include idle session identities (keys unused for 7 days)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_list(show_all):
@@ -382,6 +378,7 @@ def register(cli):
 
     @agent.command("delete")
     @click.argument("agent_id")
+    @yes_option
     @_main().require_team
     @_main().handle_error
     def agent_delete(agent_id):
@@ -402,20 +399,19 @@ def register(cli):
         for a in agents:
             if a["id"] == agent_id or a["id"].startswith(agent_id):
                 if agent_obj is not None:
-                    console.print(f"[red]Ambiguous agent ID prefix '{esc(agent_id)}'. Please be more specific.[/red]")
-                    raise SystemExit(1)
+                    raise Fail(f"Ambiguous agent ID prefix '{agent_id}'. Please be more specific.", "ambiguous_ref")
                 agent_obj = a
 
         if not agent_obj:
-            console.print(f"[red]Agent '{esc(agent_id)}' not found.[/red]")
-            raise SystemExit(1)
+            raise Fail(f"Agent '{agent_id}' not found.", "agent_not_found")
 
         _client().delete_agent(agent_obj["id"])
         console.print(f"[green]Agent '{esc(agent_obj['name'])}' deleted.[/green]")
+        return {"deleted": True, "id": agent_obj["id"], "name": agent_obj["name"]}
 
     @agent.command("deactivate")
     @click.argument("agent_ref", metavar="AGENT")
-    @_main().json_option
+    @yes_option
     @_main().require_team
     @_main().handle_error
     def agent_deactivate(agent_ref):
@@ -458,7 +454,6 @@ def register(cli):
 
     @agent.command("reactivate")
     @click.argument("agent_ref", metavar="AGENT")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_reactivate(agent_ref):
@@ -495,7 +490,6 @@ def register(cli):
 
     @agent_keys.command("create")
     @click.argument("agent_ref", metavar="AGENT")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_keys_create(agent_ref):
@@ -530,7 +524,6 @@ def register(cli):
 
     @agent_keys.command("list")
     @click.argument("agent_ref", metavar="AGENT")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def agent_keys_list(agent_ref):
@@ -580,6 +573,7 @@ def register(cli):
     @agent_keys.command("revoke")
     @click.argument("agent_ref", metavar="AGENT")
     @click.argument("key_ref", metavar="KEY")
+    @yes_option
     @_main().require_team
     @_main().handle_error
     def agent_keys_revoke(agent_ref, key_ref):
@@ -616,15 +610,14 @@ def register(cli):
         # Never print a pasted secret back to the terminal.
         shown = key_ref if len(key_ref) <= 11 else key_ref[:11] + "..."
         if not matches:
-            console.print(f"[red]Agent '{esc(agent_obj['name'])}' has no active key '{esc(shown)}'.[/red]")
-            raise SystemExit(1)
+            raise Fail(f"Agent '{agent_obj['name']}' has no active key '{shown}'.", "key_not_found")
         if len(matches) > 1:
-            console.print(f"[red]Ambiguous key identifier '{esc(shown)}'. Please be more specific.[/red]")
-            raise SystemExit(1)
+            raise Fail(f"Ambiguous key identifier '{shown}'. Please be more specific.", "ambiguous_ref")
         key = matches[0]
         if not m.confirm_action(f"Revoke key '{key['name']}' ({key['key_prefix']}) of agent '{agent_obj['name']}'?"):
             raise SystemExit(0)
         _client().revoke_api_key(key["id"])
         console.print(f"[green]Key '{esc(key['name'])}' revoked.[/green]")
+        return {"revoked": True, "id": key["id"]}
 
     return agent

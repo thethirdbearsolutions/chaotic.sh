@@ -77,7 +77,6 @@ def register(cli):
     @click.option("--skip", type=int, default=0, help="Entries to skip (pagination)")
     @click.option("--before", default=None, metavar="ID",
                   help="Only entries older than this one: pass the last entry's id to see the next page.")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     @click.pass_context
@@ -96,7 +95,6 @@ def register(cli):
     @click.option("--skip", type=int, default=0, help="Entries to skip (pagination)")
     @click.option("--before", default=None, metavar="ID",
                   help="Only entries older than this one: pass the last entry's id to see the next page.")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def inbox_list(unread, limit, skip, before):
@@ -105,7 +103,6 @@ def register(cli):
 
     @inbox.command("mark-read")
     @click.argument("entry_id")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     @_main().json_result(lambda entry_id: _client().mark_inbox_read(entry_id))
@@ -118,7 +115,6 @@ def register(cli):
         console.print(f"[green]Marked {esc(entry_id)} as read.[/green]")
 
     @inbox.command("mark-all-read")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def inbox_mark_all_read():
