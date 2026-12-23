@@ -9,6 +9,7 @@ Provides composable fixtures that eliminate duplicated setup across test files:
 - patched_project: Patches config.get_current_project
 """
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -22,7 +23,8 @@ from click.testing import CliRunner
 # CHAOTIC_* variables may name a server and a key. Point HOME at an empty
 # directory before any cli module computes a path from it, and drop every
 # one of those variables, so no test reads (or writes) them.
-os.environ["HOME"] = tempfile.mkdtemp(prefix="chaotic-cli-tests-home-")
+_HOME = Path(tempfile.mkdtemp(prefix="chaotic-cli-tests-home-"))
+os.environ["HOME"] = str(_HOME)
 for _name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
     del os.environ[_name]
 
@@ -79,6 +81,48 @@ def _empty_working_directory(tmp_path_factory):
     os.chdir(tmp_path_factory.mktemp("cwd"))
     yield
     os.chdir(before)
+
+
+# Where a command run from the checkout would write its team and project.
+_CHECKOUT_CONFIGS = [folder / ".chaotic" for folder in Path(__file__).resolve().parents[:3]]
+
+
+def _checkout_configs():
+    return {str(p): p.read_bytes() for p in _CHECKOUT_CONFIGS if p.is_file()}
+
+
+@pytest.fixture(autouse=True)
+def _checkout_config_untouched():
+    """A test that went back to the checkout and wrote its ``.chaotic``
+    fails, and what it wrote is put right: the file is gitignored, so
+    nothing else shows it, and a broken one failed every later test that
+    read it (CHT-2370)."""
+    before = _checkout_configs()
+    yield
+    after = _checkout_configs()
+    wrote = [p for p in {**before, **after} if before.get(p) != after.get(p)]
+    for path in wrote:
+        if path in before:
+            Path(path).write_bytes(before[path])
+        else:
+            os.unlink(path)
+    if wrote:
+        pytest.fail(f"this test wrote {', '.join(wrote)}, in the checkout: "
+                    "run the command in a temporary folder (CHT-2370)", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _signed_out(monkeypatch):
+    """Every test starts signed out, on the default profile. The paths under
+    ~/.chaotic are worked out once, at import, so the home stays the same
+    folder and is emptied instead (CHT-2370)."""
+    from cli import config
+    for left in _HOME.iterdir():  # ours, whatever $HOME says by now
+        if left.is_dir() and not left.is_symlink():
+            shutil.rmtree(left)
+        else:
+            left.unlink()
+    monkeypatch.setattr(config, "_current_profile", None)
 
 
 @pytest.fixture(autouse=True)

@@ -216,3 +216,26 @@ def test_forgot():
     except Exception: pass
 """)
     assert "2 passed, 1 error" in out and "this test tried to connect" in out and code, out
+
+
+def test_a_test_that_writes_the_checkouts_config_fails_and_is_put_right(tmp_path):
+    """CHT-2370: the file is gitignored, so nothing else would show it."""
+    code, out = _run_suite(tmp_path, """
+from pathlib import Path
+mine = Path(__file__).with_name('.chaotic')
+def test_writes(): mine.write_text('{')
+def test_after(): assert not mine.exists()
+""")
+    assert f"this test wrote {tmp_path / '.chaotic'}, in the checkout" in out, out
+    assert "2 passed, 1 error" in out and code, out
+
+
+def test_a_login_ends_with_its_test(tmp_path):
+    code, out = _run_suite(tmp_path, """
+from cli import config
+def test_signs_in():
+    config.set_profile('work'); config.set_token('t'); assert config.get_token() == 't'
+def test_after():
+    assert config.get_profile() is None and not config.GLOBAL_CONFIG_DIR.exists()
+""")
+    assert "2 passed" in out and not code, out
