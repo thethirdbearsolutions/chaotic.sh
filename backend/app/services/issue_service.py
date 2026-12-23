@@ -235,8 +235,8 @@ class _Change:
     fields: dict = field(init=False)
     final_type: IssueType = field(init=False)
     follow_children: bool = field(init=False)
-    # The ticket as it was read: `issue` has the new values by the time
-    # these are asked for.
+    # The ticket as it was read. `issue` has the new values once `update`
+    # has set them, before its transaction.
     old_status: IssueStatus = field(init=False)
     old_parent_id: str | None = field(init=False)
     old_assignee_id: str | None = field(init=False)
@@ -276,7 +276,8 @@ class _Change:
         self.old_assignee_id, self.was_claimed = issue.assignee_id, issue.claimed_at is not None
 
     def final(self, name: str):
-        """What `name` will be once this is saved."""
+        """What `name` will be once this is saved. For the steps before
+        `update` sets the new values on `issue`."""
         return self.fields.get(name, getattr(self.issue, name))
 
     @property
@@ -819,7 +820,7 @@ class IssueService:
         an intent whose auto-transition then fails on the same arrears,
         clearing the intent with the ticket unmoved; and the caller should
         learn first that no attestation helps until the sprint is closed
-        (CHT-1672)."""
+        (CHT-1672). One that is allowed sets or clears `completed_at`."""
         new_status = change.asked.status
         if new_status in (IssueStatus.DONE, IssueStatus.CANCELED, IssueStatus.IN_PROGRESS):
             await sprint_gate.refuse_if_stopped(change.issue.project_id)
@@ -835,7 +836,8 @@ class IssueService:
             change.fields["completed_at"] = None
 
     async def _refuse_start(self, change: _Change, project: OxydeProject | None) -> None:
-        """What a ticket must have to go into progress, its claim rituals last."""
+        """What a ticket must have to go into progress, its claim rituals
+        last. Notes the claims ahead of review and the rotation."""
         issue = change.issue
         # Whoever asks, a person included: someone has to take the
         # label off (CHT-2150) or choose the ticket (CHT-2452)
@@ -870,7 +872,8 @@ class IssueService:
             await change.rotate(RitualTrigger.TICKET_CLAIM, change.gate_intent_id)
 
     async def _refuse_close(self, change: _Change, project: OxydeProject | None) -> None:
-        """What a ticket must have to be done, its rituals last."""
+        """What a ticket must have to be done, its rituals last. May file it
+        under the default epic, and notes the rotations."""
         issue = change.issue
         if not change.gate_passed:
             # Claimed ahead of its review (CHT-1379): nobody closes it

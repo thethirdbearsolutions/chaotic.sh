@@ -1,6 +1,9 @@
 """What `IssueService.update` writes, in which order, and what it sends
-only once that is saved (CHT-2535). Each log is the whole of it: a step
-that moves, or leaves its transaction, shows here."""
+only once that is saved (CHT-2535). A log has every write, commit and
+send, and what a transaction locks and reads before its first write: the
+checks nobody may overtake. Reads outside a transaction are not in it."""
+import re
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -19,7 +22,7 @@ from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
 from app.services.issue_errors import AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError
 from app.services.issue_service import (
-    ClaimRitualsError, IssueService, TicketRitualsError, UnclaimedCloseRitualsError,
+    ClaimRitualsError, ClaimUnreviewedError, IssueService, TicketRitualsError, UnclaimedCloseRitualsError,
 )
 from app.services.ritual_service import RitualService
 from app.services.sprint_gate import SprintInArrearsError
@@ -33,9 +36,19 @@ class Order(Writes):
 
     def __init__(self):
         super().__init__(at=0, how=Exception)
+        self.checking = False  # in a transaction that has written nothing yet
+
+    def next(self, what):
+        super().next(what)
+        self.checking = what == "begin" or self.checking and what.startswith(("lock", "read"))
 
     def statement(self, ir):
         before = self.seen
+        sql = " ".join(ir.get("sql", "").split())
+        if sql.endswith("WHERE 0"):
+            self.next("lock")
+        elif self.checking and (ir["op"] == "select" or sql.upper().startswith(("SELECT", "WITH"))):
+            self.next("read " + (ir.get("table") or re.search(r"FROM (\w+)", sql)[1]))
         super().statement(ir)
         if self.seen > before and ir["op"] == "insert":
             row = ir.get("values") or (ir.get("bulk_values") or [{}])[0]
@@ -107,6 +120,10 @@ async def test_a_close_that_files_the_ticket_and_empties_its_epic(world):
     await world.rule(require_epic_on_close=True, default_epic_id=epic.id)
     assert await world.order(await world.ticket(claimed_at=epic.created_at), world.worker, status="done") == [
         "begin",
+        "lock",
+        "read issues",
+        "read issues",
+        "read ritual_attestations",
         "update issues: completed_at, parent_id, status, updated_at",
         "insert issue_activities STATUS_CHANGED",
         "insert issue_activities UPDATED",
@@ -114,6 +131,7 @@ async def test_a_close_that_files_the_ticket_and_empties_its_epic(world):
         "insert budget_transactions",
         "commit",
         "begin",
+        "lock",
         "UPDATE issues SET",
         "commit",
     ]
@@ -127,6 +145,8 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         ticket, title="New", description="Ask @bot", assignee_id=agent_user.id, status="in_progress",
         label_ids=[label.id], parent_id=new.id) == [
         "begin",
+        "lock",
+        "read issues",
         "update issues: assignee_id",
         "update issues: assignee_id, claimed_at, description, lease_expires_at, parent_id, status, title, updated_at",
         "delete issue_labels",
@@ -143,16 +163,22 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "send inbox created",
         "send inbox created",
         "begin",
+        "lock",
         "UPDATE issues SET",
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
         "begin",
+        "lock",
         "UPDATE issues SET",
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
         "begin",
+        "lock",
+        "read users",
+        "read team_members",
+        "read inbox_entries",
         "insert inbox_entries CHILDREN_CLOSED",
         "commit",
         "send inbox created",
@@ -167,6 +193,7 @@ async def test_a_claim_ahead_of_its_review(world):
     await RitualService().attest_for_issue(ritual, ticket.id, world.worker.id, note="plan")
     assert await world.order(ticket, world.worker, status="in_progress", assignee_id=world.worker.id) == [
         "begin",
+        "lock",
         "update issues: assignee_id",
         "update issues: assignee_id, claimed_at, lease_expires_at, status, updated_at",
         "update ritual_attestations",
@@ -189,6 +216,7 @@ async def test_canceling_what_somebody_was_asked_about(world):
         await world.update(ticket, world.worker, status="in_progress")
     assert await world.order(ticket, status="canceled") == [
         "begin",
+        "lock",
         "update issues: status, updated_at",
         "insert issue_activities STATUS_CHANGED",
         "update ticket_limbo_blockers",
@@ -197,12 +225,15 @@ async def test_canceling_what_somebody_was_asked_about(world):
         "commit",
         "send activity intent_canceled",
         "begin",
+        "lock",
+        "read inbox_entries",
         "update inbox_entries",
         "update inbox_entries",
         "commit",
         "send inbox resolved",
         "send inbox resolved",
         "begin",
+        "lock",
         "UPDATE issues SET",
         "insert issue_activities STATUS_CHANGED",
         "commit",
@@ -215,18 +246,26 @@ async def test_moving_the_last_open_ticket_to_another_parent(world):
     ticket = await world.ticket(parent_id=old.id)
     assert await world.order(ticket, parent_id=new.id) == [
         "begin",
+        "lock",
+        "read issues",
         "update issues: parent_id, updated_at",
         "insert issue_activities UPDATED",
         "commit",
         "begin",
+        "lock",
         "UPDATE issues SET",
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
         "begin",
+        "lock",
         "UPDATE issues SET",
         "commit",
         "begin",
+        "lock",
+        "read users",
+        "read team_members",
+        "read inbox_entries",
         "insert inbox_entries CHILDREN_CLOSED",
         "commit",
         "send inbox created",
@@ -257,6 +296,10 @@ async def test_what_a_start_is_refused_for_first(world, test_team):
     change["estimate"] = 1
     await refused(AssigneeRequiredError)
     change["assignee_id"] = world.worker.id
+    await refused(ClaimRitualsError)
+    # That someone else holds it is said last.
+    await OxydeIssue.objects.filter(id=ticket.id).update(
+        assignee_id=world.person.id, lease_expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
     await refused(ClaimRitualsError)
 
 
@@ -307,3 +350,13 @@ async def test_nobody_is_asked_to_approve_a_close_with_no_estimate(world, client
     waits = await close(estimate=3)  # the estimate can come with it
     assert waits.status_code != 400, waits.text
     assert await OxydeTicketLimbo.objects.filter(issue_id=ticket.id, cleared_at=None).count() == 1
+
+
+async def test_a_claim_still_in_review_is_said_before_a_missing_epic(world):
+    ritual = await world.ritual(RitualTrigger.TICKET_CLAIM, ApprovalMode.REVIEW, claim_before_approval=True)
+    ticket = await world.ticket()
+    await RitualService().attest_for_issue(ritual, ticket.id, world.worker.id, note="plan")
+    await world.update(ticket, world.worker, status="in_progress", assignee_id=world.worker.id)
+    await world.rule(require_epic_on_close=True)
+    with pytest.raises(ClaimUnreviewedError):
+        await world.update(ticket, world.worker, status="done")
