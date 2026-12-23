@@ -6,6 +6,7 @@
  * conventions (skeleton, renderEmptyState, request-id guard) and on
  * documents.js/issue-list.js's deep-link actions.
  */
+import { followLatest } from './latest-load.js';
 import { api } from './api.js';
 import {
     showApiError, isModalOpen, showModal, closeModal, showMentionWarnings, showToast,
@@ -93,6 +94,9 @@ const replyInFlight = new Set();
 // entry id -> { text, key }: the Idempotency-Key a reply was last sent with,
 // so pressing Reply again after a lost answer cannot post it twice.
 const replyKeys = new Map();
+// The entry last opened, whose row Back returns to (CHT-2209).
+let openedEntryId = null;
+let openedEntryIndex = 0;
 // A background refresh asked for while the reader was typing a reply: it
 // runs once they leave the box, so no redraw closes a phone's keyboard.
 let refreshHeldByReply = false;
@@ -255,6 +259,7 @@ export function resetInboxLocalState() {
     replyInFlight.clear();
     replyKeys.clear();
     refreshHeldByReply = false;
+    openedEntryId = null;
     resolvedLocally.clear();
     referentState.clear();
     settleAfterOwnAction.clear();
@@ -425,7 +430,7 @@ export function renderInboxBadge() {
  * all survive it (CHT-1320; PR #260 review finding 1). A failed background
  * refresh leaves the current list on screen.
  */
-export async function loadInbox({ focusFirst = false, background = false } = {}) {
+async function loadInboxOnce({ focusFirst = false, background = false, returning = false } = {}) {
     const team = getCurrentTeam();
     if (!team) return;
 
@@ -454,7 +459,10 @@ export async function loadInbox({ focusFirst = false, background = false } = {})
     const requestId = ++loadInboxRequestId;
 
     if (!background) {
-        pendingLoadIntent = { focusFirst: focusFirst || !!pendingLoadIntent?.focusFirst };
+        pendingLoadIntent = {
+            focusFirst: focusFirst || !!pendingLoadIntent?.focusFirst,
+            returning, // the newest navigation's: a filter picked since is no return
+        };
         // A fresh load starts collapsed -- otherwise a stale expandedEntryId
         // could re-expand a matching row with no user action (PR #260 review).
         expandedEntryId = null;
@@ -493,7 +501,15 @@ export async function loadInbox({ focusFirst = false, background = false } = {})
             // ONLY on an intentional view-entry (focusFirst), and never while
             // a modal is open: stealing focus onto a background row there
             // would hijack the user's keystrokes (PR #252 review finding 1).
-            if (intent.focusFirst && !isModalOpen()) focusFirstInboxRow();
+            if (intent.focusFirst && !isModalOpen()) {
+                // Back: the row the reader opened, if it is still listed (CHT-2209).
+                // Else what took its place: opening it marked it read, so
+                // under Unread it is gone.
+                const listed = intent.returning ? entries.findIndex(e => e.id === openedEntryId) : 0;
+                const at = listed >= 0 ? listed : Math.min(openedEntryIndex, entries.length - 1);
+                if (at > 0) selectInboxRow(at);
+                else focusFirstInboxRow();
+            }
         }
     } catch (e) {
         if (requestId !== loadInboxRequestId) return;
@@ -1135,7 +1151,18 @@ async function loadDecisionDetails(entry, { force = false, settledRefresh = fals
     }
     if (decisionDetails.get(entry.id)?.token !== token) return; // superseded or decided
     decisionDetails.set(entry.id, next);
+    // The panel grows now: a row that was in view keeps its buttons in view
+    // (CHT-1759). One the reader has scrolled past is left where it is.
+    const follow = expandedEntryId === entry.id && isWhollyInView(inboxRowById(entry.id));
     rerenderInboxRows([entry.id]);
+    if (follow) inboxRowById(entry.id)?.scrollIntoView?.({ block: 'nearest' });
+}
+
+/** True when no part of [row] is above or below the window. */
+function isWhollyInView(row) {
+    if (!row) return false;
+    const { top, bottom } = row.getBoundingClientRect();
+    return top >= 0 && bottom <= window.innerHeight + 1;
 }
 
 /**
@@ -1701,11 +1728,11 @@ function renderReplyBox(entry) {
             <label class="sr-only" for="${escapeAttr(id)}">Reply on ${escapeHtml(where)}</label>
             <textarea class="inbox-reply-text" id="${escapeAttr(id)}" rows="2" data-entry-id="${escapeAttr(entry.id)}"
                 placeholder="${escapeAttr(entry.source_user_name ? `Reply to ${entry.source_user_name}` : 'Reply')}"${busy ? ' readonly' : ''}>${escapeHtml(replyDraft(entry.id))}</textarea>
-            <p class="inbox-reply-gone" role="status">${gone ? REPLY_GONE : ''}</p>
+            <p class="inbox-reply-gone" role="status">${gone ? `${REPLY_GONE} Open it to add more.` : ''}</p>
         </div>`;
 }
 
-const REPLY_GONE = 'Already answered or archived on another device or tab. Open it to add more.';
+const REPLY_GONE = 'Already answered or archived on another device or tab.';
 
 /**
  * An `archived` event for an entry whose reply is being typed (CHT-2393):
@@ -1714,13 +1741,30 @@ const REPLY_GONE = 'Already answered or archived on another device or tab. Open 
  */
 function noteArchivedElsewhere(entryId) {
     if (replyInFlight.has(entryId)) return;
+    const kept = keepAsComment(entryId);
     setReplyDraft(entryId, null);
     replyKeys.delete(entryId);
     const row = inboxRowById(entryId);
     const note = row?.querySelector('.inbox-reply-gone');
     if (!note) return;
-    note.textContent = REPLY_GONE;
+    note.textContent = kept
+        ? `${REPLY_GONE} What you typed is in the comment box there: open it to post it.`
+        : `${REPLY_GONE} Open it to add more.`;
+    row.querySelector('.inbox-reply-text').readOnly = true;
     row.querySelector('[data-action="reply-inbox-entry"]')?.setAttribute('aria-disabled', 'true');
+}
+
+/**
+ * The row leaves with the next refresh, so what was typed in it moves to
+ * the comment box of its ticket or document, after anything there.
+ */
+function keepAsComment(entryId) {
+    const text = replyDraft(entryId).trim();
+    const entry = getInboxEntries().find(e => e.id === entryId);
+    const where = entry?.issue_id || entry?.document_id;
+    if (!text || !where) return false;
+    setCommentDraft(where, [getCommentDraft(where), text].filter(Boolean).join('\n\n'));
+    return true;
 }
 
 /** Run the refresh that waited while a reply was typed, once nobody types. */
@@ -1786,7 +1830,13 @@ export async function replyToInboxEntry(entryId) {
             runHeldRefresh();
             return false;
         }
-        if (e?.status === 409 && archivedLocally.has(entryId)) noteArchivedElsewhere(entryId);
+        if (e?.detail?.error_code === 'inbox_entry_archived') {
+            // The event that says so may never have come.
+            archivedLocally.set(entryId, null);
+            confirmArchived(entryId);
+            refreshHeldByReply = true;
+        }
+        if (archivedLocally.has(entryId)) noteArchivedElsewhere(entryId);
         showApiError(`reply on ${where}`, e);
         return false;
     }
@@ -1835,8 +1885,11 @@ function rowExcerpt(entry) {
         // Its body is the ticket's title when it was assigned.
         return who ? `${who} assigned you this` : 'Assigned to you';
     }
-    // It reached the reader: the handles it opens with say nothing more.
-    if (entry.kind === 'mention') text = text.replace(/^(?:@[\w.-]+[,:]?\s+)+(?=\S)/, '');
+    // It reached the reader, so the one handle in it is theirs and says
+    // nothing more. With several, who is asked for what is the point.
+    if (entry.kind === 'mention' && (text.match(/(?:^|[^\w.])@\w/g) || []).length === 1) {
+        text = text.replace(/^@[\w.-]+[,:]?\s+(?=\S)/, '');
+    }
     const said = who && text ? `${who}: ${text}` : (text || who || '');
     if (entry.kind === 'mention') return said;
     // A gate's body is what the ritual asks: nobody said it.
@@ -2162,6 +2215,8 @@ export async function markAllInboxRead() {
  * Open an inbox row: mark it read, then deep-link to its source.
  */
 function openInboxEntry(data) {
+    openedEntryId = data.entryId || null;
+    openedEntryIndex = Math.max(0, getInboxEntries().findIndex(e => e.id === openedEntryId));
     if (data.entryId) markEntryRead(data.entryId);
     if (data.issueId) {
         viewIssue(data.issueId);
@@ -2342,3 +2397,9 @@ registerActions({
     },
     'retry-load-inbox': () => loadInbox({ focusFirst: true }),
 });
+
+const loadInboxLatest = followLatest(loadInboxOnce);
+/** loadInboxOnce, settled once the newest load has painted. */
+export function loadInbox(options) {
+    return loadInboxLatest(options);
+}

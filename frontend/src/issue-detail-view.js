@@ -7,8 +7,8 @@ import { getCommentDraft, setCommentDraft, getDescriptionDraft, setDescriptionDr
 import { getCurrentUser, getCurrentTeam, getCurrentDetailIssue, setCurrentDetailIssue, setCurrentDetailSprints, getCurrentView, getDetailNavContext, getIssues, subscribe } from './state.js';
 import { getStoredIssue } from './issue-store.js';
 import { api } from './api.js';
-import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
-import { navigateTo, saveScrollPosition } from './router.js';
+import { showToast, showModal, closeModal, showApiError, showMentionWarnings, isModalOpen } from './ui.js';
+import { saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate, followDetailProject } from './projects.js';
 import { getAssigneeById, formatAssigneeName, canBeAssigned } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
@@ -615,7 +615,7 @@ function setupRelatedAddMenu(signal) {
 /**
  * View issue by path (identifier or ID)
  * @param {string} identifier - Issue identifier or ID
- * @returns {Promise<boolean>} true if the issue was found and rendered
+ * @returns {Promise<boolean>} true if the issue was found and shown
  */
 export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) {
     // A link from one issue to another (its address is already pushed):
@@ -626,28 +626,75 @@ export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) 
         markDetailLoading(true);
         window.scrollTo(0, 0);
     }
+    // Anything the reader opens after this overtakes it, as it overtakes
+    // what was loading before: a late answer paints nothing (CHT-2210).
+    const navigationId = ++viewIssueNavigationId;
+    // A document, epic or sprint page has its own count, but takes the address.
+    const address = window.location.pathname;
+    const overtaken = () => navigationId !== viewIssueNavigationId || window.location.pathname !== address;
+    let issue;
     try {
         // Try to fetch by identifier first, then by ID
-        let issue;
         if (identifier.includes('-')) {
             issue = await api.getIssueByIdentifier(identifier);
         } else {
             issue = await api.getIssue(identifier);
         }
-        if (issue) {
-            // pathRef: the address may name the issue as typed, or by an
-            // identifier it had before it moved (CHT-2158).
-            await viewIssue(issue.id, false, { scrollToTop, pathRef: identifier });
-            return true;
-        }
-        markDetailLoading(false);
-        navigateTo('my-issues', false);
-        return false;
-    } catch {
-        markDetailLoading(false);
-        navigateTo('my-issues', false);
+    } catch (e) {
+        if (!overtaken()) showIssueUnavailable(identifier, e);
         return false;
     }
+    if (overtaken()) return false;
+    if (!issue) {
+        showIssueUnavailable(identifier, { status: 404 });
+        return false;
+    }
+    // pathRef: the address may name the issue as typed, or by an
+    // identifier it had before it moved (CHT-2158).
+    const outcome = await viewIssue(issue.id, false, { scrollToTop, pathRef: identifier });
+    return outcome !== 'dropped' && outcome !== 'unavailable';
+}
+
+// What the server answers for an issue that is not there, that the reader
+// may not see, or whose name it cannot read.
+const GONE_STATUSES = new Set([400, 403, 404, 422]);
+
+/**
+ * The page for an address whose issue could not be opened (CHT-2210): it
+ * says so, by name, at that address. It used to show the Dashboard with
+ * the address unchanged and no word of why.
+ * @param {string} ref - The issue as the address names it
+ * @param {{status?: number, isNetworkError?: boolean}} error
+ */
+function showIssueUnavailable(ref, error) {
+    const gone = GONE_STATUSES.has(error?.status);
+    const content = document.getElementById('issue-detail-content');
+    if (!content) return;
+    abandonIssueLoad();
+    setCurrentDetailIssue(null);
+    detailNavPrevId = null;
+    detailNavNextId = null;
+    document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+    document.getElementById('issue-detail-view')?.classList.remove('hidden');
+    let name = ref;
+    try { name = decodeURIComponent(ref); } catch { /* shown as typed */ }
+    // An id says nothing to a reader; "ENG-4" does.
+    const what = /^[\w.]+-\d+$/.test(name) ? `Issue ${name.toUpperCase()}` : 'Issue';
+    content.innerHTML = `<div class="issue-unavailable" role="alert">${renderEmptyState(gone ? {
+        icon: EMPTY_ICONS.issues,
+        heading: `${what} not found`,
+        description: 'It may have been deleted, or you may not have access to it',
+        cta: { label: 'Go to Issues', action: 'navigate-to', data: { view: 'issues' } },
+        variant: 'error',
+    } : {
+        icon: EMPTY_ICONS.issues,
+        heading: `Failed to load ${what === 'Issue' ? 'the issue' : what.slice('Issue '.length)}`,
+        description: error?.status ? 'The server could not answer. Try again in a moment' : 'Check your connection and try again',
+        cta: { label: 'Retry', action: 'retry-issue-path', data: { ref } },
+        variant: 'error',
+    })}</div>`;
+    if (!isModalOpen()) content.querySelector('.empty-state-cta')?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
 }
 
 // The issues numbered either side of the one on screen, for when it was
@@ -1155,6 +1202,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         }
     };
     const refreshSeq = ++viewIssueRefreshSeq;
+    let painted = false; // this issue's row, by this call
     if (refresh) {
         const blocker = detailRefreshBlocker();
         if (blocker) return deferRefresh(blocker);
@@ -1184,6 +1232,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             const row = findLoadedIssue(issueId);
             if (row) {
                 paintDetailFromRow(row);
+                painted = true;
             } else if (switching && shownIssueId) {
                 // No row to paint: dim the issue on screen, so it does not
                 // pass for this one while it loads (CHT-2205).
@@ -1583,11 +1632,17 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             // says nothing (CHT-1899 review M4).
             if (navigationId !== viewIssueNavigationId) return 'dropped';
             markDetailLoading(false);
+            // Its address is up already (a link, Back) and nothing of it is
+            // on screen: the page says so, where the last one stood (CHT-2210).
+            if (!pushHistory && switching && !painted) {
+                showIssueUnavailable(pathRef || window.location.pathname.split('/')[2] || issueId, e);
+                return 'unavailable';
+            }
             showApiError('load issue', e);
             // The row painted at once must not sit there loading forever.
             const fromRow = document.querySelector('#issue-detail-content .detail-from-row .issue-detail-description');
             if (fromRow) {
-                const gone = e?.status === 403 || e?.status === 404;
+                const gone = GONE_STATUSES.has(e?.status);
                 fromRow.innerHTML = renderEmptyState(gone ? {
                     icon: EMPTY_ICONS.issues,
                     heading: 'Issue not found',
@@ -2121,6 +2176,14 @@ registerActions({
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
         event.preventDefault();
         viewIssueByNumber(data.issueId);
+    },
+    'retry-issue-path': (_event, data) => {
+        const btn = document.querySelector('.issue-unavailable .empty-state-cta');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Retrying…';
+        }
+        viewIssueByPath(data.ref);
     },
     'show-earlier-comments': (event, data) => {
         if (event.type === 'click') showEarlierComments(data.issueId);
