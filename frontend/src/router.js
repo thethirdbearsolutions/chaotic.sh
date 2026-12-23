@@ -366,20 +366,26 @@ export function navigateToEpicByIdentifier(identifier) {
     if (onEpicNavigate) onEpicNavigate(identifier);
 }
 
+/** Scroll to the position saved under `keys`, next frame. False if none is. */
+function goToSaved(keys, generation, then = () => {}) {
+    const savedY = keys.map(k => scrollPositions.get(k)).find(y => y !== undefined);
+    if (savedY === undefined) return false;
+    requestAnimationFrame(() => {
+        if (generation !== restoreGeneration) return;
+        if (onBeforeScrollRestore) onBeforeScrollRestore();
+        window.scrollTo(0, savedY);
+        then();
+    });
+    return true;
+}
+
 /**
  * Restore saved scroll position for the current URL after a brief delay
  * to allow the DOM to render.
  */
 function restoreScrollPosition(keys = scrollKeys(), generation = restoreGeneration) {
-    const savedY = keys.map(k => scrollPositions.get(k)).find(y => y !== undefined);
-    if (savedY !== undefined) {
-        requestAnimationFrame(() => {
-            if (generation !== restoreGeneration) return;
-            if (onBeforeScrollRestore) onBeforeScrollRestore();
-            window.scrollTo(0, savedY);
-            restoringScroll = false;
-        });
-    } else if (generation === restoreGeneration) {
+    if (goToSaved(keys, generation, () => { restoringScroll = false; })) return;
+    if (generation === restoreGeneration) {
         restoringScroll = false;
     }
 }
@@ -425,7 +431,7 @@ function recordScrollPosition(y) {
  * next frame a loading page's position would be clamped to whatever is
  * still on screen (CHT-2205). Skipped if the address changed meanwhile.
  */
-function restoreScrollAfter(result) {
+function restoreScrollAfter(result, { early = false } = {}) {
     const generation = restoreGeneration;
     // The position saved for this entry, even if the page rewrites its
     // address while loading (?project=, say).
@@ -437,6 +443,11 @@ function restoreScrollAfter(result) {
         result.then(settle, () => {
             if (generation === restoreGeneration) restoringScroll = false;
         });
+        // A view made of several loads can be all but painted while one is
+        // slow: go to the position now, and again when all of it is there.
+        if (early) setTimeout(() => {
+            if (generation === restoreGeneration && restoringScroll) goToSaved(keys, generation);
+        }, RESTORE_EARLY_MS);
         // A load that never settles must not leave recording off for good.
         setTimeout(() => {
             if (generation === restoreGeneration) restoringScroll = false;
@@ -446,6 +457,15 @@ function restoreScrollAfter(result) {
     }
 }
 const RESTORE_TIMEOUT_MS = 10000;
+const RESTORE_EARLY_MS = 1500;
+
+/** The reader is scrolling: a restore still pending would fight them. */
+function dropPendingRestore() {
+    if (!restoringScroll) return;
+    restoringScroll = false;
+    restoreGeneration++;
+}
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'j', 'k']);
 
 /**
  * Initialize the router: sets up the popstate listener for browser back/forward.
@@ -460,6 +480,12 @@ export function initRouter() {
     window.addEventListener('scroll', () => {
         if (!restoringScroll) recordScrollPosition(window.scrollY);
     }, { passive: true });
+    for (const type of ['wheel', 'touchmove', 'pointerdown']) {
+        window.addEventListener(type, dropPendingRestore, { passive: true, capture: true });
+    }
+    window.addEventListener('keydown', (e) => {
+        if (SCROLL_KEYS.has(e.key)) dropPendingRestore();
+    }, { capture: true });
     window.addEventListener('popstate', (e) => {
         restoringScroll = true;
         restoreGeneration++;
@@ -477,7 +503,7 @@ export function initRouter() {
         }
         // Standard view navigation
         if (e.state?.view) {
-            restoreScrollAfter(navigateTo(e.state.view, false, { fromHistory: true }));
+            restoreScrollAfter(navigateTo(e.state.view, false, { fromHistory: true }), { early: true });
         } else {
             // An entry with no state (the page's first load, say) routes by
             // its address; a detail route hands back its load (CHT-2205).

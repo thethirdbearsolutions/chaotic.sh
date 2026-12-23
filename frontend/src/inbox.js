@@ -6,6 +6,7 @@
  * conventions (skeleton, renderEmptyState, request-id guard) and on
  * documents.js/issue-list.js's deep-link actions.
  */
+import { followLatest } from './latest-load.js';
 import { api } from './api.js';
 import {
     showApiError, isModalOpen, showModal, closeModal, showMentionWarnings, showToast,
@@ -95,6 +96,7 @@ const replyInFlight = new Set();
 const replyKeys = new Map();
 // The entry last opened, whose row Back returns to (CHT-2209).
 let openedEntryId = null;
+let openedEntryIndex = 0;
 // A background refresh asked for while the reader was typing a reply: it
 // runs once they leave the box, so no redraw closes a phone's keyboard.
 let refreshHeldByReply = false;
@@ -428,7 +430,7 @@ export function renderInboxBadge() {
  * all survive it (CHT-1320; PR #260 review finding 1). A failed background
  * refresh leaves the current list on screen.
  */
-export async function loadInbox({ focusFirst = false, background = false, returning = false } = {}) {
+async function loadInboxOnce({ focusFirst = false, background = false, returning = false } = {}) {
     const team = getCurrentTeam();
     if (!team) return;
 
@@ -459,7 +461,7 @@ export async function loadInbox({ focusFirst = false, background = false, return
     if (!background) {
         pendingLoadIntent = {
             focusFirst: focusFirst || !!pendingLoadIntent?.focusFirst,
-            returning: returning || !!pendingLoadIntent?.returning,
+            returning, // the newest navigation's: a filter picked since is no return
         };
         // A fresh load starts collapsed -- otherwise a stale expandedEntryId
         // could re-expand a matching row with no user action (PR #260 review).
@@ -501,7 +503,10 @@ export async function loadInbox({ focusFirst = false, background = false, return
             // would hijack the user's keystrokes (PR #252 review finding 1).
             if (intent.focusFirst && !isModalOpen()) {
                 // Back: the row the reader opened, if it is still listed (CHT-2209).
-                const at = intent.returning ? entries.findIndex(e => e.id === openedEntryId) : -1;
+                // Else what took its place: opening it marked it read, so
+                // under Unread it is gone.
+                const listed = intent.returning ? entries.findIndex(e => e.id === openedEntryId) : 0;
+                const at = listed >= 0 ? listed : Math.min(openedEntryIndex, entries.length - 1);
                 if (at > 0) selectInboxRow(at);
                 else focusFirstInboxRow();
             }
@@ -1846,8 +1851,11 @@ function rowExcerpt(entry) {
         // Its body is the ticket's title when it was assigned.
         return who ? `${who} assigned you this` : 'Assigned to you';
     }
-    // It reached the reader: the handles it opens with say nothing more.
-    if (entry.kind === 'mention') text = text.replace(/^(?:@[\w.-]+[,:]?\s+)+(?=\S)/, '');
+    // It reached the reader, so the one handle in it is theirs and says
+    // nothing more. With several, who is asked for what is the point.
+    if (entry.kind === 'mention' && (text.match(/(?<![\w.])@\w/g) || []).length === 1) {
+        text = text.replace(/^@[\w.-]+[,:]?\s+(?=\S)/, '');
+    }
     const said = who && text ? `${who}: ${text}` : (text || who || '');
     if (entry.kind === 'mention') return said;
     // A gate's body is what the ritual asks: nobody said it.
@@ -2174,6 +2182,7 @@ export async function markAllInboxRead() {
  */
 function openInboxEntry(data) {
     openedEntryId = data.entryId || null;
+    openedEntryIndex = Math.max(0, getInboxEntries().findIndex(e => e.id === openedEntryId));
     if (data.entryId) markEntryRead(data.entryId);
     if (data.issueId) {
         viewIssue(data.issueId);
@@ -2354,3 +2363,9 @@ registerActions({
     },
     'retry-load-inbox': () => loadInbox({ focusFirst: true }),
 });
+
+const loadInboxLatest = followLatest(loadInboxOnce);
+/** loadInboxOnce, settled once the newest load has painted. */
+export function loadInbox(options) {
+    return loadInboxLatest(options);
+}
