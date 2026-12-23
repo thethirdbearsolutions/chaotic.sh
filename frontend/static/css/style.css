@@ -11531,7 +11531,20 @@ body.theme-light {
 /* Waiting on you: one flat callout; the evidence is a quote, not a box. */
 #issue-detail-view .ticket-gate { margin-bottom: 40px; }
 #issue-detail-view .ticket-ask { margin: 16px 0 40px; }
-#issue-detail-view .ticket-ask .ticket-gate-kicker { padding-right: 0; }
+#issue-detail-view .ticket-ask .ticket-gate-kicker { margin-top: 0; padding-right: 0; }
+/* A long question must not push its button and the ticket off the page. */
+.ticket-ask:not(.is-expanded) .ticket-gate-note { max-height: 50vh; overflow: hidden; }
+.ticket-ask.is-cut:not(.is-expanded) .ticket-gate-note { mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+.ticket-ask-more { display: none; margin-top: var(--space-sm); }
+.ticket-ask.is-cut:not(.is-expanded) .ticket-ask-more { display: block; }
+.reassign-question {
+    max-height: 30vh;
+    margin-bottom: var(--space-xl);
+    padding-left: var(--space-lg);
+    overflow-y: auto;
+    border-left: 3px solid var(--accent-color);
+    font-size: var(--font-md);
+}
 #issue-detail-view .ticket-ask .ticket-gate-actions { margin-top: var(--space-lg); }
 #issue-detail-view .ticket-gate-step { font-size: var(--font-xl); }
 #issue-detail-view .ticket-gate-asks { font-size: var(--font-md); }

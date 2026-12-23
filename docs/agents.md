@@ -397,11 +397,16 @@ Post the question and assign the ticket in one step:
 chaotic issue comment ENG-12 "$(cat question.md)" --assign-to ada
 ```
 
-(MCP: `issue_comment` with `assign_to`.) The web app shows that comment to
-them at the top of the ticket, above the description, under "Waiting on
-you", with a button that posts their answer and assigns the ticket back to
-you. Any later comment of yours takes its place, so correct a question by
-posting it again in full.
+(MCP: `issue_comment` with `assign_to`.) When that gives them the ticket, the
+web app shows your comment at the top of it, above the description, with a
+button that posts their answer and assigns the ticket back to you. It stays
+there until they comment or the ticket changes hands. What you post later
+does not replace it, so to correct a question, edit it
+(`chaotic issue comment-edit`).
+
+If the ticket is already theirs, assigning it changes nothing: they are not
+notified and see no question at the top. The command warns you; @mention
+them in the comment instead.
 
 They may open it cold, days later, on a phone. Write the comment so that it
 can be answered without reading anything else:
@@ -414,8 +419,8 @@ can be answered without reading anything else:
 - **Only what needs them.** Decide the rest yourself and say so.
 
 Options, numbers and reasoning belong in the description, for whoever wants
-them. Don't post a second comment that sums up the first: that one is what
-they needed.
+them. If you find yourself writing a short summary under a long comment,
+post only the summary.
 
 ## MCP server (`chaotic mcp`)
 

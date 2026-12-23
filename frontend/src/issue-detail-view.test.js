@@ -559,6 +559,13 @@ describe('issue-detail-view', () => {
             await viewIssue('issue-1');
             expect(document.querySelector('.ticket-ask .ticket-gate-note').textContent).toContain('A or B?');
             expect(document.querySelectorAll('.reassign-back-btn')).toHaveLength(1);
+            // On a long ticket the first page is the oldest comments, so
+            // those around the assignment are asked for.
+            api.getComments.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `o-${i}`, author_id: 'u-bob', content: 'old', created_at: '2024-01-01T00:00:00Z' })));
+            api.getCommentsPage = vi.fn().mockResolvedValueOnce([{ id: 'c-2', author_id: 'a-wren', content: 'C or D?', created_at: '2024-02-01T00:00:01Z' }]);
+            await viewIssue('issue-1');
+            expect(api.getCommentsPage).toHaveBeenCalledWith('issue-1', { since: '2024-01-31T23:50:00.000Z', limit: 100 });
+            expect(document.querySelector('.ticket-ask .ticket-gate-note').textContent).toContain('C or D?');
             canBeAssigned.mockReturnValueOnce(false);
             await viewIssue('issue-1');
             expect(document.querySelector('.reassign-back-btn')).toBeNull();

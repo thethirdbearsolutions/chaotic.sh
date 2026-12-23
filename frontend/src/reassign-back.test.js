@@ -6,7 +6,8 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./api.js', () => ({ api: {} }));
 vi.mock('./ui.js', () => ({}));
 
-import { assignedToMeBy, askWith, renderAsk } from './reassign-back.js';
+import { initEventDelegation } from './event-delegation.js';
+import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk } from './reassign-back.js';
 
 const ISSUE = { id: 'i-1', assignee_id: 'u-me', creator_id: 'u-bob', creator_name: 'Bob', status: 'in_progress' };
 const assigned = (by, to, name = 'Wren') => ({ activity_type: 'assigned', user_id: by, user_name: name, old_value: null, new_value: to });
@@ -39,35 +40,70 @@ describe('assignedToMeBy', () => {
 // CHT-2146: the question goes to the top of the page
 describe('askWith', () => {
     const giver = { id: 'a-wren', name: 'Wren', since: '2026-01-02T12:00:00Z' };
-    const said = (id, author_id, created_at) => ({ id, author_id, created_at, content: id });
-
-    it('is their newest comment since they gave it to you', () => {
-        const comments = [said('ask', 'a-wren', '2026-01-02T12:00:01Z'), said('more', 'a-wren', '2026-01-02T13:00:00Z'), said('mine', 'u-me', '2026-01-02T14:00:00Z')];
-        expect(askWith(giver, comments).id).toBe('more');
-    });
-
-    it('can come just before the assignment, when asking and assigning were two steps', () => {
-        expect(askWith(giver, [said('ask', 'a-wren', '2026-01-02T11:55:00Z')]).id).toBe('ask');
-    });
+    const issue = { id: 'i-1', identifier: 'ENG-1', created_at: '2026-01-01T09:00:00Z' };
+    const said = (id, author_id, time, day = '02') => ({ id, author_id, created_at: `2026-01-${day}T${time}Z`, content: id });
+    const ask = (comments, who = giver) => askWith(who, issue, comments, 'u-me')?.id;
 
     it.each([
-        ['nobody gave it to you', null, [said('x', 'a-wren', '2026-01-02T12:00:01Z')]],
-        ['they said nothing', giver, [said('x', 'u-bob', '2026-01-02T12:00:01Z')]],
-        ['what they said is from long before', giver, [said('x', 'a-wren', '2026-01-01T12:00:00Z')]],
-    ])('is nothing when %s', (_why, who, comments) => {
-        expect(askWith(who, comments)).toBeNull();
+        ['just after the assignment', [said('ask', 'a-wren', '12:00:01')], 'ask'],
+        ['just before it, as two steps', [said('ask', 'a-wren', '11:55:00')], 'ask'],
+        ['not what they say later', [said('ask', 'a-wren', '12:00:01'), said('thanks', 'a-wren', '12:05:00'), said('note', 'a-wren', '15:00:00')], 'ask'],
+        ['not your own or anyone else\'s', [said('x', 'u-bob', '12:00:01'), said('ask', 'a-wren', '12:01:00')], 'ask'],
+        ['nothing once you have replied', [said('ask', 'a-wren', '12:00:01'), said('agree', 'u-me', '12:30:00')], undefined],
+        ['not a "thanks" after your reply', [said('ask', 'a-wren', '12:00:01'), said('agree', 'u-me', '12:03:00'), said('thanks', 'a-wren', '12:04:00')], undefined],
+        ['the new one, when they asked just before too', [said('ask', 'a-wren', '11:59:30'), said('agree', 'u-me', '11:59:40'), said('ask 2', 'a-wren', '12:00:50')], 'ask 2'],
+        ['not one answered before they gave it back without a word', [said('ask', 'a-wren', '11:52:00'), said('agree', 'u-me', '11:55:00')], undefined],
+        ['the new one, after an earlier round', [said('ask', 'a-wren', '11:52:00'), said('agree', 'u-me', '11:55:00'), said('ask 2', 'a-wren', '12:00:01')], 'ask 2'],
+        ['nothing when they said nothing then', [said('old', 'a-wren', '12:00:00', '01'), said('note', 'a-wren', '15:00:00')], undefined],
+    ])('is the comment that came with the assignment: %s', (_why, comments, id) => {
+        expect(ask(comments)).toBe(id);
     });
 
-    it('counts any comment of the creator\'s when the ticket was yours from the start', () => {
-        expect(askWith({ ...giver, since: undefined }, [said('x', 'a-wren', '2026-01-01T12:00:00Z')]).id).toBe('x');
+    it('goes by when the ticket was created, if it was yours from the start', () => {
+        const creator = { ...giver, since: undefined };
+        expect(ask([said('ask', 'a-wren', '09:01:00', '01'), said('note', 'a-wren', '12:00:00')], creator)).toBe('ask');
+        expect(ask([said('note', 'a-wren', '12:00:00')], creator)).toBeUndefined();
+        expect(askedFrom(creator, issue)).toBe('2026-01-01T08:50:00.000Z');
     });
+
+    it('is nothing when nobody gave it to you', () => {
+        expect(ask([said('x', 'a-wren', '12:00:01')], null)).toBeUndefined();
+    });
+});
+
+describe('renderAsk', () => {
+    const draw = (ask) => {
+        document.body.innerHTML = renderAsk({ id: 'i-1', identifier: 'ENG-1' }, { id: 'a-wren', name: 'W<b>', since: '2026-01-02T12:00:00Z' },
+            { id: 'c-1', content: '**A or B?** <img src=x onerror=alert(1)>', created_at: '2026-01-02T12:00:00Z', updated_at: '2026-01-02T12:00:00Z', ...ask });
+        return document.querySelector('.ticket-ask');
+    };
 
     it('shows the question as text, with a button that answers it', () => {
-        const box = document.createElement('div');
-        box.innerHTML = renderAsk({ id: 'i-1', identifier: 'ENG-1' }, { ...giver, name: 'W<b>' }, { content: '**A or B?** <img src=x onerror=alert(1)>', created_at: '2026-01-02T12:00:00Z' });
+        const box = draw();
+        expect(box.querySelector('h2').textContent).toContain('W<b> asks you');
+        expect(box.querySelector('h2').textContent).not.toContain('edited');
         expect(box.querySelector('.ticket-gate-note strong').textContent).toBe('A or B?');
         expect(box.querySelector('[onerror]')).toBeNull();
         expect(box.querySelector('.reassign-back-btn').textContent).toBe('Answer and reassign to W<b>');
         expect(box.querySelector('.reassign-back-btn').dataset.userId).toBe('a-wren');
+    });
+
+    it('says when it was edited', () => {
+        expect(draw({ updated_at: '2026-01-02T13:00:00Z' }).querySelector('h2').textContent).toContain('edited');
+    });
+
+    it('offers the rest of a long one, and keeps it open when redrawn', () => {
+        initEventDelegation();
+        const box = draw();
+        fitAsk();
+        expect(box.classList.contains('is-cut')).toBe(false);
+        Object.defineProperty(box.querySelector('.ticket-gate-note'), 'scrollHeight', { value: 900 });
+        fitAsk();
+        expect(box.classList.contains('is-cut')).toBe(true);
+        box.querySelector('.ticket-ask-more').click();
+        expect(box.classList.contains('is-expanded')).toBe(true);
+        expect(document.activeElement.className).toContain('reassign-back-btn');
+        expect(draw().classList.contains('is-expanded')).toBe(true);
+        expect(draw({ id: 'c-2' }).classList.contains('is-expanded')).toBe(false);
     });
 });

@@ -14,7 +14,7 @@ import { getAssigneeById, formatAssigneeName, canBeAssigned } from './assignees.
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
-import { assignedToMeBy, askWith, renderAsk, renderReassignBack } from './reassign-back.js';
+import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk, renderReassignBack } from './reassign-back.js';
 import { showDetailDropdown, isInlineDropdownOpen } from './inline-dropdown.js';
 import { registerActions } from './event-delegation.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
@@ -472,7 +472,8 @@ function observeGatePanel() {
     if (!panel || typeof IntersectionObserver === 'undefined' || !canStick()) return;
     gateObserver = new IntersectionObserver((entries) => {
         const entry = entries[entries.length - 1];
-        gatePanelVisible = entry.isIntersecting;
+        // Below the fold is not scrolled past: a question can sit above it.
+        gatePanelVisible = entry.isIntersecting || entry.boundingClientRect?.top > 0;
         updateGateStickyVisibility();
     });
     gateObserver.observe(panel);
@@ -541,6 +542,11 @@ export function renderTicketRituals(issueId, { quiet = false } = {}) {
     };
     fill(panel, status ? renderTicketGatePanel(status, issueId, { canAct, assigneeName }) : '');
     if (panel) panel.dataset.issueId = issueId;
+    // One filled button on the page: the ritual's, when it is your step too.
+    const answer = document.querySelector('.ticket-ask .reassign-back-btn');
+    const second = Boolean(panel?.querySelector('.btn-primary'));
+    answer?.classList.toggle('btn-secondary', second);
+    answer?.classList.toggle('btn-primary', !second);
     paintedGateIssueId = issueId;
     if (bar) {
         const html = status ? renderTicketGateStickyBar(status, { canAct }) : '';
@@ -831,6 +837,8 @@ let viewIssueNavigationId = 0;
 // endpoint defaults to 50, which dropped older events once comments and
 // attestations went into one stream (PR #527 review I1).
 const ACTIVITY_PAGE = 500;
+// What the server returns when no limit is asked for.
+const COMMENT_PAGE = 100;
 
 /**
  * Leaving the detail (the router calls this before every view change)
@@ -1110,12 +1118,18 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             new Date(a.created_at) - new Date(b.created_at)
         );
 
+        const assigner = assignedToMeBy(issue, activities, getCurrentUser()?.id, activities.length >= ACTIVITY_PAGE);
         // Fetch parent issue and sprints in parallel (both depend on issue data)
         const secondaryFetches = [
             issue.parent_id ? api.getIssue(issue.parent_id) : Promise.resolve(null),
             api.getSprints(issue.project_id).catch(e => { console.error('Failed to load sprints:', e); return []; }),
+            // The first page of comments is the oldest ones: on a long
+            // ticket, get those around the assignment for the question.
+            assigner && comments.length >= COMMENT_PAGE
+                ? api.getCommentsPage(issueId, { since: askedFrom(assigner, issue), limit: COMMENT_PAGE }).catch(e => { console.error('Failed to load the question:', e); return []; })
+                : Promise.resolve(allComments),
         ];
-        const [parentIssue, projectSprints] = await Promise.all(secondaryFetches);
+        const [parentIssue, projectSprints, recentComments] = await Promise.all(secondaryFetches);
 
         // Last await above: from here to the end of the try, rendering is
         // synchronous, so these checks cannot go stale before it finishes.
@@ -1136,6 +1150,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         // The rich editor has no id; where its caret was (CHT-2028).
         let restoreComposer = null;
         let restoreScrollY = null;
+        let restoreAnswerFocus = false;
         if (refresh) {
             if (refreshSeq !== viewIssueRefreshSeq) return 'dropped';
             if (!isShowingIssueDetail(issueId)) return 'dropped';
@@ -1143,6 +1158,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             if (blocker) return deferRefresh(blocker);
             restoreScrollY = window.scrollY;
             restoreComposer = captureComposerFocus('new-comment');
+            restoreAnswerFocus = Boolean(document.activeElement?.classList.contains('reassign-back-btn'));
             restoreFocus = captureFieldFocus(document.getElementById('issue-detail-view'));
         }
 
@@ -1179,9 +1195,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         const assigneeName = assignee ? formatAssigneeName(assignee) : null;
         // Not to someone who can no longer take it. The list is this team's:
         // for another team's issue, let the server say.
-        const assigner = assignedToMeBy(issue, activities, getCurrentUser()?.id, activities.length >= ACTIVITY_PAGE);
         const giver = assigner && (!project || canBeAssigned(assigner.id)) ? assigner : null;
-        const ask = askWith(giver, allComments);
+        const ask = askWith(giver, issue, recentComments, getCurrentUser()?.id);
         const currentSprint = issue.sprint_id ? projectSprints.find(s => s.id === issue.sprint_id) : null;
 
         // Compute prev/next navigation from the list the user actually
@@ -1481,7 +1496,9 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         };
         document.addEventListener('keydown', detailKeyHandler, { signal: detailSignal });
 
+        fitAsk();
         restoreFieldFocus(restoreFocus);
+        if (restoreAnswerFocus) document.querySelector('.reassign-back-btn')?.focus({ preventScroll: true });
         // The innerHTML swap can collapse and regrow the page; put the
         // reader back where they were.
         if (restoreScrollY !== null) {
