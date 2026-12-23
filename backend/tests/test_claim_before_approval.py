@@ -25,7 +25,7 @@ from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.issue import IssueUpdate
 from app.schemas.ritual import RitualUpdate
-from app.services import claim_review
+from app.services import claim_review, waiting_move
 from app.services.issue_service import (
     ClaimUndoneError, ClaimUnreviewedError, IssueService,
 )
@@ -335,7 +335,7 @@ class TestClose:
 
         intent = await OxydeTicketLimbo.objects.create(
             issue_id=test_issue.id, limbo_type=LimboType.CLOSE, requested_by_id=agent.id)
-        await IssueService().apply_intent_transition(test_issue.id, LimboType.CLOSE, agent.id, intent_id=intent.id)
+        await waiting_move.apply(test_issue.id, LimboType.CLOSE, agent.id, intent_id=intent.id)
         assert (await _row(test_issue)).status == IssueStatus.IN_PROGRESS
         canceled = await OxydeIssueActivity.objects.filter(
             issue_id=test_issue.id, activity_type=ActivityType.INTENT_CANCELED).first()

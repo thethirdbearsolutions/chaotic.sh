@@ -72,12 +72,9 @@ def _project_or_current(identifier: str | None) -> dict:
     m = _main()
     if identifier:
         return m.resolve_project(identifier)
-    project_id = m.get_current_project()
-    if not project_id:
-        raise m.no_project_error(
-            "No current project set. Use 'chaotic project use <key>' or provide an identifier."
-        )
-    return _client().get_project(project_id)
+    return _client().get_project(m.need_project(
+        "No current project set. Use 'chaotic project use <key>' or provide an identifier."
+    ))
 
 
 def register(cli):
@@ -103,7 +100,7 @@ def register(cli):
             console.print("[yellow]No projects found. Create one with 'chaotic project create'[/yellow]")
             return
 
-        current = m.get_current_project()
+        current = m.usable_project()
         table = Table(title="Projects")
         table.add_column("ID", style="dim", overflow="fold")
         table.add_column("Key")
@@ -257,7 +254,7 @@ def register(cli):
         budget = p.get('default_sprint_budget')
         budget_str = str(budget) if budget is not None else "Unlimited"
         unest = p.get('unestimated_handling', 'default_one_point').replace('_', ' ').title()
-        is_current = " (current)" if project_id == m.get_current_project() else ""
+        is_current = " (current)" if project_id == m.usable_project() else ""
         console.print(Panel(
             f"[bold]{esc(p['name'])}[/bold]{esc(is_current)}\n"
             f"Key: {esc(p['key'])}\n"
@@ -270,6 +267,7 @@ def register(cli):
             f"Require Estimate on Claim: {esc(_yes_no(p.get('require_estimate_on_claim')))}\n"
             f"Require Assignee on Claim: {esc(_yes_no(p.get('require_assignee_on_claim')))}\n"
             f"Require Epic on Close: {esc(_yes_no(p.get('require_epic_on_close')))}\n"
+            f"Require Owners: {esc(_yes_no(p.get('require_owners')))}\n"
             f"Ready Statuses: {esc(READY_LABELS.get(p.get('ready_statuses'), 'Backlog and todo'))}\n"
             f"Labels Never Ready: {esc(', '.join(p.get('never_ready_labels') or []) or 'None')}\n"
             f"Default Epic: {esc(_default_epic_label(p))}",
@@ -377,6 +375,8 @@ def register(cli):
     @click.option("--require-epic-on-close/--no-require-epic-on-close", default=None,
                   help="Agents must file a ticket under an epic before closing it "
                        "(the default epic is used when one is set)")
+    @click.option("--require-owners/--no-require-owners", default=None,
+                  help="Make 'owner tell' fail for a change with a file nobody looks after")
     @click.option("--ready-statuses", type=click.Choice(list(READY_LABELS), case_sensitive=False),
                   help="What 'issue ready' lists and what can be started: todo leaves the backlog "
                        "out until someone moves a ticket to todo (default: backlog_and_todo)")
@@ -391,7 +391,7 @@ def register(cli):
     @_main().handle_error
     def project_update(name, description, color, estimate_scale, default_sprint_budget, no_default_sprint_budget,
                        unestimated_handling, require_estimate_on_claim, require_assignee_on_claim,
-                       require_epic_on_close, ready_statuses, never_ready_labels, no_never_ready_labels,
+                       require_epic_on_close, require_owners, ready_statuses, never_ready_labels, no_never_ready_labels,
                        default_epic, no_default_epic):
         """Update the current project."""
         m = _main()
@@ -418,6 +418,7 @@ def register(cli):
             ("require_estimate_on_claim", require_estimate_on_claim),
             ("require_assignee_on_claim", require_assignee_on_claim),
             ("require_epic_on_close", require_epic_on_close),
+            ("require_owners", require_owners),
         ):
             if value is not None:
                 data[field] = value

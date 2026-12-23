@@ -1,4 +1,5 @@
-"""No test reaches a server it did not start itself (CHT-2413).
+"""No test reaches a server it did not start itself (CHT-2413), or writes
+the ``.chaotic`` of the checkout it runs from (CHT-2370).
 
 A CLI test that forgot to mock a call used to send it to whatever server
 and key the machine is set up for, so it could write to a real team's
@@ -20,6 +21,12 @@ which much of the CLI is written to shrug off. So each is also written to
 a file, which child processes share, and conftest.py fails the test that
 made it.
 
+The checkout's ``.chaotic`` is a developer's own, and git ignores it, so
+nothing else would show that a test wrote it; a broken one fails every
+later test that reads it. Refusing the write here, not comparing the file
+before and after, blames the right test when several run at once, and
+leaves alone what the developer changes meanwhile.
+
 Programs that are not Python (git, uv, curl) are outside it.
 """
 import errno
@@ -35,6 +42,12 @@ LOG_ENV = "CLI_TESTS_NETWORK_GUARD_LOG"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PYTHON = re.compile(r"python[0-9.]*(\.exe)?$|pythonw?$", re.IGNORECASE)
 _ANY = {"0.0.0.0", "::"}
+# cli/tests, cli and the checkout itself.
+_CHECKOUT_CONFIGS = {
+    os.path.join(os.path.realpath(os.path.join(_HERE, *up)), ".chaotic")
+    for up in ([".."], ["..", ".."], ["..", "..", ".."])
+}
+_WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
 
 # Interpreters a test may start without the guard, because what they run is
 # known and speaks to nobody. Through monkeypatch, for that test only.
@@ -58,12 +71,13 @@ def take() -> "list[dict]":
         return []
 
 
-def _refuse(what: str) -> str:
+def _refuse(what: str, checkout: bool = False) -> str:
     thread = threading.current_thread()
     record = {
         "what": what,
         "thread": None if thread is threading.main_thread() else thread.name,
         "pid": os.getpid(),
+        "checkout": checkout,
     }
     with open(_log, "a") as f:
         f.write(json.dumps(record) + "\n")
@@ -116,9 +130,31 @@ def _pairs(env):
     return [os.fsencode(e).split(b"=", 1) for e in env]
 
 
+def _is_checkout_config(path) -> bool:
+    if not isinstance(path, (str, bytes)):  # an open file's number
+        return False
+    path = os.fsdecode(path)
+    if os.path.basename(path) != ".chaotic":  # first: this sees every file opened
+        return False
+    folder = os.path.realpath(os.path.dirname(path) or os.curdir)
+    return os.path.join(folder, ".chaotic") in _CHECKOUT_CONFIGS
+
+
+def _file(event: str, args: tuple) -> None:
+    if event == "open":
+        changed = args[:1] if args[2] & _WRITES else ()
+    else:  # a rename changes both ends
+        changed = args[:2] if event == "os.rename" else args[:1]
+    for path in changed:
+        if _is_checkout_config(path):
+            raise PermissionError(errno.EPERM, _refuse(f"change {os.path.abspath(os.fsdecode(path))}", checkout=True))
+
+
 def _hook(event: str, args: tuple) -> None:
     if event.startswith("socket."):
         _socket(event, args)
+    elif event in ("open", "os.rename", "os.remove", "os.mkdir"):
+        _file(event, args)
     elif event in ("subprocess.Popen", "os.posix_spawn", "os.exec"):
         argv, env = (args[1], args[3]) if event == "subprocess.Popen" else (args[1], args[2])
         why = _unguarded_python(argv, env)

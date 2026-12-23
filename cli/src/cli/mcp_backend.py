@@ -117,19 +117,9 @@ PROJECT_SCOPED_TEAM_WIDE = (
 
 # The HTTP /mcp's words for a project-scoped key whose project was deleted
 # (the CLI says the same, CHT-1950).
-from .config import PROJECT_SCOPE_GONE  # noqa: E402,F401
+from . import scope  # noqa: E402
+from .scope import PROJECT_SCOPE_GONE  # noqa: E402,F401
 
-
-
-def _as_configured() -> bool:
-    """Whether the default-team and project-scope lookups go with the
-    configured key itself. Yes, except when a proxy supplies the registrar
-    key (CHT-1906): no key is configured then (or one that header mode
-    does not use), and the session identity, an agent in the registrar's
-    team, answers them."""
-    from . import session_identity
-
-    return session_identity.proxied_ref() is None
 
 
 def _without_body(detail):
@@ -156,10 +146,8 @@ class RestBackend:
     def _require_auth() -> None:
         m = _main()
         if not m.has_credential():
-            raise ToolInputError(
-                "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key' "
-                "first, or 'chaotic quickstart' to get set up."
-            )
+            why = m.not_authenticated()
+            raise ToolInputError(why.format_message(), why.error_code)
 
     async def _require_team(self) -> str:
         """The configured current team, else the key's only accessible
@@ -170,48 +158,31 @@ class RestBackend:
         with session identity on, that is the registrar, and a person
         registrar needs the team before its session key can exist (an
         agent registrar's session identity is in its own team). The
-        answer is kept for this process only (config.set_process_team),
+        answer is kept for this process only (scope.set_process_team),
         so the CLI resolvers and session identity see it too."""
         self._require_auth()
-        # Through _call: CHAOTIC_TEAM, which overrides the configured
-        # team, is looked up on first read (CHT-1950).
-        team_id = await self._call(_main().get_current_team)
-        if team_id:
-            return team_id
-        from . import config
-        # One lookup per (server, key) shared with session identity, which
-        # may already have listed them for a person registrar (CHT-1691).
-        # Keyed like the process team (config._process_team_slot).
-        teams = await self._call(
-            config.accessible_teams, config.get_api_url(), config.lookup_credential() or "",
-            functools.partial(self._client().get_teams, as_configured=_as_configured()),
-        ) or []
-        if len(teams) == 1:
-            config.set_process_team(teams[0]["id"])
-            return teams[0]["id"]
-        if not teams:
+        m = _main()
+        try:
+            return await self._call(lambda: m.get_current_team() or m.default_team())
+        except ToolInputError as e:
             # A failed scope lookup leaves the general message (CHT-1690
             # review L1): the safeguard must not turn it into an outage.
-            if await self._key_project_or_none():
-                raise ToolInputError(PROJECT_SCOPED_TEAM_WIDE)
-            raise ToolInputError(
-                "No team selected. Run 'chaotic team list' to see available teams, "
-                "or 'chaotic quickstart' if you don't have one yet."
-            )
-        if config.env_project():
-            # The team of the project CHAOTIC_PROJECT names, as the CLI
-            # chooses it (CHT-2214).
-            return await self._call(_main().default_team)
-        options = ", ".join(f"{t.get('name')} ({t.get('key')})" for t in teams)
-        raise ToolInputError(
-            f"No team selected, and this key has access to several teams ({options}). "
-            "Run 'chaotic team use <key>' in the directory the MCP server starts in."
-        )
+            if e.error_code == "no_team" and await self._key_project_or_none():
+                raise ToolInputError(PROJECT_SCOPED_TEAM_WIDE) from e
+            if e.error_code == "several_teams" and "team use" in str(e):
+                raise ToolInputError(f"{e} Do it in the directory the MCP server starts in.", e.error_code) from e
+            raise
 
     async def _current_project(self) -> str | None:
         """The current project: what CHAOTIC_PROJECT names, which is
         looked up on first read (CHT-1950), else the configured one."""
-        return await self._call(_main().get_current_project)
+        try:
+            return await self._call(_main().get_current_project)
+        except ToolInputError as e:
+            # An agent may have no command line to run `project use` in.
+            if e.error_code == "stale_current_project":
+                raise ToolInputError(f"{e} Or pass `project` with one of this team's.", e.error_code) from e
+            raise
 
     async def _key_project(self) -> dict | None:
         """The project the configured key is confined to when it is a
@@ -291,7 +262,7 @@ class RestBackend:
         current = await self._require_team()
         if team == current:
             return current
-        teams = await self._call(functools.partial(self._client().get_teams, as_configured=_as_configured())) or []
+        teams = await self._call(functools.partial(self._client().get_teams, as_configured=scope._as_configured())) or []
         wanted = team.strip().lower()
         for row in teams:
             if row.get("id") == team or wanted in {(row.get("key") or "").lower(), (row.get("name") or "").lower()}:
@@ -319,12 +290,14 @@ class RestBackend:
             raise ToolInputError(str(e)) from e
 
     async def _named_project(self, project: str) -> str:
-        """``project``'s id. A key confined to one project is told so."""
+        """``project``'s id."""
         try:
             return await self._call(_main().resolve_project_id, project)
         except ToolInputError as e:
-            if e.error_code != "scoped_project_gone" and (own := await self._key_project_or_none()):
-                raise ToolInputError(lookup.outside_the_key(own, project)) from e
+            # `tool_input`, as the hosted server says it, until that has
+            # the shared lookup and its codes too (CHT-2487).
+            if e.error_code in ("project_not_found", "ambiguous_project"):
+                raise ToolInputError(str(e)) from e
             raise
 
     async def optional_project(self, project: str | None, team: str | None) -> tuple[str | None, str]:
@@ -347,7 +320,7 @@ class RestBackend:
         # project. Any other project -- a `project` argument, a parent's --
         # can be in another team the key sees, and names are looked up
         # there (CHT-1951, as the CLI does for labels since CHT-1709).
-        if not project_id or project_id == _main().get_current_project():
+        if not project_id or project_id == await self._call(_main().usable_project):
             return await self._require_team()
         return (await self._call(self._client().get_project, project_id))["team_id"]
 
@@ -684,6 +657,9 @@ class RestBackend:
 
     async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
         return await self._call(self._client().set_owner, project_id, user_id, **change)
+
+    async def tell_owners(self, issue_id: str, files: list[str], review: bool) -> dict:
+        return await self._call(self._client().tell_owners, issue_id, files, review=review)
 
     async def clear_owner(self, project_id: str, user_id: str) -> None:
         await self._call(self._client().clear_owner, project_id, user_id)

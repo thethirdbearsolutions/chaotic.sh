@@ -150,7 +150,7 @@ def shrug():
 TRIED = "tried to connect to 127.0.0.1:24267"
 
 
-def _run_suite(tmp_path, body):
+def _run_suite(tmp_path, body, *args):
     """The suite's own conftest, over a file of tests that swallow the
     error themselves."""
     tests = Path(__file__).parent
@@ -158,7 +158,7 @@ def _run_suite(tmp_path, body):
         "Path(__file__).parent", f"Path({str(tests)!r})"))
     (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = server_down\n")
     (tmp_path / "test_it.py").write_text(SHRUG + body)
-    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args, str(tmp_path)],
                          cwd=tmp_path, capture_output=True, text=True, timeout=120)
     return run.returncode, run.stdout + run.stderr
 
@@ -191,7 +191,8 @@ def test_so_does_one_made_before_any_test(tmp_path, body):
     assert code, out
 
 
-def test_so_does_one_from_a_thread_after_the_last_test(tmp_path):
+@pytest.mark.parametrize("args", [[], ["-n", "2"]], ids=["serial", "workers"])
+def test_so_does_one_from_a_thread_after_the_last_test(tmp_path, args):
     code, out = _run_suite(tmp_path, """
 def test_leaves_a_thread(): threading.Thread(target=lambda: (time.sleep(0.3), shrug())).start()
 def pytest_unused(): pass
@@ -199,7 +200,7 @@ def pytest_unused(): pass
 def outlast():
     yield
     time.sleep(1)
-""")
+""", *args)
     assert f"after the last test, something {TRIED} in thread" in out, out
     assert "1 passed" in out and code, out
 
@@ -218,24 +219,58 @@ def test_forgot():
     assert "2 passed, 1 error" in out and "this test tried to connect" in out and code, out
 
 
-def test_a_test_that_writes_the_checkouts_config_fails_and_is_put_right(tmp_path):
-    """CHT-2370: the file is gitignored, so nothing else would show it."""
-    code, out = _run_suite(tmp_path, """
-from pathlib import Path
-mine = Path(__file__).with_name('.chaotic')
-def test_writes(): mine.write_text('{')
-def test_after(): assert not mine.exists()
+# Opened to write but neither created nor emptied: harmless if the guard is gone.
+WRITE = """
+CONFIG = %r
+def write(path=CONFIG): os.close(os.open(path, os.O_WRONLY))
+""" % str(Path(__file__).resolve().parents[2] / ".chaotic")
+
+
+def test_a_test_that_writes_the_checkouts_config_fails(tmp_path):
+    """CHT-2370: git ignores the file, so nothing else would show it."""
+    code, out = _run_suite(tmp_path, "import os" + WRITE + """
+@pytest.mark.server_down  # no excuse for this one
+def test_shrugs():
+    try: write()
+    except PermissionError: pass
+def test_innocent(): pass
 """)
-    assert f"this test wrote {tmp_path / '.chaotic'}, in the checkout" in out, out
+    assert "this test tried to change" in out and "run it in a temporary folder (CHT-2370)" in out, out
+    assert "mock the call" not in out
     assert "2 passed, 1 error" in out and code, out
+
+
+def test_so_does_one_in_a_child_or_by_a_relative_path(tmp_path):
+    code, out = _run_suite(tmp_path, "import os" + WRITE + """
+def test_child(): subprocess.run([sys.executable, '-c', 'import test_it; test_it.write()'], cwd=__file__[:-10])
+def test_relative():
+    os.chdir(os.path.dirname(CONFIG))
+    try: write('.chaotic')
+    except PermissionError: pass
+""")
+    assert ".chaotic in another process: run it" in out, out
+    assert "2 passed, 2 errors" in out and code, out
+
+
+def test_reading_it_and_writing_ones_own_are_fine(tmp_path):
+    code, out = _run_suite(tmp_path, "import os" + WRITE + """
+def test_fine():
+    try: open(CONFIG).close()
+    except FileNotFoundError: pass
+    open('.chaotic', 'w').close(); os.rename('.chaotic', 'x'); os.rename('x', '.chaotic'); os.remove('.chaotic')
+""")
+    assert "1 passed" in out and not code, out
 
 
 def test_a_login_ends_with_its_test(tmp_path):
     code, out = _run_suite(tmp_path, """
+import os
 from cli import config
 def test_signs_in():
     config.set_profile('work'); config.set_token('t'); assert config.get_token() == 't'
+    os.environ['CHAOTIC_API_KEY'] = 'k'
 def test_after():
     assert config.get_profile() is None and not config.GLOBAL_CONFIG_DIR.exists()
+    assert 'CHAOTIC_API_KEY' not in os.environ
 """)
     assert "2 passed" in out and not code, out

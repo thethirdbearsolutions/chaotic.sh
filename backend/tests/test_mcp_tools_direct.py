@@ -13,8 +13,7 @@ import re
 
 import pytest
 
-from app.services import issue_relations
-from app.services import label_service
+from app.services import issue_relations, label_service, waiting_move
 from app.mcp_server import context, tools
 from .mcp_principal import api_key_principal
 
@@ -1367,6 +1366,7 @@ class TestNoLeakedEnumNames:
             "owner_set": await tools.owner_set(who="me", rule="the sweep", builds=["src"]),
             "owner_list": await tools.owner_list(),
             "owner_for": await tools.owner_for(paths=["src/a.py", "b.py"]),
+            "owner_tell": await tools.owner_tell(identifier=iss["identifier"], paths=["src/a.py", "b.py"]),
         }
 
         # A tool that raised comes back as {"error": ...} and would sweep
@@ -1445,6 +1445,7 @@ class TestNoLeakedInternalFields:
             "owner_set": await tools.owner_set(who="me", rule="the sweep", builds=["src"]),
             "owner_list": await tools.owner_list(),
             "owner_for": await tools.owner_for(paths=["src/a.py", "b.py"]),
+            "owner_tell": await tools.owner_tell(identifier=iss["identifier"], paths=["src/a.py", "b.py"]),
             "profile_update": await tools.profile_update(tagline="Sweeping"),
             "sprint_current": await tools.sprint_current(),
             "sprint_list": await tools.sprint_list(),
@@ -1577,7 +1578,6 @@ class TestReviewRegressions:
     async def test_an_answer_says_the_ticket_did_not_move(self, test_project, monkeypatch):
         """`warnings` is at the top of the result, once (CHT-2425)."""
         from app.enums import RitualTrigger
-        from app.services.issue_service import IssueService
 
         async def fails(*args, **kwargs):
             raise RuntimeError("down")
@@ -1585,7 +1585,7 @@ class TestReviewRegressions:
         await self._ritual(test_project.id, "close-gate", trigger=RitualTrigger.TICKET_CLOSE)
         iss = await tools.issue_create(title="Held")
         assert "error" in await tools.issue_update(iss["identifier"], status="done")
-        monkeypatch.setattr(IssueService, "apply_intent_transition", fails)
+        monkeypatch.setattr(waiting_move, "apply", fails)
         result = await tools.ritual_attest(ritual="close-gate", note="Done.", identifier=iss["identifier"])
         assert f"{iss['identifier']} was not closed" in result["warnings"][0]
         assert "warnings" not in result["attestation"]
