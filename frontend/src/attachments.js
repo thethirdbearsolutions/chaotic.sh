@@ -393,7 +393,7 @@ function refreshList(issueId) {
     hydrateAttachments(body);
 }
 
-function uuid4() {
+export function uuid4() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
     // randomUUID needs a secure context; a server reached over plain http
     // on a LAN is not one. getRandomValues works everywhere.

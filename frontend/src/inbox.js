@@ -32,6 +32,7 @@ import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTick
 import { loadLimboStatus } from './sprints.js';
 import { stripMarkdown } from './plain-text.js';
 import { getCommentDraft, setCommentDraft } from './storage.js';
+import { uuid4 } from './attachments.js';
 import { openReassignBackDialog, commentAndReassign, forgetPostedComment, resetReassignBack } from './reassign-back.js';
 
 const KIND_LABELS = {
@@ -86,6 +87,15 @@ const decisionDetails = new Map();
 const decisionInFlight = new Set();
 // Entries whose "What X asks" disclosure is open, so a re-render keeps it.
 const asksOpen = new Set();
+
+// Entries whose reply is being sent (CHT-2393): a second press is ignored.
+const replyInFlight = new Set();
+// entry id -> { text, key }: the Idempotency-Key a reply was last sent with,
+// so pressing Reply again after a lost answer cannot post it twice.
+const replyKeys = new Map();
+// A background refresh asked for while the reader was typing a reply: it
+// runs once they leave the box, so no redraw closes a phone's keyboard.
+let refreshHeldByReply = false;
 
 // What this client has done locally that a fetch may not show yet (CHT-1514).
 // A fetch that was already in flight when the user archived or read an entry
@@ -179,7 +189,8 @@ function dialogBusyFor(entryId) {
  * result finishes the row then, not the event.
  */
 function ownActionInFlight(entryId) {
-    return decisionInFlight.has(entryId) || reassignInFlight.has(entryId) || dialogBusyFor(entryId);
+    return decisionInFlight.has(entryId) || reassignInFlight.has(entryId)
+        || replyInFlight.has(entryId) || dialogBusyFor(entryId);
 }
 // Ids a `resolved` event named while the reader's own action on them was
 // in flight: settled once that action is over, if the row is still there.
@@ -241,6 +252,9 @@ export function resetInboxLocalState() {
     decisionDetails.clear();
     decisionInFlight.clear();
     asksOpen.clear();
+    replyInFlight.clear();
+    replyKeys.clear();
+    refreshHeldByReply = false;
     resolvedLocally.clear();
     referentState.clear();
     settleAfterOwnAction.clear();
@@ -429,6 +443,13 @@ export async function loadInbox({ focusFirst = false, background = false } = {})
     const container = document.getElementById('inbox-list');
     if (!container) return;
 
+    if (background && isTypingReply()) {
+        refreshHeldByReply = true;
+        refreshInboxUnreadCount();
+        return;
+    }
+    refreshHeldByReply = false;
+
     const requestId = ++loadInboxRequestId;
 
     if (!background) {
@@ -531,6 +552,8 @@ function describeListFocus() {
         entryId: row.dataset.entryId,
         inPanel: !!active.closest('.inbox-row-expanded-panel'),
         action: active.dataset?.action || null,
+        reply: active.classList.contains('inbox-reply-text')
+            ? [active.selectionStart, active.selectionEnd] : null,
     };
 }
 
@@ -542,7 +565,9 @@ function restoreListFocus(saved, fallbackRow) {
         target = [...row.querySelectorAll(`[data-action="${saved.action}"]`)]
             .find(el => !!el.closest('.inbox-row-expanded-panel') === saved.inPanel) || null;
     }
+    if (saved.reply) target = row?.querySelector('.inbox-reply-text') || null;
     if (!target) target = rowToggle(row || fallbackRow);
+    else if (saved.reply) target.setSelectionRange(...saved.reply);
     target?.focus({ preventScroll: true });
 }
 
@@ -689,8 +714,11 @@ export function focusFirstInboxRow() {
  * read, drop it from the working list, and advance the cursor to the item
  * that slid into its place -- Gmail's `e`. Optimistic; the server mark-read
  * is fired after the UI updates.
+ *
+ * With `onServer`, the server has archived it already, as answering a
+ * mention does (CHT-2393): only the row goes.
  */
-export async function archiveInboxEntry(entryId) {
+export async function archiveInboxEntry(entryId, { onServer = false } = {}) {
     const entries = getInboxEntries();
     const idx = entries.findIndex(e => e.id === entryId);
     if (idx === -1) return;
@@ -712,7 +740,8 @@ export async function archiveInboxEntry(entryId) {
     // idx now points at the next entry (clamped when last). Behind an open
     // modal the row is selected but not focused (CHT-2029 review finding 1).
     selectInboxRow(idx, { focus: !isModalOpen() });
-    if (alreadyArchived) return;
+    if (onServer) confirmArchived(entryId);
+    if (alreadyArchived || onServer) return;
 
     // CHT-1316: a real archive that persists (drops out of the list + count
     // server-side), instead of the phase-1 mark-read hack that a refetch
@@ -1307,10 +1336,12 @@ function renderSettledDecisionBody(entry) {
 
 // A person's answer to something the reader asked. What they wrote is
 // Markdown, like the note of the attestation it answers (CHT-2359).
-const ANSWER_KINDS = new Set(['review_approved', 'gate_rejected']);
+// So is what someone wrote to them (CHT-2393).
+const ANSWER_KINDS = new Set(['review_approved', 'gate_rejected', 'mention']);
 
 function renderEntryText(entry) {
-    if (!entry.body) return '';
+    // An assignment's body is the ticket's title, which heads the row.
+    if (!entry.body || (entry.kind === 'assignment' && entry.body === inboxRowHeadline(entry))) return '';
     return ANSWER_KINDS.has(entry.kind)
         ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(entry.body)}</div></div>`
         : `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>`;
@@ -1637,6 +1668,130 @@ export async function submitInboxComment(entryId, text, { decide = false } = {})
     return true;
 }
 
+/** Whether this entry can be answered from its row: the server says so. */
+function canReply(entry) {
+    return !isInboxEntrySettled(entry) && (entry.actions || []).some(a => a.kind === 'reply');
+}
+
+/** The reader is in a reply box on screen. */
+function isTypingReply() {
+    const el = document.activeElement;
+    return !!el?.classList?.contains('inbox-reply-text') && !el.closest('.view.hidden');
+}
+
+// Kept in the comment-draft store under the entry's own id: what is typed
+// survives a redraw, closing the row, and a phone dropping the tab.
+const replyDraft = (entryId) => getCommentDraft(`inbox_${entryId}`) || '';
+const setReplyDraft = (entryId, text) => setCommentDraft(`inbox_${entryId}`, text || null);
+
+/**
+ * The box that answers a mention where it is read (CHT-2393). The answer
+ * is an ordinary comment on the ticket or document.
+ */
+function renderReplyBox(entry) {
+    const where = entry.issue_identifier || entry.document_title || 'the ticket';
+    const id = `inbox-reply-${entry.id}`;
+    const busy = replyInFlight.has(entry.id);
+    return `
+        <div class="inbox-reply">
+            <label class="sr-only" for="${escapeAttr(id)}">Reply on ${escapeHtml(where)}</label>
+            <textarea class="inbox-reply-text" id="${escapeAttr(id)}" rows="2" data-entry-id="${escapeAttr(entry.id)}"
+                placeholder="${escapeAttr(entry.source_user_name ? `Reply to ${entry.source_user_name}` : 'Reply')}"${busy ? ' readonly' : ''}>${escapeHtml(replyDraft(entry.id))}</textarea>
+        </div>`;
+}
+
+function setReplyBusy(entryId, busy) {
+    const row = inboxRowById(entryId);
+    const box = row?.querySelector('.inbox-reply-text');
+    if (box) box.readOnly = busy;
+    const btn = row?.querySelector('[data-action="reply-inbox-entry"]');
+    if (!btn) return;
+    if (busy) {
+        btn.setAttribute('aria-disabled', 'true');
+        btn.setAttribute('aria-busy', 'true');
+    } else {
+        btn.removeAttribute('aria-disabled');
+        btn.removeAttribute('aria-busy');
+    }
+}
+
+/**
+ * Send what is in the entry's reply box (CHT-2393). The server posts it
+ * where the mention was made, names whoever asked, and archives the entry,
+ * so the row leaves once it answers. On a failure the row and the text stay.
+ */
+export async function replyToInboxEntry(entryId) {
+    if (replyInFlight.has(entryId)) return false;
+    const entry = getInboxEntries().find(e => e.id === entryId);
+    if (!entry || !canReply(entry)) return false;
+    const box = inboxRowById(entryId)?.querySelector('.inbox-reply-text');
+    const text = (box ? box.value : replyDraft(entryId)).trim();
+    if (!text) {
+        box?.focus();
+        return false;
+    }
+    const where = entry.issue_identifier || entry.document_title || 'the ticket';
+    let sent = replyKeys.get(entryId);
+    if (sent?.text !== text) {
+        sent = { text, key: uuid4() };
+        replyKeys.set(entryId, sent);
+    }
+    replyInFlight.add(entryId);
+    setReplyBusy(entryId, true);
+    let result;
+    try {
+        result = await api.replyInbox(entryId, text, { idempotencyKey: sent.key });
+    } catch (e) {
+        replyInFlight.delete(entryId);
+        setReplyBusy(entryId, false);
+        flushSettledAfterOwnActions();
+        showApiError(`reply on ${where}`, e);
+        return false;
+    }
+    replyInFlight.delete(entryId);
+    replyKeys.delete(entryId);
+    settleAfterOwnAction.delete(entryId);
+    setReplyDraft(entryId, null);
+    showToast(`Replied on ${where}.`, 'success');
+    showMentionWarnings(result);
+    archiveInboxEntry(entryId, { onServer: true });
+    return true;
+}
+
+// Kinds whose stored title only says that something happened ("Wren
+// mentioned you in ENG-4"), which the badge and the sender already say. Their
+// row is headed by what it is about instead (CHT-2394).
+const ABOUT_KINDS = new Set(['mention', 'assignment', 'review_requested', 'gate_pending']);
+
+/** What a row is about, in a line: the ticket's or document's name. */
+export function inboxRowHeadline(entry) {
+    if (ABOUT_KINDS.has(entry.kind)) {
+        const about = entry.issue_id ? entry.issue_title : entry.document_title;
+        if (about) return about;
+    }
+    return entry.title;
+}
+
+/** The muted line beside or under the headline: who, and what they said. */
+export function inboxRowExcerpt(entry) {
+    const headline = inboxRowHeadline(entry);
+    let text = entry.body ? stripMarkdown(entry.body) : '';
+    // Headed by its stored title, which already names whoever did it.
+    if (headline === entry.title || !ABOUT_KINDS.has(entry.kind)) return text;
+    const who = entry.source_user_name;
+    if (entry.kind === 'assignment') {
+        // Its body is the ticket's title when it was assigned.
+        return who ? `${who} assigned you this` : 'Assigned to you';
+    }
+    // It reached the reader: the handles it opens with say nothing more.
+    if (entry.kind === 'mention') text = text.replace(/^(?:@[\w.-]+[,:]?\s+)+(?=\S)/, '');
+    const said = who && text ? `${who}: ${text}` : (text || who || '');
+    if (entry.kind === 'mention') return said;
+    // A gate's body is what the ritual asks: nobody said it.
+    const what = entry.kind === 'gate_pending' ? text : said;
+    return [entry.ritual_name, what].filter(Boolean).join(' · ');
+}
+
 const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>';
 const ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v6.5a1 1 0 001 1h8a1 1 0 001-1V6M6.5 9h3"/></svg>';
 
@@ -1653,6 +1808,8 @@ function renderInboxRow(entry) {
     const project = entry.kind === 'sprint_ritual' && entry.project_id
         ? getProjects().find(p => p.id === entry.project_id) : null;
     const sourceRef = entry.issue_identifier || entry.document_title || project?.name || '';
+    const headline = inboxRowHeadline(entry);
+    const excerpt = isExpanded ? '' : inboxRowExcerpt(entry);
     const dataAttrs = [
         `data-entry-id="${escapeAttr(entry.id)}"`,
         entry.issue_id ? `data-issue-id="${escapeAttr(entry.issue_id)}"` : '',
@@ -1678,13 +1835,13 @@ function renderInboxRow(entry) {
                     <span class="inbox-row-avatar" aria-hidden="true">${escapeHtml(inboxInitial(entry.source_user_name))}</span>
                     <span class="inbox-row-header">
                         <span class="${escapeAttr(badgeClass)}">${escapeHtml(kindLabel)}</span>
-                        ${sourceRef ? `<span class="inbox-row-source">${escapeHtml(sourceRef)}</span>` : ''}
+                        ${sourceRef && sourceRef !== headline ? `<span class="inbox-row-source">${escapeHtml(sourceRef)}</span>` : ''}
                         ${entry.archived_at ? '<span class="inbox-row-archived text-muted">archived</span>' : ''}
                     </span>
                     <span class="inbox-row-text">
-                        <span class="inbox-row-title">${escapeHtml(entry.title)}</span>
+                        <span class="inbox-row-title">${escapeHtml(headline)}</span>
                         ${settled ? `<span class="inbox-row-resolved-tag">${CHECK_ICON}Resolved<span class="sr-only">: nothing is waiting on you</span></span>` : ''}
-                        ${!isExpanded && entry.body ? `<span class="inbox-row-body">${escapeHtml(stripMarkdown(entry.body))}</span>` : ''}
+                        ${excerpt ? `<span class="inbox-row-body">${escapeHtml(excerpt)}</span>` : ''}
                     </span>
                 </button>
                 ${isExpanded ? renderExpandedPanel(entry, sourceRef, panelId) : ''}
@@ -1723,8 +1880,13 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
 
     const openLabel = sourceRef ? `Open ${escapeHtml(sourceRef)}` : 'Open';
     const isDecision = isDecisionEntry(entry);
+    const replies = canReply(entry);
     const actions = [
         ...(isDecision ? renderDecisionActions(entry) : []),
+        replies
+            ? `<button type="button" class="btn btn-primary btn-sm" data-action="reply-inbox-entry"
+                    data-entry-id="${escapeAttr(entry.id)}"${replyInFlight.has(entry.id) ? ' aria-disabled="true" aria-busy="true"' : ''}>Reply</button>`
+            : '',
         canReassign
             ? `<button type="button" class="inbox-action-btn" data-action="reassign-inbox-entry"
                     data-entry-id="${escapeAttr(entry.id)}"${reassignInFlight.has(entry.id) ? ' aria-disabled="true" aria-busy="true"' : ''}>Reassign back${from ? ` to ${escapeHtml(from)}` : ''}</button>`
@@ -1763,6 +1925,7 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
             ${meta ? `<div class="inbox-expanded-source">${meta}</div>` : ''}
             ${body || ''}
             ${decision?.after || ''}
+            ${replies ? renderReplyBox(entry) : ''}
             <div class="inbox-action-bar">${actions}</div>
         </div>
     `;
@@ -2002,6 +2165,37 @@ function hasTextSelectionIn(rowEl) {
     return rowEl.contains(sel.anchorNode) || rowEl.contains(sel.focusNode);
 }
 
+if (typeof document !== 'undefined') {
+    const replyBox = (e) => (e.target?.classList?.contains('inbox-reply-text') ? e.target : null);
+    document.addEventListener('input', (e) => {
+        const box = replyBox(e);
+        if (box) setReplyDraft(box.dataset.entryId, box.value);
+    });
+    document.addEventListener('keydown', (e) => {
+        const box = replyBox(e);
+        if (!box || e.isComposing) return;
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            replyToInboxEntry(box.dataset.entryId);
+        } else if (e.key === 'Escape') {
+            // One layer: back to the list's keys, the row still open.
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            rowToggle(box.closest('.inbox-row'))?.focus({ preventScroll: true });
+        }
+    }, true);
+    document.addEventListener('focusout', (e) => {
+        if (!replyBox(e)) return;
+        // After the click that took focus, so the redraw cannot swallow it.
+        setTimeout(() => {
+            if (!refreshHeldByReply || isTypingReply()) return;
+            refreshHeldByReply = false;
+            if (getCurrentView() === 'inbox') loadInbox({ background: true });
+            else surface.reload?.();
+        }, 300);
+    });
+}
+
 // Remember which "What X asks" disclosures are open (toggle does not
 // bubble, so listen in the capture phase).
 if (typeof document !== 'undefined') {
@@ -2085,6 +2279,10 @@ registerActions({
     'close-inbox-comment': (event) => {
         event.preventDefault();
         closeModal();
+    },
+    'reply-inbox-entry': (event, data) => {
+        event.preventDefault();
+        if (data.entryId) replyToInboxEntry(data.entryId);
     },
     'comment-inbox-entry': (event, data) => {
         event.preventDefault();

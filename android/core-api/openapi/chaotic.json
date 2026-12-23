@@ -8153,6 +8153,64 @@
         }
       }
     },
+    "/api/inbox/{entry_id}/reply": {
+      "post": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Reply To Inbox Entry",
+        "description": "Answer a mention from the inbox (CHT-2393): post `note` as a comment\non the ticket or document it was made on, and archive the entry.\n\nThe comment opens with an @mention of whoever is being answered,\nunless the text already has one, so the answer reaches them. Same\nguards as the archive endpoint, then those of commenting there. Send\nan Idempotency-Key, so a retry never posts the answer twice.",
+        "operationId": "reply_to_inbox_entry_api_inbox__entry_id__reply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InboxReplyCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxReplyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inbox/mark-all-read": {
       "post": {
         "tags": [
@@ -13218,7 +13276,8 @@
           "approve",
           "reject",
           "mark_read",
-          "archive"
+          "archive",
+          "reply"
         ],
         "title": "InboxActionKind",
         "description": "A one-call action an inbox entry offers its recipient (CHT-1607)."
@@ -13328,6 +13387,17 @@
             ],
             "title": "Issue Identifier"
           },
+          "issue_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Title"
+          },
           "document_id": {
             "anyOf": [
               {
@@ -13360,6 +13430,17 @@
               }
             ],
             "title": "Ritual Id"
+          },
+          "ritual_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ritual Name"
           },
           "source_user_id": {
             "anyOf": [
@@ -13500,6 +13581,52 @@
         ],
         "title": "InboxEntryState",
         "description": "Where an inbox entry stands, for a syncing client (CHT-1607).\nDerived from the entry's timestamps, never stored. A RESOLVED or\nARCHIVED entry is a tombstone: the device drops it."
+      },
+      "InboxReplyCreate": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "InboxReplyCreate",
+        "description": "The body of POST /inbox/{id}/reply, in the shape every inbox action\nwith a note takes."
+      },
+      "InboxReplyResponse": {
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "title": "Comment Id"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          },
+          "entry": {
+            "$ref": "#/components/schemas/InboxEntryResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "comment_id",
+          "content",
+          "entry"
+        ],
+        "title": "InboxReplyResponse",
+        "description": "What a reply did (CHT-2393): the comment posted, the author's\n@mention warnings about it, and the entry, archived."
       },
       "InboxSyncResponse": {
         "properties": {
