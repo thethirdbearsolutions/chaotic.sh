@@ -1909,8 +1909,12 @@ async def list_comments(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_NUMBER)] = 100,
     after: str | None = None,
     since: datetime | None = None,
+    newest: bool = False,
 ) -> list[IssueCommentResponse]:
     """List comments for an issue, oldest first.
+
+    ``newest`` counts ``skip`` and ``limit`` from the other end: the last
+    ``limit`` comments, still returned oldest first.
 
     ``after`` (a comment id of this issue) returns only the comments
     posted after it, in order: pass the last one read to page forward or
@@ -1951,7 +1955,9 @@ async def list_comments(
                 after = None
         if after is not None and cursor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-    comments = await issue_service.list_comments(issue.id, skip, limit, after=cursor, since=since)
+    comments = await issue_service.list_comments(
+        issue.id, skip, limit, after=cursor, since=since, newest=newest,
+    )
     return await _with_recipients(issue_service, await fill_principals([
         IssueCommentResponse(
             id=c.id,

@@ -396,8 +396,9 @@ export class ApiClient {
         return this.request('POST', `/issues/${issueId}/comments`, { content });
     }
 
-    async getComments(issueId) {
-        return this.request('GET', `/issues/${issueId}/comments`);
+    /** An issue's newest `limit` comments, oldest first (CHT-2388). */
+    async getComments(issueId, limit) {
+        return this.request('GET', `/issues/${issueId}/comments?newest=true&limit=${limit}`);
     }
 
     /** A page of an issue's comments, oldest first: by offset, or after a comment (CHT-2251) or a time. */

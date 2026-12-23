@@ -264,3 +264,22 @@ async def test_comments_name_their_recipients(client, auth_headers, test_issue, 
         f"/api/issues/{test_issue.id}/comments/{posted['id']}", json={"content": "now nobody"}, headers=auth_headers,
     )
     assert {r["id"] for r in edited.json()["recipients"]} == {zara.id, yuri.id}  # fixed at post time
+
+
+async def test_newest_takes_the_page_from_the_other_end(client, auth_headers, test_issue, test_user):
+    """CHT-2388: the last comments, still oldest first."""
+    ids = [
+        (await client.post(f"/api/issues/{test_issue.id}/comments", headers=auth_headers, json={"content": str(n)})).json()["id"]
+        for n in range(5)
+    ]
+
+    async def read(**params):
+        r = await _comments(client, auth_headers, test_issue.id, newest="true", **params)
+        return [c["id"] for c in r.json()]
+
+    assert await read(limit=2) == ids[3:]
+    assert await read(limit=2, skip=2) == ids[1:3]
+    assert await read(limit=50) == ids
+    # Within a cursor too.
+    assert await read(limit=2, after=ids[0]) == ids[3:]
+    assert await read(limit=9, after=ids[2]) == ids[3:]
