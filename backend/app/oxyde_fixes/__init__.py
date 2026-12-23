@@ -1,4 +1,4 @@
-"""Local fixes to the Oxyde ORM's migration machinery.
+"""Local fixes to the Oxyde ORM: its migration machinery, mostly.
 
 Oxyde is an installed package, not vendored, so a bug in it that Chaotic
 cannot wait out is fixed here by replacing one function or method at

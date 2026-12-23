@@ -1,5 +1,6 @@
 """Attachment schemas (CHT-1996)."""
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
 from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
@@ -9,6 +10,15 @@ from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.enums import IssueStatus
 from app.utils import DateTimeUTC
 from app.utils.datetimes import ensure_utc
+
+
+# Named, not a Literal: for a Literal query parameter with a default, the
+# Android client generator writes a type that does not exist (CHT-2431).
+class AttachmentSort(StrEnum):
+    """The order of a project's files."""
+
+    SIZE = "size"
+    OLDEST = "oldest"
 
 
 class AttachmentResponse(HasPrincipals, BaseModel):
