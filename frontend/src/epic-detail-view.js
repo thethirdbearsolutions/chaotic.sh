@@ -19,6 +19,7 @@ import { getProjects, followDetailProject } from './projects.js';
 import { formatTimeAgo, escapeHtml, escapeAttr } from './utils.js';
 import { renderIssueRow } from './issue-list.js';
 import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
+import { placeSidebar } from './detail-sidebar.js';
 import { setInlineEditHolder, isInlineDropdownOpen, withEditsInFlight } from './inline-dropdown.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { registerActions } from './event-delegation.js';
@@ -220,6 +221,8 @@ function drawEpicPage(detailView) {
 
     const fresh = document.createElement('div');
     fresh.innerHTML = renderEpicPage(state);
+    // Placed before it is shown, so that it has the shape of the page it replaces.
+    placeSidebar(detailView, { under: '.epic-page-progress', fold: '.epic-page-properties', id: state.epic.id }, fresh);
     if (editing) drawAround(content, fresh, editing, fresh.querySelector('.issue-detail-description'));
     else content.replaceChildren(...fresh.childNodes);
     content.dataset.epicId = state.epic.id;
@@ -505,7 +508,7 @@ function renderEpicPage(state) {
                         ${renderDescriptionSection(epic, 'edit-epic-description')}
                     </details>
                 </div>
-                <div class="sidebar-section">
+                <div class="sidebar-section epic-page-properties">
                     <h4>Properties</h4>
                     ${renderEstimateRow(epic, 'epic-field')}
                     ${renderLabelsRow(epic, 'epic-field')}

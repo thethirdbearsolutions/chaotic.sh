@@ -12792,3 +12792,52 @@ body.theme-light .lease-lapsed { color: #9a6700; }
     .inbox-row-resolved .inbox-row-text { display: flex; align-items: center; gap: 6px; }
     .inbox-row-resolved .inbox-row-title { min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; overflow: hidden; }
 }
+
+/* In a narrow window the side column sits under the title, its fields folded
+   into one line (CHT-1773, detail-sidebar.js). */
+:is(#issue-detail-view, #epic-detail-view) .detail-main > .detail-sidebar {
+    padding: 0;
+    margin-bottom: var(--space-xl);
+    background: none;
+    border: 0;
+    overflow: visible;
+}
+#issue-detail-view .detail-main > .detail-sidebar { margin-top: calc(var(--space-lg) * -1); }
+.detail-fold > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    min-height: 44px;
+    cursor: pointer;
+    list-style: none;
+    font-size: var(--font-sm);
+    color: var(--text-secondary);
+    border-block: 1px solid var(--border-color);
+}
+.detail-fold > summary::-webkit-details-marker { display: none; }
+.detail-fold > summary::after {
+    content: "";
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    margin-left: auto;
+    margin-right: var(--space-xs);
+    border-right: 1.5px solid var(--text-muted);
+    border-bottom: 1.5px solid var(--text-muted);
+    transform: rotate(45deg);
+}
+.detail-fold[open] > summary::after { transform: rotate(225deg); }
+.detail-fold-line {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+}
+.detail-fold > :not(summary) { padding-top: var(--space-lg); }
+.detail-fold > :not(summary) h4 { display: none; }
+#issue-detail-view .detail-fold > .detail-sidebar-inner > .sidebar-section:first-child {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: var(--space-lg);
+}
