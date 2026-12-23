@@ -11,7 +11,7 @@ vi.mock('./rich-text.js', async () => {
 });
 
 import * as editorBundle from './editor/tiptap-editor.js';
-import { attachRichComposer, focusComposer, isRichComposerBusy, editorBundleUrl, loadEditorBundle, captureComposerFocus } from './rich-composer.js';
+import { attachRichComposer, focusComposer, isRichComposerBusy, editorBundleUrl, loadEditorBundle, captureComposerFocus, setComposer } from './rich-composer.js';
 import { showToast } from './ui.js';
 import { setComposerMode } from './storage.js';
 
@@ -104,6 +104,51 @@ describe('attachRichComposer', () => {
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         expect(state.editor.getHTML()).toContain('<blockquote>');
         expect(textarea.hidden).toBe(true);
+    });
+
+    describe('setComposer (CHT-2410)', () => {
+        // Somebody is typing elsewhere on the page when the text arrives.
+        const elsewhere = () => {
+            document.body.insertAdjacentHTML('beforeend', '<input id="elsewhere">');
+            document.getElementById('elsewhere').focus();
+        };
+        const undisturbed = () => expect(document.activeElement.id).toBe('elsewhere');
+
+        it('fills the editor without taking focus', async () => {
+            const textarea = renderForm();
+            const state = attachRichComposer('new-comment', { signal: controller.signal });
+            await tick();
+            elsewhere();
+            setComposer('new-comment', 'Option **B**, ask @sam');
+            await new Promise(r => setTimeout(r, 200)); // the list opens later
+            expect(state.editor.getHTML()).toContain('<strong>B</strong>');
+            expect(textarea.value).toBe('Option **B**, ask @sam');
+            expect(document.querySelector('form').classList.contains('composer-active')).toBe(true);
+            expect(document.querySelector('.rich-mention-suggestions:not([hidden])')).toBeNull();
+            undisturbed();
+        });
+
+        it('shows markdown the editor would change in the textarea, without taking focus', async () => {
+            const textarea = renderForm();
+            attachRichComposer('new-comment', { signal: controller.signal });
+            await tick();
+            elsewhere();
+            setComposer('new-comment', '<details>x</details>');
+            expect(textarea.hidden).toBe(false);
+            expect(textarea.value).toBe('<details>x</details>');
+            undisturbed();
+        });
+
+        it('fills a box whose editor is not up yet, and fires no input event', () => {
+            delete window.ChaoticEditor;
+            const textarea = renderForm();
+            attachRichComposer('new-comment', { signal: controller.signal });
+            const typed = vi.fn(); // what opens the @mention list
+            textarea.addEventListener('input', typed);
+            setComposer('new-comment', 'ask @sam');
+            expect(textarea.value).toBe('ask @sam');
+            expect(typed).not.toHaveBeenCalled();
+        });
     });
 
     it('opens markdown the editor would change in the textarea, untouched', async () => {

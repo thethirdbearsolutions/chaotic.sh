@@ -117,18 +117,19 @@ export const COMMENTS_SINCE_MAX = 1000;
  * @param {string} target.userId - who gets it back
  * @param {string} target.me - the viewer's user id
  * @param {boolean} posted - an earlier try put this comment on the ticket
- * @param {string} [kept] - where the text went, when nothing is sent
+ * @param {() => string} [keep] - puts the text somewhere when nothing is
+ *   sent, and answers the sentence that says where
  * @returns {Promise<boolean|'done'>} still yours, and open; false says so
  *   itself; 'done' when an earlier try reassigned it and its answer was lost
  */
-export async function stillWaitingOnMe({ issueId, ref, userId, me }, posted, kept = '') {
+export async function stillWaitingOnMe({ issueId, ref, userId, me }, posted, keep = () => '') {
     const now = await api.getIssue(issueId);
     if (posted && now.assignee_id === userId) return 'done';
     const mine = now.assignee_id === me && now.status !== 'done' && now.status !== 'canceled';
     if (!mine) {
         showToast(posted
             ? `${ref} is no longer waiting on you, so it was not reassigned. Your comment is on it.`
-            : `${ref} is no longer waiting on you, so ${commentPosted.has(keyOf(issueId, userId)) ? 'your changed comment was not sent' : 'nothing was sent'}.${kept}`, 'warning');
+            : `${ref} is no longer waiting on you, so ${commentPosted.has(keyOf(issueId, userId)) ? 'your changed comment was not sent' : 'nothing was sent'}.${keep()}`, 'warning');
     }
     return mine;
 }
