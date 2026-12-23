@@ -32,9 +32,13 @@ from app.oxyde_models.user import OxydeUser
 from app.enums import IssueStatus, IssueType, ActivityType
 from app.enums import UnestimatedHandling
 from app.enums import LimboType
-from app.enums import ApprovalMode, ReadyStatuses, RitualTrigger
+from app.enums import ApprovalMode, RitualTrigger
+from app.services import claim_review, issue_history, ready_rules, sprint_gate
+from app.services.issue_errors import (
+    AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError, NotChosenError,
+    RequirementMissingError,
+)
 from app.services.issue_history import activity_value
-from app.services import claim_review, issue_history, issue_lists, sprint_gate
 from app.services.issue_numbers import take_number
 from app.services.mention_handles import MentionDirectory
 from app.services.notices import (
@@ -177,39 +181,6 @@ class UndoneClaim:
     intents: tuple = ()  # requests on the ticket that ended with it
 
 
-class RequirementMissingError(Exception):
-    """A per-project requirement refused a claim or close: the ticket
-    lacks something the project says it must have first (an estimate,
-    an assignee, an epic). Answered as a 400 with the message."""
-
-    def __init__(self, message: str):
-        super().__init__(message)
-
-
-class EstimateRequiredError(RequirementMissingError):
-    """Raised when estimate is required but missing."""
-
-
-class AssigneeRequiredError(RequirementMissingError):
-    """require_assignee_on_claim: an agent claimed a ticket and left it
-    unassigned (CHT-1900)."""
-
-
-class LabelNotReadyError(RequirementMissingError):
-    """never_ready_labels: a ticket with a label its project keeps out of
-    the ready list was started (CHT-2150)."""
-
-
-class NotChosenError(RequirementMissingError):
-    """ready_statuses is todo, and a ticket nobody moved out of the
-    backlog was started (CHT-2452)."""
-
-
-class EpicRequiredError(RequirementMissingError):
-    """require_epic_on_close: an agent closed a non-epic ticket that has
-    no parent, and the project has no usable default epic (CHT-1900)."""
-
-
 _EPIC_REQUIRED_MESSAGE = (
     "This project requires closed tickets to belong to an epic: set a parent "
     "epic first (or ask an admin to set the project's default epic)"
@@ -233,25 +204,6 @@ CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 # The reason an INTENT_CANCELED row gives when its ticket was canceled
 # (CHT-2193); the feeds show it after "Canceled the pending close".
 TICKET_CANCELED_REASON = "ticket canceled"
-# SQL: nothing has happened to issue ``i``'s status or assignee since a
-# lapsed lease released it.
-_LEASE_LAPSED = """(
-    SELECT a.activity_type FROM issue_activities a
-    WHERE a.issue_id = i.id
-      AND a.activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED')
-    ORDER BY a.created_at DESC LIMIT 1
-) = 'LEASE_EXPIRED'"""
-
-# SQL, of a lapsed ticket ``i``: its holder had claimed it. What put it in
-# progress and in their hands was their own doing; someone else assigning
-# and starting it for them (CHT-2011) is an assignment, whatever its lease did.
-_HOLDER_CLAIMED = """i.assignee_id = (
-    SELECT b.user_id FROM issue_activities b
-    WHERE b.issue_id = i.id
-      AND b.activity_type IN ('CREATED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED')
-    ORDER BY b.created_at DESC LIMIT 1
-)"""
-
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
 CLAIM_UNREVIEWED_REASON = "its claim is still waiting for review"  # CHT-1379
@@ -1145,13 +1097,13 @@ class IssueService:
 
     async def _claim_held_by(self, issue, intent_id: str | None) -> str | None:
         """What keeps a cleared claim intent from starting the ticket: the
-        same two rules ``_refuse_not_ready`` holds a start to."""
+        same two rules ``refuse_not_ready`` holds a start to."""
         intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         try:
             if project:
-                await self._refuse_not_ready(
-                    issue, project, intent.requested_by_id if intent else None, await self._label_ids_of(issue.id))
+                await ready_rules.refuse_not_ready(
+                    issue, project, intent.requested_by_id if intent else None, await ready_rules.label_ids_of(issue.id))
         except LabelNotReadyError:
             return NEVER_READY_REASON
         except NotChosenError:
@@ -1545,84 +1497,6 @@ class IssueService:
         except Exception:
             logger.exception("Failed to settle children-closed entries for issue=%s", issue_id)
 
-    @staticmethod
-    async def _label_ids_of(issue_id: str) -> list[str]:
-        return await OxydeIssueLabel.objects.filter(issue_id=issue_id).values_list("label_id", flat=True).all()
-
-    @staticmethod
-    async def _never_ready_among(project, label_ids: list[str]) -> list[str]:
-        """The project's never-ready labels (CHT-2150) among these, by name."""
-        never = json.loads(project.never_ready_labels or "[]")
-        if not never or not label_ids:
-            return []
-        labels = await OxydeLabel.objects.filter(id__in=list(label_ids)).all()
-        return [label.name for label in labels if label.name in never]
-
-    @staticmethod
-    async def _may_resume(issue, user_id: str | None) -> bool:
-        """Whether moving this ticket to in progress goes on with work
-        already under way, which a never-ready label does not stop: it
-        went from in progress to review and comes back, or its holder,
-        whose claim just lapsed, takes it up again. Read off its history:
-        ``claimed_at`` outlives the claim, so it would let anyone restart a
-        ticket that was started once and put back."""
-        if issue.status == IssueStatus.IN_REVIEW:
-            last_move = await OxydeIssueActivity.objects.filter(
-                issue_id=issue.id, activity_type=ActivityType.STATUS_CHANGED,
-            ).order_by("-created_at").first()
-            return last_move is not None and last_move.old_value == activity_value(IssueStatus.IN_PROGRESS)
-        if user_id is None or issue.assignee_id != user_id:
-            return False
-        # raw: the lapsed-claim rule is a subquery on the ticket's history
-        return bool(await execute_raw(
-            f"SELECT 1 FROM issues i WHERE i.id = ? AND i.status = 'TODO' AND {_LEASE_LAPSED}", [issue.id],
-        ))
-
-    async def _refuse_not_ready(self, issue, project, user_id: str | None, label_ids: list[str]) -> None:
-        """Refuse to start a ticket its project's rules keep out of the
-        ready list, unless it goes on with work already under way."""
-        if await self._may_resume(issue, user_id):
-            return
-        await self._refuse_never_ready(issue.identifier, project, label_ids)
-        if project.ready_statuses == ReadyStatuses.TODO and not await self._was_chosen(issue):
-            self._refuse_not_chosen(issue.identifier, project)
-
-    @staticmethod
-    async def _was_chosen(issue) -> bool:
-        """Whether someone moved the ticket out of the backlog to work on
-        (CHT-2452). Review, done and canceled are no way round: what counts
-        is the last of backlog, todo and in progress it was in, and a ticket
-        filed straight into one of them was in none."""
-        if issue.status in (IssueStatus.TODO, IssueStatus.IN_PROGRESS):
-            return True
-        if issue.status == IssueStatus.BACKLOG:
-            return False
-        last_move = await OxydeIssueActivity.objects.filter(
-            issue_id=issue.id, activity_type=ActivityType.STATUS_CHANGED,
-            old_value__in=[activity_value(s) for s in (IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS)],
-        ).order_by("-created_at").first()
-        return last_move is not None and last_move.old_value != activity_value(IssueStatus.BACKLOG)
-
-    @staticmethod
-    def _refuse_not_chosen(what: str, project, choose: str = "move it to todo") -> None:
-        """Refuse to start a ticket nobody moved to todo, where only todo
-        is ready (CHT-2452)."""
-        if project.ready_statuses == ReadyStatuses.TODO:
-            raise NotChosenError(
-                f"{what} hasn't been chosen yet: {project.key} starts only tickets in todo. "
-                f"To choose it, {choose} first."
-            )
-
-    async def _refuse_never_ready(self, what: str, project, label_ids: list[str]) -> None:
-        """Refuse to start a ticket that has one of its project's
-        never-ready labels (CHT-2150)."""
-        held = [f"'{name}'" for name in await self._never_ready_among(project, label_ids)]
-        if held:
-            raise LabelNotReadyError(
-                f"{what} has the label {', '.join(held)}, which {project.key} keeps from being started. "
-                "Whoever decides it is ready removes the label first."
-            )
-
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
         is_human_request: bool = True, warnings: list[str] | None = None,
@@ -1644,8 +1518,8 @@ class IssueService:
             await sprint_gate.refuse_if_stopped(project_id)
 
         if issue_in.status == IssueStatus.IN_PROGRESS:
-            await self._refuse_never_ready("This ticket", project, issue_in.label_ids or [])
-            self._refuse_not_chosen("This ticket", project, choose="file it in todo")
+            await ready_rules.refuse_never_ready("This ticket", project, issue_in.label_ids or [])
+            ready_rules.refuse_not_chosen("This ticket", project, choose="file it in todo")
             if project.require_estimate_on_claim and not is_human_request:
                 if issue_in.estimate is None:
                     raise EstimateRequiredError(
@@ -1914,7 +1788,7 @@ class IssueService:
             if (
                 kept and kept == issue.assignee_id and issue.status == IssueStatus.TODO
                 and update_data.get("status", issue.status) == IssueStatus.TODO
-                and await execute_raw(f"SELECT 1 FROM issues i WHERE i.id = ? AND {_LEASE_LAPSED}", [issue.id])
+                and await execute_raw(f"SELECT 1 FROM issues i WHERE i.id = ? AND {ready_rules.LEASE_LAPSED}", [issue.id])
             ):
                 activities.append({
                     "issue_id": issue.id, "user_id": user_id, "activity_type": ActivityType.ASSIGNED,
@@ -1957,10 +1831,10 @@ class IssueService:
                 # first. Under skip_ritual_check apply_intent_transition
                 # has asked already.
                 if project and not skip_ritual_check:
-                    await self._refuse_not_ready(
+                    await ready_rules.refuse_not_ready(
                         issue, project, user_id,
                         issue_in.label_ids if issue_in.label_ids is not None
-                        else await self._label_ids_of(issue.id),
+                        else await ready_rules.label_ids_of(issue.id),
                     )
                 if project and project.require_estimate_on_claim and not is_human_request:
                     estimate_value = update_data.get("estimate", issue.estimate)
@@ -2493,273 +2367,6 @@ class IssueService:
         # The issue's inbox entries point at nothing now: settle them so a
         # syncing client drops them (CHT-1607).
         await try_to_tell(Deleted(issue_id=issue.id))
-
-    async def release_expired_leases(
-        self, project_id: str | None = None, team_id: str | None = None,
-        scan_limit: int = 50,
-    ) -> list[OxydeIssue]:
-        """Lazily auto-release issues whose claim lease has expired (CHT-1246).
-
-        No cron: this is called inline at the top of every read path that
-        could otherwise surface a stale claim -- list_ready_issues below,
-        plus get_by_id/the identifier lookup/list_issues/team-activity-feed
-        callers in api/issues.py -- same lazy, on-read, loud shape as
-        RitualService._cleanup_orphaned_ticket_limbo's orphan cleanup.
-        The activity-feed placement is what lets `chaotic await issue X
-        --type lease_expired` self-trigger (PR #217 review finding 2):
-        await polls that feed, so the poll itself runs the sweep.
-
-        Reverts status to TODO, clears lease_expires_at, and writes one
-        LEASE_EXPIRED activity per released issue. The assignee stays: the
-        lease ends the claim, not the ownership (CHT-2009), so a principal
-        that paused (a rate limit, a restart, the night) still finds its
-        tickets assigned to it. Without a live lease, another principal's
-        `issue start` takes the ticket over (the claim guard protects only
-        a valid lease). An owner that can no longer be assigned work in
-        the project (deactivated, or out of the team or project) is
-        unassigned instead, so its tickets return to the ready queue.
-        Best-effort per issue: one issue's release failing (logged) never
-        blocks the others or the caller's read. ``scan_limit`` bounds the
-        work done on any single read (the partial index from migration
-        0011 keeps the scan itself cheap); a pathological backlog of
-        expired leases drains across successive reads instead of stalling
-        one of them.
-        """
-        if not project_id and not team_id:
-            raise ValueError("Must provide either project_id or team_id")
-
-        now = datetime.now(timezone.utc)
-        if project_id:
-            expired = await OxydeIssue.objects.filter(
-                project_id=project_id, status=IssueStatus.IN_PROGRESS, lease_expires_at__lt=now,
-            ).limit(scan_limit).values_list("id", flat=True).all()
-        else:
-            # raw: a join along a plain id column, which the ORM knows no relation for
-            rows = await execute_raw(
-                "SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
-                "WHERE p.team_id = ? AND i.status = 'IN_PROGRESS' "
-                "AND i.lease_expires_at IS NOT NULL AND i.lease_expires_at < ? LIMIT ?",
-                [team_id, now, scan_limit],
-            )
-            expired = [row["id"] for row in rows]
-
-        released = []
-        for issue_id in expired:
-            # Re-fetch under a fresh read: a heartbeat or reassignment may
-            # have landed between the scan above and here; the CAS inside
-            # _release_expired_lease is the real serializer either way
-            # (a CAS-lost row returns None and is simply not ours to
-            # report -- whoever won already emitted the activity).
-            issue = await self.get_by_id(issue_id)
-            if (
-                issue is None
-                or issue.status != IssueStatus.IN_PROGRESS
-                or issue.lease_expires_at is None
-                or issue.lease_expires_at >= now
-            ):
-                continue
-            try:
-                updated = await self._release_expired_lease(issue, now)
-            except Exception:
-                logger.exception("Failed to release expired lease for issue=%s", issue.id)
-                continue
-            if updated is not None:
-                released.append(updated)
-        return released
-
-    async def release_lease_if_expired(self, issue: OxydeIssue | None) -> OxydeIssue | None:
-        """Single-issue variant of the lazy release check (CHT-1246),
-        for read paths keyed on one issue (GET /issues/{id}, GET by
-        identifier) that don't need a full project/team scan just to
-        check one row. Returns the issue unchanged if its lease (if any)
-        hasn't expired, or the current (released -- by us or by a
-        concurrent winner) issue if it had. Best-effort: a release
-        failure is logged and the original issue is returned rather than
-        failing the caller's read.
-        """
-        if issue is None:
-            return None
-        if issue.status != IssueStatus.IN_PROGRESS or issue.lease_expires_at is None:
-            return issue
-        if issue.lease_expires_at >= datetime.now(timezone.utc):
-            return issue
-        try:
-            released = await self._release_expired_lease(issue, datetime.now(timezone.utc))
-            if released is not None:
-                return released
-            # CAS-lost: another releaser (or a heartbeat) got there first.
-            # Return the current row so the caller's read reflects it.
-            return await self.get_by_id(issue.id)
-        except Exception:
-            logger.exception("Failed to release expired lease for issue=%s", issue.id)
-            return issue
-
-    async def _release_expired_lease(self, issue, now: datetime) -> OxydeIssue | None:
-        """Revert one expired-lease issue to TODO, still assigned, loudly.
-
-        Compare-and-set (PR #217 review finding 3, same shape as
-        RitualService._approve_atomic): the write is guarded by "still
-        IN_PROGRESS with a still-expired lease", so of N concurrent
-        readers hitting the same expired lease exactly one performs the
-        release and emits the one LEASE_EXPIRED activity + broadcast for
-        the one logical expiry event; the rest match zero rows and
-        return None. A concurrent heartbeat also wins against us here
-        (lease_expires_at moves past ``now``), correctly aborting the
-        release. End-state idempotence was already guaranteed; this
-        makes the *side effects* exactly-once too.
-        """
-        # An owner who can no longer be assigned work here (deactivated,
-        # or out of the team or project) would strand the ticket outside
-        # every default ready queue, so that one release still unassigns
-        # (CHT-2009). Anyone else keeps the ticket.
-        keep_owner = issue.assignee_id is None or await self._can_hold(issue.assignee_id, issue.project_id)
-
-        async with atomic():
-            # The expiry comparison must live inside the guarded UPDATE
-            # itself. It is also conditional on the assignee read: the activity is
-            # credited to the holder whose lease lapsed, and keep_owner was
-            # decided for that holder. A reassignment in between makes this
-            # match nothing, and the next read releases it afresh.
-            old_assignee_id = issue.assignee_id
-            won = await OxydeIssue.objects.filter(
-                id=issue.id, status=IssueStatus.IN_PROGRESS, assignee_id=old_assignee_id, lease_expires_at__lt=now,
-            ).update(
-                status=IssueStatus.TODO, lease_expires_at=None, updated_at=now,
-                assignee_id=old_assignee_id if keep_owner else None,
-            )
-            if not won:
-                return None
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue.id,
-                user_id=old_assignee_id,
-                activity_type=ActivityType.LEASE_EXPIRED,
-                field_name="status",
-                old_value=activity_value(IssueStatus.IN_PROGRESS),
-                new_value=activity_value(IssueStatus.TODO),
-            )
-
-        # Its epic may have had this as its only active child (CHT-1901).
-        await self.rederive_parents([issue.parent_id], old_assignee_id)
-        updated = await self.get_by_id(issue.id)
-        logger.info(
-            "Released expired lease for issue=%s (identifier=%s, held by %s, %s)",
-            issue.id, updated.identifier if updated else issue.id, old_assignee_id,
-            "still assigned" if keep_owner else "unassigned: it can no longer hold the ticket",
-        )
-        await self._broadcast_issue_updated(updated)
-        return updated
-
-    async def list_ready_issues(
-        self,
-        project_id: str | None = None,
-        team_id: str | None = None,
-        assignee_id: str | None = None,
-        limit: int = 50,
-        lapsed: bool = False,
-    ) -> list[OxydeIssue]:
-        """'What can I start right now' -- Beads' bd-ready equivalent (CHT-1245).
-
-        Open (BACKLOG/TODO, or TODO alone in a project whose
-        ``ready_statuses`` says so, CHT-2357), unblocked (no unresolved
-        incoming BLOCKS relation), sorted urgent-first then oldest-first within a
-        priority tier. ``assignee_id`` is a plain filter, not a
-        CLI-flag translator: pass ``None`` for "unassigned only" (the
-        default 'ready' semantics -- claimed work isn't ready), a user
-        id to restrict to that principal's own assigned-but-not-started
-        issues (``--mine``), or the sentinel ``"any"`` to widen to all
-        issues regardless of assignee (``--include-assigned``).
-
-        ``lapsed`` narrows any of these to tickets somebody holds only
-        because their claim ran out (CHT-2010): still assigned, and
-        nothing has happened to the status or the assignee since the
-        release; and claimed by them, not started for them. That is read off the ticket's own history, which the
-        release writes, so a ticket assigned on purpose never matches,
-        and one that lapsed before this was asked does.
-
-        Epics are excluded (PR #217 review finding 5): an epic is a
-        container for work, not work -- a fleet agent should never
-        'start' one. Its sub-issues surface individually on their own
-        merits. So are tickets with one of their project's
-        ``never_ready_labels`` (CHT-2150).
-
-        Lazily releases expired leases in this scope first (CHT-1246) so
-        an issue whose lease just expired can appear as ready in this
-        same call, not just the next one.
-
-        Deliberately does not push ``limit`` into the SQL query before
-        sorting (unlike list_issues' pagination-oriented approach): the
-        whole point of 'ready' is a correct global priority ordering
-        within the queried scope, so every matching row is fetched and
-        sorted in Python, then sliced to ``limit``.
-        """
-        if not project_id and not team_id:
-            raise ValueError("Must provide either project_id or team_id")
-
-        await self.release_expired_leases(project_id=project_id, team_id=team_id)
-
-        conditions = [
-            # Each issue follows its own project's setting, team-wide too.
-            "(i.status = 'TODO' OR (i.status = 'BACKLOG' AND p.ready_statuses != 'TODO'))",
-            # Epics are containers, not startable work (finding 5).
-            "i.issue_type != 'EPIC'",
-        ]
-        params: list = []
-        # Nor what a label keeps out, in the projects that say so
-        # (CHT-2150). Read once, from the settings: `issue_labels` has no
-        # index by issue, so asking it per ticket is quadratic.
-        held = """i.id NOT IN (
-            SELECT il.issue_id FROM projects hp
-            JOIN json_each(hp.never_ready_labels) never
-            JOIN labels l ON l.team_id = hp.team_id AND l.name = never.value
-            JOIN issue_labels il ON il.label_id = l.id
-            JOIN issues h ON h.id = il.issue_id AND h.project_id = hp.id
-            WHERE hp.never_ready_labels IS NOT NULL AND """ + ("hp.id = ?" if project_id else "hp.team_id = ?") + ")"
-        params.append(project_id or team_id)
-        if assignee_id and assignee_id != "any":
-            # Its holder may resume what they had started (_may_resume).
-            held = f"({held} OR (i.status = 'TODO' AND {_LEASE_LAPSED}))"
-        conditions.append(held)
-        if project_id:
-            conditions.append("i.project_id = ?")
-            params.append(project_id)
-        else:
-            conditions.append("p.team_id = ?")
-            params.append(team_id)
-        from_clause = "FROM issues i JOIN projects p ON i.project_id = p.id"
-
-        if assignee_id == "any":
-            pass  # --include-assigned: no assignee filter
-        elif assignee_id:
-            conditions.append("i.assignee_id = ?")
-            params.append(assignee_id)
-        else:
-            conditions.append("i.assignee_id IS NULL")
-        if lapsed:
-            conditions.append(f"i.assignee_id IS NOT NULL AND {_LEASE_LAPSED} AND {_HOLDER_CLAIMED}")
-
-        conditions.append("""NOT EXISTS (
-            SELECT 1 FROM issue_relations ir
-            JOIN issues blocker ON ir.issue_id = blocker.id
-            WHERE ir.related_issue_id = i.id
-              AND ir.relation_type = 'BLOCKS'
-              AND blocker.status NOT IN ('DONE', 'CANCELED')
-        )""")
-
-        where_clause = " AND ".join(conditions)
-        sql = f"SELECT i.id {from_clause} WHERE {where_clause}"
-
-        # raw: built from the project's rules, with NOT EXISTS on what blocks a ticket
-        rows = await execute_raw(sql, params)
-        if not rows:
-            return []
-
-        issue_ids = [r["id"] for r in rows]
-        issues = await OxydeIssue.objects.filter(
-            id__in=issue_ids,
-        ).join("creator").prefetch("labels").all()
-
-        issues.sort(key=issue_lists.by_priority)
-        return issues[:limit]
 
     # Comment operations
     async def create_comment(
