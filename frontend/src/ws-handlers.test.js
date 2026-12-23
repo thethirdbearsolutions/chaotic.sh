@@ -125,6 +125,7 @@ vi.mock('./inbox.js', () => ({
     refreshInboxUnreadCount: vi.fn(),
     isInboxEventAlreadyApplied: vi.fn(() => false),
     recordInboxEvent: vi.fn(),
+    refreshOpenAsk: vi.fn(),
 }));
 
 import { getIssues, setIssues, getDetailNavContext, setDetailNavContext, getCurrentUser, getCurrentView, getCurrentDetailIssue } from './state.js';
@@ -138,7 +139,7 @@ import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './i
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, noteSprintChanged } from './documents.js';
 import { forgetCachedIssue } from './issue-tooltip.js';
 import { loadEpics } from './epics.js';
-import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent } from './inbox.js';
+import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent, refreshOpenAsk } from './inbox.js';
 import { navigateTo } from './router.js';
 import { showToast } from './ui.js';
 import { api } from './api.js';
@@ -233,6 +234,15 @@ describe('ws-handlers.js', () => {
             rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'epic-1' } });
             await vi.advanceTimersByTimeAsync(DETAIL_REFRESH_DELAY_MS * 2);
             expect(refreshEpic).not.toHaveBeenCalled();
+        });
+
+        it('looks again for the open Inbox row\'s question on a comment, only in the Inbox (CHT-2398)', () => {
+            getCurrentView.mockReturnValue('board');
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'i-1' } });
+            expect(refreshOpenAsk).not.toHaveBeenCalled();
+            getCurrentView.mockReturnValue('inbox');
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'i-1' } });
+            expect(refreshOpenAsk).toHaveBeenCalledWith('i-1');
         });
 
         it('coalesces a burst into one refresh', async () => {
