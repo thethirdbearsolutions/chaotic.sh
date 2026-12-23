@@ -13,9 +13,14 @@ def _imports(name: str) -> set[str]:
     found = set()
     for node in ast.walk(ast.parse((SERVICES / f"{name}.py").read_text())):
         if isinstance(node, ast.ImportFrom):
-            found |= {node.module or "", *(alias.name for alias in node.names)}
+            names = {alias.name for alias in node.names}
+            # Through the package, `services.IssueService` would go unseen.
+            assert not names & {"services", "*"}
+            found |= {node.module or "", *names}
         elif isinstance(node, ast.Import):
-            found |= {alias.name for alias in node.names}
+            names = {alias.name for alias in node.names}
+            assert "app.services" not in names
+            found |= names
     return {name.split(".")[-1] for name in found}
 
 

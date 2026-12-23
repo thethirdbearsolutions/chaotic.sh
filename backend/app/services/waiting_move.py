@@ -42,8 +42,9 @@ as sprint_rotation is for a sprint that waits.
     ended               nothing. Asking again opens another.
 
 A ticket started ahead of its review is not a request: the mark is on the
-attestation (claim_review). When the review is rejected, `undo_claim` puts
-the ticket back in todo and calls its requests off.
+attestation (claim_review). When the review is rejected, `undo_claim` calls
+its requests off and puts work under way back in todo. A closed ticket only
+stops counting as claimed.
 
 Settled and ended look the same in the row: `cleared_at` is set. Only the
 activity tells them apart, and it has nothing to say of `settle_orphans` or
