@@ -395,16 +395,19 @@ class TestCommentCrossRef:
     """Cover cross-reference failure on comment create."""
 
     async def test_comment_cross_ref_failure_silenced(
-        self, client, auth_headers, test_issue
+        self, client, auth_headers, test_issue, monkeypatch, caplog,
     ):
-        """Cross-reference failure on comment is silenced (lines 995-996)."""
-        # Create a comment with references (cross-ref may or may not find targets, either way)
+        """The comment stands when linking what it names fails."""
+        async def fails(*args, **kwargs):
+            raise RuntimeError("no room")
+        monkeypatch.setattr("app.services.issue_relations.create_cross_references", fails)
         response = await client.post(
             f"/api/issues/{test_issue.id}/comments",
             headers=auth_headers,
             json={"content": "References PROJ-999 which doesn't exist"},
         )
         assert response.status_code == 201
+        assert "Failed to create cross-references" in caplog.text
 
 
 # === api/issues.py: Batch update multi-team check (line 455) ===

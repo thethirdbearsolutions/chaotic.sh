@@ -3,18 +3,19 @@ import './style.css';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, toast, token, useData, write } from './data.ts';
-import { COMMANDS, current, draft, keepDraft, onKey, onPointer, onRelease, targets } from './commands.tsx';
+import { COMMANDS, matter, current, draft, keepDraft, onKey, onPointer, onRelease, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
-import { acted, arrive, go, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
+import { acted, inFront, arrive, go, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
 
 function App() {
     const version = useData();
+    useLayoutEffect(() => inFront(matter()));
     // A question may have been waiting for what was open to close.
     useEffect(nextAsk);
     const w = where();
@@ -157,7 +158,7 @@ for (const is of ['keydown', 'mousedown', 'click', 'popstate']) addEventListener
 // A list that moves under a mouse at rest isn't.
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) acted(); }, true);
 addEventListener('popstate', arrive);
-addEventListener('mouseup', onRelease, true);
+for (const is of ['mouseup', 'dragend']) addEventListener(is, onRelease, true);
 addEventListener('keydown', pressed, true);
 addEventListener('keydown', onKey);
 addEventListener('pointerdown', onPointer, true);

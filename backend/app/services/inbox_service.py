@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 from oxyde import IntegrityError, execute_raw
 
+from app.auth.authorize import authorize
 from app.db.transactions import atomic, on_commit, on_commit_collect
 from app.enums import InboxEntryKind, TeamRole
 from app.oxyde_models.document import OxydeDocument
@@ -898,8 +899,24 @@ class InboxService:
             await entry.save(update_fields={"read_at", "updated_at"})
         return entry
 
+    async def put_away(self, entry: OxydeInboxEntry) -> OxydeInboxEntry:
+        """Archive an entry of whoever asks, once their credential's policy
+        allows it, and take it off their other screens."""
+        from app.websocket import broadcast_inbox_event
+
+        await authorize("inbox.update")
+        entry = await self.archive(entry)
+        try:
+            await broadcast_inbox_event(entry.team_id, "archived", {
+                "id": entry.id, "recipient_user_id": entry.recipient_user_id,
+            }, recipient_user_id=entry.recipient_user_id)
+        except Exception:
+            logger.warning("Failed to broadcast inbox archived for user=%s", entry.recipient_user_id, exc_info=True)
+        return entry
+
     async def archive(self, entry: OxydeInboxEntry) -> OxydeInboxEntry:
-        """Archive an entry (CHT-1316): it leaves the inbox list + unread
+        """Save an entry as archived, asking nothing and telling nobody:
+        `put_away` does (CHT-1316). It leaves the inbox list + unread
         count. Archiving implies handled, so also mark it read if it wasn't."""
         if entry.archived_at is None:
             now = datetime.now(timezone.utc)

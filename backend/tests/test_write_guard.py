@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 from oxyde.exceptions import ManagerError
 
-from app.api import deps, issues
+from app.api import deps
 from app.db import write_guard
 from app.db.write_guard import UnauthorizedWrite, is_write, serving, system_work
+from app.services import issue_comments
 from app.oxyde_models.issue import OxydeIssueComment
 from app.oxyde_models.team import OxydeTeam
 
@@ -123,7 +124,7 @@ def forgets(expected, monkeypatch):
     async def nothing(*args, **kwargs):
         pass
     from app.mcp_server import backend
-    monkeypatch.setattr(issues, "authorize", nothing)
+    monkeypatch.setattr(issue_comments, "authorize", nothing)
     monkeypatch.setattr(deps, "refuse_by_policy", nothing)
     monkeypatch.setattr(backend, "refuse_by_policy", nothing)
 

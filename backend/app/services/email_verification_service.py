@@ -5,7 +5,7 @@ was enough to join a team as anyone: sign up as the invited address,
 accept. A person now proves they receive mail at their account's
 address by entering a six-digit code the server mailed there, and with
 SMTP configured, accepting an invitation requires that proof
-(``app.api.teams.accept_invitation``).
+(``app.services.invitations.accept``).
 
 Rules:
 
@@ -89,7 +89,7 @@ _KEY_PURPOSE = b"chaotic-email-verification"
 def log_invitation_gate() -> None:
     """Say once, at startup, whether accepting an invitation requires a
     verified address on this server (it does exactly when SMTP is
-    configured; see app.api.teams.accept_invitation)."""
+    configured; see app.services.invitations.accept)."""
     if EmailService().is_configured():
         logger.info(
             "Invitation email-verification gate: ACTIVE (SMTP configured); "
@@ -165,12 +165,14 @@ class VerificationRefused(Exception):
         return {"error_code": self.error_code, "message": self.message}
 
 
-UNAVAILABLE = VerificationRefused(
+# What a VerificationRefused is made of. Not one kept and raised again: each
+# raise adds to an exception's traceback, which holds on to every caller's rows.
+UNAVAILABLE = (
     409, "email_verification_unavailable",
     "Email verification is unavailable: this server has no SMTP configured, so it cannot send a code.",
 )
 # The admin-issued code (CHT-1828) without SMTP: nothing to verify for.
-CODE_NOT_NEEDED = VerificationRefused(
+CODE_NOT_NEEDED = (
     409, "email_verification_unavailable",
     "This server has no SMTP configured, so accepting an invitation does not "
     "require a verified address and no code is needed.",
@@ -286,7 +288,7 @@ class EmailVerificationService:
         if user.email_verified_at is not None:
             raise VerificationRefused(409, "email_already_verified", "Your email address is already verified.")
         if not self.email.is_configured():
-            raise UNAVAILABLE
+            raise VerificationRefused(*UNAVAILABLE)
 
         now = _now()
         email_hash = hash_email(user.email)
@@ -405,7 +407,7 @@ class EmailVerificationService:
         needs a verified address), 429 over the limit.
         """
         if not self.email.is_configured():
-            raise CODE_NOT_NEEDED
+            raise VerificationRefused(*CODE_NOT_NEEDED)
 
         now = _now()
         codes = OxydeEmailVerificationCode.objects

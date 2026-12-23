@@ -15,6 +15,7 @@ from app.enums import InboxEntryKind
 from app.config import get_settings
 from app.main import app
 from app.oxyde_models.api_key import OxydeAPIKey
+from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssueComment
 from app.oxyde_models.project import OxydeProject
@@ -111,6 +112,9 @@ async def test_joining_with_a_mailed_code_verifies_the_account_too(send, monkeyp
         path, body = f"/teams/invitations/{token}/accept", {"code": "123456"}
         for action in ("team.join", "account.manage"):
             _refused(await send(_without(action), "POST", path, body), action)
+        # Only a mailed code verifies anything: with none, that isn't asked.
+        none = await send(_without("account.manage"), "POST", path, {})
+        assert none.json()["detail"]["error_code"] == "email_unverified", none.text
         # Allowed both, it is only the wrong code.
         wrong = await send(_without("issue.delete"), "POST", path, body)
         assert wrong.json()["detail"]["error_code"] == "invalid_verification_code", wrong.text
@@ -153,14 +157,22 @@ async def test_telling_owners_is_a_comment_on_that_ticket(send, test_project, te
     assert told.is_success, told.text
 
 
-async def test_a_reply_from_the_inbox_is_a_comment_and_archives(send, test_user, test_user2, test_team, test_issue):  # noqa: F811
-    comment = await OxydeIssueComment.objects.create(issue_id=test_issue.id, author_id=test_user2.id, content="hi")
+@pytest.mark.parametrize("kind", ["ticket", "document"])
+async def test_a_reply_from_the_inbox_is_a_comment_and_archives(send, test_user, test_user2, test_team, test_issue, kind):  # noqa: F811
+    if kind == "ticket":
+        comments, on, action = OxydeIssueComment, {"issue_id": test_issue.id}, "comment.create"
+    else:
+        document = await OxydeDocument.objects.create(
+            team_id=test_team.id, project_id=test_issue.project_id, author_id=test_user.id, title="Plan", content="x")
+        comments, on, action = OxydeDocumentComment, {"document_id": document.id}, "doc.comment"
+    comment = await comments.objects.create(**on, author_id=test_user2.id, content="hi")
+    named = {"comment_id": comment.id} if kind == "ticket" else {}
     entry = await OxydeInboxEntry.objects.create(
         recipient_user_id=test_user.id, kind=InboxEntryKind.MENTION, team_id=test_team.id,
-        project_id=test_issue.project_id, issue_id=test_issue.id, comment_id=comment.id, actor_user_id=test_user2.id, title="t")
-    for action in ("comment.create", "inbox.update"):
-        _refused(await send(_without(action), "POST", f"/inbox/{entry.id}/reply", {"note": "x"}), action)
-    assert len(await OxydeIssueComment.objects.filter(issue_id=test_issue.id).all()) == 1
+        project_id=test_issue.project_id, **on, **named, actor_user_id=test_user2.id, title="t")
+    for denied in (action, "inbox.update"):
+        _refused(await send(_without(denied), "POST", f"/inbox/{entry.id}/reply", {"note": "x"}), denied)
+    assert len(await comments.objects.filter(**on).all()) == 1
     assert (await OxydeInboxEntry.objects.get(id=entry.id)).archived_at is None
     done = await send(_without(), "POST", f"/inbox/{entry.id}/reply", {"note": "x"})
     assert done.is_success, done.text

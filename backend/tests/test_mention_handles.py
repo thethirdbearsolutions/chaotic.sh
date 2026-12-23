@@ -657,16 +657,14 @@ class TestMentionWarnings:
     async def test_rest_comment_carries_warnings_and_the_broadcast_does_not(
         self, client, auth_headers, test_team, test_issue, test_document, test_user, monkeypatch,
     ):
-        import app.api.documents as documents_api
-        import app.api.issues as issues_api
+        from app import websocket
 
         broadcast = []
 
         async def capture(team_id, action, payload, *, project_id):
             broadcast.append(payload)
 
-        monkeypatch.setattr(issues_api, "broadcast_comment_event", capture)
-        monkeypatch.setattr(documents_api, "broadcast_comment_event", capture)
+        monkeypatch.setattr(websocket, "broadcast_comment_event", capture)
         for _ in range(2):
             await _team_agent(test_team.id, "Claude Bot", parent=test_user)
 
