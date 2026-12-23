@@ -12788,6 +12788,7 @@ body.theme-light .lease-lapsed { color: #9a6700; }
     font-size: var(--font-sm);
 }
 .pace-list .btn {
+    margin: 0;
     flex: none;
     width: auto;
 }
