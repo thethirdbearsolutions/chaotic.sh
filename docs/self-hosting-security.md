@@ -170,14 +170,35 @@ still costs one bcrypt round in a worker thread. Prefixes are shown only
 to the key's owner, so this needs a leaked prefix, and it ends the moment
 the real key is used once (or the key is rotated). Password login
 (`/api/auth/login`) still uses bcrypt on purpose (passwords are
-low-entropy) and remains the one endpoint where request-rate limiting
-matters. **Decision (CHT-1369):
-the backend does not rate-limit; put that at the reverse proxy** (e.g.
-nginx `limit_req` on `/api/auth/` and `/mcp`, or Caddy's `rate_limit`),
-which sees the real client IP, survives restarts, and covers `/health`
-too. An in-process per-IP counter behind a proxy would see one IP for
-everyone; a per-key-prefix counter would let an attacker lock a real key
-out with wrong guesses.
+low-entropy), and the server limits how often it may fail (next section).
+**Any other request-rate limit belongs at the reverse proxy** (CHT-1369;
+e.g. nginx `limit_req` on `/api/auth/` and `/mcp`, or Caddy's
+`rate_limit`), which survives restarts and covers `/health` too. A
+per-key-prefix counter would let an attacker lock a real key out with
+wrong guesses.
+
+## Guessing passwords
+
+Failed sign-ins are capped per hour (CHT-2349). Successful ones never count.
+
+- **From one source address** (an IPv4 address or an IPv6 /64):
+  `SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`, default 30.
+- **At one account, from all sources together**:
+  `SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`, default 50. A source that
+  signed in to that account in the last 30 days is exempt, so strangers
+  cannot keep the owner out of an address the owner uses. They can keep the
+  owner from signing in somewhere new while they go on guessing. API keys,
+  app sessions and browsers already signed in are not affected.
+
+Past a cap, sign-in answers 429 `sign_in_rate_limited` with `Retry-After`,
+for the right password too, and in the same words whether or not the account
+exists. The counts, and which sources are known, are kept in memory per
+server process, so a restart clears them.
+
+Behind a reverse proxy that does not pass on the client's address, or that
+`FORWARDED_ALLOW_IPS` does not trust, every client looks like the proxy. If
+that is a loopback address, only the cap per account applies; otherwise one
+client's 30 failures block sign-in for everyone for up to an hour.
 
 ## Signup says whether an address has an account
 

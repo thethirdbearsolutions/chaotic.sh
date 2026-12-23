@@ -18,6 +18,7 @@ from app.schemas.user import (
     UserResponse,
     is_agent_address,
 )
+from app.services import sign_in_limits
 from app.services.email_service import EmailService
 from app.services.email_verification_service import EmailVerificationService, VerificationRefused
 from app.services.signup_claim_service import SignupClaimService, check_signup_rate
@@ -93,7 +94,7 @@ async def signup(user_in: UserCreate, request: Request) -> UserResponse:
 
 @router.post("/login", response_model=Token)
 @writes("session.create")
-async def login(user_in: UserLogin):
+async def login(user_in: UserLogin, request: Request):
     """Login and get access token.
 
     401 "Incorrect email or password" for a wrong address or password.
@@ -101,6 +102,13 @@ async def login(user_in: UserLogin):
     ``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``
     instead, decided on the address's shape alone: agents sign in with an
     API key, never a password (CHT-2195).
+
+    429 ``sign_in_rate_limited`` (Retry-After) after too many failures in
+    an hour, even with the right password: past
+    ``SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`` (default 30) from one source
+    address, or ``SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`` (default 50)
+    at one account from anywhere it has not signed in from lately. It says
+    nothing about whether the account exists (CHT-2349).
     """
     if is_agent_address(user_in.email):
         raise HTTPException(
@@ -113,10 +121,18 @@ async def login(user_in: UserLogin):
             },
             headers={"WWW-Authenticate": "Bearer"},
         )
-    user_service = UserService()
-
-    user = await user_service.authenticate(user_in.email, user_in.password)
-    if not user:
+    try:
+        attempt = sign_in_limits.Attempt(user_in.email, request.client.host if request.client else None)
+    except VerificationRefused as refused:
+        raise _refusal(refused) from refused
+    try:
+        user = await UserService().authenticate(user_in.email, user_in.password)
+    except BaseException:  # nothing was learned about the password
+        attempt.take_back()
+        raise
+    if user:
+        attempt.succeeded()
+    else:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",

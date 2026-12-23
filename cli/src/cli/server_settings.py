@@ -77,6 +77,15 @@ KNOWN: dict[str, Setting] = {
         "Most sign-ups this server accepts from one source address (an IPv4 address or an IPv6 /64) in an "
         "hour, new or already-registered address alike. Past it, signup answers 429. Behind a reverse proxy "
         "it counts per client only if FORWARDED_ALLOW_IPS trusts the proxy to name the client."),
+    "SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR": Setting(
+        "count", "30",
+        "Most failed password sign-ins from one source address (an IPv4 address or an IPv6 /64) in an hour. "
+        "Past it, sign-in answers 429. Behind a reverse proxy it counts per client only if "
+        "FORWARDED_ALLOW_IPS trusts the proxy to name the client."),
+    "SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR": Setting(
+        "count", "50",
+        "Most failed password sign-ins at one account in an hour, from all addresses together. Past it, only "
+        "an address that signed in to the account in the last 30 days still can."),
     "CHAOTIC_ATTACHMENTS_DIR": Setting(
         "text", "",
         "Where the server keeps attachment files. Empty: attachments/ beside the database. "
