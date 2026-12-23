@@ -78,6 +78,7 @@ ROUTES_NOT_FOR_THE_CLIENT = {
     # /invite/<token> link shows before sign-in. The CLI accepts a token
     # directly (`chaotic team accept`) and has nothing to preview.
     ("GET", "/api/teams/invitations/{token}"): "invitation preview: the /invite/<token> page (frontend)",
+    ("GET", "/api/users/{user_id}/looks-after"): "a profile's \"Looks after\" section (CHT-2454); the CLI reads a project's owners with `owner show`",
     # Issue query vocabulary (CHT-1783): for the web query builder's row
     # editors (CHT-1746, not built yet). The CLI sends `--where` text and
     # reads the server's 400s; docs/issue-query.md is its reference.

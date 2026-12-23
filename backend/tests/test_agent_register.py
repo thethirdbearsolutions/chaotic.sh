@@ -565,7 +565,7 @@ class TestRegisterOnly:
             "list_ready_issues", "list_relations", "list_rituals", "list_sprints", "list_sub_issues",
             "query_issues", "list_attachments", "read_local_file",
             "list_transactions", "server_info", "get_team_roster", "get_quota",
-            "get_pace",
+            "get_pace", "list_owners",
         }
 
     def test_every_authenticated_route_is_classified(self):
