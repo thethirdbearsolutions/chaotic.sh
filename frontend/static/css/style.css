@@ -7572,6 +7572,30 @@ body.theme-light .segmented-btn.active {
     overflow-x: auto;
 }
 
+.inbox-reply-text {
+    display: block;
+    width: 100%;
+    max-width: 720px;
+    min-height: 60px;
+    padding: var(--space-md);
+    font: inherit;
+    font-size: var(--font-md);
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    resize: vertical;
+    field-sizing: content;
+    max-height: 40vh;
+}
+.inbox-reply-gone { margin: 4px 0 0; font-size: 12px; color: var(--text-secondary); }
+.inbox-reply-gone:empty { display: none; }
+
+.inbox-reply-text:focus {
+    outline: none;
+    border-color: var(--accent-color);
+}
+
 .inbox-action-bar {
     display: flex;
     flex-wrap: wrap;
@@ -7685,7 +7709,8 @@ form[data-action="save-profile"] .form-error {
     flex-wrap: wrap;
 }
 
-/* Phones: two lines (meta over title), the excerpt drops. */
+/* Phones: meta, then the title and who said what, two lines each at most
+   (CHT-2394), so a row can be judged without opening it. */
 @media (max-width: 768px) {
     .inbox-row {
         padding: 8px 12px;
@@ -7705,14 +7730,28 @@ form[data-action="save-profile"] .form-error {
     .inbox-row-avatar { grid-row: 1 / span 2; align-self: center; }
     .inbox-row-header { grid-column: 3; }
     .inbox-row-text { grid-column: 3; display: block; }
-    .inbox-row-title {
-        display: block;
+    .inbox-row-title,
+    .inbox-row-body {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
         max-width: none;
-        white-space: nowrap;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
-    .inbox-row-body { display: none; }
+    .inbox-row-body { margin-top: 2px; }
+    /* Open, it is the heading: all of it. */
+    .inbox-row-expanded .inbox-row-title { -webkit-line-clamp: none; }
+    /* iOS zooms the page into a field with smaller text. */
+    .inbox-reply-text { font-size: 16px; }
     .inbox-row-expanded-panel { margin-left: 0; margin-top: 8px; }
-    .inbox-row-meta { padding-top: 2px; }
+    /* Time over archive: a narrow column leaves the text its width. */
+    .inbox-row-meta { padding-top: 2px; flex-direction: column-reverse; align-items: flex-end; gap: 0; }
+    .inbox-row-time { min-width: 0; }
+    /* Open, the panel takes the whole width, under the time. */
+    .inbox-row-expanded { position: relative; }
+    .inbox-row-expanded .inbox-row-meta { position: absolute; top: 8px; right: 12px; min-height: 0; }
+    .inbox-row-expanded .inbox-row-header { padding-right: 72px; }
     .inbox-header { align-items: stretch; }
     .inbox-row-header { width: auto; }
     /* Phones keep one-tap archive; mark read stays in the expanded row. */
@@ -11095,6 +11134,8 @@ body.theme-light {
 @media (max-width: 600px) {
     /* The composer is on this screen; the + button would cover the gate. */
     body:has(#issue-detail-view:not(.hidden)) .mobile-fab { display: none; }
+    /* It would cover an open Inbox row's buttons (CHT-2393). */
+    body:has(#inbox-view:not(.hidden) .inbox-row-expanded) .mobile-fab { display: none; }
 }
 .timeline-comment .comment-header .comment-date::before { content: '· '; }
 

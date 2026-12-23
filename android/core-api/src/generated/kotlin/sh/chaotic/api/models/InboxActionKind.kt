@@ -36,7 +36,7 @@ import kotlinx.serialization.encoding.Encoder
 /**
  * A one-call action an inbox entry offers its recipient (CHT-1607).
  *
- * Values: approve,reject,mark_read,archive,unknown_default_open_api
+ * Values: approve,reject,mark_read,archive,reply,unknown_default_open_api
  */
 @Serializable(with = InboxActionKindSerializer::class)
 enum class InboxActionKind(val value: kotlin.String) {
@@ -52,6 +52,9 @@ enum class InboxActionKind(val value: kotlin.String) {
 
     @SerialName(value = "archive")
     archive("archive"),
+
+    @SerialName(value = "reply")
+    reply("reply"),
 
     @SerialName(value = "unknown_default_open_api")
     unknown_default_open_api("unknown_default_open_api");

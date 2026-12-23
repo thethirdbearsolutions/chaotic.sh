@@ -840,6 +840,13 @@ export class ApiClient {
         return this.request('POST', `/inbox/${entryId}/archive`, {});
     }
 
+    // Posts `note` where the entry's mention was made and archives the entry
+    // (CHT-2393). The key makes a resend after a lost answer post it once.
+    async replyInbox(entryId, note, { idempotencyKey } = {}) {
+        const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : null;
+        return this.request('POST', `/inbox/${entryId}/reply`, { note }, { headers });
+    }
+
     async markAllInboxRead(teamId) {
         return this.request('POST', `/inbox/mark-all-read?team_id=${teamId}`, {});
     }

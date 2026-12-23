@@ -9,11 +9,13 @@ from datetime import datetime, timedelta, timezone
 from app.auth.access import Access, is_registrar, reads, scopes_permit, writes
 from app.api.paging import MAX_PAGE_NUMBER
 from app.api.idempotency import IdempotentRoute, idempotent
-from app.api.deps import CurrentPrincipal, CurrentUser
+from app.api.deps import CurrentPrincipal, CurrentUser, confined_project_id
 from app.enums import ApprovalMode, InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
 from app.schemas.inbox import (
     InboxEntryAction,
     InboxEntryResponse,
+    InboxReplyCreate,
+    InboxReplyResponse,
     InboxSyncResponse,
     MarkAllReadResponse,
     UnreadCountResponse,
@@ -84,6 +86,7 @@ _DECIDABLE = set(_APPROVE) | {InboxEntryKind.SPRINT_RITUAL}
 def _actions(
     entry: OxydeInboxEntry, state: InboxEntryState, *, can_decide: bool,
     ritual_mode: tuple[ApprovalMode, bool] | None = None, decide_archived: bool = False,
+    can_answer: bool = True,
 ) -> list[InboxEntryAction]:
     """The calls the recipient can make on this entry (CHT-1607). A
     tombstone offers none. Approve and reject appear only on an open gate
@@ -106,10 +109,20 @@ def _actions(
         # still hold it, so archive stays possible.
         return [InboxEntryAction(kind=InboxActionKind.ARCHIVE, path=f"/api/inbox/{entry.id}/archive")]
     actions = _decision_actions(entry, can_decide, ritual_mode)
+    if can_answer and _can_reply(entry):
+        actions.append(InboxEntryAction(
+            kind=InboxActionKind.REPLY, path=f"/api/inbox/{entry.id}/reply", note=InboxActionNote.REQUIRED,
+        ))
     if entry.read_at is None:
         actions.append(InboxEntryAction(kind=InboxActionKind.MARK_READ, path=f"/api/inbox/{entry.id}/read"))
     actions.append(InboxEntryAction(kind=InboxActionKind.ARCHIVE, path=f"/api/inbox/{entry.id}/archive"))
     return actions
+
+
+def _can_reply(entry: OxydeInboxEntry) -> bool:
+    """A mention asks something of its reader, and there is a ticket or a
+    document to answer on (CHT-2393)."""
+    return entry.kind == InboxEntryKind.MENTION and bool(entry.issue_id or entry.document_id)
 
 
 def _decision_actions(
@@ -138,7 +151,9 @@ def _decision_actions(
             note = InboxActionNote.REQUIRED if note_required else InboxActionNote.OPTIONAL
         actions.append(InboxEntryAction(
             kind=InboxActionKind.APPROVE,
-            path=f"/api/rituals/{entry.ritual_id}/{segment}?project_id={entry.project_id}", note=note,
+            # No ?project_id=: the route reads it off the ritual, and the
+            # phone app refuses an action path with a query (CHT-2364).
+            path=f"/api/rituals/{entry.ritual_id}/{segment}", note=note,
         ))
     return actions
 
@@ -155,7 +170,9 @@ async def _build_responses(
     users are principal summaries loaded in one batch (CHT-1500), and the
     admin check is one query (CHT-1607)."""
     inbox_service = InboxService()
-    issues, documents = await inbox_service.resolve_display_fields(entries)
+    issues, documents = await inbox_service.resolve_display_fields(
+        entries, confined_to=confined_project_id(viewer),
+    )
     principals = await load_principals(e.source_user_id for e in entries)
     decide_teams: set[str] = set()
     if may_write and not viewer.is_agent:
@@ -163,12 +180,13 @@ async def _build_responses(
             e.team_id for e in entries
             if e.kind in _DECIDABLE and e.recipient_user_id == viewer.id
         })
-    ritual_modes = await inbox_service.sprint_ritual_modes(entries)
+    rituals = await inbox_service.rituals_by_id(entries)
 
     def one(entry: OxydeInboxEntry) -> InboxEntryResponse:
         state = _state(entry)
         issue = issues.get(entry.issue_id) if entry.issue_id else None
         document = documents.get(entry.document_id) if entry.document_id else None
+        ritual = rituals.get(entry.ritual_id) if entry.ritual_id else None
         source_user = principals.get(entry.source_user_id) if entry.source_user_id else None
         return InboxEntryResponse(
             id=entry.id,
@@ -178,9 +196,11 @@ async def _build_responses(
             project_id=entry.project_id,
             issue_id=entry.issue_id,
             issue_identifier=issue.identifier if issue else None,
+            issue_title=issue.title if issue else None,
             document_id=entry.document_id,
             document_title=document.title if document else None,
             ritual_id=entry.ritual_id,
+            ritual_name=ritual.name if ritual else None,
             # An id that names no one (its account deleted before CHT-1540
             # cleared such ids) is not sent: a client would offer to
             # reassign the issue back to it.
@@ -199,8 +219,9 @@ async def _build_responses(
             actions=_actions(
                 entry, state,
                 can_decide=entry.recipient_user_id == viewer.id and entry.team_id in decide_teams,
-                ritual_mode=ritual_modes.get(entry.ritual_id) if entry.ritual_id else None,
+                ritual_mode=(ritual.approval_mode, bool(ritual.note_required)) if ritual else None,
                 decide_archived=decide_archived,
+                can_answer=bool(issue or document),
             ) if may_write else [],
         )
 
@@ -412,6 +433,57 @@ async def archive_inbox_entry(
     except Exception:
         pass
     return await _build_response(entry, current_user, principal)
+
+
+@router.post("/{entry_id}/reply", response_model=InboxReplyResponse)
+@writes("comment.create", "doc.comment", "inbox.update")
+@idempotent
+async def reply_to_inbox_entry(
+    entry_id: str, reply_in: InboxReplyCreate, current_user: CurrentUser, principal: CurrentPrincipal,
+) -> InboxReplyResponse:
+    """Answer a mention from the inbox (CHT-2393): post `note` as a comment
+    on the ticket or document it was made on, and archive the entry.
+
+    The comment opens with an @mention of whoever is being answered,
+    unless the text already has one, so the answer reaches them. Same
+    guards as the archive endpoint, then those of commenting there. Send
+    an Idempotency-Key, so a retry never posts the answer twice. An entry
+    already archived is a 409: answering archives it, so it may have been
+    answered from another device, or by a request whose response was lost.
+    """
+    from app.api.documents import create_comment as comment_on_document
+    from app.api.issues import create_comment as comment_on_issue
+    from app.schemas.document import DocumentCommentCreate
+    from app.schemas.issue import IssueCommentCreate
+
+    inbox_service = InboxService()
+    entry = await inbox_service.get_by_id(entry_id)
+    if (
+        not entry
+        or entry.recipient_user_id != current_user.id
+        or not await inbox_service.is_member_of_entry_team(current_user.id, entry)
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inbox entry not found")
+    if not _can_reply(entry):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only a mention can be replied to from the inbox",
+        )
+
+    if entry.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This was already answered or archived. Look at its comments before you answer again there.",
+        )
+
+    content = await inbox_service.reply_text(entry, reply_in.note.strip())
+    if entry.issue_id:
+        comment = await comment_on_issue(entry.issue_id, IssueCommentCreate(content=content), current_user)
+    else:
+        comment = await comment_on_document(entry.document_id, DocumentCommentCreate(content=content), current_user)
+    archived = await archive_inbox_entry(entry_id, current_user, principal)
+    return InboxReplyResponse(
+        comment_id=comment.id, content=comment.content, warnings=comment.warnings, entry=archived,
+    )
 
 
 @router.post("/mark-all-read", response_model=MarkAllReadResponse)

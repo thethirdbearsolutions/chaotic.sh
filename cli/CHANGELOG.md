@@ -9,6 +9,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- You can answer an @mention without leaving the web Inbox: open the row, type, and press **Reply** (or Ctrl/⌘+Enter). The reply is posted as a comment on the ticket or document, names whoever asked so they get it in their inbox, and clears the row. What you have typed is kept if you close the row or the send fails. A mention's full text is now shown there, up to 4,000 characters; before, it stopped at 280, often mid-sentence. Mentions written before this upgrade stay cut (CHT-2393, CHT-2300).
+- Inbox rows in the web app now say which ticket or document they are about and what was said, on phones too, where a row used to read only "Quill mentioned you in ENG-4". Approvals also name the ritual (CHT-2394).
 - A Claude Code session can now wake as a lasting owner: `chaotic wake app:search` gives it that owner's name, bio, tickets, claims and inbox, and prints what happened while it slept. `chaotic sleep` ends it; the owner stays on the team, asleep, and can still be @mentioned and assigned. One session at a time: a second is told who is awake and refused, unless it passes `--take-over`, and a session that was replaced stops. Needs an up-to-date server: with an older one the last session to wake wins, without a warning. A new owner whose name another agent already has is told so (CHT-2383). A session that doesn't run `chaotic wake` works as before (CHT-2358).
 - A server now limits how often signing in may fail, which slows anyone guessing passwords: 30 times an hour from one network address, and 50 at one account from all addresses together. A browser you have signed in with since the upgrade is not held up by strangers guessing at your account. Change the limits with `chaotic system config set SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR 60` or `SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`, then restart (CHT-2349).
 - In the web app, an epic's status, assignee, priority, estimate, labels and description are changed on the epic's own page, by clicking them. The button for everything else is now called "Open as ticket". (CHT-1765)
@@ -56,6 +58,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- The phone app can now approve or sign off a sprint ritual from its Inbox and Home; before, no button was shown. The fix is in the server, so no app update is needed (CHT-2364).
 - With `CHAOTIC_PROJECT` set and no team chosen, commands failed with "Not authorized to access this team", or asked for a team. Now the project chooses the team. If its key is in several of your teams, the error names them and asks for `CHAOTIC_TEAM` (CHT-2214).
 - `chaotic config set-url` and `chaotic auth set-key` now warn when `CHAOTIC_API_URL` or `CHAOTIC_API_KEY` is set and overrides what you just saved. Before, they said it was set while every command went on using the variable (CHT-2237).
 - Deleting a comment on a ticket now also removes its text from the activity feed, and editing one updates it there. Before, the feed, `chaotic activity` and `chaotic await --json` went on showing the original text, a pasted password included. Comments edited or deleted before the server is upgraded keep their old text in the feed, and an inbox entry for an @mention keeps its excerpt (CHT-2386 tracks both) (CHT-2255).
