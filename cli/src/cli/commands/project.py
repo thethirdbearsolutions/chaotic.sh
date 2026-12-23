@@ -315,7 +315,7 @@ def register(cli):
         if ready_statuses and updated.get("ready_statuses") != ready_statuses:
             ignored.append("--ready-statuses")
         if "never_ready_labels" in data and "never_ready_labels" not in updated:
-            ignored.append("--never-ready-label")
+            ignored.append("--never-ready-label" if never_ready_labels else "--no-never-ready-labels")
         if ignored:
             # An older server ignores a field it does not know.
             others = " Other changes were saved." if len(data) > len(ignored) else ""

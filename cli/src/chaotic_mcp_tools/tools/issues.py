@@ -39,7 +39,7 @@ from ..errors import (
 )
 from ..estimates import off_scale_warning
 from ..quota import ASK_AGENT, quota_line
-from ..ready import count_wheres, keeps_labels_out, nothing_ready_message, todo_only
+from ..ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
 from ..shapes import (
     COMPACT_ISSUE_FIELDS,
     DETAIL_ISSUE_DESC,
@@ -917,6 +917,10 @@ async def issue_start(
 ) -> dict:
     """Claim an issue: assign it to yourself and move it to in_progress.
 
+    Refused while the issue has one of its project's `never_ready_labels`
+    (see project_list). Leave the label to whoever decides: don't take it
+    off yourself to get past this.
+
     Equivalent to `chaotic issue start` (itself an alias for `issue
     claim`). Re-claiming a ticket you already hold extends the lease.
 
@@ -1046,9 +1050,11 @@ async def _nothing_ready(
             projects = [await backend.get_project(project_id)]
         else:
             projects = await backend.list_projects(team_id, 1000)
+        everywhere = projects
         projects = [p for p in projects if todo_only(p)]
         if not projects:
-            return {}
+            said = labels_message(everywhere)
+            return {"message": said} if said else {}
         if not project_id:
             ids = [p["id"] for p in projects]
         totals = {"todo": 0, "backlog": 0}

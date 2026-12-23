@@ -3,14 +3,19 @@
 ``never_ready_labels`` names labels: a ticket with one is in no ready list
 and nobody can start it until the label is taken off.
 """
+from datetime import datetime, timezone
+
 import pytest
 
-from app.enums import IssueStatus, ReadyStatuses
+from app.enums import ActivityType, ApprovalMode, IssueStatus, ReadyStatuses, RitualTrigger
 from app.mcp_server import context, tools
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueLabel
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueLabel, OxydeTicketLimbo
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
-from app.services.issue_service import IssueService
+from app.schemas.issue import IssueUpdate, LabelUpdate
+from app.schemas.ritual import RitualCreate
+from app.services.issue_service import IssueService, LabelNotReadyError
+from app.services.ritual_service import RitualService
 from .mcp_principal import api_key_principal
 from .test_ready_and_leases import _make_issue
 
@@ -100,6 +105,39 @@ class TestSetting:
             "never_ready_labels"] == []
 
 
+    async def test_a_new_project_can_have_it(self, client, auth_headers, test_project, label):
+        path, body = f"/api/teams/{test_project.team_id}/projects", {"name": "Other", "key": "OTH"}
+        r = await client.post(path, headers=auth_headers, json={**body, "never_ready_labels": ["typo"]})
+        assert r.status_code == 400 and "no label named 'typo'" in r.json()["detail"]
+        r = await client.post(path, headers=auth_headers, json={**body, "never_ready_labels": ["from-visitors"]})
+        assert r.status_code == 201 and r.json()["never_ready_labels"] == ["From-Visitors"]
+
+    @pytest.mark.parametrize("last", ["rename", "delete"])
+    async def test_overlapping_label_edits_do_not_lose_it(self, configure, label, test_project, last):
+        """Each request read the label before the other wrote."""
+        await configure(["From-Visitors"])
+        stale = await OxydeLabel.objects.get(id=label.id)
+        await IssueService().update_label(await OxydeLabel.objects.get(id=label.id), LabelUpdate(name="B"))
+        if last == "rename":
+            await IssueService().update_label(stale, LabelUpdate(name="C"))
+            assert await _stored(test_project) == '["C"]'
+        else:
+            await IssueService().delete_label(stale)
+            assert await _stored(test_project) is None
+
+    async def test_a_rename_tells_open_pages(self, client, auth_headers, configure, label, monkeypatch):
+        from app.api import labels
+        sent = []
+
+        async def _sent(team_id, event, data, *, project_id):
+            sent.append((event, data["never_ready_labels"], project_id))
+        monkeypatch.setattr(labels, "broadcast_project_event", _sent)
+        project = await configure(["From-Visitors"])
+        for body in ({"name": "B"}, {"color": "#000000"}):
+            assert (await client.patch(f"/api/labels/{label.id}", headers=auth_headers, json=body)).status_code == 200
+        assert sent == [("updated", ["B"], project["id"])]
+
+
 class TestReady:
     async def test_out_of_every_list_until_the_label_goes(
         self, client, auth_headers, test_project, label, held, free, configure, ready,
@@ -122,6 +160,28 @@ class TestReady:
             f"/api/projects/{r.json()['id']}", headers=auth_headers, json={"never_ready_labels": ["From-Visitors"]})
         assert r.status_code == 200
         assert await ready(f"teams/{test_project.team_id}") == {"held"}
+
+
+    async def test_the_labels_are_read_once_not_per_ticket(self, configure, held, test_project, monkeypatch):
+        """`issue_labels` has no index by issue: a correlated read of it
+        took seconds on a big project, the setting used or not."""
+        from app.services import issue_service
+
+        real, plans = issue_service.execute_raw, []
+
+        async def _spy(sql, params=None):
+            if "never_ready_labels" in sql:
+                plans.append([r["detail"] for r in await real(f"EXPLAIN QUERY PLAN {sql}", params)])
+            return await real(sql, params)
+        monkeypatch.setattr(issue_service, "execute_raw", _spy)
+        await configure(["From-Visitors"])
+        for assignee in (None, "any", held.creator_id):
+            await IssueService().list_ready_issues(project_id=test_project.id, assignee_id=assignee)
+        assert len(plans) == 3
+        for plan in plans:
+            assert any("LIST SUBQUERY" in step and "CORRELATED" not in step for step in plan), plan
+            i = next(i for i, step in enumerate(plan) if "LIST SUBQUERY" in step)
+            assert not any(" il" in step for step in plan[:i]), plan
 
 
 class TestStart:
@@ -156,6 +216,55 @@ class TestStart:
         await configure(["From-Visitors"])
         assert (await client.patch(f"/api/issues/{held.id}", headers=auth_headers, json=body)).status_code == 200
 
+    async def test_its_holder_can_take_it_up_again(
+        self, client, auth_headers, test_project, configure, held, ready,
+    ):
+        """A lapsed claim is still theirs, and nobody else's to start."""
+        await configure(["From-Visitors"])
+        await OxydeIssue.objects.filter(id=held.id).update(
+            status=IssueStatus.TODO, assignee_id=held.creator_id, claimed_at=datetime.now(timezone.utc))
+        assert await ready(mine=True) == {"held"}
+        assert await ready(include_assigned=True) == set()
+        service, issue = IssueService(), await OxydeIssue.objects.get(id=held.id)
+        with pytest.raises(LabelNotReadyError):
+            await service.update(issue, IssueUpdate(status=IssueStatus.IN_PROGRESS), user_id="someone-else")
+        r = await client.patch(f"/api/issues/{held.id}", headers=auth_headers, json={"status": "in_progress"})
+        assert r.status_code == 200, r.text
+
+    async def test_it_can_come_back_from_review(self, client, auth_headers, configure, held):
+        await configure(["From-Visitors"])
+        await OxydeIssue.objects.filter(id=held.id).update(status=IssueStatus.IN_REVIEW)
+        r = await client.patch(f"/api/issues/{held.id}", headers=auth_headers, json={"status": "in_progress"})
+        assert r.status_code == 200, r.text
+
+    @pytest.mark.parametrize("first", ["done", "in_progress"])
+    async def test_a_cleared_claim_ritual_does_not_start_it(
+        self, client, agent_headers, configure, held, test_project, first,
+    ):
+        """A close opens the claim rituals of a ticket never claimed; and a
+        claim can be waiting when the label's setting arrives."""
+        ritual = await RitualService().create(
+            RitualCreate(name="plan", prompt="Plan?", trigger=RitualTrigger.TICKET_CLAIM,
+                         approval_mode=ApprovalMode.AUTO), test_project.id)
+        if first == "done":
+            await configure(["From-Visitors"])
+        path = f"/api/issues/{held.id}"
+        r = await client.patch(path, headers=agent_headers, json={"status": first})
+        assert r.status_code == 409, r.text
+        if first != "done":
+            await configure(["From-Visitors"])
+        r = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{held.id}", headers=agent_headers, json={"note": "Planned"})
+        assert r.status_code < 300, r.text
+        after = await OxydeIssue.objects.get(id=held.id)
+        assert (after.status, after.assignee_id) == (IssueStatus.BACKLOG, None)
+        assert not await OxydeTicketLimbo.objects.filter(issue_id=held.id, cleared_at=None).exists()
+        [ended] = [a for a in await OxydeIssueActivity.objects.filter(issue_id=held.id).all()
+                   if a.activity_type == ActivityType.INTENT_CANCELED]
+        assert ended.field_name == "a label keeps it from being started"
+        # The ritual stays passed, so closing it needs nothing more.
+        assert (await client.patch(path, headers=agent_headers, json={"status": "done"})).status_code == 200
+
     async def test_not_created_in_progress_either(self, client, auth_headers, test_project, configure, label):
         await configure(["From-Visitors"])
         body = {"title": "new", "label_ids": [label.id]}
@@ -174,8 +283,9 @@ class TestMcp:
             assert [i["title"] for i in listed["issues"]] == ["free"]
             refused = await tools.issue_start(held.identifier)
             assert "removes the label" in refused["error"]["message"]
-            await OxydeProject.objects.filter(id=test_project.id).update(ready_statuses=ReadyStatuses.TODO)
             await OxydeIssue.objects.filter(id=free.id).update(status=IssueStatus.DONE)
+            assert "labelled 'From-Visitors' are left out" in (await tools.issue_ready())["message"]
+            await OxydeProject.objects.filter(id=test_project.id).update(ready_statuses=ReadyStatuses.TODO)
             await OxydeIssue.objects.filter(id=held.id).update(status=IssueStatus.TODO)
             assert "all assigned, blocked or kept out by a label" in (await tools.issue_ready())["message"]
             row = (await tools.project_list())["projects"][0]

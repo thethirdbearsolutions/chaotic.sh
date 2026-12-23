@@ -1205,7 +1205,7 @@
       }
     },
     "issue_start": {
-      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nEquivalent to `chaotic issue start` (itself an alias for `issue\nclaim`). Re-claiming a ticket you already hold extends the lease.\n\n`quota`, when present, says how fast your owner wants work here to go,\nin their words, and how their weekly AI quota stands. It never blocks:\ncarry on with this ticket and let it decide what you start after it.\nThe wish comes before the quota's numbers. Nothing measures whether it\nis kept, so don't report that it is.",
+      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nRefused while the issue has one of its project's `never_ready_labels`\n(see project_list). Leave the label to whoever decides: don't take it\noff yourself to get past this.\n\nEquivalent to `chaotic issue start` (itself an alias for `issue\nclaim`). Re-claiming a ticket you already hold extends the lease.\n\n`quota`, when present, says how fast your owner wants work here to go,\nin their words, and how their weekly AI quota stands. It never blocks:\ncarry on with this ticket and let it decide what you start after it.\nThe wish comes before the quota's numbers. Nothing measures whether it\nis kept, so don't report that it is.",
       "inputSchema": {
         "properties": {
           "attest": {

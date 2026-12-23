@@ -312,6 +312,7 @@ CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 # The reason an INTENT_CANCELED row gives when its ticket was canceled
 # (CHT-2193); the feeds show it after "Canceled the pending close".
 TICKET_CANCELED_REASON = "ticket canceled"
+NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 
 
 class ParentProjectChangedError(Exception):
@@ -1161,6 +1162,14 @@ class IssueService:
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return await is_eligible_project_member(user, project.team_id, project.id)
 
+    async def _claim_is_held(self, issue, intent_id: str | None) -> bool:
+        """Whether a never-ready label stops a cleared claim intent."""
+        intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
+        if self._may_resume(issue, intent.requested_by_id if intent else None):
+            return False
+        project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+        return bool(project and await self._never_ready_among(project, await self._label_ids_of(issue.id)))
+
     async def apply_intent_transition(
         self, issue_id: str, limbo_type: "LimboType", user_id: str,
         intent_id: str | None = None,
@@ -1195,10 +1204,19 @@ class IssueService:
         if issue.status == new_status:
             return
 
+        ended = None
         if issue.status == IssueStatus.CANCELED:
             # A canceled ticket is not claimed or closed by its rituals
             # clearing: the intent ends instead (PR #720 review 1). Covers
             # a ticket canceled while its intent was open before CHT-2193.
+            ended = TICKET_CANCELED_REASON
+        elif limbo_type == LimboType.CLAIM and await self._claim_is_held(issue, intent_id):
+            # Nor is one started that a label keeps out (CHT-2150): the
+            # label came after the intent, or a close opened it, since a
+            # ticket never claimed passes its claim rituals first. The
+            # rituals stay passed, so the close can be asked for again.
+            ended = NEVER_READY_REASON
+        if ended:
             intents = await OxydeTicketLimbo.objects.filter(
                 issue_id=issue.id, limbo_type=limbo_type,
             ).all()
@@ -1208,11 +1226,11 @@ class IssueService:
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue.id, user_id=user_id,
                     activity_type=ActivityType.INTENT_CANCELED,
-                    new_value=limbo_type.value, field_name=TICKET_CANCELED_REASON,
+                    new_value=limbo_type.value, field_name=ended,
                 )
             await self._broadcast_intent_event(
                 issue, user_id, limbo_type, ActivityType.INTENT_CANCELED,
-                extra={"reason": TICKET_CANCELED_REASON},
+                extra={"reason": ended},
             )
             return
 
@@ -1517,14 +1535,28 @@ class IssueService:
         return [r["label_id"] for r in rows]
 
     @staticmethod
-    async def _refuse_never_ready(what: str, project, label_ids: list[str]) -> None:
-        """Refuse to start a ticket that has one of its project's
-        never-ready labels (CHT-2150)."""
+    async def _never_ready_among(project, label_ids: list[str]) -> list[str]:
+        """The project's never-ready labels (CHT-2150) among these, by name."""
         never = json.loads(project.never_ready_labels or "[]")
         if not never or not label_ids:
-            return
+            return []
         labels = await OxydeLabel.objects.filter(id__in=list(label_ids)).all()
-        held = [f"'{label.name}'" for label in labels if label.name in never]
+        return [label.name for label in labels if label.name in never]
+
+    @staticmethod
+    def _may_resume(issue, user_id: str | None) -> bool:
+        """Whether moving this ticket to in progress goes on with work
+        already under way, which a never-ready label does not stop: it
+        comes back from review, or its holder, whose claim lapsed, takes
+        it up again."""
+        return issue.status == IssueStatus.IN_REVIEW or (
+            issue.claimed_at is not None and user_id is not None and issue.assignee_id == user_id
+        )
+
+    async def _refuse_never_ready(self, what: str, project, label_ids: list[str]) -> None:
+        """Refuse to start a ticket that has one of its project's
+        never-ready labels (CHT-2150)."""
+        held = [f"'{name}'" for name in await self._never_ready_among(project, label_ids)]
         if held:
             raise LabelNotReadyError(
                 f"{what} has the label {', '.join(held)}, which {project.key} keeps from being started. "
@@ -1835,9 +1867,9 @@ class IssueService:
             # Then ticket-level rituals (CHT-145)
             if new_status == IssueStatus.IN_PROGRESS and old_status != IssueStatus.IN_PROGRESS:
                 # Whoever asks, a person included: someone has to take the
-                # label off first (CHT-2150). Not under skip_ritual_check,
-                # like the assignee check below.
-                if project and not skip_ritual_check:
+                # label off first (CHT-2150). Under skip_ritual_check
+                # apply_intent_transition has asked already.
+                if project and not skip_ritual_check and not self._may_resume(issue, user_id):
                     await self._refuse_never_ready(
                         issue.identifier, project,
                         issue_in.label_ids if issue_in.label_ids is not None
@@ -2901,15 +2933,23 @@ class IssueService:
             "(i.status = 'TODO' OR (i.status = 'BACKLOG' AND p.ready_statuses != 'TODO'))",
             # Epics are containers, not startable work (finding 5).
             "i.issue_type != 'EPIC'",
-            # Nor what a label keeps out, in the projects that say so (CHT-2150).
-            """NOT EXISTS (
-                SELECT 1 FROM json_each(p.never_ready_labels) never
-                JOIN labels l ON l.name = never.value
-                JOIN issue_labels il ON il.label_id = l.id
-                WHERE il.issue_id = i.id
-            )""",
         ]
         params: list = []
+        # Nor what a label keeps out, in the projects that say so
+        # (CHT-2150). Read once, from the settings: `issue_labels` has no
+        # index by issue, so asking it per ticket is quadratic.
+        held = """i.id NOT IN (
+            SELECT il.issue_id FROM projects hp
+            JOIN json_each(hp.never_ready_labels) never
+            JOIN labels l ON l.team_id = hp.team_id AND l.name = never.value
+            JOIN issue_labels il ON il.label_id = l.id
+            JOIN issues h ON h.id = il.issue_id AND h.project_id = hp.id
+            WHERE hp.never_ready_labels IS NOT NULL AND """ + ("hp.id = ?" if project_id else "hp.team_id = ?") + ")"
+        params.append(project_id or team_id)
+        if assignee_id and assignee_id != "any":
+            # Its holder may resume what they had started (_may_resume).
+            held = f"({held} OR i.claimed_at IS NOT NULL)"
+        conditions.append(held)
         if project_id:
             conditions.append("i.project_id = ?")
             params.append(project_id)
@@ -3378,28 +3418,38 @@ class IssueService:
         """Get label by ID."""
         return await OxydeLabel.objects.get_or_none(id=label_id)
 
-    async def update_label(self, label, label_in: LabelUpdate) -> OxydeLabel:
-        """Update a label."""
+    async def update_label(self, label, label_in: LabelUpdate) -> tuple[OxydeLabel, list]:
+        """Update a label. Also returns the projects whose settings named
+        it and follow its rename."""
         update_data = label_in.model_dump(exclude_unset=True)
-        old_name = label.name
+        renamed_in: list = []
         async with atomic():
+            # Its name now, not as read before this: another rename may
+            # have landed since, and the projects hold that one (CHT-2150).
+            await self._take_relation_write_lock()
+            now = await OxydeLabel.objects.get_or_none(id=label.id)
+            old_name = now.name if now else label.name
             for field, value in update_data.items():
                 setattr(label, field, value)
             await label.save(update_fields=set(update_data.keys()))
             if label.name != old_name:
                 from app.services.project_service import ProjectService
-                await ProjectService.rename_never_ready_label(label.team_id, old_name, label.name)
+                renamed_in = await ProjectService.rename_never_ready_label(label.team_id, old_name, label.name)
         await label.refresh()
-        return label
+        return label, renamed_in
 
-    async def delete_label(self, label) -> None:
-        """Delete a label."""
+    async def delete_label(self, label) -> list:
+        """Delete a label. Returns the projects whose settings named it."""
         from app.services.project_service import ProjectService
 
         async with atomic():
+            await self._take_relation_write_lock()
+            now = await OxydeLabel.objects.get_or_none(id=label.id)
             await OxydeIssueLabel.objects.filter(label_id=label.id).delete()
             await label.delete()
-            await ProjectService.rename_never_ready_label(label.team_id, label.name, None)
+            return await ProjectService.rename_never_ready_label(
+                label.team_id, now.name if now else label.name, None,
+            )
 
     async def list_labels(
         self, team_id: str, skip: int = 0, limit: int = 100

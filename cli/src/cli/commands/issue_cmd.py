@@ -21,7 +21,7 @@ from chaotic_mcp_tools.attachments import (
     with_attachment_lines,
 )
 from chaotic_mcp_tools.tools.issues import ALREADY_ASSIGNED
-from chaotic_mcp_tools.ready import count_wheres, keeps_labels_out, nothing_ready_message, todo_only
+from chaotic_mcp_tools.ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
 from .quota_cmd import print_quota_line
@@ -416,9 +416,10 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
             projects = [_client().get_project(project_id)]
         else:
             projects = _client().get_projects(scope["team_id"], limit=1000)
+        everywhere = projects
         projects = [p for p in projects if todo_only(p)]
         if not projects:
-            return None
+            return labels_message(everywhere)
         if not project_id:
             ids = [p["id"] for p in projects]
         totals = [

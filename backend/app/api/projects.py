@@ -93,7 +93,10 @@ async def create_project(
         )
     await _validate_lead(project_in.lead_id, team_id, None)
 
-    project = await project_service.create(project_in, team_id)
+    try:
+        project = await project_service.create(project_in, team_id)
+    except UnknownLabelError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     response = ProjectResponse.model_validate(project, from_attributes=True)
     await broadcast_project_event(team_id, "created", response.model_dump(mode="json"), project_id=project.id)
     return response

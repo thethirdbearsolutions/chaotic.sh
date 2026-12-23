@@ -17521,6 +17521,15 @@
           "ready_statuses": {
             "$ref": "#/components/schemas/ReadyStatuses",
             "default": "backlog_and_todo"
+          },
+          "never_ready_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Never Ready Labels",
+            "default": []
           }
         },
         "type": "object",

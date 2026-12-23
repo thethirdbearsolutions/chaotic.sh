@@ -744,8 +744,8 @@ export class ApiClient {
         return this.request('POST', `/teams/${teamId}/labels`, data);
     }
 
-    async getLabels(teamId) {
-        return this.request('GET', `/teams/${teamId}/labels`);
+    async getLabels(teamId, { limit } = {}) {
+        return this.request('GET', `/teams/${teamId}/labels${limit ? `?limit=${limit}` : ''}`);
     }
 
     async getLabel(labelId) {

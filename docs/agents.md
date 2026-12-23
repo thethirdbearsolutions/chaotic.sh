@@ -93,8 +93,11 @@ A ticket with such a label is in no ready list, `--mine` and
 `--include-assigned` included, and `issue start`, or any other move to in
 progress, is refused for everyone, people too. Taking the label off makes
 it an ordinary ticket. That is the decision, so leave it to whoever makes
-it. Closing or canceling one still works, and work already in progress
-when the label is added goes on. Renaming the label keeps the setting,
+it. Closing or canceling one still works. Work already under way goes on:
+the ticket's holder can take it up again after a lapsed claim, and it can
+come back from review. A claim waiting on a ritual ends instead of
+starting the ticket. The label holds only the ticket it is on: an epic's
+tickets stay ready unless they have it too. Renaming the label keeps the setting,
 and deleting it drops it. The web app has it under **Estimates & Rules**
 in the project's settings. In JSON it is `never_ready_labels`, a list of
 names.

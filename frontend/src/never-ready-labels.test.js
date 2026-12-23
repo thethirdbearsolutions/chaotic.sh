@@ -25,7 +25,7 @@ beforeEach(() => {
 describe('labels never ready', () => {
     it('shows the chosen ones, escaped, and offers the others', async () => {
         await loadNeverReadyLabels('t1');
-        expect(api.getLabels).toHaveBeenCalledWith('t1');
+        expect(api.getLabels).toHaveBeenCalledWith('t1', { limit: 1000 });
         expect(el('-list').textContent).toBe('<b>ideas\u00d7');
         expect(el('-list').querySelector('button').getAttribute('aria-label')).toBe('Remove <b>ideas');
         expect(options()).toEqual(['', 'later']);
@@ -39,10 +39,18 @@ describe('labels never ready', () => {
         actions['add-never-ready-label']({ type: 'change', target: el('-add') });
         expect(names()).toEqual(['<b>ideas', 'later']);
         expect(el('-add').disabled).toBe(true);
+        expect(document.activeElement).toBe(el('-list').querySelector('button'));
         actions['remove-never-ready-label']({}, { name: '<b>ideas' });
         expect(names()).toEqual(['later']);
         expect(options()).toEqual(['', '<b>ideas']);
         expect(document.activeElement).toBe(el('-add'));
+    });
+
+    it("never offers another team's labels", async () => {
+        await loadNeverReadyLabels('t1');
+        api.getLabels.mockRejectedValue(new Error('offline'));
+        await loadNeverReadyLabels('t2');
+        expect(options()).toEqual(['']);
     });
 
     it('a failed read of the labels still shows and removes the chosen ones', async () => {
