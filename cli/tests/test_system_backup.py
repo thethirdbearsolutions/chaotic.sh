@@ -762,3 +762,298 @@ class TestConfiguredAttachmentsDir:
         from cli import server_settings as ss
         assert ss.name_problem(self.NAME) is None
         assert not ss.is_secret(self.NAME)
+
+
+class TestWhatARestoreReplacesIsKept:
+    """CHT-2499: a restore by hand loses nothing."""
+
+    @pytest.fixture
+    def restore(self, live_db, monkeypatch):
+        """The command, on a database with 50 issues, after a backup of it
+        and then the loss of all but one. Returns what it printed."""
+        from click.testing import CliRunner
+
+        db, writer = live_db
+        monkeypatch.setattr(system, "is_server_installed", lambda: True)
+        monkeypatch.setattr(system, "load_server_json", lambda: {"port": 1})
+        monkeypatch.setattr(system, "_socket_active", lambda: False)
+        monkeypatch.setattr(system, "is_port_in_use", lambda port, host="127.0.0.1": False)
+        backup = system.create_backup()
+        os.utime(backup, (1_000_000_000, 1_000_000_000))
+        writer.execute("DELETE FROM issues WHERE id > 1")
+        writer.commit()
+        writer.close()
+
+        def run(which="latest", *flags, exit_code=0):
+            result = CliRunner().invoke(system.system, ["backup", "--restore", which, *flags])
+            assert result.exit_code == exit_code, result.output
+            return result.output.replace("\n", " ")
+        run.backup, run.db = backup, db
+        return run
+
+    @staticmethod
+    def _kept():
+        return system.list_replaced()
+
+    def test_it_is_kept_and_named_and_can_go_back(self, restore):
+        import re
+
+        output = restore()
+
+        [kept] = self._kept()
+        assert _count(restore.db) == 50 and _count(kept) == 1
+        assert not list(kept.parent.glob(f"{kept.name}-*")), "one file"
+        assert str(kept) in output.replace(" ", "")
+        [stamp] = re.findall(r"chaotic system backup --restore (\S+)", output)
+
+        restore(stamp)
+
+        assert _count(restore.db) == 1
+
+    def test_the_same_restore_again_does_not_undo_the_first(self, restore):
+        restore()
+        restore()
+        assert _count(restore.db) == 50
+
+    def test_latest_is_never_what_a_restore_replaced(self, restore):
+        restore()
+        restore.backup.unlink()
+        assert "No backups found" in restore(exit_code=1)
+
+    def test_it_pushes_no_backup_out(self, restore):
+        for _ in range(4):
+            system.create_backup()
+        for _ in range(7):
+            restore(system._backup_stamp(restore.backup))
+
+        system.cleanup_old_backups()
+
+        assert restore.backup.exists()
+        assert len(self._kept()) == 5 and len(system.list_backups()) == 5
+
+    def test_an_older_cli_does_not_take_one_for_a_backup(self, restore):
+        """It would restore it as the latest, and delete a backup for it."""
+        restore()
+        assert list(restore.db.parent.glob("chaotic.db.backup-*")) == [restore.backup]
+
+    def test_the_list_says_which_they_are(self, restore):
+        from click.testing import CliRunner
+
+        restore()
+        lines = CliRunner().invoke(system.system, ["backup", "--list"]).output.splitlines()
+        assert lines[0] == "Available backups:" and "(latest)" in lines[1]
+        assert lines[2] == "Databases that a restore replaced:"
+        assert self._kept()[0].name.removeprefix("chaotic.db.") in lines[3]
+
+    @pytest.fixture
+    def full_disk(self, monkeypatch):
+        real = system.shutil.copy
+
+        def copy(src, dst):
+            if "unfinished" not in str(dst):
+                return real(src, dst)
+            Path(dst).write_bytes(b"half")
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(system.shutil, "copy", copy)
+
+    def test_if_it_cannot_be_kept_nothing_is_replaced(self, restore, full_disk):
+        before = restore.db.read_bytes()
+
+        output = restore(exit_code=1)
+
+        assert "No space left on device" in output and "--no-copy" in output
+        assert restore.db.read_bytes() == before
+        assert {p.name for p in restore.db.parent.iterdir()} == {restore.db.name, restore.backup.name}
+
+    def test_unless_told_to_go_on(self, restore, full_disk):
+        restore("latest", "--no-copy")
+        assert _count(restore.db) == 50 and not self._kept()
+
+    def test_a_damaged_database_is_kept_as_it_is(self, restore):
+        damaged = b"not a database" + restore.db.read_bytes()[14:]
+        restore.db.write_bytes(damaged)
+
+        restore()
+
+        [kept] = self._kept()
+        assert kept.read_bytes() == damaged and _count(restore.db) == 50
+
+    def test_what_sqlite_left_in_the_wal_is_kept_too(self, live_db, restore, monkeypatch):
+        """As when the disk is too full to write it into the database."""
+        writer = sqlite3.connect(restore.db)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("INSERT INTO issues (title) VALUES ('only in the WAL')")
+        writer.commit()
+        monkeypatch.setattr(system, "_database_lock_holder", lambda path: None)
+        restore()
+        writer.close()
+
+        [kept] = self._kept()
+        assert _count(kept) == 2 and not system._sidecars(kept)[0].exists()
+
+    def test_with_no_database_there_is_nothing_to_keep(self, restore):
+        restore.db.unlink()
+        restore()
+        assert _count(restore.db) == 50 and not self._kept()
+
+    def test_a_refused_restore_leaves_no_copy(self, restore):
+        restore.backup.write_bytes(restore.backup.read_bytes()[:6000])
+        assert "--even-if-damaged" in restore(exit_code=1)
+        assert not self._kept() and _count(restore.db) == 1
+
+    def test_a_damaged_backup_can_be_used_if_it_is_all_there_is(self, restore):
+        whole = restore.backup.read_bytes()
+        damaged = whole[:-4096]
+        restore.backup.write_bytes(damaged)
+
+        output = restore("latest", "--even-if-damaged")
+
+        assert "is damaged" in output
+        assert restore.db.read_bytes() == damaged == restore.backup.read_bytes()
+        assert len(self._kept()) == 1
+
+    def test_a_wal_that_could_not_be_folded_in_goes_back_too(self, restore, monkeypatch):
+        restore()
+        [kept] = self._kept()
+        # Rows that are only in the WAL of the copy.
+        writer = sqlite3.connect(kept)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("INSERT INTO issues (title) VALUES ('only in the WAL')")
+        writer.commit()
+        restore(kept.name)
+        writer.close()
+        assert _count(restore.db) == 2
+
+    def test_if_the_replacing_fails_no_copy_is_left(self, restore, monkeypatch):
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(dst) == restore.db:
+                raise OSError("read-only")
+            real(src, dst)
+        monkeypatch.setattr(system.os, "replace", replace)
+        restore(exit_code=1)
+        assert _count(restore.db) == 1 and not self._kept()
+
+    def test_files_only_it_names_are_not_swept_away(self, restore):
+        """The server deletes unnamed ones that are 30 days old, as it starts."""
+        store = restore.db.parent / "attachments"
+        _, blob = _blob(store, b"attached since the backup")
+        os.utime(blob, (1, 1))
+        restore()
+        assert blob.stat().st_mtime > 1_600_000_000
+
+    def test_a_refused_restore_starts_the_server_again(self, restore, full_disk, monkeypatch):
+        running, said = [True], []
+        monkeypatch.setattr(system, "is_service_running", lambda: running[0])
+        monkeypatch.setattr(system, "stop_service", lambda: not running.__setitem__(0, False))
+        monkeypatch.setattr(system, "start_service", lambda: running.__setitem__(0, True) or True)
+        monkeypatch.setattr(system, "_print_service_state", lambda *a: said.append(running[0]))
+        restore(exit_code=1)
+        assert said == [True]
+
+    def test_output_that_nobody_reads_does_not_stop_it(self, restore, monkeypatch):
+        """`chaotic system backup --restore latest | head -1`."""
+        running = [True]
+        monkeypatch.setattr(system, "is_service_running", lambda: running[0])
+        monkeypatch.setattr(system, "start_service", lambda: running.__setitem__(0, True) or True)
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
+        monkeypatch.setattr(system, "_print_to_nowhere", lambda: None)
+
+        def stop():
+            running[0] = False
+            stream = system.sys.stdout._stream
+            monkeypatch.setattr(stream, "write", lambda text: (_ for _ in ()).throw(BrokenPipeError()))
+            return True
+        monkeypatch.setattr(system, "stop_service", stop)
+        restore()
+        assert running == [True] and _count(restore.db) == 50
+
+    def test_not_one_that_was_cut_off(self, restore):
+        restore.backup.write_bytes(b"")
+        output = restore(system._backup_stamp(restore.backup), "--even-if-damaged", exit_code=1)
+        assert "Refusing to restore" in output and "--even-if-damaged" not in output
+        assert _count(restore.db) == 1
+
+    @pytest.mark.parametrize("flag", ["--no-copy", "--even-if-damaged"])
+    def test_the_flags_are_for_a_restore(self, flag):
+        from click.testing import CliRunner
+        assert CliRunner().invoke(system.system, ["backup", flag]).exit_code == 2
+
+    def test_interrupted_twice_it_says_what_to_run(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "is_service_running", lambda: True)
+        monkeypatch.setattr(system, "stop_service", lambda: signal.raise_signal(signal.SIGINT))
+        monkeypatch.setattr(system, "start_service", lambda: signal.raise_signal(signal.SIGINT))
+        assert "Run 'chaotic system start'" in restore(exit_code=130)
+
+    @pytest.mark.parametrize("moment, count", [("stop", 1), ("copy", 50), ("attachments", 50)])
+    def test_interrupted_it_starts_the_server_again(self, restore, monkeypatch, moment, count):
+        """Ctrl-C while it copies waits for the restore to be whole."""
+        running, starts = [True], []
+        monkeypatch.setattr(system, "is_service_running", lambda: running[0])
+        monkeypatch.setattr(system, "start_service", lambda: starts.append(1) or True)
+        monkeypatch.setattr(system, "_print_service_state", lambda *a: True)
+
+        def stop():
+            running[0] = False
+            if moment == "stop":
+                signal.raise_signal(signal.SIGINT)
+            return True
+        monkeypatch.setattr(system, "stop_service", stop)
+        real = system._keep_database
+        if moment == "copy":
+            monkeypatch.setattr(system, "_keep_database", lambda: signal.raise_signal(signal.SIGINT) or real())
+        if moment == "attachments":
+            monkeypatch.setattr(system, "attachments_backup_for", lambda path: signal.raise_signal(signal.SIGINT))
+
+        output = restore(exit_code=130)
+
+        assert ("NOT restored" in output) == (count == 1)
+        assert starts == [1] and _count(restore.db) == count
+
+    def test_killed_at_any_step_nothing_is_lost(self, restore, tmp_path):
+        """Before each change to the disk in turn, until none is left."""
+        home = tmp_path / "home"
+        before = {p: p.read_bytes() for p in (restore.db, restore.backup)}
+        for step in range(1, 100):
+            home.mkdir(exist_ok=True)
+            for path in home.iterdir():
+                path.unlink()
+            for path, content in before.items():
+                (home / path.name).write_bytes(content)
+            ran = subprocess.run([sys.executable, "-c", _KILLED_RESTORING, str(home), restore.backup.name, str(step)],
+                                 env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            now = _count(home / "chaotic.db")
+            kept = [_count(p) for p in home.glob("chaotic.db.replaced-*")]
+            assert now == 1 or (now == 50 and kept == [1]), f"killed at step {step}"
+            assert _count(home / restore.backup.name) == 50
+            if ran.returncode == 0:
+                break
+            assert ran.returncode == -signal.SIGKILL
+        assert now == 50 and step > 8
+
+
+_KILLED_RESTORING = """
+import os, shutil, signal, sys
+from pathlib import Path
+from cli import system
+
+home, step = Path(sys.argv[1]), int(sys.argv[3])
+system.DATA_DIR, system.DATABASE_PATH = home, home / "chaotic.db"
+system.is_service_running = system._socket_active = lambda: False
+steps = iter(range(1, 1000))
+
+
+def killed_before(func):
+    def wrapper(*args, **kwargs):
+        if next(steps) == step:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return func(*args, **kwargs)
+    return wrapper
+
+
+for module, name in ((os, "replace"), (os, "fsync"), (shutil, "copy"), (shutil, "copy2"), (Path, "unlink")):
+    setattr(module, name, killed_before(getattr(module, name)))
+sys.exit(not system.restore_backup(home / sys.argv[2], keep=True))
+"""
