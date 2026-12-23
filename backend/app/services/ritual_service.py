@@ -1379,6 +1379,10 @@ class RitualService:
         # (CHT-2391). atomic() is SQLite's writer from its start, so no
         # other attest can land between the read and the insert.
         cleared: list[OxydeTicketLimbo] = []
+        # Attested already: nothing to write, so no turn to wait for.
+        existing = await self.get_issue_attestation(ritual_id, issue_id)
+        if existing:
+            return existing
         async with atomic():
             existing = await self.get_issue_attestation(ritual_id, issue_id)
             if existing:
@@ -1434,7 +1438,8 @@ class RitualService:
             )
 
         # If that was the last block on someone's claim or close, the
-        # ticket moves now. A step of its own, after the commit: what
+        # ticket moves now. A step of its own, after the block above (which
+        # is a savepoint when a keyed request holds the transaction): what
         # refuses the move (arrears, say) does not undo the attestation.
         await self._fire_cleared_intents(issue_id, cleared, user_id)
 
@@ -1710,6 +1715,9 @@ class RitualService:
         two concurrent approvers both pass it, so the DB write must be
         the serializer. The loser matches zero rows and gets the same
         already-approved error, and its note is never stored.
+
+        The instance is updated too, and keeps that if the caller's
+        transaction rolls back: read the row again before a retry.
         """
         now = datetime.now(timezone.utc)
         updated = await OxydeRitualAttestation.objects.filter(
@@ -2007,9 +2015,9 @@ class RitualService:
                             fresh.approved_at if fresh else None,
                         )
                     if outstanding is not None:
-                        # An attestation newer than a rejection answers it;
-                        # the attest's own best-effort supersede must have
-                        # failed. Settle it here so the one-outstanding
+                        # An attestation newer than a rejection answers it.
+                        # Since CHT-2391 both are saved together; an older
+                        # row may still lack it. Settle it here so the one-outstanding
                         # index does not refuse this reject.
                         await self.supersede_rejections(ritual.id, issue_id)
                     record = dict(
@@ -2281,7 +2289,7 @@ class RitualService:
         self, issue_id: str, intents: list[OxydeTicketLimbo], cleared_by_id: str,
     ) -> None:
         """The one-step auto-transition of each intent just cleared.
-        Called after the commit that cleared them."""
+        Called after the atomic() block that cleared them."""
         # Lazy import to avoid circular IssueService <-> RitualService.
         from app.services.issue_service import IssueService
 
