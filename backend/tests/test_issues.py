@@ -1,6 +1,7 @@
 """Tests for issue endpoints."""
 import pytest
 import pytest_asyncio
+from app.services import issue_history
 from app.services import issue_lists
 from app.services import issue_relations
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
@@ -1253,7 +1254,7 @@ async def test_list_activities(db, test_project, test_user, test_issue):
     await service.update(test_issue, update, user_id=test_user.id)
 
     # List activities
-    activities = await service.list_activities(test_issue.id)
+    activities = await issue_history.list_activities(test_issue.id)
     assert len(activities) >= 2
 
 
@@ -1271,7 +1272,7 @@ async def test_list_team_activities(db, test_team, test_project, test_user, test
     await service.update(test_issue, update, user_id=test_user.id)
 
     # List team activities
-    activities = await service.list_team_activities(test_team.id, limit=10)
+    activities = await issue_history.list_team_activities(test_team.id, limit=10)
     assert len(activities) >= 1
 
 
@@ -1309,17 +1310,17 @@ async def test_list_team_activities_filtered_by_project(db, test_team, test_proj
     await service.update(issue2, update, user_id=test_user.id)
 
     # Unfiltered: should see activities from both projects
-    all_activities = await service.list_team_activities(test_team.id, limit=50)
+    all_activities = await issue_history.list_team_activities(test_team.id, limit=50)
     assert len(all_activities) >= 2
 
     # Filtered to project 1: should only see test_project activities
-    proj1_activities = await service.list_team_activities(test_team.id, limit=50, project_id=test_project.id)
+    proj1_activities = await issue_history.list_team_activities(test_team.id, limit=50, project_id=test_project.id)
     assert len(proj1_activities) >= 1
     for a in proj1_activities:
         assert a.issue.project_id == test_project.id
 
     # Filtered to project 2: should only see project2 activities
-    proj2_activities = await service.list_team_activities(test_team.id, limit=50, project_id=project2.id)
+    proj2_activities = await issue_history.list_team_activities(test_team.id, limit=50, project_id=project2.id)
     assert len(proj2_activities) >= 1
     for a in proj2_activities:
         assert a.issue.project_id == project2.id

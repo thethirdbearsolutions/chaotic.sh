@@ -51,6 +51,7 @@ from app.services import claim_review
 from app.services import label_service
 from app.services import issue_relations
 from app.services import issue_lists
+from app.services import issue_history
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
@@ -1179,7 +1180,7 @@ async def list_team_activities(
         )
 
     window = skip + limit
-    issue_rows = [] if document_id else await issue_service.list_team_activities(
+    issue_rows = [] if document_id else await issue_history.list_team_activities(
         team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
         addressed_to=current_user.id if for_me else None, user_id=user_id,
     )
@@ -1843,11 +1844,9 @@ async def list_activities(
     limit: LimitParam = 50,
 ):
     """List activities for an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    activities = await issue_service.list_activities(issue_id, skip, limit)
+    activities = await issue_history.list_activities(issue_id, skip, limit)
     return await _activity_responses(current_user, activities)
 
 
@@ -1957,7 +1956,7 @@ async def list_description_revisions(
     limit = min(limit, 10000)
     await _get_issue_checked(issue_id, current_user)
 
-    revisions = await IssueService().list_description_revisions(issue_id, skip, limit)
+    revisions = await issue_history.list_description_revisions(issue_id, skip, limit)
     return await fill_principals([
         IssueDescriptionRevisionListItem(
             id=rev.id,
@@ -1984,7 +1983,7 @@ async def get_description_revision(
     """Get a single description-revision snapshot by version number."""
     await _get_issue_checked(issue_id, current_user)
 
-    rev = await IssueService().get_description_revision(issue_id, version)
+    rev = await issue_history.get_description_revision(issue_id, version)
     if not rev:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

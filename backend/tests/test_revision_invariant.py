@@ -29,6 +29,7 @@ Two guards now hold it:
   job, which is why ``IssueService.batch_update`` refuses the body
   column outright rather than relying on its callers.
 """
+from app.services import issue_history
 import ast
 import pathlib
 import re
@@ -243,7 +244,7 @@ class TestRuntimeInvariant:
         for description in ("v2", None, "v2", "v2"):
             issue = await issues.update(issue, IssueUpdate(description=description), user_id=test_user.id)
             await _assert_revision_history_current()
-        assert [r.version for r in await issues.list_description_revisions(issue.id)] == [4, 3, 2, 1]
+        assert [r.version for r in await issue_history.list_description_revisions(issue.id)] == [4, 3, 2, 1]
 
     async def test_a_stale_object_writing_the_old_body_back_still_snapshots(
         self, db, test_project, test_user,
@@ -263,7 +264,7 @@ class TestRuntimeInvariant:
         await issues.update(second, IssueUpdate(description="b"), user_id=test_user.id)
         await issues.update(first, IssueUpdate(description="a"), user_id=test_user.id)
         await _assert_revision_history_current()
-        assert [r.description for r in await issues.list_description_revisions(first.id)] == ["a", "b", "a"]
+        assert [r.description for r in await issue_history.list_description_revisions(first.id)] == ["a", "b", "a"]
 
     async def test_a_stale_document_writing_the_old_body_back_still_snapshots(
         self, db, test_team, test_user,
