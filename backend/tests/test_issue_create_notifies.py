@@ -9,7 +9,7 @@ from app.enums import InboxEntryKind
 from app.mcp_server import context, tools
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.schemas.issue import IssueCreate, IssueUpdate
-from app.services.inbox_service import InboxService, _member_handle
+from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService
 from app.services.mention_handles import MentionDirectory
 
@@ -67,34 +67,6 @@ class TestServiceCreate:
         )
         assert len(await _entries(zara.id, InboxEntryKind.ASSIGNMENT)) == 1
         assert await _entries(zara.id, InboxEntryKind.MENTION) == []
-
-    async def test_a_failing_assignment_leaves_the_mention_and_the_issue(
-        self, db, test_team, test_project, test_user, test_user2, monkeypatch,
-    ):
-        async def boom(*a, **k):
-            raise RuntimeError("inbox down")
-        monkeypatch.setattr(InboxService, "notify_assignment", boom)
-        zara = await _add_distinct_member(test_team.id, "Zara")
-        issue = await IssueService().create(
-            IssueCreate(title="Still here", assignee_id=test_user2.id,
-                        description=f"@{_member_handle(zara.name, zara.email)}"),
-            test_project, test_user.id,
-        )
-        assert (await IssueService().get_by_id(issue.id)).title == "Still here"
-        assert len(await _entries(zara.id, InboxEntryKind.MENTION)) == 1
-
-    async def test_a_failing_mention_leaves_the_assignment_and_the_issue(
-        self, db, test_team, test_project, test_user, test_user2, monkeypatch,
-    ):
-        async def boom(*a, **k):
-            raise RuntimeError("inbox down")
-        monkeypatch.setattr(InboxService, "resolve_mentions", boom)
-        issue = await IssueService().create(
-            IssueCreate(title="Still here", assignee_id=test_user2.id, description="@zara"),
-            test_project, test_user.id,
-        )
-        assert (await IssueService().get_by_id(issue.id)).title == "Still here"
-        assert len(await _entries(test_user2.id, InboxEntryKind.ASSIGNMENT)) == 1
 
     async def test_an_agent_scoped_to_another_project_is_not_reached(
         self, db, test_team, test_project, test_user,
@@ -274,21 +246,3 @@ class TestDescriptionEdit:
         await self._edit(client, auth_headers, test_issue, f"{old}- @{handle} the last one")
         [entry] = await _entries(user.id, InboxEntryKind.MENTION)
         assert entry.body == f"- @{handle} the last one"
-
-    async def test_an_assignment_that_failed_leaves_the_mention(
-        self, client, db, zara, test_issue, auth_headers, monkeypatch,
-    ):
-        async def boom(*a, **k):
-            raise RuntimeError("inbox down")
-        monkeypatch.setattr(InboxService, "notify_assignment", boom)
-        user, handle = zara
-        await self._edit(client, auth_headers, test_issue, f"@{handle} please", assignee_id=user.id)
-        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
-
-    async def test_a_failing_inbox_leaves_the_edit(
-        self, client, db, zara, test_issue, auth_headers, monkeypatch,
-    ):
-        async def boom(*a, **k):
-            raise RuntimeError("inbox down")
-        monkeypatch.setattr(InboxService, "resolve_mentions", boom)
-        assert (await self._edit(client, auth_headers, test_issue, f"@{zara[1]}"))["description"] == f"@{zara[1]}"

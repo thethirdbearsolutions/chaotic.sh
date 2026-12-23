@@ -19,7 +19,7 @@ fan out one entry per team admin, mirroring the authorization check.
 """
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -82,6 +82,11 @@ def _mention_tokens(text: str | None) -> list[str]:
 def adds_mentions(content: str | None, before: str | None) -> bool:
     """Whether `content` has an @handle `before` did not have."""
     return bool(set(_mention_tokens(content)) - set(_mention_tokens(before)))
+
+
+def only_mentions(texts: Iterable[str | None]) -> str:
+    """One short text that @mentions whoever any of ``texts`` does."""
+    return " ".join(f"@{token}" for token in dict.fromkeys(t for text in texts for t in _mention_tokens(text)))
 
 
 def from_first_added_mention(content: str, before: str | None) -> str:
@@ -912,27 +917,10 @@ class InboxService:
         await self._broadcast(entry.team_id, "created", entry)
         await self._push([entry])
 
-    async def notify_mentions(
-        self, *, content: str, team_id: str, author, issue=None, document=None,
-    ) -> list[str]:
-        """Parse @handles out of `content`; write a MENTION entry for each
-        principal they resolve to (excluding the author). Exactly one of
-        issue/document should be given. Returns the author's warnings
-        (see resolve_mentions).
-        """
-        project_id = issue.project_id if issue is not None else document.project_id
-        recipient_ids, warnings = await self.resolve_mentions(
-            content=content, team_id=team_id, author=author, project_id=project_id,
-        )
-        await self.write_mention_entries(
-            recipient_ids=recipient_ids, content=content, team_id=team_id, author=author,
-            issue=issue, document=document,
-        )
-        return warnings
-
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
         before: Sequence[str | None] = (), what: str = "comment",
+        directory: MentionDirectory | None = None,
     ) -> tuple[list[str], list[str]]:
         """Who the @handles in `content` reach, and the author's warnings.
         Reads only: an issue comment records the result with itself
@@ -966,6 +954,9 @@ class InboxService:
         someone it never reached (they joined later, say), so the author is
         told when an added handle is skipped. Handles the newest of them has
         are not warned about again. `what` names the text in the warnings.
+
+        With `directory`, read by a caller about to open a transaction,
+        this queries nothing.
         """
         # In order of appearance, so the cap below keeps the first ones;
         # "@ada" and "@Ada." are one token.
@@ -974,7 +965,8 @@ class InboxService:
         if not tokens:
             return [], []
 
-        directory = await MentionDirectory.for_team(team_id)
+        if directory is None:
+            directory = await MentionDirectory.for_team(team_id)
         told = {
             ids[0] for token in dict.fromkeys(t for text in before for t in _mention_tokens(text))
             if len(ids := list(directory.claimants(token))) == 1
@@ -1062,8 +1054,7 @@ class InboxService:
         """Mark every open GATE_PENDING/REVIEW_REQUESTED entry for this
         (ritual, issue) as read, for every recipient -- the underlying
         gate/review was just resolved, so it's no longer 'awaiting'
-        anyone. Best-effort: called from a fail-soft try/except at the
-        call site, same as the other post-resolution side effects there.
+        anyone.
 
         With `recipient_user_id`, only that recipient's entries: a gate
         reject settles the rejecter's prompt while the gate stays pending
