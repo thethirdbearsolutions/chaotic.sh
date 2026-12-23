@@ -32,10 +32,10 @@ arrears. `tests/test_waiting_move_stopped.py` stops both at every write.
 
 ## Consequences
 
-* A new way to answer a ticket ritual calls `answered` in its transaction and
-  `go_on` after it.
-* `RitualService` used without `IssueService` ever having been imported fails
-  loudly when a ticket should move. The app always imports both.
+* A new way to answer a ticket ritual calls `answered` in its transaction,
+  `supersede_rejections` with it, and `go_on` after it.
+* Importing anything from `app.services` imports `IssueService`, so it is
+  always registered. A move without it raises, rather than being skipped.
 * Nothing changes for anyone using Chaotic, and no migration is needed.
 
 ## Alternatives considered

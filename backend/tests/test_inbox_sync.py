@@ -12,6 +12,8 @@ from app.enums import InboxEntryKind, IssueStatus, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.schemas.issue import IssueUpdate
+from app.services import notices
+from app.services.notices import RitualModeChanged, GateCompleted, GateRequested, ProjectDeleted, RejectionAnswered, tell
 from app.services.inbox_service import InboxService
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
@@ -117,9 +119,7 @@ class TestUpdatedAt:
     ):
         """The column's 1970 db_default exists only for migration 0027; a
         row that kept it would sort before every cursor and never sync."""
-        await InboxService().notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await _entry(test_user.id, test_project.team_id)
         rows = await OxydeInboxEntry.objects.all()
         assert rows and all(r.updated_at >= r.created_at for r in rows)
@@ -138,17 +138,13 @@ class TestResolve:
         self, db, test_project, test_issue, test_user, gate_close_ritual,
     ):
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         entry = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()
         entry = await service.mark_read(entry)
         read_at = entry.read_at
 
         # Already read, so not counted as newly read; still resolved.
-        assert await service.resolve_gate_or_review(
-            ritual_id=gate_close_ritual.id, issue_id=test_issue.id,
-        ) == 0
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         entry = await OxydeInboxEntry.objects.get(id=entry.id)
         assert entry.resolved_at is not None
         assert entry.read_at == read_at
@@ -157,17 +153,10 @@ class TestResolve:
     async def test_resolve_does_not_re_resolve(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
-        service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
-        )
-        assert await service.resolve_gate_or_review(
-            ritual_id=gate_close_ritual.id, issue_id=test_issue.id,
-        ) == 1
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         first = (await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()).updated_at
-        assert await service.resolve_gate_or_review(
-            ritual_id=gate_close_ritual.id, issue_id=test_issue.id,
-        ) == 0
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         assert (await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()).updated_at == first
 
     async def test_resolve_rejected_sets_resolved_at(
@@ -177,9 +166,7 @@ class TestResolve:
             test_user.id, test_team.id, kind=InboxEntryKind.GATE_REJECTED,
             ritual_id=gate_close_ritual.id, issue_id=test_issue.id,
         )
-        assert await InboxService().resolve_rejected(
-            ritual_id=gate_close_ritual.id, issue_id=test_issue.id, recipient_user_ids=[test_user.id],
-        ) == 1
+        await tell(RejectionAnswered(ritual_id=gate_close_ritual.id, issue_id=test_issue.id, by_ids=[test_user.id]))
         e = await OxydeInboxEntry.objects.get(id=e.id)
         assert e.resolved_at is not None and e.read_at is not None
 
@@ -423,7 +410,7 @@ class TestResolveIsOneVisibleChange:
         self, client, db, test_project, test_issue, test_user, auth_headers, gate_close_ritual,
     ):
         """Finding 1: an already-read entry and an unread one for the same
-        gate. A sync between _resolve's two statements sees no change, and
+        gate. A sync between settle's two statements sees no change, and
         the next one sees both tombstones."""
         service = InboxService()
         fields = dict(kind=InboxEntryKind.GATE_PENDING, ritual_id=gate_close_ritual.id, issue_id=test_issue.id)
@@ -439,7 +426,7 @@ class TestResolveIsOneVisibleChange:
         between = await _sync(client, auth_headers, since=cursor)
         assert between["entries"] == [] and between["next_cursor"] == cursor
 
-        assert await service._resolve(filters) == 0  # step one already ran
+        assert await service.settle(filters) == 0  # step one already ran
         after = await _sync(client, auth_headers, since=cursor)
         assert {e["id"]: e["state"] for e in after["entries"]} == {read.id: "resolved", unread.id: "resolved"}
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
@@ -776,7 +763,7 @@ class TestReferentsGoAway:
 
         async def capture(self, entries, actor_id=None):
             pushed.append(([e.kind for e in entries], actor_id))
-        monkeypatch.setattr(InboxService, "_push", capture)
+        monkeypatch.setattr(InboxService, "push", capture)
         await self._switch(ritual, ApprovalMode.REVIEW)
         assert pushed == [([InboxEntryKind.REVIEW_REQUESTED], test_user.id)]
 
@@ -807,9 +794,9 @@ class TestReferentsGoAway:
 
         await _claim_gate(test_issue, test_user.id)
 
-        async def broken(self, ritual_id, keep):
+        async def broken(self):
             raise RuntimeError("inbox down")
-        monkeypatch.setattr(InboxService, "settle_decisions_except", broken)
+        monkeypatch.setattr(RitualModeChanged, "notices", broken)
         with pytest.raises(RuntimeError, match="inbox down"):
             await self._switch(gate_claim_ritual, ApprovalMode.AUTO)
         assert (await OxydeRitual.objects.get(id=gate_claim_ritual.id)).approval_mode == ApprovalMode.GATE
@@ -855,7 +842,7 @@ class TestReferentsGoAway:
         from app.oxyde_models.project import OxydeProject
         from app.services.project_service import ProjectService
 
-        monkeypatch.setattr(InboxService, "_RESOLVE_CHUNK", 1)
+        monkeypatch.setattr(notices, "CHUNK", 1)
         other = await OxydeIssue.objects.create(
             project_id=test_project.id, identifier=f"{test_project.key}-99", number=99,
             title="other", creator_id=test_user.id,
@@ -930,7 +917,7 @@ class TestReferentsGoAway:
         gate, _ = await self._gate(client, auth_headers, test_issue, test_user)
         with pytest.raises(RuntimeError):
             async with atomic():
-                await InboxService().resolve_for_project(test_project.id)
+                await tell(ProjectDeleted(project_id=test_project.id))
                 raise RuntimeError("the delete failed")
         assert flushed == []
         assert (await OxydeInboxEntry.objects.get(id=gate["id"])).resolved_at is None
@@ -1011,7 +998,7 @@ class TestActionsByCredential:
         from app.enums import InboxEntryState
 
         e = await _entry(test_user.id, test_team.id, kind=InboxEntryKind.GATE_REJECTED, ritual_id="r", issue_id="i")
-        await InboxService().resolve_rejected(ritual_id="r", issue_id="i", recipient_user_ids=[test_user.id])
+        await tell(RejectionAnswered(ritual_id="r", issue_id="i", by_ids=[test_user.id]))
         listed = (await client.get("/api/inbox", headers=auth_headers)).json()
         assert [x["id"] for x in listed] == []
         actions = _actions(e, InboxEntryState.RESOLVED, can_decide=True)

@@ -42,8 +42,9 @@ as sprint_rotation is for a sprint that waits.
     ended               nothing. Asking again opens another.
 
 A ticket started ahead of its review is not a request: the mark is on the
-attestation (claim_review). When the review is rejected, `undo_claim` puts
-the ticket back in todo and calls its requests off.
+attestation (claim_review). When the review is rejected, `undo_claim` calls
+its requests off and puts work under way back in todo. A closed ticket only
+stops counting as claimed.
 
 Settled and ended look the same in the row: `cleared_at` is set. Only the
 activity tells them apart, and it has nothing to say of `settle_orphans` or
@@ -80,7 +81,7 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.services import claim_review
-from app.services.inbox_service import InboxService
+from app.services.notices import GateRequested, RejectionAnswered, tell
 from app.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
@@ -632,23 +633,14 @@ async def _rejected_gates_asked_again(
 
 
 async def _ask_admins(issue, requester_id: str, gate_rituals: list) -> None:
-    """CHT-1250/CHT-1251: a GATE ritual just became blocking on
-    `issue`. Fan an inbox entry + email out to every team admin, one
-    per newly-blocked ritual, in the request's transaction. The
-    email, the push and the live event wait for its commit.
-    """
+    """GATE rituals just became blocking on `issue`: ask for each, in
+    the request's transaction."""
     project = await OxydeProject.objects.get_or_none(id=issue.project_id)
     if project is None:
         return
     requester = await UserService().get_by_id(requester_id) if requester_id else None
-    requester_name = requester.name if requester else "Someone"
-
-    inbox_service = InboxService()
     for ritual in gate_rituals:
-        await inbox_service.notify_gate_pending(
-            ritual=ritual, issue=issue, project=project,
-            requested_by_name=requester_name, requested_by_id=requester_id,
-        )
+        await tell(GateRequested(ritual=ritual, issue=issue, team_id=project.team_id, by=requester))
 
 
 async def end_held(issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, user_id: str) -> None:
@@ -1043,8 +1035,7 @@ async def request_on(ritual_id: str, issue_id: str):
 async def supersede_rejections(ritual_id: str, issue_id: str) -> int:
     """Mark every outstanding rejection of this (ritual, issue) as
     answered: the attester tried again or a human completed the gate.
-    The attester's GATE_REJECTED inbox entry is settled with it (best
-    effort); the owner's copy stays, as a record of what happened."""
+    The attester's notice of it is settled with it."""
     outstanding = await OxydeRitualRejection.objects.filter(
         ritual_id=ritual_id, issue_id=issue_id, superseded_at=None,
     ).all()
@@ -1053,15 +1044,9 @@ async def supersede_rejections(ritual_id: str, issue_id: str) -> int:
     count = await OxydeRitualRejection.objects.filter(
         ritual_id=ritual_id, issue_id=issue_id, superseded_at=None,
     ).update(superseded_at=datetime.now(timezone.utc))
-    try:
-        await InboxService().resolve_rejected(
-            ritual_id=ritual_id, issue_id=issue_id,
-            recipient_user_ids=[r.attested_by_id for r in outstanding if r.attested_by_id],
-        )
-    except Exception:
-        logger.exception(
-            "Failed to resolve rejected inbox entries ritual=%s issue=%s", ritual_id, issue_id,
-        )
+    await tell(RejectionAnswered(
+        ritual_id=ritual_id, issue_id=issue_id, by_ids=[r.attested_by_id for r in outstanding if r.attested_by_id],
+    ))
     return count
 
 
