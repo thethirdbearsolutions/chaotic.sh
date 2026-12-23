@@ -25,7 +25,7 @@ import { formatPriority, formatIssueType } from './utils.js';
 import { api } from './api.js';
 import { showAuthScreen } from './auth.js';
 import { forgetResults, forgetResultsUnlessOpen } from './last-result.js';
-import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent, refreshOpenAsk } from './inbox.js';
+import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent, refreshOpenAsk, refreshWorkUnderWay } from './inbox.js';
 
 /**
  * True while the issue detail view has its inline description editor open.
@@ -335,6 +335,8 @@ function handleIssueUpdated(data) {
         renderIssues();
     } else if (getCurrentView() === 'my-issues') {
         renderMyIssues();
+    } else if (getCurrentView() === 'inbox') {
+        refreshWorkUnderWay(data.id);
     } else if (getCurrentView() === 'board') {
         scheduleBoardRefresh();
     } else if (getCurrentView() === 'sprints') {
@@ -505,7 +507,10 @@ function handleComment(data) {
         refreshDocumentDetailIfViewing(data.document_id);
     }
     refreshOpenEpicFor(data.issue_id);
-    if (data.issue_id && getCurrentView() === 'inbox') refreshOpenAsk(data.issue_id);
+    if (data.issue_id && getCurrentView() === 'inbox') {
+        refreshOpenAsk(data.issue_id);
+        refreshWorkUnderWay(data.issue_id);
+    }
 }
 
 /**

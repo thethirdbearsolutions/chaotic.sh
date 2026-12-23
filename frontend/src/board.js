@@ -3,6 +3,7 @@
  * Extracted from app.js for testability
  */
 
+import { reviewChip } from './review-chip.js';
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
 import { showToast, showApiError } from './ui.js';
@@ -251,6 +252,7 @@ export function renderBoardCard(issue) {
                 <span class="kanban-card-priority" title="Priority: ${escapeAttr(formatPriority(issue.priority))}">${getPriorityIcon(issue.priority)}</span>
                 ${estimate ? `<span class="estimate-badge${outOfScale ? ' out-of-scale' : ''}"${outOfScale ? ' title="Estimate outside current scale"' : ''}>${escapeHtml(estimate)}</span>` : ''}
                 ${labels.map(label => `<span class="issue-label" title="${escapeAttr(label.name)}" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>`).join('')}
+                ${reviewChip(issue)}
             </div>
         </div>
     `;

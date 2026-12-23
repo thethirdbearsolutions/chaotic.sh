@@ -3,6 +3,7 @@
  * Extracted from app.js for testability
  */
 
+import { reviewChip } from './review-chip.js';
 import { getIssues, getSelectedIssueIndex, setSelectedIssueIndex, getCurrentUser } from './state.js';
 import { getAssigneeById, formatAssigneeName, getAssigneeOptionList } from './assignees.js';
 import { formatEstimate, isOutOfScale } from './projects.js';
@@ -797,6 +798,7 @@ export function renderIssueRow(issue) {
                 <a class="issue-title" href="/issue/${encodeURIComponent(issue.identifier)}" data-action="navigate-issue" data-issue-id="${escapeAttr(issue.id)}">${highlightSearchMatch(issue.title, searchQuery)}${descriptionSnippet ? ` <span class="issue-search-snippet" title="Matched in description">— ${descriptionSnippet}</span>` : ''}</a>
             </div>
             <div class="issue-row-right">
+                ${reviewChip(issue)}
                 ${issue.labels && issue.labels.length > 0 ? `
                     <div class="issue-labels">
                         ${issue.labels.slice(0, 2).map(label => `
