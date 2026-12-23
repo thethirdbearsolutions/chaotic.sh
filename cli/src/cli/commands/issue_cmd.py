@@ -1328,6 +1328,17 @@ def register(cli):
         # Sent with the update, as one write (CHT-1472).
         attest = attestations(attest_specs).get("attest", {})
 
+        # Before the rituals are read: which apply can depend on the labels.
+        labels_modified = False
+        for label_name, lid in label_adds:
+            _client().add_label_to_issue(iss["id"], lid)
+            console.print(f"[dim]Added label: {esc(label_name)}[/dim]")
+            labels_modified = True
+        for label_name, lid in label_removes:
+            _client().remove_label_from_issue(iss["id"], lid)
+            console.print(f"[dim]Removed label: {esc(label_name)}[/dim]")
+            labels_modified = True
+
         # Handle unceremonious ritual attestation
         if unceremonious:
             # Get and attest all pending rituals for this issue
@@ -1349,16 +1360,6 @@ def register(cli):
                     attest.setdefault(rit["name"], note or "")
             elif not gate_rituals:
                 console.print("[dim]No pending rituals to attest.[/dim]")
-
-        labels_modified = False
-        for label_name, lid in label_adds:
-            _client().add_label_to_issue(iss["id"], lid)
-            console.print(f"[dim]Added label: {esc(label_name)}[/dim]")
-            labels_modified = True
-        for label_name, lid in label_removes:
-            _client().remove_label_from_issue(iss["id"], lid)
-            console.print(f"[dim]Removed label: {esc(label_name)}[/dim]")
-            labels_modified = True
 
         if attest:
             data["attest"] = attest

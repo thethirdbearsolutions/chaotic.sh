@@ -52,7 +52,7 @@ from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
 from app.oxyde_models.document import OxydeDocument
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment, OxydeTicketLimbo
 from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
@@ -86,7 +86,7 @@ from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
-from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType
+from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType, LimboType
 from app.enums import DocumentActivityType
 
 
@@ -1438,13 +1438,17 @@ async def _attest_and_update(issue_id: str, issue_in: IssueUpdate, current_user)
             response = IssueUpdateResponse(**(await issue_response(issue)).model_dump(), warnings=warnings)
         else:
             held: list = []
+            abandoned = await _abandoned_intent_ids(issue, current_user)
             token = held_intents.set(held)
             try:
                 recorded, awaiting = await _attest_by_name(issue, issue_in.attest, current_user)
-            finally:
-                held_intents.reset(token)
-            await _settle_held_intents(issue, held, issue_in.status, current_user)
-            try:
+                await _settle_held_intents(issue, held, abandoned, issue_in.status, current_user)
+                if (
+                    issue_in.status == IssueStatus.IN_PROGRESS and "assignee_id" not in issue_in.model_fields_set
+                    and any(i.limbo_type == LimboType.CLAIM and i.requested_by_id == current_user.id for i in held)
+                    and await IssueService().claim_assigns(issue, current_user.id)
+                ):
+                    issue_in = issue_in.model_copy(update={"assignee_id": current_user.id})
                 response = await _update_issue(issue_id, issue_in, current_user)
             except _RitualsPending as e:
                 if e.detail.get("unattested"):
@@ -1454,6 +1458,8 @@ async def _attest_and_update(issue_id: str, issue_in: IssueUpdate, current_user)
                     f" Your attestations are recorded ({', '.join(issue_in.attest)}); the other fields were not changed."
                 )
                 refusal = e
+            finally:
+                held_intents.reset(token)
     if refusal is not None:
         raise refusal
     response.attested = list(issue_in.attest)
@@ -1497,13 +1503,24 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
     return recorded, awaiting
 
 
-async def _settle_held_intents(issue, held: list, new_status: IssueStatus, current_user) -> None:
+async def _abandoned_intent_ids(issue, current_user) -> set[str]:
+    """Other principals' open claims and closes that anyone may take over.
+    Asked before attesting: one that waits on a person never lapses, and
+    once its last ritual is attested it no longer looks like one."""
+    service = IssueService()
+    return {
+        i.id for i in await OxydeTicketLimbo.objects.filter(issue_id=issue.id, cleared_at=None).all()
+        if i.requested_by_id != current_user.id and await service.intent_is_stale(i)
+    }
+
+
+async def _settle_held_intents(issue, held: list, abandoned: set[str], new_status: IssueStatus, current_user) -> None:
     """The claims and closes this request's attestations completed, now
     that its own status moves the ticket. Another principal's is theirs to
     have: this request is refused, unless they have abandoned it."""
     service = IssueService()
     for intent in held:
-        if intent.requested_by_id != current_user.id and not await service.intent_is_stale(intent):
+        if intent.requested_by_id != current_user.id and intent.id not in abandoned:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={

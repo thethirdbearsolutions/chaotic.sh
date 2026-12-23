@@ -1216,7 +1216,7 @@ class Client:
             if e.error_code not in ("ticket_rituals_pending", "claim_rituals_pending") or "attested" in (e.detail or {}):
                 raise
         try:
-            self._attest_one_by_one(issue_id, attest)
+            awaiting = self._attest_one_by_one(issue_id, attest)
         except APIError as e:
             if updated is None or not kwargs:
                 raise
@@ -1224,10 +1224,12 @@ class Client:
                            detail=e.detail, error_code=e.error_code) from e
         if updated is None or not kwargs:
             updated = self._request("PATCH", f"/issues/{issue_id}", kwargs)
-        return {**updated, "attested": list(attest)}
+        return {**updated, "attested": list(attest), "awaiting_approval": awaiting or None}
 
-    def _attest_one_by_one(self, issue_id: str, attest: dict[str, str]) -> None:
-        """For servers that do not take ``attest`` on an update."""
+    def _attest_one_by_one(self, issue_id: str, attest: dict[str, str]) -> list[str]:
+        """For servers that do not take ``attest`` on an update. Returns
+        the names that wait for a person's approval."""
+        awaiting = []
         rituals = self.get_pending_issue_rituals(issue_id) or {}
         pending = {r["name"]: r for r in rituals.get("pending_rituals") or []}
         completed = {r["name"] for r in rituals.get("completed_rituals") or []}
@@ -1236,12 +1238,17 @@ class Client:
             if ritual is None and name not in completed:
                 known = ", ".join(sorted(pending)) or "none"
                 raise APIError(f"Not a pending ticket ritual: {name}. Pending: {known}.", status_code=400)
-            if ritual is None or ritual.get("attestation"):
+            if ritual is None:
+                continue
+            if ritual.get("approval_mode") == "review":
+                awaiting.append(name)
+            if ritual.get("attestation"):
                 continue
             if ritual.get("approval_mode") == "gate":
                 self.complete_gate_ritual_for_issue(ritual["id"], issue_id, note)
             else:
                 self.attest_ritual_for_issue(ritual["id"], issue_id, note)
+        return awaiting
 
     def batch_update_issues(self, issue_ids: list[str], **fields) -> list:
         """POST /issues/batch-update: the safe fields (priority, estimate,

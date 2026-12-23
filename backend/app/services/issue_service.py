@@ -1024,18 +1024,27 @@ class IssueService:
 
     async def end_held_intent(self, issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, user_id: str) -> None:
         """Record the end of an intent whose last ritual was attested in
-        the request that also moves the ticket (CHT-1472): cleared when it
-        asked for ``new_status``, else canceled. Its row is stamped."""
-        asked = IssueStatus.IN_PROGRESS if intent.limbo_type == LimboType.CLAIM else IssueStatus.DONE
-        met = intent.requested_by_id == user_id and asked == new_status
+        the request that also moves the ticket (CHT-1472): cleared when
+        ``new_status`` is what it asked for, else canceled. Closing a
+        ticket nobody claimed asks for its claim too. Its row is stamped."""
+        asked = {LimboType.CLAIM: (IssueStatus.IN_PROGRESS, IssueStatus.DONE), LimboType.CLOSE: (IssueStatus.DONE,)}
+        met = intent.requested_by_id == user_id and new_status in asked[intent.limbo_type]
         await self._emit_intent_event(
             issue, user_id, intent.limbo_type,
             ActivityType.INTENT_CLEARED if met else ActivityType.INTENT_CANCELED,
+            displaced_id=None if met else intent.requested_by_id,
         )
+
+    async def claim_assigns(self, issue, requester_id: str) -> bool:
+        """Whether a cleared claim gives ``requester_id`` the ticket:
+        nobody else holds it, and they may work on it."""
+        lapsed_claim = issue.claimed_at is not None and issue.status != IssueStatus.IN_PROGRESS
+        return (issue.assignee_id in (None, requester_id) or lapsed_claim) \
+            and await self._can_hold(requester_id, issue.project_id)
 
     async def _record_intent_activity(
         self, issue, user_id: str, limbo_type: "LimboType",
-        activity_type: "ActivityType",
+        activity_type: "ActivityType", displaced_id: str | None = None,
     ) -> None:
         """Write the OxydeIssueActivity row for an intent event. This
         is the transactional half of intent observability — safe to
@@ -1055,6 +1064,7 @@ class IssueService:
                 issue_id=issue.id,
                 user_id=user_id,
                 activity_type=activity_type,
+                old_value=displaced_id,  # whose it was, as in _cancel_intent
                 new_value=limbo_type.value,
             )
         except Exception:
@@ -1103,14 +1113,14 @@ class IssueService:
 
     async def _emit_intent_event(
         self, issue, user_id: str, limbo_type: "LimboType",
-        activity_type: "ActivityType",
+        activity_type: "ActivityType", displaced_id: str | None = None,
     ) -> None:
         """Convenience wrapper for callers NOT in a transaction.
         Writes activity + broadcasts. Inside-atomic call sites should
         use `_record_intent_activity` and call `_broadcast_intent_event`
         after the transaction commits.
         """
-        await self._record_intent_activity(issue, user_id, limbo_type, activity_type)
+        await self._record_intent_activity(issue, user_id, limbo_type, activity_type, displaced_id)
         await self._broadcast_intent_event(issue, user_id, limbo_type, activity_type)
 
     async def _check_ticket_rituals(
@@ -1474,9 +1484,7 @@ class IssueService:
         if limbo_type == LimboType.CLAIM and intent_id:
             intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id)
             requester = intent.requested_by_id if intent else None
-            lapsed_claim = issue.claimed_at is not None and issue.status != IssueStatus.IN_PROGRESS
-            if requester and (issue.assignee_id in (None, requester) or lapsed_claim) \
-                    and await self._can_hold(requester, issue.project_id):
+            if requester and await self.claim_assigns(issue, requester):
                 update = IssueUpdate(status=new_status, assignee_id=requester)
                 actor_id = requester
 

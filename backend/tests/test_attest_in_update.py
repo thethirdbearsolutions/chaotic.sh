@@ -1,11 +1,13 @@
 """`attest` on PATCH /issues/{id} (CHT-1472): the attestations and the
 update are one write, so a refused update leaves nothing behind."""
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
-from app.enums import ActivityType, ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
+from app.enums import ActivityType, ApprovalMode, IssueStatus, RitualTrigger, SelectionMode, SprintStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
 from app.oxyde_models.project import OxydeProject
-from app.oxyde_models.ritual import OxydeRitualAttestation
+from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
 
 
@@ -217,3 +219,74 @@ async def test_attest_alone_and_again(client, agent_headers, test_issue, auto_cl
         assert r.status_code == 200 and r.json()["attested"] == [auto_close_ritual.name]
     assert r.json()["status"] == test_issue.status.value
     assert await OxydeRitualAttestation.objects.filter(issue_id=test_issue.id).count() == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trigger, new_status", [
+    (RitualTrigger.TICKET_CLOSE, "done"), (RitualTrigger.TICKET_CLAIM, "in_progress"),
+    (RitualTrigger.TICKET_CLAIM, "done"),
+])
+async def test_a_rotating_group_keeps_the_ritual_it_asked_for(
+    client, agent_headers, test_issue, test_project, make_ritual, trigger, new_status,
+):
+    """Another ticket moves the rotation on between the refusal and the
+    retry: this one is still held to what it was told, and records it."""
+    group = await OxydeRitualGroup.objects.create(
+        project_id=test_project.id, name="turns", selection_mode=SelectionMode.ROUND_ROBIN)
+    a = await make_ritual(name="a", trigger=trigger, group_id=group.id)
+    b = await make_ritual(name="b", trigger=trigger, group_id=group.id)
+    r = await patch(client, test_issue, agent_headers, status=new_status)
+    asked, = r.json()["detail"]["unattested"]
+    await OxydeRitualGroup.objects.filter(id=group.id).update(last_selected_ritual_id={"a": a, "b": b}[asked].id)
+
+    r = await patch(client, test_issue, agent_headers, status=new_status, attest={asked: "ok"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["attested"]) == (new_status, [asked])
+    assert (await OxydeRitualGroup.objects.get(id=group.id)).last_selected_ritual_id == {"a": a, "b": b}[asked].id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate", [True, False])
+async def test_a_claim_waiting_on_a_person_never_lapses(
+    client, agent_headers, auth_headers, test_issue, test_user, make_ritual, gate,
+):
+    """Only one that waits on its own requester can be taken over, and the
+    record then says whose it was."""
+    ritual = await make_ritual(
+        name="ask", trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.GATE if gate else ApprovalMode.AUTO)
+    agent = (await client.get("/api/auth/me", headers=agent_headers)).json()["id"]
+    r = await patch(client, test_issue, agent_headers, status="in_progress", assignee_id=agent)
+    assert r.status_code == 409
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+    await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id).update(requested_at=long_ago)
+
+    r = await patch(client, test_issue, auth_headers, status="in_progress", assignee_id=test_user.id, attest={ritual.name: "ok"})
+    if gate:
+        assert r.json()["detail"]["error_code"] == "intent_in_flight"
+        assert (await OxydeTicketLimbo.objects.get(issue_id=test_issue.id)).cleared_at is None
+    else:
+        assert r.status_code == 200, r.text
+        row = await OxydeIssueActivity.objects.get(issue_id=test_issue.id, activity_type=ActivityType.INTENT_CANCELED)
+        assert row.old_value == agent
+
+
+@pytest.mark.asyncio
+async def test_retrying_ones_own_claim_with_a_status_alone_holds_the_ticket(
+    client, agent_headers, test_issue, auto_claim_ritual,
+):
+    agent = (await client.get("/api/auth/me", headers=agent_headers)).json()["id"]
+    await patch(client, test_issue, agent_headers, status="in_progress", assignee_id=agent)
+    r = await patch(client, test_issue, agent_headers, status="in_progress", attest={auto_claim_ritual.name: "ok"})
+    assert (r.json()["status"], r.json()["assignee_id"]) == ("in_progress", agent)
+    assert r.json()["lease_expires_at"]
+
+
+@pytest.mark.asyncio
+async def test_a_close_that_passes_its_claim_ritual_met_that_claim(
+    client, agent_headers, test_issue, auto_claim_ritual,
+):
+    await patch(client, test_issue, agent_headers, status="done")
+    r = await patch(client, test_issue, agent_headers, status="done", attest={auto_claim_ritual.name: "ok"})
+    assert r.json()["status"] == "done"
+    assert await activities(test_issue, ActivityType.INTENT_CLEARED, ActivityType.INTENT_CANCELED) == [
+        ActivityType.INTENT_CLEARED]

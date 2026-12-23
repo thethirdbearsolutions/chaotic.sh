@@ -70,6 +70,7 @@ def test_an_older_server_that_refuses_gets_the_old_sequence(client):
     client.complete_gate_ritual_for_issue.assert_called_once_with("r-2", "i1", "b")
     assert bodies(client)[-1] == {"status": "done"}
     assert result["status"] == "done"
+    assert result["awaiting_approval"] == ["waiting"]
 
 
 def test_an_older_server_that_accepts_is_not_updated_twice(client):
