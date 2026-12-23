@@ -65,7 +65,11 @@ def serving(asked: Callable[[], bool], limited: Callable[[], bool]):
 class system_work:  # noqa: N801 -- reads as a statement
     """``with system_work(why):``, or a decorator on an async function: the
     writes in it are the server's own, whoever's request it is.
-    ``tests/test_write_guard.py`` lists every use."""
+    ``tests/test_write_guard.py`` lists every use.
+
+    It lasts as long as the block, with two edges. A task started in it
+    keeps it to its end. What it leaves for after the commit runs when the
+    outermost transaction commits: outside it, if that was opened outside."""
 
     def __init__(self, why: str):
         self._why = why
@@ -104,9 +108,11 @@ def check(ir: dict) -> None:
         f"a request got to a write before anything asked whether it may ({what}): call "
         "app.auth.authorize.authorize() first, or say whose work it is with system_work()"
     )
+    # Logged either way: some callers carry on past an error, and then
+    # nobody would hear that a write was lost.
+    logger.error(message, stack_info=True)
     if STRICT or limited():
         raise UnauthorizedWrite(message)
-    logger.error(message, stack_info=True)
 
 
 def _guarded(execute):

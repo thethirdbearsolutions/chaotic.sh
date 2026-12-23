@@ -7,38 +7,42 @@ from pathlib import Path
 import pytest
 from oxyde.exceptions import ManagerError
 
-from app.api import issues
-from app.auth.credentials import CredentialResolver
+from app.api import deps, issues
 from app.db import write_guard
 from app.db.write_guard import UnauthorizedWrite, is_write, serving, system_work
 from app.oxyde_models.issue import OxydeIssueComment
 from app.oxyde_models.team import OxydeTeam
 
+from . import conftest
 from .test_mcp_endpoint import _fresh_mcp_session_manager, _tool_call, api_key, bearer_headers  # noqa: F401 -- fixtures
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
 # Every place that writes on the server's own account, and why. A new one is
 # a write no policy is asked about: say in the review why that is right.
-SYSTEM_WORK = {
-    ("api/auth.py", "signing up: nobody to ask about yet"),
-    ("api/idempotency.py", "an Idempotency-Key's own record"),
-    ("api/idempotency.py", "old Idempotency-Key records"),
-    ("db/transactions.py", "taking the writer lock"),
-    ("services/api_key_service.py", "when a key was last used"),
-    ("services/claim_leases.py", "a claim whose time ran out"),
-    ("services/oauth_client_service.py", "an app registers itself: nobody to ask about yet"),
-    ("services/oauth_client_service.py", "the record of an app that asks to connect"),
-    ("services/oauth_consent_service.py", "an app asks to connect: nobody to ask about yet"),
-    ("services/oauth_consent_service.py", "who is looking at a request to connect"),
-    ("services/oauth_grant_service.py", "an app gives up its own token"),
-    ("services/oauth_grant_service.py", "signing in: nobody to ask about yet"),
-    ("services/signup_claim_service.py", "signing up: nobody to ask about yet"),
-    ("services/sprint_rotation.py", "a sprint with nothing left to wait for moves on"),
-    ("services/sprint_service.py", "a project always has a sprint"),
-    ("services/token_service.py", "when a token was last used"),
-    ("services/waiting_move.py", "a request whose rituals are all answered"),
-}
+SYSTEM_WORK = [
+    ("api/auth.py", "signup", "signing up: nobody to ask about yet"),
+    ("api/idempotency.py", "_answer", "an Idempotency-Key's own record"),
+    ("api/idempotency.py", "_release", "an Idempotency-Key's own record"),
+    ("api/idempotency.py", "_take", "an Idempotency-Key's own record"),
+    ("api/idempotency.py", "sweep", "old Idempotency-Key records"),
+    ("db/transactions.py", "_begin", "taking the writer lock"),
+    ("services/api_key_service.py", "validate_key", "when a key was last used"),
+    ("services/claim_leases.py", "release_expired_leases", "a claim whose time ran out"),
+    ("services/claim_leases.py", "release_lease_if_expired", "a claim whose time ran out"),
+    ("services/oauth_client_service.py", "register", "an app registers itself: nobody to ask about yet"),
+    ("services/oauth_client_service.py", "resolve", "the record of an app that asks to connect"),
+    ("services/oauth_consent_service.py", "_bound", "who is looking at a request to connect"),
+    ("services/oauth_consent_service.py", "create_request", "an app asks to connect: nobody to ask about yet"),
+    ("services/oauth_grant_service.py", "revoke", "an app gives up its own token"),
+    ("services/oauth_grant_service.py", "token", "signing in: nobody to ask about yet"),
+    ("services/signup_claim_service.py", "answer_taken", "signing up: nobody to ask about yet"),
+    ("services/signup_claim_service.py", "claim", "signing up: nobody to ask about yet"),
+    ("services/sprint_rotation.py", "check_limbo", "a sprint with nothing left to wait for moves on"),
+    ("services/sprint_service.py", "ensure_sprints_exist_reporting", "a project always has a sprint"),
+    ("services/token_service.py", "validate_access", "when a token was last used"),
+    ("services/waiting_move.py", "settle_orphans", "a request whose rituals are all answered"),
+]
 
 
 def _refused():
@@ -46,20 +50,27 @@ def _refused():
     return pytest.raises((UnauthorizedWrite, ManagerError), match="before anything asked whether it may")
 
 
+def _uses(tree, within=""):
+    for node in ast.iter_child_nodes(tree):
+        inside = node.name if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else within
+        if isinstance(node, ast.Call) and "system_work" in ast.unparse(node.func):
+            [why] = node.args
+            yield inside, ast.literal_eval(why)
+        yield from _uses(node, inside)
+
+
 def test_every_use_of_system_work_is_listed():
-    found = set()
+    found = []
     for path in APP.rglob("*.py"):
         name = path.relative_to(APP).as_posix()
-        if name == "db/write_guard.py":
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call) and "system_work" in ast.unparse(node.func):
-                [why] = node.args
-                found.add((name, ast.literal_eval(why)))
-    assert found == SYSTEM_WORK
+        if name != "db/write_guard.py":
+            source = path.read_text()
+            assert "import system_work as" not in source, name
+            found += [(name, *use) for use in _uses(ast.parse(source))]
+    assert sorted(found) == SYSTEM_WORK
 
 
-async def test_both_ways_to_write_are_guarded(db):
+async def test_both_ways_to_write_are_guarded(expected):
     from oxyde import execute_raw
 
     from app.db.transactions import atomic
@@ -99,11 +110,18 @@ def test_what_counts_as_a_write(sql, write):
 
 
 @pytest.fixture
-def forgets(monkeypatch):
+def expected(db):
+    """The refusals are what this test is about: they don't fail it."""
+    yield
+    assert conftest.push_errors
+    conftest.push_errors.clear()
+
+
+@pytest.fixture
+def forgets(expected, monkeypatch):
     """The routes as they would be if they forgot to ask."""
     async def nothing(*args, **kwargs):
         pass
-    from app.api import deps
     from app.mcp_server import backend
     monkeypatch.setattr(issues, "authorize", nothing)
     monkeypatch.setattr(deps, "refuse_by_policy", nothing)
@@ -128,11 +146,11 @@ async def test_outside_the_tests_only_a_limited_credential_is_refused(
 ):
     """`write` allows everything, so the question would have been a yes:
     nobody loses what works today to a forgotten one."""
-    real = CredentialResolver.resolve
+    real = deps.rest_resolver.resolve
 
-    async def resolve(self, *args, **kwargs):
-        return dataclasses.replace(await real(self, *args, **kwargs), policy_name=policy)
-    monkeypatch.setattr(CredentialResolver, "resolve", resolve)
+    async def resolve(*args, **kwargs):
+        return dataclasses.replace(await real(*args, **kwargs), policy_name=policy)
+    monkeypatch.setattr(deps.rest_resolver, "resolve", resolve)
     monkeypatch.setattr(write_guard, "STRICT", False)
     sending = client.post(f"/api/issues/{test_issue.id}/comments", json={"content": "c"}, headers=auth_headers)
     if saved:
@@ -153,7 +171,7 @@ async def test_a_refusal_is_kept_for_its_idempotency_key(client, auth_headers):
         assert sent.status_code == 404, sent.text
 
 
-async def test_a_task_outlives_no_guard(db):
+async def test_a_task_outlives_no_guard(expected):
     """What a request starts is held to what the request asked."""
     import asyncio
 

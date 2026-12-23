@@ -147,7 +147,8 @@ def _has_asked() -> bool:
 
 def _is_limited() -> bool:
     """Whether the actor's policy is any but ``write``: always the built-in
-    one (``get_policy``), which allows everything."""
+    one (``get_policy``), which allows everything unless somebody edits
+    its row by hand."""
     actor = get_current_actor()
     return actor is not None and actor.policy != "write"
 
