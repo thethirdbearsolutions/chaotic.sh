@@ -27,6 +27,7 @@ from oxyde import execute_raw
 
 from app.auth.authorize import authorize_consequence
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualGroup
@@ -472,6 +473,7 @@ async def finish_project_limbo_if_done(project_id: str) -> None:
         await finish_limbo_if_done(sprint.id)
 
 
+@system_work("a sprint with nothing left to wait for moves on")
 async def check_limbo(project_id: str) -> tuple[bool, OxydeSprint | None, list[OxydeRitual]]:
     """Check if project is in limbo and get pending rituals.
 

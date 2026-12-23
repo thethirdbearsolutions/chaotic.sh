@@ -79,6 +79,7 @@ from app.auth.authorize import authorize_consequence
 from app.auth.field_actions import IssueState, issue_update_actions
 from app.config import get_settings
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger
 from app.oxyde_models.issue import (
     OxydeIssue,
@@ -1173,6 +1174,7 @@ async def go_on(
             warnings.append(said)
 
 
+@system_work("a request whose rituals are all answered")
 async def settle_orphans(project_id: str) -> int:
     """Resolve orphaned blockers whose ritual is already attested
     and approved. Closes the parent intent if all blockers under it

@@ -340,7 +340,8 @@ def test_app_never_opens_an_oxyde_transaction_directly():
     app_dir = Path(__file__).resolve().parents[1] / "app"
     offenders = []
     for path in app_dir.rglob("*.py"):
-        if path.relative_to(app_dir).as_posix() == "db/transactions.py":
+        # The write guard wraps the class's ``execute``; it opens nothing.
+        if path.relative_to(app_dir).as_posix() in ("db/transactions.py", "db/write_guard.py"):
             continue
         offenders += [f"{path.relative_to(app_dir)}: {use}" for use in _oxyde_transaction_uses(path.read_text())]
     assert not offenders, f"use app.db.transactions.atomic: {offenders}"
