@@ -6,10 +6,12 @@ ticket says so, cannot close, and comes first in the approvers' inbox.
 Approving ends the wait; rejecting undoes the claim. Off unless a person
 signed in to the web app turned it on.
 """
+import itertools
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
+from oxyde import execute_raw
 
 from app.enums import (
     ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, IssueType, RitualTrigger, SelectionMode, TeamRole,
@@ -112,6 +114,31 @@ async def claimed(client, agent, design, test_issue):
     r = await _claim(client, agent, test_issue)
     assert r.status_code == 200, r.text
     return r.json()
+
+
+async def test_the_two_forms_of_the_rule_agree(db, test_project, test_user):
+    """The inbox's sort asks in SQL and everything else asks the ORM."""
+    now = datetime.now(timezone.utc)
+    issues = [
+        (await OxydeIssue.objects.create(
+            project_id=test_project.id, creator_id=test_user.id, number=n, identifier=f"RULE-{n}", title="x", status=status,
+        ), times)
+        for n, (status, *times) in enumerate(itertools.product(IssueStatus, (None, now), (None, now)), start=9000)
+    ]
+    for trigger, mode, active in itertools.product(RitualTrigger, ApprovalMode, (True, False)):
+        ritual = await OxydeRitual.objects.create(
+            project_id=test_project.id, name=f"{trigger.value} {mode.value} {active}", prompt="x",
+            trigger=trigger, approval_mode=mode, is_active=active,
+        )
+        for issue, (claimed, approved) in issues:
+            await OxydeRitualAttestation.objects.create(
+                ritual_id=ritual.id, issue_id=issue.id, attested_by=test_user.id, attested_at=now,
+                claimed_unapproved_at=claimed, approved_at=approved,
+            )
+    for rule, open_only in ((claim_review._HELD, False), (claim_review._WAITING, True)):
+        rows = await execute_raw(f"SELECT a.id FROM {claim_review._FROM} WHERE {rule}", [])
+        found = await claim_review._held([i.id for i, _ in issues], open_only=open_only)
+        assert rows and {a.id for a in found} == {row["id"] for row in rows}
 
 
 class TestClaim:

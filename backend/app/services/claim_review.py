@@ -26,7 +26,7 @@ _HELD = """
     a.claimed_unapproved_at IS NOT NULL AND a.approved_at IS NULL
     AND r.is_active = 1 AND r.trigger = 'TICKET_CLAIM' AND r.approval_mode IN ('REVIEW', 'GATE')
 """
-# The same for the ORM.
+# The same for the ORM; a test holds the two together.
 _HELD_FILTER = dict(
     claimed_unapproved_at__isnull=False, approved_at__isnull=True, ritual__is_active=True,
     ritual__trigger=RitualTrigger.TICKET_CLAIM, ritual__approval_mode__in=[ApprovalMode.REVIEW, ApprovalMode.GATE],

@@ -35,6 +35,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.sprint import OxydeSprint
+from app.oxyde_models.user import OxydeUser
 from app.enums import IssueStatus, IssueType, ActivityType, IssueRelationType
 from app.enums import SprintStatus, UnestimatedHandling
 from app.enums import LimboType
@@ -1401,7 +1402,6 @@ class IssueService:
         """Is ``user_id`` an agent? False for None or an unknown id."""
         if user_id is None:
             return False
-        from app.oxyde_models.user import OxydeUser
 
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return bool(user and user.is_agent)
@@ -1412,7 +1412,6 @@ class IssueService:
         API's assignee rule (``is_eligible_project_member``, CHT-1830)."""
         from app.api.deps import is_eligible_project_member
         from app.oxyde_models.project import OxydeProject
-        from app.oxyde_models.user import OxydeUser
 
         project = await OxydeProject.objects.get_or_none(id=project_id)
         if project is None:
@@ -3647,9 +3646,13 @@ class IssueService:
             chunk = comment_ids[i:i + 500]
             reached = await OxydeIssueCommentRecipient.objects.filter(
                 comment_id__in=chunk, user_id__isnull=False,
-            ).join("user").all()
-            for row in sorted(reached, key=lambda r: (r.user.name, r.user.id)):
-                out.setdefault(row.comment_id, []).append((row.user.id, row.user.name))
+            ).values_list("comment_id", "user_id").all()
+            # The names alone: a whole user fails to load over one bad field.
+            names = dict(await OxydeUser.objects.filter(
+                id__in=list({user_id for _, user_id in reached}),
+            ).values_list("id", "name").all())
+            for name, user_id, comment_id in sorted((names[u], u, c) for c, u in reached if u in names):
+                out.setdefault(comment_id, []).append((user_id, name))
         return out
 
     async def get_comment_activity(self, issue_id: str, comment_id: str) -> OxydeIssueActivity | None:
