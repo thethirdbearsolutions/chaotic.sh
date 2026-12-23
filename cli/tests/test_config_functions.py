@@ -424,6 +424,7 @@ class TestChaoticHomeIsExpanded:
         monkeypatch.setenv("CHAOTIC_HOME", str(tmp_path / "abs"))
         assert config.get_chaotic_home() == tmp_path / "abs"
 
+    @pytest.mark.server_down
     def test_status_works_with_an_unexpanded_tilde(self, tmp_path):
         """It used to fail with internal_error: FileNotFoundError."""
         import json

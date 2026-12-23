@@ -20,7 +20,7 @@ from cli.client import APIError
 
 
 @pytest.fixture(autouse=True)
-def _deps(patched_auth, patched_project):
+def _deps(patched_auth, patched_project, quiet_client):
     yield
 
 

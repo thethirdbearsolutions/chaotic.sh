@@ -9,7 +9,9 @@ Provides composable fixtures that eliminate duplicated setup across test files:
 - patched_project: Patches config.get_current_project
 """
 import os
+import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 from unittest.mock import patch, MagicMock
@@ -17,12 +19,82 @@ from click.testing import CliRunner
 
 # The suite runs on developers' machines as the CI gate (CHT-2140), where
 # ~/.chaotic holds real profiles and maybe a real server install, and
-# CHAOTIC_PROFILE may be set. Point HOME at an empty directory before any
-# cli module computes a path from it, so no test reads (or writes) them.
+# CHAOTIC_* variables may name a server and a key. Point HOME at an empty
+# directory before any cli module computes a path from it, and drop every
+# one of those variables, so no test reads (or writes) them.
 os.environ["HOME"] = tempfile.mkdtemp(prefix="chaotic-cli-tests-home-")
-os.environ.pop("CHAOTIC_PROFILE", None)
-# CHAOTIC_HOME would point the suite back at a real install (PR #659 review).
-os.environ.pop("CHAOTIC_HOME", None)
+for _name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
+    del os.environ[_name]
+
+# And no test reaches a server it did not start, here or in a Python it
+# runs (CHT-2413).
+_GUARD_DIR = str(Path(__file__).parent / "network_guard")
+sys.path.insert(0, _GUARD_DIR)
+import network_guard  # noqa: E402
+
+network_guard.install(tempfile.mkstemp(prefix="chaotic-cli-tests-refused-")[1])
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [_GUARD_DIR, os.environ.get("PYTHONPATH")]))
+
+
+def _refused() -> str:
+    """What the guard refused since this was last asked, or ''."""
+    return ", ".join(dict.fromkeys(
+        r["what"]
+        + (" in another process" if r["pid"] != os.getpid() else "")
+        + (f" in thread {r['thread']}, which an earlier test may have left" if r["thread"] else "")
+        for r in network_guard.take()
+    ))
+
+
+@pytest.fixture(autouse=True)
+def _no_forgotten_mock(request):
+    """A call the guard refused fails the test that made it, however well
+    the code under test copes with a server that is down. A test of just
+    that says so with ``@pytest.mark.server_down``: still refused."""
+    before = _refused()
+    if before:
+        pytest.fail(f"before this test, in a wider fixture, an import or a thread left running, "
+                    f"something tried to {before}: mock the call (CHT-2413)", pytrace=False)
+    yield
+    tried = _refused()
+    if tried and not request.node.get_closest_marker("server_down"):
+        pytest.fail(f"this test tried to {tried}: mock the call (CHT-2413)", pytrace=False)
+
+
+def pytest_sessionfinish(session):
+    """What was refused after the last test looked."""
+    late = _refused()
+    if late:
+        print(f"\nafter the last test, something tried to {late}: mock the call (CHT-2413)", file=sys.stderr)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture(autouse=True)
+def _empty_working_directory(tmp_path_factory):
+    """The CLI reads and writes the ``.chaotic`` of the checkout it runs
+    in, a developer's own: with a server and a key in it perhaps, and the
+    suite used to overwrite its team and project (CHT-2413). Not through
+    monkeypatch, whose undo() would lead back there."""
+    before = os.getcwd()
+    os.chdir(tmp_path_factory.mktemp("cwd"))
+    yield
+    os.chdir(before)
+
+
+@pytest.fixture(autouse=True)
+def _client_as_it_was():
+    """Tests assign mocks on the one ``cli.main.client`` every file shares.
+    Left there, they answered for a later test that forgot its own, which
+    then passed in the suite and called the server when run alone
+    (CHT-1391, CHT-2413)."""
+    main = sys.modules.get("cli.main")
+    before = dict(vars(main.client)) if main else {}
+    yield
+    # Looked up again: this test may have been the first to import it.
+    main = main or sys.modules.get("cli.main")
+    if main:
+        vars(main.client).clear()
+        vars(main.client).update(before)
 
 
 class _FakeAPIError(Exception):
@@ -145,6 +217,8 @@ def mock_client_module():
     """Create a mock client module with APIError attached."""
     mock_mod = MagicMock()
     mock_mod.APIError = _FakeAPIError
+    # A person's key, which has no project of its own.
+    mock_mod.client.get_me.return_value = {"id": "u-1", "is_agent": False}
     # No quota reading (CHT-2371): `issue ready` and `issue start` add no line.
     mock_mod.client.get_quota.return_value = {"line": None, "stale": False}
     mock_mod.client.get_pace.return_value = {"paces": [], "note": None}
@@ -152,7 +226,7 @@ def mock_client_module():
 
 
 @pytest.fixture
-def patched_client(mock_client_module):
+def patched_client(mock_client_module, _client_as_it_was):
     """Patch sys.modules with mock client module.
 
     On exit ``patch.dict`` drops every module imported during the test
@@ -167,8 +241,14 @@ def patched_client(mock_client_module):
     saw it. Unbind the ``cli.*`` submodules ``patch.dict`` removed so both
     agree again; other packages' attributes are left as they were.
     """
-    import sys
-
+    main = sys.modules.get("cli.main")
+    if main:
+        # Already imported, so bound to the client it was imported with:
+        # mock every call of that one, or this fixture mocks nothing.
+        # _client_as_it_was takes them away again.
+        for name, member in vars(type(main.client)).items():
+            if callable(member) and not name.startswith("_"):
+                setattr(main.client, name, getattr(mock_client_module.client, name))
     with patch.dict('sys.modules', {'cli.client': mock_client_module}):
         before = set(sys.modules)
         yield mock_client_module
@@ -180,6 +260,19 @@ def patched_client(mock_client_module):
         if parent is not None and name not in sys.modules \
                 and getattr(parent, child, None) is module:
             delattr(parent, child)
+
+
+@pytest.fixture
+def quiet_client(_client_as_it_was):
+    """For a file that mocks single calls of the real ``cli.main.client``:
+    the reads many commands add to their own work, with nothing to say. A
+    person's key (so no project of its own), no quota line, a project
+    without an estimate scale. Every other call is still the test's."""
+    from cli.main import client
+
+    client.get_me = MagicMock(return_value={"id": "u-1", "is_agent": False})
+    client.get_quota = MagicMock(return_value={"line": None, "stale": False})
+    client.get_project = MagicMock(return_value={"id": "test-project-123"})
 
 
 # These two patch through monkeypatch, not patch(): a test that also
