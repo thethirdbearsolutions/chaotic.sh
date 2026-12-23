@@ -1,10 +1,11 @@
 """`chaotic system upgrade` must never move a server backwards by accident
 (CHT-1357) and must verify that the process answering the port after the
 restart is running the commit it checked out (CHT-1363)."""
-from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fake_ops import run_upgrade
+from cli.server_ops import ServerOps
 from click.testing import CliRunner
 
 from cli import system
@@ -30,19 +31,19 @@ def _ancestry(pairs):
 class TestUpgradeDirection:
     def test_classifies_every_relationship(self):
         with patch("cli.system.is_ancestor", side_effect=_ancestry({("cur", "new")})):
-            assert upgrade_direction("cur", "new") == "forward"
+            assert upgrade_direction(ServerOps.real(), "cur", "new") == "forward"
         with patch("cli.system.is_ancestor", side_effect=_ancestry({("old", "cur")})):
-            assert upgrade_direction("cur", "old") == "backward"
+            assert upgrade_direction(ServerOps.real(), "cur", "old") == "backward"
         with patch("cli.system.is_ancestor", side_effect=_ancestry(set())):
-            assert upgrade_direction("cur", "elsewhere") == "diverged"
-        assert upgrade_direction("cur", "cur") == "same"
-        assert upgrade_direction(None, "new") == "unknown"
+            assert upgrade_direction(ServerOps.real(), "cur", "elsewhere") == "diverged"
+        assert upgrade_direction(ServerOps.real(), "cur", "cur") == "same"
+        assert upgrade_direction(ServerOps.real(), None, "new") == "unknown"
 
     def test_git_unable_to_answer_is_unknown_not_diverged(self):
         """A merge-base error (exit 128: unknown ref, corrupt checkout) must
         not be reported as 'the histories have diverged'."""
         with patch("cli.system.is_ancestor", return_value=None):
-            assert upgrade_direction("cur", "new") == "unknown"
+            assert upgrade_direction(ServerOps.real(), "cur", "new") == "unknown"
 
 
 @pytest.fixture
@@ -214,9 +215,7 @@ class TestIdentityAfterRestart:
             "rebuild_frontend": dict(return_value=(True, "built")),
         }
         patches.update(extra)
-        with ExitStack() as stack:
-            mocks = {name: stack.enter_context(patch(f"cli.system.{name}", **kw)) for name, kw in patches.items()}
-            result = cli_runner.invoke(system.system, ["upgrade", "--yes", *args])
+        result, mocks = run_upgrade(["--yes", *args], patches)
         return (result, mocks["checkout_version"], mocks["verify_deployed_commit"],
                 mocks["stop_service"], mocks["start_service"], mocks["restore_backup"])
 

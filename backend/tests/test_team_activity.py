@@ -162,7 +162,8 @@ class TestWhoMayRead:
         outsider = await client.get(f"/api/teams/{test_team.id}/activity", headers=auth_headers2)
         missing = await client.get("/api/teams/no-such-team/activity", headers=auth_headers2)
         assert outsider.status_code == missing.status_code == 403
-        assert outsider.json() == missing.json() == {"detail": TEAM_HIDDEN_DETAIL}
+        assert outsider.json() == missing.json()
+        assert outsider.json()["detail"] == TEAM_HIDDEN_DETAIL
 
     async def test_bad_paging_and_actions_are_422(self, client, test_team, auth_headers):
         for params in ({"limit": 0}, {"limit": 501}, {"skip": -1}, {"action": "MEMBER_REMOVED"}):

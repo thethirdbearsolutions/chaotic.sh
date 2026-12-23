@@ -78,6 +78,7 @@ ROUTES_NOT_FOR_THE_CLIENT = {
     # /invite/<token> link shows before sign-in. The CLI accepts a token
     # directly (`chaotic team accept`) and has nothing to preview.
     ("GET", "/api/teams/invitations/{token}"): "invitation preview: the /invite/<token> page (frontend)",
+    ("GET", "/api/users/{user_id}/looks-after"): "a profile's \"Looks after\" section (CHT-2454); the CLI reads a project's owners with `owner show`",
     # Issue query vocabulary (CHT-1783): for the web query builder's row
     # editors (CHT-1746, not built yet). The CLI sends `--where` text and
     # reads the server's 400s; docs/issue-query.md is its reference.
@@ -91,6 +92,7 @@ ROUTES_WITHOUT_A_CLIENT_METHOD: dict = {}
 # Query parameters a reachable route declares that the client cannot emit.
 # Keyed by (method, route template) -> {param: reason}. Pagination is no
 # longer on this list (CHT-1383): every list method takes skip/limit.
+SAME_AS_OLDER_NAME = "the CLI sends the older name for it, which older servers know too (CHT-2483)"
 PARAMS_NOT_EXPOSED = {
     ("GET", "/api/issues"): {
         "label_match": "CLI deliberately omits it (pinned by cli/tests/test_issue_list_labels.py)",
@@ -99,6 +101,8 @@ PARAMS_NOT_EXPOSED = {
     ("GET", "/api/issues/{issue_id}/comments"): {
         "newest": "web ticket page's \"Show earlier comments\" (CHT-2388); the CLI reads from the oldest, or `since`/`after`",
     },
+    ("GET", "/api/issues/search"): {"status": SAME_AS_OLDER_NAME},
+    ("GET", "/api/projects/{project_id}/sprints"): {"status": SAME_AS_OLDER_NAME},
 }
 
 # Client methods whose path depends on WHICH arguments are given: call them

@@ -6,9 +6,9 @@ must compute the SAME selection from the same inputs while the sprint or
 ticket is open, or the UI offers one ritual and the gate demands another.
 So the computation lives here with no I/O at all: `select` takes the
 rituals, the groups they belong to and a seed, and returns what is chosen
-plus what a rotation would record. The caller (RitualService) loads the
-groups once and decides whether to write the round-robin advances; it is
-the only place a pointer moves, at sprint rotation (CHT-1280).
+plus what a rotation would record. The callers (sprint_rotation for a sprint, RitualService
+for a ticket) load the groups once and write the round-robin advances only
+when the sprint rotates or the ticket moves (CHT-1280, CHT-1405).
 
 Semantics, per group `selection_mode`:
 
@@ -41,7 +41,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from app.enums import SelectionMode
+from app.enums import ApprovalMode, SelectionMode
 
 
 @dataclass
@@ -150,3 +150,11 @@ def pointer_after_removal(siblings: list, removed) -> str | None:
     if not before:
         return None
     return max(before, key=_order_key).id
+
+
+def is_pending(ritual, attestation) -> bool:
+    """Whether a ritual still waits, given its attestation (or None): on the
+    attestation itself or, unless its mode is AUTO, on an approval."""
+    if attestation is None:
+        return True
+    return ritual.approval_mode != ApprovalMode.AUTO and attestation.approved_at is None

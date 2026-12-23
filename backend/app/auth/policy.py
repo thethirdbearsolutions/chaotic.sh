@@ -125,6 +125,7 @@ ACTIONS: tuple[str, ...] = (
     "inbox.update",
     "quota.report",
     "pace.set",
+    "owner.set",
 )
 
 CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in", "max_per_hour")

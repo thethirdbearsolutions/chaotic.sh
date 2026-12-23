@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.ErrorSummary
 import sh.chaotic.api.models.ValidationError
 
 import kotlinx.serialization.Serializable
@@ -38,13 +39,17 @@ import kotlinx.serialization.encoding.Encoder
  * 
  *
  * @param detail 
+ * @param error 
  */
 @Serializable
 
 data class HTTPValidationError (
 
     @SerialName(value = "detail")
-    val detail: kotlin.collections.List<ValidationError>? = null
+    val detail: kotlin.collections.List<ValidationError>? = null,
+
+    @SerialName(value = "error")
+    val error: ErrorSummary? = null
 
 ) {
 
