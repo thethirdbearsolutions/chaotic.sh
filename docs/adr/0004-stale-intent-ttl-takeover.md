@@ -15,7 +15,7 @@ attempt by a different principal fails with `IntentInFlightError`
 Two facts combined into a trap:
 
 1. **Every open intent's initiating request failed by construction.**
-   `_open_intent_with_limbo` only creates the row when pending rituals
+   `waiting_move.ask` only creates the row when pending rituals
    block the transition, then raises. The intent is a durable record of
    "I want this transition once the blockers clear" — the
    supervised-autonomy primitive.
