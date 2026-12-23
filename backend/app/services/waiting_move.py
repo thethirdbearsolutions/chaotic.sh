@@ -91,7 +91,7 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.schemas.issue import IssueUpdate
 from app.services import epics, issue_responses
-from app.services.issue_errors import LabelNotReadyError, NotChosenError
+from app.services.issue_errors import StartHeldError
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, RejectionAnswered, tell
 from app.services.user_service import UserService
@@ -761,7 +761,8 @@ async def apply(
     intent_id: str | None = None,
 ) -> str | None:
     """Fire the auto-transition for a fully-cleared intent. Returns why
-    the ticket did not move, None if it did or was there already.
+    it ended the intent instead (the ticket is canceled), None if the
+    ticket moved or was there already. Raises what refuses the move.
 
     Called when the last limbo block on an intent
     is resolved. Bypasses ritual checks because the gate has already
@@ -898,10 +899,9 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
         )
         detail = as_sentence(reason) if reason else None
     except Exception as exc:
-        # Rules of a start, whatever was answered. The setting came after the
-        # intent, or a close opened it, since a ticket never claimed passes
-        # its claim rituals first.
-        not_to_start = isinstance(exc, (LabelNotReadyError, NotChosenError))
+        # The rule came after the intent, or a close opened it, since a
+        # ticket never claimed passes its claim rituals first.
+        not_to_start = isinstance(exc, StartHeldError)
         reason, detail = _tickets().why_not_moved(exc)
         if reason is None:
             logger.exception(

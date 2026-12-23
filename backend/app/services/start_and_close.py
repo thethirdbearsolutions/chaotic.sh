@@ -4,7 +4,9 @@ A ticket starts or closes in four ways: it is created already started or
 done, an update starts it, an update closes it, or a request that waited
 for somebody's answer goes through (`waiting_move`). Each asks `refuse`. A
 new rule is one function here and its name in `START_RULES` or
-`CLOSE_RULES`; the first rule that refuses is the one that is told.
+`CLOSE_RULES`; the first rule that refuses is the one that is told. It raises
+a `RequirementMissingError` with the words for whoever asked, or a
+`StartHeldError` if it stops a start and never a close.
 
 Rituals are not here. Asking about them asks people, so each way does it
 after `refuse`: nobody is asked about a start or a close that could not
@@ -33,7 +35,7 @@ class Ticket:
     estimate: int | None
     assignee_id: str | None
     parent_id: str | None
-    label_ids: Sequence[str]
+    label_ids: Sequence[str] | None  # None: those it has now
     starter_id: str | None  # who starts it
     is_human: bool  # a person at the web app or a terminal
     # The rituals are answered and the move goes through by itself. A rule
@@ -59,7 +61,10 @@ async def _ready(ticket: Ticket) -> None:
         await ready_rules.refuse_never_ready("This ticket", ticket.project, ticket.label_ids)
         ready_rules.refuse_not_chosen("This ticket", ticket.project, choose="file it in todo")
     else:
-        await ready_rules.refuse_not_ready(ticket.issue, ticket.project, ticket.starter_id, ticket.label_ids)
+        label_ids = ticket.label_ids
+        if label_ids is None:
+            label_ids = await ready_rules.label_ids_of(ticket.issue.id)
+        await ready_rules.refuse_not_ready(ticket.issue, ticket.project, ticket.starter_id, label_ids)
 
 
 async def _estimated_to_start(ticket: Ticket) -> None:

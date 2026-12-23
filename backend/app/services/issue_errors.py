@@ -34,12 +34,16 @@ class AssigneeRequiredError(RequirementMissingError):
     unassigned (CHT-1900)."""
 
 
-class LabelNotReadyError(RequirementMissingError):
+class StartHeldError(RequirementMissingError):
+    """Keeps the ticket from being started, but not from being closed."""
+
+
+class LabelNotReadyError(StartHeldError):
     """never_ready_labels: a ticket with a label its project keeps out of
     the ready list was started (CHT-2150)."""
 
 
-class NotChosenError(RequirementMissingError):
+class NotChosenError(StartHeldError):
     """ready_statuses is todo, and a ticket nobody moved out of the
     backlog was started (CHT-2452)."""
 

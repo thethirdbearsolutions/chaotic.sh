@@ -808,9 +808,8 @@ class IssueService:
         await start_and_close.refuse(new_status, start_and_close.Ticket(
             project=project, issue=issue, issue_type=change.final_type, estimate=change.final("estimate"),
             assignee_id=change.final("assignee_id"), parent_id=change.final("parent_id"),
-            label_ids=change.asked.label_ids if change.asked.label_ids is not None
-            else await ready_rules.label_ids_of(issue.id),
-            starter_id=change.starter_id, is_human=change.is_human, answered=change.gate_passed,
+            label_ids=change.asked.label_ids, starter_id=change.starter_id,
+            is_human=change.is_human, answered=change.gate_passed,
         ))
         if new_status == IssueStatus.IN_PROGRESS:
             await self._ask_start_rituals(change)

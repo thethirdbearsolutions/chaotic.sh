@@ -8,7 +8,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.user import OxydeUser
 from app.services import start_and_close, waiting_move
-from app.services.issue_errors import RequirementMissingError
+from app.services.issue_errors import RequirementMissingError, StartHeldError
 
 WORDS = "Nothing moves while the paint is wet"
 
@@ -99,3 +99,21 @@ async def test_a_waiting_start_is_judged_by_who_asked_for_it(
 
     assert await waiting_move.finish(test_issue.id, intent, test_user.id) is None
     assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.IN_PROGRESS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, advice", [
+    (StartHeldError, "That does not keep it from being closed: ask for the close again."),
+    (RequirementMissingError, "Once that is settled, ask for the close again."),
+])
+async def test_someone_who_wanted_a_close_is_told_whether_the_rule_stops_that_too(
+    monkeypatch, agent_user, test_issue, error, advice,
+):
+    async def made_up(ticket):
+        raise error(WORDS)
+
+    monkeypatch.setattr(start_and_close, "START_RULES", [made_up])
+    intent = await OxydeTicketLimbo.objects.create(
+        issue_id=test_issue.id, requested_by_id=agent_user.id, move_due=True,
+        limbo_type=LimboType.CLAIM, for_close=True)
+    assert (await waiting_move.finish(test_issue.id, intent, agent_user.id)).endswith(f"{WORDS}. {advice}")
