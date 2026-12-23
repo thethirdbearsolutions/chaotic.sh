@@ -1259,14 +1259,12 @@ class Client:
 
     def get_comments(
         self, issue_id: str, limit: int | None = None, skip: int | None = None,
-        *, after: str | None = None, since: str | None = None, newest: bool | None = None,
+        *, after: str | None = None, since: str | None = None,
     ) -> list:
         """An issue's comments, oldest first; `after` (a comment id) and
-        `since` (ISO time) start later (CHT-2249), `newest` takes the page
-        from the newest end."""
+        `since` (ISO time) start later (CHT-2249)."""
         return self._request("GET", self._with_query(
             f"/issues/{issue_id}/comments", skip=skip, limit=limit, after=after, since=since,
-            newest="true" if newest else None,
         ))
 
     def update_comment(self, issue_id: str, comment_id: str, content: str) -> dict:

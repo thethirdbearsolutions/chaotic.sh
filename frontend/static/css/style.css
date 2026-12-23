@@ -11023,6 +11023,7 @@ body.theme-light {
 .timeline-event-body strong { color: var(--text-primary); font-weight: 600; }
 .timeline-meta { color: var(--text-muted); }
 .timeline-earlier { display: block; margin-bottom: var(--space-lg); }
+.timeline-earlier[aria-busy="true"] { opacity: 0.6; }
 .timeline-truncated { font-size: var(--font-sm); color: var(--text-muted); margin-bottom: var(--space-sm); }
 .timeline-note { margin-top: 2px; }
 .timeline-note > summary { cursor: pointer; color: var(--text-muted); width: fit-content; }

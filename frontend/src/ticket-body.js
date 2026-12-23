@@ -261,7 +261,10 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
 
     // With older comments left out, start at the first one shown: events from
     // before it would read as if nothing had been said in between.
+    // One waiting for review stays, however old.
     const from = moreComments && comments.length ? Date.parse(comments[0].created_at) : -Infinity;
+    // Activity loads newest first and stops at a page: a gap below `from`.
+    const gap = activitiesTruncated && !activities.some(a => Date.parse(a.created_at) < from);
     const items = [
         ...(comments || []).map(c => ({ at: c.created_at, html: renderComment(c), fold: false })),
         // A comment is already in the stream; its "Added a comment" line would repeat it.
@@ -269,6 +272,7 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
             const current = latest.get(a.field_name) === a;
             return {
                 at: a.created_at,
+                keep: current,
                 html: renderEvent(a, { ...fmt, awaitingReview: current, gateShowsIt: current && a.field_name === gateRitualName }),
                 // A send-back and its reason stay in view, like the
                 // attestation waiting for review (CHT-2093) and what an
@@ -276,7 +280,7 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
                 fold: !current && a.activity_type !== 'ritual_rejected' && !approvalNote(a),
             };
         }),
-    ].filter(i => !(Date.parse(i.at) < from)).sort((a, b) => new Date(a.at) - new Date(b.at));
+    ].filter(i => i.keep || !(Date.parse(i.at) < from)).sort((a, b) => new Date(a.at) - new Date(b.at));
 
     const commentCount = (comments || []).length;
     return `
@@ -288,8 +292,8 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
                     <button type="button" class="btn btn-secondary btn-sm" data-action="retry-issue-comments" data-issue-id="${escapeAttr(issueId)}">Retry</button>
                 </div>` : ''}
             ${moreComments
-                ? `<button type="button" class="ticket-gate-text-btn accent timeline-earlier" data-action="show-earlier-comments" data-issue-id="${escapeAttr(issueId)}">Show earlier comments</button>`
-                : activitiesTruncated ? '<div class="timeline-truncated">Older activity is not shown.</div>' : ''}
+                ? `<button type="button" class="ticket-gate-text-btn accent timeline-earlier" data-action="show-earlier-comments" data-issue-id="${escapeAttr(issueId)}">Show earlier comments</button>` : ''}
+            ${gap ? '<div class="timeline-truncated">Older activity is not shown.</div>' : ''}
             ${items.length
                 ? `<ol class="timeline comments-list">${foldRuns(items)}</ol>`
                 : (commentsLoadFailed ? '' : '<div class="comments-empty">No comments yet</div>')}
