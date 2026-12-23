@@ -8,6 +8,8 @@ from collections.abc import Sequence
 
 from oxyde import execute_raw
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
+from app.config import get_settings
 from app.db.transactions import atomic
 from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.api_key import OxydeAPIKey
@@ -41,12 +43,33 @@ logger = logging.getLogger(__name__)
 IDLE_SESSION_AFTER = timedelta(days=7)
 
 
-def is_idle(last_used: datetime | None, now: datetime | None = None) -> bool:
-    """`last_used` from ``AgentService.session_last_used``; None (not a
-    session identity) is never idle."""
-    if last_used is None:
+class SessionUse(NamedTuple):
+    """How a kind=session identity is used, from ``AgentService.session_use``."""
+
+    last_used_at: datetime
+    #: A session has woken as it (CHT-2358): a lasting owner, not one
+    #: session's own identity.
+    owner: bool = False
+    #: When a live key was last heard from; None when none is left.
+    awake_at: datetime | None = None
+
+
+def is_idle(use: SessionUse | None, now: datetime | None = None) -> bool:
+    """None (not a session identity) is never idle. Nor is a lasting
+    owner, however long ago it was awake: it is asleep (CHT-2358)."""
+    if use is None or use.owner:
         return False
-    return (now or datetime.now(timezone.utc)) - last_used >= IDLE_SESSION_AFTER
+    return (now or datetime.now(timezone.utc)) - use.last_used_at >= IDLE_SESSION_AFTER
+
+
+def is_asleep(use: SessionUse | None, now: datetime | None = None) -> bool:
+    """A lasting owner nobody is awake as: the rule a new session's
+    waking goes by (``RegistrationService._check_awake``)."""
+    if use is None or not use.owner:
+        return False
+    return use.awake_at is None or (
+        (now or datetime.now(timezone.utc)) - use.awake_at >= timedelta(minutes=get_settings().default_lease_minutes)
+    )
 
 
 def _count_phrase(n: int, kind: str) -> str:
@@ -224,21 +247,79 @@ class AgentService:
                 id__in=[key.id for key in keys], is_active=True,
             ).update(is_active=False) if keys else 0
             reassigned = False
-            if agent.parent_user_id == removed_user_id:
-                if new_owner_id:
-                    inherited_at = datetime.now(timezone.utc)
-                    await OxydeUser.objects.filter(id=agent.id).update(
-                        parent_user_id=new_owner_id, parent_inherited_at=inherited_at,
-                    )
-                    agent.parent_user_id = new_owner_id
-                    agent.parent_inherited_at = inherited_at
-                    reassigned = True
+            if agent.parent_user_id == removed_user_id and new_owner_id:
+                await self.pass_on([agent], new_owner_id)
+                reassigned = True
             if revoked or reassigned:
                 changed.append((agent, revoked, reassigned))
         await RevocationService().revoke_for_member(
             team_id, removed_user_id, revoked_key_ids=revoked_key_ids, actor_id=actor_id,
         )
         return changed
+
+    @staticmethod
+    async def pass_on(agents: Sequence[OxydeUser], heir_id: str) -> None:
+        """`agents` get a new parent by inheritance, who manages them only
+        while an owner or admin (``can_manage``, CHT-2200)."""
+        inherited_at = datetime.now(timezone.utc)
+        for i in range(0, len(agents), 500):  # the bound-parameter limit
+            await OxydeUser.objects.filter(id__in=[a.id for a in agents[i:i + 500]]).update(
+                parent_user_id=heir_id, parent_inherited_at=inherited_at,
+            )
+        for agent in agents:
+            agent.parent_user_id = heir_id
+            agent.parent_inherited_at = inherited_at
+
+    async def release_after_demotion(
+        self, team_id: str, user_id: str, heir_id: str | None, *, actor_id: str | None,
+    ) -> list[tuple[OxydeUser, int, bool]]:
+        """`user_id` was just made a plain member of `team_id` (CHT-2352).
+        Call inside the ``revoking()`` transaction that changes the role.
+
+        As a member they manage only the agents they created. Every key
+        they hold for another of the team's agents is revoked, and so are
+        the connections they answer for as one, or they would go on acting
+        as an agent they may no longer mint a key for.
+
+        A session identity they registered with such an agent's key (a
+        registrar's) names them as its parent, but it was never theirs
+        beyond that key: it passes to `heir_id` by inheritance (with no
+        heir it stays theirs, marked inherited), so they lose it too. So
+        does one whose registrar is gone: whose it was is no longer known,
+        and it was retired with it.
+
+        Returns (agent, keys revoked, owner reassigned) for each active
+        agent something they held was ended for: what stopped working."""
+        agents = {
+            a.id: a for a in await OxydeUser.objects.filter(is_agent=True, agent_team_id=team_id).all()
+        }
+
+        def created(agent: OxydeUser) -> bool:
+            return agent.parent_user_id == user_id and agent.parent_inherited_at is None
+
+        def theirs(agent: OxydeUser) -> bool:
+            if not created(agent) or agent.registered_by_id in (None, user_id):
+                return created(agent)
+            registrar = agents.get(agent.registered_by_id)
+            return registrar is not None and created(registrar)
+
+        lost = {a.id for a in agents.values() if not theirs(a)}
+        passing = [agents[i] for i in lost if created(agents[i])]
+        await self.pass_on(passing, heir_id or user_id)
+        keys = [
+            k for k in await OxydeAPIKey.objects.filter(holder_user_id=user_id, is_active=True).all()
+            if k.principal_user_id in lost
+        ]
+        revoked = dict.fromkeys(await RevocationService().revoke_for_demotion(
+            team_id, user_id, agent_ids=lost, key_ids=[k.id for k in keys], actor_id=actor_id,
+        ), 0)
+        now = datetime.now(timezone.utc)
+        for key in keys:
+            if key.expires_at and ensure_utc(key.expires_at) <= now:
+                continue  # expired already: nothing stops now
+            revoked[key.principal_user_id] = revoked.get(key.principal_user_id, 0) + 1
+        reassigned = {a.id for a in passing} if heir_id else set()
+        return [(agents[i], n, i in reassigned) for i, n in revoked.items() if agents[i].is_active]
 
     async def get_by_id(self, agent_id: str) -> OxydeUser | None:
         """Get agent by ID."""
@@ -253,31 +334,38 @@ class AgentService:
         ).order_by("-created_at").all()
 
     @staticmethod
-    async def session_last_used(agents: list[OxydeUser]) -> dict[str, datetime]:
+    async def session_use(agents: list[OxydeUser]) -> dict[str, SessionUse]:
         """When each kind=session identity among `agents` last used a key
         (CHT-1501): the newest of its keys' `last_used_at`, a never-used
         key counting from its `created_at` (registration mints one, so a
         fresh or renewed identity is in use), any key, rotated out or not.
         An identity with no key at all counts from its own `created_at`.
         `last_used_at` is written at most every LAST_USED_WRITE_INTERVAL,
-        far finer than IDLE_SESSION_AFTER.
+        far finer than IDLE_SESSION_AFTER. And whether it is a lasting
+        owner, and awake (CHT-2358): see ``SessionUse``.
 
         One grouped query per 500 identities (the bound-parameter limit),
         however many keys renewals have left behind (CHT-1689)."""
-        last = {a.id: ensure_utc(a.created_at) for a in agents if a.kind == AgentKind.SESSION}
-        ids = list(last)
+        uses = {a.id: SessionUse(ensure_utc(a.created_at)) for a in agents if a.kind == AgentKind.SESSION}
+        ids = list(uses)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         for i in range(0, len(ids), 500):
             chunk = ids[i:i + 500]
             rows = await execute_raw(
                 # Stored datetimes are naive UTC text (0006), so MAX orders them.
-                "SELECT principal_user_id AS id, MAX(COALESCE(last_used_at, created_at)) AS used "
+                "SELECT principal_user_id AS id, MAX(COALESCE(last_used_at, created_at)) AS used, "
+                "MAX(session IS NOT NULL) AS owner, "
+                "MAX(CASE WHEN is_active AND (expires_at IS NULL OR expires_at > ?) "
+                "THEN COALESCE(last_used_at, created_at) END) AS awake "
                 f"FROM api_keys WHERE principal_user_id IN ({', '.join('?' * len(chunk))}) "
                 "GROUP BY principal_user_id",
-                chunk,
+                [now, *chunk],
             )
             for row in rows:
-                last[row["id"]] = ensure_utc(row["used"])
-        return last
+                uses[row["id"]] = SessionUse(
+                    ensure_utc(row["used"]), bool(row["owner"]), ensure_utc(row["awake"]) if row["awake"] else None,
+                )
+        return uses
 
     async def list_by_project(self, project_id: str) -> list[OxydeUser]:
         """List agents scoped to a specific project."""
@@ -567,12 +655,14 @@ class AgentService:
             logger.exception("Failed to notify the creator of agent %s that it was %s", agent.id, verb)
 
     async def notify_member_agents_released(
-        self, *, team_id: str, released, removed: OxydeUser | None, actor: OxydeUser,
-        new_owner: OxydeUser | None,
+        self, *, team_id: str, released, removed: OxydeUser | None, actor: OxydeUser | None,
+        new_owner: OxydeUser | None, what: str | None = None,
     ) -> None:
-        """Tell the team's admins (other than whoever did the removal) what
-        a member's departure did to each agent (CHT-1510). Best-effort:
-        the removal has already committed."""
+        """Tell the team's admins (other than whoever did it), and the
+        creator of an agent that lost a key if still a member, what a
+        member's departure did to each agent (CHT-1510), or their demotion
+        (CHT-2352) or deleted account (CHT-2353; no `actor`), which `what`
+        then says. Best-effort: the change has already committed."""
         from app.enums import TeamRole
         from app.oxyde_models.team import OxydeTeamMember
         from app.services.inbox_service import InboxService
@@ -581,20 +671,27 @@ class AgentService:
             admins = await OxydeTeamMember.objects.filter(team_id=team_id).all()
             recipients = [
                 m.user_id for m in admins
-                if m.role in (TeamRole.OWNER, TeamRole.ADMIN) and m.user_id != actor.id
+                if m.role in (TeamRole.OWNER, TeamRole.ADMIN) and (actor is None or m.user_id != actor.id)
             ]
+            member_ids = {m.user_id for m in admins}
             inbox = InboxService()
             for agent, revoked, reassigned in released:
                 logger.info(
-                    "agent %s (%s): %d key(s) revoked%s on removal of user %s from team %s by %s",
+                    "agent %s (%s): %d key(s) revoked%s: user %s %s, team %s, by %s",
                     agent.id, agent.name, revoked,
                     f", owner now {new_owner.id}" if reassigned and new_owner else "",
-                    removed.id if removed else "?", team_id, actor.id,
+                    removed.id if removed else "?", what or "was removed", team_id,
+                    actor.id if actor else "themself",
                 )
-                for recipient_id in recipients:
+                told = list(recipients)
+                # Its creator, a plain member: their bot has just stopped.
+                creator_id = agent.parent_user_id if agent.parent_inherited_at is None else None
+                if creator_id in member_ids and creator_id not in {*recipients, actor.id if actor else None}:
+                    told.append(creator_id)
+                for recipient_id in told:
                     await inbox.notify_agent_keys_released(
                         recipient_user_id=recipient_id, agent=agent, actor=actor, removed=removed,
-                        revoked=revoked, new_owner=new_owner if reassigned else None,
+                        revoked=revoked, new_owner=new_owner if reassigned else None, what=what,
                     )
         except Exception:
             logger.exception("Failed to notify admins of team %s about released agents", team_id)
@@ -628,7 +725,6 @@ class AgentService:
                 # session by minting, not make it permanent.
                 from datetime import datetime, timedelta, timezone
 
-                from app.config import get_settings
 
                 api_key_create.expires_at = datetime.now(timezone.utc) + timedelta(
                     seconds=get_settings().agent_session_key_ttl_seconds,

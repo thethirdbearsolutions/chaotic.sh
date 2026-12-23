@@ -31,12 +31,14 @@ The rules, each enforced here and tested in tests/test_agent_register.py:
    ``agent_session_key_ttl_seconds`` and revokes the identity's others.
 5. Caps (429): active identities per registrar, registrations per
    rolling hour per registrar (rotations count).
+6. One session at a time for a lasting owner (CHT-2358): see
+   ``_check_awake``.
 8. A name equal to a human team member's name, or to one of their
    @handles (CHT-1731), is refused.
 
-Rule 6 (registrars are register-only) is a request-path check in
-``app.api.deps`` and the MCP backend; rule 7 (deactivating a registrar
-retires its identities) is in ``AgentService.deactivate``.
+That registrars are register-only is a request-path check in
+``app.api.deps`` and the MCP backend; that deactivating a registrar
+retires its identities is in ``AgentService.deactivate``.
 """
 from __future__ import annotations
 
@@ -91,6 +93,7 @@ class Registration:
     full_key: str
     api_key: OxydeAPIKey
     revoked_keys: int = 0
+    asleep_since: datetime | None = None
     extra: dict = field(default_factory=dict)
 
 
@@ -225,8 +228,16 @@ class RegistrationService:
             team_id, project_id, holder_id = await self._authorize(caller, calling_key, req)
 
             existing = await self._find(team_id, req.external_ref)
+            asleep_since = None
             if existing is not None:
                 self._check_adoptable(existing, caller, req, project_id)
+                asleep_since = await self._check_awake(existing, req)
+            elif req.wake == "renew":
+                # Nobody is awake as it, so there is nothing to renew.
+                raise RegistrationRefused(
+                    409, "identity_not_awake",
+                    f"Nothing here is registered as {req.external_ref!r}, so its key cannot be renewed. Wake as it first.",
+                )
             else:
                 await self._check_identity_cap(caller, settings.registrar_max_active_identities)
             await self._check_rate(caller, settings.registrar_max_registrations_per_hour)
@@ -292,6 +303,8 @@ class RegistrationService:
                 agent.id,
                 APIKeyCreate(name=f"session {req.external_ref}", expires_at=expires_at),
                 holder_user_id=holder_id,
+                session=req.session,
+                session_label=req.session_label if req.session else None,
             )
 
         agent = await OxydeUser.objects.join("parent_user").filter(id=agent.id).first()
@@ -302,7 +315,8 @@ class RegistrationService:
             agent.id, agent.name, req.external_ref, "registered" if created else "re-registered",
             caller.id, caller.name, api_key.key_prefix, holder_id, revoked,
         )
-        return Registration(agent=agent, created=created, full_key=full_key, api_key=api_key, revoked_keys=revoked)
+        return Registration(agent=agent, created=created, full_key=full_key, api_key=api_key, revoked_keys=revoked,
+                            asleep_since=asleep_since)
 
     async def _find(self, team_id: str, external_ref: str) -> OxydeUser | None:
         return await OxydeUser.objects.filter(agent_team_id=team_id, external_ref=external_ref).first()
@@ -342,6 +356,12 @@ class RegistrationService:
             if calling_key is None or not calling_key.holder_user_id:
                 raise RegistrationRefused(
                     403, "registrar_key_required", "A registrar registers with one of its own API keys.",
+                )
+            if not await APIKeyService().is_live(calling_key.id):
+                # Revoked since sign-in checked it, by a demotion that
+                # swept what its holder has (CHT-2352).
+                raise RegistrationRefused(
+                    403, "registrar_key_required", "The key this registrar called with has been revoked.",
                 )
             holder_id = calling_key.holder_user_id
             team_id = caller.agent_team_id
@@ -413,6 +433,78 @@ class RegistrationService:
                 "an identity's scope does not change on re-registration.",
                 agent_id=existing.id,
             )
+
+    # -- rule 6: one session at a time ----------------------------------------
+
+    async def _check_awake(self, existing: OxydeUser, req: AgentRegister) -> datetime | None:
+        """Refuse a registration that would take a lasting owner from the
+        session that is awake as it (CHT-2358). Returns when it was last
+        heard from, the asking session left out while it is itself awake.
+
+        An owner is *awake* while a live key of it, whoever holds it, has
+        been heard from within the default claim lease (``is_asleep`` is
+        the same rule): after that long in silence its default claims
+        lapse too. Runs under the writer lock, so of two sessions waking
+        together one is refused.
+
+        A `renew` is what a session's client sends by itself, on a 401 or
+        an expired key. It is refused as soon as anyone else has woken
+        since, awake or not, so two sessions never swap back and forth.
+
+        Identities no session has woken as, registered with no `session`,
+        behave as they always did: the newest registration wins."""
+        keys = await OxydeAPIKey.objects.filter(
+            principal_user_id=existing.id,
+        ).order_by("-created_at").all()
+        now = datetime.now(timezone.utc)
+        awake_after = now - timedelta(minutes=get_settings().default_lease_minutes)
+
+        def heard(key: OxydeAPIKey) -> datetime:
+            return ensure_utc(key.last_used_at or key.created_at)
+
+        live = [k for k in keys if k.is_active and (k.expires_at is None or ensure_utc(k.expires_at) > now)]
+        mine = [k for k in live if req.session and k.session == req.session]
+        asleep_since = None
+        if req.session:
+            still_up = any(heard(k) > awake_after for k in mine)
+            asleep_since = max(
+                (heard(k) for k in keys if not (still_up and k.session == req.session)), default=None)
+        if req.wake == "take_over" or mine:
+            return asleep_since
+
+        if req.wake == "renew" and any(k.session for k in keys) and keys[0].session != req.session:
+            raise self._held(existing, "identity_replaced", keys[0], keys, heard)
+        holder = max((k for k in live if k.session != req.session), key=heard, default=None)
+        if holder is not None and heard(holder) > awake_after:
+            raise self._held(existing, "identity_awake", holder, keys, heard)
+        return asleep_since
+
+    @staticmethod
+    def _held(existing, code, key: OxydeAPIKey, keys, heard) -> RegistrationRefused:
+        """The 409 naming the session that has `existing`, since when (its
+        first key of this waking: renewals mint more), and when it was
+        last heard from."""
+        since = key.created_at
+        for k in keys[keys.index(key):]:
+            if k.session != key.session:
+                break
+            since = k.created_at
+        since, last = ensure_utc(since), heard(key)
+        who = (
+            f"another session ({key.session_label})" if key.session_label
+            else "another session" if key.session
+            else "a key that names no session (registered by hand, or before this server was upgraded)"
+        )
+        now = datetime.now(timezone.utc)
+        stamp = "%Y-%m-%d %H:%M UTC"
+        what = "is already awake" if code == "identity_awake" else "has been woken by someone else"
+        return RegistrationRefused(
+            409, code,
+            f"{existing.name} {what}: {who}, since {since.strftime(stamp)}, last heard from "
+            f"{int((now - last).total_seconds() // 60)} min ago.",
+            agent_id=existing.id, held_by=key.session_label,
+            awake_since=since.isoformat(), last_heard_at=last.isoformat(),
+        )
 
     # -- rule 5: caps ---------------------------------------------------------
 

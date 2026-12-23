@@ -41,7 +41,7 @@ INBOX_ANSWER_KINDS = ("review_approved", "gate_rejected")
 # can run to 4000 chars each, is in team_member or with detail=true.
 COMPACT_ROSTER_FIELDS = (
     "user_id", "name", "mention_handle", "pronouns", "tagline", "is_agent", "role",
-    "kind", "owner_name", "idle",
+    "kind", "owner_name", "idle", "asleep",
 )
 # Long free text in list/feed rows is cut to this many chars with an
 # explicit `...(+N chars)` marker: project descriptions in project_list,

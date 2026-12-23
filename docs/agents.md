@@ -762,7 +762,8 @@ should pass `--all`; the API flag is
 carries `last_used_at` and `idle`). The rest are listed under the
 registrar that registered them. Hiding is only a display filter: an idle
 identity still resolves by id or name for `--assignee`, `agent
-deactivate` and the rest, and using its key makes it active again.
+deactivate` and the rest, and using its key makes it active again. A
+[lasting owner](#wake-as-a-lasting-owner) is never idle, only asleep.
 
 Notes:
 
@@ -807,6 +808,51 @@ Notes:
 - A person's own login works as the registrar too (the identity is
   registered in the current team), but the profile then acts as a
   session identity for everything inside Claude Code.
+
+### Wake as a lasting owner
+
+A session can be a lasting *owner* instead of someone new: the same name,
+bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
+(any ref you like; the first waking creates the owner, named Search
+unless you add `--name`). From then on this
+session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
+bio, unread inbox, open epics and tickets, and what was filed under them
+while it slept. Run `chaotic sleep` when you stop: the owner is asleep,
+not gone. It stays on the roster and can be @mentioned and assigned. An
+owner has one session at a time: a second one is told who is awake and
+should stop there, or take over with `--take-over` if the first is gone.
+
+- It needs what per-session identities need (a registrar's key, held
+  locally or as a network secret, and a `CLAUDE_CODE_SESSION_ID`), but
+  not `session_identity`: waking turns it on for that session, unless
+  `CHAOTIC_SESSION_IDENTITY=off` is set there. A session that never runs
+  `chaotic wake` registers as described above.
+- An owner whose session ended without `chaotic sleep` can be woken once
+  nothing has been heard from it for two hours (`DEFAULT_LEASE_MINUTES`,
+  after which its default claims lapse too; one made with a longer
+  `--lease` is still the owner's when it wakes).
+- A session that was replaced stops: its next request fails with 409
+  `identity_replaced`, saying who has the owner now, and it never
+  registers again by itself. After `chaotic sleep` a session acts as it
+  did before it woke: as itself with `session_identity` set to `auto`,
+  otherwise with the configured key.
+- Subagents and `chaotic mcp` share the session, so they act as the owner
+  too, and a subagent that runs `chaotic wake` or `chaotic sleep` changes
+  who the whole session is.
+- A session is an owner on one server, with one registrar, in one team. A
+  command aimed at another server or registrar is refused until
+  `chaotic sleep`, rather than making a second owner there.
+- The owner belongs to the registrar that first registered it, so wake it
+  through the same one everywhere.
+- With a server that predates this, `chaotic wake` still gives the
+  session the owner's identity, but the last to wake always wins: nobody
+  is told that it was awake. The replaced session still stops, and one
+  whose key expires (after a week) has to run `chaotic wake` again.
+- Over the API, `POST /agents/register` takes `session` (any opaque name
+  for the session; never its id, which is a capability), `session_label`
+  (shown to whoever is refused) and `wake`: `if_asleep` (the default),
+  `renew` (the same session wants a new key) or `take_over`. The answer
+  carries `session` and `asleep_since`, and every agent carries `asleep`.
 
 ### In a cloud environment: the registrar key as a network secret
 
@@ -1476,8 +1522,7 @@ there's no local profile to fall back on the way the stdio server has:
   the member. The new owner manages them only while an owner or admin:
   an agent passed this way is marked inherited, and inheriting it gives
   no rights of its own, so an heir later made a plain member can no
-  longer mint keys for, change or remove it (CHT-2200). A key they minted
-  for it while an admin keeps working until someone revokes it. The
+  longer mint keys for, change or remove it (CHT-2200). The
   team's owners and admins, other than whoever removed them, get an
   inbox entry for each affected
   agent, so
@@ -1489,6 +1534,21 @@ there's no local profile to fall back on the way the stdio server has:
   The sign-in check is separate from revocation, though: a key that was
   never revoked, such as one whose holder left before this release, signs
   in again once that holder is back in the team.
+- **Becoming a plain member ends the keys you hold for others' agents
+  (CHT-2352).** When an owner or admin is made a member, the keys and
+  connections they hold for agents they did not create are ended in the
+  same step, and session identities they registered with such an agent's
+  key pass to the owner who joined the team first. Agents they created,
+  and their keys for those, stay as they are. The team's other owners and
+  admins, and the agent's creator, get an inbox entry for each agent that
+  lost a key or connection. **People demoted before this release keep
+  what they had:** make them an admin and then a member again to end it.
+- **Deleting an account passes on its agents (CHT-2353).** Agents that
+  authored work, agents the person had inherited, and registrars whose
+  identities authored work pass to the owner who joined the team first; the
+  keys the person held for them are revoked. Their other agents are
+  deleted. Where the team has no owner who can act, an agent with work
+  refuses the deletion.
 - **A deactivated holder (CHT-1552).** A person whose account is
   deactivated (`is_active` false) cannot sign in, and neither can any
   agent key they hold, even while they are still a team member: the same

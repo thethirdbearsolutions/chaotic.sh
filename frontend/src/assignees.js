@@ -137,6 +137,11 @@ export function getAssigneeById(assigneeId) {
     return found;
 }
 
+/** False for someone the loaded list lacks: gone, deactivated, not a member. */
+export function canBeAssigned(assigneeId) {
+    return !assignees.length || assignees.some(a => a.id === assigneeId);
+}
+
 export function formatAssigneeName(assignee) {
     if (!assignee) return null;
     if (assignee.is_agent) {

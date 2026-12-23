@@ -660,23 +660,31 @@ class UserService:
 
     async def delete(self, user: OxydeUser) -> None:
         """Delete a user, their agents and their memberships and API keys
-        -- only if neither they nor any of their agents authored anything.
+        -- only if they authored nothing themselves.
         Invitations to their address are kept (CHT-1796).
+
+        An agent that is more than theirs is not deleted with them but
+        passes to its team's first-joined acting owner, as when a member
+        is removed (CHT-2353): one they only inherited, one that authored
+        work, and a registrar with an active identity that did, which
+        deleting it would retire. Where its team has no owner who
+        can act, an agent with work still refuses the delete, and the
+        others are deleted.
 
         Refused with SoleOwnerDeletionRefused while the account is the
         only acting owner of a team (CHT-1865), checked under the writer
         lock with the deletes.
 
         Otherwise UserDeletionRefusedError (CHT-1467): the same rule
-        AgentService.delete applies to one agent, applied to the account
-        and every agent it owns, so deleting the owner cannot be used to
-        get around it. The agents are deleted here, explicitly; the
+        AgentService.delete applies to one agent, so deleting the owner
+        cannot be used to get around it. The other agents are deleted here, explicitly; the
         database's users.parent_user_id is ON DELETE RESTRICT (0020), so
         deleting a human who still has agents fails rather than cascades.
         A row naming the user as parent that is not an agent is never
         deleted along with them: its presence refuses the delete too.
         """
         agent_service = AgentService()
+        passed: dict[tuple[str, str], list[tuple[OxydeUser, int, bool]]] = {}
         async with revoking():
             # First statement: SQLite's writer lock, so the sole-owner check
             # below and the deletes after it are one step. An owner leaving
@@ -696,16 +704,37 @@ class UserService:
             children = await OxydeUser.objects.filter(
                 parent_user_id=user.id
             ).order_by("created_at").all()
-            agents = [child for child in children if child.is_agent]
+            agents = []
             non_agent_children = [child for child in children if not child.is_agent]
             counts = await agent_service.authored_counts(user.id)
             agents_with_work = []
-            for agent in agents:
+            heirs: dict[str, list[str]] = {}
+            passing: list[tuple[OxydeUser, str]] = []
+            for agent in (child for child in children if child.is_agent):
                 per_agent = await agent_service.authored_counts(agent.id)
-                if any(per_agent.values()):
+                team_id, worked = agent.agent_team_id, any(per_agent.values())
+                if team_id and team_id not in heirs:
+                    heirs[team_id] = await TeamService().acting_owner_ids(team_id, excluding=user.id)
+                kept = worked or agent.parent_inherited_at is not None or await self._identities_worked(agent)
+                if kept and heirs.get(team_id):
+                    passing.append((agent, heirs[team_id][0]))
+                    continue
+                agents.append(agent)
+                if worked:
                     agents_with_work.append((agent, per_agent))
             if any(counts.values()) or agents_with_work or non_agent_children:
                 raise UserDeletionRefusedError(user, counts, agents_with_work, non_agent_children)
+            # The keys they hold for agents that stay go with them, below;
+            # what hangs off those keys ends now, as on ``deactivate``.
+            going = {user.id, *(agent.id for agent in agents)}
+            held = [
+                k for k in await OxydeAPIKey.objects.filter(holder_user_id=user.id, is_active=True).all()
+                if k.principal_user_id not in going
+            ]
+            for agent, heir_id in passing:
+                lost = sum(k.principal_user_id == agent.id for k in held)
+                await agent_service.pass_on([agent], heir_id)
+                passed.setdefault((agent.agent_team_id, heir_id), []).append((agent, lost, True))
             # Identities they (as a person registering for themself) or any
             # of their registrars registered are retired, not left alive
             # without a registrar (CHT-1498); ones they own are deleted
@@ -721,6 +750,10 @@ class UserService:
             await revocations.revoke_for_principals(
                 [agent.id for agent in agents], actor_id=None, reason=REASON_PRINCIPAL_DELETED,
             )
+            if held:
+                await revocations.revoke_for_keys(
+                    [k.id for k in held], actor_id=None, reason=REASON_PRINCIPAL_DELETED,
+                )
             for agent in agents:
                 await agent_service._retire_identities(agent.id)
                 await TeamService().void_privileged_invitations_sent_by(agent.id)  # CHT-1504
@@ -752,6 +785,24 @@ class UserService:
         # at the same address ignoring case, takes it (CHT-1827).
         # Fail-soft: the delete has happened; startup retries.
         await _give_free_addresses_safely()
+        # An identity they had registered as themself is passed on, for its
+        # work, but retired: nothing about it needs attention.
+        active = {a.id for a in await OxydeUser.objects.filter(
+            id__in=[agent.id for agent, _ in passing], is_active=True).all()} if passing else set()
+        for (team_id, heir_id), released in passed.items():
+            released = [r for r in released if r[0].id in active]
+            await agent_service.notify_member_agents_released(
+                team_id=team_id, released=released, removed=user, actor=None,
+                new_owner=await self.get_by_id(heir_id), what="deleted their account",
+            )
+
+    @staticmethod
+    async def _identities_worked(registrar: OxydeUser) -> bool:
+        """Has an active identity `registrar` registered authored work?"""
+        for identity in await OxydeUser.objects.filter(registered_by_id=registrar.id, is_active=True).all():
+            if any((await AgentService().authored_counts(identity.id)).values()):
+                return True
+        return False
 
     async def list_users(self, skip: int = 0, limit: int = 100) -> list[OxydeUser]:
         """List all users."""

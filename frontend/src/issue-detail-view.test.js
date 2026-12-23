@@ -52,6 +52,7 @@ vi.mock('./teams.js', () => ({
 
 vi.mock('./assignees.js', () => ({
     getAssigneeById: vi.fn(() => null),
+    canBeAssigned: vi.fn(() => true),
     formatAssigneeName: vi.fn((a) => a?.name || ''),
     onAssigneesChanged: vi.fn(),
 }));
@@ -119,7 +120,7 @@ import { writeQuery, dropQuery } from './issue-store.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate } from './projects.js';
-import { getAssigneeById, formatAssigneeName } from './assignees.js';
+import { getAssigneeById, formatAssigneeName, canBeAssigned } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, formatTimeAgo, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { renderMarkdown } from './gate-approvals.js';
@@ -539,6 +540,23 @@ describe('issue-detail-view', () => {
         beforeEach(() => {
             api.getIssue.mockResolvedValue(mockIssue);
             getProjects.mockReturnValue([{ id: 'project-1', name: 'Test Project' }]);
+        });
+
+        // CHT-2145
+        it('offers to hand it back to whoever assigned it to you, if they can take it', async () => {
+            const giver = { activity_type: 'assigned', user_id: 'a-wren', user_name: 'Wren', new_value: 'u-me', created_at: '2024-02-01T00:00:00Z' };
+            const { getCurrentUser } = await import('./state.js');
+            const saved = getCurrentUser();
+            setCurrentUser({ id: 'u-me' });
+            api.getIssue.mockResolvedValue({ ...mockIssue, assignee_id: 'u-me' });
+            api.getActivities.mockResolvedValue([giver]);
+            await viewIssue('issue-1');
+            const button = document.querySelector('.reassign-back-btn');
+            expect(button.dataset).toMatchObject({ issueId: 'issue-1', identifier: 'TEST-1', userId: 'a-wren', userName: 'Wren', since: '2024-02-01T00:00:00Z' });
+            canBeAssigned.mockReturnValueOnce(false);
+            await viewIssue('issue-1');
+            expect(document.querySelector('.reassign-back-btn')).toBeNull();
+            setCurrentUser(saved);
         });
 
         // CHT-2158: Back to /issue/APP-5 (no ?project=) after switching projects

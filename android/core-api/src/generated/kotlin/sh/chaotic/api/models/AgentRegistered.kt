@@ -42,6 +42,8 @@ import kotlinx.serialization.encoding.Encoder
  * @param apiKey 
  * @param apiKeyId 
  * @param expiresAt 
+ * @param session 
+ * @param asleepSince 
  */
 @Serializable
 
@@ -60,7 +62,13 @@ data class AgentRegistered (
     val apiKeyId: kotlin.String,
 
     @SerialName(value = "expires_at")
-    val expiresAt: kotlin.String
+    val expiresAt: kotlin.String,
+
+    @SerialName(value = "session")
+    val session: kotlin.String? = null,
+
+    @SerialName(value = "asleep_since")
+    val asleepSince: kotlin.String? = null
 
 ) {
 
