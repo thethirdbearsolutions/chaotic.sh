@@ -3,6 +3,7 @@ from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums import InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
 from app.schemas.principal import HasPrincipals, PrincipalSummary
+from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
 
 
@@ -31,7 +32,7 @@ class InboxEntryAction(BaseModel):
     note: InboxActionNote = InboxActionNote.NONE
 
 
-class InboxEntryResponse(HasPrincipals, BaseModel):
+class InboxEntryResponse(HasPrincipals, HasWebLink, BaseModel):
     """An 'awaiting you' entry, with source names filled in for display."""
 
     principal_fields: ClassVar[dict[str, str]] = {"source_user": "source_user_id"}
@@ -46,6 +47,7 @@ class InboxEntryResponse(HasPrincipals, BaseModel):
     issue_title: str | None = None  # its title now, so a row can say what it is about (CHT-2394)
     document_id: str | None = None
     document_title: str | None = None
+    url: str | None = None  # that issue's or document's page in the web app (CHT-1871)
     ritual_id: str | None = None
     ritual_name: str | None = None  # its name now, None once deleted (CHT-2394)
     source_user_id: str | None = None

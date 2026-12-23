@@ -920,6 +920,8 @@ def register(cli):
             console.print(f"[green]Issue created: {esc(result['identifier'])} - {esc(result['title'])} (epic: {esc(epic)})[/green]")
         else:
             console.print(f"[green]Issue created: {esc(result['identifier'])} - {esc(result['title'])}[/green]")
+        if result.get("url"):
+            console.print(f"[dim]{esc(result['url'])}[/dim]", soft_wrap=True)
 
         # Create relations if specified. Must run unconditionally, before
         # any --json return, or --json silently drops --blocked-by/--relates-to
@@ -1026,6 +1028,9 @@ def register(cli):
                 pass
 
             console.print(Panel("\n".join(panel_lines_markup), title=esc(iss["identifier"])))
+            if iss.get("url"):
+                # Outside the panel, so that a long address stays whole.
+                console.print(f"[dim]{esc(iss['url'])}[/dim]", soft_wrap=True)
 
             console.print("\n[dim]Description:[/dim]")
             description = iss.get('description') or 'No description'

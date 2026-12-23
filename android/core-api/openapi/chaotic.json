@@ -12703,6 +12703,17 @@
             "type": "string",
             "title": "Id"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "team_id": {
             "type": "string",
             "title": "Team Id"
@@ -13587,6 +13598,17 @@
             ],
             "title": "Document Title"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "ritual_id": {
             "anyOf": [
               {
@@ -14060,6 +14082,17 @@
               }
             ],
             "title": "Document Icon"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "user_id": {
             "anyOf": [
@@ -15134,6 +15167,17 @@
             ],
             "title": "Related Issue Title"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "related_issue_status": {
             "anyOf": [
               {
@@ -15190,6 +15234,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "number": {
             "type": "integer",
@@ -15630,6 +15685,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "number": {
             "type": "integer",
@@ -16670,6 +16736,17 @@
             "type": "string",
             "title": "Identifier"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -16725,6 +16802,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "title": {
             "type": "string",
@@ -16880,6 +16968,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "title": {
             "type": "string",
@@ -20314,6 +20413,17 @@
               }
             ],
             "title": "Document Icon"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "author_id": {
             "anyOf": [

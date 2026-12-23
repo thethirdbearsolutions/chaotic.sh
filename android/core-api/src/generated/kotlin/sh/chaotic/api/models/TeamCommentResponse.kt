@@ -49,6 +49,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param documentId 
  * @param documentTitle 
  * @param documentIcon 
+ * @param url 
  * @param authorName 
  * @param author 
  */
@@ -91,6 +92,9 @@ data class TeamCommentResponse (
 
     @SerialName(value = "document_icon")
     val documentIcon: kotlin.String? = null,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @SerialName(value = "author_name")
     val authorName: kotlin.String? = null,

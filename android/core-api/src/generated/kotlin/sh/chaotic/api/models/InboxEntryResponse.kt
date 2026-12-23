@@ -53,6 +53,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param issueTitle 
  * @param documentId 
  * @param documentTitle 
+ * @param url 
  * @param ritualId 
  * @param ritualName 
  * @param sourceUserId 
@@ -108,6 +109,9 @@ data class InboxEntryResponse (
 
     @SerialName(value = "document_title")
     val documentTitle: kotlin.String? = null,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @SerialName(value = "ritual_id")
     val ritualId: kotlin.String? = null,

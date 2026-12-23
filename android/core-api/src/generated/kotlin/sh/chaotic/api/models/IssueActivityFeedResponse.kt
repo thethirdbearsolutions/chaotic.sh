@@ -48,6 +48,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param documentId 
  * @param documentTitle 
  * @param documentIcon 
+ * @param url 
  * @param userName 
  * @param userEmail 
  * @param user 
@@ -91,6 +92,9 @@ data class IssueActivityFeedResponse (
 
     @SerialName(value = "document_icon")
     val documentIcon: kotlin.String? = null,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @SerialName(value = "user_name")
     val userName: kotlin.String? = null,

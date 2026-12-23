@@ -61,6 +61,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param completedAt 
  * @param createdAt 
  * @param updatedAt 
+ * @param url 
  * @param creatorName 
  * @param assigneeName 
  * @param sprintName 
@@ -131,6 +132,9 @@ data class IssueUpdateResponse (
 
     @SerialName(value = "updated_at")
     val updatedAt: kotlin.String,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @SerialName(value = "creator_name")
     val creatorName: kotlin.String? = null,
