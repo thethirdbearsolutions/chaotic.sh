@@ -598,7 +598,8 @@ async def list_ready_issues(
     """What can I start right now (CHT-1245) -- the agent's first
     shell-out. A project's ``ready_statuses`` decides whether its backlog
     counts (CHT-2357), and its ``never_ready_labels`` keep tickets with
-    one of them out (CHT-2150). Not directly routed here: canonical routes are the
+    one of them out (CHT-2150), except from whoever held it until their
+    claim ran out (CHT-2547). Not directly routed here: canonical routes are the
     path-nested ``GET /projects/{project_id}/issues/ready`` and
     ``GET /teams/{team_id}/issues/ready`` in nested.py (CHT-1223's
     convention for new endpoints -- see nested.py's module docstring).
@@ -631,7 +632,7 @@ async def list_ready_issues(
 
     issues = await ready_rules.list_ready_issues(
         project_id=project_id, team_id=team_id,
-        assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
+        assignee_id=assignee_filter, limit=limit, lapsed=lapsed, viewer_id=current_user.id,
     )
     return await issues_to_responses(issues)
 
