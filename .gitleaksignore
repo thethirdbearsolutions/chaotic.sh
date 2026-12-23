@@ -4,8 +4,12 @@
 # Fingerprint format:
 # <commit>:<file>:<rule>:<line>. A new finding fails the secret-scan job.
 # If it is a fixture, mark the line with a trailing `gitleaks:allow`
-# comment. Add a fingerprint here only for a commit already on main: a
-# PR commit's SHA changes if the PR is squashed or rebased on merge.
+# comment, in the commit that adds it: the scan reads every commit, so a
+# later one does not clear it (amend or rebase, then force-push). A real
+# secret must be revoked, and its commit rewritten too. If the step that
+# failed is the install, re-run the job.
+# Add a fingerprint here only for a commit already on main: a PR commit's
+# SHA changes if the PR is squashed or rebased on merge.
 0afae4fda07da845152b368bd8aefbfc97e7a34e:backend/tests/test_mcp_legacy_notice.py:generic-api-key:128
 0afae4fda07da845152b368bd8aefbfc97e7a34e:backend/tests/test_mcp_legacy_notice.py:generic-api-key:139
 40b994db334a40ef8d46f2f9d8ab9009d3d4e85f:backend/tests/test_api_keys.py:generic-api-key:63
@@ -29,3 +33,5 @@ d5996583288017a5766b395d072a9fd61e3f9e43:cli/tests/test_service_file_reconcile.p
 b5a8a95c4a501721e792ff67d3ae411ecd2228c1:frontend/src/init.test.js:generic-api-key:105
 b5a8a95c4a501721e792ff67d3ae411ecd2228c1:frontend/src/invite.test.js:generic-api-key:14
 e9acf408474232d04a6fdfe7ef0cb08b7503a939:cli/tests/test_socket_activation.py:generic-api-key:30
+55c84861e7fc492248344d38e4bcad3790551a2e:cli/tests/test_json_everywhere.py:generic-api-key:326
+9baa58b043902c7ff40ff18e45a71ee314cc9742:cli/tests/test_team_commands.py:generic-api-key:832
