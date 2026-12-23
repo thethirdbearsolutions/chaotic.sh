@@ -661,6 +661,9 @@ class RestBackend:
     async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
         return await self._call(self._client().set_owner, project_id, user_id, **change)
 
+    async def tell_owners(self, issue_id: str, files: list[str], review: bool) -> dict:
+        return await self._call(self._client().tell_owners, issue_id, files, review=review)
+
     async def clear_owner(self, project_id: str, user_id: str) -> None:
         await self._call(self._client().clear_owner, project_id, user_id)
 

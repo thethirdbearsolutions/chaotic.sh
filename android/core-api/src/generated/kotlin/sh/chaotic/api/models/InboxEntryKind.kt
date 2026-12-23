@@ -36,7 +36,7 @@ import kotlinx.serialization.encoding.Encoder
 /**
  * What kind of 'awaiting you' item an inbox entry represents.
  *
- * Values: gate_pending,mention,assignment,review_requested,agent_status,gate_rejected,review_approved,push_device_added,sprint_ritual,children_closed,unknown_default_open_api
+ * Values: gate_pending,mention,assignment,review_requested,agent_status,gate_rejected,review_approved,push_device_added,sprint_ritual,part_changed,part_review,children_closed,unknown_default_open_api
  */
 @Serializable(with = InboxEntryKindSerializer::class)
 enum class InboxEntryKind(val value: kotlin.String) {
@@ -67,6 +67,12 @@ enum class InboxEntryKind(val value: kotlin.String) {
 
     @SerialName(value = "sprint_ritual")
     sprint_ritual("sprint_ritual"),
+
+    @SerialName(value = "part_changed")
+    part_changed("part_changed"),
+
+    @SerialName(value = "part_review")
+    part_review("part_review"),
 
     @SerialName(value = "children_closed")
     children_closed("children_closed"),

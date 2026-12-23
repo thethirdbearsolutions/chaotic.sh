@@ -375,8 +375,8 @@ def get_current_project() -> str | None:
 
     While CHAOTIC_TEAM names another team than the saved one, the saved
     project is not used: it was saved with that team."""
-    project_id = chosen_project()
-    if project_id and project_id == config.load_config().get("current_project") and not env_project():
+    project_id, saved = _chosen_project()
+    if saved:
         _refuse_if_stale(project_id)
     return project_id
 
@@ -384,16 +384,22 @@ def get_current_project() -> str | None:
 def chosen_project() -> str | None:
     """get_current_project, but a saved one is given as it is saved, with
     nothing asked: `config show` shows what is set, usable or not."""
+    return _chosen_project()[0]
+
+
+def _chosen_project() -> tuple[str | None, bool]:
+    """The project's id, and whether it is a saved one, still to be
+    checked: from one read of the config files."""
     if env_project():
-        return _env_resolved("project", _env_projects, _main().get_current_team(), env_project())
+        return _env_resolved("project", _env_projects, _main().get_current_team(), env_project()), False
     saved = config.load_config()
     project_id = saved.get("current_project")
     if project_id and env_team() and saved.get("current_team") != get_current_team():
         project_id = None
     if project_id:
-        return project_id
+        return project_id, True
     slot = _process_team_slot() if _process_projects else None
-    return _process_projects.get(slot) if slot else None
+    return (_process_projects.get(slot) if slot else None), False
 
 
 def usable_project() -> str | None:
@@ -686,14 +692,14 @@ def _env_resolved(kind: str, memo: dict, *parts) -> str | None:
 def settle() -> None:
     """Choose the team for a command that needs one, and, when a variable
     or the key may choose the project, that too: many commands read the
-    project without requiring it. A project that can't be used is left for
-    the commands that read it to refuse, so team-wide ones still run
-    (CHT-1986, CHT-2285). A team that can't be chosen is an error."""
+    project without requiring it. A saved project isn't looked up here, and
+    one that can't be used is left for the commands that read it to refuse,
+    so the others still run (CHT-1986, CHT-2285, CHT-2571). A team that can't be chosen is an error."""
     m = _main()
     if not m.get_current_team():
         m.default_team()
     try:
-        if _project_may_need_choosing() and not m.get_current_project():
+        if _project_may_need_choosing() and not m.chosen_project():
             m.default_project()
     except ScopeError as exc:
         if exc.kind != "project":

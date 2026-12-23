@@ -445,6 +445,12 @@ describe('focusFirstInboxRow (CHT-1250 UX: keyboard nav engages immediately)', (
 });
 
 describe('renderInboxRow archive button (CHT-1250 UX)', () => {
+    it('shows a list of files as they are named, not as markdown (CHT-2455)', () => {
+        getInboxEntries.mockReturnValue([{ ...ENTRY, kind: 'part_changed', body: 'src/app/__init__.py' }]);
+        renderInbox();
+        expect(document.querySelector('.inbox-row').textContent).toContain('src/app/__init__.py');
+    });
+
     it('renders a per-row archive button wired to archive-inbox-entry', () => {
         getInboxEntries.mockReturnValue([ENTRY]);
         renderInbox();

@@ -444,6 +444,9 @@ chaotic owner show me
 chaotic owner for src/inbox/send.py          # Whose part a file is in
 chaotic owner for --range main...HEAD        # The same for a whole change
 chaotic owner for --all                      # Who has how much here, and what nobody looks after
+chaotic owner tell ENG-40 --range main...HEAD   # Let the owners whose files you changed know
+chaotic owner tell ENG-40 --range main...HEAD --review   # ... and ask for their review
+chaotic owner set me --always-review migrations   # changes here always need your review
 chaotic owner clear me
 ```
 
@@ -925,6 +928,7 @@ registers them; the canonical descriptions and schemas are in
 | `profile_update` | `auth profile` (with options) |
 | `owner_list` | `owner list`, `owner show` |
 | `owner_for` | `owner for` |
+| `owner_tell` | `owner tell` |
 | `owner_set` | `owner set`, `owner clear` |
 | `label_list` | `label list` |
 | `activity_recent` | `activity` |

@@ -51,6 +51,7 @@ EXPECTED_TOOLS: dict[str, bool] = {
     "owner_for": True,
     "owner_list": True,
     "owner_set": True,
+    "owner_tell": False,
     "pace_set": True,
     "project_list": True,
     "quota_report": False,
