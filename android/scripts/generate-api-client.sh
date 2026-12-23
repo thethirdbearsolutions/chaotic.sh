@@ -137,6 +137,8 @@ if [ -n "$unmapped" ]; then
     exit 1
 fi
 
+"$repo_root/android/scripts/check-generated-defaults.sh" "$work/out/src/main/kotlin/sh/chaotic/api"
+
 if $check; then
     stale=false
     if ! diff -u "$schema" "$work/chaotic.json" >"$work/schema.diff"; then

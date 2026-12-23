@@ -4182,14 +4182,9 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "size",
-                "oldest"
-              ],
-              "type": "string",
+              "$ref": "#/components/schemas/AttachmentSort",
               "description": "Largest first, or oldest first.",
-              "default": "size",
-              "title": "Sort"
+              "default": "size"
             },
             "description": "Largest first, or oldest first."
           },
@@ -11907,6 +11902,15 @@
         ],
         "title": "AttachmentResponse",
         "description": "A file attached to an issue. ``url`` is where its bytes are served\n(``GET /api/attachments/{id}/content``), with the same credential as\nany other route: there is no public or signed address."
+      },
+      "AttachmentSort": {
+        "type": "string",
+        "enum": [
+          "size",
+          "oldest"
+        ],
+        "title": "AttachmentSort",
+        "description": "The order of a project's files."
       },
       "AttachmentsClear": {
         "properties": {
