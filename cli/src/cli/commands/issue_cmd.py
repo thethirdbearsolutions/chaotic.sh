@@ -22,7 +22,7 @@ from chaotic_mcp_tools.attachments import (
     with_attachment_lines,
 )
 from chaotic_mcp_tools.tools.issues import ALREADY_ASSIGNED
-from chaotic_mcp_tools.ready import count_wheres, nothing_ready_message, todo_only
+from chaotic_mcp_tools.ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
 from .quota_cmd import print_quota_line
@@ -406,12 +406,15 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
     try:
         ids = None
         if project_id:
-            if not todo_only(_client().get_project(project_id)):
-                return None
+            projects = [_client().get_project(project_id)]
         else:
-            ids = [p["id"] for p in _client().get_projects(scope["team_id"], limit=1000) if todo_only(p)]
-            if not ids:
-                return None
+            projects = _client().get_projects(scope["team_id"], limit=1000)
+        everywhere = projects
+        projects = [p for p in projects if todo_only(p)]
+        if not projects:
+            return labels_message(everywhere)
+        if not project_id:
+            ids = [p["id"] for p in projects]
         totals = [
             sum(
                 _client().query_issues(**scope, where=where, limit=1)["total"]
@@ -423,6 +426,7 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
         return None
     return nothing_ready_message(
         *totals, mine=mine, include_assigned=include_assigned, team_wide=not project_id,
+        labels=any(map(keeps_labels_out, projects)),
     )
 
 
@@ -661,11 +665,12 @@ def register(cli):
     @click.option("--mine", is_flag=True, help="Restrict to issues assigned to you (default: unassigned only).")
     @click.option("--all-projects", "all_projects", is_flag=True, help="Query across all projects in the team.")
     @click.option("--include-assigned", "include_assigned", is_flag=True, help="Widen beyond unassigned-only to include already-assigned (but not-started) issues too.")
+    @click.option("--lapsed", is_flag=True, help="Only issues still assigned to someone whose claim ran out; 'issue start' takes one over.")
     @click.option("--limit", "-n", type=int, default=20, help="Maximum number of issues to show (default: 20)")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
-    def issue_ready(mine, all_projects, include_assigned, limit):
+    def issue_ready(mine, all_projects, include_assigned, lapsed, limit):
         """List issues that are open, unblocked, and unclaimed -- ready to
         start right now (CHT-1245). Beads' bd-ready equivalent; the
         agent's first shell-out. Priority-sorted (urgent first), then
@@ -678,17 +683,21 @@ def register(cli):
         empty answer says how big it is (on stderr with --json). 'issue
         start' still takes a backlog issue you name. Excludes
         issues with an unresolved blocking relation (a 'blocks' relation
-        whose blocker isn't done or canceled). Unassigned by default;
+        whose blocker isn't done or canceled), and issues with a label the
+        project never counts as ready ('chaotic project update
+        --never-ready-label'), which 'issue start' refuses too. Unassigned by default;
         --mine restricts to your own assigned-but-not-started issues;
         --include-assigned widens to all issues regardless of assignee.
         A lease that just expired (CHT-1246) is auto-released before this
         query runs, so it can show up as ready in this same call: under
         --mine for its owner, who keeps it (CHT-2009), and under
-        --include-assigned for anyone taking it over.
+        --include-assigned for anyone taking it over. --include-assigned
+        also lists work assigned on purpose; --lapsed lists only what its
+        holder claimed and let lapse, with nothing decided since (CHT-2010).
         """
         m = _main()
-        if mine and include_assigned:
-            raise click.UsageError("Cannot use both --mine and --include-assigned")
+        if mine + include_assigned + lapsed > 1:
+            raise click.UsageError("Cannot use more than one of --mine, --include-assigned and --lapsed")
         if not all_projects and not m.get_current_project():
             raise m.no_project_error(
                 "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
@@ -701,17 +710,22 @@ def register(cli):
                 nonlocal scope
                 scope = {"project_id": confined_to} if confined_to else {"team_id": m.get_current_team()}
                 return _client().get_ready_issues(
-                    **scope, mine=mine, include_assigned=include_assigned, limit=limit,
+                    **scope, mine=mine, include_assigned=include_assigned, lapsed=lapsed, limit=limit,
                 )
 
             issues = team_wide_or_agent_project(m.get_current_team(), ready)
         else:
             issues = _client().get_ready_issues(
-                **scope, mine=mine, include_assigned=include_assigned, limit=limit,
+                **scope, mine=mine, include_assigned=include_assigned, lapsed=lapsed, limit=limit,
             )
 
+        if lapsed and any(not i.get("assignee_id") for i in issues):
+            # An older server ignores the parameter and answers with
+            # unassigned work, which is not what was asked.
+            raise click.ClickException("This server is too old for --lapsed; upgrade it first.")
+
         # An empty page asked for (--limit 0) says nothing about the queue.
-        nothing_chosen = None if issues or limit < 1 else _nothing_ready(scope, mine, include_assigned)
+        nothing_chosen = None if issues or lapsed or limit < 1 else _nothing_ready(scope, mine, include_assigned)
         if m.is_json_output():
             if nothing_chosen:
                 console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json
@@ -720,7 +734,7 @@ def register(cli):
             return
 
         if not issues:
-            console.print(f"[yellow]{esc(nothing_chosen or 'No ready issues.')}[/yellow]")
+            console.print(f"[yellow]{esc(nothing_chosen or ('No lapsed claims.' if lapsed else 'No ready issues.'))}[/yellow]")
             print_quota_line(_client(), scope.get("project_id"))
             return
 
@@ -1003,6 +1017,8 @@ def register(cli):
                 f"[dim]Assignee:[/dim] {_assignee_markup(iss)}",
                 f"[dim]Creator:[/dim] {principal_markup(iss.get('creator'), iss.get('creator_name')) or 'Unknown'}",
             ]
+            if iss.get("claim_pending_review"):
+                panel_lines_markup.insert(2, "[yellow]Claimed before its review: it cannot close until a human approves.[/yellow]")
 
             # Show parent info if this is a sub-issue
             if iss.get('parent_id'):
@@ -2229,8 +2245,13 @@ def register(cli):
         kwargs = {"assignee_id": user["id"], "status": "in_progress"}
         if lease_seconds is not None:
             kwargs["lease_seconds"] = int(lease_seconds)
-        _client().update_issue(iss["id"], **kwargs)
+        claimed = _client().update_issue(iss["id"], **kwargs)
         console.print(f"[green]Issue {esc(identifier)} claimed and moved to In Progress.[/green]")
+        if isinstance(claimed, dict) and claimed.get("claim_pending_review"):
+            console.print(
+                "[yellow]A human still has to review what you attested.[/yellow] You can work meanwhile. "
+                "The ticket cannot close until they approve, and a rejection puts it back in todo, unassigned."
+            )
         print_quota_line(_client(), iss.get("project_id"))
 
     @issue.command("start")

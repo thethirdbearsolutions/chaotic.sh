@@ -819,7 +819,12 @@ class Client:
                     lines.append(f"  {prompt}")
                 if _rejected(r):
                     lines.append(_rejected(r))
-                if r.get("approval_mode") == "review" and not _rejected(r):
+                if r.get("claim_before_approval") and "before claiming" in str(detail.get("message", "")):
+                    lines.append(
+                        "  Attesting it is enough to claim: you can start while a human reviews your note. "
+                        "The ticket cannot close until they approve, and a rejection undoes the claim."
+                    )
+                elif r.get("approval_mode") == "review" and not _rejected(r):
                     # CHT-2133: how review mode works, so a sign-off prompt
                     # does not read as "a human must act before you attest".
                     lines.append(
@@ -1118,7 +1123,7 @@ class Client:
 
     def get_ready_issues(
         self, project_id: str = None, team_id: str = None,
-        mine: bool = False, include_assigned: bool = False, limit: int = None,
+        mine: bool = False, include_assigned: bool = False, lapsed: bool = False, limit: int = None,
     ) -> list:
         """CHT-1245: 'what can I start right now'. Path-nested per the
         CHT-1223 convention -- new endpoint, no flat query-param route.
@@ -1134,6 +1139,8 @@ class Client:
             params["mine"] = "true"
         if include_assigned:
             params["include_assigned"] = "true"
+        if lapsed:
+            params["lapsed"] = "true"
         if limit is not None:
             params["limit"] = limit
         query = urlencode(params)

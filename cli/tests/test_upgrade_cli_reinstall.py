@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import network_guard
 import pytest
 
 from cli import system
@@ -118,6 +119,9 @@ def server_checkout(tmp_path, monkeypatch, uv_on_path):
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
     monkeypatch.setattr(system, "PROJECT_DIR", repo)
     monkeypatch.setattr(system, "SERVER_DIR", repo)
+    # The check that asks this interpreter where its packages are uses -I.
+    monkeypatch.setattr(network_guard, "may_run_alone", frozenset({
+        str(tmp_path / "tools" / system.CLI_TOOL_NAME / "bin" / "python")}))
     return repo
 
 

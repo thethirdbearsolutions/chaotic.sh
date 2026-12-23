@@ -300,15 +300,16 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/projects/{project_id}/issues/ready
         * List Project Ready Issues
-        * What can I start right now, project-scoped (CHT-1245): only &#x60;todo&#x60; in a project whose &#x60;ready_statuses&#x60; is &#x60;todo&#x60; (CHT-2357). New endpoint, path-nested from the start per CHT-1223&#39;s convention -- see module docstring.
+        * What can I start right now, project-scoped (CHT-1245): only &#x60;todo&#x60; in a project whose &#x60;ready_statuses&#x60; is &#x60;todo&#x60; (CHT-2357), and nothing with one of its &#x60;never_ready_labels&#x60; (CHT-2150). &#x60;lapsed&#x60; lists only tickets still assigned to someone whose claim ran out (CHT-2010). New endpoint, path-nested from the start per CHT-1223&#39;s convention -- see module docstring.
          * @param projectId  
          * @param mine  (optional, default to false)
          * @param includeAssigned  (optional, default to false)
+         * @param lapsed  (optional, default to false)
          * @param limit The most rows to return. (optional, default to 50)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listProjectReadyIssuesApiProjectsProjectIdIssuesReadyGet(projectId: kotlin.String, mine: kotlin.Boolean? = false, includeAssigned: kotlin.Boolean? = false, limit: kotlin.Int? = 50): HttpResponse<kotlin.collections.List<IssueResponse>> {
+        open suspend fun listProjectReadyIssuesApiProjectsProjectIdIssuesReadyGet(projectId: kotlin.String, mine: kotlin.Boolean? = false, includeAssigned: kotlin.Boolean? = false, lapsed: kotlin.Boolean? = false, limit: kotlin.Int? = 50): HttpResponse<kotlin.collections.List<IssueResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -318,6 +319,7 @@ import io.ktor.http.ParametersBuilder
             val localVariableQuery = mutableMapOf<String, List<String>>()
             mine?.apply { localVariableQuery["mine"] = listOf("$mine") }
             includeAssigned?.apply { localVariableQuery["include_assigned"] = listOf("$includeAssigned") }
+            lapsed?.apply { localVariableQuery["lapsed"] = listOf("$lapsed") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
@@ -576,15 +578,16 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/teams/{team_id}/issues/ready
         * List Team Ready Issues
-        * What can I start right now, team-wide -- &#x60;&#x60;--all-projects&#x60;&#x60; (CHT-1245). Each project&#39;s own &#x60;ready_statuses&#x60; applies.
+        * What can I start right now, team-wide -- &#x60;&#x60;--all-projects&#x60;&#x60; (CHT-1245). Each project&#39;s own &#x60;ready_statuses&#x60; and &#x60;never_ready_labels&#x60; apply. &#x60;lapsed&#x60; as in the project&#39;s list.
          * @param teamId  
          * @param mine  (optional, default to false)
          * @param includeAssigned  (optional, default to false)
+         * @param lapsed  (optional, default to false)
          * @param limit The most rows to return. (optional, default to 50)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listTeamReadyIssuesApiTeamsTeamIdIssuesReadyGet(teamId: kotlin.String, mine: kotlin.Boolean? = false, includeAssigned: kotlin.Boolean? = false, limit: kotlin.Int? = 50): HttpResponse<kotlin.collections.List<IssueResponse>> {
+        open suspend fun listTeamReadyIssuesApiTeamsTeamIdIssuesReadyGet(teamId: kotlin.String, mine: kotlin.Boolean? = false, includeAssigned: kotlin.Boolean? = false, lapsed: kotlin.Boolean? = false, limit: kotlin.Int? = 50): HttpResponse<kotlin.collections.List<IssueResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -594,6 +597,7 @@ import io.ktor.http.ParametersBuilder
             val localVariableQuery = mutableMapOf<String, List<String>>()
             mine?.apply { localVariableQuery["mine"] = listOf("$mine") }
             includeAssigned?.apply { localVariableQuery["include_assigned"] = listOf("$includeAssigned") }
+            lapsed?.apply { localVariableQuery["lapsed"] = listOf("$lapsed") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
 
             val localVariableHeaders = mutableMapOf<String, String>()

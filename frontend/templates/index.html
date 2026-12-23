@@ -775,6 +775,15 @@
                                         <small class="form-hint">What agents see when they ask for ready work. With "Todo only", a backlog ticket waits until someone moves it to todo.</small>
                                     </div>
                                     <div class="form-group">
+                                        <label for="ps-never-ready-labels-add">Labels never ready</label>
+                                        <input type="hidden" id="ps-never-ready-labels" value="[]">
+                                        <div id="ps-never-ready-labels-list" class="never-ready-list"></div>
+                                        <select id="ps-never-ready-labels-add" data-action="add-never-ready-label">
+                                            <option value="">Add a label…</option>
+                                        </select>
+                                        <small class="form-hint">A ticket with one of these is left out of ready work, and nobody can start it until the label is taken off.</small>
+                                    </div>
+                                    <div class="form-group">
                                         <label class="checkbox-label">
                                             <input type="checkbox" id="ps-human-rituals-required">
                                             Require humans to complete rituals

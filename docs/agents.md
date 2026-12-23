@@ -78,6 +78,30 @@ follow the same setting, and `--all-projects` applies each project's own.
 - **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
   in the MCP `project_list` rows and in `GET /api/projects/{id}`.
 
+### Labels that are never ready
+
+Some tickets should wait for a decision: notes that visitors send in,
+say. Give them a label, and tell the project never to count it as ready
+(CHT-2150):
+
+```bash
+chaotic project update --never-ready-label from-visitors   # repeat for more; replaces the list
+chaotic project update --no-never-ready-labels             # none, the default
+```
+
+A ticket with such a label is in no ready list, `--mine` and
+`--include-assigned` included, and `issue start`, or any other move to in
+progress, is refused for everyone, people too. Taking the label off makes
+it an ordinary ticket. That is the decision, so leave it to whoever makes
+it. Closing or canceling one still works. Work already under way goes on:
+the ticket's holder can take it up again after a lapsed claim, and it can
+come back from review. A claim waiting on a ritual ends instead of
+starting the ticket. The label holds only the ticket it is on: an epic's
+tickets stay ready unless they have it too. Renaming the label keeps the setting,
+and deleting it drops it. The web app has it under **Estimates & Rules**
+in the project's settings. In JSON it is `never_ready_labels`, a list of
+names.
+
 ## The week's quota
 
 A weekly AI usage limit can run out in the middle of work, or expire with
@@ -210,9 +234,14 @@ assigned to the same principal (CHT-2009). An agent that paused for a
 rate limit, a restart or the night comes back to find its tickets
 still assigned to it, in `issue ready --mine` and `issue list
 --assignee me`. Nothing protects the ticket any more, though: another
-principal's `issue start` takes it over (`issue ready
---include-assigned` lists it, along with every other assigned ticket
-not yet started). A crashed agent's work is never wedged in
+principal's `issue start` takes it over. `issue ready --lapsed` (MCP
+`lapsed`) lists exactly these: tickets whose claim ran out and whose
+status and assignee nobody has touched since (CHT-2010). A ticket
+assigned on purpose is not among them, nor one that somebody else assigned
+and started for its holder, and naming the same holder again counts as on
+purpose; `issue ready --include-assigned`
+lists both kinds together. Prefer unassigned work, since the owner may
+still come back. A crashed agent's work is never wedged in
 `in_progress`; it is still its owner's until someone takes it over. An
 owner that can no longer hold the ticket (deactivated, or out of the
 team or project) is unassigned on release instead, so its tickets
@@ -425,6 +454,43 @@ done
   session or to nobody, then still reads everything new, so comments
   addressed to others are seen at the next wake. `handle` decides what
   to act on.
+
+## Waiting for another ticket to land
+
+When your ticket needs someone else's to land first, link them and go
+quiet, instead of polling or stopping and hoping to be woken:
+
+```bash
+chaotic issue block ENG-40 ENG-42            # ENG-40 blocks ENG-42
+chaotic await issue ENG-42 --until-unblocked --timeout 25m --json
+```
+
+- Exit **0**: nothing is in the way. It comes back at once if nothing was.
+  The answer keeps `done` and `canceled` blockers apart: a canceled one
+  may mean the thing you were waiting for will never exist, so check
+  before you carry on. `removed` lists blockers that were unlinked or
+  deleted while you waited.
+- Exit **124**: the timeout passed. `still_open` says what is left. Run
+  the same command again to keep waiting.
+- Exit **1**: the ticket itself was closed or deleted, a blocker went
+  where your key cannot see it, or the request was refused. Look at
+  stderr, and don't re-arm.
+
+Blockers added while you wait are waited for too, and one that is
+reopened is in the way again.
+
+**It is safe to lose the wait.** It looks at the blockers themselves, not
+at events since it started, so if your container sleeps or is replaced
+half way, run the same command again: whatever closed meanwhile is in the
+answer. A [lasting owner](#wake-as-a-lasting-owner) does not even have to
+ask: `chaotic wake` lists which of its tickets nothing blocks any more,
+and which are still waiting and on what. Nothing starts a stopped session
+when a blocker closes, though: something has to run it again.
+
+It says nothing about the other gates (an overspent sprint, a claim
+ritual); `issue start` does. With a key confined to one project, a
+blocker in another project does not show, and `one_project_only` is
+`true` in the answer to say so.
 
 ## Asking a person to decide
 
@@ -958,8 +1024,8 @@ bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
 (any ref you like; the first waking creates the owner, named Search
 unless you add `--name`, and says so if another agent already has that
 name). From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
-bio, unread inbox, open epics and tickets, and what was filed under them
-while it slept. Run `chaotic sleep` when you stop: the owner is asleep,
+bio, unread inbox, open epics and tickets, what was filed under them
+while it slept, and which of its tickets are blocked or no longer are. Run `chaotic sleep` when you stop: the owner is asleep,
 not gone. It stays on the roster and can be @mentioned and assigned. An
 owner has one session at a time: a second one is told who is awake and
 should stop there, or take over with `--take-over` if the first is gone.
@@ -1832,6 +1898,28 @@ what it does without one. So once your review is approved, read
 `inbox_list` before you carry on. A human leaves the note with "Approve
 with a note…" in the web and phone apps, or
 `chaotic ritual approve NAME --ticket CHT-123 --note "Option B"`.
+
+**Some `review` claim rituals let you start before the answer** (CHT-1379).
+When a claim is refused and the refusal says "Attesting NAME is enough to
+claim", write the design, attest it and claim: `issue start CHT-123
+--attest 'NAME:the design'`, or `issue_start` with `attest`. You hold the
+ticket as usual, and it shows `claim_pending_review: true`
+(`issue_view`, `issue show`) until a human decides:
+
+- **Approved:** the mark goes, and nothing else changes.
+- **Rejected:** the claim is undone. The ticket goes back to `todo`,
+  unassigned, and you get a `gate_rejected` inbox entry with the reason.
+  Stop, read it, attest a new design, and claim again.
+- **Until then the ticket cannot close**, for anyone. The refusal is
+  `claim_rituals_pending` with the ritual under `awaiting_approval`. Move it
+  to `in_review` if you are finished, and wait. Canceling still works.
+
+The approvers see such tickets first in their inbox, with the latest
+comment, so comment as you go: it is how they judge what a "no" would cost.
+A ritual does this only if a person signed in to the web app turned it on
+(Project settings, the ritual's "Let work start before approval"). You
+cannot, and neither can an API key or the CLI. A ritual that did not opt
+in holds the claim until it is approved, as before.
 
 **Supply attestation notes inline when closing non-interactively**
 (CHT-1326 / ADR-0004). A bare `issue_update {status: "done"}` on a

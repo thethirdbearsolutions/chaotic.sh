@@ -496,10 +496,9 @@ class TestTheCallersThatFailed:
         assert [type(r) for r in results] == [ClaimRitualsError] * 8, results
 
     async def test_attesting_several_rituals_of_one_ticket_at_once_records_each(
-        self, pool_of_four, test_issue, test_user, make_ritual, caplog,
+        self, pool_of_four, test_issue, test_user, make_ritual,
     ):
-        """RitualService._ensure_and_clear_limbo_for_attest (GitHub #181).
-        Its failure is only logged, so the audit row was lost in silence."""
+        """RitualService._clear_limbo_for_auto_attest (GitHub #181)."""
         rituals = [
             await make_ritual(
                 name=f"gate-{n}", trigger=RitualTrigger.TICKET_CLOSE,
@@ -508,6 +507,5 @@ class TestTheCallersThatFailed:
         ]
         await asyncio.gather(*(
             RitualService().attest_for_issue(r, test_issue.id, test_user.id, note="done") for r in rituals))
-        assert "Failed to clear ticket limbo" not in caplog.text
         limbos = await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id, limbo_type=LimboType.CLOSE).all()
         assert len(limbos) == 6 and all(row.cleared_at for row in limbos)

@@ -23,6 +23,7 @@ import {
   showCreateProjectRitualModal,
   handleCreateProjectRitual,
   showEditProjectRitualModal,
+  handleUpdateProjectRitual,
   deleteProjectRitual,
   loadProjectSettingsRituals,
   setCurrentSettingsProjectId,
@@ -56,6 +57,7 @@ vi.mock('./api.js', () => ({
     deleteProject: vi.fn(),
     getRituals: vi.fn(),
     getIssues: vi.fn(),
+    getLabels: vi.fn().mockResolvedValue([]),
     createRitual: vi.fn(),
     updateRitual: vi.fn(),
     deleteRitual: vi.fn(),
@@ -1167,6 +1169,7 @@ describe('handleCreateProjectRitual', () => {
       trigger: 'every_sprint',
       approval_mode: 'auto',
       note_required: true,
+      claim_before_approval: false,
       artifact: null,
       conditions: null,
     });
@@ -1237,6 +1240,33 @@ describe('showEditProjectRitualModal', () => {
     const content = document.getElementById('modal-content').innerHTML;
     expect(content).toContain('test-ritual');
     expect(content).toContain('Did you test?');
+  });
+
+  it('sends "let work start before approval" only where it means something', async () => {
+    api.getProjects.mockResolvedValue([{ id: 'proj-1', name: 'Test', key: 'TEST' }]);
+    api.getRituals.mockResolvedValue([
+      { id: 'r-1', name: 'design', prompt: 'Written?', trigger: 'ticket_claim', approval_mode: 'review', claim_before_approval: true },
+    ]);
+    api.getRitualGroups = vi.fn().mockResolvedValue([]);
+    api.updateRitual = vi.fn().mockResolvedValue({});
+
+    await viewProjectSettings('proj-1');
+    await loadProjectSettingsRituals();
+    expect(document.getElementById('ps-claim-rituals-list').textContent).toContain('work can start before approval');
+
+    const save = async () => {
+      await handleUpdateProjectRitual({ preventDefault() {} }, 'r-1');
+      return api.updateRitual.mock.lastCall[1].claim_before_approval;
+    };
+    await showEditProjectRitualModal('r-1');
+    expect(document.getElementById('ritual-claim-before').checked).toBe(true);
+    expect(await save()).toBe(true);
+    await showEditProjectRitualModal('r-1');
+    document.getElementById('ritual-mode').value = 'gate';
+    expect(await save()).toBe(false);
+    await showEditProjectRitualModal('r-1');
+    document.getElementById('ritual-claim-before').checked = false;
+    expect(await save()).toBe(false);
   });
 });
 
@@ -1525,6 +1555,7 @@ describe('project settings send only changed fields (CHT-1940)', () => {
         <input type="number" id="ps-default-sprint-budget">
         <select id="ps-unestimated-handling"><option value="default_one_point">d</option></select>
         <select id="ps-ready-statuses"><option value="backlog_and_todo">b</option><option value="todo">t</option></select>
+        <input type="hidden" id="ps-never-ready-labels" value="[]"><div id="ps-never-ready-labels-list"></div><select id="ps-never-ready-labels-add"></select>
         <input type="checkbox" id="ps-human-rituals-required">
         <input type="checkbox" id="ps-require-estimate-on-claim">
         <input type="checkbox" id="ps-require-assignee-on-claim">
@@ -1578,6 +1609,22 @@ describe('project settings send only changed fields (CHT-1940)', () => {
     await saveProjectSettingsRules();
     expect(api.updateProject).toHaveBeenCalledWith('proj-1', { ready_statuses: 'todo' });
     expect(document.getElementById('ps-ready-statuses').value).toBe('todo');
+  });
+
+  it('loads and saves the labels never ready as a list (CHT-2150)', async () => {
+    const chosen = { ...loadedProject, never_ready_labels: ['ideas'] };
+    await openSettings();
+    const field = document.getElementById('ps-never-ready-labels');
+    expect(field.value).toBe('[]');
+    api.updateProject.mockResolvedValue(chosen);
+    api.getProjects.mockResolvedValue([chosen]);
+    field.value = '["ideas"]';
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { never_ready_labels: ['ideas'] });
+    expect(field.value).toBe('["ideas"]');
+    api.updateProject.mockClear();
+    await saveProjectSettingsRules();
+    expect(api.updateProject).not.toHaveBeenCalled();
   });
 
   it('an untouched general form sends nothing', async () => {

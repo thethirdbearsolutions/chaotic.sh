@@ -45,6 +45,7 @@ from app.schemas.issue import (
 )
 from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
+from app.services import claim_review
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
@@ -64,6 +65,7 @@ from app.services.issue_service import (
     limbo_heal_failed_message,
     TicketRitualsError,
     ClaimRitualsError,
+    ClaimUnreviewedError,
     UnclaimedCloseRitualsError,
     IntentInFlightError,
     RequirementMissingError,
@@ -317,7 +319,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
     """Build IssueResponses with the UUID foreign keys resolved to names
     (CHT-1371): assignee_name, sprint_name, parent_identifier, project_key.
 
-    Four batched lookups for the whole list, however long it is, so
+    Five batched lookups for the whole list, however long it is, so
     list_issues at limit=500 costs the same as one issue. Every tool
     input on the MCP surface addresses assignees, sprints, parents and
     projects by name/identifier, so this is what makes a row's output
@@ -348,6 +350,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
     sprints = await _lookup(OxydeSprint, {i.sprint_id for i in issues}, "name")
     parents = await _lookup(Issue, {i.parent_id for i in issues}, "identifier")
     projects = await _lookup(OxydeProject, {i.project_id for i in issues}, "key")
+    pending_review = await claim_review.waiting_issue_ids(i.id for i in issues)
 
     return [
         issue_to_response(issue).model_copy(update={
@@ -357,6 +360,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
             "sprint_name": sprints.get(issue.sprint_id),
             "parent_identifier": parents.get(issue.parent_id),
             "project_key": projects.get(issue.project_id),
+            "claim_pending_review": issue.id in pending_review,
         })
         for issue in issues
     ]
@@ -512,6 +516,12 @@ async def _ritual_refusal_detail(
         )
     elif unattested:
         action = f"Attest the unattested ones before {verb}."
+        ahead = [r.name for r in rows if r.claim_before_approval and r.name in unattested]
+        if ahead and verb == "claiming":
+            action += (
+                f" Attesting {', '.join(ahead)} is enough to claim: you can start while a person "
+                "reviews it. The ticket cannot close until they approve, and a rejection undoes the claim."
+            )
         review = _review_unattested(rows)
         if review:
             # CHT-2133: an agent read a review ritual's sign-off prompt as
@@ -665,23 +675,26 @@ async def list_ready_issues(
     team_id: str | None = None,
     mine: bool = False,
     include_assigned: bool = False,
+    lapsed: bool = False,
     limit: LimitParam = 50,
 ) -> list[IssueResponse]:
     """What can I start right now (CHT-1245) -- the agent's first
     shell-out. A project's ``ready_statuses`` decides whether its backlog
-    counts (CHT-2357). Not directly routed here: canonical routes are the
+    counts (CHT-2357), and its ``never_ready_labels`` keep tickets with
+    one of them out (CHT-2150). Not directly routed here: canonical routes are the
     path-nested ``GET /projects/{project_id}/issues/ready`` and
     ``GET /teams/{team_id}/issues/ready`` in nested.py (CHT-1223's
     convention for new endpoints -- see nested.py's module docstring).
 
     ``mine``/``include_assigned`` resolve to the service's
     ``assignee_id`` filter convention (None = unassigned only, a user id
-    = that principal only, "any" = no filter).
+    = that principal only, "any" = no filter). ``lapsed`` asks for
+    tickets whose holder's claim ran out, whoever the holder is (CHT-2010).
     """
-    if mine and include_assigned:
+    if mine + include_assigned + lapsed > 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot use both mine and include_assigned",
+            detail="Use only one of mine, include_assigned and lapsed",
         )
 
     issue_service = IssueService()
@@ -696,14 +709,14 @@ async def list_ready_issues(
 
     if mine:
         assignee_filter = current_user.id
-    elif include_assigned:
+    elif include_assigned or lapsed:
         assignee_filter = "any"
     else:
         assignee_filter = None
 
     issues = await issue_service.list_ready_issues(
         project_id=project_id, team_id=team_id,
-        assignee_id=assignee_filter, limit=limit,
+        assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
     )
     return await issues_to_responses(issues)
 
@@ -1421,7 +1434,9 @@ async def update_issue(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=await _ritual_refusal_detail(
-                e, "claim_rituals_pending", "Ticket has pending claim rituals",
+                e, "claim_rituals_pending",
+                "Ticket was claimed before its review, and nobody has decided it yet"
+                if isinstance(e, ClaimUnreviewedError) else "Ticket has pending claim rituals",
                 e.verb,
             ),
         )

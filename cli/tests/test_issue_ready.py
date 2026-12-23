@@ -111,6 +111,28 @@ class TestIssueReadyFlags:
         assert kwargs["include_assigned"] is True
         assert kwargs["mine"] is False
 
+    def test_lapsed(self, cli_runner, ready_issues, mock_dependencies):
+        """CHT-2010."""
+        from cli.main import cli, client
+
+        client.get_ready_issues = MagicMock(return_value=[{**i, "assignee_id": "u1"} for i in ready_issues])
+        result = cli_runner.invoke(cli, ["issue", "ready", "--lapsed"])
+        assert result.exit_code == 0, result.output
+        kwargs = client.get_ready_issues.call_args[1]
+        assert (kwargs["lapsed"], kwargs["mine"], kwargs["include_assigned"]) == (True, False, False)
+
+        client.get_ready_issues.return_value = []
+        assert "No lapsed claims." in cli_runner.invoke(cli, ["issue", "ready", "--lapsed"]).output
+        assert cli_runner.invoke(cli, ["issue", "ready", "--lapsed", "--mine"]).exit_code == 2
+
+    def test_lapsed_on_an_older_server_is_an_error(self, cli_runner, ready_issues, mock_dependencies):
+        """It ignores the parameter and lists unassigned work."""
+        from cli.main import cli, client
+
+        client.get_ready_issues = MagicMock(return_value=[{**i, "assignee_id": None} for i in ready_issues])
+        result = cli_runner.invoke(cli, ["issue", "ready", "--lapsed"])
+        assert result.exit_code == 1 and "too old" in result.output
+
     def test_mine_and_include_assigned_are_mutually_exclusive(self, cli_runner, mock_dependencies):
         from cli.main import cli, client
 
@@ -119,7 +141,7 @@ class TestIssueReadyFlags:
         result = cli_runner.invoke(cli, ["issue", "ready", "--mine", "--include-assigned"])
 
         assert result.exit_code == 2
-        assert "Cannot use both" in result.output
+        assert "Cannot use more than one of" in result.output
         client.get_ready_issues.assert_not_called()
 
     def test_limit_passed_through(self, cli_runner, ready_issues, mock_dependencies):
@@ -225,6 +247,13 @@ class TestNothingChosen:
         output = " ".join(self._run(cli_runner).output.split())
         assert "Nothing chosen is free to start: 2 in todo, all assigned or blocked. 539 in the backlog." in output
 
+    def test_a_label_can_be_why(self, cli_runner, mock_dependencies):
+        """CHT-2150."""
+        client = self._client(todo=2)
+        client.get_project.return_value["never_ready_labels"] = ["ideas"]
+        assert "all assigned, blocked or kept out by a label." in " ".join(self._run(cli_runner).output.split())
+        assert "all blocked or kept out by a label." in " ".join(self._run(cli_runner, "--mine").output.split())
+
     def test_json_stays_a_list_and_the_sentence_goes_to_stderr(self, cli_runner, mock_dependencies):
         self._client()
         result = self._run(cli_runner, "--json")
@@ -246,6 +275,12 @@ class TestNothingChosen:
         client = self._client(ready_statuses=setting)
         assert self._run(cli_runner).output.strip() == "No ready issues."
         client.query_issues.assert_not_called()
+
+    def test_a_label_kept_out_is_named_where_the_backlog_counts(self, cli_runner, mock_dependencies):
+        """CHT-2150."""
+        client = self._client(ready_statuses=None)
+        client.get_project.return_value["never_ready_labels"] = ["ideas"]
+        assert "Tickets labelled 'ideas' are left out" in " ".join(self._run(cli_runner).output.split())
 
     def test_a_failed_count_is_not_an_error(self, cli_runner, mock_dependencies):
         from cli.main import APIError

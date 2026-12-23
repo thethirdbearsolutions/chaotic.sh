@@ -61,7 +61,7 @@ from fastapi import APIRouter, status, Query
 
 from app.auth.access import reads, writes
 from app.api.paging import LimitParam, SkipParam
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, PersonSignedIn
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.schemas.project import ProjectCreate, ProjectResponse
 from app.schemas.issue import IssueCreate, IssueCreateResponse, IssueResponse, LabelCreate, LabelResponse
@@ -189,15 +189,18 @@ async def list_project_ready_issues(
     current_user: CurrentUser,
     mine: bool = False,
     include_assigned: bool = False,
+    lapsed: bool = False,
     limit: LimitParam = 50,
 ):
     """What can I start right now, project-scoped (CHT-1245): only `todo`
-    in a project whose `ready_statuses` is `todo` (CHT-2357). New
+    in a project whose `ready_statuses` is `todo` (CHT-2357), and nothing
+    with one of its `never_ready_labels` (CHT-2150). `lapsed` lists only
+    tickets still assigned to someone whose claim ran out (CHT-2010). New
     endpoint, path-nested from the start per CHT-1223's convention --
     see module docstring."""
     return await _issues.list_ready_issues(
         current_user, project_id=project_id,
-        mine=mine, include_assigned=include_assigned, limit=limit,
+        mine=mine, include_assigned=include_assigned, lapsed=lapsed, limit=limit,
     )
 
 
@@ -208,13 +211,15 @@ async def list_team_ready_issues(
     current_user: CurrentUser,
     mine: bool = False,
     include_assigned: bool = False,
+    lapsed: bool = False,
     limit: LimitParam = 50,
 ):
     """What can I start right now, team-wide -- ``--all-projects``
-    (CHT-1245). Each project's own `ready_statuses` applies."""
+    (CHT-1245). Each project's own `ready_statuses` and
+    `never_ready_labels` apply. `lapsed` as in the project's list."""
     return await _issues.list_ready_issues(
         current_user, team_id=team_id,
-        mine=mine, include_assigned=include_assigned, limit=limit,
+        mine=mine, include_assigned=include_assigned, lapsed=lapsed, limit=limit,
     )
 
 
@@ -324,9 +329,14 @@ async def list_project_sprints(
 
 @router.post("/projects/{project_id}/rituals", response_model=RitualResponse, status_code=status.HTTP_201_CREATED)
 @writes("ritual.configure")
-async def create_project_ritual(project_id: str, ritual_in: RitualCreate, current_user: CurrentUser):
+async def create_project_ritual(
+    project_id: str, ritual_in: RitualCreate, current_user: CurrentUser,
+    by_person: PersonSignedIn,
+):
     """Create a ritual (CHT-1223). Replaces ``POST /rituals?project_id=...``."""
-    return await _rituals.create_ritual(project_id=project_id, ritual_in=ritual_in, current_user=current_user)
+    return await _rituals.create_ritual(
+        project_id=project_id, ritual_in=ritual_in, current_user=current_user, by_person=by_person,
+    )
 
 
 @router.get("/projects/{project_id}/rituals", response_model=list[RitualResponse])

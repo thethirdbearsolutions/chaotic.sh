@@ -20,7 +20,7 @@ from cli.client import APIError
 
 
 @pytest.fixture(autouse=True)
-def mock_dependencies(patched_auth, patched_project):
+def mock_dependencies(patched_auth, patched_project, quiet_client):
     """Mock config/auth before importing main (CHT-1247).
 
     Deliberately does NOT use conftest's `patched_client` fixture: that
@@ -35,28 +35,6 @@ def mock_dependencies(patched_auth, patched_project):
     as every other test file.
     """
     yield
-
-
-@pytest.fixture(autouse=True)
-def restore_client_mocks():
-    """Undo the `client.<method> = MagicMock(...)` assignments each test makes
-    on the shared `cli.main.client` singleton (CHT-1391). Those instance
-    attributes shadow the class methods and leaked into every later test
-    in the session, so any test that relied on one left behind would pass
-    in the suite and fail alone. (No test in this file did at the time
-    this was added; the rotation test came closest, and now supplies its
-    own mock.) Snapshot the instance dict before the test and put it back
-    afterwards; class attributes are untouched, so the real methods
-    reappear.
-    """
-    from cli.main import client
-
-    before = dict(vars(client))
-    yield
-    for name in list(vars(client)):
-        if name not in before:
-            delattr(client, name)
-    vars(client).update(before)
 
 
 @pytest.fixture
@@ -1287,6 +1265,14 @@ class TestDocs:
         assert kwargs["team_id"] is None
         assert kwargs["mine"] is False
         assert kwargs["include_assigned"] is False
+
+    async def test_issue_ready_lapsed_from_an_older_server_is_an_error(self, mcp_mod, mock_issue):
+        """It ignores the argument and lists unassigned work (CHT-2010)."""
+        from cli.main import client
+        client.get_ready_issues = MagicMock(return_value=[{**mock_issue, "assignee_id": None}])
+        assert "too old" in (await mcp_mod.issue_ready(lapsed=True))["error"]["message"]
+        client.get_ready_issues.return_value = [{**mock_issue, "assignee_id": "u1"}]
+        assert (await mcp_mod.issue_ready(lapsed=True))["count"] == 1
 
     async def test_issue_ready_all_projects_scopes_to_team(self, mcp_mod, mock_issue):
         from cli.main import client

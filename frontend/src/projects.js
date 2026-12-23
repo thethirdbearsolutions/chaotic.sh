@@ -15,6 +15,7 @@ import { renderMarkdown } from './gate-approvals.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { loadProjectAttachments } from './project-attachments.js';
 import { renderConditionBuilder, collectConditions } from './rituals.js';
+import { loadNeverReadyLabels, renderNeverReadyLabels } from './never-ready-labels.js';
 
 // Module state
 let projects = [];
@@ -747,6 +748,10 @@ function readRulesSettings() {
   if (requireEpic) data.require_epic_on_close = requireEpic.checked;
   const ready = document.getElementById('ps-ready-statuses');
   if (ready) data.ready_statuses = ready.value;
+  // As the JSON text the input holds, which compares by value; the save
+  // sends the list (CHT-2150).
+  const neverReady = document.getElementById('ps-never-ready-labels');
+  if (neverReady) data.never_ready_labels = neverReady.value;
   // Disabled until the epics load: then the setting is left alone.
   const defaultEpic = document.getElementById('ps-default-epic');
   if (defaultEpic && !defaultEpic.disabled) data.default_epic_id = defaultEpic.value || null;
@@ -779,6 +784,7 @@ const SETTINGS_CONTROLS = {
   require_assignee_on_claim: 'ps-require-assignee-on-claim',
   require_epic_on_close: 'ps-require-epic-on-close',
   ready_statuses: 'ps-ready-statuses',
+  never_ready_labels: 'ps-never-ready-labels',
 };
 
 /**
@@ -828,6 +834,8 @@ function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
   setCheckedIfPresent('ps-require-epic-on-close', project.require_epic_on_close === true);
   const ready = document.getElementById('ps-ready-statuses');
   if (ready) ready.value = project.ready_statuses || 'backlog_and_todo';
+  const neverReady = document.getElementById('ps-never-ready-labels');
+  if (neverReady) neverReady.value = JSON.stringify(project.never_ready_labels || []);
 
   loadedGeneral = readGeneralSettings();
   loadedRules = readRulesSettings();
@@ -839,6 +847,7 @@ function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
     if (el.type === 'checkbox') el.checked = value;
     else el.value = value;
   }
+  renderNeverReadyLabels();
   populateDefaultEpicSelect(project, 'default_epic_id' in unsaved ? { keep: unsaved.default_epic_id } : {});
 }
 
@@ -975,6 +984,7 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   // that read, so it never measures edits against the list (PR #669 review 2).
   fillSettingsForms(project);
   settingsFreshRead = refreshSettingsFromServer(projectId);
+  loadNeverReadyLabels(project.team_id);
 
   // Show the view
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
@@ -1151,9 +1161,11 @@ export async function saveProjectSettingsRules() {
     return;
   }
 
+  const patch = { ...data };
+  if ('never_ready_labels' in patch) patch.never_ready_labels = JSON.parse(patch.never_ready_labels);
   let updated;
   try {
-    updated = await api.updateProject(projectId, data);
+    updated = await api.updateProject(projectId, patch);
   } catch (e) {
     showApiError('save settings', e);
     // A refused default epic has most likely closed since the list
@@ -1296,6 +1308,7 @@ export function renderRitualList(containerId, rituals, type) {
           ${!ritual.group_name && ritual.approval_mode === 'auto' ? 'Agent clears immediately' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'review' ? 'Requires human approval' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'gate' ? 'Human only' : ''}
+          ${ritual.claim_before_approval ? '<span class="badge badge-claim-before">work can start before approval</span>' : ''}
           ${ritual.note_required === false ? '<span class="badge badge-no-note">no note</span>' : ''}
           ${ritual.artifact ? `<span class="badge badge-artifact">${escapeHtml(ritual.artifact)}</span>` : ''}
         </div>
@@ -1359,6 +1372,13 @@ export async function showCreateProjectRitualModal(triggerType) {
           Require note on attestation
         </label>
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
+      </div>
+      <div class="form-group" id="ritual-claim-before-group">
+        <label class="checkbox-label">
+          <input type="checkbox" id="ritual-claim-before">
+          Let work start before approval
+        </label>
+        <p class="form-help">For a Ticket Claim ritual in Review mode. Once the note is written the ticket can be claimed. It cannot close until a person approves, and a rejection undoes the claim.</p>
       </div>
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
@@ -1501,6 +1521,7 @@ export async function handleCreateProjectRitual(event) {
     note_required: document.getElementById('ritual-note-required').checked,
     artifact: document.getElementById('ritual-artifact')?.value || null,
     conditions: conditions,
+    claim_before_approval: claimBeforeApproval(),
   };
 
   if (groupId) {
@@ -1578,6 +1599,13 @@ export async function showEditProjectRitualModal(ritualId) {
         </label>
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
       </div>
+      <div class="form-group" id="ritual-claim-before-group">
+        <label class="checkbox-label">
+          <input type="checkbox" id="ritual-claim-before"${ritual.claim_before_approval ? ' checked' : ''}>
+          Let work start before approval
+        </label>
+        <p class="form-help">For a Ticket Claim ritual in Review mode. Once the note is written the ticket can be claimed. It cannot close until a person approves, and a rejection undoes the claim.</p>
+      </div>
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
         <select id="ritual-artifact">
@@ -1635,6 +1663,14 @@ export async function showEditProjectRitualModal(ritualId) {
  * @param {Event} event - Form submit event
  * @param {string} ritualId - Ritual ID to update
  */
+/** The option as the form stands: it means something only on a claim
+ * ritual a person reviews, so anywhere else it is off (CHT-1379). */
+function claimBeforeApproval() {
+  return document.getElementById('ritual-trigger').value === 'ticket_claim'
+    && document.getElementById('ritual-mode').value === 'review'
+    && !!document.getElementById('ritual-claim-before')?.checked;
+}
+
 /** Two condition objects say the same thing, key order aside. */
 export function sameConditions(a, b) {
   const norm = (c) => (c && Object.keys(c).length ? JSON.stringify(Object.keys(c).sort().map(k => [k, c[k]])) : '');
@@ -1666,6 +1702,7 @@ export async function handleUpdateProjectRitual(event, ritualId) {
     note_required: document.getElementById('ritual-note-required').checked,
     artifact: document.getElementById('ritual-artifact')?.value || null,
     conditions: conditions,
+    claim_before_approval: claimBeforeApproval(),
     group_id: groupId || '',  // empty string removes from group
   };
   // Unchanged conditions are not sent (PR #587 review): one stored before

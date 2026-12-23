@@ -49,7 +49,7 @@ vi.mock('./rituals-view.js', () => ({
 vi.mock('./projects.js', () => ({ getProjects: vi.fn(() => []) }));
 vi.mock('./sprints.js', () => ({ loadLimboStatus: vi.fn() }));
 vi.mock('./inline-dropdown.js', () => ({ updateDetailViewField: vi.fn() }));
-vi.mock('./rich-composer.js', () => ({ clearComposer: vi.fn() }));
+vi.mock('./rich-composer.js', () => ({ clearComposer: vi.fn(), setComposer: vi.fn() }));
 vi.mock('./state.js', () => {
     let entries = [];
     let unread = 0;
@@ -777,6 +777,24 @@ describe('sprint close rituals (CHT-2032)', () => {
             setInboxKindFilter('all');
             await flush();
         }
+    });
+
+    it('puts decisions with work under way first, and says how far it got', async () => {
+        const claimed = {
+            ...REVIEW, id: 'e-claimed', created_at: '2020-01-01T00:00:00Z',
+            claimed_work: {
+                since: new Date(Date.now() - 3 * 3600e3).toISOString(), status: 'in_review', claimed_by_name: 'Lane',
+                comments: 2, last_comment: 'Tests <pass>', last_comment_at: new Date().toISOString(),
+            },
+        };
+        api.getInbox.mockResolvedValueOnce([claimed, REVIEW]);
+        await loadInbox();
+        const section = document.querySelector('.inbox-under-way');
+        expect(section.querySelector('h3').textContent).toBe('Work already started 1');
+        expect([...document.querySelectorAll('.inbox-row')].map(r => r.dataset.entryId)).toEqual(['e-claimed', REVIEW.id]);
+        const progress = section.querySelector('.inbox-row-claimed-work').textContent;
+        expect(progress).toMatch(/^Lane started .+ · now in review · 2 comments sinceLatest: Tests <pass>$/);
+        expect(document.querySelectorAll('.inbox-row-claimed-work').length).toBe(1);
     });
 
     it('keeps them in the day groups on the unfiltered view', async () => {

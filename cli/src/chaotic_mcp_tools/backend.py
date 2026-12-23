@@ -158,7 +158,7 @@ class Backend(Protocol):
 
     async def list_ready_issues(
         self, *, project_id: str | None, team_id: str | None,
-        mine: bool, include_assigned: bool, limit: int,
+        mine: bool, include_assigned: bool, lapsed: bool, limit: int,
     ) -> list: ...
 
     async def create_issue(

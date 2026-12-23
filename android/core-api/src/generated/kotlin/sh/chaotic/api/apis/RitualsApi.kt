@@ -309,7 +309,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * DELETE /api/rituals/{ritual_id}
         * Delete Ritual
-        * Delete a ritual.
+        * Delete a ritual. While tickets claimed ahead of its review wait for it, only a person signed in to the web app can.
          * @param ritualId  
          * @return void
         */
@@ -730,7 +730,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/rituals/{ritual_id}/reject-issue/{issue_id}
         * Reject Issue Attestation
-        * Reject a ticket-level GATE request or REVIEW attestation, with a required reason (CHT-1606). Same permission as approve: a human team admin.  The gate stays pending and the ticket does not move. A REVIEW attestation is withdrawn, so the agent attests again; a GATE request stays open until the requester asks again. The reason reaches the attester (and its owner) in the inbox, the issue&#39;s activity, and the ritual&#39;s pending view. 409 when it was already approved or rejected, 404 when nothing is waiting.
+        * Reject a ticket-level GATE request or REVIEW attestation, with a required reason (CHT-1606). Same permission as approve: a human team admin.  The gate stays pending. The ticket does not move, unless it was claimed ahead of this review (CHT-1379): then the claim is undone and it goes back to todo, unassigned. A REVIEW attestation is withdrawn, so the agent attests again; a GATE request stays open until the requester asks again. The reason reaches the attester (and its owner) in the inbox, the issue&#39;s activity, and the ritual&#39;s pending view. 409 when it was already approved or rejected, 404 when nothing is waiting.
          * @param ritualId  
          * @param issueId  
          * @param ritualRejectCreate  

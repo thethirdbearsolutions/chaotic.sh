@@ -45,6 +45,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param approvalMode 
  * @param noteRequired 
  * @param artifact 
+ * @param claimBeforeApproval 
  * @param conditions 
  * @param groupId 
  * @param weight 
@@ -72,6 +73,9 @@ data class RitualUpdate (
 
     @Contextual @SerialName(value = "artifact")
     val artifact: RitualArtifact? = null,
+
+    @SerialName(value = "claim_before_approval")
+    val claimBeforeApproval: kotlin.Boolean? = null,
 
     @Contextual @SerialName(value = "conditions")
     val conditions: kotlin.collections.Map<kotlin.String, kotlinx.serialization.json.JsonElement>? = null,

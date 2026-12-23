@@ -94,11 +94,15 @@ function waitingOn(r, assigneeName) {
 
 /** Which move a ritual holds the ticket back from. */
 function whenNeeded(r) {
+    // Claimed ahead of this review: the work has begun (CHT-1379).
+    if (isAwaitingApproval(r) && r.attestation.claimed_unapproved_at) {
+        return `work started ${formatTimeAgo(r.attestation.claimed_unapproved_at)}, needed to close`;
+    }
     return r && r.trigger === 'ticket_claim' ? 'needed to start' : 'needed to close';
 }
 
 function kicker(who, r) {
-    return `<div class="ticket-gate-kicker">Waiting on ${escapeHtml(who)}<span class="ticket-gate-when"> · ${whenNeeded(r)}</span></div>`;
+    return `<div class="ticket-gate-kicker">Waiting on ${escapeHtml(who)}<span class="ticket-gate-when"> · ${escapeHtml(whenNeeded(r))}</span></div>`;
 }
 
 export function renderArtifact(att) {

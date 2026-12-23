@@ -573,7 +573,7 @@ class TestReviewFindings:
         entry is written at all, for the requester or the agent's owner."""
         real_after = RitualService._after_reject
 
-        async def completion_lands_first(self, ritual, issue_id, rejection):
+        async def completion_lands_first(self, ritual, issue_id, rejection, undone=None):
             await RitualService().complete_gate_ritual_for_issue(
                 ritual=gate_close_ritual, issue_id=test_issue.id, user_id=owner.id, note="ok",
             )

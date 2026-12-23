@@ -3514,6 +3514,38 @@ input[type="checkbox"] {
 }
 
 /* Labels inline */
+/* Project settings: the labels never ready (CHT-2150). */
+.never-ready-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.never-ready-list:empty {
+    display: none;
+}
+
+.never-ready-list .issue-label {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 0 0 0 10px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.never-ready-remove {
+    min-width: 32px;
+    min-height: 32px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+    cursor: pointer;
+}
+
 .issue-labels {
     display: flex;
     gap: 4px;
@@ -6322,6 +6354,7 @@ body.theme-light .create-issue-modal .create-issue-option input[type="date"] { c
     color: #5eead4;
 }
 
+.badge-claim-before,
 .badge-no-note {
     background: var(--bg-tertiary);
     color: var(--text-muted);
@@ -7547,6 +7580,24 @@ body.theme-light .segmented-btn.active {
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+}
+/* How far work claimed ahead of its review has got: its own line under
+   the title, whatever the row's width (CHT-1379). */
+.inbox-row-text:has(.inbox-row-claimed-work) {
+    flex-wrap: wrap;
+}
+.inbox-row-claimed-work {
+    flex-basis: 100%;
+    min-width: 0;
+    font-size: var(--font-sm);
+    color: var(--text-secondary);
+}
+.inbox-row-claimed-last {
+    display: block;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .inbox-row-meta {
