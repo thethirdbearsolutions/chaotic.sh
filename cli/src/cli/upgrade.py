@@ -783,6 +783,11 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             if interrupted:  # after it verified: as on the main path
                 console.print("\n[green]Already on the latest version.[/green]")
                 raise SystemExit(130)
+        # The CLI that did the upgrade may have been too old to build it, or
+        # the build failed (CHT-2559).
+        if not auto_upgrade.unattended() and ops.release.next_app_is_missing():
+            console.print("Building the new web app (/next)...")
+            _system._put_next_app_in_place(ops.release.refresh_next_app)
         console.print("\n[green]Already on the latest version.[/green]")
         raise SystemExit(0)
 
@@ -878,6 +883,8 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         console.print(f"  [dim]{escape(prepared.message)} ({time.monotonic() - prep_started:.1f}s)[/dim]")
         if prepared.staged:
             console.print(f"  [dim]frontend: {escape(prepared.frontend_message)}[/dim]")
+            if prepared.next_message:
+                console.print(f"  [dim]new web app (/next): {escape(prepared.next_message)}[/dim]")
 
     # Stop server FIRST (before backup to ensure consistent db state).
     # Stop anything that is not settled-stopped (CHT-1474): a crash-looping
@@ -1207,6 +1214,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             )
 
     upgrade_journal.end()
+    _system._put_next_app_in_place(ops.release.refresh_next_app, prepared)
 
     # The CLI last (CHT-2000): the server does not need it, so it no
     # longer holds the window open. A failure here leaves the server

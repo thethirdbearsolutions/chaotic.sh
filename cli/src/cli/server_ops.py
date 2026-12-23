@@ -23,8 +23,8 @@ DB = ("create_backup", "restore_backup", "cleanup_old_backups", "database_in_use
       "fake_initial_blocker")
 PROBE = ("health_check", "get_remote_version", "verify_deployed_commit")
 # The packages and bundles of a version, and the CLI itself.
-RELEASE = ("prepare_release", "install_prepared_frontend", "resync_checkout", "reinstall_cli_after_upgrade",
-           "installed_cli_is_stale", "print_closing_path_cli_warning")
+RELEASE = ("prepare_release", "install_prepared_frontend", "next_app_is_missing", "refresh_next_app",
+           "resync_checkout", "reinstall_cli_after_upgrade", "installed_cli_is_stale", "print_closing_path_cli_warning")
 
 
 @dataclass

@@ -158,6 +158,11 @@ def frontend(ok: bool, message: str) -> None:
         _run.notes.append("The web app could not be rebuilt, so it may be older than the server.")
 
 
+def next_app_missing() -> None:
+    if _run is not None:
+        _run.notes.append("The new web app at /next could not be built, so that page is missing.")
+
+
 def fetch(ops: ServerOps, target_version: str | None) -> bool:
     """Fetch the target. Unattended, a branch is fetched by name: that fails
     when it was deleted, where a plain fetch keeps the last one seen and

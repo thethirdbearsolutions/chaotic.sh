@@ -3304,17 +3304,21 @@ class PreparedRelease:
     `staged` False with `ok` True means staging itself was unavailable and
     the upgrade falls back to doing everything in the stopped window.
     `bundle` is the built frontend bundle in the staging checkout, or None
-    with `frontend_message` saying why (skipped or failed: not fatal)."""
+    with `frontend_message` saying why (skipped or failed: not fatal).
+    `next_app` and `next_message` are the same for the app at /next, whose
+    message is empty for a version without one."""
 
     def __init__(self, ok: bool, message: str, staged: bool = False,
                  bundle: Path | None = None, frontend_message: str = "",
-                 commit: str | None = None):
+                 commit: str | None = None, next_app: Path | None = None, next_message: str = ""):
         self.ok = ok
         self.message = message
         self.staged = staged
         self.bundle = bundle
         self.frontend_message = frontend_message
         self.commit = commit
+        self.next_app = next_app
+        self.next_message = next_message
 
 
 def _stage_checkout(target_commit: str) -> tuple[bool, str]:
@@ -3367,23 +3371,128 @@ def _build_frontend_in(checkout: Path) -> tuple[Path | None, str]:
     frontend_dir = checkout / "frontend"
     if not (frontend_dir / "package.json").exists():
         return None, "skipped (no frontend/package.json)"
-    try:
-        run_command(["npm", "ci"], cwd=frontend_dir, timeout=600, own_group=True)
-        run_command(["npm", "run", "build"], cwd=frontend_dir, timeout=180, own_group=True)
-    except subprocess.CalledProcessError as e:
-        return None, f"npm ci/build failed: {(e.stderr or '').strip()[:200]}"
-    except subprocess.TimeoutExpired:
-        return None, "npm ci/build timed out"
-    except OSError as e:
-        return None, f"npm ci/build failed: {e}"
-    finally:
-        # A few hundred MB that the next `npm ci` deletes anyway; do not
-        # hold it on the server's disk between upgrades (PR #504 review).
-        shutil.rmtree(frontend_dir / "node_modules", ignore_errors=True)
+    failed = _npm_build(frontend_dir)
+    if failed:
+        return None, failed
     bundle = checkout / FRONTEND_BUNDLE
     if not bundle.is_file():
         return None, f"build produced no {FRONTEND_BUNDLE}"
     return bundle, "built"
+
+
+def _npm_build(package: Path) -> str | None:
+    """`npm ci && npm run build` in `package`. Returns what went wrong."""
+    try:
+        run_command(["npm", "ci"], cwd=package, timeout=600, own_group=True)
+        run_command(["npm", "run", "build"], cwd=package, timeout=180, own_group=True)
+        return None
+    except subprocess.CalledProcessError as e:
+        # tsc and vite explain themselves on stdout.
+        why = " ".join(((e.stderr or "").strip() or (e.stdout or "")).split())
+        return f"npm ci/build failed: {why[:200]}"
+    except subprocess.TimeoutExpired:
+        return "npm ci/build timed out"
+    except OSError as e:
+        return f"npm ci/build failed: {e}"
+    finally:
+        # A few hundred MB that the next `npm ci` deletes anyway; do not
+        # hold it on the server's disk between upgrades (PR #504 review).
+        shutil.rmtree(package / "node_modules", ignore_errors=True)
+
+
+# The app at /next (CHT-2559): its own package, whose build git ignores. The
+# server reads it from disk at each request, so it is put in place once the
+# new version is up. An upgrade that fails has then not touched it, and it
+# never keeps the server down.
+NEXT_SOURCE = Path("frontend") / "next"
+NEXT_APP = Path("frontend") / "static" / "next"
+NEXT_BUILT_FOR = ".built-for"  # in NEXT_APP, written last: the commit
+
+
+def _has_next_app(checkout: Path) -> bool:
+    """Older versions have the package with nothing to build in it."""
+    try:
+        return "build" in json.loads((checkout / NEXT_SOURCE / "package.json").read_text())["scripts"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _build_next_in(checkout: Path, commit: str) -> tuple[Path | None, str]:
+    """Build `checkout`'s app for /next. Returns (its directory, message),
+    None when it was not built; the message is empty if there is none."""
+    built = checkout / NEXT_APP
+    shutil.rmtree(built, ignore_errors=True)  # another commit's
+    if not _has_next_app(checkout):
+        return None, ""
+    if shutil.which("npm") is None or shutil.which("node") is None:
+        return None, "node/npm not on PATH"
+    failed = _npm_build(checkout / NEXT_SOURCE)
+    if failed is None and not (built / "index.html").is_file():
+        failed = f"build produced no {NEXT_APP / 'index.html'}"
+    if failed is None:
+        try:
+            (built / NEXT_BUILT_FOR).write_text(commit)
+        except OSError as e:
+            failed = str(e)
+    if failed is not None:
+        shutil.rmtree(built, ignore_errors=True)
+        return None, failed
+    return built, "built"
+
+
+def next_app_is_missing() -> bool:
+    """The version checked out has an app for /next, and it is not built."""
+    if not _has_next_app(PROJECT_DIR):
+        return False
+    try:
+        return (PROJECT_DIR / NEXT_APP / NEXT_BUILT_FOR).read_text() != get_current_commit()
+    except (OSError, ValueError):
+        return True
+
+
+def refresh_next_app(prepared: PreparedRelease | None = None) -> tuple[bool, str]:
+    """Make /next the checked-out version's, or nothing: another version's
+    app is never left there. Takes the one built in staging, and builds it
+    here if staging did not try. Returns (ok, message), the message empty
+    when there was nothing to do. Never raises: the server is up."""
+    dest = PROJECT_DIR / NEXT_APP
+    try:
+        if not _has_next_app(PROJECT_DIR):
+            shutil.rmtree(dest, ignore_errors=True)
+            return True, ""
+        if not next_app_is_missing():
+            return True, ""
+        commit = get_current_commit() or ""
+        if prepared is None or not prepared.staged or prepared.commit != commit:
+            app, message = _build_next_in(PROJECT_DIR, commit)
+            return app is not None, message
+        if prepared.next_app is None:
+            shutil.rmtree(dest, ignore_errors=True)
+            return False, prepared.next_message
+        beside = dest.with_name(".next.new")
+        shutil.rmtree(beside, ignore_errors=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(prepared.next_app, beside)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.replace(beside, dest)
+        return True, "built before the stop; moved in"
+    except KeyboardInterrupt:
+        return False, "interrupted"
+    except (OSError, shutil.Error) as e:
+        return False, str(e)
+
+
+def _put_next_app_in_place(refresh=None, prepared: PreparedRelease | None = None) -> None:
+    """refresh_next_app() (an upgrade hands in its own), and say how it went."""
+    ok, message = (refresh or refresh_next_app)(prepared)
+    if ok:
+        if message:
+            console.print(f"  [dim]new web app (/next): {esc(message)}[/dim]")
+        return
+    auto_upgrade.next_app_missing()
+    console.print(f"[yellow]The new web app at /next was not built: {esc(message)}[/yellow]")
+    console.print("[yellow]Nothing else is affected: the web app at / works as usual. "
+                  "To try again, run 'chaotic system upgrade'.[/yellow]")
 
 
 def prepare_release(target_commit: str) -> PreparedRelease:
@@ -3410,8 +3519,10 @@ def prepare_release(target_commit: str) -> PreparedRelease:
     except OSError as e:  # e.g. just not on this shell's PATH
         return PreparedRelease(False, f"Could not run a command: {e}")
     bundle, fe_message = _build_frontend_in(STAGING_DIR)
+    next_app, next_message = _build_next_in(STAGING_DIR, target_commit)
     return PreparedRelease(True, "dependencies synced", staged=True, bundle=bundle,
-                           frontend_message=fe_message, commit=target_commit)
+                           frontend_message=fe_message, commit=target_commit,
+                           next_app=next_app, next_message=next_message)
 
 
 def install_prepared_frontend(prepared: PreparedRelease | None) -> tuple[bool, str]:
@@ -3736,6 +3847,10 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     # Update CLI config to point to local server
     local_url = f"http://localhost:{port}/api"
     set_api_url(local_url)
+
+    if next_app_is_missing():
+        console.print("Building the new web app (/next)...")
+        _put_next_app_in_place()
 
     console.print()
     if started_ok:

@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic system install` and `chaotic system upgrade` also build the new web app, at `/next`. The server isn't down any longer for it. If it can't be built, they say so and today's web app works as before; `chaotic system upgrade` tries again, on the latest version too. If the upgrade that brings this change leaves `/next` missing, run `chaotic system upgrade` once more: the older CLI that did it couldn't build it yet (CHT-2559).
 - Every `chaotic` command now takes `--json`, before or after its name, and always prints exactly one JSON value, whether it worked or not. About 50 commands that change things, such as `label create`, `project use` and `ritual attest`, refused `--json` after the name and printed nothing with it before. An error always has an `error_code` to check, and often a `hint` with the command to run next (CHT-2470, CHT-2315).
 - `chaotic issue update` takes `--assignee`, as `issue create` does: `me`, a name, an email or an id, or `unassigned` to clear it (CHT-2228).
 - Every command that asks "are you sure?" takes `--yes` after its name: `chaotic issue delete ENG-12 --yes`. Before, most needed `chaotic --yes issue delete ENG-12` (CHT-2281).
