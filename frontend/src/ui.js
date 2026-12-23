@@ -138,7 +138,8 @@ export function closeModal() {
   } else if (modalTriggerElement?.dataset?.entryId) {
     // So does an Inbox row, when what it says has changed (CHT-2398).
     const { action, entryId } = modalTriggerElement.dataset;
-    document.querySelector(`[data-action="${CSS.escape(action || '')}"][data-entry-id="${CSS.escape(entryId)}"]`)?.focus({ preventScroll: true });
+    [...document.querySelectorAll('[data-entry-id]')]
+      .find(el => el.dataset.entryId === entryId && el.dataset.action === action)?.focus({ preventScroll: true });
   }
   modalTriggerElement = null;
 }
