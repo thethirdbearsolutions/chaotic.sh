@@ -158,7 +158,8 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
             await self._end(frame, exc_type, exc, tb)
         finally:
             _ending.discard(ending)
-            ending.set_result(None)
+            if not ending.done():  # cancelled by a drain that stopped waiting
+                ending.set_result(None)
         if exc_type is None and not frame.rollback:
             if frame.events:
                 await _dispatch(frame.events)

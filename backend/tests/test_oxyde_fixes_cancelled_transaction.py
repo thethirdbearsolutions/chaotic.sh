@@ -206,26 +206,24 @@ async def test_a_timeout_during_the_commit_is_still_a_timeout(pool_of_four, test
 async def test_nor_when_cancelled_again_while_that_rolls_back(pool_of_four, test_project, monkeypatch):
     """The first cancellation, in a statement, leads to the rollback; the
     second comes during it."""
-    real = oxyde_transaction._rollback_transaction
-    for attempt in range(60):
-        rolling_back = asyncio.Event()
+    real, finished, rolling_back = cancelled_transaction.oxyde_rollback, [], asyncio.Event()
 
-        async def noted(*args):
-            rolling_back.set()
-            return await real(*args)
+    async def slow(tx_id):
+        rolling_back.set()
+        await asyncio.sleep(0.05)
+        await real(tx_id)
+        finished.append(tx_id)
 
-        monkeypatch.setattr(oxyde_transaction, "_rollback_transaction", noted)
-        task = await _started_statement(monkeypatch, _change(test_project, "cancelled"))
-        task.cancel()
-        async with asyncio.timeout(5):
-            await rolling_back.wait()
-        for _ in range(attempt % 5):
-            await asyncio.sleep(0)
-        task.cancel()
-        await asyncio.wait([task], timeout=5)
-        monkeypatch.setattr(oxyde_transaction, "_rollback_transaction", real)
-        await _every_connection_is_clean()
-        assert write_queue.idle()
+    monkeypatch.setattr(cancelled_transaction, "oxyde_rollback", slow)
+    task = await _started_statement(monkeypatch, _change(test_project, "cancelled"))
+    task.cancel()
+    async with asyncio.timeout(5):
+        await rolling_back.wait()
+    task.cancel()
+    await asyncio.wait([task], timeout=5)
+    assert task.cancelled() and len(finished) == 1
+    await _every_connection_is_clean()
+    assert write_queue.idle()
 
 
 async def _started_statement(monkeypatch, coroutine):
@@ -267,9 +265,8 @@ async def test_what_a_savepoint_undid_stays_undone(pool_of_four, test_project, m
         stop = None
 
         async def noted(*args):
-            for turn in range(attempt % 4):
-                asyncio.get_running_loop().call_soon(lambda: None)
-            asyncio.get_running_loop().call_soon(stop.reschedule, 0)
+            loop = asyncio.get_running_loop()
+            loop.call_later(attempt * 0.00001, stop.reschedule, 0)
             return await real(*args)
 
         monkeypatch.setattr(oxyde_transaction, "_rollback_to_savepoint", noted)
@@ -333,6 +330,39 @@ async def test_a_shutdown_waits_for_a_commit_it_cancelled(pool_of_four, test_pro
     await drain_detached()
     assert told == [True]
     await asyncio.wait([task])
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_a_drain_that_gives_up_leaves_the_commit_alone(pool_of_four, test_project, monkeypatch, cancelled):
+    """The shutdown's wait has a limit; what it waited for goes on."""
+    real = cancelled_transaction.oxyde_commit
+    told, committing = [], asyncio.Event()
+
+    async def slow(tx_id):
+        committing.set()
+        await asyncio.sleep(0.2)
+        return await real(tx_id)
+
+    monkeypatch.setattr(cancelled_transaction, "oxyde_commit", slow)
+
+    async def change():
+        async with atomic():
+            await OxydeProject.objects.filter(id=test_project.id).update(description="last")
+
+            async def tell():
+                told.append(True)
+            await on_commit(tell)
+
+    task = asyncio.create_task(change())
+    await committing.wait()
+    if cancelled:
+        task.cancel()
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(drain_detached(), 0.05)
+    await asyncio.wait([task])
+    await drain_detached()
+    assert (told, task.cancelled()) == ([True], cancelled)
+    assert cancelled or task.exception() is None
 
 
 async def test_the_first_of_two_cancellations_is_the_one_raised(pool_of_four, test_project, monkeypatch):

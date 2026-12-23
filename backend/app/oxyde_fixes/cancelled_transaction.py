@@ -23,6 +23,9 @@ the future wherever it happens to be:
 
 Cancelling a statement needs nothing: the rollback that follows undoes it.
 
+Of two cancellations during one call the first is raised. If that one is
+anyio's, its scope keeps it, and the task goes on in spite of the other.
+
 Not fixed: a COMMIT that SQLite refuses, cancelled or not, leaves its
 connection inside the transaction, and the core has forgotten the id a
 rollback would need (CHT-2434). Oxyde's migrations call the core
