@@ -7,7 +7,7 @@ cannot see answers exactly like a missing one. The bytes are served
 only with a credential: there is no public or signed address.
 """
 from collections.abc import AsyncIterator
-from typing import Annotated, Literal
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -23,7 +23,8 @@ from app.auth.actor import is_human_request
 from app.config import get_settings
 from app.enums import IssueStatus
 from app.schemas.attachment import (
-    AttachmentCreated, AttachmentResponse, AttachmentsClear, AttachmentsCleared, ProjectAttachment, ProjectAttachments,
+    AttachmentCreated, AttachmentResponse, AttachmentsClear, AttachmentsCleared, AttachmentSort, ProjectAttachment,
+    ProjectAttachments,
 )
 from app.services.attachment_service import (
     MAX_FILENAME,
@@ -183,7 +184,7 @@ async def list_attachments(issue_id: str, current_user: CurrentUser) -> list[Att
 async def list_project_attachments(
     project_id: str,
     current_user: CurrentUser,
-    sort: Annotated[Literal["size", "oldest"], Query(description="Largest first, or oldest first.")] = "size",
+    sort: Annotated[AttachmentSort, Query(description="Largest first, or oldest first.")] = AttachmentSort.SIZE,
     closed: Annotated[bool | None, Query(
         description="Only files on done or canceled tickets (true), or only on open ones (false).",
     )] = None,
