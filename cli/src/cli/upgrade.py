@@ -69,9 +69,9 @@ def _say_how_to_finish(ops: ServerOps, commit: str | None, backup_path: Path) ->
     console.print(f"Your data is safe: the database from before this upgrade is in {esc(backup_path)}.")
     entry = upgrade_journal.read()
     # Once the new version may have been used, the next run goes forward, to it.
-    if entry is not None and (commit or not isinstance(upgrade_journal.way_back(ops, entry), str)):
+    if entry is not None and not isinstance(upgrade_journal.way_back(ops, entry), str):
         console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes putting the old version back"
-                      + (", or keeps the new one if that works by then." if commit else "."))
+                      + (", unless the new one has been used by then." if commit else "."))
         console.print(f"[dim]Or by hand, losing what was written since the backup: {esc(_by_hand(commit, backup_path))}.[/dim]")
     else:
         console.print("[bold]Next[/bold], losing what was written since the backup: "
@@ -149,6 +149,11 @@ def _roll_back(
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
     elif checked_out and not restored:
         console.print("[red]The previous version's code is back, but its database is not: see above.[/red]")
+    elif checked_out and backup_path is None and _has_newer_changes(ops, current_commit):
+        console.print("[red]The previous version's code is back, but the database still has the new version's changes, "
+                      "and there is no backup from before them. The previous version cannot start on it.[/red]")
+        console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it tries the new version again. Or put an "
+                      "older backup back, if there is one: 'chaotic system backup --list'.")
     elif not checkout_failed:
         console.print("[yellow]Rolled back to previous version.[/yellow]")
     if backup_path is not None and restored:
@@ -163,6 +168,12 @@ def _roll_back(
     if complete and (answering or (before is not None and (
             before.phase == upgrade_journal.ROLLED_BACK or before.earlier))):
         upgrade_journal.end(undone=True)
+
+
+def _has_newer_changes(ops: ServerOps, commit: str) -> bool:
+    """Whether the database has migrations that `commit` does not."""
+    applied, known = auto_upgrade._applied_migrations(), upgrade_journal.migrations_at(ops, commit)
+    return bool(applied and known and applied - known)
 
 
 def _put_service_file_back(ops: ServerOps, service_update: _system.ServiceFileUpdate | None, checkout_failed: bool) -> bool:

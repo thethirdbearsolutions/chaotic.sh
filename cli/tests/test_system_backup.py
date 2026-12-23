@@ -925,6 +925,40 @@ class TestWhatARestoreReplacesIsKept:
         assert f"'chaotic system upgrade --yes --version {'c' * 12}'" in output
         assert "database changes" not in restore(system._backup_stamp(newer))
 
+    def test_and_so_it_does_if_the_server_was_running(self, restore, newer, monkeypatch):
+        (system.SERVER_DIR / "backend" / "migrations" / "0002_second.py").write_text("")
+        monkeypatch.setattr(system, "get_current_commit", lambda: "c" * 40)
+        running = iter([True])
+        monkeypatch.setattr(system, "is_service_running", lambda: next(running, False))
+        for name, answer in (("stop_service", True), ("wait_for_service_stop", True), ("start_service", True),
+                             ("health_check", False)):
+            monkeypatch.setattr(system, name, lambda *_, answer=answer, **__: answer)
+        output = restore(system._backup_stamp(restore.backup), exit_code=1)
+        assert "to go on with this backup" in output and "'chaotic system upgrade --yes --version" in output
+
+    def test_it_is_not_told_to_start_on_a_newer_one(self, restore, newer):
+        output = restore(system._backup_stamp(newer))
+        assert "upgraded to that version first" in output and "chaotic system start" not in output
+
+    def test_one_that_is_locked_after_the_look_is_not_copied(self, restore, monkeypatch):
+        def locked(*_):
+            raise sqlite3.OperationalError("database is locked")
+        monkeypatch.setattr(system, "_snapshot", locked)
+        with pytest.raises(OSError, match="locked"):
+            system._keep_database()
+        monkeypatch.setattr(system, "_snapshot", lambda *_: (_ for _ in ()).throw(TimeoutError("too long")))
+        with pytest.raises(OSError, match="too long"):
+            system._keep_database()
+        assert not self._kept()
+
+    def test_what_is_kept_is_a_checked_copy(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_copy_database", None)  # not needed
+        assert _count(system._keep_database()) == 1
+
+    def test_one_that_does_not_check_out_is_copied_as_it_is(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_snapshot", lambda target, *_: bool(target.write_bytes(b"torn") and 0))
+        assert _count(system._keep_database()) == 1
+
     def test_without_the_servers_migrations_none_is_newer(self, restore, newer):
         for path in (system.SERVER_DIR / "backend" / "migrations").iterdir():
             path.unlink()
@@ -976,8 +1010,8 @@ class TestWhatARestoreReplacesIsKept:
         output = restore(exit_code=1)
         assert "Server is DOWN" in output
         stamp = self._kept()[0].name.removeprefix("chaotic.db.")
-        assert f"To undo this restore: 'chaotic system backup --restore {stamp}', then 'chaotic system start'." in output
-        assert "still is. To start it: 'chaotic system start'" in restore(stamp), "as printed, it says how it ends"
+        assert f"To undo this restore: 'chaotic system stop', 'chaotic system backup --restore {stamp}', then 'chaotic system start'." in output
+        assert "not started. To start it: 'chaotic system start'" in restore(stamp), "as printed, it says how it ends"
         assert _count(restore.db) == 1
 
     def test_without_a_copy_there_is_no_way_back_to_offer(self, restore, monkeypatch):
@@ -1026,6 +1060,7 @@ class TestWhatARestoreReplacesIsKept:
 
         [kept] = self._kept()
         assert kept.read_bytes() == damaged and _count(restore.db) == 50
+        assert system._restore_command(kept).endswith(" --even-if-damaged"), "or it would be refused"
 
     def test_what_sqlite_left_in_the_wal_is_kept_too(self, live_db, restore, monkeypatch):
         """As when the disk is too full to write it into the database."""

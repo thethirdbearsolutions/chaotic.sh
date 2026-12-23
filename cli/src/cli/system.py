@@ -2229,7 +2229,9 @@ def _keep_database() -> Path | None:
     try:
         try:
             whole = _snapshot(unfinished)
-        except (sqlite3.Error, TimeoutError):
+        except sqlite3.Error as e:
+            if "locked" in str(e).lower() or "busy" in str(e).lower():
+                raise OSError(str(e)) from e  # someone got in since the look above
             whole = False
         if not whole:
             _remove_database(unfinished)
@@ -2246,6 +2248,12 @@ def _keep_database() -> Path | None:
     finally:
         _remove_database(unfinished)
     return kept
+
+
+def _restore_command(kept: Path) -> str:
+    """What puts back a database that a restore replaced, which may be damaged."""
+    flag = " --even-if-damaged" if _damage(kept) else ""
+    return f"chaotic system backup --restore {kept.name.removeprefix('chaotic.db.')}{flag}"
 
 
 def _remove_database(path: Path) -> None:
@@ -2367,7 +2375,7 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         upgrade_journal.not_served_file().unlink(missing_ok=True)
         if kept is not None:
             console.print(f"The database it replaced is kept in {esc(kept)}.")
-            console.print(f"  [dim]To go back to it: chaotic system backup --restore {esc(kept.name.removeprefix('chaotic.db.'))}[/dim]")
+            console.print(f"  [dim]To go back to it: {esc(_restore_command(kept))}[/dim]")
     except OSError as e:
         _remove_database(staging)
         if kept is not None:
@@ -4900,7 +4908,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         console.print("[yellow]This backup is from before the installed version's last database changes. The server "
                       "cannot start on it until they are made again.[/yellow]")
     commit = get_current_commit() if older else None
-    make_changes = f"'chaotic system upgrade --yes{f' --version {commit[:12]}' if commit else ''}'"
+    make_changes = f"'chaotic system upgrade --yes{f' --version {commit[:12]}' if commit else ''}' (it needs the network)"
 
     console.print(f"Restoring from {esc(backup_path.name)}...")
 
@@ -4988,14 +4996,16 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
                                       f"and start: {esc(make_changes)}.")
                     undo = [path for path in list_replaced() if path not in replaced_before]
                     if undo:
-                        console.print("To undo this restore: 'chaotic system backup --restore "
-                                      f"{esc(undo[0].name.removeprefix('chaotic.db.'))}', then 'chaotic system start'.")
+                        console.print(f"To undo this restore: 'chaotic system stop', '{esc(_restore_command(undo[0]))}', "
+                                      "then 'chaotic system start'.")
                     raise SystemExit(1)
         elif older:
             console.print("[bold]Next[/bold], make the database changes again and start the server: "
                           f"{esc(make_changes)}.")
+        elif _too_new(backup_path):
+            console.print("The server was not started: it has to be upgraded to that version first.")
         else:
-            console.print("The server was stopped before, and still is. To start it: 'chaotic system start'.")
+            console.print("The server was not started. To start it: 'chaotic system start'.")
         if attachments_failed:
             raise SystemExit(1)
     except KeyboardInterrupt:
