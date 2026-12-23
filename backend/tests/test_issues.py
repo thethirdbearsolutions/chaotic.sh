@@ -546,8 +546,7 @@ async def test_update_issue(client, auth_headers, test_issue):
 async def test_update_issue_explicit_null_assignee_unassigns(client, auth_headers, test_project, test_user, test_user2, test_issue):
     """CHT-1223: PATCH {"assignee_id": null} unassigns without a validation error.
 
-    issue_pointers.assignee is only invoked when assignee_id is not None,
-    so explicit-null must skip validation and clear the
+    issue_pointers.check is only asked when a pointer is not None, so explicit-null must skip validation and clear the
     relationship -- this is the CHT-741-class case the taste-pass spec
     flagged as correct-but-untested at the API layer.
     """

@@ -424,7 +424,7 @@ class IssueService:
     @staticmethod
     async def _can_hold(user_id: str, project_id: str) -> bool:
         """May ``user_id`` be assigned work in ``project_id`` now? The
-        API's assignee rule (``is_eligible_project_member``, CHT-1830)."""
+        rule for an assignee (``is_eligible_project_member``, CHT-1830)."""
         from app.auth.reach import is_eligible_project_member
 
         project = await OxydeProject.objects.get_or_none(id=project_id)
@@ -1368,7 +1368,9 @@ class IssueService:
         label_ids: list[str] | None = None, add_label_ids: list[str] | None = None,
         team_id: str | None = None, user_id: str | None = None,
     ) -> list[OxydeIssue]:
-        """Batch update multiple issues with safe fields only."""
+        """Batch update multiple issues with safe fields only. Labels need
+        ``team_id`` and ``user_id``: they are the team's, and ones that
+        person can see."""
         if "description" in update_data:
             # The body has revision history that only `update` writes
             # (CHT-1340); this path saves columns without snapshotting.
@@ -1376,7 +1378,7 @@ class IssueService:
         issue_ids = [iss.id for iss in issues]
         labels_to_add, replace_labels = [], []
         if label_ids or add_label_ids:
-            user = await OxydeUser.objects.get(id=user_id)
+            user = await issue_pointers.asker(user_id)
             replace_labels = await issue_pointers.labels(user, label_ids or [], team_id)
             labels_to_add = await issue_pointers.labels(user, add_label_ids or [], team_id)
 

@@ -14,6 +14,7 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
 from app.services import issue_lookup, issue_responses
 from app.services.issue_history import activity_value
+from app.services.issue_pointers import PARENT_WALK_LIMIT
 from app.services.notices import SubIssuesAnswered, SubIssuesDone, tell
 
 logger = logging.getLogger(__name__)
@@ -26,9 +27,6 @@ _DERIVED_EPIC_STATUS_SQL = (
     "WHEN EXISTS (SELECT 1 FROM issues c WHERE c.parent_id = issues.id "
     "AND c.status = 'TODO') THEN 'TODO' ELSE 'BACKLOG' END)"
 )
-
-# Same bound as _validate_parent's ancestor walk in api/issues.py.
-_PARENT_WALK_LIMIT = 1000
 
 
 async def usable_default_epic(project, issue_id: str | None = None) -> str | None:
@@ -49,10 +47,10 @@ async def usable_default_epic(project, issue_id: str | None = None) -> str | Non
     ):
         return None
     if issue_id is not None:
-        # Walk up from the epic with the bound _validate_parent uses
-        # (api/issues.py), refusing at the bound as it does.
+        # Walk up from the epic as issue_pointers.no_loop does,
+        # refusing at the bound as it does.
         row = epic
-        for _ in range(_PARENT_WALK_LIMIT):
+        for _ in range(PARENT_WALK_LIMIT):
             if not row.parent_id:
                 return epic.id
             if row.parent_id == issue_id:
@@ -68,7 +66,7 @@ async def has_epic_ancestor(parent_id: str | None) -> bool:
     """Whether a ticket under ``parent_id`` belongs to an epic: the
     parent, or one of its ancestors, is an epic (CHT-1900). A sub-task
     of a task that is under no epic does not."""
-    for _ in range(_PARENT_WALK_LIMIT):
+    for _ in range(PARENT_WALK_LIMIT):
         if not parent_id:
             return False
         row = await OxydeIssue.objects.get_or_none(id=parent_id)
@@ -134,7 +132,7 @@ async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
     of that write."""
     queue = [p for p in parent_ids if p]
     seen: set[str] = set()
-    while queue and len(seen) < _PARENT_WALK_LIMIT:
+    while queue and len(seen) < PARENT_WALK_LIMIT:
         parent_id = queue.pop(0)
         if parent_id in seen:
             continue

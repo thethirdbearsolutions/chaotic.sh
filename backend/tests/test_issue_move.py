@@ -380,8 +380,8 @@ async def test_a_concurrent_move_of_the_same_issue_is_a_400_not_a_500(
 async def test_a_child_created_under_a_parent_moved_meanwhile_is_refused(
     client, auth_headers, test_project, target, monkeypatch,
 ):
-    """The create side of the race (private loop): the API checked the
-    parent's project, then the parent moved before the insert. The create
+    """The create side of the race (private loop): the parent's project was
+    checked, then the parent moved before the insert. The create
     re-checks under the writer lock and refuses (CHT-2128)."""
     from app.services import issue_pointers
 
@@ -463,6 +463,48 @@ async def test_two_tickets_put_under_each_other_at_once_close_no_loop(
     assert "would create a cycle" in r.json()["detail"]
     row = await OxydeIssue.objects.get(id=a["id"])
     assert (row.parent_id, row.title) == (None, "A")
+
+
+async def test_a_ticket_goes_under_no_chain_deeper_than_the_walk(
+    client, auth_headers, test_project, monkeypatch,
+):
+    """A loop already there, or a chain too long to look through, is refused."""
+    from app.services import issue_pointers
+
+    monkeypatch.setattr(issue_pointers, "PARENT_WALK_LIMIT", 2)
+    chain = [await _mk(client, auth_headers, test_project, "0")]
+    for n in range(1, 4):
+        chain.append(await _mk(client, auth_headers, test_project, str(n), parent_id=chain[-1]["id"]))
+    lone = await _mk(client, auth_headers, test_project, "Lone")
+
+    async def put_under(ticket):
+        return await client.patch(
+            f"/api/issues/{lone['id']}", headers=auth_headers, json={"parent_id": ticket["id"]})
+
+    assert (await put_under(chain[2])).status_code == 200
+    refused = await put_under(chain[3])
+    assert (refused.status_code, refused.json()["detail"]) == (
+        400, "Parent chain too deep (possible pre-existing cycle)")
+
+
+async def test_a_ticket_with_two_bad_pointers_is_refused_for_its_assignee(
+    client, auth_headers, test_issue,
+):
+    """The same order for a change as for a new ticket (CHT-2490)."""
+    r = await client.patch(
+        f"/api/issues/{test_issue.id}", headers=auth_headers, json={"assignee_id": "x", "owner_id": "x"})
+
+    assert (r.status_code, r.json()["detail"]) == (400, "Assignee not found")
+
+
+async def test_a_sprint_labels_or_parent_need_somebody_asking(test_issue):
+    from app.schemas.issue import IssueUpdate
+    from app.services.issue_service import IssueService
+
+    with pytest.raises(TypeError, match="say whose request this is"):
+        await IssueService().update(test_issue, IssueUpdate(sprint_id="x"))
+    with pytest.raises(TypeError, match="say whose request this is"):
+        await IssueService().batch_update([test_issue], {}, add_label_ids=["x"])
 
 
 async def test_a_root_given_a_parent_during_the_move_refuses_it(
