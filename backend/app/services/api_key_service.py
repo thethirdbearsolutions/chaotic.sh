@@ -99,6 +99,7 @@ class APIKeyService:
 
     async def create(
         self, principal_user_id: str, api_key_in: APIKeyCreate, holder_user_id: str | None = None,
+        *, session: str | None = None, session_label: str | None = None,
     ) -> tuple[OxydeAPIKey, str]:
         """Create a new API key that signs in as `principal_user_id` and is
         held by `holder_user_id` (CHT-1537). Leaving the holder out makes
@@ -106,7 +107,8 @@ class APIKeyService:
         agent's key must name the human who answers for it: an agent is
         no team member, so a key it held itself would never sign in, and
         that mistake raises AgentKeyNeedsHolderError instead of minting a
-        dead key. Returns (api_key_model, full_key)."""
+        dead key. `session` and `session_label` are for a lasting owner's
+        key (CHT-2358). Returns (api_key_model, full_key)."""
         if holder_user_id is None:
             from app.oxyde_models.user import OxydeUser
 
@@ -127,6 +129,8 @@ class APIKeyService:
             key_prefix=key_prefix,
             key_hash=key_hash,
             expires_at=api_key_in.expires_at,
+            session=session,
+            session_label=session_label,
         )
         await api_key.refresh()
 

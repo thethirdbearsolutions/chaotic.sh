@@ -85,6 +85,8 @@ class FakeServer:
                 else f"sess-{bearer}" if request.url.host == "chaotic.test"
                 else f"sess-{request.url.host}"
             ) + (f"-{body['team_id']}" if body.get("team_id") else "")  # a person's: per team
+            if not body["external_ref"].startswith(si.REF_PREFIX):
+                identity += f"-{body['external_ref']}"
             with self.lock:
                 self.registrations.append(body)
                 if self.register_status >= 400:
@@ -622,7 +624,7 @@ def _process_worker(home, log, start, results):
 
     si._whoami = lambda credential, api_url: {"is_agent": True, "can_register": True, "name": "R"}
 
-    def slow_register(ref, credential, api_url, team_id, me):
+    def slow_register(ref, credential, api_url, team_id, me, wake, name):
         with open(log, "a") as f:
             f.write(f"{os.getpid()}\n")
         time.sleep(0.3)

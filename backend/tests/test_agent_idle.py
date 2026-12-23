@@ -11,7 +11,7 @@ import pytest
 
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.user import OxydeUser
-from app.services.agent_service import IDLE_SESSION_AFTER, AgentService, is_idle
+from app.services.agent_service import IDLE_SESSION_AFTER, AgentService, SessionUse, is_idle
 
 REF = "claude-code:session:2b1f0000-aaaa-bbbb-cccc-0000000015a1"
 
@@ -197,8 +197,8 @@ class TestHelpers:
     def test_is_idle_boundary(self):
         now = datetime.now(timezone.utc)
         assert is_idle(None, now) is False
-        assert is_idle(now - IDLE_SESSION_AFTER + timedelta(seconds=1), now) is False
-        assert is_idle(now - IDLE_SESSION_AFTER, now) is True
+        assert is_idle(SessionUse(now - IDLE_SESSION_AFTER + timedelta(seconds=1)), now) is False
+        assert is_idle(SessionUse(now - IDLE_SESSION_AFTER), now) is True
 
     async def test_no_session_identities_reads_nothing(self):
-        assert await AgentService.session_last_used([]) == {}
+        assert await AgentService.session_use([]) == {}
