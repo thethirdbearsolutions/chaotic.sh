@@ -4,7 +4,7 @@
  * Extracted from app.js to decouple issue creation logic from the main application module.
  */
 
-import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabelsLabel, renderCreateIssueLabelDropdown } from './inline-dropdown.js';
+import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabelsLabel, renderCreateIssueLabelDropdown, positionDropdown } from './inline-dropdown.js';
 import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from './storage.js';
 import { api } from './api.js';
 import { getProjects, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
@@ -76,6 +76,57 @@ const ISSUE_TEMPLATES = [
     },
 ];
 
+const CHIP_ICON = {
+    labels: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12.99V3h9.99l7.6 7.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+    assignee: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>',
+    estimate: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    sprint: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>',
+};
+
+/** The type's dot, coloured as on the issue page's Type (CHT-2023). */
+function typeDot(type) {
+    const tone = type === 'bug' ? ' is-over' : (type === 'feature' || type === 'epic' ? ' is-accent' : '');
+    return `<span class="state-dot${tone}" aria-hidden="true"></span>`;
+}
+
+/**
+ * The property chips, the same row for an issue and a sub-issue. All of
+ * them are up front (CHT-1770); `more` is what follows them in the row.
+ */
+function renderCreateChips({ sprint = false, more = '' } = {}) {
+    const chip = (type, icon, label) => `
+                    <button type="button" class="toolbar-btn" id="create-issue-${type}-btn" data-action="toggle-create-dropdown" data-dropdown-type="${type}">
+                        ${icon}
+                        <span id="create-issue-${type}-label">${label}</span>
+                    </button>`;
+    return `
+            <div class="create-issue-toolbar">
+                <div class="toolbar-buttons">
+                    ${chip('status', getStatusIcon('backlog'), 'Backlog')}
+                    ${chip('priority', getPriorityIcon('no_priority'), 'Priority')}
+                    ${chip('type', typeDot('task'), 'Task')}
+                    ${chip('labels', CHIP_ICON.labels, 'Labels')}
+                    ${chip('assignee', CHIP_ICON.assignee, 'Assignee')}
+                    ${chip('estimate', CHIP_ICON.estimate, 'Estimate')}
+                    ${sprint ? chip('sprint', CHIP_ICON.sprint, 'Sprint') : ''}
+                    ${more}
+                </div>
+            </div>`;
+}
+
+const SUBMIT_KEYS = () => `${/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'}+Enter`;
+
+/** Cmd/Ctrl+Enter anywhere in the dialog presses its main button. */
+function submitOnCmdEnter() {
+    const dialog = document.querySelector('#modal-content .create-issue-modal');
+    dialog?.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.isComposing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dialog.querySelector('.create-issue-footer .btn-primary')?.click();
+    });
+}
+
 export function showCreateIssueModal(preselectedProjectId = null) {
     const projectId = preselectedProjectId || getCurrentProject() || '';
     setCreateIssueLabelIds([]);
@@ -84,7 +135,7 @@ export function showCreateIssueModal(preselectedProjectId = null) {
         <option value="${escapeAttr(p.id)}" data-hint="${escapeAttr(p.key || '')}" ${p.id === projectId ? 'selected' : ''}>${escapeHtml(p.name)}</option>
     `).join('');
 
-    document.getElementById('modal-title').textContent = '';
+    document.getElementById('modal-title').textContent = 'New issue';
     document.getElementById('modal-content').innerHTML = `
         <div class="create-issue-modal">
             <div class="create-issue-header">
@@ -95,68 +146,32 @@ export function showCreateIssueModal(preselectedProjectId = null) {
                 <span class="create-issue-breadcrumb">› New issue</span>
             </div>
             <div class="create-issue-body">
-                <input type="text" id="create-issue-title" class="create-issue-title-input" placeholder="Issue title" autofocus>
-                <textarea id="create-issue-description" class="create-issue-description-input" placeholder="Add description..." rows="4"></textarea>
+                <input type="text" id="create-issue-title" class="create-issue-title-input" placeholder="Issue title" aria-label="Issue title" autofocus>
+                <textarea id="create-issue-description" class="create-issue-description-input" placeholder="Add description…" aria-label="Description" rows="5"></textarea>
             </div>
-            <!-- Status, priority, type, labels, assignee, estimate and sprint
-                 are what most issues are created with, so they show as chips
-                 up front; only template and due date stay behind the
-                 disclosure (CHT-1770). -->
-            <div class="create-issue-toolbar">
-                <div class="toolbar-buttons">
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="status">
-                        ${getStatusIcon('backlog')}
-                        <span id="create-issue-status-label">Backlog</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="priority">
-                        ${getPriorityIcon('no_priority')}
-                        <span id="create-issue-priority-label">Priority</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" id="create-issue-type-btn" data-action="toggle-create-dropdown" data-dropdown-type="type">
-                        <span class="issue-type-badge type-task">Task</span>
-                        <span id="create-issue-type-label">Task</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" id="create-issue-labels-btn" data-action="toggle-create-dropdown" data-dropdown-type="labels">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12.99V3h9.99l7.6 7.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                        <span id="create-issue-labels-label">Labels</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="assignee">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
-                        <span id="create-issue-assignee-label">Assignee</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="estimate">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                        <span id="create-issue-estimate-label">Estimate</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="sprint">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                        <span id="create-issue-sprint-label">Sprint</span>
-                    </button>
-                </div>
-            </div>
-            <div class="create-issue-more">
-                <button type="button" class="more-options-toggle" id="more-options-toggle" data-action="toggle-create-options" aria-expanded="false" aria-controls="create-issue-options-panel">
-                    <svg class="chevron-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-                    Template and due date
-                </button>
-                <div class="create-issue-options collapsed" id="create-issue-options-panel" inert>
-                    <div class="create-issue-options-content">
-                        <div class="create-issue-template">
-                            <label for="create-issue-template">Template</label>
-                            <select id="create-issue-template" data-action="apply-template">
-                                ${ISSUE_TEMPLATES.map(t => `<option value="${t.id}">${t.label}</option>`).join('')}
-                            </select>
-                        </div>
-                        <div class="create-issue-meta">
-                            <label for="create-issue-due-date">Due date</label>
-                            <input type="date" id="create-issue-due-date" class="create-issue-date-input">
-                        </div>
+            <!-- Only template and due date stay behind the disclosure (CHT-1770). -->
+            ${renderCreateChips({ sprint: true, more: `
+                    <button type="button" class="more-options-toggle" id="more-options-toggle" data-action="toggle-create-options" aria-expanded="false" aria-controls="create-issue-options-panel">
+                        Template and due date
+                        <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>` })}
+            <div class="create-issue-options collapsed" id="create-issue-options-panel" inert>
+                <div class="create-issue-options-content">
+                    <div class="create-issue-option">
+                        <label for="create-issue-template">Template</label>
+                        <select id="create-issue-template" data-action="apply-template">
+                            ${ISSUE_TEMPLATES.map(t => `<option value="${t.id}">${t.label}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="create-issue-option">
+                        <label for="create-issue-due-date">Due date</label>
+                        <input type="date" id="create-issue-due-date">
                     </div>
                 </div>
             </div>
             <div class="create-issue-footer">
-                <button type="button" id="btn-create-and-new" class="btn btn-secondary" data-action="create-issue-and-new">Create & New</button>
-                <button type="button" id="btn-create-issue" class="btn btn-primary" data-action="create-issue-submit">Create issue</button>
+                <button type="button" id="btn-create-and-new" class="btn btn-secondary" data-action="create-issue-and-new" title="Create it and keep this dialog open for another">Create &amp; new</button>
+                <button type="button" id="btn-create-issue" class="btn btn-primary" data-action="create-issue-submit" title="Create issue (${SUBMIT_KEYS()})">Create issue</button>
             </div>
             <input type="hidden" id="create-issue-status" value="backlog">
             <input type="hidden" id="create-issue-priority" value="no_priority">
@@ -169,7 +184,9 @@ export function showCreateIssueModal(preselectedProjectId = null) {
     // The same searchable picker as the sidebar's project switcher, not the
     // browser's own dropdown (CHT-2119).
     enhanceSelect(document.getElementById('create-issue-project'));
+    enhanceSelect(document.getElementById('create-issue-template'));
     showModal();
+    submitOnCmdEnter();
     updateCreateIssueLabelsLabel();
 
     // Restore draft title/description if available (CHT-1041)
@@ -219,7 +236,7 @@ export function showCreateSubIssueModal(parentId, projectId) {
     const project = getProjects().find(p => p.id === projectId);
     setCreateIssueLabelIds([]);
 
-    document.getElementById('modal-title').textContent = '';
+    document.getElementById('modal-title').textContent = 'New sub-issue';
     document.getElementById('modal-content').innerHTML = `
         <div class="create-issue-modal">
             <div class="create-issue-header">
@@ -227,40 +244,12 @@ export function showCreateSubIssueModal(parentId, projectId) {
                 <span class="create-issue-breadcrumb">› New sub-issue</span>
             </div>
             <div class="create-issue-body">
-                <input type="text" id="create-issue-title" class="create-issue-title-input" placeholder="Sub-issue title" autofocus>
-                <textarea id="create-issue-description" class="create-issue-description-input" placeholder="Add description..." rows="4"></textarea>
+                <input type="text" id="create-issue-title" class="create-issue-title-input" placeholder="Sub-issue title" aria-label="Sub-issue title" autofocus>
+                <textarea id="create-issue-description" class="create-issue-description-input" placeholder="Add description…" aria-label="Description" rows="5"></textarea>
             </div>
-            <!-- Every field here is a chip up front (CHT-1770) -->
-            <div class="create-issue-toolbar">
-                <div class="toolbar-buttons">
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="status">
-                        ${getStatusIcon('backlog')}
-                        <span id="create-issue-status-label">Backlog</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="priority">
-                        ${getPriorityIcon('no_priority')}
-                        <span id="create-issue-priority-label">Priority</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" id="create-issue-type-btn" data-action="toggle-create-dropdown" data-dropdown-type="type">
-                        <span class="issue-type-badge type-task">Task</span>
-                        <span id="create-issue-type-label">Task</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" id="create-issue-labels-btn" data-action="toggle-create-dropdown" data-dropdown-type="labels">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12.99V3h9.99l7.6 7.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                        <span id="create-issue-labels-label">Labels</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="assignee">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
-                        <span id="create-issue-assignee-label">Assignee</span>
-                    </button>
-                    <button type="button" class="toolbar-btn" data-action="toggle-create-dropdown" data-dropdown-type="estimate">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                        <span id="create-issue-estimate-label">Estimate</span>
-                    </button>
-                </div>
-            </div>
+            ${renderCreateChips()}
             <div class="create-issue-footer">
-                <button type="button" class="btn btn-primary" data-action="create-sub-issue-submit" data-parent-id="${escapeAttr(parentId)}" data-project-id="${escapeAttr(projectId)}">Create sub-issue</button>
+                <button type="button" class="btn btn-primary" data-action="create-sub-issue-submit" data-parent-id="${escapeAttr(parentId)}" data-project-id="${escapeAttr(projectId)}" title="Create sub-issue (${SUBMIT_KEYS()})">Create sub-issue</button>
             </div>
             <input type="hidden" id="create-issue-status" value="backlog">
             <input type="hidden" id="create-issue-priority" value="no_priority">
@@ -270,6 +259,7 @@ export function showCreateSubIssueModal(parentId, projectId) {
         </div>
     `;
     showModal();
+    submitOnCmdEnter();
     updateCreateIssueLabelsLabel();
     document.getElementById('create-issue-title').focus();
 }
@@ -318,9 +308,6 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
 
     const dropdown = document.createElement('div');
     dropdown.className = 'inline-dropdown dropdown-positioning';
-    dropdown.style.top = `${rect.top - 8}px`;
-    dropdown.style.left = `${rect.left}px`;
-    dropdown.style.transform = 'translateY(-100%)';
     dropdown.style.animation = 'none';
 
     if (type === 'status') {
@@ -351,7 +338,8 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
             <div class="dropdown-header">Type</div>
             ${['task', 'bug', 'feature', 'chore', 'docs', 'tech_debt', 'refactor', 'epic'].map(issueType => `
                 <button class="dropdown-option ${issueType === currentType ? 'selected' : ''}" data-action="set-create-field" data-field="type" data-value="${issueType}" data-label="${escapeAttr(formatIssueType(issueType))}">
-                    <span class="issue-type-badge type-${issueType}">${formatIssueType(issueType)}</span>
+                    ${typeDot(issueType)}
+                    <span>${formatIssueType(issueType)}</span>
                 </button>
             `).join('')}
         `;
@@ -376,6 +364,7 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
             renderCreateIssueLabelDropdown(dropdown, { failed: labelsLoadFailed });
 
             document.body.appendChild(dropdown);
+            positionDropdown(dropdown, rect);
             requestAnimationFrame(() => {
                 requestAnimationFrame(() => {
                     dropdown.classList.remove('dropdown-positioning');
@@ -447,6 +436,7 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
     }
 
     document.body.appendChild(dropdown);
+    positionDropdown(dropdown, rect);
     requestAnimationFrame(() => {
         requestAnimationFrame(() => {
             dropdown.classList.remove('dropdown-positioning');
@@ -481,9 +471,12 @@ export function setCreateIssueField(field, value, label) {
     } else if (field === 'type') {
         const btn = document.getElementById('create-issue-type-btn');
         if (btn) {
-            btn.innerHTML = `<span class="issue-type-badge type-${value}">${formatIssueType(value)}</span><span id="create-issue-type-label">${safeLabel}</span>`;
+            btn.innerHTML = `${typeDot(value)}<span id="create-issue-type-label">${safeLabel}</span>`;
         }
     }
+
+    // A chip holding a choice reads as text; an empty one stays muted.
+    chip?.classList.toggle('is-set', Boolean(value) && value !== 'no_priority');
 
     closeAllDropdowns();
     // The chosen option had focus and is gone with the dropdown; put focus

@@ -709,6 +709,7 @@ export function updateCreateIssueLabelsLabel() {
     } else {
         label.textContent = `Labels (${createIssueLabelIds.length})`;
     }
+    label.closest('.toolbar-btn')?.classList.toggle('is-set', createIssueLabelIds.length > 0);
 }
 
 /**

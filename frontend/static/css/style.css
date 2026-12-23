@@ -3738,7 +3738,8 @@ input[type="checkbox"] {
 
 /* The shortcut hint is a span too: without this it took half the row as a
    long grey bar and squeezed the label onto two lines (CHT-1751). */
-.dropdown-option .dropdown-shortcut {
+.dropdown-option .dropdown-shortcut,
+.dropdown-option .state-dot {
     flex: 0 0 auto;
 }
 
@@ -5132,27 +5133,6 @@ textarea.field-locked {
         padding: 0 12px;
     }
 
-    /* Create issue modal */
-    .create-issue-body {
-        padding: 16px;
-    }
-
-    .create-issue-toolbar {
-        padding: 0 16px 12px;
-    }
-
-    .create-issue-more {
-        padding: 0 16px;
-    }
-
-    .create-issue-title-input {
-        font-size: var(--font-xl);
-    }
-
-    .create-issue-header {
-        padding: 12px 16px;
-    }
-
     /* Search box */
     .search-box {
         min-width: 0;
@@ -5220,21 +5200,76 @@ textarea.field-locked {
     color: var(--text-muted);
 }
 
-/* Linear-style Create Issue Modal */
+/* ----------------------------------------------------------------------------
+   New issue / New sub-issue dialog (CHT-2099)
+   One header (project, breadcrumb, close), then the words, the property chips
+   and the buttons, all on one left edge. Title and description are bare text,
+   like the issue page they become.
+   ---------------------------------------------------------------------------- */
+.modal:has(.create-issue-modal) {
+    position: relative;
+    max-width: 640px;
+    box-shadow: var(--shadow-lg);
+}
+/* The dialog's own header row is the header: the shared bar keeps only its
+   close button, laid over that row. Its title stays for screen readers. */
+.modal:has(.create-issue-modal) .modal-header {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 52px;
+    padding: 0 12px;
+    border: 0;
+    z-index: 1;
+}
+.modal:has(.create-issue-modal) .modal-header h3 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.modal:has(.create-issue-modal) .modal-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-sm);
+}
+.modal:has(.create-issue-modal) .modal-close:hover { background: var(--bg-hover); }
+.modal-body:has(> .create-issue-modal) { padding: 0; }
+
 .create-issue-modal {
+    --dialog-inset: 20px;
     display: flex;
     flex-direction: column;
-    gap: 0;
-    margin: -20px;
 }
 
 .create-issue-header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--border-color);
-    background: var(--bg-secondary);
+    gap: var(--space-md);
+    height: 52px;
+    padding: 0 56px 0 var(--dialog-inset);
+}
+
+.create-issue-header .project-name {
+    font-size: var(--font-sm);
+    font-weight: 500;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The same picker as the sidebar's project switcher (CHT-2119). */
+.create-issue-header .picker-btn {
+    flex-shrink: 1;
+    min-width: 0;
+    height: 28px;
+    background: var(--bg-tertiary);
 }
 
 .project-select {
@@ -5256,231 +5291,174 @@ textarea.field-locked {
 
 .create-issue-breadcrumb {
     color: var(--text-muted);
-    font-size: var(--font-base);
+    font-size: var(--font-sm);
     white-space: nowrap;
 }
 
 .create-issue-body {
-    padding: 20px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: var(--space-md);
+    padding: var(--space-md) var(--dialog-inset) var(--space-xl);
 }
 
-.create-issue-title-input {
-    border: none;
-    background: transparent;
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--text-primary);
-    padding: 0;
+/* Bare text on the page: the caret, in the accent, is the focus mark. A ring
+   round an unboxed line read as a form field dropped into the dialog. */
+.create-issue-modal .create-issue-title-input,
+.create-issue-modal .create-issue-description-input {
     width: 100%;
-}
-
-/* .create-issue-title-input:focus { outline: none; } removed (CHT-1215) —
-   was beating the global *:focus-visible ring for keyboard users; browser
-   default focus indication + the global ring already cover this input. */
-
-.create-issue-title-input::placeholder {
-    color: var(--text-muted);
-}
-
-.create-issue-template {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.create-issue-template label {
-    font-size: var(--font-sm);
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-
-.create-issue-template select {
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-md);
-    padding: 8px 10px;
-    color: var(--text-primary);
-    font-size: var(--font-base);
-    max-width: 260px;
-}
-
-.create-issue-template select:focus {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
     outline: none;
-    border-color: var(--accent-color);
-}
-
-.create-issue-description-input {
-    border: none;
-    background: transparent;
-    font-size: var(--font-md);
     color: var(--text-primary);
-    padding: 0;
-    width: 100%;
-    resize: none;
-    line-height: 1.6;
+    caret-color: var(--accent-color);
     font-family: inherit;
 }
 
-.create-issue-description-input:focus {
-    outline: none;
+.create-issue-modal .create-issue-title-input {
+    font-size: var(--font-xl);
+    font-weight: 600;
+    line-height: 1.4;
 }
 
+/* Grows with what you write, up to a point; where the browser can't, it
+   keeps its rows and scrolls. */
+.create-issue-modal .create-issue-description-input {
+    min-height: calc(1.6em * 5);
+    max-height: 40vh;
+    font-size: var(--font-read);
+    line-height: 1.6;
+    resize: none;
+    field-sizing: content;
+}
+
+.create-issue-title-input::placeholder,
 .create-issue-description-input::placeholder {
     color: var(--text-muted);
 }
 
-.create-issue-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.create-issue-meta label {
-    font-size: var(--font-sm);
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-
-.create-issue-date-input {
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-md);
-    padding: 8px 10px;
-    color: var(--text-primary);
-    font-size: var(--font-base);
-    max-width: 220px;
-}
-
-.create-issue-date-input:focus {
-    outline: none;
-    border-color: var(--accent-color);
-}
-
-/* The property chips sit right under the description, always visible
-   (CHT-1770); they used to be a band inside the collapsed "More options"
-   panel. */
 .create-issue-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 0 20px 16px;
+    padding: 0 var(--dialog-inset) var(--space-xl);
 }
 
 .toolbar-buttons {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    align-items: center;
+    gap: var(--space-sm);
 }
 
 .toolbar-btn {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    background: transparent;
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-size: var(--font-base);
-    cursor: pointer;
-    transition: all 0.15s ease;
-    white-space: nowrap;
-}
-
-.toolbar-btn:hover {
-    background: var(--bg-tertiary);
-    border-color: var(--text-muted);
-}
-
-.toolbar-btn svg {
-    width: 16px;
-    height: 16px;
-}
-
-.toolbar-actions {
-    display: flex;
-    gap: 8px;
-    flex-shrink: 0;
-    margin-left: auto;
-}
-
-/* More options toggle for simplified create issue modal */
-.more-options-toggle {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+    gap: var(--space-sm);
+    max-width: 220px;
+    height: 28px;
+    padding: 0 10px;
     background: none;
-    border: none;
-    color: var(--text-muted);
-    font-size: var(--font-base);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    font-size: var(--font-sm);
     cursor: pointer;
-    padding: 8px 0;
-    margin-top: 8px;
-    transition: color 0.15s ease;
+    white-space: nowrap;
+    transition: background var(--transition-fast), color var(--transition-fast);
 }
+.toolbar-btn > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.toolbar-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.toolbar-btn.is-set { color: var(--text-primary); }
+.toolbar-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 
-.more-options-toggle:hover {
-    color: var(--text-primary);
+/* Template and due date: the only fields still behind a disclosure. */
+.more-options-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    height: 28px;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    font-size: var(--font-sm);
+    cursor: pointer;
 }
-
-.more-options-toggle .chevron-icon {
-    transition: transform 0.2s ease;
-}
-
-.more-options-toggle.expanded .chevron-icon {
-    transform: rotate(180deg);
-}
-
-/* Template and due date: the only fields still behind the disclosure */
-.create-issue-more {
-    padding: 0 20px;
-    border-top: 1px solid var(--border-color);
-}
-
-.create-issue-more .more-options-toggle {
-    margin-top: 0;
-}
-
-.create-issue-more .create-issue-options-content {
-    padding: 0 0 12px;
-}
-
-/* Collapsible options panel */
-.create-issue-options {
-    overflow: hidden;
-    transition: max-height 0.25s ease, opacity 0.2s ease, visibility 0.25s;
-    max-height: 500px;
-    opacity: 1;
-    visibility: visible;
-}
+.more-options-toggle:hover { color: var(--text-primary); }
+.more-options-toggle .chevron-icon { transition: transform var(--transition-normal); }
+.more-options-toggle.expanded .chevron-icon { transform: rotate(180deg); }
 
 /* visibility: hidden also takes the collapsed fields out of the Tab order
    (CHT-1770 review L3) */
+.create-issue-options {
+    overflow: hidden;
+    max-height: 200px;
+    transition: max-height var(--transition-normal), opacity var(--transition-normal), visibility var(--transition-normal);
+}
 .create-issue-options.collapsed {
     max-height: 0;
     opacity: 0;
     visibility: hidden;
 }
-
 .create-issue-options-content {
-    padding: 0 20px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xl);
+    padding: 0 var(--dialog-inset) var(--space-xl);
+}
+.create-issue-option {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    width: 180px;
+}
+.create-issue-option label {
+    color: var(--text-muted);
+    font-size: var(--font-sm);
+}
+.create-issue-option .picker-btn { justify-content: space-between; }
+.create-issue-modal .create-issue-option input[type="date"] {
+    color-scheme: dark; /* the browser's own calendar icon was black on black */
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-sm);
 }
 
-/* Footer with action buttons */
+body.theme-light .create-issue-modal .create-issue-option input[type="date"] { color-scheme: light; }
+
 .create-issue-footer {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    padding: 12px 20px;
+    gap: var(--space-md);
+    padding: var(--space-lg) var(--dialog-inset);
     border-top: 1px solid var(--border-color);
-    background: var(--bg-secondary);
+}
+/* .modal-body .btn makes every modal button full width; these sit in a row. */
+.modal-body .create-issue-footer .btn {
+    width: auto;
+    margin-top: 0;
+}
+
+@media (max-width: 640px) {
+    .modal:has(.create-issue-modal) .modal-header { padding: 0 var(--space-xs); }
+    .modal:has(.create-issue-modal) .modal-close { width: 44px; height: 44px; }
+    .create-issue-modal { --dialog-inset: 16px; }
+    .create-issue-header .picker-btn,
+    .toolbar-btn,
+    .more-options-toggle,
+    .create-issue-modal .create-issue-option .picker-btn,
+    .create-issue-modal .create-issue-option input[type="date"] { height: 36px; min-height: 0; }
+    /* 16px or iOS zooms in on focus */
+    .create-issue-modal .create-issue-description-input,
+    .create-issue-modal .create-issue-option input[type="date"] { font-size: var(--font-lg); }
+    .create-issue-option { flex: 1 1 140px; width: auto; }
+    .modal-body .create-issue-footer .btn { flex: 1; }
 }
 
 /* Sidebar create button */
@@ -11599,12 +11577,6 @@ body.theme-light {
 /* The epic page's sub-issue chips sit above /issues' own rows (CHT-2097). */
 .epic-page-section .epic-filter {
     margin-bottom: var(--space-sm);
-}
-
-/* New Issue: the project picker keeps the look the select had (CHT-2119). */
-.create-issue-header .picker-btn {
-    flex-shrink: 0;
-    background: var(--bg-tertiary);
 }
 
 /* ============================================================================
