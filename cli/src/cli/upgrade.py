@@ -784,12 +784,11 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
                 console.print("\n[green]Already on the latest version.[/green]")
                 raise SystemExit(130)
         # The CLI that did the upgrade may have been too old to build it, or
-        # the build failed (CHT-2559).
-        if not auto_upgrade.unattended() and ops.release.next_app_is_missing():
-            console.print("Building the new web app (/next)...")
-            _system._put_next_app_in_place(ops.release.refresh_next_app)
+        # the build failed (CHT-2559). Not again every night.
+        interrupted = _system._put_next_app_in_place(
+            ops.release.refresh_next_app, build=not auto_upgrade.unattended(), commit=current_commit)
         console.print("\n[green]Already on the latest version.[/green]")
-        raise SystemExit(0)
+        raise SystemExit(130 if interrupted else 0)
 
     if unfinished is None:  # else it passed when it began
         auto_upgrade.check_holds(ops, target_commit)
@@ -1214,7 +1213,6 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             )
 
     upgrade_journal.end()
-    _system._put_next_app_in_place(ops.release.refresh_next_app, prepared)
 
     # The CLI last (CHT-2000): the server does not need it, so it no
     # longer holds the window open. A failure here leaves the server
@@ -1228,6 +1226,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     else:
         console.print(f"[red]{escape(cli_message)}[/red]")
         _system._print_cli_not_updated(window.progress)
+    next_interrupted = _system._put_next_app_in_place(ops.release.refresh_next_app, prepared, commit=new_commit)
     version_after = ops.probe.get_remote_version(port, host=host)
     if version_after and version_after.get("git_dirty"):
         console.print("[yellow]Warning: the server checkout has uncommitted changes (git_dirty).[/yellow]")
@@ -1244,7 +1243,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     if not cli_ok:
         console.print("[red]The CLI was not updated; see above.[/red]")
         raise SystemExit(130 if cli_interrupted else 1)
-    if cli_interrupted:
+    if cli_interrupted or next_interrupted:
         raise SystemExit(130)
 
 

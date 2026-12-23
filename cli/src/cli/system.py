@@ -3387,8 +3387,9 @@ def _npm_build(package: Path) -> str | None:
         run_command(["npm", "run", "build"], cwd=package, timeout=180, own_group=True)
         return None
     except subprocess.CalledProcessError as e:
-        # tsc and vite explain themselves on stdout.
-        why = " ".join(((e.stderr or "").strip() or (e.stdout or "")).split())
+        # npm explains itself on stderr, tsc and vite on stdout.
+        lines = f"{e.stderr or ''}\n{e.stdout or ''}".splitlines()
+        why = " ".join(" ".join([line for line in lines if "error" in line.lower()] or lines).split())
         return f"npm ci/build failed: {why[:200]}"
     except subprocess.TimeoutExpired:
         return "npm ci/build timed out"
@@ -3417,11 +3418,18 @@ def _has_next_app(checkout: Path) -> bool:
         return False
 
 
+def _remove_tree(path: Path) -> None:
+    if path.is_symlink():
+        path.unlink()
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def _build_next_in(checkout: Path, commit: str) -> tuple[Path | None, str]:
     """Build `checkout`'s app for /next. Returns (its directory, message),
     None when it was not built; the message is empty if there is none."""
     built = checkout / NEXT_APP
-    shutil.rmtree(built, ignore_errors=True)  # another commit's
+    _remove_tree(built)  # another commit's
     if not _has_next_app(checkout):
         return None, ""
     if shutil.which("npm") is None or shutil.which("node") is None:
@@ -3429,70 +3437,71 @@ def _build_next_in(checkout: Path, commit: str) -> tuple[Path | None, str]:
     failed = _npm_build(checkout / NEXT_SOURCE)
     if failed is None and not (built / "index.html").is_file():
         failed = f"build produced no {NEXT_APP / 'index.html'}"
-    if failed is None:
-        try:
-            (built / NEXT_BUILT_FOR).write_text(commit)
-        except OSError as e:
-            failed = str(e)
     if failed is not None:
-        shutil.rmtree(built, ignore_errors=True)
+        _remove_tree(built)
         return None, failed
+    # A version that does not know it would call the checkout changed.
+    (built / ".gitignore").write_text("*\n")
+    (built / NEXT_BUILT_FOR).write_text(commit)
     return built, "built"
 
 
-def next_app_is_missing() -> bool:
-    """The version checked out has an app for /next, and it is not built."""
-    if not _has_next_app(PROJECT_DIR):
-        return False
-    try:
-        return (PROJECT_DIR / NEXT_APP / NEXT_BUILT_FOR).read_text() != get_current_commit()
-    except (OSError, ValueError):
-        return True
-
-
-def refresh_next_app(prepared: PreparedRelease | None = None) -> tuple[bool, str]:
+def refresh_next_app(prepared: PreparedRelease | None = None, build: bool = True) -> tuple[bool, str, bool]:
     """Make /next the checked-out version's, or nothing: another version's
-    app is never left there. Takes the one built in staging, and builds it
-    here if staging did not try. Returns (ok, message), the message empty
-    when there was nothing to do. Never raises: the server is up."""
+    app is not left there. Takes the one built in staging, and builds it
+    here if staging did not try, unless `build` is False. Returns (ok,
+    message, interrupted), the message empty when there is nothing to say.
+    Never raises: the server is up."""
     dest = PROJECT_DIR / NEXT_APP
+    beside = dest.with_name(".next.new")
     try:
-        if not _has_next_app(PROJECT_DIR):
-            shutil.rmtree(dest, ignore_errors=True)
-            return True, ""
-        if not next_app_is_missing():
-            return True, ""
+        _remove_tree(beside)  # of a run that was killed
         commit = get_current_commit() or ""
+        try:
+            if _has_next_app(PROJECT_DIR) and (dest / NEXT_BUILT_FOR).read_text() == commit:
+                return True, "", False
+        except (OSError, ValueError):
+            pass
+        _remove_tree(dest)
+        if not _has_next_app(PROJECT_DIR) or not build:
+            return True, "", False
         if prepared is None or not prepared.staged or prepared.commit != commit:
+            console.print("Building the new web app (/next)...")
             app, message = _build_next_in(PROJECT_DIR, commit)
-            return app is not None, message
+            return app is not None, message, False
         if prepared.next_app is None:
-            shutil.rmtree(dest, ignore_errors=True)
-            return False, prepared.next_message
-        beside = dest.with_name(".next.new")
-        shutil.rmtree(beside, ignore_errors=True)
+            return False, prepared.next_message, False
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(prepared.next_app, beside)
-        shutil.rmtree(dest, ignore_errors=True)
+        shutil.move(prepared.next_app, beside)  # may copy: not where it is served
         os.replace(beside, dest)
-        return True, "built before the stop; moved in"
-    except KeyboardInterrupt:
-        return False, "interrupted"
-    except (OSError, shutil.Error) as e:
-        return False, str(e)
+        return True, "built before the stop; moved in", False
+    except (KeyboardInterrupt, Exception) as e:  # noqa: BLE001 -- never the upgrade's failure
+        for path in (dest, beside):
+            try:
+                _remove_tree(path)
+            except OSError:
+                pass
+        interrupted = isinstance(e, KeyboardInterrupt)
+        return False, "interrupted" if interrupted else f"{type(e).__name__}: {e}", interrupted
 
 
-def _put_next_app_in_place(refresh=None, prepared: PreparedRelease | None = None) -> None:
-    """refresh_next_app() (an upgrade hands in its own), and say how it went."""
-    ok, message = (refresh or refresh_next_app)(prepared)
+def _put_next_app_in_place(refresh=None, prepared: PreparedRelease | None = None, build: bool = True,
+                           commit: str | None = None) -> bool:
+    """refresh_next_app() (an upgrade hands in its own), and say how it
+    went. Returns whether it was interrupted."""
+    ok, message, interrupted = (refresh or refresh_next_app)(prepared, build=build)
     if ok:
         if message:
             console.print(f"  [dim]new web app (/next): {esc(message)}[/dim]")
-        return
+        return interrupted
     auto_upgrade.next_app_missing()
-    console.print(f"[yellow]The new web app at /next was not built: {esc(message)}[/yellow]")
-    console.print("[yellow]Nothing else is affected: the web app at / works as usual. "
-                  "To try again, run 'chaotic system upgrade'.[/yellow]")
+    try:
+        again = f" To try again, run {auto_upgrade.by_hand(commit or get_current_commit() or '')}."
+    except Exception:  # noqa: BLE001 -- git; the upgrade is done
+        again = ""
+    console.print(f"[yellow]The new web app is missing from /next: {esc(message)}[/yellow]")
+    console.print(f"[yellow]Nothing else is affected: the web app at / works as usual.{esc(again)}[/yellow]")
+    return interrupted
 
 
 def prepare_release(target_commit: str) -> PreparedRelease:
@@ -3848,9 +3857,7 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     local_url = f"http://localhost:{port}/api"
     set_api_url(local_url)
 
-    if next_app_is_missing():
-        console.print("Building the new web app (/next)...")
-        _put_next_app_in_place()
+    interrupted = _put_next_app_in_place()
 
     console.print()
     if started_ok:
@@ -3863,6 +3870,8 @@ def system_install(git_version, host, port, no_start, repo, yes, config_pairs):
     console.print("[bold]Next steps:[/bold]")
     console.print("  chaotic quickstart     # Interactive setup (recommended)")
     console.print("  chaotic init           # Browser-based setup")
+    if interrupted:
+        raise SystemExit(130)
 
 
 def service_file_present() -> bool:

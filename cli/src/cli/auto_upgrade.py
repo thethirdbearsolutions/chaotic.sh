@@ -160,7 +160,7 @@ def frontend(ok: bool, message: str) -> None:
 
 def next_app_missing() -> None:
     if _run is not None:
-        _run.notes.append("The new web app at /next could not be built, so that page is missing.")
+        _run.notes.append("The new web app could not be built, so it is missing from /next.")
 
 
 def fetch(ops: ServerOps, target_version: str | None) -> bool:
@@ -669,6 +669,8 @@ def server_upgraded(from_commit: str | None, to_commit: str) -> None:
         _run.failed, _run.down = {}, False
         if not _run.answering:
             _run.notes.append("The server was not answering before, so it was started.")
+        # What follows can take minutes: a kill then is not its fault.
+        write_record("running", from_commit=_run.from_commit, to_commit=_run.to_commit)
     elif read_record().get("outcome", "off") != "off":
         # What the last run said (held, failed) is no longer so.
         write_record("upgraded", from_commit=from_commit, to_commit=to_commit, reason="It was upgraded by hand.")

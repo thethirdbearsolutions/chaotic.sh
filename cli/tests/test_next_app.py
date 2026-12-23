@@ -6,8 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from cli import auto_upgrade, system
+from cli import system
 from cli.system import NEXT_APP, NEXT_BUILT_FOR, NEXT_SOURCE, PreparedRelease, prepare_release, refresh_next_app
+from test_auto_upgrade import _nightly, _record
 from test_upgrade_staging import _COMMITS, _flat, _upgrade
 
 NEW = _COMMITS[1]
@@ -93,92 +94,178 @@ class TestStaging:
         assert not (system.STAGING_DIR / NEXT_APP).exists() and not npm.built
 
 
+class TestTheBuild:
+    def test_without_node_it_says_so(self, npm, monkeypatch):
+        _source(system.STAGING_DIR)
+        monkeypatch.setattr(system.shutil, "which", lambda name: None)
+        assert system._build_next_in(system.STAGING_DIR, NEW) == (None, "node/npm not on PATH")
+
+    def test_a_build_without_a_page_is_none(self, npm, monkeypatch):
+        _source(system.STAGING_DIR)
+        monkeypatch.setattr(system, "_npm_build", lambda package: None)
+        app, message = system._build_next_in(system.STAGING_DIR, NEW)
+        assert app is None and "index.html" in message
+
+    @pytest.mark.parametrize("trouble, said", [
+        (subprocess.TimeoutExpired("npm", 1), "timed out"), (OSError("no fork"), "no fork"),
+        (subprocess.CalledProcessError(1, "npm", output="a.ts: error TS1", stderr="npm warn old"), "failed: a.ts: error TS1"),
+    ])
+    def test_npm_s_trouble_is_told_not_raised(self, tmp_path, trouble, said):
+        with patch.object(system, "run_command", side_effect=trouble) as run:
+            assert said in system._npm_build(tmp_path)
+        assert run.call_args.kwargs["own_group"]
+
+    def test_git_does_not_see_it_where_the_version_does_not_ignore_it(self, npm):
+        subprocess.run(["git", "init", "-q", str(system.STAGING_DIR)], check=True)
+        _source(system.STAGING_DIR)
+        assert system._build_next_in(system.STAGING_DIR, NEW)[0]
+        seen = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=system.STAGING_DIR,
+                              capture_output=True, text=True, check=True).stdout
+        assert "static" not in seen
+
+
 class TestPuttingItInPlace:
-    def _prepared(self, tmp_path, **kw):
-        return PreparedRelease(True, "", staged=True, commit=NEW, **kw)
+    def _prepared(self, **kw):
+        return PreparedRelease(True, "", staged=True, **{"commit": NEW, **kw})
 
     def test_the_staged_one_replaces_the_old_one(self, tmp_path, server, npm):
         _source(server)
         _built(server, "older", page="old")
         (server / NEXT_APP / "old.js").write_text("")
-        ok, _ = refresh_next_app(self._prepared(tmp_path, next_app=_built(tmp_path / "staged", NEW)))
+        (server / NEXT_APP).with_name(".next.new").mkdir()  # a run that was killed
+        ok, _, _ = refresh_next_app(self._prepared(next_app=_built(tmp_path / "staged", NEW)))
         assert ok and _page(server) == "new"
         assert not (server / NEXT_APP / "old.js").exists()
         assert [p.name for p in (server / NEXT_APP).parent.iterdir()] == ["next"]
-        assert not npm.built and not system.next_app_is_missing()
+        assert not npm.built
 
-    def test_when_it_failed_in_staging_no_other_version_stays(self, tmp_path, server, npm):
+    def test_one_for_another_commit_is_not_used(self, tmp_path, server, npm):
+        _source(server)
+        refresh_next_app(self._prepared(next_app=_built(tmp_path / "staged", "other", page="other"), commit="other"))
+        assert _page(server) == "new" and npm.built == [server / NEXT_SOURCE]
+
+    def test_when_it_failed_in_staging_no_other_version_stays(self, server, npm):
         _source(server)
         _built(server, "older", page="old")
-        assert refresh_next_app(self._prepared(tmp_path, next_message="boom")) == (False, "boom")
+        assert refresh_next_app(self._prepared(next_message="boom")) == (False, "boom", False)
         assert _page(server) is None and not npm.built
 
-    def test_going_to_a_version_without_one_removes_it(self, tmp_path, server, npm):
+    def test_going_to_a_version_without_one_removes_it(self, server, npm):
         _built(server, "newer")
-        assert refresh_next_app(self._prepared(tmp_path)) == (True, "")
+        assert refresh_next_app(self._prepared()) == (True, "", False)
         assert _page(server) is None
 
-    def test_without_staging_it_is_built_here(self, server, npm):
+    def test_a_link_there_is_replaced_not_followed(self, tmp_path, server, npm):
+        _source(server)
+        (server / NEXT_APP).parent.mkdir()
+        (server / NEXT_APP).symlink_to(_built(tmp_path / "mine", "x", page="mine"))
+        assert refresh_next_app(self._prepared(next_app=_built(tmp_path / "staged", NEW)))[0]
+        assert _page(server) == "new" and _page(tmp_path / "mine") == "mine"
+
+    def test_without_staging_it_is_built_here_once(self, server, npm):
         _source(server)
         _built(server, "older", page="old")
-        assert refresh_next_app() == (True, "built")
+        assert refresh_next_app() == (True, "built", False)
         assert _page(server) == "new"
-        assert refresh_next_app() == (True, "") and len(npm.built) == 1  # already there
+        assert refresh_next_app() == (True, "", False) and len(npm.built) == 1
 
-    @pytest.mark.parametrize("trouble", [KeyboardInterrupt(), OSError("disk full")])
-    def test_it_never_raises(self, server, npm, trouble):
+    def test_unless_told_not_to_build(self, server, npm):
         _source(server)
-        npm.fail = trouble
-        ok, message = refresh_next_app()
+        _built(server, "older", page="old")
+        assert refresh_next_app(build=False) == (True, "", False)
+        assert _page(server) is None and not npm.built
+
+    def test_a_build_that_was_cut_short_is_done_again(self, server, npm):
+        _source(server)
+        (_built(server, NEW, page="half") / NEXT_BUILT_FOR).unlink()
+        assert refresh_next_app()[0] and _page(server) == "new"
+
+    @pytest.mark.parametrize("trouble", [KeyboardInterrupt(), OSError("disk full"), RuntimeError("?")])
+    @pytest.mark.parametrize("where", ["_build_next_in", "get_current_commit"])
+    def test_it_never_raises(self, server, npm, monkeypatch, trouble, where):
+        _source(server)
+        _built(server, "older", page="old")
+        monkeypatch.setattr(system, where, MagicMock(side_effect=trouble))
+        ok, message, interrupted = refresh_next_app()
         assert not ok and message and _page(server) is None
+        assert interrupted is isinstance(trouble, KeyboardInterrupt)
 
-    def test_an_interrupted_build_counts_as_missing(self, server):
-        _source(server)
-        _built(server, NEW)
-        (server / NEXT_APP / NEXT_BUILT_FOR).unlink()
-        assert system.next_app_is_missing()
+    def test_saying_so_does_not_raise_either(self, capsys):
+        with patch.object(system, "get_current_commit", side_effect=subprocess.TimeoutExpired("git", 60)):
+            assert system._put_next_app_in_place(lambda *a, **k: (False, "boom", False)) is False
+        assert "missing from /next: boom" in capsys.readouterr().out
 
 
 class TestUpgrade:
-    def test_it_goes_in_after_the_new_version_is_up(self):
+    def test_it_goes_in_when_the_new_version_is_verified(self):
         calls = []
-        result, m = _upgrade(calls=calls, refresh_next_app=dict(
-            side_effect=lambda prepared=None: calls.append("next") or (True, "moved in")))
+
+        def step(name, value):
+            return dict(side_effect=lambda *a, **k: calls.append(name) or value)
+
+        result, m = _upgrade(calls=calls, health_check=step("health", True),
+                             verify_deployed_commit=step("verify", (True, "ab71cd5")),
+                             reinstall_cli_after_upgrade=step("cli", (True, "ok", False)),
+                             refresh_next_app=step("next", (True, "moved in", False)))
         assert result.exit_code == 0, result.output
-        assert calls.index("next") > calls.index("start")
+        assert calls[-4:] == ["health", "verify", "cli", "next"]
         assert m["refresh_next_app"].call_args.args[0].commit == NEW
 
     def test_a_failure_is_said_and_the_upgrade_stands(self):
-        with patch.object(auto_upgrade, "next_app_missing") as note:
-            result, _ = _upgrade(refresh_next_app=dict(return_value=(False, "npm ci/build failed: x")))
+        result, _ = _upgrade(refresh_next_app=dict(return_value=(False, "npm ci/build failed: x", False)))
         said = _flat(result.output)
         assert result.exit_code == 0 and "Upgraded to" in said
-        assert "/next was not built: npm ci/build failed: x" in said and "the web app at / works as usual" in said
-        note.assert_called_once_with()
+        assert "missing from /next: npm ci/build failed: x" in said and "the web app at / works as usual" in said
+        assert f"chaotic system upgrade --version {NEW}" in said
 
-    def test_an_upgrade_that_fails_does_not_touch_it(self):
-        result, m = _upgrade(refresh_next_app=dict(return_value=(True, "")),
-                             run_migrations=dict(return_value=(False, "boom")))
-        assert result.exit_code == 1
+    def test_an_interrupt_shows_in_the_exit_code(self):
+        result, _ = _upgrade(refresh_next_app=dict(return_value=(False, "interrupted", True)))
+        assert result.exit_code == 130 and "Upgraded to" in result.output
+
+    @pytest.mark.parametrize("fails", [
+        dict(run_migrations=dict(return_value=(False, "boom"))),
+        dict(start_service=dict(side_effect=[False, True])),
+        dict(health_check=dict(return_value=False)),
+        dict(verify_deployed_commit=dict(return_value=(False, "19ae385"))),
+    ], ids=["migrate", "start", "health", "verify"])
+    def test_an_upgrade_that_fails_does_not_touch_it(self, fails):
+        result, m = _upgrade(refresh_next_app=dict(return_value=(True, "", False)), **fails)
+        assert result.exit_code == 1, result.output
         m["refresh_next_app"].assert_not_called()
 
-    @pytest.mark.parametrize("missing", [True, False])
-    def test_on_the_latest_version_it_is_built_if_missing(self, missing):
+    @pytest.mark.parametrize("interrupted", [False, True])
+    def test_on_the_latest_version_it_is_seen_to(self, interrupted):
         result, m = _upgrade(get_current_commit=dict(return_value=NEW), installed_cli_is_stale=dict(return_value=False),
                              get_current_version=dict(return_value="v0.1.0a20"),
-                             next_app_is_missing=dict(return_value=missing),
-                             refresh_next_app=dict(return_value=(True, "built")))
-        assert result.exit_code == 0 and "Already on the latest version" in result.output
-        assert m["refresh_next_app"].called is missing
+                             refresh_next_app=dict(return_value=(not interrupted, "built", interrupted)))
+        assert "Already on the latest version" in result.output
+        assert result.exit_code == (130 if interrupted else 0)
+        m["refresh_next_app"].assert_called_once_with(None, build=True)
         m["stop_service"].assert_not_called()
 
 
+class TestUnattended:
+    def test_a_failure_is_noted(self):
+        _nightly(refresh_next_app=dict(return_value=(False, "boom", False)))
+        assert _record()["outcome"] == "upgraded" and "missing from /next" in _record()["reason"]
+
+    def test_the_new_version_is_not_blamed_for_a_kill_by_then(self):
+        during = []
+        _nightly(refresh_next_app=dict(side_effect=lambda *a, **k: during.append(_record()) or (True, "", False)))
+        assert during[0]["outcome"] == "running" and not during[0].get("failed_commit")
+
+    def test_it_is_not_built_every_night(self):
+        _, m = _nightly(get_current_commit=dict(return_value=NEW), installed_cli_is_stale=dict(return_value=False),
+                        refresh_next_app=dict(return_value=(True, "", False)))
+        assert _record()["outcome"] == "nothing_new"
+        m["refresh_next_app"].assert_called_once_with(None, build=False)
+
+
 class TestInstall:
-    @pytest.mark.parametrize("built", [(True, "built"), (False, "boom")])
-    def test_install_builds_it_and_goes_on(self, tmp_path, built):
+    @pytest.mark.parametrize("ok, interrupted", [(True, False), (False, False), (False, True)])
+    def test_install_builds_it_and_goes_on(self, tmp_path, ok, interrupted):
         from test_system_install import _run_install
 
-        result = _run_install(tmp_path, next_app_is_missing=MagicMock(return_value=True),
-                              refresh_next_app=MagicMock(return_value=built))
-        assert result.exit_code == 0, result.output
-        assert "Next steps" in result.output and ("was not built: boom" in result.output) is not built[0]
+        result = _run_install(tmp_path, refresh_next_app=MagicMock(return_value=(ok, "boom", interrupted)))
+        assert result.exit_code == (130 if interrupted else 0), result.output
+        assert "Next steps" in result.output and ("missing from /next: boom" in _flat(result.output)) is not ok
