@@ -17,53 +17,10 @@ tell that its API URL is wrong.
 """
 from __future__ import annotations
 
-import re
-
-from chaotic_mcp_tools.errors import validation_payload
+from chaotic_mcp_tools.errors import code_for, validation_payload
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
-
-from app.api.visibility import PROJECT_SCOPED_TEAM_DATA_DETAIL, TEAM_HIDDEN_DETAIL
-
-# Refusals whose `detail` is only text, and that a client has reason to
-# tell from others of their status.
-CODE_BY_DETAIL = {
-    TEAM_HIDDEN_DETAIL: "team_hidden",
-    PROJECT_SCOPED_TEAM_DATA_DETAIL: "project_scoped",
-    "Email already registered": "email_taken",
-    "Team key already exists": "key_taken",
-    "Project key already exists in this team": "key_taken",
-}
-# "Issue not found" is issue_not_found, and so on: for a row named in the
-# path (404) or in the body (400). Also "Labels not found: a, b" and
-# "Ritual group 'x' not found in this project".
-_ROW_NOT_FOUND = re.compile(
-    r"([A-Z][A-Za-z]*?(?: [a-z]+)*?)s?(?: '[^']*')? not found(?: in this [a-z]+)?\.?(?:: .*)?", re.DOTALL,
-)
-# Any other, by status.
-CODE_BY_STATUS = {
-    400: "bad_request",
-    401: "not_authenticated",
-    403: "forbidden",
-    404: "not_found",
-    405: "method_not_allowed",
-    409: "conflict",
-    410: "gone",
-    413: "too_large",
-    422: "validation_error",
-    429: "too_many_requests",
-    503: "unavailable",
-}
-
-
-def _code(status_code: int, detail) -> str:
-    if isinstance(detail, str):
-        if detail in CODE_BY_DETAIL:
-            return CODE_BY_DETAIL[detail]
-        if status_code in (400, 404) and (row := _ROW_NOT_FOUND.fullmatch(detail)):
-            return row[1].lower().replace(" ", "_") + "_not_found"
-    return CODE_BY_STATUS.get(status_code, "unexpected" if status_code >= 500 else "refused")
 
 
 def error_body(status_code: int, detail) -> dict:
@@ -78,7 +35,7 @@ def error_body(status_code: int, detail) -> dict:
         "detail": detail,
         "error": {
             "message": message or f"Request failed (HTTP {status_code}).",
-            "error_code": code or _code(status_code, detail),
+            "error_code": code or code_for(status_code, detail),
         },
     }
 

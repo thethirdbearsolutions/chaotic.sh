@@ -38,6 +38,26 @@ class IssueCreate(BaseModel):
     label_ids: list[str] = []
 
 
+class IssueExpect(BaseModel):
+    """What the sender last saw in the fields it names, null for one that
+    was empty (CHT-2549). An unknown name is refused: ignored, it would
+    save what the sender asked to have checked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None
+    description: str | None = None
+    status: IssueStatus | None = None
+    priority: IssuePriority | None = None
+    issue_type: IssueType | None = None
+    estimate: int | None = None
+    assignee_id: str | None = None
+    sprint_id: str | None = None
+    parent_id: str | None = None
+    due_date: datetime | None = None
+    label_ids: list[str] | None = None  # in any order
+
+
 class IssueUpdate(PartialUpdate):
     """Schema for updating an issue."""
 
@@ -69,6 +89,10 @@ class IssueUpdate(PartialUpdate):
     # CHT-1472: ritual name -> note, attested in the same transaction as
     # the update (app.api.issues.update_issue). Not a column.
     attest: dict[str, str] | None = None
+    # CHT-2549: save only if these fields still hold these values, else
+    # 409 `changed_since`. They need not be the ones being changed. Not a
+    # column; the route checks it, so the service never sees it.
+    expect: IssueExpect | None = None
 
     @model_validator(mode="after")
     def _follow_or_set_status(self):
