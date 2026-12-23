@@ -16,7 +16,7 @@ Two messages:
   a kind the person turned off (``PushService.wants``; the new-device
   notice cannot be turned off).
 * ``resolved``: the entry was settled elsewhere (``push_resolved``, from
-  ``InboxService._resolve``, which every resolve path goes through), so
+  ``InboxService.settle``, which every resolve path goes through), so
   the app withdraws its notification. Sent whatever the preferences say:
   a withdrawal can only remove something.
 
@@ -98,6 +98,7 @@ from app.oxyde_models.push import OxydePushDevice
 from app.oxyde_models.user import OxydeUser
 from app.services import push_service
 from app.services.email_service import fire_and_forget
+from app.services.notices import RULES, Wakes
 from app.utils import vapid
 from app.utils.vapid import b64url
 
@@ -398,11 +399,10 @@ async def _deliver_created(entry_ids: list[str]) -> None:
             kind = InboxEntryKind(entry.kind)
             if not await prefs.wants(entry.recipient_user_id, kind):
                 continue
-            urgent = kind in (InboxEntryKind.GATE_PENDING, InboxEntryKind.REVIEW_REQUESTED, InboxEntryKind.SPRINT_RITUAL)
             messages.append(_Message(
                 entry.recipient_user_id, entry.id,
                 entry_payload(entry, identifiers.get(entry.issue_id)),
-                "high" if urgent else "normal",
+                "high" if RULES[kind].wakes is Wakes.NOW else "normal",
             ))
         await _send_all(messages)
     except Exception:
