@@ -19,13 +19,16 @@ from app.oxyde_models.ritual import OxydeRitualAttestation
 
 # SQL over ``ritual_attestations a``, ``rituals r`` and ``issues i``. A
 # ritual that was deleted, or that nobody decides any more (AUTO), holds
-# nothing: there would be no way to answer it. A closed ticket waits for
-# nothing either.
-_WAITING = """
+# nothing: there would be no way to answer it.
+#
+# Held: may not close or change project. A canceled ticket is still held,
+# or canceling and then closing it would get round the review.
+_HELD = """
     a.claimed_unapproved_at IS NOT NULL AND a.approved_at IS NULL
     AND r.is_active = 1 AND r.trigger = 'TICKET_CLAIM' AND r.approval_mode IN ('REVIEW', 'GATE')
-    AND i.status NOT IN ('DONE', 'CANCELED')
 """
+# Waiting: held, and work may be going on. What people are shown.
+_WAITING = f"{_HELD} AND i.status NOT IN ('DONE', 'CANCELED')"
 _FROM = """
     ritual_attestations a JOIN rituals r ON r.id = a.ritual_id JOIN issues i ON i.id = a.issue_id
 """
@@ -33,7 +36,8 @@ _FROM = """
 # SQL: 1 for an ``inbox_entries`` row that asks for a decision on work
 # already under way, else 0. Such rows come first in the inbox.
 INBOX_RANK = f"""
-    (CASE WHEN kind IN ('REVIEW_REQUESTED', 'GATE_PENDING') AND EXISTS (
+    (CASE WHEN kind IN ('REVIEW_REQUESTED', 'GATE_PENDING')
+        AND archived_at IS NULL AND resolved_at IS NULL AND EXISTS (
         SELECT 1 FROM {_FROM} WHERE a.issue_id = inbox_entries.issue_id
         AND a.ritual_id = inbox_entries.ritual_id AND {_WAITING}
     ) THEN 1 ELSE 0 END)
@@ -42,28 +46,45 @@ INBOX_RANK = f"""
 _CHUNK = 500
 
 
-async def waiting(issue_ids) -> list[OxydeRitualAttestation]:
-    """The attestations that claims on these tickets wait on."""
+async def _attestations(issue_ids, state: str) -> list[OxydeRitualAttestation]:
     ids, found = sorted({i for i in issue_ids if i}), []
     for start in range(0, len(ids), _CHUNK):
         chunk = ids[start:start + _CHUNK]
         rows = await execute_raw(
-            f"SELECT a.id FROM {_FROM} WHERE a.issue_id IN ({', '.join('?' for _ in chunk)}) AND {_WAITING}", chunk,
+            f"SELECT a.id FROM {_FROM} WHERE a.issue_id IN ({', '.join('?' for _ in chunk)}) AND {state}", chunk,
         )
         found += [r["id"] for r in rows]
     return await OxydeRitualAttestation.objects.filter(id__in=found).all() if found else []
+
+
+async def waiting(issue_ids) -> list[OxydeRitualAttestation]:
+    """The attestations that claims on these tickets wait on."""
+    return await _attestations(issue_ids, _WAITING)
 
 
 async def waiting_issue_ids(issue_ids) -> set[str]:
     return {a.issue_id for a in await waiting(issue_ids)}
 
 
+async def held_issue_ids(issue_ids) -> set[str]:
+    """The tickets that may not close or change project yet, canceled
+    ones included."""
+    return {a.issue_id for a in await _attestations(issue_ids, _HELD)}
+
+
+async def holds_any(ritual_id: str) -> bool:
+    """Whether a ticket not yet done is held by this ritual."""
+    return bool(await execute_raw(
+        f"SELECT 1 AS held FROM {_FROM} WHERE r.id = ? AND {_HELD} AND i.status <> 'DONE' LIMIT 1", [ritual_id],
+    ))
+
+
 async def rituals_waiting_on(issue_id: str) -> list:
     """The rituals a person has yet to decide before this ticket, claimed
-    ahead of them, can close."""
+    ahead of them, can close. Canceled or not."""
     from app.oxyde_models.ritual import OxydeRitual
 
-    ids = [a.ritual_id for a in await waiting([issue_id])]
+    ids = [a.ritual_id for a in await _attestations([issue_id], _HELD)]
     return await OxydeRitual.objects.filter(id__in=ids).order_by("created_at").all() if ids else []
 
 

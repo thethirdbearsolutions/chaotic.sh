@@ -130,8 +130,13 @@ smell — treat the following as invariants:
   may edit the ritual turns it off. With it on, a written attestation is
   enough to claim. The ticket then shows `claim_pending_review` and
   **nobody** can close it until the review is approved, not even a person
-  whom rituals do not hold (`human_rituals_required` off). A rejection
-  undoes the claim: `todo`, unassigned, `claimed_at` cleared. The mark is
+  whom rituals do not hold (`human_rituals_required` off), and not by
+  canceling it first. While a ticket waits, a change after which nobody
+  decides the ritual (deleting it, `auto`, another trigger) also takes a
+  person in the web app, and lets the ticket go. A rejection
+  undoes the claim: `todo`, unassigned, `claimed_at` cleared. A person
+  whom rituals do not hold can still claim past the gate, as before; that
+  claim carries no mark and waits for nothing. The mark is
   `ritual_attestations.claimed_unapproved_at`, so it cannot outlive the
   attestation it is about.
 

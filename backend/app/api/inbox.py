@@ -170,7 +170,8 @@ async def _build_responses(
     number of queries for the whole page, not several per entry:
     InboxService resolves the referents in bulk (CHT-1399), the source
     users are principal summaries loaded in one batch (CHT-1500), and the
-    admin check is one query (CHT-1607)."""
+    admin check is one query (CHT-1607). Only an entry with work under way
+    costs more: two each, for its comments (CHT-1379)."""
     inbox_service = InboxService()
     issues, documents = await inbox_service.resolve_display_fields(
         entries, confined_to=confined_project_id(viewer),
@@ -270,7 +271,9 @@ async def list_inbox(
     )] = None,
 ) -> list[InboxEntryResponse]:
     """List the current user's inbox entries, newest first, after the
-    decisions that work is already under way on (``claimed_work``).
+    decisions that work is already under way on (``claimed_work``). The
+    first page holds all of those, and at least one entry after them, even
+    if that is more than ``limit``.
 
     Paged with ``before`` (the last entry's id) or ``skip``/``limit``. A
     ``before`` that names no entry of the caller's is a 404; the entry

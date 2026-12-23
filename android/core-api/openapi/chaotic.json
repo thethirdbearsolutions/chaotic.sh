@@ -5290,7 +5290,7 @@
           "rituals"
         ],
         "summary": "Reject Issue Attestation",
-        "description": "Reject a ticket-level GATE request or REVIEW attestation, with a\nrequired reason (CHT-1606). Same permission as approve: a human team\nadmin.\n\nThe gate stays pending and the ticket does not move. A REVIEW\nattestation is withdrawn, so the agent attests again; a GATE request\nstays open until the requester asks again. The reason reaches the\nattester (and its owner) in the inbox, the issue's activity, and the\nritual's pending view. 409 when it was already approved or rejected,\n404 when nothing is waiting.",
+        "description": "Reject a ticket-level GATE request or REVIEW attestation, with a\nrequired reason (CHT-1606). Same permission as approve: a human team\nadmin.\n\nThe gate stays pending. The ticket does not move, unless it was\nclaimed ahead of this review (CHT-1379): then the claim is undone and\nit goes back to todo, unassigned. A REVIEW attestation is withdrawn,\nso the agent attests again; a GATE request\nstays open until the requester asks again. The reason reaches the\nattester (and its owner) in the inbox, the issue's activity, and the\nritual's pending view. 409 when it was already approved or rejected,\n404 when nothing is waiting.",
         "operationId": "reject_issue_attestation_api_rituals__ritual_id__reject_issue__issue_id__post",
         "security": [
           {
@@ -5738,7 +5738,7 @@
           "rituals"
         ],
         "summary": "Delete Ritual",
-        "description": "Delete a ritual.",
+        "description": "Delete a ritual. While tickets claimed ahead of its review wait for\nit, only a person signed in to the web app can.",
         "operationId": "delete_ritual_api_rituals__ritual_id__delete",
         "security": [
           {
@@ -8130,7 +8130,7 @@
           "inbox"
         ],
         "summary": "List Inbox",
-        "description": "List the current user's inbox entries, newest first, after the\ndecisions that work is already under way on (``claimed_work``).\n\nPaged with ``before`` (the last entry's id) or ``skip``/``limit``. A\n``before`` that names no entry of the caller's is a 404; the entry\nitself may since have been read, archived or settled.",
+        "description": "List the current user's inbox entries, newest first, after the\ndecisions that work is already under way on (``claimed_work``). The\nfirst page holds all of those, and at least one entry after them, even\nif that is more than ``limit``.\n\nPaged with ``before`` (the last entry's id) or ``skip``/``limit``. A\n``before`` that names no entry of the caller's is a 404; the entry\nitself may since have been read, archived or settled.",
         "operationId": "list_inbox_api_inbox_get",
         "security": [
           {

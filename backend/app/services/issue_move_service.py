@@ -41,7 +41,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
-from app.services.claim_review import waiting_issue_ids
+from app.services.claim_review import held_issue_ids
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +167,7 @@ async def move_issue(
 
     # Its review belongs to this project's ritual, and a rejection would
     # have to undo the claim from there (CHT-1379).
-    held = await waiting_issue_ids(ids)
+    held = await held_issue_ids(ids)
     if held:
         names = ", ".join(i.identifier for i in issues if i.id in held)
         raise IssueMoveError(f"{names} was claimed before its review. A person has to approve or reject that first.")

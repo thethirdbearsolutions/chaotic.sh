@@ -256,6 +256,7 @@ class UndoneClaim:
 
     issue: OxydeIssue  # as it is now
     holder_id: str | None  # who had it
+    intents: tuple = ()  # requests on the ticket that ended with it
 
 
 class RelationCycleError(Exception):
@@ -1124,8 +1125,9 @@ class IssueService:
         """Mark the attestations a claim goes ahead on (CHT-1379), inside
         its transaction. Refuses it when one was rejected meanwhile, or
         when someone else has asked for the ticket (the same lock a
-        refused claim takes). Returns someone else's abandoned intent if
-        it ended one, for the caller to broadcast after commit."""
+        refused claim takes). Returns the intents it ended, each with how
+        (INTENT_CANCELED for someone else's abandoned one, INTENT_CLEARED
+        for the claimer's own), for the caller to broadcast after commit."""
         ritual_service = RitualService()
         _, stale = await self._enforce_exclusive_intent_lock(issue.id, LimboType.CLAIM, user_id)
         if not await ritual_service.mark_claimed_unapproved(attestations):
@@ -1136,6 +1138,7 @@ class IssueService:
         # What an earlier, refused try by the same claimer left open has
         # got what it asked for. Left open, the approval would claim the
         # ticket again, wherever it is by then.
+        ended = [(stale, ActivityType.INTENT_CANCELED)] if stale is not None else []
         now = datetime.now(timezone.utc)
         for intent in await OxydeTicketLimbo.objects.filter(
             issue_id=issue.id, limbo_type=LimboType.CLAIM, cleared_at=None,
@@ -1145,15 +1148,17 @@ class IssueService:
             ).update(resolved_at=now)
             intent.cleared_at, intent.cleared_by_id = now, user_id
             await intent.save(update_fields={"cleared_at", "cleared_by_id"})
-        return stale
+            await self._record_intent_activity(issue, user_id, LimboType.CLAIM, ActivityType.INTENT_CLEARED)
+            ended.append((intent, ActivityType.INTENT_CLEARED))
+        return ended
 
     async def undo_claim(self, issue_id: str, actor_id: str) -> UndoneClaim | None:
         """Undo a claim whose review was rejected (CHT-1379): the ticket
         goes back to todo, unassigned, as if never claimed, so its claim
-        rituals are asked again. Inside the reject's transaction; the
-        caller runs ``after_claim_undone`` once it commits. None when
-        there was no claim left to undo: the ticket was closed, or had
-        already gone back (its lease ran out), and then keeps its holder."""
+        rituals are asked again. One already back there (its lease ran
+        out) is unassigned too. Inside the reject's transaction; the
+        caller runs ``after_claim_undone`` once it commits. None when the
+        ticket was closed: only its claim marker goes then."""
         issue = await OxydeIssue.objects.get_or_none(id=issue_id)
         if issue is None:
             return None
@@ -1164,25 +1169,30 @@ class IssueService:
         ).update(claimed_unapproved_at=None)
         now = datetime.now(timezone.utc)
         status, holder_id = issue.status, issue.assignee_id
-        if status not in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW):
+        if status in (IssueStatus.DONE, IssueStatus.CANCELED):
             await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
             return None
-        for intent in await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all():
+        intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
+        for intent in intents:
             await self._cancel_intent(intent, actor_id, reason=CLAIM_REJECTED_REASON)
+        under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
         await OxydeIssue.objects.filter(id=issue_id).update(
-            status=IssueStatus.TODO, assignee_id=None, lease_expires_at=None, status_pinned=False,
+            status=IssueStatus.TODO if under_way else status, assignee_id=None, lease_expires_at=None, status_pinned=False,
             claimed_at=None, updated_at=now,
         )
-        await OxydeIssueActivity.objects.create(
-            issue_id=issue_id, user_id=actor_id, activity_type=ActivityType.STATUS_CHANGED,
-            field_name="status", old_value=activity_value(status), new_value=activity_value(IssueStatus.TODO),
-        )
+        if under_way:
+            await OxydeIssueActivity.objects.create(
+                issue_id=issue_id, user_id=actor_id, activity_type=ActivityType.STATUS_CHANGED,
+                field_name="status", old_value=activity_value(status), new_value=activity_value(IssueStatus.TODO),
+            )
         if holder_id:
             await OxydeIssueActivity.objects.create(
                 issue_id=issue_id, user_id=actor_id, activity_type=ActivityType.UNASSIGNED,
                 field_name="assignee_id", old_value=holder_id,
             )
-        return UndoneClaim(issue=await OxydeIssue.objects.get(id=issue_id), holder_id=holder_id)
+        return UndoneClaim(
+            issue=await OxydeIssue.objects.get(id=issue_id), holder_id=holder_id, intents=tuple(intents),
+        )
 
     async def after_claim_undone(self, undone: UndoneClaim, actor_id: str) -> None:
         """What follows a committed ``undo_claim``, best effort."""
@@ -1192,6 +1202,11 @@ class IssueService:
         except Exception:
             logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
         await self._broadcast_issue_updated(await self.get_by_id(issue.id) or issue)
+        for intent in undone.intents:
+            await self._broadcast_intent_event(
+                issue, actor_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
+                extra={"intent_initiator_id": intent.requested_by_id, "reason": CLAIM_REJECTED_REASON},
+            )
 
     async def _deduct_from_sprint_budget(self, issue, user_id: str | None = None) -> None:
         """Deduct issue estimate from the current sprint's budget."""
@@ -2056,7 +2071,10 @@ class IssueService:
                 gated = skip_ritual_check or await self._check_claim_rituals(
                     issue, user_id, is_human_request, claim_on=claim_on,
                 )
-                if gated:
+                # A claim taken up again ahead of its review was counted
+                # for its group the first time.
+                again = bool(claim_on) and all(a.claimed_unapproved_at for a in claim_on)
+                if gated and not again:
                     rotations.append(await RitualService().prepare_ticket_rotation(
                         issue.project_id, issue.id, RitualTrigger.TICKET_CLAIM, intent_id=gate_intent_id,
                     ))
@@ -2220,7 +2238,10 @@ class IssueService:
             update_data["lease_expires_at"] = None
 
         canceled_intents: list = []
-        taken_over = None
+        ended_intents: list = []
+        was_claimed = issue.claimed_at is not None
+        closing = needs_budget_deduction
+        works_on = update_data.get("status") in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
         # Apply field updates
         update_data["updated_at"] = datetime.now(timezone.utc)
         for field, value in update_data.items():
@@ -2240,6 +2261,20 @@ class IssueService:
                         "Parent issue does not belong to this project (it was moved or deleted while "
                         "this issue was being updated)."
                     )
+            if closing or (was_claimed and works_on):
+                # The checks above read the ticket before this transaction.
+                # A rejection may have undone its claim since, or another
+                # request claimed it ahead of its review (CHT-1379); a
+                # stale write must not carry on the one or close the other.
+                from app.services.handle_changes import take_writer_lock
+                await take_writer_lock()
+                now_row = await OxydeIssue.objects.get_or_none(id=issue.id)
+                if now_row is not None and was_claimed and now_row.claimed_at is None:
+                    lost = IssueAlreadyClaimedError if is_self_claim else AssigneeChangedError
+                    raise lost(issue.id, issue.identifier, now_row.assignee_id)
+                undecided = await claim_review.rituals_waiting_on(issue.id) if closing else []
+                if undecided:
+                    raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)
             if is_self_claim:
                 # Compare-and-set claim acquisition (PR #217 review
                 # finding 1, same shape as RitualService._approve_atomic):
@@ -2293,7 +2328,7 @@ class IssueService:
             await issue.save(update_fields=set(update_data.keys()))
 
             if claim_on:
-                taken_over = await self._claim_ahead_of_review(issue, user_id, claim_on)
+                ended_intents = await self._claim_ahead_of_review(issue, user_id, claim_on)
 
             # The claim / close happened: ticket-scoped ROUND_ROBIN groups
             # advance to the ritual that gated it, in this transaction
@@ -2338,10 +2373,9 @@ class IssueService:
             await InboxService().touch_safely(
                 issue_id=issue.id, ritual_id__in=[a.ritual_id for a in claim_on],
             )
-        if taken_over is not None:
+        for intent, how in ended_intents:
             await self._broadcast_intent_event(
-                issue, user_id, taken_over.limbo_type, ActivityType.INTENT_CANCELED,
-                extra={"intent_initiator_id": taken_over.requested_by_id},
+                issue, user_id, intent.limbo_type, how, extra={"intent_initiator_id": intent.requested_by_id},
             )
 
         if canceled_intents:

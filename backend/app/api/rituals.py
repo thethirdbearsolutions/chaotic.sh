@@ -833,8 +833,10 @@ async def reject_issue_attestation(
     required reason (CHT-1606). Same permission as approve: a human team
     admin.
 
-    The gate stays pending and the ticket does not move. A REVIEW
-    attestation is withdrawn, so the agent attests again; a GATE request
+    The gate stays pending. The ticket does not move, unless it was
+    claimed ahead of this review (CHT-1379): then the claim is undone and
+    it goes back to todo, unassigned. A REVIEW attestation is withdrawn,
+    so the agent attests again; a GATE request
     stays open until the requester asks again. The reason reaches the
     attester (and its owner) in the inbox, the issue's activity, and the
     ritual's pending view. 409 when it was already approved or rejected,
@@ -1039,8 +1041,10 @@ async def update_ritual(
 async def delete_ritual(
     ritual_id: str,
     current_user: CurrentUser,
+    by_person: PersonSignedIn,
 ):
-    """Delete a ritual."""
+    """Delete a ritual. While tickets claimed ahead of its review wait for
+    it, only a person signed in to the web app can."""
     ritual_service = RitualService()
     team_service = TeamService()
 
@@ -1055,7 +1059,13 @@ async def delete_ritual(
 
     project_id = ritual.project_id
 
-    await ritual_service.delete(ritual, deleted_by_id=current_user.id)
+    try:
+        await ritual_service.delete(ritual, deleted_by_id=current_user.id, by_person=by_person)
+    except PersonRequiredError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "human_session_required", "message": str(e)},
+        )
 
     await ritual_service.maybe_clear_limbo_for_project(project_id)
 

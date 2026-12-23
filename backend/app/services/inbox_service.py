@@ -457,7 +457,10 @@ class InboxService:
         so, and whoever held the ticket is told when that was not them.
         """
         on = f"{ritual.name} on {issue.identifier}"
-        back = f" ({issue.identifier} is back in todo, unassigned)" if undone is not None else ""
+        back = (
+            f" ({issue.identifier} is unassigned and back in {undone.issue.status.value})"
+            if undone is not None else ""
+        )
         what = "review" if ritual.approval_mode == ApprovalMode.REVIEW else "gate request"
         await self._answer_attester(
             kind=InboxEntryKind.GATE_REJECTED, verb="rejected", what=what,
@@ -1392,11 +1395,21 @@ class InboxService:
             # route loaded it still marks the place (PR #654 review M2).
             # Its created_at was read from the column and binds back as
             # the same text, so the text comparison is in time order.
-            # An entry whose work was claimed or decided between two pages
-            # moves across the first ones; a reload shows it in place.
+            # An entry whose work was claimed between two pages moves up to
+            # the first ones; a reload shows it there.
             rank = await execute_raw(f"SELECT {INBOX_RANK} AS rank FROM inbox_entries WHERE id = ?", [before.id])
             where.append(f"({INBOX_RANK}, created_at, id) < (?, ?, ?)")
             params += [rank[0]["rank"] if rank else 0, before.created_at, before.id]
+        elif not skip:
+            # The first page takes in every decision with work under way and
+            # at least one entry after them, even past `limit`. So the
+            # cursor for the next page is an ordinary entry, whose place
+            # does not change when a decision is made between the two.
+            ahead = await execute_raw(
+                f"SELECT COUNT(*) AS n FROM inbox_entries WHERE {' AND '.join(where)} AND {INBOX_RANK} = 1", params,
+            )
+            if ahead[0]["n"]:
+                limit = max(limit, ahead[0]["n"] + 1)
         rows = await execute_raw(
             f"SELECT id FROM inbox_entries WHERE {' AND '.join(where)} "
             f"ORDER BY {INBOX_RANK} DESC, created_at DESC, id DESC LIMIT ? OFFSET ?",

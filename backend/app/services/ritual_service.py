@@ -17,6 +17,7 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
+from app.services import claim_review
 from app.services.ritual_selection import Selection, pointer_after_removal, select
 from app.services.sprint_service import SprintService
 from app.oxyde_models.sprint import OxydeSprint
@@ -538,6 +539,11 @@ class RitualService:
             # It means nothing there, and must not come back by itself if
             # the ritual does.
             update_data["claim_before_approval"] = False
+        if (
+            trigger != RitualTrigger.TICKET_CLAIM or mode == ApprovalMode.AUTO
+            or update_data.get("is_active") is False
+        ):
+            await self._check_lets_nothing_go(ritual, by_person)
 
         # Check for duplicate name if renaming
         if "name" in update_data and update_data["name"] != ritual.name:
@@ -711,8 +717,22 @@ class RitualService:
                     attestation_note=attestations[issue_id].note,
                 )
 
-    async def delete(self, ritual: OxydeRitual, deleted_by_id: str | None = None) -> None:
-        """Soft-delete a ritual by marking it inactive.
+    @staticmethod
+    async def _check_lets_nothing_go(ritual: OxydeRitual, by_person: bool) -> None:
+        """A change after which nobody decides this ritual would let go the
+        tickets claimed ahead of it (CHT-1379), so while there are any it
+        takes a signed-in person, like turning the option on."""
+        if not by_person and await claim_review.holds_any(ritual.id):
+            raise PersonRequiredError(
+                f"Tickets were claimed ahead of '{ritual.name}' and wait for its review, which this would "
+                "skip. Have a person approve or reject them first, or make the change in the web app."
+            )
+
+    async def delete(
+        self, ritual: OxydeRitual, deleted_by_id: str | None = None, *, by_person: bool = False,
+    ) -> None:
+        """Soft-delete a ritual by marking it inactive. ``by_person`` as in
+        ``create``.
 
         Open intents blocked by this ritual are explicitly released with
         an audit trail (INTENT_CANCELED), not silently orphaned: the
@@ -722,6 +742,7 @@ class RitualService:
         """
         from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
 
+        await self._check_lets_nothing_go(ritual, by_person)
         now = datetime.now(timezone.utc)
         # All-or-nothing: deactivation and blocker release commit together.
         # A crash between them would otherwise leave an inactive ritual
@@ -913,12 +934,18 @@ class RitualService:
         }
         if intent_id:
             intent_ids.add(intent_id)
+        pins: dict[str, str] = {}
+        if trigger == RitualTrigger.TICKET_CLAIM:
+            # A claim that went ahead of its review opened no intent; what
+            # it was gated on is the ritual it still waits for (CHT-1379).
+            for held in await claim_review.rituals_waiting_on(issue_id):
+                if held.id in candidates:
+                    pins.setdefault(candidates[held.id].group_id, held.id)
         if not intent_ids:
-            return {}
+            return pins
         blockers = await OxydeTicketLimboBlocker.objects.filter(
             limbo_id__in=sorted(intent_ids),
         ).order_by("id").all()
-        pins: dict[str, str] = {}
         for blocker in blockers:
             ritual = candidates.get(blocker.ritual_id)
             if ritual is not None:
@@ -1233,8 +1260,13 @@ class RitualService:
     async def get_pending_claim_rituals(
         self, project_id: str, issue_id: str
     ) -> list[OxydeRitual]:
-        """Get TICKET_CLAIM rituals that haven't been completed for an issue."""
-        return await self._pending_ticket_rituals(project_id, issue_id, RitualTrigger.TICKET_CLAIM)
+        """Get TICKET_CLAIM rituals that haven't been completed for an
+        issue. One it was claimed ahead of (CHT-1379) stays pending until
+        a person decides it, even if the ticket has since stopped matching
+        its conditions."""
+        pending = await self._pending_ticket_rituals(project_id, issue_id, RitualTrigger.TICKET_CLAIM)
+        listed = {r.id for r in pending}
+        return pending + [r for r in await claim_review.rituals_waiting_on(issue_id) if r.id not in listed]
 
     async def attestations_to_claim_on(
         self, pending: list[OxydeRitual], issue_id: str,
@@ -1746,8 +1778,10 @@ class RitualService:
                 "Use attest_for_issue instead."
             )
         await self._validate_not_agent_for_gate(ritual, user_id)
-        # Whether it applies comes before the note (PR #685 review).
-        await self._validate_conditions_match(ritual, issue)
+        # Whether it applies comes before the note (PR #685 review). A
+        # ticket claimed ahead of it waits for it whatever changed since.
+        if ritual.id not in {r.id for r in await claim_review.rituals_waiting_on(issue_id)}:
+            await self._validate_conditions_match(ritual, issue)
         self._validate_note(ritual, note)
         await self._validate_group_selection(ritual, issue_id, issue)
         artifact_ref = await self._validate_artifact(
