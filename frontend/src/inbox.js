@@ -24,7 +24,7 @@ import {
 import { getProjects } from './projects.js';
 import { viewIssue } from './issue-detail-view.js';
 import { updateDetailViewField } from './inline-dropdown.js';
-import { clearComposer } from './rich-composer.js';
+import { clearComposer, setComposer } from './rich-composer.js';
 import { viewDocument } from './documents.js';
 import { formatRelativeTime, renderMarkdown } from './gate-approvals.js';
 import { renderArtifact, earlierRejection, isAwaitingApproval } from './ticket-gate.js';
@@ -641,7 +641,9 @@ function applyBackgroundRefresh(fresh, archivedIds) {
             next = [...fresh];
             // By time, not by its old position: newer entries may have
             // arrived, and the day groups need the list in order (CHT-1962).
-            const at = next.findIndex(e => e.created_at < kept.created_at);
+            // Decisions with work under way stay above it all (CHT-1379).
+            const at = next.findIndex(e => (!!e.claimed_work === !!kept.claimed_work
+                ? e.created_at < kept.created_at : !e.claimed_work));
             next.splice(at === -1 ? next.length : at, 0, kept);
             // By time can land it above the pinned sprint rows (PR #549 review).
             next = orderForFilter(next);
@@ -978,6 +980,7 @@ export async function reassignInboxEntry(entryId, comment, { onGone } = {}) {
     if (!text) return false;
     const back = entry.source_user_name || 'sender';
     const ref = entry.issue_identifier || 'issue';
+    let kept = true;
     reassignInFlight.add(entryId);
     setReassignBusy(entryId, true);
     // Reassign before archive (PR #260 review): archive PERSISTS
@@ -988,11 +991,10 @@ export async function reassignInboxEntry(entryId, comment, { onGone } = {}) {
         check: async (posted) => {
             const go = await stillWaitingOnMe(
                 { issueId: entry.issue_id, ref, userId: entry.source_user_id, me: getCurrentUser()?.id },
-                posted, ' What you wrote is in its comment box.',
+                posted, () => { kept = addToCommentDraft(entry.issue_id, text); return whereItIs(kept); },
             );
             if (!go) {
-                if (!posted) addToCommentDraft(entry.issue_id, text);
-                onGone?.();
+                if (kept) onGone?.();
                 return false;
             }
             // Otherwise the comment is posted, and only then refused.
@@ -1026,6 +1028,7 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
     // A comment begun in the page's box is usually the answer: carry it over.
     const draft = getCommentDraft(issueId) || '';
     let gone = false;
+    let kept = true;
     let updated = null;
     openReassignBackDialog({
         issueId, userId, since, ref, back, draft,
@@ -1035,7 +1038,14 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
                 issueId, ref, userId, back, text, since,
                 // It can change hands while you write.
                 check: async (posted) => {
-                    const go = await stillWaitingOnMe({ issueId, ref, userId, me: getCurrentUser()?.id }, posted);
+                    const go = await stillWaitingOnMe(
+                        { issueId, ref, userId, me: getCurrentUser()?.id }, posted, () => {
+                            // It grew from the box's text: in its place, then.
+                            kept = addToCommentDraft(issueId, text, draft);
+                            if (kept && onScreen()) setComposer('new-comment', getCommentDraft(issueId));
+                            return whereItIs(kept);
+                        },
+                    );
                     gone = !go;
                     return go;
                 },
@@ -1052,9 +1062,9 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
             archiveAssignments(issueId);
             return true;
         },
-        moot: () => gone,
+        moot: () => gone && kept,
         settled: async () => {
-            if (!(updated || gone) || !onScreen()) return;
+            if (!(updated || (gone && kept)) || !onScreen()) return;
             if (updated) {
                 // Now, not only by the refresh: that waits while something
                 // on the page is open.
@@ -1876,10 +1886,24 @@ function keepAsComment(entryId) {
     return true;
 }
 
-/** Put text in the comment box of a ticket or document, after anything there. */
-function addToCommentDraft(where, text) {
-    setCommentDraft(where, [getCommentDraft(where), text].filter(Boolean).join('\n\n'));
+/**
+ * Put text in the comment box of a ticket or document, after anything there
+ * (once: it may have been put there by an earlier try), or in place of
+ * `replaces` if that is all there is.
+ * @returns {boolean} false if this browser would not store it
+ */
+function addToCommentDraft(where, text, replaces = '') {
+    let there = getCommentDraft(where) || '';
+    if (there === replaces) there = '';
+    const all = there === text || there.endsWith(`\n\n${text}`) ? there : [there, text].filter(Boolean).join('\n\n');
+    setCommentDraft(where, all);
+    return getCommentDraft(where) === all;
 }
+
+/** Where an answer that was not sent is now, for the toast that says so. */
+const whereItIs = (kept) => (kept
+    ? ' What you wrote is in its comment box.'
+    : ' This browser would not store what you wrote: copy it from here before you close this.');
 
 /** Run the refresh that waited while a reply was typed, once nobody types. */
 function runHeldRefresh() {
@@ -2061,6 +2085,7 @@ function renderInboxRow(entry) {
                         <span class="inbox-row-title">${escapeHtml(headline)}</span>
                         ${settled ? `<span class="inbox-row-resolved-tag">${CHECK_ICON}Resolved<span class="sr-only">: nothing is waiting on you</span></span>` : ''}
                         ${excerpt ? `<span class="inbox-row-body">${escapeHtml(excerpt)}</span>` : ''}
+                        ${settled ? '' : renderClaimedWork(entry)}
                     </span>
                 </button>
                 ${isExpanded ? renderExpandedPanel(entry, sourceRef, panelId) : ''}
@@ -2076,6 +2101,19 @@ function renderInboxRow(entry) {
             </div>
         </div>
     `;
+}
+
+/** How far work claimed ahead of this decision has got (CHT-1379). */
+function renderClaimedWork(entry) {
+    const work = entry.claimed_work;
+    if (!work) return '';
+    const facts = [
+        `${work.claimed_by_name || 'Someone'} started ${formatRelativeTime(work.since)}`,
+        work.status === 'in_review' ? 'now in review' : work.status === 'in_progress' ? '' : 'nobody on it now',
+        work.comments ? `${work.comments} comment${work.comments === 1 ? '' : 's'} since` : 'no comments since',
+    ].filter(Boolean).join(' · ');
+    return `<span class="inbox-row-claimed-work">${escapeHtml(facts)}${work.last_comment
+        ? `<span class="inbox-row-claimed-last">Latest: ${escapeHtml(work.last_comment)}</span>` : ''}</span>`;
 }
 
 /**
@@ -2241,6 +2279,20 @@ function renderInboxGroups(entries) {
             ${sprint.map(entry => renderInboxRow(entry)).join('')}
         </section>`;
         }
+    }
+    // The server sends these first: every hour makes saying no dearer.
+    const underWay = [];
+    while (entries.length && entries[0].claimed_work) {
+        underWay.push(entries[0]);
+        entries = entries.slice(1);
+    }
+    if (underWay.length) {
+        pinned += `
+        <section class="inbox-group inbox-under-way" aria-labelledby="inbox-group-under-way">
+            <h3 class="inbox-group-header" id="inbox-group-under-way">Work already started <span class="section-count">${underWay.length}</span></h3>
+            <p class="inbox-group-note text-muted">Started before anyone approved it. Rejecting undoes the claim.</p>
+            ${underWay.map(entry => renderInboxRow(entry)).join('')}
+        </section>`;
     }
     const groups = [];
     for (const entry of entries) {

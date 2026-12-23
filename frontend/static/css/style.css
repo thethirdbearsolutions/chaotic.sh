@@ -6354,6 +6354,7 @@ body.theme-light .create-issue-modal .create-issue-option input[type="date"] { c
     color: #5eead4;
 }
 
+.badge-claim-before,
 .badge-no-note {
     background: var(--bg-tertiary);
     color: var(--text-muted);
@@ -7579,6 +7580,24 @@ body.theme-light .segmented-btn.active {
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+}
+/* How far work claimed ahead of its review has got: its own line under
+   the title, whatever the row's width (CHT-1379). */
+.inbox-row-text:has(.inbox-row-claimed-work) {
+    flex-wrap: wrap;
+}
+.inbox-row-claimed-work {
+    flex-basis: 100%;
+    min-width: 0;
+    font-size: var(--font-sm);
+    color: var(--text-secondary);
+}
+.inbox-row-claimed-last {
+    display: block;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .inbox-row-meta {

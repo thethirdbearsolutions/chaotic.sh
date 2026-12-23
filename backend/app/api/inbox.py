@@ -12,6 +12,7 @@ from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import CurrentPrincipal, CurrentUser, confined_project_id
 from app.enums import ApprovalMode, InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
 from app.schemas.inbox import (
+    ClaimedWork,
     InboxEntryAction,
     InboxEntryResponse,
     InboxReplyCreate,
@@ -21,6 +22,7 @@ from app.schemas.inbox import (
     UnreadCountResponse,
 )
 from app.oxyde_models.inbox import OxydeInboxEntry
+from app.services import claim_review
 from app.services.inbox_service import InboxService
 from app.services.principals import load_principals
 from app.utils.sync_cursor import InvalidCursorError, SyncPosition, decode_cursor, encode_cursor, teams_digest
@@ -168,12 +170,19 @@ async def _build_responses(
     number of queries for the whole page, not several per entry:
     InboxService resolves the referents in bulk (CHT-1399), the source
     users are principal summaries loaded in one batch (CHT-1500), and the
-    admin check is one query (CHT-1607)."""
+    admin check is one query (CHT-1607). Only an entry with work under way
+    costs more: two each, for its comments (CHT-1379)."""
     inbox_service = InboxService()
     issues, documents = await inbox_service.resolve_display_fields(
         entries, confined_to=confined_project_id(viewer),
     )
-    principals = await load_principals(e.source_user_id for e in entries)
+    under_way = await claim_review.progress(
+        (e.ritual_id, e.issue_id) for e in entries
+        if e.kind in _APPROVE and e.issue_id in issues and _state(e) == InboxEntryState.OPEN
+    )
+    principals = await load_principals(
+        {e.source_user_id for e in entries} | {issues[issue_id].assignee_id for _, issue_id in under_way}
+    )
     decide_teams: set[str] = set()
     if may_write and not viewer.is_agent:
         decide_teams = await inbox_service.admin_team_ids(viewer.id, {
@@ -188,6 +197,8 @@ async def _build_responses(
         document = documents.get(entry.document_id) if entry.document_id else None
         ritual = rituals.get(entry.ritual_id) if entry.ritual_id else None
         source_user = principals.get(entry.source_user_id) if entry.source_user_id else None
+        work = under_way.get((entry.ritual_id, entry.issue_id)) if state == InboxEntryState.OPEN else None
+        holder = principals.get(issue.assignee_id) if work and issue.assignee_id else None
         return InboxEntryResponse(
             id=entry.id,
             recipient_user_id=entry.recipient_user_id,
@@ -216,6 +227,10 @@ async def _build_responses(
             resolved_at=entry.resolved_at,
             updated_at=entry.updated_at,
             state=state,
+            claimed_work=ClaimedWork(
+                since=work.since, status=issue.status, claimed_by_name=holder.name if holder else None,
+                comments=work.comments, last_comment=work.last_comment, last_comment_at=work.last_comment_at,
+            ) if work else None,
             actions=_actions(
                 entry, state,
                 can_decide=entry.recipient_user_id == viewer.id and entry.team_id in decide_teams,
@@ -255,7 +270,11 @@ async def list_inbox(
                     "repeats no entry when new ones arrive between the two reads (CHT-1861).",
     )] = None,
 ) -> list[InboxEntryResponse]:
-    """List the current user's inbox entries, newest first.
+    """List the current user's inbox entries, newest first, after the
+    decisions that work is already under way on (``claimed_work``). The
+    first page holds all of those, and at least one entry after them, even
+    if that is more than ``limit``: with ``skip``, pass the number of
+    entries received so far.
 
     Paged with ``before`` (the last entry's id) or ``skip``/``limit``. A
     ``before`` that names no entry of the caller's is a 404; the entry

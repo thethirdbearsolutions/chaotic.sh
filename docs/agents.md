@@ -1899,6 +1899,28 @@ what it does without one. So once your review is approved, read
 with a note…" in the web and phone apps, or
 `chaotic ritual approve NAME --ticket CHT-123 --note "Option B"`.
 
+**Some `review` claim rituals let you start before the answer** (CHT-1379).
+When a claim is refused and the refusal says "Attesting NAME is enough to
+claim", write the design, attest it and claim: `issue start CHT-123
+--attest 'NAME:the design'`, or `issue_start` with `attest`. You hold the
+ticket as usual, and it shows `claim_pending_review: true`
+(`issue_view`, `issue show`) until a human decides:
+
+- **Approved:** the mark goes, and nothing else changes.
+- **Rejected:** the claim is undone. The ticket goes back to `todo`,
+  unassigned, and you get a `gate_rejected` inbox entry with the reason.
+  Stop, read it, attest a new design, and claim again.
+- **Until then the ticket cannot close**, for anyone. The refusal is
+  `claim_rituals_pending` with the ritual under `awaiting_approval`. Move it
+  to `in_review` if you are finished, and wait. Canceling still works.
+
+The approvers see such tickets first in their inbox, with the latest
+comment, so comment as you go: it is how they judge what a "no" would cost.
+A ritual does this only if a person signed in to the web app turned it on
+(Project settings, the ritual's "Let work start before approval"). You
+cannot, and neither can an API key or the CLI. A ritual that did not opt
+in holds the claim until it is approved, as before.
+
 **Supply attestation notes inline when closing non-interactively**
 (CHT-1326 / ADR-0004). A bare `issue_update {status: "done"}` on a
 ticket with note-required close rituals is *blocked* with

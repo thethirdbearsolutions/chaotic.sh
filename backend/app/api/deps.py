@@ -429,6 +429,22 @@ async def require_human_session(
 HumanUser = Annotated[User, Depends(require_human_session)]
 
 
+async def is_person_signed_in(
+    user: CurrentUser,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+) -> bool:
+    """`require_human_session`'s rule as an answer, for a route where only
+    one field of the request needs it."""
+    try:
+        await require_human_session(user, credentials)
+    except HTTPException:
+        return False
+    return True
+
+
+PersonSignedIn = Annotated[bool, Depends(is_person_signed_in)]
+
+
 APP_SESSION_REFUSED = {
     "error_code": "app_session_refused",
     "message": "A signed-in app can't do this; use the Chaotic web app or the command-line tool.",

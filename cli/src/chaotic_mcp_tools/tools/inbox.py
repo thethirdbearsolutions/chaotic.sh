@@ -40,7 +40,8 @@ async def inbox_list(
         Field(description="Return full inbox rows (every field) instead of the compact projection.")
     ] = False,
 ) -> dict:
-    """List the calling identity's inbox: what is waiting on YOU, newest first.
+    """List the calling identity's inbox: what is waiting on YOU, newest first
+    (after any decision that work has already started on).
 
     This is the human-to-agent handoff channel: an @mention of you in a
     comment, an assignment, a GATE ritual an admin must complete, a

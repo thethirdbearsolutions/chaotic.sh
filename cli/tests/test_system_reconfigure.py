@@ -9,7 +9,6 @@ operator most needs a working command to recover.
 import fcntl
 import json as _json
 import os
-import socket
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -681,20 +680,3 @@ class TestGateAfterAFailedFirstStop:
         assert result.exit_code == 1, result.output
         assert "The server is RUNNING again" in " ".join(result.output.split())
         start.assert_not_called()
-
-
-@pytest.fixture(autouse=True)
-def _no_network(monkeypatch):
-    """Nothing here may reach a server, local or not: an unmocked health
-    check would otherwise find a developer's own server on 127.0.0.1:24267,
-    or go out through a proxy. Every IP connect fails the test; no test in
-    this file opens a server of its own."""
-    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
-        monkeypatch.delenv(var, raising=False)
-    real_connect = socket.socket.connect
-
-    def connect(sock, address):
-        if sock.family in (socket.AF_INET, socket.AF_INET6):
-            raise AssertionError(f"test made a network connection to {address!r}")
-        return real_connect(sock, address)
-    monkeypatch.setattr(socket.socket, "connect", connect)

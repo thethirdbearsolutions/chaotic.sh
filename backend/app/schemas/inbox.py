@@ -1,7 +1,7 @@
 """Inbox schemas (CHT-1250)."""
 from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.enums import InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
+from app.enums import InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState, IssueStatus
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
@@ -30,6 +30,18 @@ class InboxEntryAction(BaseModel):
     method: Literal["POST"] = "POST"
     path: str
     note: InboxActionNote = InboxActionNote.NONE
+
+
+class ClaimedWork(BaseModel):
+    """Work that went ahead of the review an entry asks for (CHT-1379):
+    rejecting it costs whoever is doing it what they have done since."""
+
+    since: DateTimeUTC  # when the ticket was claimed
+    status: IssueStatus  # where it is now
+    claimed_by_name: str | None = None  # who has it now
+    comments: int = 0  # on the ticket since then
+    last_comment: str | None = None  # the start of the newest of them
+    last_comment_at: DateTimeUTC | None = None
 
 
 class InboxEntryResponse(HasPrincipals, HasWebLink, BaseModel):
@@ -70,6 +82,9 @@ class InboxEntryResponse(HasPrincipals, HasWebLink, BaseModel):
     resolved_at: DateTimeUTC | None = None
     updated_at: DateTimeUTC
     state: InboxEntryState = InboxEntryState.OPEN
+    # Set while the ticket was claimed ahead of this decision. GET /inbox
+    # lists these entries first (CHT-1379).
+    claimed_work: ClaimedWork | None = None
     # What the recipient can do about it in one call: archive only on a
     # resolved entry, nothing on an archived one, and nothing at all for a
     # credential that cannot write.

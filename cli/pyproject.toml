@@ -73,6 +73,9 @@ include = ["src/cli", "src/chaotic_mcp_tools"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
+markers = [
+    "server_down: the code under test calls a server that is not there (tests/network_guard)",
+]
 
 # Pyflakes-equivalent checks only (CHT-1362); see backend/pyproject.toml.
 [tool.ruff.lint]

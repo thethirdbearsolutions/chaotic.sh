@@ -48,6 +48,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param noteRequired 
  * @param trigger 
  * @param artifact 
+ * @param claimBeforeApproval 
  * @param conditions 
  * @param attestation 
  * @param lastRejection 
@@ -76,6 +77,9 @@ data class PendingRitualResponse (
 
     @Contextual @SerialName(value = "artifact")
     val artifact: RitualArtifact? = null,
+
+    @SerialName(value = "claim_before_approval")
+    val claimBeforeApproval: kotlin.Boolean? = false,
 
     @Contextual @SerialName(value = "conditions")
     val conditions: kotlin.collections.Map<kotlin.String, kotlinx.serialization.json.JsonElement>? = null,
