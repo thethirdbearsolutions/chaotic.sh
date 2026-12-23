@@ -332,6 +332,7 @@ async def bootstrap_if_empty() -> list[str]:
 
     if not _get_oxyde_url().startswith("sqlite"):
         return []
+    # raw: reads the schema and Oxyde's own table, which have no model
     tables = {
         r["name"] for r in await execute_raw(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -340,6 +341,7 @@ async def bootstrap_if_empty() -> list[str]:
     if tables - {"oxyde_migrations"}:
         return []
     if "oxyde_migrations" in tables:
+        # raw: reads the schema and Oxyde's own table, which have no model
         recorded = await execute_raw("SELECT count(*) AS n FROM oxyde_migrations")
         if recorded and recorded[0]["n"]:
             return []  # a partial chain: the guard below says what to do
@@ -373,6 +375,7 @@ async def verify_migrations_current() -> None:
     from oxyde import execute_raw
 
     try:
+        # raw: Oxyde's own table, which has no model
         rows = await execute_raw("SELECT name FROM oxyde_migrations")
     except Exception as e:
         # A MISSING oxyde_migrations table means this DB wasn't built via

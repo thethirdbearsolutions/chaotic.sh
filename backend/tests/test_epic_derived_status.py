@@ -113,6 +113,16 @@ async def test_epic_created_with_a_status_is_pinned(client, interactive_headers,
 
 
 @pytest.mark.asyncio
+async def test_a_pinned_epic_says_so_among_a_documents_tickets(client, interactive_headers, test_project, test_document, db):
+    h = interactive_headers
+    epic = await _create(client, h, test_project.id, title="Goal", issue_type="epic", status="todo")
+    r = await client.post(f"/api/documents/{test_document.id}/issues/{epic['id']}", headers=h)
+    assert r.status_code < 300, r.text
+    linked = await client.get(f"/api/documents/{test_document.id}/issues", headers=h)
+    assert [i["status_pinned"] for i in linked.json()] == [True]
+
+
+@pytest.mark.asyncio
 async def test_non_epic_parent_is_not_derived(client, interactive_headers, test_project, db):
     h = interactive_headers
     task = await _create(client, h, test_project.id, title="Task")
