@@ -5,7 +5,7 @@ Uses Oxyde ORM (Phase 2 migration from SQLAlchemy).
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from oxyde import execute_raw, IntegrityError, Q
 from app.db.transactions import atomic, take_writer_lock
@@ -218,6 +218,89 @@ class _Mentions:
     before: Sequence[str | None] = ()
     #: The newest revision among them.
     seen: int = 0
+
+
+@dataclass
+class _Change:
+    """One update of a ticket (CHT-2535): what was asked for, how the ticket
+    was when it was read, and what the steps of ``IssueService.update``
+    work out for each other."""
+
+    issue: OxydeIssue  # as read, until `update` sets `fields` on it
+    asked: IssueUpdate
+    user_id: str | None
+    is_human: bool
+    gate_passed: bool  # a cleared intent's own move: its rituals are answered
+    gate_intent_id: str | None
+
+    # The columns to write; the steps add to what was asked.
+    fields: dict = field(init=False)
+    final_type: IssueType = field(init=False)
+    follow_children: bool = field(init=False)
+    # The ticket as it was read. `issue` has the new values once `update`
+    # has set them, before its transaction.
+    old_status: IssueStatus = field(init=False)
+    old_parent_id: str | None = field(init=False)
+    old_assignee_id: str | None = field(init=False)
+    was_claimed: bool = field(init=False)
+
+    activities: list[dict] = field(default_factory=list)
+    # Who this update (re)assigns the issue to, told in the same
+    # transaction (CHT-1250). None for unassignment/no-op/non-human updates.
+    new_assignee_id: str | None = None
+    # The ticket-scoped ROUND_ROBIN rotations this transition commits
+    # (CHT-1405): computed over the pre-transition issue and only
+    # when a ritual gate was actually consulted (the limbo
+    # auto-transition counts; a human bypass with
+    # human_rituals_required off does not, since nothing gated it),
+    # and written inside the transaction once the status is saved.
+    rotations: list = field(default_factory=list)
+    # The unapproved attestations this claim goes ahead on (CHT-1379).
+    claim_on: list = field(default_factory=list)
+    self_claim_at: datetime | None = None  # set when the actor takes or keeps it
+    description_before: str | None = None
+    description_changed: bool = False
+    project: OxydeProject | None = None
+    mentions: _Mentions | None = None
+
+    said: list[str] = field(default_factory=list)
+    ended_intents: list = field(default_factory=list)
+    canceled_intents: list = field(default_factory=list)
+
+    def __post_init__(self):
+        issue = self.issue
+        self.fields = self.asked.model_dump(
+            exclude_unset=True, exclude={"label_ids", "lease_seconds", "status_follows_children", "attest"},
+        )
+        self.final_type = self.final("issue_type")
+        self.follow_children = bool(self.asked.status_follows_children) and self.final_type == IssueType.EPIC
+        self.old_status, self.old_parent_id = issue.status, issue.parent_id
+        self.old_assignee_id, self.was_claimed = issue.assignee_id, issue.claimed_at is not None
+
+    def final(self, name: str):
+        """What `name` will be once this is saved. For the steps before
+        `update` sets the new values on `issue`."""
+        return self.fields.get(name, getattr(self.issue, name))
+
+    @property
+    def moves(self) -> bool:
+        """Does the ticket get another status?"""
+        return self.fields.get("status") is not None and self.fields["status"] != self.old_status
+
+    @property
+    def closes(self) -> bool:
+        return self.moves and self.fields["status"] == IssueStatus.DONE
+
+    def log(self, activity_type: ActivityType, field_name: str, old_value, new_value) -> None:
+        self.activities.append({
+            "issue_id": self.issue.id, "user_id": self.user_id, "activity_type": activity_type,
+            "field_name": field_name, "old_value": old_value, "new_value": new_value,
+        })
+
+    async def rotate(self, trigger: RitualTrigger, intent_id: str | None = None) -> None:
+        self.rotations.append(await RitualService().prepare_ticket_rotation(
+            self.issue.project_id, self.issue.id, trigger, intent_id=intent_id,
+        ))
 
 
 class IssueService:
@@ -626,289 +709,266 @@ class IssueService:
         ROUND_ROBIN rotation lands on the ritual it was blocked on
         (CHT-1405).
         """
-        update_data = issue_in.model_dump(
-            exclude_unset=True, exclude={"label_ids", "lease_seconds", "status_follows_children", "attest"},
+        change = _Change(
+            issue=issue, asked=issue_in, user_id=user_id, is_human=is_human_request,
+            gate_passed=skip_ritual_check, gate_intent_id=gate_intent_id,
         )
-        # Epic status (CHT-1901): a status set by hand pins it; asking for
-        # it to follow the children again unpins it and re-derives below.
-        old_parent_id = issue.parent_id
-        was_open = issue.status not in CLOSED_STATUSES
-        final_type = update_data.get("issue_type", issue.issue_type)
-        follow_children = bool(issue_in.status_follows_children) and final_type == IssueType.EPIC
-        if final_type != IssueType.EPIC and issue.status_pinned:
+        # What is asked for.
+        self._pin_or_follow(change)
+        await self._read_description(change)
+        await self._list_activities(change)
+
+        # What must be true, as far as can be told before the transaction.
+        if change.moves:
+            await self._refuse_move(change)
+        await self._set_lease(change)
+
+        # Read before the transaction: every other writer waits for that.
+        await self._read_whom_to_tell(change)
+
+        change.fields["updated_at"] = datetime.now(timezone.utc)
+        for field_name, value in change.fields.items():
+            setattr(issue, field_name, value)
+
+        async with atomic():
+            if gate_intent_id:
+                await waiting_move.take_move(gate_intent_id)
+            if change.moves:
+                await waiting_move.none_due(issue.id)
+            await self._refuse_if_overtaken(change)
+            await self._write_assignee(change)
+            await self._write(change)
+
+        await self._follow_up(change)
+        if warnings is not None:
+            warnings.extend(change.said)
+
+        # Reload with relations
+        return await issue_lookup.get_by_id(issue.id)
+
+    @staticmethod
+    def _pin_or_follow(change: _Change) -> None:
+        """Epic status (CHT-1901): a status set by hand pins it; asking for
+        it to follow the children again unpins it, and `_follow_up`
+        re-derives it."""
+        if change.final_type != IssueType.EPIC and change.issue.status_pinned:
             # A pin belongs to an epic; one that becomes a task drops it,
             # so becoming an epic again starts by following (PR 2 review 6).
-            update_data["status_pinned"] = False
-        if follow_children:
-            update_data.pop("status", None)
-            update_data["status_pinned"] = False
+            change.fields["status_pinned"] = False
+        if change.follow_children:
+            change.fields.pop("status", None)
+            change.fields["status_pinned"] = False
         elif (
-            final_type == IssueType.EPIC
-            and "status" in update_data
-            and update_data["status"] != issue.status
+            change.final_type == IssueType.EPIC
+            and "status" in change.fields
+            and change.fields["status"] != change.old_status
         ):
-            update_data["status_pinned"] = True
+            change.fields["status_pinned"] = True
 
-        # Decide upfront whether this update will snapshot the
-        # description, against the newest revision rather than the
-        # caller's in-memory row (CHT-1340): the column is written
-        # unconditionally below, so a stale object writing the value a
-        # concurrent edit had already moved away from would otherwise
-        # put the row back without a revision saying so. An issue with
-        # no history (created outside the service) falls back to the row.
-        description_before = await issue_history.recorded_description(issue) if "description" in update_data else None
-        description_changed = (
-            "description" in update_data
-            and update_data["description"] != description_before
+    @staticmethod
+    async def _read_description(change: _Change) -> None:
+        """Decide upfront whether this update will snapshot the
+        description, against the newest revision rather than the
+        caller's in-memory row (CHT-1340): the column is written
+        unconditionally below, so a stale object writing the value a
+        concurrent edit had already moved away from would otherwise
+        put the row back without a revision saying so. An issue with
+        no history (created outside the service) falls back to the row."""
+        if "description" in change.fields:
+            change.description_before = await issue_history.recorded_description(change.issue)
+            change.description_changed = change.fields["description"] != change.description_before
+
+    @staticmethod
+    async def _list_activities(change: _Change) -> None:
+        """What the ticket's history will say, and who is newly assigned."""
+        issue, user_id = change.issue, change.user_id
+        if not user_id:
+            return
+        for field_name, new_value in change.fields.items():
+            if field_name == "status_pinned":
+                continue  # bookkeeping; the status change is the activity
+            old_value = getattr(issue, field_name)
+            if old_value == new_value:
+                continue
+            activity_type = ActivityType.UPDATED
+            if field_name == "status":
+                activity_type = ActivityType.STATUS_CHANGED
+            elif field_name == "priority":
+                activity_type = ActivityType.PRIORITY_CHANGED
+            elif field_name == "assignee_id":
+                activity_type = ActivityType.ASSIGNED if new_value else ActivityType.UNASSIGNED
+                if new_value:
+                    change.new_assignee_id = new_value
+            elif field_name == "sprint_id":
+                activity_type = ActivityType.MOVED_TO_SPRINT if new_value else ActivityType.REMOVED_FROM_SPRINT
+            change.log(activity_type, field_name, activity_value(old_value), activity_value(new_value))
+
+        # Naming the holder of a lapsed claim again changes no field,
+        # but it is a decision: the ticket is theirs on purpose now, and
+        # the history has to say so (CHT-2010).
+        kept = change.fields.get("assignee_id")
+        # raw: the lapsed-claim rule is a subquery on the ticket's history
+        if (
+            kept and kept == issue.assignee_id and issue.status == IssueStatus.TODO
+            and change.final("status") == IssueStatus.TODO
+            and await execute_raw(f"SELECT 1 FROM issues i WHERE i.id = ? AND {ready_rules.LEASE_LAPSED}", [issue.id])
+        ):
+            change.log(ActivityType.ASSIGNED, "assignee_id", kept, kept)
+
+    async def _refuse_move(self, change: _Change) -> None:
+        """Refuse a new status the sprint, the project or a ritual does not
+        allow, the sprint first: a ritual gate refused before it would open
+        an intent whose auto-transition then fails on the same arrears,
+        clearing the intent with the ticket unmoved; and the caller should
+        learn first that no attestation helps until the sprint is closed
+        (CHT-1672). One that is allowed sets or clears `completed_at`."""
+        new_status = change.asked.status
+        if new_status in (IssueStatus.DONE, IssueStatus.CANCELED, IssueStatus.IN_PROGRESS):
+            await sprint_gate.refuse_if_stopped(change.issue.project_id)
+        if new_status in (IssueStatus.IN_PROGRESS, IssueStatus.DONE):
+            project = await OxydeProject.objects.get_or_none(id=change.issue.project_id)
+            if new_status == IssueStatus.IN_PROGRESS:
+                await self._refuse_start(change, project)
+            else:
+                await self._refuse_close(change, project)
+        if change.closes:
+            change.fields["completed_at"] = datetime.now(timezone.utc)
+        elif change.old_status == IssueStatus.DONE:
+            change.fields["completed_at"] = None
+
+    async def _refuse_start(self, change: _Change, project: OxydeProject | None) -> None:
+        """What a ticket must have to go into progress, its claim rituals
+        last. Notes the claims ahead of review and the rotation."""
+        issue = change.issue
+        # Whoever asks, a person included: someone has to take the
+        # label off (CHT-2150) or choose the ticket (CHT-2452)
+        # first. Once the gate is passed, waiting_move.apply
+        # has asked already.
+        if project and not change.gate_passed:
+            await ready_rules.refuse_not_ready(
+                issue, project, change.user_id,
+                change.asked.label_ids if change.asked.label_ids is not None
+                else await ready_rules.label_ids_of(issue.id),
+            )
+        if project and project.require_estimate_on_claim and not change.is_human:
+            if change.final("estimate") is None:
+                raise EstimateRequiredError(
+                    "Estimate is required before claiming issues in this project"
+                )
+        # Not once the gate is passed: that is a cleared intent's
+        # auto-transition, which nothing can answer if it is
+        # refused here (PR #462 review 2).
+        if project and project.require_assignee_on_claim and not change.is_human and not change.gate_passed:
+            if change.final("assignee_id") is None:
+                raise AssigneeRequiredError(
+                    "An assignee is required before claiming issues in this project"
+                )
+        gated = change.gate_passed or await self._check_claim_rituals(
+            issue, change.user_id, change.is_human, claim_on=change.claim_on,
         )
+        # A claim taken up again ahead of its review was counted
+        # for its group the first time.
+        again = bool(change.claim_on) and all(a.claimed_unapproved_at for a in change.claim_on)
+        if gated and not again:
+            await change.rotate(RitualTrigger.TICKET_CLAIM, change.gate_intent_id)
 
-        # Track changes for activity log
-        activities = []
-        # CHT-1250: the new assignee (if this update actually (re)assigns
-        # the issue), who is told in the same transaction. None for
-        # unassignment/no-op/non-human updates.
-        new_assignee_id = None
-        if user_id:
-            for field, new_value in update_data.items():
-                if field == "status_pinned":
-                    continue  # bookkeeping; the status change is the activity
-                old_value = getattr(issue, field)
-                old_cmp = old_value
-                new_cmp = new_value
-                if old_cmp != new_cmp:
-                    activity_type = ActivityType.UPDATED
-                    if field == "status":
-                        activity_type = ActivityType.STATUS_CHANGED
-                    elif field == "priority":
-                        activity_type = ActivityType.PRIORITY_CHANGED
-                    elif field == "assignee_id":
-                        activity_type = (
-                            ActivityType.ASSIGNED if new_value else ActivityType.UNASSIGNED
-                        )
-                        if new_value:
-                            new_assignee_id = new_value
-                    elif field == "sprint_id":
-                        activity_type = (
-                            ActivityType.MOVED_TO_SPRINT
-                            if new_value
-                            else ActivityType.REMOVED_FROM_SPRINT
-                        )
+    async def _refuse_close(self, change: _Change, project: OxydeProject | None) -> None:
+        """What a ticket must have to be done, its rituals last. May file it
+        under the default epic, and notes the rotations."""
+        issue = change.issue
+        if not change.gate_passed:
+            # Claimed ahead of its review (CHT-1379): nobody closes it
+            # until a person has decided, `human_rituals_required` off
+            # or not. No intent is opened: the approval must not close
+            # the ticket by itself. Once the gate is passed,
+            # waiting_move.apply has asked already.
+            undecided = await claim_review.rituals_waiting_on(issue.id)
+            if undecided:
+                raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)
 
-                    activities.append({
-                        "issue_id": issue.id,
-                        "user_id": user_id,
-                        "activity_type": activity_type,
-                        "field_name": field,
-                        "old_value": activity_value(old_value),
-                        "new_value": activity_value(new_value),
-                    })
+        await self._file_under_an_epic(change, project)
 
-            # Naming the holder of a lapsed claim again changes no field,
-            # but it is a decision: the ticket is theirs on purpose now, and
-            # the history has to say so (CHT-2010).
-            kept = update_data.get("assignee_id")
-            # raw: the lapsed-claim rule is a subquery on the ticket's history
-            if (
-                kept and kept == issue.assignee_id and issue.status == IssueStatus.TODO
-                and update_data.get("status", issue.status) == IssueStatus.TODO
-                and await execute_raw(f"SELECT 1 FROM issues i WHERE i.id = ? AND {ready_rules.LEASE_LAPSED}", [issue.id])
+        # Closing a ticket nobody ever claimed must pass its
+        # claim rituals first, the same way issue_start would
+        # (CHT-1672), or a claim gate is bypassed by never
+        # claiming (straight from backlog/todo, or via an ungated
+        # in_review). "Never claimed" is the recorded claim
+        # marker, not the current status: a ticket whose lease
+        # expired back to todo, or that was canceled and
+        # reopened, passed its gate already, and re-checking it
+        # would misfire for a ROUND_ROBIN claim group, whose
+        # selection follows the pointer once the claim intent
+        # has cleared. Not once the gate is passed: the
+        # auto-transition firing here is a cleared CLOSE intent,
+        # which this gate already let open. Canceling is
+        # deliberately not gated: it abandons the work rather
+        # than doing it, charges no budget, and close rituals do
+        # not apply to it either.
+        if issue.claimed_at is None and not change.gate_passed:
+            if await self._check_claim_rituals(
+                issue, change.user_id, change.is_human, error_class=UnclaimedCloseRitualsError,
             ):
-                activities.append({
-                    "issue_id": issue.id, "user_id": user_id, "activity_type": ActivityType.ASSIGNED,
-                    "field_name": "assignee_id", "old_value": kept, "new_value": kept,
-                })
+                await change.rotate(RitualTrigger.TICKET_CLAIM)
+        if change.gate_passed or await self._check_ticket_rituals(issue, change.user_id, change.is_human):
+            await change.rotate(RitualTrigger.TICKET_CLOSE, change.gate_intent_id)
 
-        # Check if status change requires limbo/arrears/ticket ritual checks
-        needs_budget_deduction = False
-        # The ticket-scoped ROUND_ROBIN rotation this transition commits
-        # (CHT-1405): computed here, over the pre-transition issue and only
-        # when a ritual gate was actually consulted (the limbo
-        # auto-transition counts; a human bypass with
-        # human_rituals_required off does not, since nothing gated it),
-        # and written inside the transaction below once the status is saved.
-        rotations = []
-        # The unapproved attestations this claim goes ahead on (CHT-1379).
-        claim_on: list = []
-        if issue_in.status is not None and "status" in update_data:
-            new_status = issue_in.status
-            old_status = issue.status
+    @staticmethod
+    async def _file_under_an_epic(change: _Change, project: OxydeProject | None) -> None:
+        """CHT-1900: a parentless ticket is filed under the default
+        epic; otherwise the close is refused. Before the ritual
+        gates, like the estimate check: an attestation cannot
+        supply a missing epic. A cleared intent's auto-transition
+        still takes the default but is never
+        refused: nothing could answer that refusal."""
+        parent_id = change.final("parent_id")
+        if (
+            not project or not project.require_epic_on_close or change.is_human
+            or change.final_type == IssueType.EPIC or await epics.has_epic_ancestor(parent_id)
+        ):
+            return
+        default_epic_id = await epics.usable_default_epic(project, change.issue.id) if parent_id is None else None
+        if default_epic_id is None:
+            if not change.gate_passed:
+                raise EpicRequiredError(_EPIC_REQUIRED_MESSAGE)
+            return
+        change.fields["parent_id"] = default_epic_id
+        if change.user_id:
+            # One row for the net change, replacing any `_list_activities`
+            # wrote for a parent_id this request sent (PR #462 review 5).
+            change.activities = [a for a in change.activities if a["field_name"] != "parent_id"]
+            change.log(ActivityType.UPDATED, "parent_id", change.old_parent_id, default_epic_id)
 
-            # Sprint limbo/arrears before the ticket-level rituals
-            # (CHT-1672): a ritual gate refused first would open an
-            # intent whose auto-transition then fails on the same
-            # arrears, clearing the intent with the ticket unmoved; and
-            # the caller should learn first that no attestation helps
-            # until the sprint is closed.
-            blocked_statuses = {IssueStatus.DONE, IssueStatus.CANCELED, IssueStatus.IN_PROGRESS}
-            if new_status in blocked_statuses and old_status != new_status:
-                await sprint_gate.refuse_if_stopped(issue.project_id)
-
-            project = None
-            if new_status != old_status and new_status in (IssueStatus.IN_PROGRESS, IssueStatus.DONE):
-                project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-
-            # Then ticket-level rituals (CHT-145)
-            if new_status == IssueStatus.IN_PROGRESS and old_status != IssueStatus.IN_PROGRESS:
-                # Whoever asks, a person included: someone has to take the
-                # label off (CHT-2150) or choose the ticket (CHT-2452)
-                # first. Under skip_ritual_check waiting_move.apply
-                # has asked already.
-                if project and not skip_ritual_check:
-                    await ready_rules.refuse_not_ready(
-                        issue, project, user_id,
-                        issue_in.label_ids if issue_in.label_ids is not None
-                        else await ready_rules.label_ids_of(issue.id),
-                    )
-                if project and project.require_estimate_on_claim and not is_human_request:
-                    estimate_value = update_data.get("estimate", issue.estimate)
-                    if estimate_value is None:
-                        raise EstimateRequiredError(
-                            "Estimate is required before claiming issues in this project"
-                        )
-                # Not under skip_ritual_check: that is a cleared intent's
-                # auto-transition, which nothing can answer if it is
-                # refused here (PR #462 review 2).
-                if (
-                    project and project.require_assignee_on_claim
-                    and not is_human_request and not skip_ritual_check
-                ):
-                    if update_data.get("assignee_id", issue.assignee_id) is None:
-                        raise AssigneeRequiredError(
-                            "An assignee is required before claiming issues in this project"
-                        )
-                gated = skip_ritual_check or await self._check_claim_rituals(
-                    issue, user_id, is_human_request, claim_on=claim_on,
-                )
-                # A claim taken up again ahead of its review was counted
-                # for its group the first time.
-                again = bool(claim_on) and all(a.claimed_unapproved_at for a in claim_on)
-                if gated and not again:
-                    rotations.append(await RitualService().prepare_ticket_rotation(
-                        issue.project_id, issue.id, RitualTrigger.TICKET_CLAIM, intent_id=gate_intent_id,
-                    ))
-
-            if new_status == IssueStatus.DONE and old_status != IssueStatus.DONE and not skip_ritual_check:
-                # Claimed ahead of its review (CHT-1379): nobody closes it
-                # until a person has decided, `human_rituals_required` off
-                # or not. No intent is opened: the approval must not close
-                # the ticket by itself. Under skip_ritual_check
-                # waiting_move.apply has asked already.
-                undecided = await claim_review.rituals_waiting_on(issue.id)
-                if undecided:
-                    raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)
-
-            final_parent_id = update_data.get("parent_id", issue.parent_id)
-            if (
-                new_status == IssueStatus.DONE and old_status != IssueStatus.DONE
-                and project and project.require_epic_on_close and not is_human_request
-                and update_data.get("issue_type", issue.issue_type) != IssueType.EPIC
-                and not await epics.has_epic_ancestor(final_parent_id)
-            ):
-                # CHT-1900: a parentless ticket is filed under the default
-                # epic; otherwise the close is refused. Before the ritual
-                # gates, like the estimate check: an attestation cannot
-                # supply a missing epic. A cleared intent's auto-transition
-                # (skip_ritual_check) still takes the default but is never
-                # refused: nothing could answer that refusal.
-                default_epic_id = (
-                    await epics.usable_default_epic(project, issue.id)
-                    if final_parent_id is None else None
-                )
-                if default_epic_id is None:
-                    if not skip_ritual_check:
-                        raise EpicRequiredError(_EPIC_REQUIRED_MESSAGE)
-                else:
-                    update_data["parent_id"] = default_epic_id
-                    if user_id:
-                        # One row for the net change, replacing any the
-                        # generic loop wrote for a parent_id this request
-                        # sent (PR #462 review 5).
-                        activities = [a for a in activities if a["field_name"] != "parent_id"]
-                        activities.append({
-                            "issue_id": issue.id,
-                            "user_id": user_id,
-                            "activity_type": ActivityType.UPDATED,
-                            "field_name": "parent_id",
-                            "old_value": issue.parent_id,
-                            "new_value": default_epic_id,
-                        })
-
-            if new_status == IssueStatus.DONE and old_status != IssueStatus.DONE:
-                # Closing a ticket nobody ever claimed must pass its
-                # claim rituals first, the same way issue_start would
-                # (CHT-1672), or a claim gate is bypassed by never
-                # claiming (straight from backlog/todo, or via an ungated
-                # in_review). "Never claimed" is the recorded claim
-                # marker, not the current status: a ticket whose lease
-                # expired back to todo, or that was canceled and
-                # reopened, passed its gate already, and re-checking it
-                # would misfire for a ROUND_ROBIN claim group, whose
-                # selection follows the pointer once the claim intent
-                # has cleared. Not under skip_ritual_check: the
-                # auto-transition firing here is a cleared CLOSE intent,
-                # which this gate already let open. Canceling is
-                # deliberately not gated: it abandons the work rather
-                # than doing it, charges no budget, and close rituals do
-                # not apply to it either.
-                if issue.claimed_at is None and not skip_ritual_check:
-                    gated = await self._check_claim_rituals(
-                        issue, user_id, is_human_request, error_class=UnclaimedCloseRitualsError,
-                    )
-                    if gated:
-                        rotations.append(await RitualService().prepare_ticket_rotation(
-                            issue.project_id, issue.id, RitualTrigger.TICKET_CLAIM,
-                        ))
-                gated = skip_ritual_check or await self._check_ticket_rituals(issue, user_id, is_human_request)
-                if gated:
-                    rotations.append(await RitualService().prepare_ticket_rotation(
-                        issue.project_id, issue.id, RitualTrigger.TICKET_CLOSE, intent_id=gate_intent_id,
-                    ))
-
-            if new_status == IssueStatus.DONE and old_status != IssueStatus.DONE:
-                update_data["completed_at"] = datetime.now(timezone.utc)
-                needs_budget_deduction = True
-            elif old_status == IssueStatus.DONE and new_status != IssueStatus.DONE:
-                update_data["completed_at"] = None
-
-        # Claim lease (CHT-1246): grant/extend on self-claim (final
-        # assignee_id == the acting principal, final status IN_PROGRESS --
-        # covers both a fresh claim and a heartbeat re-claim, since
-        # `chaotic issue start` always resends both fields); clear
-        # whenever the issue leaves IN_PROGRESS or is reassigned away
-        # from a self-claim. Computed from the *final* state (update_data
-        # falling back to the issue's current value) so this fires
-        # correctly whether or not this particular PATCH touches
-        # `status` -- an assignee-only reassignment while already
-        # IN_PROGRESS still invalidates a stale lease.
-        final_status = update_data.get("status", issue.status)
-        final_assignee_id = update_data.get("assignee_id", issue.assignee_id)
+    async def _set_lease(self, change: _Change) -> None:
+        """Claim lease (CHT-1246): grant/extend on self-claim (final
+        assignee_id == the acting principal, final status IN_PROGRESS --
+        covers both a fresh claim and a heartbeat re-claim, since
+        `chaotic issue start` always resends both fields); clear
+        whenever the issue leaves IN_PROGRESS or is reassigned away
+        from a self-claim. Computed from the *final* state (the change
+        falling back to the issue's current value) so this fires
+        correctly whether or not this particular PATCH touches
+        `status` -- an assignee-only reassignment while already
+        IN_PROGRESS still invalidates a stale lease."""
+        issue, user_id = change.issue, change.user_id
+        final_assignee_id = change.final("assignee_id")
+        in_progress = change.final("status") == IssueStatus.IN_PROGRESS
         # The claim marker (CHT-1672): stamped the first time the ticket
         # enters in_progress, by whatever path (gated claim, intent
         # auto-transition, human bypass), and cleared only when the claim
         # is undone because its review was rejected (waiting_move.undo_claim).
-        if final_status == IssueStatus.IN_PROGRESS and issue.claimed_at is None:
-            update_data["claimed_at"] = datetime.now(timezone.utc)
-        assignee_touched = "assignee_id" in update_data
-        # Captured before the setattr loop below overwrites the instance:
-        # the CAS predicate must be the value we *read*, not the value we
-        # are about to write.
-        old_assignee_id = issue.assignee_id
-        is_self_claim = (
-            final_status == IssueStatus.IN_PROGRESS
-            and user_id is not None
-            and final_assignee_id == user_id
-        )
-        if is_self_claim:
-            lease_seconds = issue_in.lease_seconds
+        if in_progress and issue.claimed_at is None:
+            change.fields["claimed_at"] = datetime.now(timezone.utc)
+        if in_progress and user_id is not None and final_assignee_id == user_id:
+            lease_seconds = change.asked.lease_seconds
             if lease_seconds is None:
                 lease_seconds = get_settings().default_lease_minutes * 60
-            now = datetime.now(timezone.utc)
-            update_data["lease_expires_at"] = now + timedelta(seconds=lease_seconds)
+            now = change.self_claim_at = datetime.now(timezone.utc)
+            change.fields["lease_expires_at"] = now + timedelta(seconds=lease_seconds)
             # Fast-path claim guard (PR #217 review finding 1): the issue
             # is already held by someone else under a valid lease. The
-            # CAS below is the real serializer -- this just gives the
-            # common sequential case a precise error without burning a
-            # write.
+            # CAS in `_write_assignee` is the real serializer -- this just
+            # gives the common sequential case a precise error without
+            # burning a write.
             if (
                 issue.assignee_id is not None
                 and issue.assignee_id != user_id
@@ -919,8 +979,8 @@ class IssueService:
                     issue.id, issue.identifier, issue.assignee_id,
                 )
         elif (
-            final_status == IssueStatus.IN_PROGRESS
-            and (issue.status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id)
+            in_progress
+            and (issue.status != IssueStatus.IN_PROGRESS or final_assignee_id != issue.assignee_id)
             and issue.issue_type != IssueType.EPIC
             and await self._is_agent(final_assignee_id)
         ):
@@ -934,186 +994,189 @@ class IssueService:
             # length: lease_seconds is the claimer's own choice, and this is
             # not the agent's claim. An epic gets none: its status follows
             # its children, and a lapse would set it by hand (PR #673 review).
-            update_data["lease_expires_at"] = datetime.now(timezone.utc) + timedelta(
+            change.fields["lease_expires_at"] = datetime.now(timezone.utc) + timedelta(
                 seconds=get_settings().default_lease_minutes * 60,
             )
         elif issue.lease_expires_at is not None and (
-            final_status != IssueStatus.IN_PROGRESS or final_assignee_id != old_assignee_id
+            not in_progress or final_assignee_id != issue.assignee_id
         ):
             # A new holder or a status off in_progress ends the lease. The
             # same assignee sent again is no reassignment: it keeps its
             # lease (CHT-2011).
-            update_data["lease_expires_at"] = None
+            change.fields["lease_expires_at"] = None
 
-        # Read before the transaction: every other writer waits for that.
-        project = mentions = None
-        if new_assignee_id or description_changed:
-            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-        if description_changed:
-            mentions = await self._description_mentions(
-                update_data["description"], project, user_id, before=description_before, issue_id=issue.id,
+    async def _read_whom_to_tell(self, change: _Change) -> None:
+        if change.new_assignee_id or change.description_changed:
+            change.project = await OxydeProject.objects.get_or_none(id=change.issue.project_id)
+        if change.description_changed:
+            change.mentions = await self._description_mentions(
+                change.fields["description"], change.project, change.user_id,
+                before=change.description_before, issue_id=change.issue.id,
             )
-        said: list[str] = []
 
-        canceled_intents: list = []
-        ended_intents: list = []
-        was_claimed = issue.claimed_at is not None
-        closing = needs_budget_deduction
-        works_on = update_data.get("status") in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
-        status_changes = update_data.get("status", issue.status) != issue.status
-        # Apply field updates
-        update_data["updated_at"] = datetime.now(timezone.utc)
-        for field, value in update_data.items():
-            setattr(issue, field, value)
+    @staticmethod
+    async def _refuse_if_overtaken(change: _Change) -> None:
+        """In the transaction, before it writes: what was checked before it
+        and somebody else may have changed since."""
+        issue = change.issue
+        if change.fields.get("parent_id"):
+            # The API checked the new parent's project before this
+            # transaction; a move may have taken it elsewhere since
+            # (CHT-2128, PR #676 review I2). The writer lock first, then
+            # the re-read: a move either committed (seen here) or waits.
+            await take_writer_lock()
+            parent_now = await OxydeIssue.objects.filter(id=change.fields["parent_id"]).first()
+            if parent_now is None or parent_now.project_id != issue.project_id:
+                raise ParentProjectChangedError(
+                    "Parent issue does not belong to this project (it was moved or deleted while "
+                    "this issue was being updated)."
+                )
+        works_on = change.fields.get("status") in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
+        if change.closes or (change.was_claimed and works_on):
+            # The checks above read the ticket before this transaction.
+            # A rejection may have undone its claim since, or another
+            # request claimed it ahead of its review (CHT-1379); a
+            # stale write must not carry on the one or close the other.
+            await take_writer_lock()
+            now_row = await OxydeIssue.objects.get_or_none(id=issue.id)
+            if now_row is not None and change.was_claimed and now_row.claimed_at is None:
+                raise ClaimUndoneError(issue.id, issue.identifier, now_row.assignee_id)
+            undecided = await claim_review.rituals_waiting_on(issue.id) if change.closes else []
+            if undecided:
+                raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)
 
-        async with atomic():
-            if gate_intent_id:
-                await waiting_move.take_move(gate_intent_id)
-            if status_changes:
-                await waiting_move.none_due(issue.id)
-            if update_data.get("parent_id"):
-                # The API checked the new parent's project before this
-                # transaction; a move may have taken it elsewhere since
-                # (CHT-2128, PR #676 review I2). The writer lock first, then
-                # the re-read: a move either committed (seen here) or waits.
-                await take_writer_lock()
-                parent_now = await OxydeIssue.objects.filter(id=update_data["parent_id"]).first()
-                if parent_now is None or parent_now.project_id != issue.project_id:
-                    raise ParentProjectChangedError(
-                        "Parent issue does not belong to this project (it was moved or deleted while "
-                        "this issue was being updated)."
-                    )
-            if closing or (was_claimed and works_on):
-                # The checks above read the ticket before this transaction.
-                # A rejection may have undone its claim since, or another
-                # request claimed it ahead of its review (CHT-1379); a
-                # stale write must not carry on the one or close the other.
-                await take_writer_lock()
-                now_row = await OxydeIssue.objects.get_or_none(id=issue.id)
-                if now_row is not None and was_claimed and now_row.claimed_at is None:
-                    raise ClaimUndoneError(issue.id, issue.identifier, now_row.assignee_id)
-                undecided = await claim_review.rituals_waiting_on(issue.id) if closing else []
-                if undecided:
-                    raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)
-            if is_self_claim:
-                # Compare-and-set claim acquisition (PR #217 review
-                # finding 1, same shape as RitualService._approve_atomic):
-                # the assignee write is guarded by "assignee_id is still
-                # what we read it as", so of two concurrent claimants
-                # exactly one wins; the loser matches zero rows, raises,
-                # and this transaction rolls back before any ASSIGNED
-                # activity is written. Also covers heartbeats (predicate
-                # = ourselves) so a re-claim that raced a lease release +
-                # rival claim fails loudly instead of silently stealing.
-                if old_assignee_id == user_id:
-                    claimed = await OxydeIssue.objects.filter(
-                        id=issue.id, assignee_id=old_assignee_id,
-                    ).update(assignee_id=user_id)
-                else:
-                    # A takeover is also conditional on no live lease
-                    # (CHT-2009). An expired lease keeps its assignee, so
-                    # the owner's re-claim writes A -> A and leaves the
-                    # value a rival read in place; the assignee alone
-                    # would let the rival's stale claim overwrite the
-                    # owner's fresh lease. The check and the write are
-                    # one guarded UPDATE.
-                    claimed = await OxydeIssue.objects.filter(
-                        Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lt=now),
-                        id=issue.id, assignee_id=old_assignee_id,
-                    ).update(assignee_id=user_id)
-                if not claimed:
-                    current = await OxydeIssue.objects.get_or_none(id=issue.id)
-                    raise IssueAlreadyClaimedError(
-                        issue.id, issue.identifier,
-                        current.assignee_id if current else None,
-                    )
-            elif assignee_touched:
-                # Every other assignee write is conditional on the value
-                # read too (CHT-1832). The API validated the new assignee,
-                # or exempted it as "the current assignee re-sent", against
-                # that read; if another request has changed the assignee
-                # since, this write would undo it unchecked. Losing rolls
-                # the whole update back before any activity is written.
-                written = await OxydeIssue.objects.filter(
+    @staticmethod
+    async def _write_assignee(change: _Change) -> None:
+        """Write the assignee only over the one that was read, so of two
+        requests at once exactly one wins. The loser matches no row and
+        raises, and the transaction rolls back before any activity is
+        written."""
+        issue, user_id, old_assignee_id = change.issue, change.user_id, change.old_assignee_id
+        if change.self_claim_at is not None:
+            # Compare-and-set claim acquisition (PR #217 review
+            # finding 1, same shape as RitualService._approve_atomic).
+            # Also covers heartbeats (predicate
+            # = ourselves) so a re-claim that raced a lease release +
+            # rival claim fails loudly instead of silently stealing.
+            if old_assignee_id == user_id:
+                claimed = await OxydeIssue.objects.filter(
                     id=issue.id, assignee_id=old_assignee_id,
-                ).update(assignee_id=update_data["assignee_id"])
-                if not written:
-                    current = await OxydeIssue.objects.get_or_none(id=issue.id)
-                    raise AssigneeChangedError(
-                        issue.id, issue.identifier,
-                        current.assignee_id if current else None,
-                    )
-            await issue.save(update_fields=set(update_data.keys()))
-
-            if claim_on:
-                ended_intents = await self._claim_ahead_of_review(issue, user_id, claim_on)
-
-            # The claim / close happened: ticket-scoped ROUND_ROBIN groups
-            # advance to the ritual that gated it, in this transaction
-            # (CHT-1405). Every status transition, the limbo auto-transition
-            # included, comes through here.
-            for rotation in rotations:
-                await RitualService().record_ticket_rotation(rotation)
-
-            # Handle labels via junction table
-            if issue_in.label_ids is not None:
-                await OxydeIssueLabel.objects.filter(issue_id=issue.id).delete()
-                for label_id in dict.fromkeys(issue_in.label_ids):  # once each (CHT-1806)
-                    await OxydeIssueLabel.objects.create(
-                        issue_id=issue.id, label_id=label_id,
-                    )
-
-            # Add activity records
-            for act_data in activities:
-                await OxydeIssueActivity.objects.create(**act_data)
-
-            if description_changed:
-                from app.services.inbox_service import InboxService
-                revision = await issue_history.snapshot_description_revision(issue, user_id)
-                last = await OxydeIssueDescriptionRevision.objects.get_or_none(
-                    issue_id=issue.id, version=revision.version - 1,
+                ).update(assignee_id=user_id)
+            else:
+                # A takeover is also conditional on no live lease
+                # (CHT-2009). An expired lease keeps its assignee, so
+                # the owner's re-claim writes A -> A and leaves the
+                # value a rival read in place; the assignee alone
+                # would let the rival's stale claim overwrite the
+                # owner's fresh lease. The check and the write are
+                # one guarded UPDATE.
+                claimed = await OxydeIssue.objects.filter(
+                    Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lt=change.self_claim_at),
+                    id=issue.id, assignee_id=old_assignee_id,
+                ).update(assignee_id=user_id)
+            if not claimed:
+                current = await OxydeIssue.objects.get_or_none(id=issue.id)
+                raise IssueAlreadyClaimedError(
+                    issue.id, issue.identifier,
+                    current.assignee_id if current else None,
                 )
-                await InboxService().reword_description(issue, last.description if last else description_before)
-                if mentions is not None:
-                    # Those saved since the others were read, so of several
-                    # edits at once that add the same person, one tells them.
-                    since = await OxydeIssueDescriptionRevision.objects.filter(
-                        issue_id=issue.id, version__gt=mentions.seen, version__lt=revision.version,
-                    ).order_by("-version").all()
-                    mentions = replace(mentions, before=[*(r.description for r in since), *mentions.before])
-            if new_assignee_id or mentions is not None:
-                said = await self._tell_whom_it_names(
-                    issue, project, user_id, assignee_id=new_assignee_id, mentions=mentions,
+        elif "assignee_id" in change.fields:
+            # Every other assignee write is conditional on the value
+            # read too (CHT-1832). The API validated the new assignee,
+            # or exempted it as "the current assignee re-sent", against
+            # that read; if another request has changed the assignee
+            # since, this write would undo it unchecked.
+            written = await OxydeIssue.objects.filter(
+                id=issue.id, assignee_id=old_assignee_id,
+            ).update(assignee_id=change.fields["assignee_id"])
+            if not written:
+                current = await OxydeIssue.objects.get_or_none(id=issue.id)
+                raise AssigneeChangedError(
+                    issue.id, issue.identifier,
+                    current.assignee_id if current else None,
                 )
 
-            # Deduct from sprint budget inside transaction (CHT-974 review fix)
-            if needs_budget_deduction:
-                await self._charge_sprint(issue, user_id)
+    async def _write(self, change: _Change) -> None:
+        """The ticket, then all that is saved with it or not at all."""
+        issue, user_id = change.issue, change.user_id
+        await issue.save(update_fields=set(change.fields.keys()))
 
-            # A canceled ticket will never be claimed or closed: an intent
-            # still waiting on its rituals ends here, saying so (CHT-2193).
-            # Canceled again (canceled -> canceled) sweeps too: a ticket
-            # canceled before this rule may still hold one (PR #720 review 1).
-            if update_data.get("status") == IssueStatus.CANCELED:
-                for intent in await OxydeTicketLimbo.objects.filter(
-                    issue_id=issue.id, cleared_at=None,
-                ).all():
-                    await waiting_move.call_off(intent, user_id, reason=TICKET_CANCELED_REASON)
-                    canceled_intents.append(intent)
+        if change.claim_on:
+            change.ended_intents = await self._claim_ahead_of_review(issue, user_id, change.claim_on)
 
-        if claim_on:
+        # The claim / close happened: ticket-scoped ROUND_ROBIN groups
+        # advance to the ritual that gated it, in this transaction
+        # (CHT-1405). Every status transition, the limbo auto-transition
+        # included, comes through here.
+        for rotation in change.rotations:
+            await RitualService().record_ticket_rotation(rotation)
+
+        # Handle labels via junction table
+        if change.asked.label_ids is not None:
+            await OxydeIssueLabel.objects.filter(issue_id=issue.id).delete()
+            for label_id in dict.fromkeys(change.asked.label_ids):  # once each (CHT-1806)
+                await OxydeIssueLabel.objects.create(
+                    issue_id=issue.id, label_id=label_id,
+                )
+
+        for act_data in change.activities:
+            await OxydeIssueActivity.objects.create(**act_data)
+
+        mentions = change.mentions
+        if change.description_changed:
+            from app.services.inbox_service import InboxService
+            revision = await issue_history.snapshot_description_revision(issue, user_id)
+            last = await OxydeIssueDescriptionRevision.objects.get_or_none(
+                issue_id=issue.id, version=revision.version - 1,
+            )
+            await InboxService().reword_description(
+                issue, last.description if last else change.description_before,
+            )
+            if mentions is not None:
+                # Those saved since the others were read, so of several
+                # edits at once that add the same person, one tells them.
+                since = await OxydeIssueDescriptionRevision.objects.filter(
+                    issue_id=issue.id, version__gt=mentions.seen, version__lt=revision.version,
+                ).order_by("-version").all()
+                mentions = replace(mentions, before=[*(r.description for r in since), *mentions.before])
+        if change.new_assignee_id or mentions is not None:
+            change.said = await self._tell_whom_it_names(
+                issue, change.project, user_id, assignee_id=change.new_assignee_id, mentions=mentions,
+            )
+
+        # Deduct from sprint budget inside transaction (CHT-974 review fix)
+        if change.closes:
+            await self._charge_sprint(issue, user_id)
+
+        # A canceled ticket will never be claimed or closed: an intent
+        # still waiting on its rituals ends here, saying so (CHT-2193).
+        # Canceled again (canceled -> canceled) sweeps too: a ticket
+        # canceled before this rule may still hold one (PR #720 review 1).
+        if change.fields.get("status") == IssueStatus.CANCELED:
+            for intent in await OxydeTicketLimbo.objects.filter(
+                issue_id=issue.id, cleared_at=None,
+            ).all():
+                await waiting_move.call_off(intent, user_id, reason=TICKET_CANCELED_REASON)
+                change.canceled_intents.append(intent)
+
+    @staticmethod
+    async def _follow_up(change: _Change) -> None:
+        """What follows once the change is saved: who hears of it, and what
+        it does to the epics round the ticket."""
+        issue, user_id = change.issue, change.user_id
+        if change.claim_on:
             # A synced inbox shows how far such work has got, and first.
             from app.services.inbox_service import InboxService
             await InboxService().touch_safely(
-                issue_id=issue.id, ritual_id__in=[a.ritual_id for a in claim_on],
+                issue_id=issue.id, ritual_id__in=[a.ritual_id for a in change.claim_on],
             )
-        for intent, how in ended_intents:
+        for intent, how in change.ended_intents:
             await waiting_move.announce(
                 issue, user_id, intent.limbo_type, how, extra={"intent_initiator_id": intent.requested_by_id},
             )
 
-        if canceled_intents:
-            for intent in canceled_intents:
+        if change.canceled_intents:
+            for intent in change.canceled_intents:
                 await waiting_move.announce(
                     issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
                     extra={"intent_initiator_id": intent.requested_by_id, "reason": TICKET_CANCELED_REASON},
@@ -1125,25 +1188,20 @@ class IssueService:
         # (CHT-1901); and an epic told to follow its children again, or
         # just made an epic, takes its derived status now.
         rederive = []
-        if "status" in update_data or "parent_id" in update_data:
-            rederive += [old_parent_id, issue.parent_id]
-        if follow_children or ("issue_type" in update_data and final_type == IssueType.EPIC):
+        if "status" in change.fields or "parent_id" in change.fields:
+            rederive += [change.old_parent_id, issue.parent_id]
+        if change.follow_children or ("issue_type" in change.fields and change.final_type == IssueType.EPIC):
             rederive.append(issue.id)
         if rederive:
             await epics.rederive_parents(rederive, user_id)
+        was_open = change.old_status not in CLOSED_STATUSES
         if was_open and issue.status in CLOSED_STATUSES:
             # Closed: a "nothing is left open under it" entry is answered.
             await epics.settle_children_closed(issue.id)
-        if was_open and old_parent_id and issue.parent_id != old_parent_id:
+        if was_open and change.old_parent_id and issue.parent_id != change.old_parent_id:
             # Moving an open ticket away can empty its old parent, and the
             # PATCH response only asks about a close (CHT-1909 review).
-            await epics.notify_children_closed(old_parent_id, user_id, "moved to another parent")
-
-        if warnings is not None:
-            warnings.extend(said)
-
-        # Reload with relations
-        return await issue_lookup.get_by_id(issue.id)
+            await epics.notify_children_closed(change.old_parent_id, user_id, "moved to another parent")
 
     async def _description_mentions(
         self, description: str | None, project, author_id: str | None, *, before: str | None = None,
