@@ -117,7 +117,7 @@ class SessionIdentityError(Exception):
 # One thread lock per process: the stdio MCP server runs tool calls on
 # worker threads that share this module. flock does not exclude threads
 # of one process from each other when they open the lock file separately.
-_thread_lock = threading.Lock()
+_thread_lock = threading.RLock()  # `wake` and `sleep` hold two of these locks at once
 
 
 def mode() -> str:
@@ -412,15 +412,16 @@ def wake(ref: str, *, take_over: bool = False, name: str | None = None) -> dict:
         raise SessionIdentityError(f"{ref} is one session's own identity, not a lasting owner.")
     if os.environ.get(MODE_ENV) is not None and mode() == "off":
         raise SessionIdentityError(f"{MODE_ENV} is off here, so this session cannot wake as an owner.")
-    try:
-        before = _saved()
-    except SessionIdentityError:
-        before = None  # unreadable: waking is how it is put right
     credential, api_url = registrar_settings()
-    session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep", name=name)
-    record = _owner_record(ref, api_url, credential)
-    awake = _scope(record)
-    left = _let_all_go([s for s in _scopes(before) if s != awake], awake)
+    with _changing_owner() as trusted:
+        try:
+            before = _saved() if trusted else None
+        except SessionIdentityError:
+            before = None  # unreadable: waking is how it is put right
+        session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep", name=name)
+        record = _owner_record(ref, api_url, credential)
+        awake = _scope(record)
+        left = _let_all_go([s for s in _scopes(before) if s != awake], awake)
     return {**record, "still_awake": [scope["external_ref"] for scope, _ in left]}
 
 
@@ -434,7 +435,16 @@ def sleep() -> str | None:
     subagent) would otherwise find its key revoked and wake the owner
     again. A key that cannot be revoked is remembered, so running it again
     tries again."""
+    if not os.path.lexists(owner_path()):
+        return None
+    with _changing_owner() as trusted:
+        return _sleep(trusted)
+
+
+def _sleep(trusted: bool) -> str | None:
     try:
+        if not trusted:
+            raise SessionIdentityError(f"{sessions_dir()} was open to others.")
         scopes = _scopes(_saved())
     except SessionIdentityError as exc:
         owner_path().unlink(missing_ok=True)
@@ -452,6 +462,19 @@ def sleep() -> str | None:
             "run `chaotic sleep` again to retry.", status_code=left[0][1].status_code,
         )
     return scopes[0]["external_ref"]
+
+
+@contextmanager
+def _changing_owner():
+    """Held for the whole of a `wake` or a `sleep`, so one that starts
+    during the other (a subagent's) waits for it rather than losing its
+    choice. Yields whether what is already saved may be trusted."""
+    try:
+        trusted = _ensure_dir()
+        with _locked(owner_path()):
+            yield trusted
+    except OSError as exc:
+        raise SessionIdentityError(f"Session identity: cannot use {sessions_dir()} ({exc}). {NO_FALLBACK}") from exc
 
 
 def _scopes(saved: dict | None) -> list[dict]:
@@ -727,8 +750,9 @@ def usable(record: dict | None, ref: str, api_url: str, registrar_fp: str, team_
 
 @contextmanager
 def _locked(path: Path):
-    """This session's registration lock: the thread lock, then an
-    exclusive flock on `<cache>.lock`."""
+    """A lock on one of this session's files (a slot's registrations, or
+    the choice of owner): the thread lock, then an exclusive flock on
+    `<cache>.lock`. The choice's is taken before a slot's, never after."""
     with _thread_lock:
         lock_path = path.with_suffix(".lock")
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)

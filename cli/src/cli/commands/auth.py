@@ -211,6 +211,7 @@ def register(cli):
             raise SystemExit(1)
         _main().set_api_key(key)
         console.print("[green]API key set successfully![/green]")
+        _main().warn_setting_overridden("CHAOTIC_API_KEY", secret=True)
 
     @auth.command("clear-key")
     def auth_clear_key():
@@ -258,6 +259,7 @@ def register(cli):
         credential = user.get("credential")
         if credential:
             lines_markup.append(f"[dim]Signed in with:[/dim] {escape(_credential_label(credential))}")
+        lines_markup.append(f"[dim]Server:[/dim] {m.server_markup()}")
         console.print(Panel("\n".join(lines_markup), title="Current User"))
 
     @auth.command("rename")

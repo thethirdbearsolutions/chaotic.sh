@@ -371,6 +371,8 @@ class TestCommands:
             "tickets": [], "filed": [], "documents": [], "unread_parts": {},
         }
         monkeypatch.setattr(owner_life, "read", lambda client, since, name: life)
+        monkeypatch.setattr(owner_life, "same_name", lambda client, me: self.namesakes)
+        self.namesakes = []
         return lambda *args: CliRunner().invoke(cli, args)
 
     def test_wake_then_sleep(self, run):
@@ -400,3 +402,41 @@ class TestCommands:
     def test_an_old_server_is_pointed_out(self, run, server):
         server.old = True
         assert "too old" in run("wake", OWNER).output
+
+    def test_a_new_owner_is_told_who_has_its_name(self, run):
+        self.namesakes = ["search.6cbc4de0"]
+        first = run("wake", OWNER).output
+        assert "@search.6cbc4de0" in first and "chaotic auth rename" in first
+        # Not on every waking: it has had its say.
+        assert "chaotic auth rename" not in run("wake", OWNER).output
+
+
+def test_a_wake_during_a_sleep_waits_and_keeps_its_choice(server):
+    """A subagent's (CHT-2384). Before, sleep then removed its choice."""
+    import threading
+
+    si.wake(OWNER)
+    woken = threading.Thread(target=lambda: si.wake("app:billing"))
+
+    def meanwhile():
+        server.during_delete = lambda: None
+        woken.start()
+        woken.join(0.3)
+        assert woken.is_alive()  # waiting for the sleep to finish
+
+    server.during_delete = meanwhile
+    assert si.sleep() == OWNER
+    woken.join(10)
+    assert si.active_ref() == "app:billing" and list(server.awake) == ["app:billing"]
+
+
+def test_sleep_and_wake_in_two_processes_wait_for_each_other(server):
+    import fcntl
+    import os
+
+    si.wake(OWNER)
+    with si._changing_owner():
+        fd = os.open(si.owner_path().with_suffix(".lock"), os.O_RDWR)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.close(fd)
