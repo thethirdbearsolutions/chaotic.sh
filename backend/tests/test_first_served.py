@@ -1,7 +1,7 @@
 """CHT-2369: a server says that its database has been served, so that
 `chaotic system upgrade` never puts a backup over what people wrote."""
-from types import contextlib
-import SimpleNamespace
+import contextlib
+from types import SimpleNamespace
 
 import pytest
 
