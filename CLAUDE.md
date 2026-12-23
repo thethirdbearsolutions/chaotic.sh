@@ -139,6 +139,14 @@ smell — treat the following as invariants:
   claim carries no mark and waits for nothing. The mark is
   `ritual_attestations.claimed_unapproved_at`, so it cannot outlive the
   attestation it is about.
+- **An owner can answer a review ritual** (CHT-2456), only where a ritual
+  says so: `rituals.owner_review`, on ticket rituals in `review` mode, off
+  by default, turned on or loosened only by a person signed in to the web
+  app. `wait` asks the ticket's owner (`issues.owner_id`), else whoever
+  reviews that whole part, else a team admin; `pass` lets it through with
+  a note when there never was anybody to ask. Never whoever did the work,
+  and nobody picks their own reviewer. The rules are in
+  `backend/app/services/owner_review.py`.
 
 If a budget number surprises you, reconcile it against *"points from tickets
 closed while this sprint was active (unestimated = 1)"* before suspecting a bug.

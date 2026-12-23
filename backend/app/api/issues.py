@@ -81,6 +81,7 @@ from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
+from app.services.ritual_service import RitualService
 from app.services import waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
@@ -423,10 +424,17 @@ async def _ritual_refusal_detail(
         awaiting, gate = [], []
         pending = e.pending_rituals
     parts = []
+    by_owner = {r.name: " or ".join(r.attestation.asked) for r in rows if r.attestation and r.attestation.asked}
     if unattested:
         parts.append(f"{len(unattested)} unattested ({', '.join(unattested)})")
     if awaiting:
-        parts.append(f"{len(awaiting)} attested, awaiting human approval ({', '.join(awaiting)})")
+        by_human = [
+            f"{r.name}; no owner can answer it: {r.attestation.no_owner_because}" if r.attestation.no_owner_because else r.name
+            for r in rows if r.attestation and r.name not in by_owner
+        ]
+        if by_human:
+            parts.append(f"{len(by_human)} attested, awaiting human approval ({', '.join(by_human)})")
+        parts.extend(f"{name} attested, awaiting {who}, who looks after this part" for name, who in by_owner.items())
     if gate:
         parts.append(f"{len(gate)} gate ritual{'s' if len(gate) != 1 else ''} only a human can complete ({', '.join(gate)})")
     # CHT-1606: a human's rejection is what the caller must fix, so the
@@ -471,22 +479,28 @@ async def _ritual_refusal_detail(
             )
         review = _review_unattested(rows)
         if review:
+            owners_may = any(r.name in review and getattr(r, "owner_review", None) for r in e.rituals)
             # CHT-2133: an agent read a review ritual's sign-off prompt as
             # "wait for a human before you may attest", and stalled. Say
             # how the mechanism works, not what to decide: the attestation
             # is the request, and a human approves or rejects it.
             action += (
                 f" Attesting {', '.join(review)} does not approve it: your note becomes a request, "
-                "and a human approves or rejects it. If the prompt asks whether someone signed "
-                "off, answer that truthfully in the note; it is what the human reviews."
+                f"and {'whoever looks after this part, or a team admin,' if owners_may else 'a human'} approves or "
+                "rejects it. If the prompt asks whether someone signed "
+                "off, answer that truthfully in the note; it is what "
+                f"{'they review' if owners_may else 'the human reviews'}."
             )
     else:
         human = []
-        if awaiting:
+        if len(awaiting) > len(by_owner):
             human.append("approve the attested ones")
         if gate:
             human.append(f"complete the gate ritual{'s' if len(gate) != 1 else ''}")
-        action = f"Nothing more to attest; a human must {' and '.join(human) or 'act'} before {verb}."
+        acts = [f"{who} (or a team admin) must approve {name}" for name, who in by_owner.items()]
+        if human or not acts:
+            acts.append(f"a human must {' and '.join(human) or 'act'}")
+        action = f"Nothing more to attest; {', and '.join(acts)} before {verb}."
     return {
         "error_code": error_code,
         "message": f"{lead}: {'; '.join(parts)}. {action}",
@@ -1637,6 +1651,7 @@ async def _update_issue(
     label_ids = await ready_rules.label_ids_of(issue.id) if issue_in.label_ids is not None else ()
     await authorize(issue_update_actions(issue_in, IssueState.of(issue, label_ids), current_user.id), issue)
     old_status = issue.status
+    old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
     # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
     await _validate_owner(issue_in.owner_id, project, issue.owner_id)
@@ -1716,6 +1731,13 @@ async def _update_issue(
                 "assignee_id": e.assignee_id,
             },
         )
+
+    if (issue.owner_id, issue.assignee_id, issue.status) != old_work:
+        # After the commit: the change stands whether or not they hear of it.
+        try:
+            await RitualService.ask_again(project.id, issue_id=issue.id)
+        except Exception:
+            logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
 
     base = await issue_response(issue)
     # The warnings are the editor's alone: the broadcast sends `base`.
