@@ -83,7 +83,11 @@ class TestValidationExceptionHandlerDirectly:
                     "loc": ["body", "password"],
                     "msg": "String should have at least 8 characters",
                 }
-            ]
+            ],
+            "error": {
+                "message": "password: String should have at least 8 characters",
+                "error_code": "validation_error",
+            },
         }
         assert "supersecretpassword" not in response.body.decode()
 
