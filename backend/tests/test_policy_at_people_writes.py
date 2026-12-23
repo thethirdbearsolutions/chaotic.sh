@@ -1,9 +1,12 @@
 """Agent, key, owner, inbox and account writes ask the credential's
 policy (CHT-2466). Those with one action and no condition a rule could
 put on it are answered before the call."""
+from types import SimpleNamespace
+
 import pytest
 from fastapi.routing import iter_route_contexts
 
+from app.api.idempotency import _digest
 from app.auth.access import actions_of
 from app.auth.actor import get_current_actor
 from app.auth.authorize import PolicyDenied, refuse_by_policy
@@ -74,6 +77,15 @@ async def test_an_idempotency_key_carries_nothing_between_policies(send, client,
     # Nor does the narrower one get the answer that the login got.
     assert (await send(_without("comment.create"), "POST", path, body)).status_code in (403, 422)
     assert len(await OxydeIssueComment.objects.filter(issue_id=test_issue.id).all()) == 1
+
+
+def test_policies_of_one_name_in_two_teams_are_two_policies():
+    def digest(name, team):
+        principal = SimpleNamespace(policy_name=name, policy_team_id=team)
+        request = SimpleNamespace(state=SimpleNamespace(principal=principal), headers={})
+        return _digest(request, "POST", "/x", "", {})
+    assert digest("p", "a") != digest("p", "b")
+    assert digest("write", "a") == digest("write", None)
 
 
 async def test_nor_does_the_key_of_one_change_among_many(send, client, auth_headers, test_issue):  # noqa: F811
