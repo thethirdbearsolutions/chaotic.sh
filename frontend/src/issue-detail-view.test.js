@@ -560,17 +560,128 @@ describe('issue-detail-view', () => {
             await viewIssue('issue-1');
             expect(document.querySelector('.ticket-ask .ticket-gate-note').textContent).toContain('A or B?');
             expect(document.querySelectorAll('.reassign-back-btn')).toHaveLength(1);
-            // On a long ticket the first page is the oldest comments, so
-            // those around the assignment are asked for.
-            api.getComments.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `o-${i}`, author_id: 'u-bob', content: 'old', created_at: '2024-01-01T00:00:00Z' })));
+            // On a long ticket the question can be older than the comments
+            // shown, so those around the assignment are asked for.
+            api.getComments.mockResolvedValueOnce(Array.from({ length: 101 }, (_, i) => ({ id: `o-${i}`, author_id: 'u-bob', content: 'later', created_at: '2024-03-01T00:00:00Z' })));
             api.getCommentsPage = vi.fn().mockResolvedValueOnce([{ id: 'c-2', author_id: 'a-wren', content: 'C or D?', created_at: '2024-02-01T00:00:01Z' }]);
             await viewIssue('issue-1');
-            expect(api.getCommentsPage).toHaveBeenCalledWith('issue-1', { since: '2024-01-31T23:50:00.000Z', limit: 100 });
+            expect(api.getCommentsPage).toHaveBeenCalledWith('issue-1', { since: '2024-01-31T23:50:00.000Z', limit: 1000 });
             expect(document.querySelector('.ticket-ask .ticket-gate-note').textContent).toContain('C or D?');
             canBeAssigned.mockReturnValueOnce(false);
             await viewIssue('issue-1');
             expect(document.querySelector('.reassign-back-btn')).toBeNull();
             setCurrentUser(saved);
+        });
+
+        // CHT-2388: a long ticket shows its newest comments
+        describe('a ticket with many comments', () => {
+            const all = Array.from({ length: 700 }, (_, i) => ({
+                id: `c-${i}`, author_id: 'u-bob', author_name: 'Bob', content: `comment ${i}`,
+                created_at: new Date(Date.UTC(2024, 0, 1, 0, i)).toISOString(),
+            }));
+            const shown = () => [...document.querySelectorAll('.timeline-comment .comment-content')].map(e => e.textContent.trim());
+            const earlier = () => document.querySelector('.timeline-earlier');
+            const press = async () => {
+                actions['show-earlier-comments']({ type: 'click' }, { issueId: 'issue-1' }, earlier());
+                await vi.waitFor(() => expect(earlier()?.getAttribute('aria-busy') || null).toBeNull());
+            };
+            let actions;
+            beforeEach(async () => {
+                const { registerActions } = await import('./event-delegation.js');
+                actions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]), actions);
+                window.scrollTo = vi.fn();
+                api.getComments.mockImplementation(async (_id, limit) => all.slice(-limit));
+            });
+            afterEach(() => api.getComments.mockResolvedValue([]));
+
+            it('shows the newest, and the earlier ones when asked, also after a redraw', async () => {
+                await viewIssue('issue-1');
+                expect(shown()).toHaveLength(100);
+                expect([shown()[0], shown().at(-1)]).toEqual(['comment 600', 'comment 699']);
+                expect(document.querySelector('#comments-section h3').textContent).toContain('newest 100 comments');
+                await press();
+                expect(shown()).toHaveLength(500);
+                await viewIssue('issue-1', false, { refresh: true });
+                expect(shown()).toHaveLength(500);
+                await press();
+                expect(shown()[0]).toBe('comment 0');
+                expect(earlier()).toBeNull();
+                expect(document.querySelector('#comments-section h3').textContent).toContain('· 700 comments');
+            });
+
+            it('offers the button again when they could not be loaded', async () => {
+                await viewIssue('issue-1');
+                api.getComments.mockRejectedValueOnce(new Error('down'));
+                await press();
+                expect(shown()).toHaveLength(100);
+                expect(earlier().hasAttribute('aria-busy')).toBe(false);
+            });
+
+            /** Hold the next comments request until the returned function is called. */
+            const hold = () => {
+                let go;
+                api.getComments.mockImplementationOnce((_id, limit) => new Promise(r => { go = () => r(all.slice(-limit)); }));
+                return () => go();
+            };
+            const click = () => actions['show-earlier-comments']({ type: 'click' }, { issueId: 'issue-1' }, earlier());
+
+            it('keeps them when a redraw that began before lands after', async () => {
+                await viewIssue('issue-1');
+                const answer = hold();
+                const redraw = viewIssue('issue-1', false, { refresh: true });
+                await press();
+                expect(shown()).toHaveLength(500);
+                answer();
+                await redraw;
+                expect(shown()).toHaveLength(500);
+            });
+
+            it('adds them when the page was drawn again while they loaded', async () => {
+                await viewIssue('issue-1');
+                const answer = hold();
+                earlier().focus();
+                click();
+                await viewIssue('issue-1', false, { refresh: true });
+                expect(shown()).toHaveLength(100);
+                answer();
+                await vi.waitFor(() => expect(shown()).toHaveLength(500));
+                expect(document.activeElement.textContent).toContain('comment 600');
+            });
+
+            it('starts at the same comment when new ones arrive', async () => {
+                await viewIssue('issue-1');
+                const newer = Array.from({ length: 5 }, (_, i) => ({ ...all.at(-1), id: `n-${i}`, content: `new ${i}`, created_at: `2024-06-01T00:00:0${i}Z` }));
+                api.getComments.mockImplementation(async (_id, limit) => [...all, ...newer].slice(-limit));
+                await viewIssue('issue-1', false, { refresh: true });
+                expect([shown()[0], shown().at(-1), shown().length]).toEqual(['comment 600', 'new 4', 105]);
+            });
+
+            it('leaves the focus in the comment box, and moves its own to where you were', async () => {
+                await viewIssue('issue-1');
+                const box = document.getElementById('new-comment');
+                const answer = hold();
+                click();
+                box.focus();
+                answer();
+                await vi.waitFor(() => expect(shown()).toHaveLength(500));
+                expect(document.activeElement).toBe(box);
+                expect(document.getElementById('timeline-live').textContent).toBe('400 earlier comments loaded above');
+                earlier().focus();
+                await press();
+                expect(document.activeElement.textContent).toContain('comment 200');
+            });
+
+            it('says nothing on another page when they could not be loaded', async () => {
+                await viewIssue('issue-1');
+                showApiError.mockClear();
+                let fail;
+                api.getComments.mockImplementationOnce(() => new Promise((_, no) => { fail = no; }));
+                click();
+                document.getElementById('issue-detail-view').classList.add('hidden');
+                fail(new Error('down'));
+                await new Promise(r => setTimeout(r, 0));
+                expect(showApiError).not.toHaveBeenCalled();
+            });
         });
 
         // CHT-2158: Back to /issue/APP-5 (no ?project=) after switching projects
@@ -841,7 +952,7 @@ describe('issue-detail-view', () => {
             await viewIssue('issue-1');
 
             expect(api.getIssue).toHaveBeenCalledWith('issue-1');
-            expect(api.getComments).toHaveBeenCalledWith('issue-1');
+            expect(api.getComments).toHaveBeenCalledWith('issue-1', 101);
             expect(api.getActivities).toHaveBeenCalledWith('issue-1', 0, 500);
         });
 

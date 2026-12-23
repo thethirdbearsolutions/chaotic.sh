@@ -185,7 +185,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/auth/login
         * Login
-        * Login and get access token.  401 \&quot;Incorrect email or password\&quot; for a wrong address or password. An agent&#39;s address (&#x60;&#x60;agent-&lt;uuid&gt;@agent.local&#x60;&#x60; or &#x60;&#x60;session-&lt;hex&gt;@agent.local&#x60;&#x60;) gets 401 &#x60;&#x60;agent_uses_api_key&#x60;&#x60; instead, decided on the address&#39;s shape alone: agents sign in with an API key, never a password (CHT-2195).
+        * Login and get access token.  401 \&quot;Incorrect email or password\&quot; for a wrong address or password. An agent&#39;s address (&#x60;&#x60;agent-&lt;uuid&gt;@agent.local&#x60;&#x60; or &#x60;&#x60;session-&lt;hex&gt;@agent.local&#x60;&#x60;) gets 401 &#x60;&#x60;agent_uses_api_key&#x60;&#x60; instead, decided on the address&#39;s shape alone: agents sign in with an API key, never a password (CHT-2195).  429 &#x60;&#x60;sign_in_rate_limited&#x60;&#x60; (Retry-After) after too many failures in an hour, even with the right password: past &#x60;&#x60;SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR&#x60;&#x60; (default 30) from one source address, or &#x60;&#x60;SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR&#x60;&#x60; (default 50) at one account from anywhere. It says nothing about whether the account exists. A successful sign-in sets a cookie for that account; a sign-in that brings it back is held to a cap of its own instead, so strangers cannot keep a browser out that has signed in (CHT-2349).
          * @param userLogin  
          * @return Token
         */

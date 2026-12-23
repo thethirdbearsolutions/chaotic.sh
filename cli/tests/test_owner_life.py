@@ -103,3 +103,24 @@ def test_an_unreadable_profile_does_not_undo_waking():
     life = owner_life.read(Busy(), None, "Search")
     assert life["me"]["name"] == "Search"
     assert owner_life.lines(life) == ["", "Could not read your profile: busy"]
+
+
+def test_same_name_lists_other_active_agents():
+    agents = [
+        {"id": "me", "name": "Search", "mention_handle": "search.1", "is_active": True},
+        {"id": "a", "name": "sear ch", "mention_handle": "search.2", "is_active": True},
+        {"id": "b", "name": "Search", "mention_handle": None, "is_active": False},
+        {"id": "c", "name": "Billing", "mention_handle": "billing", "is_active": True},
+    ]
+
+    class Team(Client):
+        def get_team_agents(self, team_id):
+            assert team_id == "team-1"
+            return agents
+
+    class Busy(Client):
+        def get_team_agents(self, team_id):
+            raise APIError("busy", status_code=503)
+
+    assert owner_life.same_name(Team(), ME) == [{"id": "a", "handle": "search.2"}]
+    assert owner_life.same_name(Busy(), ME) == [] == owner_life.same_name(Team(), {"id": "me", "name": "Search"})

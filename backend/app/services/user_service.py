@@ -756,7 +756,7 @@ class UserService:
                 )
             for agent in agents:
                 await agent_service._retire_identities(agent.id)
-                await TeamService().void_privileged_invitations_sent_by(agent.id)  # CHT-1504
+                await TeamService().void_privileged_invitations_sent_by(agent.id, actor_id=agent.id)  # CHT-1504
                 await OxydeAPIKey.objects.filter(principal_user_id=agent.id).delete()
                 await agent.delete()
             # Each team's log says what the account took with it (CHT-1843).

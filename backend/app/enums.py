@@ -145,10 +145,13 @@ class TeamActivityAction(str, Enum):
     whole, actor the owner who handed it on, target the new owner; the
     two role changes it makes are logged as ROLE_CHANGED rows beside it,
     so that ``action=role_changed`` lists every change of role.
-    INVITATION_INVALIDATED (CHT-1868) is an owner invitation voided when
-    its accept was refused because its sender is no longer an owner of
-    the team, actor and target the account that tried to accept it; it
-    stays in the table with status EXPIRED. An invitation expiring with
+    INVITATION_INVALIDATED (CHT-1868) is an admin or owner invitation
+    voided because its sender may no longer send it: when they are
+    removed or given a lower role (CHT-2374, actor whoever did it), when
+    their account is deleted (actor that account), or when its accept was
+    refused for that reason (actor and target the account that tried to
+    accept it). It stays in
+    the table with status EXPIRED. An invitation expiring with
     time is not logged.
     """
     MEMBER_ADDED = "member_added"

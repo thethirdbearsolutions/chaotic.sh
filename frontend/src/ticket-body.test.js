@@ -216,6 +216,39 @@ describe('renderTimeline', () => {
     });
 });
 
+describe('renderTimeline with older comments left out (CHT-2388)', () => {
+    const comments = [{ id: 'c', author_name: 'Bob', content: 'hello', created_at: '2026-01-10T00:00:00Z' }];
+    const at = (day, field_name) => ({ activity_type: 'ritual_rejected', field_name, user_name: 'Ada', created_at: `2026-01-${day}T00:00:00Z` });
+    const draw = (extra) => dom(renderTimeline({ comments, activities: [at('12', 'later'), at('05', 'before')], issueId: 'i1', ...extra }, fmt));
+
+    it('starts at the first comment shown, with a way to earlier ones', () => {
+        // The activity loaded reaches past the first comment: no gap to tell of.
+        const el = draw({ moreComments: true, activitiesTruncated: true });
+        expect(el.querySelector('.timeline').textContent).toContain('later');
+        expect(el.querySelector('.timeline').textContent).not.toContain('before');
+        expect(el.querySelector('.timeline-earlier').textContent).toBe('Show earlier comments');
+        expect(el.querySelector('.timeline-truncated')).toBeNull();
+    });
+
+    it('says so when the activity loaded stops short of the first comment', () => {
+        const el = draw({ moreComments: true, activitiesTruncated: true, activities: [at('12', 'later')] });
+        expect(el.querySelector('.timeline-truncated')).not.toBeNull();
+    });
+
+    it('keeps an attestation still waiting for review, however old', () => {
+        const el = draw({ moreComments: true, activities: [], ritualStatus: { pending_rituals: [
+            { name: 'pr-review', attestation: { note: 'Please look', attested_by_name: 'Ada', attested_at: '2026-01-02T00:00:00Z' } },
+        ], completed_rituals: [] } });
+        expect(el.querySelector('.timeline').textContent).toContain('Please look');
+    });
+
+    it('shows everything when it has every comment', () => {
+        const el = draw();
+        expect(el.querySelector('.timeline').textContent).toContain('before');
+        expect(el.querySelector('.timeline-earlier')).toBeNull();
+    });
+});
+
 describe('foldRuns (CHT-2093)', () => {
     const ev = n => ({ html: `<li class="timeline-event">e${n}</li>`, fold: true });
     const c = n => ({ html: `<li class="comment">c${n}</li>`, fold: false });

@@ -881,8 +881,92 @@ let viewIssueNavigationId = 0;
 // endpoint defaults to 50, which dropped older events once comments and
 // attestations went into one stream (PR #527 review I1).
 const ACTIVITY_PAGE = 500;
-// What the server returns when no limit is asked for.
+// How many of the newest comments a ticket opens with, and how many more
+// each "Show earlier comments" adds (CHT-2388).
 const COMMENT_PAGE = 100;
+const EARLIER_PAGE = 400;
+// Asked for on top of what is shown when the page is drawn again, for what
+// has arrived meanwhile.
+const COMMENT_SLACK = 50;
+// The most the server gives from a point in time on.
+const COMMENTS_SINCE_MAX = 1000;
+// The timeline on the page: its issue, the comments it shows, whether there
+// are older ones, and how to draw it with others.
+let timelineShown = { issueId: null, comments: [], more: false, draw: null };
+let loadingEarlierFor = null;
+
+/**
+ * The newest `limit` comments in time order, and whether there are older
+ * ones. With `from`, they start at that comment instead: the page keeps its
+ * first comment while new ones arrive, so nothing you read moves.
+ */
+async function loadComments(issueId, limit, from = null) {
+    // One more than is shown tells whether there are any.
+    const page = await api.getComments(issueId, limit + 1);
+    // Attestations reach the timeline as activity events (CHT-2021), so
+    // their notes are not merged in here.
+    const sorted = [...page].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    const over = sorted.length > limit;
+    const first = from ? sorted.findIndex(c => c.id === from) : -1;
+    if (first >= 0) return { comments: sorted.slice(first), more: first > 0 || over };
+    return { comments: over ? sorted.slice(-limit) : sorted, more: over };
+}
+
+/** `newer`, preceded by what `older` has from before it. */
+function joinComments(older, newer) {
+    const at = older.comments.findIndex(c => c.id === newer.comments[0]?.id);
+    return at > 0
+        ? { comments: [...older.comments.slice(0, at), ...newer.comments], more: older.more }
+        : newer;
+}
+
+/** Add older comments above the ones shown, which stay where they are. */
+async function showEarlierComments(issueId) {
+    if (timelineShown.issueId !== issueId || loadingEarlierFor === issueId) return;
+    loadingEarlierFor = issueId;
+    const open = () => timelineShown.issueId === issueId && isDetailOnScreen() && !!document.querySelector('.timeline-earlier');
+    const button = document.querySelector('.timeline-earlier');
+    const pressedFocused = !!button?.contains(document.activeElement);
+    button?.setAttribute('aria-busy', 'true');
+    try {
+        const older = await loadComments(issueId, timelineShown.comments.length + EARLIER_PAGE);
+        if (!open()) return;
+        // The page may have been drawn again meanwhile: add to what it
+        // shows now.
+        const before = timelineShown.comments;
+        const joined = joinComments(older, timelineShown);
+        Object.assign(timelineShown, joined);
+        const section = document.getElementById('comments-section');
+        // On the button still, or dropped by a redraw that replaced it.
+        const hadFocus = section.querySelector('.timeline-earlier').contains(document.activeElement)
+            || (pressedFocused && document.activeElement === document.body);
+        // What you opened stays open. Older items only come before the ones
+        // shown, so count from the end.
+        const folds = () => [...document.querySelectorAll('#comments-section details')].reverse();
+        const opened = folds().map(d => d.open);
+        const fromEnd = document.documentElement.scrollHeight - window.scrollY;
+        section.outerHTML = timelineShown.draw(joined);
+        folds().forEach((d, i) => { if (i < opened.length) d.open = opened[i]; });
+        window.scrollTo(0, document.documentElement.scrollHeight - fromEnd);
+        const added = joined.comments.length - before.length;
+        const live = document.getElementById('timeline-live');
+        if (live) live.textContent = `${added} earlier ${added === 1 ? 'comment' : 'comments'} loaded above`;
+        // Only the button's own focus moves: to the comment you were at.
+        if (hadFocus) {
+            const at = [...document.querySelectorAll('#comments-section .timeline-comment')].at(-before.length);
+            if (at) {
+                at.tabIndex = -1;
+                at.focus({ preventScroll: true });
+            }
+        }
+    } catch (e) {
+        if (open()) showApiError('load earlier comments', e);
+        else console.error('Failed to load earlier comments:', e);
+    } finally {
+        loadingEarlierFor = null;
+        document.querySelector('.timeline-earlier')?.removeAttribute('aria-busy');
+    }
+}
 
 /**
  * Leaving the detail (the router calls this before every view change)
@@ -1144,9 +1228,11 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         // the whole detail view. Isolate it like documents.js's viewDocument()
         // does, and surface a small notice in the comments section instead.
         let commentsLoadFailed = false;
-        const [issue, comments, activities, subIssues, relations, ritualStatus, attachments, linkedDocuments] = await Promise.all([
+        // Redrawing the page starts at the same comment as before.
+        const kept = !switching && timelineShown.issueId === issueId ? timelineShown : null;
+        const [issue, loadedComments, activities, subIssues, relations, ritualStatus, attachments, linkedDocuments] = await Promise.all([
             api.getIssue(issueId),
-            api.getComments(issueId).catch(e => { console.error('Failed to load comments:', e); commentsLoadFailed = true; return []; }),
+            loadComments(issueId, kept?.comments.length ? kept.comments.length + COMMENT_SLACK : COMMENT_PAGE, kept?.comments[0]?.id).catch(e => { console.error('Failed to load comments:', e); commentsLoadFailed = true; return { comments: [], more: false }; }),
             api.getActivities(issueId, 0, ACTIVITY_PAGE),
             api.getSubIssues(issueId),
             api.getRelations(issueId),
@@ -1158,22 +1244,18 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             api.getIssueDocuments(issueId).catch(e => { console.error('Failed to load linked documents:', e); return null; }),
         ]);
 
-        // Comments in time order. Attestations reach the timeline as
-        // activity events (CHT-2021), so their notes are not merged in here.
-        const allComments = [...comments].sort((a, b) =>
-            new Date(a.created_at) - new Date(b.created_at)
-        );
-
         const assigner = assignedToMeBy(issue, activities, getCurrentUser()?.id, activities.length >= ACTIVITY_PAGE);
         // Fetch parent issue and sprints in parallel (both depend on issue data)
         const secondaryFetches = [
             issue.parent_id ? api.getIssue(issue.parent_id) : Promise.resolve(null),
             api.getSprints(issue.project_id).catch(e => { console.error('Failed to load sprints:', e); return []; }),
-            // The first page of comments is the oldest ones: on a long
-            // ticket, get those around the assignment for the question.
-            assigner && comments.length >= COMMENT_PAGE
-                ? api.getCommentsPage(issueId, { since: askedFrom(assigner, issue), limit: COMMENT_PAGE }).catch(e => { console.error('Failed to load the question:', e); return []; })
-                : Promise.resolve(allComments),
+            // The question can be older than the comments shown: get those
+            // around the assignment. Your answer can be in either.
+            assigner && loadedComments.more
+                ? api.getCommentsPage(issueId, { since: askedFrom(assigner, issue), limit: COMMENTS_SINCE_MAX })
+                    .then(around => [...around, ...loadedComments.comments])
+                    .catch(e => { console.error('Failed to load the question:', e); return loadedComments.comments; })
+                : Promise.resolve(loadedComments.comments),
         ];
         const [parentIssue, projectSprints, recentComments] = await Promise.all(secondaryFetches);
 
@@ -1243,6 +1325,19 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         // for another team's issue, let the server say.
         const giver = assigner && (!project || canBeAssigned(assigner.id)) ? assigner : null;
         const ask = askWith(giver, issue, recentComments, getCurrentUser()?.id);
+        const drawTimeline = (loaded) => renderTimeline({
+            comments: loaded.comments, moreComments: loaded.more, activities, ritualStatus, commentsLoadFailed, issueId: issue.id,
+            gateRitualName: gateFocusRitual(ritualStatus, { canAct: canApproveAttestations() })?.name || null,
+            activitiesTruncated: activities.length >= ACTIVITY_PAGE,
+        }, {
+            formatText: (a) => formatActivityText(a, {
+                identifierOf: (id) => (id === issue.parent_id ? issue.parent_identifier : undefined),
+            }),
+            formatActor: formatActivityActor,
+        });
+        // Earlier comments may have been added while this was loading.
+        const shownComments = kept && timelineShown === kept ? joinComments(kept, loadedComments) : loadedComments;
+        timelineShown = { issueId: issue.id, ...shownComments, draw: drawTimeline };
         const currentSprint = issue.sprint_id ? projectSprints.find(s => s.id === issue.sprint_id) : null;
 
         // Compute prev/next navigation from the list the user actually
@@ -1319,16 +1414,8 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
 
                     ${renderRelatedWork(issue, subIssues, relations, { formatEstimate, documents: linkedDocuments })}
 
-                    ${renderTimeline({
-                        comments: allComments, activities, ritualStatus, commentsLoadFailed, issueId: issue.id,
-                        gateRitualName: gateFocusRitual(ritualStatus, { canAct: canApproveAttestations() })?.name || null,
-                        activitiesTruncated: activities.length >= ACTIVITY_PAGE,
-                    }, {
-                        formatText: (a) => formatActivityText(a, {
-                            identifierOf: (id) => (id === issue.parent_id ? issue.parent_identifier : undefined),
-                        }),
-                        formatActor: formatActivityActor,
-                    })}
+                    ${drawTimeline(shownComments)}
+                    <div id="timeline-live" class="sr-only" role="status" aria-live="polite"></div>
 
                     <form class="comment-form comment-form-sticky" data-action="save-comment" data-issue-id="${escapeAttr(issue.id)}">
                         <div class="comment-box">
@@ -2089,6 +2176,9 @@ registerActions({
             btn.textContent = 'Retrying…';
         }
         viewIssueByPath(data.ref);
+    },
+    'show-earlier-comments': (event, data) => {
+        if (event.type === 'click') showEarlierComments(data.issueId);
     },
     'retry-issue-comments': (_event, data) => {
         // Simplest correct fix (CHT-1224, mirrors documents.js's
