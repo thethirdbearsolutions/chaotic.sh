@@ -103,4 +103,16 @@ describe('the outbox', () => {
         expect(box.save([change('y')], true)).toBe(true);
         expect(await found(createOutbox('ada', { full }))).toEqual(['y']);
     });
+    it('forgets the marks of lists taken long ago', async () => {
+        vi.useFakeTimers();
+        createOutbox('ada', { full }).save([change('x')], true);
+        const next = createOutbox('ada', { full });
+        await next.take((log) => { next.save(log); });
+        const marks = () => Object.keys(localStorage).filter((k) => k.includes('taken')).length;
+        expect(marks()).toBe(1);
+        vi.setSystemTime(Date.now() + 31 * 86400_000);
+        await createOutbox('ada', { full }).take(() => {});
+        expect(marks()).toBe(0);
+        vi.useRealTimers();
+    });
 });
