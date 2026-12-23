@@ -199,8 +199,7 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
         self._frame.rollback = bool(rollback)
 
 
-# What run_to_end's cancelled callers left running (dispatches, above
-# all), kept referenced until it finishes.
+# What run_to_end is running, kept referenced until it finishes.
 _detached: set[asyncio.Task] = set()
 
 # One for each transaction that is committing or rolling back: cancelled,
@@ -220,15 +219,13 @@ async def _dispatch(events: list[tuple[str, Any, Any]]) -> None:
 
 async def run_to_end(work: Coroutine[Any, Any, None]) -> None:
     """Await ``work`` in a task of its own. Cancelled, the caller stops
-    waiting at once, but ``work`` still runs to its end, and shutdown
-    waits for it (``drain_detached``)."""
+    waiting at once, but ``work`` still runs to its end. Shutdown waits
+    for it from its start (``drain_detached``), whether or not the caller
+    is ever cancelled: the caller may itself be cleaning up after a
+    cancellation, and a shutdown sends only one."""
     task = asyncio.ensure_future(work)
-    try:
-        await asyncio.shield(task)
-    except asyncio.CancelledError:
-        if not task.done():
-            _detach(task)
-        raise
+    _detach(task)
+    await asyncio.shield(task)
 
 
 def _detach(task: asyncio.Task) -> None:

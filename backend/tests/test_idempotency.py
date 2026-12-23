@@ -782,12 +782,10 @@ class TestCancelled:
     """A request cancelled at any point leaves nothing that holds up its
     resend (CHT-2435)."""
 
-    async def _cancelled(self, client, headers, issue, entered: asyncio.Event, times: int = 1) -> None:
+    async def _cancelled(self, client, headers, issue, entered: asyncio.Event) -> None:
         task = asyncio.ensure_future(_comment(client, headers, issue, key="k-1"))
         await asyncio.wait_for(entered.wait(), 5)
-        for _ in range(times):
-            task.cancel()
-            await asyncio.sleep(0)
+        task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         await drain_detached()
@@ -827,12 +825,47 @@ class TestCancelled:
             await self._cancelled(client, auth_headers, test_issue, entered)
         await self._resend_goes_through(client, auth_headers, test_issue)
 
-    @pytest.mark.parametrize("times", [1, 2, 3, 6, 12])
-    async def test_during_the_write_and_again_during_the_release(self, client, auth_headers, test_issue, times):
-        entered = asyncio.Event()
-        with _slow_comment(entered, 5, before_write=False):
-            await self._cancelled(client, auth_headers, test_issue, entered, times)
+    @pytest.mark.parametrize("again", [False, True])
+    async def test_during_the_write(self, client, auth_headers, test_issue, again):
+        """And a second time, while the claim is being released."""
+        entered, releasing = asyncio.Event(), asyncio.Event()
+        original = idempotency._release
+
+        async def release(claim):
+            releasing.set()
+            await asyncio.sleep(0.01)
+            return await original(claim)
+
+        with _slow_comment(entered, 5, before_write=False), patch.object(idempotency, "_release", release):
+            task = asyncio.ensure_future(_comment(client, auth_headers, test_issue, key="k-1"))
+            await asyncio.wait_for(entered.wait(), 5)
+            task.cancel()
+            await asyncio.wait_for(releasing.wait(), 5)
+            if again:
+                task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await drain_detached()
         await self._resend_goes_through(client, auth_headers, test_issue)
+
+    async def test_a_shutdown_waits_for_the_release(self, client, auth_headers, test_issue):
+        """A shutdown cancels each request once and does not wait for it,
+        then drains and closes the pool: the drain alone must do."""
+        entered = asyncio.Event()
+
+        async def slow_sweep() -> None:
+            entered.set()
+            await asyncio.sleep(5)
+
+        with patch.object(idempotency, "_maybe_sweep", slow_sweep):
+            task = asyncio.ensure_future(_comment(client, auth_headers, test_issue, key="k-1"))
+            await asyncio.wait_for(entered.wait(), 5)
+            task.cancel()
+            await asyncio.sleep(0)  # the cancellation arrives, no more
+            await drain_detached()
+            assert await OxydeIdempotencyRecord.objects.count() == 0
+            with pytest.raises(asyncio.CancelledError):
+                await task
 
     async def test_a_cancelled_resend_leaves_the_first_one_s_claim(self, client, auth_headers, test_user, test_issue):
         """Its own token never held the key, so it releases nothing."""
