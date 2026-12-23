@@ -610,7 +610,7 @@ class IssueService:
                 team_id=project.team_id if project else None,
             )
 
-    async def _intent_is_stale(self, intent: "OxydeTicketLimbo") -> bool:
+    async def intent_is_stale(self, intent: "OxydeTicketLimbo") -> bool:
         """Whether an open intent has outlived its TTL and can be taken
         over by a different principal (CHT-1326).
 
@@ -743,7 +743,7 @@ class IssueService:
           they can be told to attest, same as before).
         * `(None, None)` — no open intent.
         * `(None, intent)` — a DIFFERENT principal's intent was stale
-          (see `_intent_is_stale`) and has been canceled in-transaction
+          (see `intent_is_stale`) and has been canceled in-transaction
           (CHT-1326); the caller may open a fresh intent and must
           broadcast INTENT_CANCELED after commit.
 
@@ -773,7 +773,7 @@ class IssueService:
         # exclusive lock; a stale one (abandoned after its initiating
         # request failed — the CHT-1326 stranding trap) is canceled so
         # the new principal can proceed.
-        if not allow_takeover or not await self._intent_is_stale(intent):
+        if not allow_takeover or not await self.intent_is_stale(intent):
             raise IntentInFlightError(
                 issue_id=issue_id,
                 # The wire form, like every other enum field (CHT-1353):
@@ -1021,6 +1021,17 @@ class IssueService:
                 ritual=ritual, issue=issue, project=project,
                 requested_by_name=requester_name, requested_by_id=requester_id,
             )
+
+    async def end_held_intent(self, issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, user_id: str) -> None:
+        """Record the end of an intent whose last ritual was attested in
+        the request that also moves the ticket (CHT-1472): cleared when it
+        asked for ``new_status``, else canceled. Its row is stamped."""
+        asked = IssueStatus.IN_PROGRESS if intent.limbo_type == LimboType.CLAIM else IssueStatus.DONE
+        met = intent.requested_by_id == user_id and asked == new_status
+        await self._emit_intent_event(
+            issue, user_id, intent.limbo_type,
+            ActivityType.INTENT_CLEARED if met else ActivityType.INTENT_CANCELED,
+        )
 
     async def _record_intent_activity(
         self, issue, user_id: str, limbo_type: "LimboType",

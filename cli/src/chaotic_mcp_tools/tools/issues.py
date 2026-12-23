@@ -72,6 +72,10 @@ def _attest_field(attest: dict[str, str] | None) -> dict:
     return {"attest": attest} if attest else {}
 
 
+def _without_nulls(answer: dict, *keys: str) -> dict:
+    return {k: v for k, v in answer.items() if v is not None or k not in keys}
+
+
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
@@ -618,9 +622,7 @@ async def issue_update(
     updated = await backend.update_issue(iss["id"], **fields)
     # What a close left open (CHT-1901, CHT-1884): kept when present,
     # dropped when null so an ordinary update's output is unchanged.
-    for key in ("parent_prompt", "open_children", "attested"):
-        if key in updated and updated[key] is None:
-            updated = {k: v for k, v in updated.items() if k != key}
+    updated = _without_nulls(updated, "parent_prompt", "open_children", "attested", "awaiting_approval")
     return await _with_estimate_warning(
         backend, _without_empty_warnings(updated), iss.get("project_id"), estimate,
     )
@@ -923,8 +925,7 @@ async def issue_start(
     if lease_seconds is not None:
         fields["lease_seconds"] = int(lease_seconds)
     started = await backend.update_issue(iss["id"], **fields)
-    if started.get("attested", "") is None:
-        started = {k: v for k, v in started.items() if k != "attested"}
+    started = _without_nulls(started, "attested", "awaiting_approval")
     return {**started, **await _quota(backend, iss.get("project_id"))}
 
 

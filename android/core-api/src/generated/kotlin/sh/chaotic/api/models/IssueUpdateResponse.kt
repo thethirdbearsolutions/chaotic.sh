@@ -77,6 +77,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param parentPrompt 
  * @param openChildren 
  * @param attested 
+ * @param awaitingApproval 
  */
 @Serializable
 
@@ -182,7 +183,10 @@ data class IssueUpdateResponse (
     val openChildren: OpenChildrenWarning? = null,
 
     @SerialName(value = "attested")
-    val attested: kotlin.collections.List<kotlin.String>? = null
+    val attested: kotlin.collections.List<kotlin.String>? = null,
+
+    @SerialName(value = "awaiting_approval")
+    val awaitingApproval: kotlin.collections.List<kotlin.String>? = null
 
 ) {
 

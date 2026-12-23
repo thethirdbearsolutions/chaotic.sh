@@ -190,6 +190,8 @@ class IssueUpdateResponse(IssueResponse):
     # none were sent; a server from before `attest` leaves it out, which
     # is how a client knows that it ignored them.
     attested: list[str] | None = None
+    # Those of them a person has still to approve.
+    awaiting_approval: list[str] | None = None
 
 
 class IssueCommentCreate(BaseModel):

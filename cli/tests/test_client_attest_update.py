@@ -89,3 +89,9 @@ def test_an_unknown_name_on_an_older_server_names_the_pending_ones(client):
     with pytest.raises(APIError, match="nope.*close-gate"):
         client.update_issue("i1", status="done", attest={"nope": "a"})
     client.attest_ritual_for_issue.assert_not_called()
+
+
+def test_an_unknown_name_after_an_applied_update_says_so(client):
+    client._request.return_value = {"id": "i1", "title": "x"}
+    with pytest.raises(APIError, match="nope.*The other changes were saved"):
+        client.update_issue("i1", title="x", attest={"nope": "a"})

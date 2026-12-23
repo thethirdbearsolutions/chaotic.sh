@@ -2862,7 +2862,7 @@
           "issues"
         ],
         "summary": "Update Issue",
-        "description": "Update an issue.\n\nClosing one also reports what that leaves open (CHT-1901, CHT-1884):\n``parent_prompt`` when it was the last open child of an open parent,\n``open_children`` when it still has open children.\n\n``attest`` (CHT-1472) attests ticket rituals and updates the issue as\none write: a refusal undoes both, a close the last attestation had\nfired and its budget charge included. One kind of refusal keeps the\nattestations, naming them in its ``attested``: when all that is left\nis for a person to approve or complete, since that request is what\nthe person answers.",
+        "description": "Update an issue.\n\nClosing one also reports what that leaves open (CHT-1901, CHT-1884):\n``parent_prompt`` when it was the last open child of an open parent,\n``open_children`` when it still has open children.\n\n``attest`` (CHT-1472) attests ticket rituals and updates the issue as\none write: a refusal undoes both. One kind of refusal keeps the\nattestations, naming them in its ``attested``: when all that is left\nis for a person to approve or complete, since that request is what\nthe person answers.",
         "operationId": "update_issue_api_issues__issue_id__patch",
         "security": [
           {
@@ -16692,6 +16692,20 @@
               }
             ],
             "title": "Attested"
+          },
+          "awaiting_approval": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awaiting Approval"
           }
         },
         "type": "object",

@@ -1024,7 +1024,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * PATCH /api/issues/{issue_id}
         * Update Issue
-        * Update an issue.  Closing one also reports what that leaves open (CHT-1901, CHT-1884): &#x60;&#x60;parent_prompt&#x60;&#x60; when it was the last open child of an open parent, &#x60;&#x60;open_children&#x60;&#x60; when it still has open children.  &#x60;&#x60;attest&#x60;&#x60; (CHT-1472) attests ticket rituals and updates the issue as one write: a refusal undoes both, a close the last attestation had fired and its budget charge included. One kind of refusal keeps the attestations, naming them in its &#x60;&#x60;attested&#x60;&#x60;: when all that is left is for a person to approve or complete, since that request is what the person answers.
+        * Update an issue.  Closing one also reports what that leaves open (CHT-1901, CHT-1884): &#x60;&#x60;parent_prompt&#x60;&#x60; when it was the last open child of an open parent, &#x60;&#x60;open_children&#x60;&#x60; when it still has open children.  &#x60;&#x60;attest&#x60;&#x60; (CHT-1472) attests ticket rituals and updates the issue as one write: a refusal undoes both. One kind of refusal keeps the attestations, naming them in its &#x60;&#x60;attested&#x60;&#x60;: when all that is left is for a person to approve or complete, since that request is what the person answers.
          * @param issueId  
          * @param issueUpdate  
          * @return IssueUpdateResponse

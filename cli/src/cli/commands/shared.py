@@ -170,9 +170,14 @@ def attestations(attest_specs):
 
 
 def report_attested(updated):
-    """Name the rituals an update recorded."""
-    for name in (updated or {}).get("attested") or []:
-        console.print(f"  [green]✓[/green] {esc(name)} attested")
+    """Name the rituals an update recorded, and which wait for a person."""
+    updated = updated or {}
+    awaiting = updated.get("awaiting_approval") or []
+    for name in updated.get("attested") or []:
+        if name in awaiting:
+            console.print(f"  [yellow]⏳[/yellow] {esc(name)} attested, pending approval")
+        else:
+            console.print(f"  [green]✓[/green] {esc(name)} attested")
 
 
 # ── Display helpers ──────────────────────────────────────────────────────────

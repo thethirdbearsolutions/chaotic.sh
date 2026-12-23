@@ -2,6 +2,7 @@
 import json
 import logging
 import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
@@ -36,6 +37,11 @@ from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.user import OxydeUser
 
 logger = logging.getLogger(__name__)
+
+# Set (to a list) while a PATCH that carries both `attest` and a status
+# attests: the claims and closes those attestations complete are put here
+# instead of fired, since that PATCH moves the ticket itself (CHT-1472).
+held_intents: ContextVar[list | None] = ContextVar("held_intents", default=None)
 
 # check_limbo's self-heal retries a failed limbo completion on every read
 # (CHT-1721), and every ritual endpoint reads it. A persistent failure
@@ -2457,6 +2463,10 @@ class RitualService:
     ) -> None:
         """The one-step auto-transition of each intent just cleared.
         Called after the atomic() block that cleared them."""
+        held = held_intents.get()
+        if held is not None:
+            held.extend(intents)
+            return
         # Lazy import to avoid circular IssueService <-> RitualService.
         from app.services.issue_service import IssueService
 

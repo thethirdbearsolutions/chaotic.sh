@@ -1943,11 +1943,12 @@ chaotic issue close CHT-123 \
 ```
 
 MCP equivalent: `issue_update` takes an `attest` map —
-`{"close-gate": "…", "doc-refresh": "…"}` — applied before the status
-change. `issue update --status …`, `issue claim`, and `issue start`
+`{"close-gate": "…", "doc-refresh": "…"}` — recorded with the status
+change as one write. `issue update --status …`, `issue claim`, and `issue start`
 accept the same `--attest` flag (claims can be ritual-gated too).
 
-If an attempt does get blocked anyway, the open intent is durable for
+An attempt sent with notes that leaves a ritual unattested records
+nothing. If one sent without notes is blocked, the open intent is durable for
 its initiator (retrying resumes it; attesting later auto-fires the
 transition) and its exclusivity is a *renewable lease*: retries and
 attest progress keep it fresh, but after `intent_ttl_minutes` (default

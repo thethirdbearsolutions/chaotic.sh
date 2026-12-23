@@ -1215,7 +1215,13 @@ class Client:
         except APIError as e:
             if e.error_code not in ("ticket_rituals_pending", "claim_rituals_pending") or "attested" in (e.detail or {}):
                 raise
-        self._attest_one_by_one(issue_id, attest)
+        try:
+            self._attest_one_by_one(issue_id, attest)
+        except APIError as e:
+            if updated is None or not kwargs:
+                raise
+            raise APIError(f"{e} The other changes were saved.", status_code=e.status_code,
+                           detail=e.detail, error_code=e.error_code) from e
         if updated is None or not kwargs:
             updated = self._request("PATCH", f"/issues/{issue_id}", kwargs)
         return {**updated, "attested": list(attest)}
