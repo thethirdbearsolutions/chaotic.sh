@@ -601,7 +601,7 @@ class RitualService:
         await self._announce_let_go(let_go)
         if deactivating:
             await try_to_tell(RitualGone(ritual_id=ritual.id))
-        if was_sprint:
+        if was_sprint or is_sprint:
             await self._recheck_limbo(ritual.project_id)
 
         # Reload to get fresh data

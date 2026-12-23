@@ -95,3 +95,22 @@ async def test_a_sprint_that_cannot_move_on_does_not_undo_the_change(
     ritual = await _ritual(test_project)
     await _change(client, auth_headers, ritual.id, is_active=False)
     assert (await OxydeRitual.objects.get(id=ritual.id)).is_active is False
+
+
+async def test_a_ticket_ritual_that_becomes_the_answered_ones_sibling(
+    client, auth_headers, test_project, test_user, waiting,
+):
+    """Its joining moves the turn to one that is answered."""
+    group = await OxydeRitualGroup.objects.create(
+        project_id=test_project.id, name="turns", selection_mode=SelectionMode.ROUND_ROBIN)
+    asked = await _ritual(test_project, "asked", group_id=group.id)
+    joins = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="joins", prompt="?", trigger=RitualTrigger.TICKET_CLOSE,
+        approval_mode=ApprovalMode.AUTO)
+    await OxydeRitualGroup.objects.filter(id=group.id).update(last_selected_ritual_id=asked.id)
+    await OxydeRitualAttestation.objects.create(
+        ritual_id=joins.id, sprint_id=waiting.id, attested_by=test_user.id,
+        approved_by=test_user.id, approved_at="2026-01-01T00:00:00+00:00")
+    assert await _still_waits(waiting)
+    await _change(client, auth_headers, joins.id, trigger="every_sprint", group_id=group.id)
+    assert not await _still_waits(waiting)
