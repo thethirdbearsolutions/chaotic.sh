@@ -770,8 +770,8 @@ class Routes:
 
     def update_ritual(self, ritual_id: str, **kwargs) -> dict:
         """Update a ritual. Accepts prompt, name, approval_mode, trigger,
-        artifact (None unsets it: it is the one field where null is a value)."""
-        data = {k: v for k, v in kwargs.items() if v is not None or k == "artifact"}
+        artifact, owner_review (None unsets either: null is a value there)."""
+        data = {k: v for k, v in kwargs.items() if v is not None or k in ("artifact", "owner_review")}
         return self._request("PATCH", f"/rituals/{ritual_id}", data)
 
     def delete_ritual(self, ritual_id: str) -> None:

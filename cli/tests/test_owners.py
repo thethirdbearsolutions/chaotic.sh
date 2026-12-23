@@ -279,6 +279,11 @@ class TestCommands:
             assert "nothing is lost" in _run(cli_runner, "show", who)
         assert json.loads(_run(cli_runner, "show", "Gone", "--json"))["here"] is False
 
+    def test_show_says_when_no_admin_set_the_paths(self, cli_runner, client):
+        for says, extra in ((True, {"set_by_admin": False}), (False, {"set_by_admin": True}), (False, {})):
+            client.get_owners = MagicMock(return_value=[{**_owner("Ada", ["src"]), **extra}])
+            assert ("A team admin has not set these paths" in _run(cli_runner, "show", "Ada")) is says
+
     def test_a_change_names_a_renamed_file_under_both_names(self, cli_runner, client, repo):
         found = json.loads(_run(cli_runner, "for", "--range", "HEAD~1..HEAD", "--json"))
         assert [(r["name"], r["paths"]) for r in found["builds"]] == [("Cable", ["cli/main.py"])]
