@@ -62,7 +62,9 @@ def _args(cmd, tmp_path):
     """The least a command can be given: its required arguments."""
     args = []
     for param in cmd.params:
-        if param.required:
+        if "--yes" in param.opts:
+            args.append("--yes")  # past the question, to what it does
+        elif param.required or param.name in ("identifier", "identifiers"):
             args += [param.opts[0]] if isinstance(param, click.Option) else []
             args += [_value(param, tmp_path)] * max(param.nargs, 1)
     return args
@@ -272,6 +274,7 @@ def _toy(body):
 
     @top.command()
     @click.option("--title")
+    @click.option("--version", expose_value=False)
     @yes_option
     def toy(title):
         return body(title)
@@ -317,12 +320,13 @@ def test_a_crash_is_still_one_json_value(cli_runner):
     (["toy", "--title", "--json"], False), (["toy", "--title", "x", "--json"], True),
     (["toy", "--title=x", "--json"], True), (["toy", "--", "--json"], False),
     (["toy", "--profile", "--json"], False), (["toy", "--json", "--help"], False), (["toy"], False),
+    (["--version", "--json"], False), (["toy", "--version", "3", "--json"], True),
 ])
 def test_which_runs_are_json_runs(args, asks):
     """`--json` as another option's value isn't the flag (CHT-2313)."""
     from cli.output import asks_for_json
 
-    assert asks_for_json(_toy(None), args) is asks
+    assert bool(asks_for_json(_toy(None), args)) is asks
 
 
 def test_what_a_program_we_start_prints_stays_off_stdout(tmp_path):
@@ -342,3 +346,66 @@ def test_what_a_program_we_start_prints_stays_off_stdout(tmp_path):
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == {"built": True}
     assert done.stderr == "building\n"
+
+
+@pytest.mark.parametrize("stdin, stdout, stderr", [(True, True, False), (True, False, True), (False, True, True)])
+def test_a_json_run_does_not_change_who_is_at_the_terminal(monkeypatch, stdin, stdout, stderr):
+    """The server exempts a person at a terminal from some rules, so
+    `--json > file` must not claim there is one (CHT-1302)."""
+    import io
+    import sys
+
+    from cli.output import at_a_terminal, json_run
+
+    def stream(tty):
+        s = io.StringIO()
+        s.isatty = lambda: tty
+        return s
+
+    out = stream(stdout)
+    monkeypatch.setattr(sys, "stdin", stream(stdin))
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", stream(stderr))
+    before = at_a_terminal()
+    assert json_run(lambda: {"person": at_a_terminal()}, None) == 0
+    assert json.loads(out.getvalue()) == {"person": before} == {"person": stdin and stdout}
+
+
+def test_stderr_closed_or_reader_gone(tmp_path):
+    import subprocess
+    import sys
+
+    script = tmp_path / "run.py"
+    script.write_text("import sys\nfrom cli.output import json_run\n"
+                      "sys.exit(json_run(lambda: {'a': 'x' * 200000}, None))\n")
+    run = f"{sys.executable} {script}"
+    closed = subprocess.run(f"{run} 2>&-", shell=True, capture_output=True, text=True)
+    assert closed.returncode == 0 and json.loads(closed.stdout)["a"]
+    gone = subprocess.run(f"{run} | true", shell=True, capture_output=True, text=True)
+    assert gone.stderr == ""
+
+
+def test_system_never_prompts_under_json(cli_runner):
+    from cli.system import _confirm_action
+
+    result = cli_runner.invoke(_toy(lambda t: _confirm_action("Apply these changes?")), ["toy", "--json"], input="y\n")
+    assert result.exit_code == 2 and json.loads(result.stdout)["error_code"] == "confirmation_required"
+
+
+def test_await_answers_a_mistyped_line_in_json(cli_runner):
+    result = cli_runner.invoke(cli, ["await", "issue", "--json"])
+    assert result.exit_code == 2 and json.loads(result.stdout)["error_code"] == "usage_error"
+
+
+def test_no_command_calls_a_refusal_success(cli_runner, monkeypatch, tmp_path):
+    """When the server refuses every request, nothing may exit 0 but what
+    only touches this machine."""
+    local = ("config ", "profile ", "auth logout", "auth set-key", "auth clear-key", "status",
+             "project update", "template install", "sleep")  # nothing asked of the server
+    calm = []
+    for name in WALKED:
+        path, cmd = COMMANDS[name]
+        result = _run(cli_runner, monkeypatch, tmp_path, [*path, *_args(cmd, tmp_path), "--json"], "ready", "refuses")
+        if result.exit_code == 0 and not name.startswith(local):
+            calm.append(f"{name}: {result.stdout[:200]}")
+    assert not calm, "\n".join(calm)

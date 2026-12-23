@@ -253,8 +253,14 @@ def test_the_story_has_every_command():
 def test_each_command_answers_with_one_json_value(tmp_path, monkeypatch):
     from conftest import TEST_BASE_URL
 
+    from cli import config
+
     monkeypatch.setenv("CHAOTIC_HOME", str(tmp_path / "home"))
     monkeypatch.setattr("cli.config.GLOBAL_CONFIG_DIR", tmp_path / "home")
+    # As a run of its own would have them: some fixture's patch of these can
+    # outlive its test and sign the story in as someone since deleted.
+    for name in ("get_api_url", "get_token", "get_api_key"):
+        monkeypatch.setattr(f"cli.client.{name}", getattr(config, name))
     monkeypatch.setattr("webbrowser.open", lambda *a, **k: True)
     png = tmp_path / "dot.png"
     png.write_bytes(bytes.fromhex(
@@ -264,7 +270,10 @@ def test_each_command_answers_with_one_json_value(tmp_path, monkeypatch):
     kept = {"soon": soon, "url": TEST_BASE_URL, "png": str(png), "tmp": str(tmp_path)}
     wrong = []
     for command, keeps, code in _lines():
-        args = [a.format(**kept) for a in shlex.split(command)]
+        try:
+            args = [a.format(**kept) for a in shlex.split(command)]
+        except KeyError as e:
+            pytest.fail("\n".join([*wrong, f"chaotic {command}: nothing gave {e}"]))
         result = CliRunner().invoke(cli, [*args, "--json"])
         try:
             value = json.loads(result.stdout)

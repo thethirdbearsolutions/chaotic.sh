@@ -140,7 +140,7 @@ def _named(rows: list, name: str, kind: str = "ritual", see: str | None = None, 
     row = next((r for r in rows if same(r["name"])), None)
     if row is None:
         raise Fail(f"{kind.capitalize()} '{name}' not found.", kind.replace(" ", "_") + "_not_found",
-                   hint=f"Run `{see or f'chaotic {kind} list'}` to see available {kind}s.")
+                   hint=f"Run `{see}` to see them." if see else f"Run `chaotic {kind} list` to see available {kind}s.")
     return row
 
 

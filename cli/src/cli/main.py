@@ -41,7 +41,7 @@ from .client import client, APIError
 from .system import system
 from .markup import esc, link_text
 from .output import (  # noqa: F401 - also the command modules', through cli.main
-    Fail, asks_for_json, give_every_command_json, is_json_output, json_result, json_run, output_json,
+    Fail, asks_for_json, give_every_command_json, is_json_output, json_result, needs_yes, output_json,
 )
 # Re-exported for callers that reach these through cli.main. Not a stable
 # API: CHT-1702 renamed get_status_color and format_ritual_line to their
@@ -76,11 +76,7 @@ def confirm_action(prompt: str, **kwargs) -> bool:
     if is_yes_mode():
         return True
     if is_json_output():
-        failure = Fail(f"Confirmation required: {prompt} "
-                       "Pass --yes to proceed under --json (prompts are disabled in JSON mode).",
-                       "confirmation_required")
-        failure.exit_code = 2
-        raise failure
+        raise needs_yes(prompt)
     kwargs.setdefault("err", True)
     return click.confirm(prompt, **kwargs)
 
@@ -762,9 +758,10 @@ class ProfileGroup(click.Group):
         argument, a bad choice (CHT-1222)."""
         raw_args = list(args) if args is not None else sys.argv[1:]
         # Not standalone: the caller asked for exceptions to propagate.
-        if not standalone_mode or not asks_for_json(self, raw_args):
+        run = standalone_mode and asks_for_json(self, raw_args)
+        if not run:
             return super().main(raw_args, *main_args, standalone_mode=standalone_mode, **extra)
-        sys.exit(json_run(
+        sys.exit(run(
             lambda: super(ProfileGroup, self).main(raw_args, *main_args, standalone_mode=False, **extra),
             error_fields,
         ))

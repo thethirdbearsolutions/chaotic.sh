@@ -146,7 +146,7 @@ A command with nothing of its own to report answers
 full, except by the command that creates it. `ritual pending --json` keeps
 the text mode's exit status, 1 while a ritual still waits, and says the same
 in its `waiting` field. Two commands have a contract of their own: `await`
-(below: on exit 124, and on its errors, stdout is empty) and `mcp`, whose
+(below: on exit 124, and when waiting fails, stdout is empty) and `mcp`, whose
 stdout is the protocol. Tests walk every command for all of this
 (`cli/tests/test_every_command.py`, `e2e/test_every_command.py`).
 

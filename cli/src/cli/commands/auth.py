@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import click
 from rich.markup import escape
 from rich.panel import Panel
-from ..output import Fail, yes_option
+from ..output import at_a_terminal, Fail, yes_option
 from ..markup import Table
 
 from .shared import _client, console, parse_duration, resolve_content_value
@@ -56,7 +56,7 @@ def _credential_label(credential: dict) -> str:
 
 def _interactive() -> bool:
     """May verify-email prompt for the code? Only in a terminal."""
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    return at_a_terminal()
 
 
 def _local_time(iso: str) -> str:

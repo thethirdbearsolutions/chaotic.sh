@@ -37,7 +37,7 @@ import click
 from rich.markup import escape
 
 from .markup import LineConsole, esc
-from .output import output_json
+from .output import is_json_output, needs_yes, output_json
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
 from . import auto_upgrade, downgrade, server_settings, upgrade_journal
@@ -49,6 +49,8 @@ def _confirm_action(prompt: str, **kwargs) -> bool:
     ctx = click.get_current_context(silent=True)
     if ctx and ctx.obj and ctx.obj.get('yes'):
         return True
+    if is_json_output():
+        raise needs_yes(prompt)
     return click.confirm(prompt, **kwargs)
 
 

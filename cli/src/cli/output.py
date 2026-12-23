@@ -13,8 +13,9 @@ does. The parts:
   with `{"error": ..., "error_code": ...}`.
 
 So a command body only has to `return` its data and `raise Fail(...)`.
-Two commands keep their own contract (`OWN_CONTRACT`): `mcp`, whose stdout
-is a protocol, and `await`, documented in cli/README.md.
+Two commands write their own stdout (`OWN_CONTRACT`): `mcp`, where it is a
+protocol, and `await`, documented in cli/README.md. Only a mistyped command
+line is answered for them.
 """
 import contextlib
 import json
@@ -49,6 +50,16 @@ class Fail(click.ClickException):
             click.echo(self.hint, file=file or sys.stderr)
 
 
+def needs_yes(prompt: str) -> Fail:
+    """What a command that asks first answers under --json, which never
+    prompts: a script can't reply (CHT-1222)."""
+    failure = Fail(f"Confirmation required: {prompt.strip()} "
+                   "Pass --yes to proceed under --json (prompts are disabled in JSON mode).",
+                   "confirmation_required")
+    failure.exit_code = 2
+    return failure
+
+
 def is_json_output() -> bool:
     """Check if JSON output mode is enabled."""
     ctx = click.get_current_context(silent=True)
@@ -66,10 +77,22 @@ class _Tee:
 
     def write(self, text):
         self.tail = (self.tail + text)[-2 * _TAIL:]
-        return self._stream.write(text)
+        # No stream at all when the caller closed stderr (`2>&-`).
+        return self._stream.write(text) if self._stream else len(text)
+
+    def flush(self):
+        if self._stream:
+            self._stream.flush()
+
+    def isatty(self):
+        return bool(self._stream) and self._stream.isatty()
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
+
+
+def _isatty(stream) -> bool:
+    return bool(stream) and stream.isatty()
 
 
 class _Run:
@@ -77,6 +100,7 @@ class _Run:
 
     def __init__(self):
         self.stdout = sys.stdout
+        self.is_terminal = _isatty(sys.stdout)
         self.answered = False
         self.tee = _Tee(sys.stderr)
 
@@ -86,6 +110,13 @@ class _Run:
 
 
 _run: _Run | None = None
+
+
+def at_a_terminal() -> bool:
+    """Is a person at both ends: reading what we print and typing to us?
+    Asked of the real stdout, which a --json run holds aside. The server
+    exempts people from some rules on this answer (CHT-1302)."""
+    return _isatty(sys.stdin) and (_run.is_terminal if _run else _isatty(sys.stdout))
 
 
 def output_json(data):
@@ -134,10 +165,29 @@ def json_run(invoke, error_fields) -> int:
              contextlib.redirect_stdout(run.tee), contextlib.redirect_stderr(run.tee):
             code, fallback = _outcome(invoke, run, error_fields)
             if not run.answered:
-                output_json(fallback)
+                try:
+                    output_json(fallback)
+                except BrokenPipeError:
+                    return 1  # the reader left, as Click answers it
             return code
     finally:
         _run = before
+
+
+def own_contract_run(invoke, error_fields) -> int:
+    """A --json run of a command that writes its own stdout: only what
+    fails before it starts, or that it raises, is answered for it."""
+    try:
+        value = invoke()
+    except click.ClickException as e:
+        output_json(error_fields(e))
+        e.show()
+        return e.exit_code
+    except click.exceptions.Abort:
+        output_json({"error": "Aborted.", "error_code": "aborted"})
+        click.echo("Aborted!", err=True)
+        return 1
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _outcome(invoke, run: _Run, error_fields) -> tuple[int, object]:
@@ -235,16 +285,16 @@ def give_every_command_json(group, path=()):
                 help="Output as JSON instead of formatted text; all other output goes to stderr."))
 
 
-def asks_for_json(group, args) -> bool:
-    """Is this a --json run? Read from the arguments, because parsing them
+def asks_for_json(group, args):
+    """Is this a --json run: False, or the function that runs one? Read from the arguments, because parsing them
     can itself fail and that failure must be JSON too. Follows the command
     named so far, so a `--json` that is another option's value
     (`--title --json`) or comes after `--` is not taken for the flag
-    (CHT-2313). False where stdout isn't ours to hold."""
-    cmd, found, i = group, False, 0
+    (CHT-2313)."""
+    cmd, found, run, i = group, False, json_run, 0
     while i < len(args) and args[i] != "--":
         arg = args[i]
-        if arg in ("--help", "--version"):
+        if arg == "--help" or (arg == "--version" and cmd is group):
             return False
         if arg == "--json":
             found = True
@@ -256,7 +306,7 @@ def asks_for_json(group, args) -> bool:
                 i += option.nargs
         elif isinstance(cmd, click.Group) and arg in cmd.commands:
             if cmd is group and arg in OWN_CONTRACT:
-                return False
+                run = own_contract_run
             cmd = cmd.commands[arg]
         i += 1
-    return found
+    return run if found else False

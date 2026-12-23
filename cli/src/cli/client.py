@@ -1,10 +1,11 @@
 """API client for CLI."""
 import logging
 import re
-import sys
 import time
 import uuid
 import httpx
+
+from .output import at_a_terminal
 from urllib.parse import quote, unquote, urlencode
 from cli.config import get_api_url, get_token, get_api_key
 from cli import session_identity
@@ -392,7 +393,7 @@ class Client:
         # as opposed to an agent or other non-interactive automation. Used
         # by the backend to require both a human account AND an interactive
         # caller for the ritual/estimate exemption (CHT-1302).
-        interactive = sys.stdin.isatty() and sys.stdout.isatty()
+        interactive = at_a_terminal()
         headers["X-Chaotic-Interactive"] = "1" if interactive else "0"
         return headers
 
