@@ -107,6 +107,20 @@ async def test_a_policy_for_one_project_reaches_no_other(send, there, test_proje
     assert await _everything() != before
 
 
+async def test_each_change_of_a_batch_is_asked_about_its_own_ticket(send, there, test_project, test_issue):
+    """One the policy refuses is refused as a PATCH is, and the rest go on."""
+    rules = {"allow": {a: {"projects_in": [test_project.id]} for a in JUDGED["projects_in"]}}
+    changes = [{"issue_id": i, "update": {"title": "New"}} for i in (there["issue"], test_issue.id)]
+    response = await send(rules, "POST", "/issues/batch", {"changes": changes})
+    assert response.status_code == 200, response.text
+    refused, saved = response.json()["results"]
+    alone = await send(rules, "PATCH", f"/issues/{there['issue']}", {"title": "New"})
+    assert (refused["saved"], refused["status"]) == (False, 403)
+    assert {"detail": refused["detail"], "error": refused["error"]} == alone.json()
+    assert saved["saved"] is True
+    assert (await OxydeIssue.objects.get(id=there["issue"])).title != "New"
+
+
 @pytest.mark.parametrize("body,action", [
     ({"title": "x"}, "issue.update_fields"),
     ({"status": "todo"}, "issue.update_status"),
