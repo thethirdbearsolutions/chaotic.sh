@@ -33,12 +33,11 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
 from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
-from app.enums import UnestimatedHandling
 from app.enums import LimboType
 from app.enums import RitualTrigger
-from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, issue_responses, ready_rules, sprint_gate, waiting_move
+from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, issue_responses, ready_rules, sprint_gate, start_and_close, waiting_move
 from app.services.issue_errors import (
-    AssigneeRequiredError, CannotPointAtError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError,
+    CannotPointAtError, LabelNotReadyError,
     NotChosenError, ParentProjectChangedError, RequirementMissingError,
 )
 from app.services.issue_history import activity_value
@@ -74,11 +73,6 @@ IssueDescriptionRevision = OxydeIssueDescriptionRevision
 Label = OxydeLabel
 
 
-_EPIC_REQUIRED_MESSAGE = (
-    "This project requires closed tickets to belong to an epic: set a parent "
-    "epic first (or ask an admin to set the project's default epic)"
-)
-
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
 # Why the last ritual's answer did not move the ticket (CHT-2425).
@@ -98,6 +92,10 @@ def why_not_moved(exc: Exception) -> tuple[str | None, str | None]:
         return LIMBO_REASON, str(exc)
     if isinstance(exc, waiting_move.MoveNotDueError):
         return CHANGED_REASON, waiting_move.as_sentence(CHANGED_REASON)
+    if isinstance(exc, LabelNotReadyError):
+        return NEVER_READY_REASON, as_sentence(NEVER_READY_REASON)
+    if isinstance(exc, NotChosenError):
+        return NOT_CHOSEN_REASON, as_sentence(NOT_CHOSEN_REASON)
     if isinstance(exc, RequirementMissingError):
         said = str(exc).rstrip(".")
         return said, f"{said}."
@@ -233,6 +231,7 @@ class _Change:
     is_human: bool
     gate_passed: bool  # a cleared intent's own move: its rituals are answered
     gate_intent_id: str | None
+    starter_id: str | None  # who starts the ticket, if this does
 
     # The columns to write; the steps add to what was asked.
     fields: dict = field(init=False)
@@ -396,21 +395,8 @@ class IssueService:
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if not project:
             return
-        points = self._points_to_close(issue, issue.estimate, project)
+        points = start_and_close.points_to_close(issue.identifier, issue.estimate, project)
         await sprint_gate.charge(issue, project, points, user_id)
-
-    @staticmethod
-    def _points_to_close(issue, estimate: int | None, project: OxydeProject) -> int:
-        """What closing the ticket with `estimate` costs. Refused when it
-        has none and the project wants one."""
-        if estimate is not None:
-            return estimate
-        if project.unestimated_handling == UnestimatedHandling.DEFAULT_ONE_POINT:
-            return 1
-        raise EstimateRequiredError(
-            f"Issue {issue.identifier} must be estimated before it can be completed. "
-            f"Project '{project.name}' requires estimates on completion."
-        )
 
     @staticmethod
     async def _is_agent(user_id: str | None) -> bool:
@@ -439,21 +425,6 @@ class IssueService:
         lapsed_claim = issue.claimed_at is not None and issue.status != IssueStatus.IN_PROGRESS
         return (issue.assignee_id in (None, requester_id) or lapsed_claim) \
             and await self._can_hold(requester_id, issue.project_id)
-
-    async def keeps_from_starting(self, issue, intent_id: str | None) -> str | None:
-        """What keeps a cleared claim intent from starting the ticket: the
-        same two rules ``refuse_not_ready`` holds a start to."""
-        intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
-        project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-        try:
-            if project:
-                await ready_rules.refuse_not_ready(
-                    issue, project, intent.requested_by_id if intent else None, await ready_rules.label_ids_of(issue.id))
-        except LabelNotReadyError:
-            return NEVER_READY_REASON
-        except NotChosenError:
-            return NOT_CHOSEN_REASON
-        return None
 
     async def authorize_move(self, issue, intent: OxydeTicketLimbo, user_id: str) -> None:
         """May the caller's policy do what `move` will for this request,
@@ -489,7 +460,7 @@ class IssueService:
         # waited. The cleared gate still moves the ticket, and its
         # assignee stays whatever it was, as an API caller would find it.
         update = IssueUpdate(status=new_status)
-        actor_id = user_id
+        actor_id, requester = user_id, None
         if new_status == IssueStatus.IN_PROGRESS and intent_id:
             intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id)
             requester = intent.requested_by_id if intent else None
@@ -504,6 +475,7 @@ class IssueService:
             is_human_request=False,
             skip_ritual_check=True,
             gate_intent_id=intent_id,
+            starter_id=requester,
         )
 
         await issue_responses.broadcast_issue_updated(updated_issue)
@@ -548,6 +520,24 @@ class IssueService:
             if ritual_service._evaluate_conditions(_without_status_conditions(r), probe)
         ]
 
+    async def _refuse_rituals_of_new_issue(self, project_id: str, issue_in: IssueCreate) -> None:
+        """A ticket that isn't there yet has no ritual to answer, so one
+        created as started or done is refused if it would have any."""
+        if issue_in.status not in (IssueStatus.IN_PROGRESS, IssueStatus.DONE):
+            return
+        done = issue_in.status == IssueStatus.DONE
+        claim_rituals = await self._claim_rituals_for_new_issue(project_id, issue_in)
+        if claim_rituals:
+            # Created as done is also a close of a never-claimed ticket,
+            # so the claim rituals gate it before the close rituals do
+            # (CHT-1672).
+            raise (UnclaimedCloseRitualsError if done else ClaimRitualsError)("NEW", rituals=claim_rituals)
+        if done:
+            rituals = await RitualService().list_by_project(project_id)
+            close_rituals = [r for r in rituals if r.trigger == RitualTrigger.TICKET_CLOSE and r.is_active]
+            if close_rituals:
+                raise TicketRitualsError("NEW", rituals=close_rituals)
+
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
         is_human_request: bool = True, warnings: list[str] | None = None,
@@ -565,49 +555,13 @@ class IssueService:
             if default_epic_id:
                 issue_in = issue_in.model_copy(update={"parent_id": default_epic_id})
 
-        # Check constraints for non-default statuses (CHT-536)
-        if issue_in.status in {IssueStatus.DONE, IssueStatus.CANCELED, IssueStatus.IN_PROGRESS}:
-            await sprint_gate.refuse_if_stopped(project_id)
-
-        if issue_in.status == IssueStatus.IN_PROGRESS:
-            await ready_rules.refuse_never_ready("This ticket", project, issue_in.label_ids or [])
-            ready_rules.refuse_not_chosen("This ticket", project, choose="file it in todo")
-            if project.require_estimate_on_claim and not is_human_request:
-                if issue_in.estimate is None:
-                    raise EstimateRequiredError(
-                        "Estimate is required before claiming issues in this project"
-                    )
-            if project.require_assignee_on_claim and not is_human_request:
-                if issue_in.assignee_id is None:
-                    raise AssigneeRequiredError(
-                        "An assignee is required before claiming issues in this project"
-                    )
-            if not is_human_request:
-                claim_rituals = await self._claim_rituals_for_new_issue(project_id, issue_in)
-                if claim_rituals:
-                    raise ClaimRitualsError("NEW", rituals=claim_rituals)
-
-        if (
-            issue_in.status == IssueStatus.DONE
-            and project.require_epic_on_close
-            and not is_human_request
-            and issue_in.issue_type != IssueType.EPIC
-            and not await epics.has_epic_ancestor(issue_in.parent_id)
-        ):
-            raise EpicRequiredError(_EPIC_REQUIRED_MESSAGE)
-
-        if issue_in.status == IssueStatus.DONE and not is_human_request:
-            # Created as done is also a close of a never-claimed ticket,
-            # so the claim rituals gate it before the close rituals do
-            # (CHT-1672).
-            claim_rituals = await self._claim_rituals_for_new_issue(project_id, issue_in)
-            if claim_rituals:
-                raise UnclaimedCloseRitualsError("NEW", rituals=claim_rituals)
-            ritual_service = RitualService()
-            rituals = await ritual_service.list_by_project(project_id)
-            close_rituals = [r for r in rituals if r.trigger == RitualTrigger.TICKET_CLOSE and r.is_active]
-            if close_rituals:
-                raise TicketRitualsError("NEW", rituals=close_rituals)
+        await start_and_close.refuse(issue_in.status, start_and_close.Ticket(
+            project=project, issue=None, issue_type=issue_in.issue_type, estimate=issue_in.estimate,
+            assignee_id=issue_in.assignee_id, parent_id=issue_in.parent_id, label_ids=issue_in.label_ids or [],
+            starter_id=creator_id, is_human=is_human_request,
+        ))
+        if not is_human_request:
+            await self._refuse_rituals_of_new_issue(project_id, issue_in)
 
         max_retries = 5
         last_error = None
@@ -717,6 +671,7 @@ class IssueService:
         skip_ritual_check: bool = False,
         gate_intent_id: str | None = None,
         warnings: list[str] | None = None,
+        starter_id: str | None = None,
     ) -> OxydeIssue:
         """Update an issue and log activity. `warnings`, when given, gets
         what the editor should know about @handles they added to the
@@ -729,7 +684,7 @@ class IssueService:
         because the gate has already been resolved by the limbo lifecycle;
         gate_intent_id names that cleared intent so the ticket-scoped
         ROUND_ROBIN rotation lands on the ritual it was blocked on
-        (CHT-1405).
+        (CHT-1405), and starter_id is who asked for the move.
         """
         if any(getattr(issue_in, f) is not None for f in _POINTERS):
             project = await OxydeProject.objects.get(id=issue.project_id)
@@ -737,6 +692,7 @@ class IssueService:
         change = _Change(
             issue=issue, asked=issue_in, user_id=user_id, is_human=is_human_request,
             gate_passed=skip_ritual_check, gate_intent_id=gate_intent_id,
+            starter_id=starter_id if skip_ritual_check else user_id,
         )
         # What is asked for.
         self._pin_or_follow(change)
@@ -842,54 +798,32 @@ class IssueService:
 
     async def _refuse_move(self, change: _Change) -> None:
         """Refuse a new status the sprint, the project or a ritual does not
-        allow, the sprint first: a ritual gate refused before it would open
-        an intent whose auto-transition then fails on the same arrears,
-        clearing the intent with the ticket unmoved; and the caller should
-        learn first that no attestation helps until the sprint is closed
-        (CHT-1672). One that is allowed sets or clears `completed_at`."""
-        new_status = change.asked.status
-        if new_status in (IssueStatus.DONE, IssueStatus.CANCELED, IssueStatus.IN_PROGRESS):
-            await sprint_gate.refuse_if_stopped(change.issue.project_id)
-        if new_status in (IssueStatus.IN_PROGRESS, IssueStatus.DONE):
-            project = await OxydeProject.objects.get_or_none(id=change.issue.project_id)
-            if new_status == IssueStatus.IN_PROGRESS:
-                await self._refuse_start(change, project)
-            else:
-                await self._refuse_close(change, project)
+        allow, the rituals last: asking about them asks people. Notes the
+        rotations and the claims ahead of review. One that is allowed sets
+        or clears `completed_at`."""
+        issue, new_status = change.issue, change.asked.status
+        project = await OxydeProject.objects.get(id=issue.project_id)
+        if change.closes:
+            await self._file_under_default_epic(change, project)
+        await start_and_close.refuse(new_status, start_and_close.Ticket(
+            project=project, issue=issue, issue_type=change.final_type, estimate=change.final("estimate"),
+            assignee_id=change.final("assignee_id"), parent_id=change.final("parent_id"),
+            label_ids=change.asked.label_ids if change.asked.label_ids is not None
+            else await ready_rules.label_ids_of(issue.id),
+            starter_id=change.starter_id, is_human=change.is_human, answered=change.gate_passed,
+        ))
+        if new_status == IssueStatus.IN_PROGRESS:
+            await self._ask_start_rituals(change)
+        elif change.closes:
+            await self._ask_close_rituals(change)
         if change.closes:
             change.fields["completed_at"] = datetime.now(timezone.utc)
         elif change.old_status == IssueStatus.DONE:
             change.fields["completed_at"] = None
 
-    async def _refuse_start(self, change: _Change, project: OxydeProject | None) -> None:
-        """What a ticket must have to go into progress, its claim rituals
-        last. Notes the claims ahead of review and the rotation."""
-        issue = change.issue
-        # Whoever asks, a person included: someone has to take the
-        # label off (CHT-2150) or choose the ticket (CHT-2452)
-        # first. Once the gate is passed, waiting_move.apply
-        # has asked already.
-        if project and not change.gate_passed:
-            await ready_rules.refuse_not_ready(
-                issue, project, change.user_id,
-                change.asked.label_ids if change.asked.label_ids is not None
-                else await ready_rules.label_ids_of(issue.id),
-            )
-        if project and project.require_estimate_on_claim and not change.is_human:
-            if change.final("estimate") is None:
-                raise EstimateRequiredError(
-                    "Estimate is required before claiming issues in this project"
-                )
-        # Not once the gate is passed: that is a cleared intent's
-        # auto-transition, which nothing can answer if it is
-        # refused here (PR #462 review 2).
-        if project and project.require_assignee_on_claim and not change.is_human and not change.gate_passed:
-            if change.final("assignee_id") is None:
-                raise AssigneeRequiredError(
-                    "An assignee is required before claiming issues in this project"
-                )
+    async def _ask_start_rituals(self, change: _Change) -> None:
         gated = change.gate_passed or await self._check_claim_rituals(
-            issue, change.user_id, change.is_human, claim_on=change.claim_on,
+            change.issue, change.user_id, change.is_human, claim_on=change.claim_on,
         )
         # A claim taken up again ahead of its review was counted
         # for its group the first time.
@@ -897,26 +831,8 @@ class IssueService:
         if gated and not again:
             await change.rotate(RitualTrigger.TICKET_CLAIM, change.gate_intent_id)
 
-    async def _refuse_close(self, change: _Change, project: OxydeProject | None) -> None:
-        """What a ticket must have to be done, its rituals last. May file it
-        under the default epic, and notes the rotations."""
+    async def _ask_close_rituals(self, change: _Change) -> None:
         issue = change.issue
-        if not change.gate_passed:
-            # Claimed ahead of its review (CHT-1379): nobody closes it
-            # until a person has decided, `human_rituals_required` off
-            # or not. No intent is opened: the approval must not close
-            # the ticket by itself. Once the gate is passed,
-            # waiting_move.apply has asked already.
-            undecided = await claim_review.rituals_waiting_on(issue.id)
-            if undecided:
-                raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)
-
-        await self._file_under_an_epic(change, project)
-        if project:
-            # The charge refuses this too, but by then people have been
-            # asked to approve a close that cannot happen (CHT-2545).
-            self._points_to_close(issue, change.final("estimate"), project)
-
         # Closing a ticket nobody ever claimed must pass its
         # claim rituals first, the same way issue_start would
         # (CHT-1672), or a claim gate is bypassed by never
@@ -942,23 +858,17 @@ class IssueService:
             await change.rotate(RitualTrigger.TICKET_CLOSE, change.gate_intent_id)
 
     @staticmethod
-    async def _file_under_an_epic(change: _Change, project: OxydeProject | None) -> None:
-        """CHT-1900: a parentless ticket is filed under the default
-        epic; otherwise the close is refused. Before the ritual
-        gates, like the estimate check: an attestation cannot
-        supply a missing epic. A cleared intent's auto-transition
-        still takes the default but is never
-        refused: nothing could answer that refusal."""
-        parent_id = change.final("parent_id")
+    async def _file_under_default_epic(change: _Change, project: OxydeProject) -> None:
+        """CHT-1900: a ticket that closes with no parent is filed under the
+        default epic, where the project wants one. Without it the close is
+        refused, unless a cleared intent makes it."""
         if (
-            not project or not project.require_epic_on_close or change.is_human
-            or change.final_type == IssueType.EPIC or await epics.has_epic_ancestor(parent_id)
+            change.final("parent_id") is not None
+            or not start_and_close.wants_epic(change.final_type, project, change.is_human)
         ):
             return
-        default_epic_id = await epics.usable_default_epic(project, change.issue.id) if parent_id is None else None
+        default_epic_id = await epics.usable_default_epic(project, change.issue.id)
         if default_epic_id is None:
-            if not change.gate_passed:
-                raise EpicRequiredError(_EPIC_REQUIRED_MESSAGE)
             return
         change.fields["parent_id"] = default_epic_id
         if change.user_id:
