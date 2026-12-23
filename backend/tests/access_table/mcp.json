@@ -1089,6 +1089,29 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
+ "issue_create {\"owner\": \"{user}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
+  "foreign": {
+   "tool_input: No single owner here is called '<@outsider>'. Owners in this project: The author. Someone becomes one by saying what they look after: `chaotic owner set`, or the tool `owner_set`.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees @admin @author @project_agent PROJ.project": "project_agent",
+   "ok sees @admin @author @team_agent PROJ.project": "team_agent",
+   "ok sees @admin @author PROJ.project": "admin",
+   "ok sees @author @member PROJ.project": "member",
+   "ok sees @author @owner PROJ.project": "owner owner_app",
+   "ok sees @author PROJ.project": "author",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
  "issue_create {\"parent\": \"NOPE-9999\", \"team\": \"{team}\", \"title\": \"x\"}": {
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider member author admin owner two_teams owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar"
@@ -2428,6 +2451,18 @@
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "ok sees @author PROJ.identifier PROJ.issue PROJ.project": "member author admin owner two_teams owner_app team_agent project_agent",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
+ "issue_update {\"identifier\": \"{own_identifier}\", \"owner\": \"{user}\"}": {
+  "foreign": {
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
+   "tool_input: No single owner here is called '<@outsider>'. Owners in this project: The author. Someone becomes one by saying what they look after: `chaotic owner set`, or the tool `owner_set`.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+  },
+  "home": {
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
+   "ok sees @author PROJ.issue2 PROJ.project": "member author admin owner two_teams owner_app team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
   }

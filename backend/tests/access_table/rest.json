@@ -2618,6 +2618,22 @@
    "404 Issue not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
+ "PATCH /api/issues/{own_issue} {\"owner_id\": \"{user}\"}": {
+  "foreign": {
+   "400 Owner not found: a ticket's owner must be someone who looks after part of its project.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Issue not found": "no_team outsider sibling_agent other_team_agent"
+  },
+  "home": {
+   "200 sees @author PROJ.issue2 PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Issue not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
  "PATCH /api/issues/{own_issue} {\"parent_id\": \"{issue}\"}": {
   "cross": {
    "400 Parent issue does not belong to this project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent",
@@ -3904,6 +3920,28 @@
    "201 sees @member PROJ.project TA.label TA.team": "member",
    "201 sees @owner PROJ.project TA.label TA.team": "owner owner_at_terminal owner_web owner_app",
    "201 sees @two_teams PROJ.project TA.label TA.team": "two_teams",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Project not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
+ "POST /api/projects/{own_project}/issues {\"owner_id\": \"{user}\", \"title\": \"x\"}": {
+  "foreign": {
+   "400 Owner not found: a ticket's owner must be someone who looks after part of its project.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Project not found": "no_team outsider sibling_agent other_team_agent"
+  },
+  "home": {
+   "201 sees @admin @author @project_agent PROJ.project": "project_agent",
+   "201 sees @admin @author @team_agent PROJ.project": "team_agent",
+   "201 sees @admin @author PROJ.project": "admin",
+   "201 sees @author @member PROJ.project": "member",
+   "201 sees @author @owner PROJ.project": "owner owner_at_terminal owner_web owner_app",
+   "201 sees @author @two_teams PROJ.project": "two_teams",
+   "201 sees @author PROJ.project": "author",
    "401 Not authenticated": "signed_out",
    "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
