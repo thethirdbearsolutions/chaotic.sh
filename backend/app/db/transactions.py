@@ -152,6 +152,22 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
                     _dropped(frame.events[self._mark:])
                     del frame.events[self._mark:]
             return False
+        ending = asyncio.get_running_loop().create_future()
+        _ending.add(ending)
+        try:
+            await self._end(frame, exc_type, exc, tb)
+        finally:
+            _ending.discard(ending)
+            ending.set_result(None)
+        if exc_type is None and not frame.rollback:
+            if frame.events:
+                await _dispatch(frame.events)
+        else:
+            _dropped(frame.events)
+        return False
+
+    async def _end(self, frame: _Frame, exc_type, exc, tb) -> None:
+        """Commit or roll back the outermost transaction."""
         cancelled: BaseException | None = None
         try:
             await self._inner.__aexit__(exc_type, exc, tb)
@@ -174,12 +190,6 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
             if frame.events:
                 _detach(asyncio.ensure_future(_run(frame.events)))
             raise cancelled
-        if exc_type is None and not frame.rollback:
-            if frame.events:
-                await _dispatch(frame.events)
-        else:
-            _dropped(frame.events)
-        return False
 
     def set_rollback(self, rollback: bool = True) -> None:
         """Roll the whole transaction back at its end (as Oxyde does), so
@@ -192,6 +202,10 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
 # they finish.
 _detached: set[asyncio.Task] = set()
 
+# One for each transaction that is committing or rolling back: cancelled,
+# it runs to its end, and may then add to _detached.
+_ending: set[asyncio.Future] = set()
+
 
 async def _dispatch(events: list[tuple[str, Any, Any]]) -> None:
     """Run ``events`` in a task the committing task's cancellation does
@@ -199,9 +213,10 @@ async def _dispatch(events: list[tuple[str, Any, Any]]) -> None:
     task = asyncio.ensure_future(_run(events))
     try:
         await asyncio.shield(task)
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as exc:
         if not task.done():
             _detach(task)
+        exc.committed = True  # as when it comes during the commit
         raise
 
 
@@ -218,9 +233,10 @@ def _detached_done(task: asyncio.Task) -> None:
 
 async def drain_detached() -> None:
     """Wait for the dispatches whose committing task was cancelled
-    (shutdown, tests)."""
-    while _detached:
-        await asyncio.gather(*list(_detached), return_exceptions=True)
+    (shutdown, tests), and for the transactions still ending, whose tasks
+    a shutdown cancels too."""
+    while waiting := [*_ending, *_detached]:
+        await asyncio.gather(*waiting, return_exceptions=True)
 
 
 async def _run(events: list[tuple[str, Any, Any]]) -> None:

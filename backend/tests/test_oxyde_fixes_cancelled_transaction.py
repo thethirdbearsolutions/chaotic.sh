@@ -4,10 +4,10 @@ These cancel for real, inside Oxyde's own calls, on the production shape
 of several pooled connections, and then look at every one of them.
 """
 import asyncio
-import sqlite3
 import subprocess
 import sys
 
+import anyio
 import pytest
 from oxyde import atomic as oxyde_atomic
 from oxyde import execute_raw
@@ -15,7 +15,8 @@ from oxyde.db import transaction as oxyde_transaction
 
 from app.config import get_settings
 from app.db import write_queue
-from app.db.transactions import atomic, drain_detached, on_commit
+from app.db.transactions import atomic, defer, drain_detached, on_commit
+from app.oxyde_fixes import cancelled_transaction
 from app.oxyde_models.project import OxydeProject
 
 CALLS = {
@@ -23,15 +24,22 @@ CALLS = {
     "statement": "_execute_in_transaction",
     "commit": "_commit_transaction",
     "rollback": "_rollback_transaction",
+    "rollback to savepoint": "_rollback_to_savepoint",
 }
 
 
-@pytest.fixture
-def on_disk():
-    """The database as any other program sees it: committed rows only."""
-    connection = sqlite3.connect(get_settings().database_url.split(":///", 1)[1], timeout=0)
-    yield connection
-    connection.close()
+def _on_disk(project) -> str:
+    """The project's description as any other program sees it: committed
+    rows only. Another program, too: a second SQLite in this process would
+    drop the locks of the first when it closes the file."""
+    code = (
+        "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("
+        "'SELECT description FROM projects WHERE id = ?', [sys.argv[2]]).fetchone()[0], end='')"
+    )
+    path = get_settings().database_url.split(":///", 1)[1]
+    return subprocess.run(
+        [sys.executable, "-I", "-c", code, path, project.id], capture_output=True, text=True, check=True, timeout=30,
+    ).stdout
 
 
 async def _cancel_inside(monkeypatch, call, coroutine, after):
@@ -140,7 +148,7 @@ async def test_nor_when_cancelled_while_rolling_back(pool_of_four, test_project,
 
 
 async def test_what_later_requests_write_is_saved(
-    pool_of_four, client, test_project, auth_headers, monkeypatch, on_disk,
+    pool_of_four, client, test_project, auth_headers, monkeypatch,
 ):
     """The harm: requests after the cancelled one were answered 200, and
     their writes went into its transaction, which nobody would commit."""
@@ -156,11 +164,10 @@ async def test_what_later_requests_write_is_saved(
                 execute_raw("UPDATE projects SET description = ? WHERE id = ?", [wanted, test_project.id])
                 for _ in range(4)
             ))
-            row = on_disk.execute("SELECT description FROM projects WHERE id = ?", [test_project.id]).fetchone()
-            assert row == (wanted,), "a write that was answered as done is not in the database"
+            assert _on_disk(test_project) == wanted, "a write that was answered as done is not in the database"
 
 
-async def test_cancelled_while_it_commits_it_still_says_so(pool_of_four, test_project, monkeypatch, on_disk):
+async def test_cancelled_while_it_commits_it_still_says_so(pool_of_four, test_project, monkeypatch):
     """The commit is not called off half way: it lands, what waited for it
     runs, and then the task is cancelled."""
     told = []
@@ -177,8 +184,7 @@ async def test_cancelled_while_it_commits_it_still_says_so(pool_of_four, test_pr
         wanted = f"commit {attempt}"
         task = await _cancel_inside(monkeypatch, "commit", change(wanted), after=attempt % 4)
         await drain_detached()
-        row = on_disk.execute("SELECT description FROM projects WHERE id = ?", [test_project.id]).fetchone()
-        assert (row == (wanted,), told[-1:] == [wanted]) == (True, True)
+        assert (_on_disk(test_project), told[-1:]) == (wanted, [wanted])
         assert task.cancelled() or task.exception() is None
 
 
@@ -195,3 +201,165 @@ async def test_a_timeout_during_the_commit_is_still_a_timeout(pool_of_four, test
         async with asyncio.timeout(0.1):
             await _change(test_project, "slowly")
     assert write_queue.idle()
+
+
+async def test_nor_when_cancelled_again_while_that_rolls_back(pool_of_four, test_project, monkeypatch):
+    """The first cancellation, in a statement, leads to the rollback; the
+    second comes during it."""
+    real = oxyde_transaction._rollback_transaction
+    for attempt in range(60):
+        rolling_back = asyncio.Event()
+
+        async def noted(*args):
+            rolling_back.set()
+            return await real(*args)
+
+        monkeypatch.setattr(oxyde_transaction, "_rollback_transaction", noted)
+        task = await _started_statement(monkeypatch, _change(test_project, "cancelled"))
+        task.cancel()
+        async with asyncio.timeout(5):
+            await rolling_back.wait()
+        for _ in range(attempt % 5):
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.wait([task], timeout=5)
+        monkeypatch.setattr(oxyde_transaction, "_rollback_transaction", real)
+        await _every_connection_is_clean()
+        assert write_queue.idle()
+
+
+async def _started_statement(monkeypatch, coroutine):
+    """`coroutine` as a task that is inside its UPDATE."""
+    inside, calls = asyncio.Event(), 0
+    real = oxyde_transaction._execute_in_transaction
+
+    async def noted(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 2:  # after the write that makes it SQLite's writer
+            inside.set()
+        return await real(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(oxyde_transaction, "_execute_in_transaction", noted)
+        task = asyncio.create_task(coroutine)
+        async with asyncio.timeout(5):
+            await inside.wait()
+    return task
+
+
+async def test_nor_under_anyio_which_cancels_at_every_turn(pool_of_four, test_project):
+    for attempt in range(100):
+        async with anyio.create_task_group() as group:
+            group.start_soon(_change, test_project, "cancelled")
+            for _ in range(attempt % 25):
+                await asyncio.sleep(0)
+            group.cancel_scope.cancel()
+        await _every_connection_is_clean()
+        assert write_queue.idle()
+
+
+async def test_what_a_savepoint_undid_stays_undone(pool_of_four, test_project, monkeypatch):
+    """The outer block outlives the timeout that hit its inner one."""
+    await _change(test_project, "before")
+    real = oxyde_transaction._rollback_to_savepoint
+    for attempt in range(60):
+        stop = None
+
+        async def noted(*args):
+            for turn in range(attempt % 4):
+                asyncio.get_running_loop().call_soon(lambda: None)
+            asyncio.get_running_loop().call_soon(stop.reschedule, 0)
+            return await real(*args)
+
+        monkeypatch.setattr(oxyde_transaction, "_rollback_to_savepoint", noted)
+        async with atomic():
+            with pytest.raises((TimeoutError, ValueError)):
+                async with asyncio.timeout(5) as stop:
+                    async with atomic():
+                        await OxydeProject.objects.filter(id=test_project.id).update(description="undone")
+                        raise ValueError
+        assert (await OxydeProject.objects.get(id=test_project.id)).description == "before"
+
+
+async def test_a_commit_that_fails_while_cancelled_is_logged(pool_of_four, test_project, monkeypatch, caplog):
+    async def refused(tx_id):
+        await asyncio.sleep(0.05)
+        await cancelled_transaction.oxyde_rollback(tx_id)
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(cancelled_transaction, "oxyde_commit", refused)
+    dropped = []
+
+    async def change():
+        async with atomic():
+            await OxydeProject.objects.filter(id=test_project.id).update(description="refused")
+            defer(_never, on_drop=lambda: dropped.append(True))
+
+    task = await _cancel_inside(monkeypatch, "commit", change(), after=1)
+    assert task.cancelled() and dropped == [True]
+    assert "disk full" in caplog.text
+
+
+async def _never():
+    raise AssertionError("ran after a commit that failed")
+
+
+async def test_a_shutdown_waits_for_a_commit_it_cancelled(pool_of_four, test_project, monkeypatch):
+    """drain_detached() asked during the commit, before its callbacks are
+    anywhere to be seen: they run before the pool closes."""
+    real = cancelled_transaction.oxyde_commit
+
+    async def slow(tx_id):
+        await asyncio.sleep(0.05)
+        return await real(tx_id)
+
+    monkeypatch.setattr(cancelled_transaction, "oxyde_commit", slow)
+    told, committing = [], asyncio.Event()
+
+    async def change():
+        async with atomic():
+            await OxydeProject.objects.filter(id=test_project.id).update(description="last")
+
+            async def tell():
+                told.append(True)
+            await on_commit(tell)
+            committing.set()
+
+    task = asyncio.create_task(change())
+    await committing.wait()
+    await asyncio.sleep(0.01)
+    task.cancel()
+    await drain_detached()
+    assert told == [True]
+    await asyncio.wait([task])
+
+
+async def test_the_first_of_two_cancellations_is_the_one_raised(pool_of_four, test_project, monkeypatch):
+    """The second is anyio's, which its scope would keep to itself."""
+    real = cancelled_transaction.oxyde_commit
+
+    async def slow(tx_id):
+        await asyncio.sleep(0.1)
+        return await real(tx_id)
+
+    monkeypatch.setattr(cancelled_transaction, "oxyde_commit", slow)
+    committing = asyncio.Event()
+
+    async def change():
+        with anyio.move_on_after(5) as scope:
+            async with atomic():
+                scopes.append(scope)
+                await OxydeProject.objects.filter(id=test_project.id).update(description="x")
+                committing.set()
+        return "went on"
+
+    scopes = []
+    task = asyncio.create_task(change())
+    await committing.wait()
+    await asyncio.sleep(0.02)
+    task.cancel()
+    await asyncio.sleep(0.02)
+    scopes[0].cancel()
+    await asyncio.wait([task])
+    assert task.cancelled()
