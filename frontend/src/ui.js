@@ -135,6 +135,10 @@ export function closeModal() {
   } else if (modalTriggerElement?.classList?.contains('reassign-back-btn')) {
     // The issue page redraws itself behind the dialog, this button with it.
     document.querySelector('.reassign-back-btn')?.focus({ preventScroll: true });
+  } else if (modalTriggerElement?.dataset?.entryId) {
+    // So does an Inbox row, when what it says has changed (CHT-2398).
+    const { action, entryId } = modalTriggerElement.dataset;
+    document.querySelector(`[data-action="${CSS.escape(action || '')}"][data-entry-id="${CSS.escape(entryId)}"]`)?.focus({ preventScroll: true });
   }
   modalTriggerElement = null;
 }

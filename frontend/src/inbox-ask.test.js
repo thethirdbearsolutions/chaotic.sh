@@ -30,9 +30,11 @@ vi.mock('./sprints.js', () => ({ loadLimboStatus: vi.fn() }));
 vi.mock('./projects.js', () => ({ getProjects: () => [] }));
 
 import { api } from './api.js';
+import { showToast } from './ui.js';
 import { setInboxEntries, setCurrentTeam, setCurrentUser, setCurrentView } from './state.js';
+import { buildAssignees } from './assignees.js';
 import { initEventDelegation } from './event-delegation.js';
-import { renderInbox, resetInboxLocalState, collapseInboxExpand } from './inbox.js';
+import { renderInbox, resetInboxLocalState, collapseInboxExpand, refreshOpenAsk, loadInbox } from './inbox.js';
 
 const AT = '2026-07-06T12:00:00Z';
 const ENTRY = {
@@ -106,7 +108,6 @@ describe('an assignment that came with a question', () => {
             api.getCommentsPage.mockResolvedValue([{ ...QUESTION, author_id: 'quill' }]);
         }],
         ['the ticket is no longer theirs', () => api.getIssue.mockResolvedValue({ ...ISSUE, assignee_id: 'bob' })],
-        ['it cannot be loaded', () => api.getIssue.mockRejectedValue(new Error('offline'))],
     ])('is an ordinary assignment when %s', async (_why, arrange) => {
         arrange();
         await toggle();
@@ -128,6 +129,94 @@ describe('an assignment that came with a question', () => {
         api.getComments.mockResolvedValue([{ id: 'c-2', author_id: 'ada', content: 'agree', created_at: '2026-07-07T12:30:00Z' }]);
         await toggle();
         plain();
+    });
+
+    const answered = [QUESTION, { id: 'c-2', author_id: 'ada', content: 'agree', created_at: '2026-07-06T12:30:00Z' }];
+    const send = async (text) => {
+        document.getElementById('inbox-reassign-comment').value = text;
+        document.getElementById('inbox-reassign-form').dispatchEvent(new Event('submit', { cancelable: true }));
+        await settle();
+        await settle();
+    };
+
+    it.each([
+        ['went to someone else', { assignee_id: 'bob' }], ['was closed', { status: 'done' }],
+    ])('sends nothing when the ticket %s meanwhile, and stops asking', async (_why, change) => {
+        await toggle();
+        click(button());
+        api.getIssue.mockResolvedValue({ ...ISSUE, ...change });
+        await send('agree');
+        expect(api.createComment).not.toHaveBeenCalled();
+        expect(api.updateIssue).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('ENG-4 is no longer waiting on you, so nothing was sent.', 'warning');
+        plain();
+    });
+
+    it('is not brought back by an earlier, slower lookup', async () => {
+        let late;
+        api.getCommentsPage.mockReturnValueOnce(new Promise(r => { late = r; }));
+        await toggle();
+        await toggle();
+        api.getCommentsPage.mockResolvedValue(answered);
+        await toggle();
+        late([QUESTION]);
+        await settle();
+        plain();
+    });
+
+    it('appears when it is posted while the row is open', async () => {
+        api.getCommentsPage.mockResolvedValue([]);
+        await toggle();
+        api.getCommentsPage.mockResolvedValue([QUESTION]);
+        refreshOpenAsk('another-ticket');
+        await settle();
+        plain();
+        refreshOpenAsk('i-4');
+        await settle();
+        expect(panel().querySelector('.inbox-ask')).not.toBeNull();
+    });
+
+    it('is looked up again by a background refresh', async () => {
+        await toggle();
+        api.getCommentsPage.mockResolvedValue(answered);
+        api.getInbox.mockResolvedValue([{ ...ENTRY }]);
+        await loadInbox({ background: true });
+        await settle();
+        plain();
+    });
+
+    it('is not shown on the entry of an earlier assignment by the same person', async () => {
+        setInboxEntries([{ ...ENTRY, created_at: '2026-07-05T12:00:00Z' }]);
+        renderInbox();
+        await toggle();
+        plain();
+    });
+
+    it('offers nothing back to someone who has left', async () => {
+        buildAssignees(() => [{ user_id: 'ada', id: 'ada', name: 'Ada' }], () => []);
+        await toggle();
+        expect(button()).toBeNull();
+        expect(api.getIssue).not.toHaveBeenCalled();
+        buildAssignees(() => [], () => []);
+    });
+
+    it('says so when it cannot be looked up, and tries again', async () => {
+        api.getIssue.mockRejectedValue(new Error('offline'));
+        await toggle();
+        plain();
+        expect(panel().textContent).toContain("Couldn't load what Wren asked, if anything.");
+        api.getIssue.mockResolvedValue(ISSUE);
+        click(document.querySelector('[data-action="retry-inbox-ask"]'));
+        await settle();
+        expect(panel().querySelector('.inbox-ask')).not.toBeNull();
+        expect(panel().textContent).not.toContain("Couldn't load");
+    });
+
+    it('links tickets, and says when it was edited', async () => {
+        api.getCommentsPage.mockResolvedValue([{ ...QUESTION, content: 'ENG-7 first?', updated_at: '2026-07-06T12:20:00Z' }]);
+        await toggle();
+        expect(panel().querySelector('.inbox-ask a').getAttribute('href')).toBe('/issue/ENG-7');
+        expect(panel().querySelector('.inbox-expanded-source').textContent).toBe('Wren asks you (edited)');
     });
 
     it('asks nothing for a mention', async () => {

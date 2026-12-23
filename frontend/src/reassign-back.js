@@ -101,15 +101,31 @@ export function askWith(giver, issue, comments, me) {
     return ask && !mine.some(t => t > time(ask)) ? ask : null;
 }
 
-const ACTIVITY_PAGE = 500;
-const COMMENTS_MAX = 1000;
+// How much of an issue's activity is loaded (newest first). The endpoint
+// defaults to 50, which dropped older events once comments and attestations
+// went into the ticket's one stream (PR #527 review I1).
+export const ACTIVITY_PAGE = 500;
+// The most comments the server gives from a point in time on.
+export const COMMENTS_SINCE_MAX = 1000;
+
+/**
+ * The `check` for commentAndReassign: a ticket can change hands, or be
+ * closed, while you write.
+ * @returns {Promise<boolean>} still yours, and open; false says so itself
+ */
+export async function stillWaitingOnMe(issueId, ref, me) {
+    const now = await api.getIssue(issueId);
+    const mine = now.assignee_id === me && now.status !== 'done' && now.status !== 'canceled';
+    if (!mine) showToast(`${ref} is no longer waiting on you, so nothing was sent.`, 'warning');
+    return mine;
+}
 
 /**
  * What whoever gave you this ticket is asking you, for a place that has
  * not loaded the ticket (the Inbox, CHT-2398): the same rule as its page.
  * @param {string} issueId
  * @param {string} me - the viewer's user id
- * @returns {Promise<{giver: Object, ask: Object}|null>}
+ * @returns {Promise<{giver: Object, ask: Object, at: string}|null>} at: when they gave it to you
  */
 export async function findAsk(issueId, me) {
     const [issue, activities] = await Promise.all([
@@ -117,11 +133,11 @@ export async function findAsk(issueId, me) {
     ]);
     const giver = assignedToMeBy(issue, activities, me, activities.length >= ACTIVITY_PAGE);
     if (!giver) return null;
-    let comments = await api.getCommentsPage(issueId, { since: askedFrom(giver, issue), limit: COMMENTS_MAX });
+    let comments = await api.getCommentsPage(issueId, { since: askedFrom(giver, issue), limit: COMMENTS_SINCE_MAX });
     // Past that many your answer may be among the newest.
-    if (comments.length >= COMMENTS_MAX) comments = [...comments, ...await api.getComments(issueId, COMMENTS_MAX)];
+    if (comments.length >= COMMENTS_SINCE_MAX) comments = [...comments, ...await api.getComments(issueId, COMMENTS_SINCE_MAX)];
     const ask = askWith(giver, issue, comments, me);
-    return ask && { giver, ask };
+    return ask && { giver, ask, at: giver.since || issue.created_at };
 }
 
 function reassignBackButton(issue, giver, { label, className }) {
@@ -137,6 +153,8 @@ export function renderReassignBack(issue, giver) {
     });
 }
 
+export const wasEdited = (ask) => Date.parse(ask.updated_at) - Date.parse(ask.created_at) > 1000;
+
 /**
  * The question, above the description, with the way to answer it: in the
  * conversation it can be a long way down, below everything it sums up.
@@ -144,7 +162,7 @@ export function renderReassignBack(issue, giver) {
 export function renderAsk(issue, giver, ask) {
     const name = escapeHtml(giver.name);
     // A one-word answer agrees to whatever it says now.
-    const edited = Date.parse(ask.updated_at) - Date.parse(ask.created_at) > 1000 ? ', edited' : '';
+    const edited = wasEdited(ask) ? ', edited' : '';
     return `
         <section class="ticket-gate you ticket-ask${ask.id === expandedAsk ? ' is-expanded' : ''}" data-comment-id="${escapeAttr(ask.id)}" aria-labelledby="ticket-ask-who">
             <h2 class="ticket-gate-kicker" id="ticket-ask-who">${name} asks you<span class="ticket-gate-when"> · ${formatTimeAgo(ask.created_at)}${edited}</span></h2>

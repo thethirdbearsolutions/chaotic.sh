@@ -34,7 +34,9 @@ import { loadLimboStatus } from './sprints.js';
 import { stripMarkdown } from './plain-text.js';
 import { getCommentDraft, setCommentDraft } from './storage.js';
 import { uuid4 } from './attachments.js';
-import { openReassignBackDialog, commentAndReassign, findAsk, forgetPostedComment, resetReassignBack } from './reassign-back.js';
+import { canBeAssigned } from './assignees.js';
+import { renderCommentContent } from './rich-text.js';
+import { openReassignBackDialog, commentAndReassign, findAsk, stillWaitingOnMe, wasEdited, forgetPostedComment, resetReassignBack } from './reassign-back.js';
 
 const KIND_LABELS = {
     gate_pending: 'Gate pending',
@@ -84,8 +86,11 @@ let kindFilter = 'all';
 // `ritual` is the pending ritual the entry is about (null once nothing is
 // waiting on it any more), `decided` the completed one if it was decided.
 const decisionDetails = new Map();
-// Assignment entry id -> the comment that came with it, or null (CHT-2398).
+// Assignment entry id -> the comment that came with it, or null, and
+// whether the last lookup failed (CHT-2398).
 const asks = new Map();
+// Assignment entry id -> its newest lookup; an older one's answer is dropped.
+const askLookups = new Map();
 // Entries whose approve / sign-off is in flight: a second press is ignored.
 const decisionInFlight = new Set();
 // Entries whose "What X asks" disclosure is open, so a re-render keeps it.
@@ -257,6 +262,7 @@ export function resetInboxLocalState() {
     readLocally.clear();
     decisionDetails.clear();
     asks.clear();
+    askLookups.clear();
     decisionInFlight.clear();
     asksOpen.clear();
     replyInFlight.clear();
@@ -645,6 +651,7 @@ function applyBackgroundRefresh(fresh, archivedIds) {
     resolvedTruncated = false;
     setInboxEntries(next);
     renderInbox();
+    refreshOpenAsk();
     if (refreshKept) loadDecisionDetails(refreshKept);
     else if (next.some(e => e.id === expandedEntryId && isInboxEntrySettled(e))) {
         loadDecisionDetails(next.find(e => e.id === expandedEntryId));
@@ -752,6 +759,7 @@ export async function archiveInboxEntry(entryId, { onServer = false } = {}) {
     forgetPostedComment(entry.issue_id, entry.source_user_id); // review finding 5
     decisionDetails.delete(entryId); // PR #532 review
     asks.delete(entryId);
+    askLookups.delete(entryId);
     asksOpen.delete(entryId);
     archivedLocally.set(entryId, null); // until the server confirms (CHT-1514)
     setInboxEntries(entries.filter(e => e.id !== entryId));
@@ -901,16 +909,17 @@ export function openReassignInboxDialog(entryId) {
     if (!entry || !entry.issue_id || !entry.source_user_id || isInboxEntrySettled(entry)) return;
     const back = entry.source_user_name || 'sender';
     const ref = entry.issue_identifier || 'this ticket';
+    let gone = false;
     openReassignBackDialog({
         issueId: entry.issue_id, userId: entry.source_user_id, since: entry.created_at, ref, back,
-        question: asks.get(entryId) ? inboxRowById(entryId)?.querySelector('.inbox-ask .markdown-body') : null,
+        question: asks.get(entryId)?.ask ? inboxRowById(entryId)?.querySelector('.inbox-ask .markdown-body') : null,
         stillThere: () => {
             if (getInboxEntries().some(x => x.id === entryId)) return true;
             // Archived elsewhere or dropped by a refresh (review finding 4).
             showToast(`That inbox item is gone, so ${ref} was not reassigned.`, 'warning');
             return false;
         },
-        submit: comment => reassignInboxEntry(entryId, comment),
+        submit: comment => reassignInboxEntry(entryId, comment, { onGone: () => { gone = true; } }),
         done: (ours) => {
             // Its trigger button left with the archived row: focus the
             // row that took its place.
@@ -920,8 +929,11 @@ export function openReassignInboxDialog(entryId) {
             }
         },
         // Settled while it was open: nothing to retry (CHT-1942).
-        moot: () => isInboxEntrySettled(getInboxEntries().find(e => e.id === entryId) || entry),
-        settled: flushSettledAfterOwnActions,
+        moot: () => gone || isInboxEntrySettled(getInboxEntries().find(e => e.id === entryId) || entry),
+        settled: () => {
+            if (gone) loadAsk(entry);
+            flushSettledAfterOwnActions();
+        },
     });
     trackDialog(entryId);
 }
@@ -938,7 +950,7 @@ export function openReassignInboxDialog(entryId) {
  * it again. A second press while a request is in flight is ignored (PR #260
  * review finding 6). Resolves true once the issue is reassigned.
  */
-export async function reassignInboxEntry(entryId, comment) {
+export async function reassignInboxEntry(entryId, comment, { onGone } = {}) {
     if (reassignInFlight.has(entryId)) return false;
     const entry = getInboxEntries().find(e => e.id === entryId);
     if (!entry || !entry.issue_id || !entry.source_user_id) return false;
@@ -959,6 +971,11 @@ export async function reassignInboxEntry(entryId, comment) {
     // the reassign failed. On failure the entry stays, to be retried.
     const ok = await commentAndReassign({
         issueId: entry.issue_id, ref, userId: entry.source_user_id, back, text, since: entry.created_at,
+        check: async () => {
+            const mine = await stillWaitingOnMe(entry.issue_id, ref, getCurrentUser()?.id);
+            if (!mine) onGone?.();
+            return mine;
+        },
     });
     reassignInFlight.delete(entryId);
     if (!ok) {
@@ -992,9 +1009,7 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
                 issueId, ref, userId, back, text, since,
                 // It can change hands while you write.
                 check: async () => {
-                    const now = await api.getIssue(issueId);
-                    gone = now.assignee_id !== getCurrentUser()?.id || now.status === 'done' || now.status === 'canceled';
-                    if (gone) showToast(`${ref} is no longer waiting on you, so nothing was sent.`, 'warning');
+                    gone = !await stillWaitingOnMe(issueId, ref, getCurrentUser()?.id);
                     return !gone;
                 },
                 // The draft is on the ticket now: left in the box, it would
@@ -1173,28 +1188,45 @@ function redrawGrownRow(entryId) {
 
 /** Whether the entry says that someone else gave the reader a ticket they can hand back. */
 const canHandBack = (entry) => entry.kind === 'assignment' && !!entry.source_user_id && !!entry.issue_id
-    && !isInboxEntrySettled(entry);
+    && !isInboxEntrySettled(entry) && canBeAssigned(entry.source_user_id);
+
+// An entry is written with the assignment it tells of; the clock is read twice.
+const SAME_ASSIGNMENT_MS = 60 * 1000;
 
 /**
  * The question that came with an assignment (CHT-2398), by the ticket
- * page's rule. Every open looks again: it may have been answered or edited
- * since. What was shown stays meanwhile, and if it cannot be loaded.
+ * page's rule. Every open looks again, and so does a refresh or a new
+ * comment while it is open: it may have been answered or edited since, or
+ * asked just after the assignment. What was shown stays meanwhile, and if
+ * it cannot be loaded.
  */
 async function loadAsk(entry) {
     if (!canHandBack(entry)) return;
-    let found;
+    const token = {};
+    askLookups.set(entry.id, token);
+    const shown = asks.get(entry.id) || { ask: null, failed: false };
+    let next;
     try {
-        found = await findAsk(entry.issue_id, getCurrentUser()?.id);
+        const found = await findAsk(entry.issue_id, getCurrentUser()?.id);
+        // Given to the reader again since, by them or someone else: that
+        // assignment has its own entry.
+        const its = found?.giver.id === entry.source_user_id
+            && Math.abs(Date.parse(found.at) - Date.parse(entry.created_at)) < SAME_ASSIGNMENT_MS;
+        next = { ask: its ? found.ask : null, failed: false };
     } catch (e) {
         console.error('Failed to load the question for inbox entry:', e);
-        return;
+        next = { ask: shown.ask, failed: true };
     }
-    // Someone else gave it to the reader since: that has its own entry.
-    const ask = found?.giver.id === entry.source_user_id ? found.ask : null;
-    if (!getInboxEntries().some(e => e.id === entry.id)) return;
-    const shown = asks.get(entry.id) || null;
-    asks.set(entry.id, ask);
-    if (ask?.id !== shown?.id || ask?.content !== shown?.content) redrawGrownRow(entry.id);
+    if (askLookups.get(entry.id) !== token) return; // looked again, or left the list
+    asks.set(entry.id, next);
+    const same = next.failed === shown.failed && next.ask?.id === shown.ask?.id && next.ask?.content === shown.ask?.content;
+    if (!same) redrawGrownRow(entry.id);
+}
+
+/** Look again for the question of the open row, if it is about this issue (any, when not given). */
+export function refreshOpenAsk(issueId) {
+    const entry = expandedEntryId && getInboxEntries().find(e => e.id === expandedEntryId);
+    if (entry && (!issueId || entry.issue_id === issueId)) loadAsk(entry);
 }
 
 /** True when no part of [row] is above or below the window. */
@@ -1416,7 +1448,9 @@ function renderEntryText(entry) {
         : `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>`;
 }
 
-const renderAskText = (ask) => `<div class="inbox-expanded-body inbox-expanded-markdown inbox-ask"><div class="markdown-body">${renderMarkdown(ask.content)}</div></div>`;
+// It scrolls by itself when long, so the way to answer it stays near.
+const renderAskText = (ask, from) => `<div class="inbox-expanded-body inbox-expanded-markdown inbox-ask" tabindex="0" role="region"
+    aria-label="What ${escapeAttr(from || 'the sender')} asked"><div class="markdown-body comment-content">${renderCommentContent(ask.content)}</div></div>`;
 
 /** "Ada attested": who did what (CHT-2081). When is the row's own time. */
 function metaLine(who, verb) {
@@ -2017,7 +2051,7 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
     // left to hand back (CHT-1942).
     const settled = isInboxEntrySettled(entry);
     const canReassign = canHandBack(entry);
-    const ask = canReassign ? asks.get(entry.id) : null;
+    const { ask, failed: askFailed } = (canReassign && asks.get(entry.id)) || {};
     // Settled: Open only once the ticket or document is known to be
     // there; a deleted one would only 404 (CHT-1942).
     const gone = deletedReferent(entry);
@@ -2059,10 +2093,13 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
     const fromSomeoneElse = from && entry.source_user_id !== entry.recipient_user_id;
     const meta = decision ? decision.meta
         : entry.handle_user_id ? escapeHtml(handleNoticeMeta(entry))
-            : (fromSomeoneElse && verb ? metaLine(from, ask ? 'asks you' : verb) : '');
+            : (fromSomeoneElse && verb ? metaLine(from, ask ? `asks you${wasEdited(ask) ? ' (edited)' : ''}` : verb) : '');
     const body = decision
         ? decision.body
-        : (ask ? renderAskText(ask) : renderEntryText(entry))
+        : (ask ? renderAskText(ask, from) : renderEntryText(entry))
+            + (askFailed ? `<div class="inbox-decision-status">Couldn't load what ${escapeHtml(from || 'the sender')} asked, if anything.
+                <button type="button" class="ticket-gate-text-btn accent" data-action="retry-inbox-ask"
+                    data-entry-id="${escapeAttr(entry.id)}">Try again</button></div>` : '')
             + (settled
                 ? `<div class="inbox-decision-status" role="status">${gone ? `Resolved: the ${gone} was deleted.` : 'Resolved. Nothing is waiting on you here.'}</div>`
                 : '');
@@ -2432,6 +2469,7 @@ registerActions({
         event.preventDefault();
         if (data.entryId) showInboxCommentModal(data.entryId);
     },
+    'retry-inbox-ask': () => refreshOpenAsk(),
     'retry-inbox-decision': (event, data) => {
         event.preventDefault();
         const entry = getInboxEntries().find(e => e.id === data.entryId);

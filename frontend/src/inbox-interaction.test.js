@@ -12,6 +12,9 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, onTestFinis
 vi.mock('./last-result.js', () => ({ forgetResults: vi.fn(), forgetResultsUnlessOpen: vi.fn() }));
 vi.mock('./api.js', () => ({
     api: {
+        getIssue: vi.fn(() => Promise.resolve({ id: 'issue-9', assignee_id: 'me', status: 'in_progress' })),
+        getActivities: vi.fn(() => Promise.resolve([])),
+        getCommentsPage: vi.fn(() => Promise.resolve([])),
         getInbox: vi.fn(() => Promise.resolve([])),
         getInboxUnreadCount: vi.fn(() => Promise.resolve({ unread_count: 0 })),
         markInboxRead: vi.fn(() => Promise.resolve({})),

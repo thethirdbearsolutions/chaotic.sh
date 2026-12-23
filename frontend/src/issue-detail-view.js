@@ -16,7 +16,7 @@ import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { placeSidebar } from './detail-sidebar.js';
 import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
-import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk, renderReassignBack } from './reassign-back.js';
+import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk, renderReassignBack, ACTIVITY_PAGE, COMMENTS_SINCE_MAX } from './reassign-back.js';
 import { showDetailDropdown, isInlineDropdownOpen } from './inline-dropdown.js';
 import { registerActions } from './event-delegation.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
@@ -901,10 +901,6 @@ subscribe((key) => {
 // Bumped by every navigating viewIssue() call -- not by background
 // refreshes (see `refresh` below).
 let viewIssueNavigationId = 0;
-// How much of an issue's activity the timeline loads (newest first). The
-// endpoint defaults to 50, which dropped older events once comments and
-// attestations went into one stream (PR #527 review I1).
-const ACTIVITY_PAGE = 500;
 // How many of the newest comments a ticket opens with, and how many more
 // each "Show earlier comments" adds (CHT-2388).
 const COMMENT_PAGE = 100;
@@ -912,8 +908,6 @@ const EARLIER_PAGE = 400;
 // Asked for on top of what is shown when the page is drawn again, for what
 // has arrived meanwhile.
 const COMMENT_SLACK = 50;
-// The most the server gives from a point in time on.
-const COMMENTS_SINCE_MAX = 1000;
 // The timeline on the page: its issue, the comments it shows, whether there
 // are older ones, and how to draw it with others.
 let timelineShown = { issueId: null, comments: [], more: false, draw: null };
