@@ -13,6 +13,8 @@ import pytest
 import pytest_asyncio
 from chaotic_mcp_tools.expected import toolset_diff
 
+from app.oxyde_models.api_key import OxydeAPIKey
+from app.oxyde_models.issue import OxydeIssueComment
 from app.schemas.api_key import APIKeyCreate
 from app.services.api_key_service import APIKeyService
 
@@ -117,6 +119,56 @@ async def api_key(db, test_user):
 @pytest.fixture
 def bearer_headers(api_key):
     return {**_MCP_HEADERS, "Authorization": f"Bearer {api_key}"}
+
+
+async def test_a_key_revoked_while_the_call_arrives(client, bearer_headers, test_user, test_issue):
+    """The credential is judged when the whole call is here (CHT-2579)."""
+    from app.db.write_guard import system_work
+
+    body = json.dumps(_rpc("tools/call", {"name": "issue_comment", "arguments": {
+        "identifier": test_issue.identifier, "content": "late"}})).encode()
+
+    async def chunks(change):
+        yield body[:20]
+        await change()
+        yield body[20:]
+
+    async def nothing():
+        pass
+
+    async def revoke():
+        with system_work("another request, played by a test"):
+            await OxydeAPIKey.objects.filter(principal_user_id=test_user.id).delete()
+    headers = {**bearer_headers, "Content-Type": "application/json"}
+    sent = await client.post("/mcp", content=chunks(nothing), headers=headers)
+    assert sent.status_code == 200, sent.text
+    refused = await client.post("/mcp", content=chunks(revoke), headers=headers)
+    assert refused.status_code == 401, refused.text
+    assert await OxydeIssueComment.objects.filter(issue_id=test_issue.id).count() == 1
+
+
+async def test_a_body_read_ahead_is_received_again():
+    from app.mcp_server.asgi import MCP_MAX_REQUEST_BODY_BYTES
+    from app.mcp_server.auth import _with_body
+
+    def part(body, more):
+        return {"type": "http.request", "body": body, "more_body": more}
+
+    async def received(*messages):
+        left = list(messages)
+
+        async def receive():
+            return left.pop(0)
+        again = await _with_body(receive)
+        return [await again() for _ in range(len(left) + 1)], again
+    gone = {"type": "http.disconnect"}
+    (whole, end), _ = await received(part(b"a", True), part(b"b", True), part(b"", False), gone)
+    assert (whole, end) == (part(b"ab", False), gone)
+    [cut], again = await received(part(b"a", True), gone)
+    assert (cut, await again()) == (part(b"a", True), gone)
+    big = b"x" * (MCP_MAX_REQUEST_BODY_BYTES + 1)
+    (first, rest), _ = await received(part(big, True), part(b"y", False))
+    assert (first, rest) == (part(big, True), part(b"y", False))
 
 
 class TestTransportSecurity:

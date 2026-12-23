@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from datetime import datetime, timedelta, timezone
 
 from app.auth.access import Access, is_registrar, reads, scopes_permit, writes
+from app.auth.authorize import authorize
 from app.api.paging import MAX_PAGE_NUMBER
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import CurrentPrincipal, CurrentUser, confined_project_id
@@ -233,7 +234,11 @@ async def _build_responses(
             ) if work else None,
             actions=_actions(
                 entry, state,
-                can_decide=entry.recipient_user_id == viewer.id and entry.team_id in decide_teams,
+                can_decide=entry.recipient_user_id == viewer.id and (
+                    entry.team_id in decide_teams
+                    # An owner it was asked of (CHT-2456).
+                    or (entry.kind == InboxEntryKind.REVIEW_REQUESTED and bool(ritual and ritual.owner_review))
+                ),
                 ritual_mode=(ritual.approval_mode, bool(ritual.note_required)) if ritual else None,
                 decide_archived=decide_archived,
                 can_answer=bool(issue or document),
@@ -498,6 +503,7 @@ async def reply_to_inbox_entry(
             },
         )
 
+    await authorize("inbox.update")  # it archives the entry; the comment asks for itself
     content = await inbox_service.reply_text(entry, reply_in.note.strip())
     if entry.issue_id:
         comment = await comment_on_issue(entry.issue_id, IssueCommentCreate(content=content), current_user)

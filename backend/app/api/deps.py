@@ -1,10 +1,12 @@
 """API dependencies."""
+from collections.abc import AsyncIterator
 from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from app.oxyde_models.user import OxydeUser as User
-from app.auth.access import Access, access_of, authorize
+from app.auth.access import Access, access_of, admit
 from app.auth.actor import INTERACTIVE_HEADER, interactive_header, set_actor
+from app.auth.authorize import refuse_by_policy
 from app.auth.reach import (  # noqa: F401 -- the rules; routes import them from here
     accessible_project_ids,
     agent_refusal,
@@ -133,14 +135,34 @@ async def get_current_user(
     # (app.auth.access, CHT-1561). Every authenticated REST route depends
     # on this function, so this is the one place the registrar rule and
     # the scope rule (CHT-1562) need.
-    authorize(principal, request.scope.get("endpoint"))
+    admit(principal, request.scope.get("endpoint"))
     # For a route that needs more than the user: which credential this
     # request came with (CurrentPrincipal).
     request.state.principal = principal
     # Who is acting, for the code below the route (CHT-1432): reset at
     # the end of the request by ActorScopeMiddleware.
     set_actor(principal, interactive=interactive_header(request.headers.get(INTERACTIVE_HEADER)))
+    await refuse_by_policy(request.scope.get("endpoint"))
     return principal.user
+
+
+async def check_sign_in_again(request: Request) -> None:
+    """For a request whose body is read after it signed in: refuse it as a
+    new one would be, once the body has arrived (CHT-2579). A route that
+    declares a JSON body needs none of this: FastAPI reads that first."""
+    await get_current_user(request, await security(request))
+
+
+async def body_of(request: Request) -> AsyncIterator[bytes]:
+    """The request's body as it arrives, for a route that reads it after
+    its checks (an upload), and then ``check_sign_in_again``. The route
+    repeats its own check of the row before it saves."""
+    if hasattr(request, "_body"):  # an Idempotency-Key read it, and checked
+        yield await request.body()
+        return
+    async for chunk in request.stream():
+        yield chunk
+    await check_sign_in_again(request)
 
 
 def _http_error(exc: CredentialError) -> HTTPException:

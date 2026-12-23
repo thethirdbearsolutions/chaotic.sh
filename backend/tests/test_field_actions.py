@@ -230,6 +230,7 @@ def test_editing_a_title_under_someone_elses_lease_leaves_it():
 def test_every_issue_update_field_has_a_rule():
     ruled = ISSUE_PLAIN_FIELDS | {
         "status", "status_follows_children", "assignee_id", "sprint_id", "label_ids", "lease_seconds", "attest",
+        "expect",
     }
     assert set(IssueUpdate.model_fields) == ruled, "a new IssueUpdate field needs a rule in field_actions"
 
@@ -246,7 +247,7 @@ def test_every_issue_create_field_has_a_rule():
     # Fields create_issue maps beyond issue.create; the rest are part of it.
     assert set(IssueCreate.model_fields) == {
         "title", "description", "priority", "issue_type", "estimate", "parent_id", "due_date",
-        "status", "assignee_id", "sprint_id", "label_ids",
+        "status", "assignee_id", "sprint_id", "label_ids", "owner_id",
     }
 
 
@@ -438,6 +439,10 @@ def test_issue_update_needs_are_declared_by_update_issue():
     for s in ALL_STATES:
         for u in ISSUE_UPDATES:
             assert set(acts(issue_update_actions(u, s, ME))) <= declared
+
+
+def test_a_batch_of_changes_declares_what_update_issue_does():
+    assert _declared("app.api.issues.change_issues") == _declared("app.api.issues.update_issue")
 
 
 def test_create_needs_are_declared_by_create_issue():

@@ -45,7 +45,8 @@ from app.api import teams as teams_api
 from app.api import users as users_api
 from app.enums import IssuePriority, IssueRelationType, IssueStatus, IssueType, SprintStatus
 from app.api.deps import check_not_app_session
-from app.auth.access import Access, access_of, authorize
+from app.auth.access import Access, access_of, admit
+from app.auth.authorize import refuse_by_policy
 from app.auth.reach import can_access_document, can_see_project, confined_project_id, teams_in_directory
 from app.config import get_settings
 from app.mcp_server import scope
@@ -57,7 +58,7 @@ from app.schemas.issue import (
 from app.schemas.owner import ChangedFiles, ProjectOwnerUpdate
 from app.schemas.pace import PaceSet
 from app.schemas.quota import QuotaReport
-from app.schemas.ritual import RitualAttestationCreate, RitualRejectCreate
+from app.schemas.ritual import RitualApproveCreate, RitualAttestationCreate, RitualRejectCreate
 from app.schemas.user import UserUpdate
 from app.services.attachment_service import too_large
 from app.db.write_queue import BUSY_DETAIL, WriterBusy
@@ -93,7 +94,7 @@ def _translated(api_fn):
     """Wrap a backend method that calls the API function ``api_fn``: the
     registrar and scope rules, then error translation.
 
-    The rules are REST's (``app.auth.access.authorize``, CHT-1561 and
+    The rules are REST's (``app.auth.access.admit``, CHT-1561 and
     CHT-1562), judged by the ``@reads``/``@writes``/``@registers`` marker
     of ``api_fn``, the same marker its REST route is judged by. An
     unclassified ``api_fn`` is an error here, at import, rather than a
@@ -110,7 +111,8 @@ def _translated(api_fn):
         @functools.wraps(fn)
         async def wrapper(self, *args, **kwargs):
             try:
-                authorize(get_current_mcp_principal(), access)
+                admit(get_current_mcp_principal(), access)
+                await refuse_by_policy(api_fn)
                 return await fn(self, *args, **kwargs)
             except HTTPException as e:
                 raise translate_http_exception(e) from e
@@ -295,7 +297,7 @@ class InProcessBackend:
     @_translated(issues_api.create_issue)
     async def create_issue(
         self, project_id, *, title, description, status, priority, issue_type, estimate, parent_id,
-        assignee_id=None,
+        assignee_id=None, owner_id=None,
     ) -> dict:
         issue_in = IssueCreate(
             title=title,
@@ -306,6 +308,7 @@ class InProcessBackend:
             estimate=estimate,
             parent_id=parent_id,
             assignee_id=assignee_id,
+            owner_id=owner_id,
         )
         created = await issues_api.create_issue(project_id=project_id, issue_in=issue_in, current_user=self._user)
         return _dump(created)
@@ -559,6 +562,13 @@ class InProcessBackend:
             current_user=self._user,
         )
         return _dump(result)
+
+    @_translated(rituals_api.approve_issue_attestation)
+    async def approve_ritual_for_issue(self, ritual_id: str, issue_id: str, note: str | None) -> dict:
+        return _dump(await rituals_api.approve_issue_attestation(
+            ritual_id=ritual_id, issue_id=issue_id, approve_in=RitualApproveCreate(note=note),
+            current_user=self._user,
+        ))
 
     @_translated(rituals_api.reject_issue_attestation)
     async def reject_ritual_for_issue(self, ritual_id: str, issue_id: str, note: str) -> dict:

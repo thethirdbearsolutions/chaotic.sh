@@ -4,6 +4,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock dependencies
+// Small pages, so crossing one is cheap to render (CHT-2514).
+vi.mock('./page-sizes.js', async (importOriginal) => ({ ...await importOriginal(), COMMENT_PAGE: 10, EARLIER_PAGE: 40, COMMENT_SLACK: 5 }));
 vi.mock('./api.js', () => ({
     api: {
         getIssue: vi.fn(),
@@ -281,6 +283,9 @@ describe('issue-detail-view', () => {
     describe('formatActivityText', () => {
         it('names approvals, limbo, lease expiry and failed emails (PR #527 review I3)', () => {
             expect(formatActivityText({ activity_type: 'ritual_approved', new_value: 'tests-pass' })).toBe('Approved <strong>tests-pass</strong>');
+            const unseen = { activity_type: 'ritual_approved', user_id: null, new_value: 'seen', field_name: 'Nobody else looked at this: the ticket has no owner.' };
+            expect(formatActivityText(unseen)).toBe('Let through <strong>seen</strong>');
+            expect(formatActivityActor(unseen)).toBe('nobody else looked');
             expect(formatActivityText({ activity_type: 'intent_opened', new_value: 'close' })).toBe('Tried to close it; waiting on rituals');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'CLAIM' })).toBe('No longer waiting on rituals to start');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'claim', field_name: 'started, not closed' }))
@@ -546,6 +551,16 @@ describe('issue-detail-view', () => {
         });
 
         // CHT-2145
+        it('shows whose part of the project it is, only when it is somebody\'s (CHT-2457)', async () => {
+            api.getIssue.mockResolvedValue({ ...mockIssue, owner_id: 'u-bob', owner_name: 'Bob' });
+            await viewIssue('issue-1');
+            const row = [...document.querySelectorAll('.property-row')].find(r => r.querySelector('.property-label')?.textContent === 'Owner');
+            expect(row.textContent).toContain('Bob');
+            api.getIssue.mockResolvedValue({ ...mockIssue, owner_id: null });
+            await viewIssue('issue-1');
+            expect([...document.querySelectorAll('.property-label')].map(l => l.textContent)).not.toContain('Owner');
+        });
+
         it('offers to hand it back to whoever assigned it to you, if they can take it', async () => {
             const giver = { activity_type: 'assigned', user_id: 'a-wren', user_name: 'Wren', new_value: 'u-me', created_at: '2024-02-01T00:00:00Z' };
             const { getCurrentUser } = await import('./state.js');
@@ -577,7 +592,7 @@ describe('issue-detail-view', () => {
 
         // CHT-2388: a long ticket shows its newest comments
         describe('a ticket with many comments', () => {
-            const all = Array.from({ length: 700 }, (_, i) => ({
+            const all = Array.from({ length: 70 }, (_, i) => ({
                 id: `c-${i}`, author_id: 'u-bob', author_name: 'Bob', content: `comment ${i}`,
                 created_at: new Date(Date.UTC(2024, 0, 1, 0, i)).toISOString(),
             }));
@@ -598,24 +613,24 @@ describe('issue-detail-view', () => {
 
             it('shows the newest, and the earlier ones when asked, also after a redraw', async () => {
                 await viewIssue('issue-1');
-                expect(shown()).toHaveLength(100);
-                expect([shown()[0], shown().at(-1)]).toEqual(['comment 600', 'comment 699']);
-                expect(document.querySelector('#comments-section h3').textContent).toContain('newest 100 comments');
+                expect(shown()).toHaveLength(10);
+                expect([shown()[0], shown().at(-1)]).toEqual(['comment 60', 'comment 69']);
+                expect(document.querySelector('#comments-section h3').textContent).toContain('newest 10 comments');
                 await press();
-                expect(shown()).toHaveLength(500);
+                expect(shown()).toHaveLength(50);
                 await viewIssue('issue-1', false, { refresh: true });
-                expect(shown()).toHaveLength(500);
+                expect(shown()).toHaveLength(50);
                 await press();
                 expect(shown()[0]).toBe('comment 0');
                 expect(earlier()).toBeNull();
-                expect(document.querySelector('#comments-section h3').textContent).toContain('· 700 comments');
+                expect(document.querySelector('#comments-section h3').textContent).toContain('· 70 comments');
             });
 
             it('offers the button again when they could not be loaded', async () => {
                 await viewIssue('issue-1');
                 api.getComments.mockRejectedValueOnce(new Error('down'));
                 await press();
-                expect(shown()).toHaveLength(100);
+                expect(shown()).toHaveLength(10);
                 expect(earlier().hasAttribute('aria-busy')).toBe(false);
             });
 
@@ -632,10 +647,10 @@ describe('issue-detail-view', () => {
                 const answer = hold();
                 const redraw = viewIssue('issue-1', false, { refresh: true });
                 await press();
-                expect(shown()).toHaveLength(500);
+                expect(shown()).toHaveLength(50);
                 answer();
                 await redraw;
-                expect(shown()).toHaveLength(500);
+                expect(shown()).toHaveLength(50);
             });
 
             it('adds them when the page was drawn again while they loaded', async () => {
@@ -644,10 +659,10 @@ describe('issue-detail-view', () => {
                 earlier().focus();
                 click();
                 await viewIssue('issue-1', false, { refresh: true });
-                expect(shown()).toHaveLength(100);
+                expect(shown()).toHaveLength(10);
                 answer();
-                await vi.waitFor(() => expect(shown()).toHaveLength(500));
-                expect(document.activeElement.textContent).toContain('comment 600');
+                await vi.waitFor(() => expect(shown()).toHaveLength(50));
+                expect(document.activeElement.textContent).toContain('comment 60');
             });
 
             it('starts at the same comment when new ones arrive', async () => {
@@ -655,7 +670,7 @@ describe('issue-detail-view', () => {
                 const newer = Array.from({ length: 5 }, (_, i) => ({ ...all.at(-1), id: `n-${i}`, content: `new ${i}`, created_at: `2024-06-01T00:00:0${i}Z` }));
                 api.getComments.mockImplementation(async (_id, limit) => [...all, ...newer].slice(-limit));
                 await viewIssue('issue-1', false, { refresh: true });
-                expect([shown()[0], shown().at(-1), shown().length]).toEqual(['comment 600', 'new 4', 105]);
+                expect([shown()[0], shown().at(-1), shown().length]).toEqual(['comment 60', 'new 4', 15]);
             });
 
             it('leaves the focus in the comment box, and moves its own to where you were', async () => {
@@ -665,12 +680,12 @@ describe('issue-detail-view', () => {
                 click();
                 box.focus();
                 answer();
-                await vi.waitFor(() => expect(shown()).toHaveLength(500));
+                await vi.waitFor(() => expect(shown()).toHaveLength(50));
                 expect(document.activeElement).toBe(box);
-                expect(document.getElementById('timeline-live').textContent).toBe('400 earlier comments loaded above');
+                expect(document.getElementById('timeline-live').textContent).toBe('40 earlier comments loaded above');
                 earlier().focus();
                 await press();
-                expect(document.activeElement.textContent).toContain('comment 200');
+                expect(document.activeElement.textContent).toContain('comment 20');
             });
 
             it('says nothing on another page when they could not be loaded', async () => {
@@ -967,7 +982,7 @@ describe('issue-detail-view', () => {
             await viewIssue('issue-1');
 
             expect(api.getIssue).toHaveBeenCalledWith('issue-1');
-            expect(api.getComments).toHaveBeenCalledWith('issue-1', 101);
+            expect(api.getComments).toHaveBeenCalledWith('issue-1', 11);
             expect(api.getActivities).toHaveBeenCalledWith('issue-1', 0, 500);
         });
 

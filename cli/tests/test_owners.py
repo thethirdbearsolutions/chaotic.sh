@@ -4,7 +4,7 @@ import itertools
 import json
 import subprocess
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -279,6 +279,11 @@ class TestCommands:
             assert "nothing is lost" in _run(cli_runner, "show", who)
         assert json.loads(_run(cli_runner, "show", "Gone", "--json"))["here"] is False
 
+    def test_show_says_when_no_admin_set_the_paths(self, cli_runner, client):
+        for says, extra in ((True, {"set_by_admin": False}), (False, {"set_by_admin": True}), (False, {})):
+            client.get_owners = MagicMock(return_value=[{**_owner("Ada", ["src"]), **extra}])
+            assert ("A team admin has not set these paths" in _run(cli_runner, "show", "Ada")) is says
+
     def test_a_change_names_a_renamed_file_under_both_names(self, cli_runner, client, repo):
         found = json.loads(_run(cli_runner, "for", "--range", "HEAD~1..HEAD", "--json"))
         assert [(r["name"], r["paths"]) for r in found["builds"]] == [("Cable", ["cli/main.py"])]
@@ -354,3 +359,94 @@ class TestCommands:
     def test_clear(self, cli_runner, client):
         assert "Gone looks after nothing" in _run(cli_runner, "clear", "Gone", "--project", "ENG")
         client.clear_owner.assert_called_with("p1", "id-Gone")
+
+
+class TestWhosePartATicketIs:
+    """CHT-2457."""
+
+    def test_paths_a_text_names(self):
+        text = ("In `src/a.py:12` and src/inbox/, and/or CLI/MCP, https://example.com/x.html, /etc/passwd.conf, "
+                "(web/x.js), **docs/b.md**. See ../up.py and a/b.c.")
+        assert rule.named_in(text) == ["src/a.py", "src/inbox", "web/x.js", "docs/b.md", "a/b.c"]
+        assert rule.named_in(None) == []
+        assert rule.named_in("github.com/a/b.git example.com/x.html src/a.py#L12 src/b.py:12-20 .github/x.yml") == [
+            "src/a.py", "src/b.py", ".github/x.yml"]
+
+    def test_a_long_text_takes_no_time(self):
+        import time
+
+        began = time.monotonic()
+        for text in ("a/" + ":1" * 500_000 + "x", "a." * 500_000 + "/", "a/b.c " * 200_000):
+            rule.named_in(text)
+        assert time.monotonic() - began < 2
+
+    def test_a_folder_somebody_has_part_of_is_not_nobodys(self):
+        owners = [_owner("Ada", ["src/inbox"])]
+        assert rule.suggest(owners, "Tidy src/") is None
+        assert rule.suggest(owners, "Tidy web/")["nobody"] == ["web"]
+
+    def test_whose_part_it_looks_like(self):
+        owners = [_owner("Ada", ["src"]), _owner("Bob", ["web"])]
+        found = rule.suggest(owners, "Slow", "web/a.js web/b.js src/a.py docs/x.md")
+        assert [(o["name"], o["paths"]) for o in found["owners"]] == [("Bob", ["web/a.js", "web/b.js"]), ("Ada", ["src/a.py"])]
+        assert found["nobody"] == ["docs/x.md"]
+        assert rule.suggest(owners, "no path") is None and rule.suggest([], "web/a.js") is None
+
+    def _filed(self, client):
+        client.create_issue = MagicMock(side_effect=lambda p, t, **data: {
+            "id": "i9", "identifier": "ENG-9", "title": t, "owner_id": data.get("owner_id")})
+
+    def _issue(self, cli_runner, *args, code=0):
+        from cli.main import cli
+
+        result = cli_runner.invoke(cli, ["issue", *args])
+        assert result.exit_code == code, result.output
+        return result.output
+
+    def test_filing_with_an_owner(self, cli_runner, client):
+        self._filed(client)
+        out = self._issue(cli_runner, "create", "Fix cli/x.py", "--owner", "cable")
+        assert client.create_issue.call_args.kwargs["owner_id"] == "id-Cable" and "looks after" not in out
+        assert "Owners in this project: Ada, Cable" in self._issue(cli_runner, "create", "T", "--owner", "Zed", code=1)
+        assert client.create_issue.call_count == 1
+        assert "No single owner" in self._issue(cli_runner, "create", "T", "--owner", "", code=1)
+        for nobody in ("nobody", "unassigned"):
+            assert "looks after" not in self._issue(cli_runner, "create", "Fix cli/x.py", "--owner", nobody)
+            assert "owner_id" not in client.create_issue.call_args.kwargs
+
+    def test_a_handle_is_looked_up_in_the_projects_team(self, cli_runner, client):
+        self._filed(client)
+        client.get_project = MagicMock(return_value={"id": "p2", "team_id": "other-team"})
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i9", "identifier": "OPS-9", "project_id": "p2"})
+        client.update_issue = MagicMock(return_value={"id": "i9", "identifier": "OPS-9", "title": "T", "owner_id": "id-Ada"})
+        with patch("cli.main.resolve_assignee_id", return_value="id-Ada") as resolve:
+            self._issue(cli_runner, "update", "OPS-9", "--owner", "@ada-2")
+        resolve.assert_called_once_with("@ada-2", "other-team", "p2")
+        client.update_issue.assert_called_with("i9", owner_id="id-Ada")
+
+    def test_filing_without_one_says_whose_it_looks_like(self, cli_runner, client):
+        self._filed(client)
+        out = self._issue(cli_runner, "create", "Fix cli/x.py")
+        assert "Cable looks after cli/x.py." in out and "chaotic issue update ENG-9 --owner Cable" in out
+        assert "Nobody looks after docs/x.md." in self._issue(cli_runner, "create", "Fix docs/x.md")
+        client.get_owners = MagicMock(side_effect=RuntimeError("down"))
+        assert "ENG-9" in self._issue(cli_runner, "create", "Fix cli/x.py")
+
+    def test_an_older_server_is_said_to_have_dropped_it(self, cli_runner, client):
+        client.create_issue = MagicMock(return_value={"id": "i9", "identifier": "ENG-9", "title": "T"})
+        assert "too old for --owner" in self._issue(cli_runner, "create", "T", "--owner", "me")
+
+    def test_changing_it(self, cli_runner, client):
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i9", "identifier": "ENG-9", "project_id": "p1"})
+        client.update_issue = MagicMock(return_value={"id": "i9", "identifier": "ENG-9", "title": "T", "owner_id": None})
+        for who, kept in (("Ada", "id-Ada"), ("nobody", None)):
+            self._issue(cli_runner, "update", "ENG-9", "--owner", who)
+            client.update_issue.assert_called_with("i9", owner_id=kept)
+
+    def test_a_queue(self, cli_runner, client):
+        client.query_issues = MagicMock(return_value={"issues": [], "total": 0})
+        for who, where in (("me", 'owner="me"'), ("nobody", "owner="), ('A "b"', 'owner="A \\"b\\""')):
+            self._issue(cli_runner, "list", "--owner", who)
+            assert client.query_issues.call_args.kwargs["where"] == where
+        self._issue(cli_runner, "list", "--owner", "me", "-w", "status=todo or status=done")
+        assert client.query_issues.call_args.kwargs["where"] == '(status=todo or status=done) (owner="me")'

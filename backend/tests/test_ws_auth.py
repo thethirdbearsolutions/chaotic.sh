@@ -205,7 +205,7 @@ class TestAuthenticate:
 
         def as_principal(user, scopes):
             async def resolve(token):
-                return Principal(user=user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+                return Principal(user=user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
                                  scopes=frozenset(scopes))
             monkeypatch.setattr(ws_auth.ws_resolver, "resolve", resolve)
 
@@ -605,7 +605,7 @@ class TestImmediateClose:
         from app.services.credential_events import CredentialsEnded, ended, revoking
 
         async def resolve(token):
-            return Principal(user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+            return Principal(user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
                              scopes=frozenset({"chaotic:read"}), holder_session_id="hs-1")
         monkeypatch.setattr(ws_auth.ws_resolver, "resolve", resolve)
         ws, task = await self._open("cat_x", test_team.id)

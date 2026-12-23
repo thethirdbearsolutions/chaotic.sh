@@ -12,14 +12,15 @@ used to combine ``is_agent`` with ``X-Chaotic-Interactive`` themselves.
 needs the user changes nothing.
 
 Fields that later phases of the agent identities work fill in
-(``grantee``, ``policy``, ``request_context``) are present and default to
+(``grantee``, ``request_context``) are present and default to
 None; ``holder_session_id`` is set for an OAuth access token already.
 """
 from __future__ import annotations
 
 import contextvars
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from app.db import write_guard
 from app.auth.credentials import CredentialKind, Principal
 from app.oxyde_models.user import OxydeUser as User
 
@@ -27,6 +28,19 @@ from app.oxyde_models.user import OxydeUser as User
 # or browser (CHT-1302). Client-asserted: a guard against an agent
 # accidentally signed in as a person, not against a forged header.
 INTERACTIVE_HEADER = "X-Chaotic-Interactive"
+
+
+class Ledger:
+    """What ``app.auth.authorize`` has established for this request: the
+    credential's policy, once read, and the actions that passed. A task
+    the request starts shares it."""
+
+    __slots__ = ("policy", "actions", "asked")
+
+    def __init__(self):
+        self.policy = None  # an EffectivePolicy
+        self.actions: set[str] = set()
+        self.asked = False
 
 
 @dataclass(frozen=True)
@@ -37,11 +51,10 @@ class ActorContext:
     # The client said a person is at an interactive terminal or browser.
     interactive: bool = False
     # Filled in by later phases (spec 2026-09, §2.3): the principal a
-    # grant lets this credential act for, the named policy, and what the
-    # caller declared about the request.
+    # grant lets this credential act for, and what the caller declared about the request.
     grantee: User | None = None
-    policy: str | None = None
     request_context: dict | None = None
+    ledger: Ledger = field(default_factory=Ledger, compare=False, repr=False)
 
     @property
     def effective(self) -> User:
@@ -52,6 +65,11 @@ class ActorContext:
     def via(self) -> CredentialKind:
         """What kind of credential the request came with."""
         return self.principal.kind
+
+    @property
+    def policy(self) -> str:
+        """The name of the credential's policy."""
+        return self.principal.policy_name
 
     @property
     def credential_id(self) -> str | None:
@@ -122,8 +140,22 @@ def interactive_header(value: str | None) -> bool:
     return value == "1"
 
 
+def _has_asked() -> bool:
+    actor = get_current_actor()
+    return actor is not None and actor.ledger.asked
+
+
+def _is_limited() -> bool:
+    """Whether the actor's policy is any but ``write``: always the built-in
+    one (``get_policy``), which allows everything unless somebody edits
+    its row by hand."""
+    actor = get_current_actor()
+    return actor is not None and actor.policy != "write"
+
+
 class ActorScopeMiddleware:
-    """Ends each request's actor with the request (pure ASGI).
+    """Ends each request's actor with the request, and lets the request
+    write only once it has asked (``app.db.write_guard``). Pure ASGI.
 
     The REST dependency sets the actor inside the request's own task, so
     in production it ends with the task. A caller that serves several
@@ -140,6 +172,7 @@ class ActorScopeMiddleware:
             return
         token = current_actor.set(None)
         try:
-            await self.app(scope, receive, send)
+            with write_guard.serving(_has_asked, _is_limited):
+                await self.app(scope, receive, send)
         finally:
             current_actor.reset(token)

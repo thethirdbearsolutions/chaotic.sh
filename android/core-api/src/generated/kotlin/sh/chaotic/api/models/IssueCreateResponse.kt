@@ -60,13 +60,16 @@ import kotlinx.serialization.encoding.Encoder
  * @param createdAt 
  * @param updatedAt 
  * @param url 
+ * @param ownerId 
  * @param creatorName 
  * @param assigneeName 
+ * @param ownerName 
  * @param sprintName 
  * @param parentIdentifier 
  * @param projectKey 
  * @param creator 
  * @param assignee 
+ * @param owner 
  * @param leaseExpiresAt 
  * @param statusPinned 
  * @param claimPendingReview 
@@ -134,11 +137,17 @@ data class IssueCreateResponse (
     @SerialName(value = "url")
     val url: kotlin.String? = null,
 
+    @SerialName(value = "owner_id")
+    val ownerId: kotlin.String? = null,
+
     @SerialName(value = "creator_name")
     val creatorName: kotlin.String? = null,
 
     @SerialName(value = "assignee_name")
     val assigneeName: kotlin.String? = null,
+
+    @SerialName(value = "owner_name")
+    val ownerName: kotlin.String? = null,
 
     @SerialName(value = "sprint_name")
     val sprintName: kotlin.String? = null,
@@ -154,6 +163,9 @@ data class IssueCreateResponse (
 
     @SerialName(value = "assignee")
     val assignee: PrincipalSummary? = null,
+
+    @SerialName(value = "owner")
+    val owner: PrincipalSummary? = null,
 
     @SerialName(value = "lease_expires_at")
     val leaseExpiresAt: kotlin.String? = null,

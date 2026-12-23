@@ -32,7 +32,7 @@ them too; why is under ``READS_WITH_BOOKKEEPING`` (CHT-1568).
 OAuth scopes (CHT-1562) attach to the same classification, at the same
 two places: ``SCOPE_GRANTS`` says which markers each advertised scope
 (``app.oauth.discovery.RESOURCE_SCOPES``) lets a principal call, and
-``authorize`` applies the registrar rule and then the scope rule. API
+``admit`` applies the registrar rule and then the scope rule. API
 keys and session JWTs carry ``ALL_SCOPES``, so the scope rule refuses
 them nothing; it bites only once a narrower credential exists (OAuth
 access tokens, CHT-1576).
@@ -104,8 +104,8 @@ def writes(*actions: str):
     no policy can grant or refuse; a typo fails at import. A field-bag
     write (``PATCH /issues/{id}``) lists every action some request to it
     can perform. Which of them one request performs is CHT-1438's
-    per-field mapping (``app.auth.field_actions``); checking them against the caller's policy is
-    CHT-1439. ``tests/test_write_actions.py`` requires every write a
+    per-field mapping (``app.auth.field_actions``); ``app.auth.authorize`` checks
+    them against the caller's policy. ``tests/test_write_actions.py`` requires every write a
     request can reach, by REST or by an MCP tool, to carry this mark.
     """
     if len(actions) == 1 and callable(actions[0]):
@@ -295,11 +295,12 @@ def refuse_out_of_scope(scopes: frozenset, fn) -> None:
     )
 
 
-def authorize(principal, fn) -> None:
+def admit(principal, fn) -> None:
     """Every rule a resolved principal must pass to call ``fn``: the
     registrar rule, then the scope rule. REST (``deps.get_current_user``)
     and /mcp (``mcp_server.backend._translated``) both call this, with the
-    same ``fn`` marker, so they cannot disagree."""
+    same ``fn`` marker, so they cannot disagree. What the credential's
+    policy allows is asked next (``app.auth.authorize``)."""
     refuse_registrar_write(principal.user, fn)
     refuse_out_of_scope(principal.scopes, fn)
 

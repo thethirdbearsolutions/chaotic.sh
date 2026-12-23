@@ -35,6 +35,7 @@ import re
 
 import pytest
 
+from app.services import issue_lookup
 from app.services import issue_history
 
 APP = pathlib.Path(__file__).resolve().parents[1] / "app"
@@ -261,7 +262,7 @@ class TestRuntimeInvariant:
 
         issues = IssueService()
         first = await self._issue(test_project, test_user, description="a")
-        second = await issues.get_by_id(first.id)
+        second = await issue_lookup.get_by_id(first.id)
         await issues.update(second, IssueUpdate(description="b"), user_id=test_user.id)
         await issues.update(first, IssueUpdate(description="a"), user_id=test_user.id)
         await _assert_revision_history_current()

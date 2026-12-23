@@ -6,14 +6,15 @@ import asyncio
 import pytest
 
 from app.enums import InboxEntryKind
-from app.mcp_server import context, tools
+from app.mcp_server import tools
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.schemas.issue import IssueCreate, IssueUpdate
+from app.services import issue_lookup
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService
 from app.services.mention_handles import MentionDirectory
 
-from .mcp_principal import api_key_principal
+from .mcp_principal import api_key_principal, bind, unbind
 from .test_inbox import _add_distinct_member
 from .test_mention_handles import _team_agent
 
@@ -115,9 +116,9 @@ class TestRestCreate:
 class TestMcpCreate:
     @pytest.fixture(autouse=True)
     def _as(self, test_user):
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         yield
-        context.current_mcp_principal.reset(token)
+        unbind(token)
 
     async def test_issue_create_with_assignee_and_mention(self, test_team, test_project):
         zara = await _add_distinct_member(test_team.id, "Zara")
@@ -221,7 +222,7 @@ class TestDescriptionEdit:
     async def test_edits_at_once_tell_the_person_once(self, db, zara, test_issue, test_user):
         user, handle = zara
         service = IssueService()
-        rows = [await service.get_by_id(test_issue.id) for _ in range(4)]
+        rows = [await issue_lookup.get_by_id(test_issue.id) for _ in range(4)]
         await asyncio.gather(*(
             service.update(row, IssueUpdate(description=f"{n} @{handle}"), test_user.id) for n, row in enumerate(rows)
         ))

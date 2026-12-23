@@ -60,7 +60,7 @@ class TestActorContext:
 
     async def test_fields_of_later_phases_default_to_none(self, test_user):
         actor = ActorContext(principal=_principal(test_user))
-        assert actor.grantee is None and actor.policy is None and actor.request_context is None
+        assert actor.grantee is None and actor.policy == "write" and actor.request_context is None
         assert actor.credential_id is None and actor.holder_session_id is None
         assert actor.via is CredentialKind.SESSION_JWT
 
@@ -110,11 +110,14 @@ class TestMcpSetsTheActor:
         async def inner(scope, receive, send):
             recorded.append(get_current_actor())
 
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
         scope = {
             "type": "http", "method": "POST", "path": "/mcp",
             "headers": [(b"authorization", f"Bearer {full}".encode()), (b"x-chaotic-interactive", b"1")],
         }
-        await mcp_auth.BearerHeaderAuth(inner)(scope, None, None)
+        await mcp_auth.BearerHeaderAuth(inner)(scope, receive, None)
         (actor,) = recorded
         assert actor.effective.id == test_user.id and actor.credential_id == key.id
         assert not actor.interactive and not actor.is_human_request
@@ -194,7 +197,7 @@ class TestOAuthCredentialKinds:
 
         holder_via = HolderVia[via]
         principal = Principal(
-            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
             scopes=frozenset({"chaotic:write"}), holder_session_id="hs-1", holder_via=holder_via,
         )
         token = set_actor(principal)

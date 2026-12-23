@@ -12,7 +12,7 @@ from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueLabel
 from app.oxyde_models.label import OxydeLabel
 from app.schemas.issue import LabelCreate, LabelUpdate
-from app.services.issue_service import IssueService
+from app.services import issue_lookup
 
 
 # Label operations
@@ -100,7 +100,7 @@ async def add_label_to_issue(issue, label) -> OxydeIssue:
         await OxydeIssueLabel.objects.create(
             issue_id=issue.id, label_id=label.id,
         )
-    return await IssueService().get_by_id(issue.id)
+    return await issue_lookup.get_by_id(issue.id)
 
 
 async def remove_label_from_issue(issue, label) -> OxydeIssue:
@@ -108,4 +108,12 @@ async def remove_label_from_issue(issue, label) -> OxydeIssue:
     await OxydeIssueLabel.objects.filter(
         issue_id=issue.id, label_id=label.id,
     ).delete()
-    return await IssueService().get_by_id(issue.id)
+    return await issue_lookup.get_by_id(issue.id)
+
+
+async def label_ids_by_issue(issue_ids: list[str]) -> dict[str, frozenset[str]]:
+    """The ids of the labels on each of these issues."""
+    found: dict[str, set[str]] = {i: set() for i in issue_ids}
+    for link in await OxydeIssueLabel.objects.filter(issue_id__in=issue_ids).all():
+        found[link.issue_id].add(link.label_id)
+    return {i: frozenset(labels) for i, labels in found.items()}

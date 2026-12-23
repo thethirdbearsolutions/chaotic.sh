@@ -21,7 +21,7 @@ from __future__ import annotations
 # agent and, for an agent, whose.
 COMPACT_ISSUE_FIELDS = (
     "identifier", "url", "title", "status", "priority", "issue_type", "estimate",
-    "assignee_name", "assignee", "sprint_name", "parent_identifier", "labels", "updated_at",
+    "assignee_name", "assignee", "owner_name", "sprint_name", "parent_identifier", "labels", "updated_at",
 )
 COMPACT_DOCUMENT_FIELDS = (
     "id", "url", "title", "icon", "project_id", "sprint_id", "author_name", "author", "labels", "updated_at",
@@ -75,7 +75,7 @@ RESPONSE_SHAPES = {
     "issue_view_fetch_limit": ISSUE_VIEW_FETCH_LIMIT,
     "offset_probe_sort_keys": list(OFFSET_PROBE_SORT_KEYS),
     # Every failure is {"error": {...}} with at least these keys (CHT-1350).
-    "error_envelope": {"always": ["message"], "when_known": ["error_code", "http_status"]},
+    "error_envelope": {"always": ["message", "error_code"], "when_known": ["http_status"]},
 }
 
 

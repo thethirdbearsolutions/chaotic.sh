@@ -37,6 +37,7 @@
         "estimate",
         "assignee_name",
         "assignee",
+        "owner_name",
         "sprint_name",
         "parent_identifier",
         "labels",
@@ -71,10 +72,10 @@
       ],
       "error_envelope": {
         "always": [
-          "message"
+          "message",
+          "error_code"
         ],
         "when_known": [
-          "error_code",
           "http_status"
         ]
       },
@@ -701,7 +702,7 @@
       }
     },
     "issue_create": {
-      "description": "Create a new issue (optionally as a sub-issue of `parent`).\n\n`warnings` says when the estimate is off the project's scale (it is\nstored anyway) or an @handle in the description reached nobody.",
+      "description": "Create a new issue (optionally as a sub-issue of `parent`).\n\n`warnings` says when the estimate is off the project's scale (it is\nstored anyway) or an @handle in the description reached nobody. Without\n`owner`, `suggested_owner` says whose part the paths it names are in.",
       "inputSchema": {
         "properties": {
           "assignee": {
@@ -748,6 +749,19 @@
             "description": "Issue type. One of: task, bug, feature, chore, docs, tech_debt, refactor, epic (aliases accepted, e.g. 'feat').",
             "title": "Issue Type",
             "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whose part of the project it is, in whose queue it shows: 'me', a name from owner_list, or 'nobody'. Not the assignee, whose move it is now.",
+            "title": "Owner"
           },
           "parent": {
             "anyOf": [
@@ -1047,7 +1061,7 @@
               }
             ],
             "default": null,
-            "description": "A query, ANDed with the other filters. Clauses are `field op values`, space-separated and ANDed; `or` binds looser; parentheses nest. Ops: = (any of, comma-separated), != (none of), ~= contains, !~= does not contain, ^= begins with; an empty value means empty (`sprint=`), `a..b`/`a..`/`..b` is a range for estimate and dates. Fields: status, priority, type, assignee, creator, project, sprint, label, estimate, parent, blocks, blocked_by, related, identifier, created, updated, completed, due, title, text (blocks=CHT-1: issues that block CHT-1). Dates take YYYY-MM-DD, today, or -7d/-2w/-12h. A name that matches nothing (label, person, sprint, issue) is an error, not an empty list. Examples: `status=todo,in_progress priority!=low`, `assignee=me or assignee=`, `label=bug estimate=3..`, `created=-7d..`, `title~=\"login page\"`. sort_by/order still apply.",
+            "description": "A query, ANDed with the other filters. Clauses are `field op values`, space-separated and ANDed; `or` binds looser; parentheses nest. Ops: = (any of, comma-separated), != (none of), ~= contains, !~= does not contain, ^= begins with; an empty value means empty (`sprint=`), `a..b`/`a..`/`..b` is a range for estimate and dates. Fields: status, priority, type, assignee, owner (whose part it is; `owner=` for nobody's), creator, project, sprint, label, estimate, parent, blocks, blocked_by, related, identifier, created, updated, completed, due, title, text (blocks=CHT-1: issues that block CHT-1). Dates take YYYY-MM-DD, today, or -7d/-2w/-12h. A name that matches nothing (label, person, sprint, issue) is an error, not an empty list. Examples: `status=todo,in_progress priority!=low`, `assignee=me or assignee=`, `label=bug estimate=3..`, `created=-7d..`, `title~=\"login page\"`. sort_by/order still apply.",
             "title": "Where"
           }
         },
@@ -1091,7 +1105,7 @@
       }
     },
     "issue_ready": {
-      "description": "List issues that are open, unblocked, and unclaimed: what you can start now.\nUse this, not issue_list, to choose work.\n\nBacklog and todo, or only todo where the project's `ready_statuses` is\n`todo`. There an empty list comes with a `message` and `backlog_count`:\nreport that rather than picking from the backlog yourself. Leaves out\nissues with a `never_ready_labels` label (see project_list): don't take\nthe label off yourself. Urgent first, then oldest.\n\nUnassigned by default. `mine` is your own assigned, not-started work.\n`include_assigned` adds everyone's, which may be assigned on purpose.\n`lapsed` lists only those whose holder let the claim run out. They may\ncome back, so prefer unassigned work, and read the comments before you\ntake one over.\n\nWith no `project` and no current project this refuses rather than answer\nfor the whole team; all_projects=true asks for that.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands: weigh it before you\npick up more, the wish before the numbers. If it asks for a fresh\nreading, report one with quota_report; pace_set passes on a new wish.",
+      "description": "List issues that are open, unblocked, and unclaimed: what you can start now.\nUse this, not issue_list, to choose work.\n\nBacklog and todo, or only todo where the project's `ready_statuses` is\n`todo`. There an empty list comes with a `message` and `backlog_count`:\nreport that rather than picking from the backlog yourself. Leaves out\nissues with a `never_ready_labels` label (see project_list), unless your\nown claim on one ran out: don't take the label off yourself. Urgent first, then oldest.\n\nUnassigned by default. `mine` is your own assigned, not-started work.\n`include_assigned` adds everyone's, which may be assigned on purpose.\n`lapsed` lists only those whose holder let the claim run out. They may\ncome back, so prefer unassigned work, and read the comments before you\ntake one over.\n\nWith no `project` and no current project this refuses rather than answer\nfor the whole team; all_projects=true asks for that.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands: weigh it before you\npick up more, the wish before the numbers. If it asks for a fresh\nreading, report one with quota_report; pace_set passes on a new wish.",
       "inputSchema": {
         "properties": {
           "all_projects": {
@@ -1217,7 +1231,7 @@
       }
     },
     "issue_start": {
-      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nRefused while the issue has one of its project's `never_ready_labels`\n(see project_list): don't take the label off yourself to get past this.\nRefused too, where the project's `ready_statuses` is `todo`, while the\nissue is in the backlog: nobody has chosen it. Moving it to todo chooses\nit, so do that only for a ticket you were asked to work on.\n\nClaiming a ticket you already hold extends the lease.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands. Carry on with this\nticket; let it decide what you start next, the wish before the numbers.\nNothing measures whether it is kept, so don't report that it is.",
+      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nRefused while the issue has one of its project's `never_ready_labels`\n(see project_list), unless you held it until your claim ran out: don't\ntake the label off yourself to get past this.\nRefused too, where the project's `ready_statuses` is `todo`, while the\nissue is in the backlog: nobody has chosen it. Moving it to todo chooses\nit, so do that only for a ticket you were asked to work on.\n\nClaiming a ticket you already hold extends the lease.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands. Carry on with this\nticket; let it decide what you start next, the wish before the numbers.\nNothing measures whether it is kept, so don't report that it is.",
       "inputSchema": {
         "properties": {
           "attest": {
@@ -1394,6 +1408,19 @@
             "description": "Detach this issue from its parent. Cannot be combined with `parent`.",
             "title": "No Parent",
             "type": "boolean"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whose part of the project it is, in whose queue it shows: 'me', a name from owner_list, or 'nobody'. Not the assignee, whose move it is now.",
+            "title": "Owner"
           },
           "parent": {
             "anyOf": [
@@ -2004,7 +2031,7 @@
       }
     },
     "ritual_complete": {
-      "description": "Complete a GATE-mode ritual, which only a human may sign off.\n\nExpect a permission error if you aren't allowed to. Everything else goes\nthrough ritual_attest.\n`warnings` is as in ritual_attest.",
+      "description": "Answer a ritual somebody else waits on: sign off a `gate`, which only\na human may, or approve a ticket's `review`, for a human or, where the\nritual lets owners answer, whoever looks after the ticket's part. Look\nat the work first; ritual_reject sends it back. Never your own work.\n\nExpect a permission error if it isn't yours to answer.\n`warnings` is as in ritual_attest.",
       "inputSchema": {
         "properties": {
           "document": {
@@ -2149,7 +2176,7 @@
       }
     },
     "ritual_reject": {
-      "description": "Reject a ticket's GATE request or REVIEW attestation, with a reason.\nOnly a human team admin may.\n\nThe ticket does not move. A REVIEW attestation is withdrawn, so the\nattester attests again; a GATE request stays open until they ask again.\nThe reason reaches them in the inbox and in ritual_pending's\n`last_rejection`. One already decided is a conflict saying who decided\nit and when.",
+      "description": "Reject a ticket's GATE request or REVIEW attestation, with a reason.\nFor whoever may approve it (see ritual_complete).\n\nThe ticket does not move. A REVIEW attestation is withdrawn, so the\nattester attests again; a GATE request stays open until they ask again.\nThe reason reaches them in the inbox and in ritual_pending's\n`last_rejection`. One already decided is a conflict saying who decided\nit and when.",
       "inputSchema": {
         "properties": {
           "identifier": {

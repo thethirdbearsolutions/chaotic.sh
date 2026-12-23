@@ -20,6 +20,7 @@ from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.oxyde_models.issue import OxydeIssueComment
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.agent import AgentCreate
+from app.services import issue_comments
 from app.services.agent_service import AgentService
 from app.services.attachment_service import (
     ORPHAN_GRACE_SECONDS,
@@ -901,12 +902,11 @@ class TestMcpTools:
 
     @pytest.fixture(autouse=True)
     def _as(self, test_user):
-        from app.mcp_server import context
-        from .mcp_principal import api_key_principal
+        from .mcp_principal import api_key_principal, bind, unbind
 
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         yield
-        context.current_mcp_principal.reset(token)
+        unbind(token)
 
     async def test_issue_attach_takes_base64(self, test_issue):
         from app.mcp_server import tools
@@ -989,13 +989,12 @@ async def test_one_unreadable_account_does_not_hide_the_others(db, test_team, te
     """Who a comment reached and who owns a team are asked for by id and
     name, so an address nobody can read stays out of it (CHT-2526)."""
     from app.oxyde_models.issue import OxydeIssueComment, OxydeIssueCommentRecipient
-    from app.services.issue_service import IssueService
     from app.services.team_service import TeamService
 
     comment = await OxydeIssueComment.objects.create(issue_id=test_issue.id, author_id=test_user.id, content="x")
     for user in (test_user, test_user2):
         await OxydeIssueCommentRecipient.objects.create(comment_id=comment.id, user_id=user.id)
     await execute_raw("UPDATE users SET email = CAST(x'ff' AS BLOB) WHERE id = ?", [test_user.id])
-    reached = await IssueService().comment_recipients([comment.id])
+    reached = await issue_comments.comment_recipients([comment.id])
     assert {user_id for user_id, _ in reached[comment.id]} == {test_user.id, test_user2.id}
     assert test_user.id in await TeamService().acting_owner_ids(test_team.id)

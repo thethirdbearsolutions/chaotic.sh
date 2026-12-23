@@ -174,6 +174,9 @@ def register(cli):
             m.output_json(found)
             return
         _part(found)
+        if found.get("set_by_admin") is False and found["builds"] + found["reviews"]:  # None: an older server
+            _say("  A team admin has not set these paths, so they can't answer a review ritual yet.")
+            _say("  An admin sets them with `chaotic owner set`, sending the same paths.")
         for overlap in rule.overlaps(owners):
             if found["user_id"] in (overlap["user_id"], overlap["inside_user_id"]):
                 _say(f"  {_overlap(overlap)}")
@@ -333,7 +336,7 @@ def register(cli):
             raise click.UsageError("Say what they look after: --rule, --builds, --reviews or --always-review.")
         project_id = in_project(project)
         try:
-            user_id = m.require_team(m.resolve_assignee_id)(who)
+            user_id = m.require_team(m.resolve_assignee_id)(who, None, project_id)
         except click.ClickException as e:
             # Nobody here has that name; someone who left may still have a part.
             if is_ambiguous(e.message):

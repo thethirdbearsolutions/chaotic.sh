@@ -120,6 +120,7 @@ def build(monkeypatch, one_project=False):
     c.create_document(team["id"], "Ops notes", content="Elsewhere", project_id=ops["id"])
     c.create_ritual(app["id"], "run-tests", "Did they pass?", trigger="ticket_close", approval_mode="auto")
     c.create_ritual(ops["id"], "sign-off", "May it?", trigger="ticket_close", approval_mode="gate")
+    c.create_ritual(ops["id"], "second-look", "Who looked?", trigger="ticket_close", approval_mode="review")
     c.create_ritual(app["id"], "retro", "What went well?", trigger="every_sprint", approval_mode="auto")
     agent = c.create_project_agent(app["id"], "Lane")
     return SimpleNamespace(
@@ -283,6 +284,9 @@ SCENARIOS = {
         ("issue_update", {"identifier": KEYS, "status": "done"}, NO),
         ("ritual_reject", {"project": "OPS", "ritual": "sign-off", "identifier": KEYS, "note": "Not yet"}),
         ("ritual_complete", {"project": "OPS", "ritual": "sign-off", "identifier": KEYS, "note": "Now"}),
+        ("ritual_complete", {"project": "OPS", "ritual": "second-look", "identifier": KEYS, "note": "x"}, NO),
+        ("ritual_attest", {"project": "OPS", "ritual": "second-look", "identifier": KEYS, "note": "I did"}),
+        ("ritual_complete", {"project": "OPS", "ritual": "second-look", "identifier": KEYS, "note": "Fine"}),
         ("sprint_add", {**APP, "identifiers": [INVOICE]}),
         ("sprint_add", {**APP, "identifiers": [KEYS]}),
         ("sprint_add", {**APP, "identifiers": [INVOICE], "sprint": "next"}),
@@ -320,6 +324,12 @@ SCENARIOS = {
         ("owner_set", {**APP, "who": "bob", "always_review": ["migrations"]}),
         ("owner_tell", {"identifier": CARD, "paths": ["pay/cards/visa.py", "migrations/1.sql", "README.md"]}),
         ("owner_tell", {"identifier": "APP-99", "paths": ["README.md"]}, NO),
+        ("issue_create", {**APP, "title": "Card fees", "description": "Off by one in pay/cards/visa.py."}),
+        ("issue_create", {**APP, "title": "Card fees", "owner": "bob"}),
+        ("issue_update", {"identifier": CARD, "owner": "bob"}),
+        ("issue_update", {"identifier": CARD, "owner": "carol"}, NO),
+        ("issue_list", {**APP, "where": "owner=me"}),
+        ("issue_update", {"identifier": CARD, "owner": "nobody"}),
         ("owner_set", {**APP, "who": "bob", "clear": True}),
         ("owner_set", {**APP, "who": "bob", "clear": True}, NO),
     ]),

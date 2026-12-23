@@ -1,0 +1,121 @@
+/** What is on the screen: where you are, what is open over it, and what each list remembers. */
+import { changed, changes, data, isNew, issueOf, toast } from './data.ts';
+import type { Issue, Patch } from './types.ts';
+
+export type Grouping = 'status' | 'priority' | 'assignee' | 'epic' | 'none';
+export type Ordering = 'priority' | 'created' | 'updated';
+export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
+/** Everything a list needs to be exactly as you left it. */
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null }
+
+export interface Item {
+    id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
+    run: () => MenuSpec | void;
+}
+export interface MenuSpec {
+    hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean;
+}
+export interface Subject { issues: Issue[]; apply: (patch: Patch | ((i: Issue) => Patch), label: string) => void }
+export interface Prompt { /** Where its words are kept, until they're sent. */ slot: string; issue: string; /** Closed without an answer. */ left?: (text: string) => void; /** Why there's nothing to ask any more. */ over?: () => string | null; title: string; hint: string; action: string; need: boolean; done: (text: string) => void }
+
+export const screen = {
+    path: '', /** Goes up when a reply is put back to be edited. */ redraw: 0, menu: null as MenuSpec | null, draft: null as (Issue & { slot: string }) | null, prompt: null as Prompt | null,
+    peek: false, help: false, side: localStorage.getItem('chaotic_next_side') !== 'shut', details: true, project: '',
+    /** The list you are stepping through when an issue is open. */
+    list: null as { path: string; ids: string[]; title: string } | null,
+};
+const places = new Map<string, Place>();
+export function place(key: string): Place {
+    let p = places.get(key);
+    if (!p) places.set(key, p = { focus: null, at: 0, picked: new Set(), from: null, scroll: 0, shut: new Set(['done', 'canceled']), filters: [], stay: new Set(), ids: [] });
+    // What was made a moment ago has its real name by now.
+    if (p.focus) p.focus = changes.real(p.focus);
+    if ([...p.picked].some(isNew)) p.picked = new Set([...p.picked].map(changes.real));
+    return p;
+}
+
+export interface Where { view: 'inbox' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'issue'; project?: string; key?: string }
+export function where(path = screen.path): Where {
+    const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map(decodeURIComponent);
+    if (a === 'issue' && b) return { view: 'issue', key: b };
+    if (a === 'mine') return { view: 'mine' };
+    if (a === 'inbox' || !a) return { view: 'inbox', key: b };
+    return { view: (b as Where['view']) || 'active', project: a, key: c };
+}
+export function go(path: string, replace = false) {
+    if (path === screen.path) return;
+    history[replace ? 'replaceState' : 'pushState']({ depth: (history.state?.depth ?? 0) + (replace ? 0 : 1) }, '', path);
+    arrive();
+}
+export function arrive() {
+    const before = where(screen.path);
+    const was = screen.path;
+    screen.path = location.pathname.replace(/\/$/, '') || '/next';
+    // The page is also here when its data has loaded, and what you opened meanwhile stays open.
+    if (was !== screen.path) { screen.menu = null; screen.peek = false; screen.help = false; }
+    const w = where();
+    if (w.view === 'triage' && before.view !== 'triage') place(listKey(w)).stay.clear();
+    if (w.project) screen.project = w.project;
+    if (w.view === 'issue') { const i = issueOf(w.key!); if (i) screen.project = data.projects.find((p) => p.id === i.project_id)?.key ?? screen.project; }
+    changed();
+}
+export const listKey = (w: Where) => `${w.view}/${w.project ?? ''}${w.view === 'epic' ? `/${w.key}` : ''}`;
+export const project = () => data.projects.find((p) => p.key === screen.project) ?? data.projects[0];
+
+export function openIssue(id: string, from?: { ids: string[]; title: string }) {
+    const i = data.issues.get(id);
+    if (!i) return;
+    if (from) screen.list = { path: screen.path, ...from };
+    go(pathOf(i));
+}
+export const pathOf = (i: Issue) => `/next/issue/${isNew(i.id) ? i.id : i.identifier}`;
+/** Back to the list this issue was opened from, focused on the one you were reading. */
+export function leaveIssue() {
+    if (screen.list) {
+        const now = issueOf(where().key ?? '');
+        const p = place(listKey(where(screen.list.path)));
+        if (now && screen.list.ids.includes(now.id)) p.focus = now.id;
+        go(screen.list.path);
+    } else go(`/next/${project()?.key}/active`);
+}
+export function step(d: number) {
+    const now = issueOf(where().key ?? '');
+    if (!now) return;
+    if (!screen.list) return void toast('No list to go through', { detail: 'You came straight to this ticket. Escape goes to its project’s list.' });
+    const ids = screen.list.ids.map(changes.real), next = data.issues.get(ids[ids.indexOf(now.id) + d]);
+    if (next) go(pathOf(next), true);
+}
+export const show = (m: MenuSpec | null) => { screen.menu = m; changed(); };
+
+/** Is somebody typing somewhere right now? */
+export const writing = () => { const el = document.activeElement as HTMLElement | null; return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName)); };
+const queue: Prompt[] = [];
+/** Ask for words you're about to give: you pressed the key for it, so it's there at once. */
+export function askNow(p: Prompt) { screen.prompt = p; screen.menu = null; changed(); }
+/**
+ * Ask for words when the server turns out to want them. That comes some time
+ * after you did it, so: one question at a time, and none while you're busy with
+ * something else. Answers false if it has to wait for that.
+ */
+export function ask(p: Prompt): boolean {
+    const same = [screen.prompt, ...queue].find((x) => x?.slot === p.slot);
+    if (same) Object.assign(same, p); else queue.push(p);
+    nextAsk();
+    return !writing() && !screen.menu && !screen.draft;
+}
+/** A question that came between two keys would take the second one for its answer, so it waits for a pause. */
+const PAUSE = 700;
+let lastKey = 0, later = 0;
+export const pressed = () => { lastKey = Date.now(); };
+/** In the middle of writing something. */
+export const midSentence = () => writing() && Date.now() - lastKey < 1200;
+export function nextAsk() {
+    clearTimeout(later);
+    if (screen.prompt || !queue.length || screen.draft || screen.menu || writing()) return;
+    const left = lastKey + PAUSE - Date.now();
+    if (left > 0) { later = window.setTimeout(nextAsk, left); return; }
+    const p = queue.shift()!, over = p.over?.();
+    if (over) { toast(over); return nextAsk(); }
+    screen.prompt = p;
+    changed();
+}

@@ -33,6 +33,7 @@ class OxydeIssue(Model):
     issue_type: IssueType
     estimate: int | None
     assignee_id: str | None
+    owner_id: str | None
     creator: OxydeUser | None
     sprint_id: str | None
     parent_id: str | None
@@ -153,6 +154,16 @@ class OxydeIssueQuery(Query[OxydeIssue]):
         number__range: int | None = None,
         number__in: list[int] | None = None,
         number__isnull: bool | None = None,
+        owner_id: str | None = None,
+        owner_id__contains: str | None = None,
+        owner_id__icontains: str | None = None,
+        owner_id__startswith: str | None = None,
+        owner_id__istartswith: str | None = None,
+        owner_id__endswith: str | None = None,
+        owner_id__iendswith: str | None = None,
+        owner_id__iexact: str | None = None,
+        owner_id__in: list[str] | None = None,
+        owner_id__isnull: bool | None = None,
         parent_id: str | None = None,
         parent_id__contains: str | None = None,
         parent_id__icontains: str | None = None,
@@ -319,6 +330,16 @@ class OxydeIssueQuery(Query[OxydeIssue]):
         number__range: int | None = None,
         number__in: list[int] | None = None,
         number__isnull: bool | None = None,
+        owner_id: str | None = None,
+        owner_id__contains: str | None = None,
+        owner_id__icontains: str | None = None,
+        owner_id__startswith: str | None = None,
+        owner_id__istartswith: str | None = None,
+        owner_id__endswith: str | None = None,
+        owner_id__iendswith: str | None = None,
+        owner_id__iexact: str | None = None,
+        owner_id__in: list[str] | None = None,
+        owner_id__isnull: bool | None = None,
         parent_id: str | None = None,
         parent_id__contains: str | None = None,
         parent_id__icontains: str | None = None,
@@ -384,7 +405,7 @@ class OxydeIssueQuery(Query[OxydeIssue]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["assignee_id", "-assignee_id", "claimed_at", "-claimed_at", "completed_at", "-completed_at", "created_at", "-created_at", "creator", "-creator", "creator_id", "-creator_id", "description", "-description", "due_date", "-due_date", "estimate", "-estimate", "id", "-id", "identifier", "-identifier", "issue_type", "-issue_type", "lease_expires_at", "-lease_expires_at", "number", "-number", "parent_id", "-parent_id", "priority", "-priority", "project_id", "-project_id", "sprint_id", "-sprint_id", "status", "-status", "status_pinned", "-status_pinned", "title", "-title", "updated_at", "-updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["assignee_id", "-assignee_id", "claimed_at", "-claimed_at", "completed_at", "-completed_at", "created_at", "-created_at", "creator", "-creator", "creator_id", "-creator_id", "description", "-description", "due_date", "-due_date", "estimate", "-estimate", "id", "-id", "identifier", "-identifier", "issue_type", "-issue_type", "lease_expires_at", "-lease_expires_at", "number", "-number", "owner_id", "-owner_id", "parent_id", "-parent_id", "priority", "-priority", "project_id", "-project_id", "sprint_id", "-sprint_id", "status", "-status", "status_pinned", "-status_pinned", "title", "-title", "updated_at", "-updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -400,7 +421,7 @@ class OxydeIssueQuery(Query[OxydeIssue]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "owner_id", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -424,7 +445,7 @@ class OxydeIssueQuery(Query[OxydeIssue]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "owner_id", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -432,11 +453,11 @@ class OxydeIssueQuery(Query[OxydeIssue]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "owner_id", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> "OxydeIssueQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"], flat: bool = False) -> "OxydeIssueQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "owner_id", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"], flat: bool = False) -> "OxydeIssueQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -658,6 +679,16 @@ class OxydeIssueManager(QueryManager[OxydeIssue]):
         number__range: int | None = None,
         number__in: list[int] | None = None,
         number__isnull: bool | None = None,
+        owner_id: str | None = None,
+        owner_id__contains: str | None = None,
+        owner_id__icontains: str | None = None,
+        owner_id__startswith: str | None = None,
+        owner_id__istartswith: str | None = None,
+        owner_id__endswith: str | None = None,
+        owner_id__iendswith: str | None = None,
+        owner_id__iexact: str | None = None,
+        owner_id__in: list[str] | None = None,
+        owner_id__isnull: bool | None = None,
         parent_id: str | None = None,
         parent_id__contains: str | None = None,
         parent_id__icontains: str | None = None,
@@ -824,6 +855,16 @@ class OxydeIssueManager(QueryManager[OxydeIssue]):
         number__range: int | None = None,
         number__in: list[int] | None = None,
         number__isnull: bool | None = None,
+        owner_id: str | None = None,
+        owner_id__contains: str | None = None,
+        owner_id__icontains: str | None = None,
+        owner_id__startswith: str | None = None,
+        owner_id__istartswith: str | None = None,
+        owner_id__endswith: str | None = None,
+        owner_id__iendswith: str | None = None,
+        owner_id__iexact: str | None = None,
+        owner_id__in: list[str] | None = None,
+        owner_id__isnull: bool | None = None,
         parent_id: str | None = None,
         parent_id__contains: str | None = None,
         parent_id__icontains: str | None = None,
@@ -889,11 +930,11 @@ class OxydeIssueManager(QueryManager[OxydeIssue]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> OxydeIssueQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "owner_id", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"]) -> OxydeIssueQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"], flat: bool = False) -> OxydeIssueQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["assignee_id", "claimed_at", "completed_at", "created_at", "creator", "creator_id", "description", "due_date", "estimate", "id", "identifier", "issue_type", "lease_expires_at", "number", "owner_id", "parent_id", "priority", "project_id", "sprint_id", "status", "status_pinned", "title", "updated_at"], flat: bool = False) -> OxydeIssueQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -1058,6 +1099,7 @@ class OxydeIssueManager(QueryManager[OxydeIssue]):
         issue_type: IssueType | None = None,
         lease_expires_at: datetime | None = None,
         number: int | None = None,
+        owner_id: str | None = None,
         parent_id: str | None = None,
         priority: IssuePriority | None = None,
         project_id: str | None = None,
@@ -4205,7 +4247,6 @@ class OxydeTicketLimbo(Model):
     cleared_by_id: str | None
     move_due: bool
     for_close: bool
-    keeps_turn: bool
     objects: ClassVar["OxydeTicketLimboManager"]
 
 
@@ -4253,9 +4294,6 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         issue_id__iexact: str | None = None,
         issue_id__in: list[str] | None = None,
         issue_id__isnull: bool | None = None,
-        keeps_turn: bool | None = None,
-        keeps_turn__in: list[bool] | None = None,
-        keeps_turn__isnull: bool | None = None,
         limbo_type: LimboType | None = None,
         limbo_type__in: list[LimboType] | None = None,
         limbo_type__isnull: bool | None = None,
@@ -4327,9 +4365,6 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         issue_id__iexact: str | None = None,
         issue_id__in: list[str] | None = None,
         issue_id__isnull: bool | None = None,
-        keeps_turn: bool | None = None,
-        keeps_turn__in: list[bool] | None = None,
-        keeps_turn__isnull: bool | None = None,
         limbo_type: LimboType | None = None,
         limbo_type__in: list[LimboType] | None = None,
         limbo_type__isnull: bool | None = None,
@@ -4362,7 +4397,7 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["cleared_at", "-cleared_at", "cleared_by_id", "-cleared_by_id", "for_close", "-for_close", "id", "-id", "issue_id", "-issue_id", "keeps_turn", "-keeps_turn", "limbo_type", "-limbo_type", "move_due", "-move_due", "requested_at", "-requested_at", "requested_by_id", "-requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["cleared_at", "-cleared_at", "cleared_by_id", "-cleared_by_id", "for_close", "-for_close", "id", "-id", "issue_id", "-issue_id", "limbo_type", "-limbo_type", "move_due", "-move_due", "requested_at", "-requested_at", "requested_by_id", "-requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -4378,7 +4413,7 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "keeps_turn", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -4402,7 +4437,7 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "keeps_turn", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -4410,11 +4445,11 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "keeps_turn", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "keeps_turn", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -4574,9 +4609,6 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         issue_id__iexact: str | None = None,
         issue_id__in: list[str] | None = None,
         issue_id__isnull: bool | None = None,
-        keeps_turn: bool | None = None,
-        keeps_turn__in: list[bool] | None = None,
-        keeps_turn__isnull: bool | None = None,
         limbo_type: LimboType | None = None,
         limbo_type__in: list[LimboType] | None = None,
         limbo_type__isnull: bool | None = None,
@@ -4648,9 +4680,6 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         issue_id__iexact: str | None = None,
         issue_id__in: list[str] | None = None,
         issue_id__isnull: bool | None = None,
-        keeps_turn: bool | None = None,
-        keeps_turn__in: list[bool] | None = None,
-        keeps_turn__isnull: bool | None = None,
         limbo_type: LimboType | None = None,
         limbo_type__in: list[LimboType] | None = None,
         limbo_type__isnull: bool | None = None,
@@ -4683,11 +4712,11 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "keeps_turn", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> OxydeTicketLimboQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> OxydeTicketLimboQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "keeps_turn", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> OxydeTicketLimboQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> OxydeTicketLimboQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -4843,7 +4872,6 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         for_close: bool | None = None,
         id: str | None = None,
         issue_id: str | None = None,
-        keeps_turn: bool | None = None,
         limbo_type: LimboType | None = None,
         move_due: bool | None = None,
         requested_at: datetime | None = None,

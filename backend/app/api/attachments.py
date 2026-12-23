@@ -13,12 +13,13 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response
 
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, body_of
 from app.api.idempotency import HEADER as IDEMPOTENCY_HEADER
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import SkipParam
 from app.api.visibility import visible_attachment, visible_issue, visible_project
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
 from app.auth.actor import is_human_request
 from app.config import get_settings
 from app.enums import IssueStatus
@@ -36,7 +37,7 @@ from app.services.attachment_service import (
     attachment_url,
     too_large,
 )
-from app.services.issue_service import IssueService
+from app.services import issue_comments
 from app.services.principals import fill_principals
 from app.services.team_service import TeamService
 
@@ -130,7 +131,7 @@ async def upload_attachment(
     comment of the caller's on this issue the file belongs to; without it the file is
     attached to the issue alone. Honours ``Idempotency-Key``: a resend
     stores the file once. When the project's attachment space is nearly full, ``warnings`` says so."""
-    return await attach_file(issue_id, current_user, request.stream(), filename=filename, comment_id=comment_id)
+    return await attach_file(issue_id, current_user, body_of(request), filename=filename, comment_id=comment_id)
 
 
 @writes("attachment.create")
@@ -145,20 +146,28 @@ async def attach_file(
     has the bytes some other way: the in-process MCP server, whose
     ``issue_attach`` takes them as base64 (CHT-1996). The same checks,
     in the same order."""
-    issue, project = await visible_issue(current_user, issue_id)
-    if comment_id is not None:
-        comment = await IssueService().get_comment_by_id(comment_id)
-        if comment is None or comment.issue_id != issue.id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-        # A file under someone else's comment would read as their evidence.
-        if comment.author_id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
-            )
+    project = None  # as it is when last asked
+
+    async def allowed():
+        nonlocal project
+        issue, project = await visible_issue(current_user, issue_id)
+        await authorize("attachment.create", issue)
+        if comment_id is not None:
+            comment = await issue_comments.get_comment_by_id(comment_id)
+            if comment is None or comment.issue_id != issue.id:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+            # A file under someone else's comment would read as their evidence.
+            if comment.author_id != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
+                )
+        return issue, project
+
+    issue, _ = await allowed()
     service = AttachmentService()
     try:
         attachment = await service.upload(
-            issue=issue, project_id=project.id, uploader_id=current_user.id,
+            issue=issue, project_id=project.id, uploader_id=current_user.id, allowed=allowed,
             chunks=chunks, filename=filename, comment_id=comment_id,
         )
     except AttachmentRefused as refused:
@@ -226,6 +235,7 @@ async def clear_project_attachments(
     needs). A file that something else still links to is kept. Nothing
     ever does this by itself."""
     project = await visible_project(current_user, project_id)
+    await authorize("attachment.delete", project)
     if current_user.is_agent:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -308,6 +318,7 @@ async def delete_attachment(attachment_id: str, current_user: CurrentUser) -> No
     """Delete an attachment: its uploader or a team admin may. Comments
     that link to it then show a broken image."""
     attachment, _issue, project = await visible_attachment(current_user, attachment_id)
+    await authorize("attachment.delete", attachment, project_id=project.id)
     if attachment.uploader_id != current_user.id and not await TeamService().is_team_admin(
         project.team_id, current_user.id,
     ):

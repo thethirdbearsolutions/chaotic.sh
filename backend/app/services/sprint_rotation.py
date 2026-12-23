@@ -11,9 +11,9 @@ wins whatever the others had read:
 `_rotate` is what rotating means, the same for both, and the one place a
 round-robin sprint group moves on. `finish_limbo_if_done` is the one place
 that asks whether a waiting sprint still waits for anything. Answering a
-sprint ritual calls it, and so do deleting one and changing its trigger.
-Whatever doesn't call it (CHT-2503) is caught by `check_limbo`, on the next
-read.
+sprint ritual calls it, and so does changing or deleting one, or the group
+that chooses it (CHT-2503). Whatever doesn't call it, such as adding one to
+a group, is caught by `check_limbo`, on the next read.
 
 SprintService and RitualService both call this module. It imports neither,
 and neither imports the other.
@@ -25,7 +25,9 @@ from datetime import datetime, timezone
 
 from oxyde import execute_raw
 
+from app.auth.authorize import authorize_consequence
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualGroup
@@ -358,12 +360,10 @@ async def request_close(sprint: OxydeSprint) -> OxydeSprint:
             [next_sprint.id, sprint.id] + incomplete_statuses,
         )
 
-        if not has_rituals:
+        if has_rituals:
+            await _ask_admins(sprint)
+        else:
             await _rotate(sprint, next_sprint)
-
-    if has_rituals:
-        # Entered limbo: the admins it waits on hear of it (CHT-2032).
-        await _ask_admins(sprint)
 
     await sprint.refresh()
     return sprint
@@ -436,6 +436,16 @@ async def finish_limbo_if_done(sprint_id: str) -> None:
         await finish_limbo(sprint)
 
 
+async def authorize_moving_on(project_id: str) -> None:
+    """The write just made may leave the project's waiting sprint with
+    nothing to wait for. Then it moves on, now or on the next read
+    (`check_limbo`), so the caller's policy has to allow that. Call it in
+    the write's own transaction: a refusal undoes the write (CHT-2465)."""
+    sprint = await limbo_sprint(project_id)
+    if sprint is not None and not await pending_rituals(project_id, sprint.id):
+        await authorize_consequence("sprint.modify", sprint)
+
+
 async def finish_after_answer(sprint_id: str) -> str | None:
     """`finish_limbo_if_done`, for whoever just answered a sprint ritual.
     The answer is saved whatever happens here, so nothing is raised: a
@@ -463,6 +473,7 @@ async def finish_project_limbo_if_done(project_id: str) -> None:
         await finish_limbo_if_done(sprint.id)
 
 
+@system_work("a sprint with nothing left to wait for moves on")
 async def check_limbo(project_id: str) -> tuple[bool, OxydeSprint | None, list[OxydeRitual]]:
     """Check if project is in limbo and get pending rituals.
 
@@ -605,22 +616,20 @@ async def _activate(next_sprint: OxydeSprint) -> None:
 
 async def _ask_admins(sprint: OxydeSprint) -> None:
     """The sprint just entered limbo: put each pending sprint ritual an
-    admin can act on in the admins' inboxes (CHT-2032). Best-effort,
-    after commit: a failure here must not fail the close.
+    admin can act on in the admins' inboxes (CHT-2032). In the close's
+    transaction, and it lets its errors out: a sprint must not wait on
+    somebody who was never told (CHT-2497). The close can be sent again.
 
     Any entry still open from an earlier limbo of the project is
     settled first: only one sprint is ever in limbo, so it asks about
     nothing, and left open it would stand in for this limbo's entry
     under the earlier sprint's title (PR #549 review)."""
-    await settle_ritual_entries(sprint.project_id)
-    try:
-        project = await OxydeProject.objects.get_or_none(id=sprint.project_id)
-        if project is None:
-            return
-        for ritual in await pending_rituals(sprint.project_id, sprint.id):
-            await ask_admins_about(ritual, sprint, project)
-    except Exception:
-        logger.exception("Failed to write sprint ritual inbox entries for sprint=%s", sprint.id)
+    await tell(SprintRitualsDecided(project_id=sprint.project_id))
+    project = await OxydeProject.objects.get_or_none(id=sprint.project_id)
+    if project is None:
+        return
+    for ritual in await pending_rituals(sprint.project_id, sprint.id):
+        await ask_admins_about(ritual, sprint, project)
 
 
 async def ask_admins_about(ritual: OxydeRitual, sprint: OxydeSprint, project) -> None:

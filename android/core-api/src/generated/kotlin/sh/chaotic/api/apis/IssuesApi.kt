@@ -29,6 +29,8 @@ import sh.chaotic.api.models.EpicOverviewResponse
 import sh.chaotic.api.models.HTTPValidationError
 import sh.chaotic.api.models.IssueActivityFeedResponse
 import sh.chaotic.api.models.IssueActivityResponse
+import sh.chaotic.api.models.IssueBatchRequest
+import sh.chaotic.api.models.IssueBatchResponse
 import sh.chaotic.api.models.IssueBatchUpdate
 import sh.chaotic.api.models.IssueCommentCreate
 import sh.chaotic.api.models.IssueCommentCreated
@@ -120,6 +122,39 @@ import io.ktor.http.ParametersBuilder
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.POST,
             "/api/issues/batch-update",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * POST /api/issues/batch
+        * Change Issues
+        * Change many tickets in one call, each with an answer of its own (CHT-2551).  Each change is what &#x60;&#x60;PATCH /issues/{id}&#x60;&#x60; takes. They are done in the order sent, each saved or refused by itself, and other people&#39;s writes go in between: the answer is 200 even when every one was refused. So closing many can go over the sprint&#39;s budget partway, and the rest are then refused as sprint_in_arrears.  Give each change a &#x60;&#x60;key&#x60;&#x60;, as a PATCH&#39;s &#x60;&#x60;Idempotency-Key&#x60;&#x60;: after a lost answer, send it again with the same key, alone or in any batch. That header on this call does nothing.  A result has a PATCH&#39;s status and body, not its headers; &#x60;&#x60;replayed&#x60;&#x60; is its &#x60;&#x60;Idempotent-Replayed&#x60;&#x60;. On a busy server the call stops, and the changes it did not get to have status 503: send those again.
+         * @param issueBatchRequest  
+         * @return IssueBatchResponse
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun changeIssuesApiIssuesBatchPost(issueBatchRequest: IssueBatchRequest): HttpResponse<IssueBatchResponse> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = issueBatchRequest
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/api/issues/batch",
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,
@@ -1026,7 +1061,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * PATCH /api/issues/{issue_id}
         * Update Issue
-        * Update an issue.  Closing one also reports what that leaves open (CHT-1901, CHT-1884): &#x60;&#x60;parent_prompt&#x60;&#x60; when it was the last open child of an open parent, &#x60;&#x60;open_children&#x60;&#x60; when it still has open children.  &#x60;&#x60;attest&#x60;&#x60; (CHT-1472) attests ticket rituals and updates the issue as one write: a refusal undoes both. One kind of refusal keeps the attestations, naming them in its &#x60;&#x60;attested&#x60;&#x60;: when all that is left is for a person to approve or complete, since that request is what the person answers.
+        * Update an issue.  Closing one also reports what that leaves open (CHT-1901, CHT-1884): &#x60;&#x60;parent_prompt&#x60;&#x60; when it was the last open child of an open parent, &#x60;&#x60;open_children&#x60;&#x60; when it still has open children.  &#x60;&#x60;attest&#x60;&#x60; (CHT-1472) attests ticket rituals and updates the issue as one write: a refusal undoes both. One kind of refusal keeps the attestations, naming them in its &#x60;&#x60;attested&#x60;&#x60;: when all that is left is for a person to approve or complete, since that request is what the person answers.  &#x60;&#x60;expect&#x60;&#x60; (CHT-2549) saves only if the fields it names still hold what the caller last saw. If one does not, nothing is saved, and the 409 &#x60;&#x60;changed_since&#x60;&#x60; has &#x60;&#x60;changed&#x60;&#x60;, their names, and &#x60;&#x60;issue&#x60;&#x60;, the ticket as it is now. A server from before CHT-2549 ignores &#x60;&#x60;expect&#x60;&#x60; and saves.
          * @param issueId  
          * @param issueUpdate  
          * @return IssueUpdateResponse

@@ -27,7 +27,8 @@ from app.schemas.owner import ChangedFiles, OwnersTold, ProjectOwnerResponse, Pr
 from app.services.agent_service import AgentService, is_asleep, is_idle
 from app.services.notices import PartsChanged, TouchedFiles, tell
 from app.services.principals import fill_principals
-from app.services.team_service import eligible_on_project_work
+from app.services.ritual_service import RitualService
+from app.services.team_service import TeamService, eligible_on_project_work
 
 
 class OwnerService:
@@ -45,8 +46,10 @@ class OwnerService:
         for paths in ("builds", "reviews", "always_review"):
             if paths in sent:
                 sent[paths] = json.dumps(sent[paths] or [], ensure_ascii=False)
+        admin = await self._is_admin(actor, project)
         async with atomic():
             kept = await self._row(project.id, user_id)
+            self._check_may_change(kept, actor, admin)
             row = kept or OxydeProjectOwner(project_id=project.id, user_id=user_id)
             for field, value in sent.items():
                 setattr(row, field, value)
@@ -55,17 +58,45 @@ class OwnerService:
                     "Say what they look after: a rule, a path they build, or a path they review. "
                     "If that is nothing any more, clear them instead."))
             row.set_by_id = actor.id
+            # Whoever last said the paths, not the sentence (CHT-2456).
+            if sent.keys() & {"builds", "reviews", "always_review"}:
+                row.set_by_admin = admin
             row.updated_at = datetime.now(timezone.utc)
             # A new row's id is set already, so save() would UPDATE nothing.
             if kept:
-                await row.save(update_fields=[*sent, "set_by_id", "updated_at"])
+                await row.save(update_fields=[*sent, "set_by_id", "set_by_admin", "updated_at"])
             else:
                 await OxydeProjectOwner.objects.create(**row.model_dump(exclude={"project", "user", "set_by"}))
+            if not kept or sent.keys() & {"builds", "reviews", "always_review"}:
+                await RitualService.ask_again(project.id)
         return (await self._responses([project], [row]))[0]
 
-    async def clear(self, project, user_id: str) -> bool:
+    async def clear(self, actor, project, user_id: str) -> bool:
         """Whether they had a part."""
-        return bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
+        admin = await self._is_admin(actor, project)
+        async with atomic():
+            self._check_may_change(await self._row(project.id, user_id), actor, admin)
+            had = bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
+            await RitualService.ask_again(project.id)
+        return had
+
+    @staticmethod
+    async def _is_admin(actor, project) -> bool:
+        return not actor.is_agent and await TeamService().is_team_admin(project.team_id, actor.id)
+
+    @staticmethod
+    def _check_may_change(row, actor, admin: bool) -> None:
+        """What a team admin said somebody else looks after decides who
+        answers reviews (CHT-2456), so whoever did the work must not be
+        able to take it away."""
+        if row is not None and row.set_by_admin and not admin and row.user_id != actor.id:
+            raise HTTPException(status_code=403, detail=(
+                "A team admin set what they look after, so only a team admin or they themselves can change it."))
+
+    async def is_here(self, project, user_id: str) -> bool:
+        """Whether they have a part of the project and are here to keep it."""
+        row = await self._row(project.id, user_id)
+        return row is not None and (await self._responses([project], [row]))[0].here
 
     async def tell(self, actor, issue, project, change: ChangedFiles) -> OwnersTold:
         """Tell the owners whose files a change touches (CHT-2455): one
@@ -127,7 +158,8 @@ class OwnerService:
                 here=eligible_on_project_work(
                     users.get(row.user_id), project.team_id, project.id,
                     is_member=(project.team_id, row.user_id) in members) and not is_idle(uses.get(row.user_id)),
-                asleep=is_asleep(uses.get(row.user_id)), set_by_id=row.set_by_id, updated_at=row.updated_at,
+                asleep=is_asleep(uses.get(row.user_id)),
+                set_by_id=row.set_by_id, set_by_admin=row.set_by_admin, updated_at=row.updated_at,
             ))
         await fill_principals(found)
         return sorted(found, key=lambda o: ((o.user.name if o.user else "").casefold(), o.user_id))

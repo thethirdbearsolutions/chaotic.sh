@@ -330,7 +330,10 @@ class RestBackend:
         # Among the members and agents of `team_id`, the team the caller
         # resolved (team_for_project / resolve_team, which apply the
         # CHT-1687 only-team fallback), not the profile's current team.
-        return await self._call(_main().resolve_assignee_id, value, team_id or await self._require_team())
+        return await self._call(
+            _main().resolve_assignee_id, value, team_id or await self._require_team(),
+            project_id if purpose == "assign" else None,
+        )
 
     async def resolve_sprint(self, value: str, project_id: str) -> str:
         return await self._call(_main().resolve_sprint_id, value, project_id)
@@ -387,7 +390,7 @@ class RestBackend:
 
     async def create_issue(
         self, project_id, *, title, description, status, priority, issue_type, estimate, parent_id,
-        assignee_id=None,
+        assignee_id=None, owner_id=None,
     ) -> dict:
         data = {
             "description": description,
@@ -401,6 +404,8 @@ class RestBackend:
             data["parent_id"] = parent_id
         if assignee_id:
             data["assignee_id"] = assignee_id
+        if owner_id:
+            data["owner_id"] = owner_id
         return await self._call(self._client().create_issue, project_id, title, **data)
 
     async def update_issue(self, issue_id: str, **fields) -> dict:
@@ -584,6 +589,9 @@ class RestBackend:
             self._client().complete_gate_ritual_for_issue, ritual_id, issue_id, note,
             document_id=document_id, url=url,
         )
+
+    async def approve_ritual_for_issue(self, ritual_id: str, issue_id: str, note: str | None) -> dict:
+        return await self._call(self._client().approve_issue_attestation, ritual_id, issue_id, note)
 
     async def reject_ritual_for_issue(self, ritual_id: str, issue_id: str, note: str) -> dict:
         return await self._call(self._client().reject_ritual_for_issue, ritual_id, issue_id, note)

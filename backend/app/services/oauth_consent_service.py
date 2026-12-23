@@ -41,6 +41,7 @@ from urllib.parse import urlencode, urlsplit
 from fastapi import status
 from oxyde import IntegrityError, Q
 from app.db.transactions import atomic, take_writer_lock
+from app.db.write_guard import system_work
 
 from app.config import get_settings
 from app.enums import AgentKind, HolderVia, OAuthClientRegistration, TokenKind
@@ -141,6 +142,7 @@ def oauth_external_ref(client: OxydeOAuthClient, user_id: str, redirect_uri: str
 class OAuthConsentService:
     # --- 1. /oauth/authorize ----------------------------------------------------
 
+    @system_work("an app asks to connect: nobody to ask about yet")
     async def create_request(
         self, *, client: OxydeOAuthClient, redirect_uri: str, state: str | None, code_challenge: str,
         scopes: list[str], resource: str | None = None,
@@ -166,6 +168,7 @@ class OAuthConsentService:
 
     # --- 2. binding --------------------------------------------------------------
 
+    @system_work("who is looking at a request to connect")
     async def _bound(self, request_id: str, user: OxydeUser) -> OxydeOAuthAuthorizationRequest:
         """The request, bound to ``user`` (binding it now if nobody has
         read it yet), live and unconsumed. Otherwise 404."""

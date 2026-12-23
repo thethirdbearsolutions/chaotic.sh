@@ -29,7 +29,7 @@ WHERE_DESC = (
     "= (any of, comma-separated), != (none of), ~= contains, !~= does not "
     "contain, ^= begins with; an empty value means empty (`sprint=`), "
     "`a..b`/`a..`/`..b` is a range for estimate and dates. Fields: status, "
-    "priority, type, assignee, creator, project, sprint, label, estimate, "
+    "priority, type, assignee, owner (whose part it is; `owner=` for nobody's), creator, project, sprint, label, estimate, "
     "parent, blocks, blocked_by, related, identifier, created, updated, "
     "completed, due, title, text (blocks=CHT-1: issues that block CHT-1). "
     "Dates take YYYY-MM-DD, today, or -7d/-2w/-12h. A name that matches "
@@ -55,6 +55,22 @@ AWAITING_APPROVAL_NEXT = (
     "rejects) it next, and the team's admins are told in their inbox. Until then the "
     "claim or close it gates stays refused; other work may go on."
 )
+
+
+def awaiting_next(attestation: dict) -> str:
+    """What comes after attesting a ticket's review ritual: whom it waits
+    for (CHT-2456)."""
+    if asked := attestation.get("asked"):
+        return (
+            f"Recorded as a request for approval; this approved nothing. {' or '.join(asked)} looks after this part "
+            "and approves or rejects it next; they are told in their inbox, and a team admin can answer too. Until "
+            "then the claim or close it gates stays refused; other work may go on."
+        )
+    if why := attestation.get("no_owner_because"):
+        return f"{AWAITING_APPROVAL_NEXT} No owner can answer it: {why}."
+    return AWAITING_APPROVAL_NEXT
+
+
 AWAITING_APPROVAL_NEXT_SPRINT = (
     "Recorded as a request for approval; this approved nothing. A human approves (or "
     "rejects) it next; the team's admins are told in their inbox once the sprint is closed "

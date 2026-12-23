@@ -76,6 +76,7 @@ ci: sync lint
     bash scripts/check-generated-defaults.test.sh
     android/scripts/generate-api-client.sh --check
     cd frontend && npx playwright install chromium && npx vite build && cd .. && frontend/speed/run.sh
+    frontend/next/dev/check.sh
 
 # Everything but the emulator smoke test; see scripts/ci-android.sh.
 # The CI workflow's Android job, locally

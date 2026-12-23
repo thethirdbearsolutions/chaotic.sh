@@ -3,7 +3,7 @@ another ritual because its move was refused for something else (CHT-2518)."""
 import pytest
 
 from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SelectionMode, SprintStatus
-from app.oxyde_models.issue import OxydeIssue, OxydeTicketLimbo
+from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
@@ -17,11 +17,11 @@ pytestmark = pytest.mark.asyncio
 async def turns(test_project, test_user):
     """Two rituals that take turns, two claimed tickets, and a sprint."""
     class Turns:
-        async def begin(self, trigger=RitualTrigger.TICKET_CLOSE, **ticket):
+        async def begin(self, trigger=RitualTrigger.TICKET_CLOSE, names=("one", "two"), **ticket):
             self.group = await OxydeRitualGroup.objects.create(
                 project_id=test_project.id, name="turns", selection_mode=SelectionMode.ROUND_ROBIN)
             self.rituals = {}
-            for name in ("one", "two"):
+            for name in names:
                 self.rituals[name] = await OxydeRitual.objects.create(
                     project_id=test_project.id, name=name, prompt="?", trigger=trigger,
                     approval_mode=ApprovalMode.AUTO, group_id=self.group.id, note_required=False)
@@ -32,7 +32,7 @@ async def turns(test_project, test_user):
                     project_id=test_project.id, identifier=f"{test_project.key}-{n}", number=n, title="t",
                     status=IssueStatus.IN_PROGRESS, creator_id=test_user.id, estimate=1,
                     claimed_at="2026-01-01T00:00:00+00:00"), **ticket})
-                for n in (901, 902)]
+                for n in range(901, 901 + len(names))]
             return self.tickets
 
         async def full(self, yes=True):
@@ -83,7 +83,6 @@ async def test_the_answered_ticket_is_not_asked_again(turns, trigger, status, ti
     await _refused_once(turns, first, second, status)
     assert await turns.move(first, status) == []
     assert await _status(first) == status
-    assert not await OxydeTicketLimbo.objects.filter(keeps_turn=True).exists()
 
 
 async def test_a_reopened_ticket_takes_a_new_turn(turns):
@@ -115,3 +114,67 @@ async def test_a_ritual_switched_off_meanwhile_holds_nothing(turns):
     await OxydeRitual.objects.filter(id=turns.rituals[asked].id).update(is_active=False)
     [now] = await turns.move(first)
     assert now != asked
+
+
+async def test_an_answer_with_a_change_that_is_refused_counts(turns, client, auth_headers, test_project):
+    """The answer is kept though the close, sent with it, waits on another
+    ritual (PR 861's review, finding 1)."""
+    first, second = await turns.begin()
+    review = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="review", prompt="?", trigger=RitualTrigger.TICKET_CLOSE,
+        approval_mode=ApprovalMode.REVIEW, note_required=False)
+    response = await client.patch(f"/api/issues/{first.id}", headers=auth_headers, json={
+        "status": "done", "attest": {"one": "ran", "review": "read"}})
+    assert response.status_code == 409, response.text
+    await OxydeRitual.objects.filter(id=review.id).update(is_active=False)
+    assert await turns.move(second) == ["one"]
+    assert await turns.answer(second, "one") == []
+    assert await turns.move(first) == []
+
+
+async def test_an_answer_counts_when_the_request_ends_otherwise(turns, test_project, test_user):
+    """The other ritual it waited on is deleted (finding 3)."""
+    first, second = await turns.begin()
+    other = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="other", prompt="?", trigger=RitualTrigger.TICKET_CLOSE,
+        approval_mode=ApprovalMode.AUTO, note_required=False)
+    assert await turns.move(first) == ["other", "one"]
+    await turns.answer(first, "one")
+    await RitualService().delete(other, deleted_by_id=test_user.id)
+    assert await turns.move(second) == ["one"]
+    assert await turns.answer(second, "one") == []
+    assert await turns.move(first) == []
+
+
+async def test_an_answer_given_while_it_is_done_is_no_turn(turns, test_project, test_user):
+    """A person closes it past the ritual; the answer comes after (finding 2)."""
+    first, second = await turns.begin()
+    assert await turns.move(first) == ["one"]
+    await OxydeIssue.objects.filter(id=first.id).update(status=IssueStatus.DONE)
+    await turns.full()
+    await turns.answer(first, "one")
+    await turns.full(False)
+    assert await turns.move(second) == ["one"]
+    assert await turns.answer(second, "one") == []
+    await turns.move(first, IssueStatus.TODO)
+    assert await turns.move(first) == ["two"]
+
+
+async def test_a_turn_used_late_does_not_move_the_others_back(turns):
+    first, second, third = await turns.begin(names=("one", "two", "three"))
+    assert await _refused_once(turns, first, second) == "one"
+    assert await turns.move(third) == ["two"]
+    assert await turns.answer(third, "two") == []
+    assert await turns.move(first) == []
+    await turns.move(second, IssueStatus.TODO)
+    assert await turns.move(second) == ["three"]
+
+
+async def test_an_answer_that_waits_for_approval_keeps_nothing(turns):
+    first, second = await turns.begin()
+    await OxydeRitual.objects.filter(id=turns.rituals["one"].id).update(approval_mode=ApprovalMode.REVIEW)
+    ritual = await OxydeRitual.objects.get(id=turns.rituals["one"].id)
+    service = RitualService()
+    assert await service._answered_and_not_used(first.id, [ritual], ritual.trigger) == []
+    await service.attest_for_issue(ritual, first.id, first.creator_id, note="ran")
+    assert await service._answered_and_not_used(first.id, [ritual], ritual.trigger) == []

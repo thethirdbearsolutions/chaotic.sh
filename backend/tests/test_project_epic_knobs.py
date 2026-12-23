@@ -295,6 +295,7 @@ async def test_auto_transition_is_never_refused_by_the_new_gates(test_project, t
     (PR #462 review 2)."""
     from app.oxyde_models.project import OxydeProject
     from app.schemas.issue import IssueUpdate
+    from app.services import issue_lookup
     from app.services.issue_service import IssueService
     from app.enums import IssueStatus
 
@@ -302,7 +303,7 @@ async def test_auto_transition_is_never_refused_by_the_new_gates(test_project, t
         require_assignee_on_claim=True, require_epic_on_close=True,
     )
     svc = IssueService()
-    issue = await svc.get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     claimed = await svc.update(
         issue, IssueUpdate(status=IssueStatus.IN_PROGRESS), test_user.id,
         is_human_request=False, skip_ritual_check=True,
@@ -416,12 +417,14 @@ def _meanwhile(monkeypatch, change):
     default-epic checks run inside the write's transaction, so a change
     made from them would join that transaction rather than race it."""
     import app.api.projects as projects_api
+    from app.db.write_guard import system_work
 
     real = projects_api.visible_project
 
     async def read_then_change(user, project_id):
         project = await real(user, project_id)
-        await change()
+        with system_work("another request, played by a test"):
+            await change()
         return project
 
     monkeypatch.setattr(projects_api, "visible_project", read_then_change)

@@ -75,8 +75,11 @@ from typing import Protocol
 
 from oxyde import IntegrityError, execute_raw
 
+from app.auth.authorize import authorize_consequence
+from app.auth.field_actions import IssueState, issue_update_actions
 from app.config import get_settings
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger
 from app.oxyde_models.issue import (
     OxydeIssue,
@@ -86,7 +89,8 @@ from app.oxyde_models.issue import (
 )
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
-from app.services import claim_review, epics
+from app.schemas.issue import IssueUpdate
+from app.services import claim_review, epics, issue_responses
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, RejectionAnswered, tell
 from app.services.user_service import UserService
@@ -130,14 +134,15 @@ class Tickets(Protocol):
     async def keeps_from_starting(self, issue: OxydeIssue, intent_id: str | None) -> str | None:
         """Why the ticket may not start whatever was answered, or None."""
 
+    async def authorize_move(self, issue: OxydeIssue, intent: OxydeTicketLimbo, user_id: str) -> None:
+        """Raise unless the caller's policy allows the `move` this settled
+        request brings."""
+
     async def move(self, issue: OxydeIssue, new_status: IssueStatus, user_id: str, intent_id: str | None) -> None:
         """Move it, with its activity and its charge, or raise."""
 
     def why_not_moved(self, exc: Exception) -> tuple[str | None, str | None]:
         """A refused `move` as a short reason and a sentence."""
-
-    async def show(self, issue_id: str, instead: OxydeIssue | None = None) -> None:
-        """Tell open pages how the ticket reads now; `instead` if it is gone."""
 
 
 _mover: Tickets | None = None
@@ -782,6 +787,13 @@ async def apply(
     else:
         return None
 
+    if issue.status == IssueStatus.DONE and await _instead(intent_id):
+        # A close was asked for, and someone whom rituals do not hold has
+        # closed it: starting it now would open it again.
+        await _no_longer_due(intent_id)
+        await _tell(issue, user_id, limbo_type, ActivityType.INTENT_CLEARED)
+        return None
+
     if issue.status == new_status:
         # Moved already, by someone else perhaps: whoever asked still
         # hears that the wait is over.
@@ -813,8 +825,8 @@ async def apply(
         async with atomic():
             for intent in [i for i in intents if i.id == intent_id] or intents[-1:]:
                 intent.cleared_at = intent.cleared_at or datetime.now(timezone.utc)
-                intent.move_due, intent.keeps_turn = False, True
-                await intent.save(update_fields={"cleared_at", "move_due", "keeps_turn"})
+                intent.move_due = False
+                await intent.save(update_fields={"cleared_at", "move_due"})
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue.id, user_id=user_id,
                     activity_type=ActivityType.INTENT_CANCELED,
@@ -856,37 +868,16 @@ async def _no_longer_due(intent_id: str) -> None:
     await OxydeTicketLimbo.objects.filter(id=intent_id).update(move_due=False)
 
 
-async def _refused(intent_id: str) -> None:
-    """It was answered and its ticket is not moved: asking again is not to
-    ask for another ritual (CHT-2518)."""
-    await OxydeTicketLimbo.objects.filter(id=intent_id).update(move_due=False, keeps_turn=True)
-
-
-async def keeping_their_turn(issue_id: str, limbo_type: LimboType) -> list[OxydeTicketLimbo]:
-    """This ticket's requests that were answered but not acted on, newest first."""
-    return await OxydeTicketLimbo.objects.filter(
-        issue_id=issue_id, limbo_type=limbo_type, keeps_turn=True).order_by("-cleared_at").all()
-
-
-async def turn_taken(issue_id: str, status: IssueStatus) -> None:
-    """The ticket started or closed, whoever moved it: call in that
-    transaction. If it is reopened, its next close takes a new turn."""
-    over = {IssueStatus.IN_PROGRESS: [LimboType.CLAIM], IssueStatus.DONE: [LimboType.CLAIM, LimboType.CLOSE]}
-    if status in over:
-        await OxydeTicketLimbo.objects.filter(
-            issue_id=issue_id, limbo_type__in=over[status], keeps_turn=True).update(keeps_turn=False)
-
-
 async def none_due(issue_id: str) -> None:
     """The ticket's status was changed, or it left the project: a mark that a
     failure left behind must not move it at some later start."""
     await OxydeTicketLimbo.objects.filter(issue_id=issue_id, move_due=True).update(move_due=False)
 
 
-async def _forget(intent_id: str, what: Callable[[str], Awaitable[None]]) -> None:
-    """`what`, where a failure must not fail the answer."""
+async def _forget(intent_id: str) -> None:
+    """`_no_longer_due` where a failure must not fail the answer."""
     try:
-        await what(intent_id)
+        await _no_longer_due(intent_id)
     except Exception:
         logger.exception("Request %s still says its ticket is to move", intent_id)
 
@@ -915,11 +906,13 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
     (`chaotic await`, the ticket's activity) rather than wait on."""
     close = intent.limbo_type == LimboType.CLOSE
     target = IssueStatus.DONE if close else IssueStatus.IN_PROGRESS
+    held = False
     try:
         reason = await apply(
             issue_id, intent.limbo_type, user_id, intent_id=intent.id,
         )
         detail = as_sentence(reason) if reason else None
+        held = bool(reason)
     except Exception as exc:
         reason, detail = _tickets().why_not_moved(exc)
         if reason is None:
@@ -932,13 +925,13 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
             return None
         if issue.status == target:
             # It moved; what failed came after, before the event below.
-            await _forget(intent.id, _no_longer_due)
+            await _forget(intent.id)
             await _tell(
                 issue, user_id, intent.limbo_type, ActivityType.INTENT_CLEARED, reason=await _instead(intent.id))
             return _started_for_a_close(issue, intent)
         try:
             async with atomic():
-                await _refused(intent.id)
+                await _no_longer_due(intent.id)
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue.id, user_id=user_id, activity_type=ActivityType.INTENT_CANCELED,
                     new_value=intent.limbo_type.value, field_name=reason,
@@ -947,7 +940,7 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
             logger.exception("Failed to record why issue=%s did not move", issue_id)
             # Whoever answered is told now that it did not move, so a later
             # start of the server must not move it after all.
-            await _forget(intent.id, _refused)
+            await _forget(intent.id)
         await announce(
             issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED, extra={"reason": reason},
         )
@@ -959,14 +952,16 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
     said = f"Your answer is saved, but {issue.identifier} was not {'closed' if close else 'started'}. {detail}"
     if reason == TICKET_CANCELED_REASON:
         return said
-    # A close of a never-claimed ticket waits on its claim rituals first,
-    # and these reasons need not hold a close (CHT-1672).
+    if held and intent.for_close:
+        # A label or the backlog keeps a ticket from being started, not from
+        # being closed (CHT-1672).
+        return f"{said} That does not keep it from being closed: ask for the close again."
     return f"{said} Once that is settled, {'ask for the close' if close or intent.for_close else 'start it'} again."
 
 
 def _started_for_a_close(issue: OxydeIssue, intent: OxydeTicketLimbo) -> str | None:
     """For whoever answered: the ticket moved, but not where it was asked to."""
-    if not intent.for_close:
+    if not intent.for_close or issue.status == IssueStatus.DONE:
         return None
     return (
         f"Your answer is saved, and {issue.identifier} is started, not closed: a close was asked for, and it had to "
@@ -1063,6 +1058,14 @@ async def answered(
         intent.move_due = True
         await intent.save(update_fields={"cleared_at", "cleared_by_id", "move_due"})
         cleared.append(intent)
+    if cleared and held_intents.get() is None:
+        # The ticket moves for these, unless the PATCH that holds them moves
+        # it itself, which it has asked about. Asked here, in the answer's
+        # transaction, so a refusal saves nothing (CHT-2465).
+        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+        if issue is not None and issue.status != IssueStatus.CANCELED:
+            for intent in cleared:
+                await _tickets().authorize_move(issue, intent, cleared_by_id)
     return cleared
 
 
@@ -1171,6 +1174,7 @@ async def go_on(
             warnings.append(said)
 
 
+@system_work("a request whose rituals are all answered")
 async def settle_orphans(project_id: str) -> int:
     """Resolve orphaned blockers whose ritual is already attested
     and approved. Closes the parent intent if all blockers under it
@@ -1310,6 +1314,9 @@ async def undo_claim(issue_id: str, actor_id: str) -> UndoneClaim | None:
     if status in (IssueStatus.DONE, IssueStatus.CANCELED):
         await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
         return None
+    await authorize_consequence(
+        issue_update_actions(IssueUpdate(status=IssueStatus.TODO, assignee_id=None), IssueState.of(issue), None), issue,
+    )
     await none_due(issue_id)
     intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
     for intent in intents:
@@ -1347,18 +1354,12 @@ async def after_claim_undone(undone: UndoneClaim, actor_id: str) -> None:
         await epics.rederive_parents([issue.id, issue.parent_id], actor_id)
     except Exception:
         logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
-    await _tickets().show(issue.id, issue)
+    await issue_responses.show(issue.id, issue)
     for intent in undone.intents:
         await announce(
             issue, actor_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
             extra={"intent_initiator_id": intent.requested_by_id, "reason": CLAIM_REJECTED_REASON},
         )
-
-
-async def show(issue_id: str) -> None:
-    """Tell open pages how the ticket reads now, when it stops waiting for
-    a review that nobody decides any more."""
-    await _tickets().show(issue_id)
 
 
 async def ritual_deleted(ritual: OxydeRitual, deleted_by_id: str | None) -> None:

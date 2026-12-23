@@ -161,7 +161,7 @@ async def list_team_documents(
 
 
 @router.post("/projects/{project_id}/issues", response_model=IssueCreateResponse, status_code=status.HTTP_201_CREATED)
-@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "sprint.modify")
 @idempotent
 async def create_project_issue(
     project_id: str,
@@ -194,7 +194,8 @@ async def list_project_ready_issues(
 ):
     """What can I start right now, project-scoped (CHT-1245): only `todo`
     in a project whose `ready_statuses` is `todo` (CHT-2357), and nothing
-    with one of its `never_ready_labels` (CHT-2150). `lapsed` lists only
+    with one of its `never_ready_labels` (CHT-2150), unless the caller
+    held it until their claim ran out (CHT-2547). `lapsed` lists only
     tickets still assigned to someone whose claim ran out (CHT-2010). New
     endpoint, path-nested from the start per CHT-1223's convention --
     see module docstring."""
@@ -331,7 +332,7 @@ async def list_project_sprints(
 
 
 @router.post("/projects/{project_id}/rituals", response_model=RitualResponse, status_code=status.HTTP_201_CREATED)
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def create_project_ritual(
     project_id: str, ritual_in: RitualCreate, current_user: CurrentUser,
     by_person: PersonSignedIn,

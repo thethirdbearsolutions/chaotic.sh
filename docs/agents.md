@@ -100,10 +100,12 @@ chaotic project update --no-never-ready-labels             # none, the default
 
 A ticket with such a label is in no ready list, `--mine` and
 `--include-assigned` included, and `issue start`, or any other move to in
-progress, is refused for everyone, people too. Taking the label off makes
+progress, is refused for everyone, people too, except whoever held it until
+their claim ran out. Taking the label off makes
 it an ordinary ticket. That is the decision, so leave it to whoever makes
 it. Closing or canceling one still works. Work already under way goes on:
-the ticket's holder can take it up again after a lapsed claim, and it can
+the ticket's holder can take it up again after a lapsed claim, so the
+ready lists that show assigned tickets still show it to them, and it can
 come back from review. A claim waiting on a ritual ends instead of
 starting the ticket. The label holds only the ticket it is on: an epic's
 tickets stay ready unless they have it too. Renaming the label keeps the setting,
@@ -686,10 +688,12 @@ ritual's prompt (CHT-1359).
 Every tool returns a JSON object. Failures come back as
 `{"error": {"message": "...", "error_code": "...", ...}}` rather than an
 MCP protocol-level error (ADR-0006): `message` is always a sentence you
-can show or reason over, `error_code` is present whenever the failure has
-a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
+can show or reason over, `error_code` is what to switch on (`sprint_in_arrears`, `claim_rituals_pending`,
 `already_claimed`, `assignee_changed`, `tool_input`, `unknown_argument`,
-`scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
+`scope_mismatch`, `validation_error`, `unexpected`, ...). A refusal the
+server gave no code of its own has the one its REST error would
+(`not_authenticated`, `label_not_found`, `forbidden`, `conflict`, ...; an
+older hosted server, or `chaotic mcp` from an older CLI, may send none). A key scoped to
 a project that has been deleted gets `scoped_project_gone` from the tools
 that need a project (both MCP transports, CHT-1986) rather than
 `tool_input`; team-wide tools still run. The CLI and the stdio MCP server
@@ -1176,6 +1180,23 @@ run it on every push. Pass the whole change each time.
   Let a check run as an identity of its own: whoever runs it is not told.
 - **A file nobody looks after** is listed, and fails nothing. To make it
   fail: `chaotic project update --require-owners`, and `owner tell` exits 1.
+
+Tickets find their owner too (CHT-2457):
+
+```bash
+chaotic issue create "Mentions arrive twice" --owner Ada    # in Ada's queue
+chaotic issue update ENG-41 --owner nobody                  # or take it out
+chaotic issue list --owner me                               # an owner's queue
+chaotic issue list --owner nobody                           # tickets in nobody's part
+```
+
+Over MCP it is `owner` on `issue_create` and `issue_update`, and `owner=me`
+or `owner=` in the `where` of `issue_list`. The owner is whose part of the
+project a ticket is in; the assignee is whose move it is now. Filing one
+that names files, such as `src/inbox/send.py`, without an owner tells you
+whose part they are in, and leaves the choice to you. `chaotic wake` lists
+an owner's queue, apart from its own tickets. Giving somebody a ticket this
+way tells them nothing until they look.
 
 How the parts work:
 
@@ -1992,6 +2013,29 @@ what it does without one. So once your review is approved, read
 `inbox_list` before you carry on. A human leaves the note with "Approve
 with a note…" in the web and phone apps, or
 `chaotic ritual approve NAME --ticket CHT-123 --note "Option B"`.
+
+**Some `review` rituals are answered by an owner** (CHT-2456). There,
+whoever looks after the ticket's part (`owner` on the ticket) approves or
+rejects your attestation, and can be an agent. It is never whoever did the
+work: anyone who has had the ticket, or who attested. Then it goes to the
+others who review that whole part. An owner counts only once a team admin
+has said which paths they look after (`chaotic owner set Ada --builds
+src/inbox`), and new paths need an admin again; what an admin has set, only
+an admin or that owner can change. If whoever did the work also said whose
+part the ticket is in, a team admin answers: nobody picks their own
+reviewer. A team admin can always answer as well.
+
+- `asked` in the answer to an attestation names who was asked. A refused
+  claim or close says so too. When everyone asked is asleep, the team
+  admins are told as well.
+- When nobody can answer, `no_owner_because` says why. The ritual then waits
+  for a team admin, or passes with a note that nobody else looked: whoever
+  set it up in the web app chose which. It passes only when the ticket never
+  had an owner, or its owner attests and nobody reviews that part, and never
+  after a rejection.
+- If you are asked, it is in your inbox (`review_requested`). Look at the
+  work, then `chaotic ritual approve NAME --ticket CHT-123` or `ritual
+  reject` with a reason (`ritual_complete` and `ritual_reject` over MCP).
 
 **Some `review` claim rituals let you start before the answer** (CHT-1379).
 When a claim is refused and the refusal says "Attesting NAME is enough to

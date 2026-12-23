@@ -16,6 +16,7 @@ import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { placeSidebar } from './detail-sidebar.js';
 import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
+import { COMMENT_PAGE, EARLIER_PAGE, COMMENT_SLACK } from './page-sizes.js';
 import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk, renderReassignBack, ACTIVITY_PAGE, COMMENTS_SINCE_MAX } from './reassign-back.js';
 import { showDetailDropdown, isInlineDropdownOpen } from './inline-dropdown.js';
 import { registerActions } from './event-delegation.js';
@@ -180,8 +181,12 @@ export function getActivityIcon(type) {
  * @param {Object} activity - Activity object
  * @returns {string} Actor name
  */
+// A ritual that passed because no owner could answer it (CHT-2456): the
+// server names nobody, and its note says why.
+const passedUnseen = (a) => a.activity_type === 'ritual_approved' && !a.user_id && /^Nobody else looked/.test(a.field_name || '');
+
 export function formatActivityActor(activity) {
-    return activity.user_name || activity.user_email || 'Unknown';
+    return activity.user_name || activity.user_email || (passedUnseen(activity) ? 'nobody else looked' : 'Unknown');
 }
 
 // A limbo's type, as the move it held back.
@@ -242,6 +247,8 @@ function describeFieldUpdate(activity, fieldLabels, identifierOf) {
             return has(oldValue)
                 ? `Changed the estimate from <strong>${escapeHtml(estimateText(oldValue, activity))}</strong> to <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`
                 : `Estimated at <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`;
+        case 'owner_id':
+            return has(newValue) ? 'Changed whose part it is' : 'Put in nobody’s part';
         case 'due_date': {
             if (!has(newValue)) return 'Removed the due date';
             return `Set the due date to <strong>${escapeHtml(dueDateText(newValue))}</strong>`;
@@ -340,7 +347,7 @@ export function formatActivityText(activity, context = {}) {
         }
         case 'ritual_approved':
             // The ritual's name is in new_value (ritual_service approve).
-            return `Approved <strong>${escapeHtml(activity.new_value || 'a ritual')}</strong>`;
+            return `${passedUnseen(activity) ? 'Let through' : 'Approved'} <strong>${escapeHtml(activity.new_value || 'a ritual')}</strong>`;
         // Ticket limbo (a claim or close waiting on rituals): new_value is the limbo type.
         case 'intent_opened':
             return `Tried to ${intentVerb(activity.new_value)} it; waiting on rituals`;
@@ -902,13 +909,6 @@ subscribe((key) => {
 // Bumped by every navigating viewIssue() call -- not by background
 // refreshes (see `refresh` below).
 let viewIssueNavigationId = 0;
-// How many of the newest comments a ticket opens with, and how many more
-// each "Show earlier comments" adds (CHT-2388).
-const COMMENT_PAGE = 100;
-const EARLIER_PAGE = 400;
-// Asked for on top of what is shown when the page is drawn again, for what
-// has arrived meanwhile.
-const COMMENT_SLACK = 50;
 // The timeline on the page: its issue, the comments it shows, whether there
 // are older ones, and how to draw it with others.
 let timelineShown = { issueId: null, comments: [], more: false, draw: null };
@@ -1456,6 +1456,13 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         <div class="property-row">
                             <span class="property-label">Due date</span>
                             <span class="property-value-static">${new Date(issue.due_date).toLocaleDateString()}</span>
+                        </div>
+                        ` : ''}
+
+                        ${issue.owner_id ? `
+                        <div class="property-row" title="Whose part of the project this is. The assignee is whose move it is now.">
+                            <span class="property-label">Owner</span>
+                            <span class="property-value-static">${issue.owner ? renderAvatar(issue.owner, 'avatar-small') : ''}<span>${escapeHtml(issue.owner_name || 'Unknown')}</span> ${renderPrincipalBadge(issue.owner)}</span>
                         </div>
                         ` : ''}
 

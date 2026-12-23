@@ -19,6 +19,7 @@ import json
 import os
 import pathlib
 import re
+from unittest.mock import AsyncMock
 from contextlib import asynccontextmanager
 
 import pytest
@@ -341,6 +342,10 @@ class FakeBackend:
         self._rec("complete_gate_ritual_for_issue", ritual_id, issue_id, note, **artifact)
         return {"id": "att-4"}
 
+    async def approve_ritual_for_issue(self, ritual_id, issue_id, note):
+        self._rec("approve_ritual_for_issue", ritual_id, issue_id, note)
+        return {"id": "att-3", "approved_at": "now"}
+
     async def reject_ritual_for_issue(self, ritual_id, issue_id, note):
         self._rec("reject_ritual_for_issue", ritual_id, issue_id, note)
         return {"id": "rej-1", "note": note}
@@ -566,7 +571,7 @@ class TestBoundary:
     async def test_backend_error_string_detail(self):
         fake = FakeBackend(fail_on={"update_issue": BackendError("Label not found", 404, "Label not found")})
         result = await _tools(fake)["issue_update"]("CHT-1", status="done")
-        assert result == {"error": {"message": "Label not found", "http_status": 404}}
+        assert result == {"error": {"message": "Label not found", "error_code": "label_not_found", "http_status": 404}}
 
     async def test_issue_not_found_says_it_may_be_out_of_reach(self):
         """The same words and code on both transports, naming the MCP
@@ -660,7 +665,7 @@ class TestEnvelope:
     def test_error_envelope_shape(self):
         assert error_envelope("m") == {"error": {"message": "m"}}
         assert error_envelope("m", "code", extra=1) == {"error": {"message": "m", "error_code": "code", "extra": 1}}
-        assert RESPONSE_SHAPES["error_envelope"] == {"always": ["message"], "when_known": ["error_code", "http_status"]}
+        assert RESPONSE_SHAPES["error_envelope"] == {"always": ["message", "error_code"], "when_known": ["http_status"]}
 
     def test_validation_payload_is_value_blind(self):
         payload = validation_payload([{"loc": ["body", "title"], "msg": "field required", "input": "SECRET"}])
@@ -690,7 +695,7 @@ class TestEnvelope:
 
     def test_dict_detail_without_message_prefers_the_adapter_rendering(self):
         payload = backend_error_payload(BackendError("Rendered by the CLI", 400, {"arrears_by": 3}))
-        assert payload == {"arrears_by": 3, "message": "Rendered by the CLI", "http_status": 400}
+        assert payload == {"arrears_by": 3, "message": "Rendered by the CLI", "error_code": "bad_request", "http_status": 400}
 
     def test_dict_detail_with_message_wins(self):
         payload = backend_error_payload(BackendError("cli text", 409, {"message": "server text", "error_code": "c"}))
@@ -700,9 +705,18 @@ class TestEnvelope:
         payload = backend_error_payload(BackendError("Validation error: x", 422, [{"loc": ["x"], "msg": "bad"}]))
         assert payload["error_code"] == "validation_error" and payload["http_status"] == 422
 
+    @pytest.mark.parametrize("status,detail,code", [
+        (400, "Bad", "bad_request"), (401, "Invalid API key", "not_authenticated"), (403, "No", "forbidden"),
+        (404, "Team not found", "team_not_found"), (404, "Not Found", "not_found"), (409, {"arrears_by": 3}, "conflict"), (500, "Oops", "unexpected"), (503, "Busy", "unavailable"),
+        (None, None, "request_failed"), (409, {"error_code": "x_y"}, "x_y"),
+    ])
+    def test_there_is_always_a_code(self, status, detail, code):
+        """CHT-2536."""
+        assert backend_error_payload(BackendError("m", status, detail))["error_code"] == code
+
     def test_string_detail(self):
-        assert backend_error_payload(BackendError("Not found", 404, "Not found")) == {"message": "Not found", "http_status": 404}
-        assert backend_error_payload(BackendError("local", None, None)) == {"message": "local"}
+        assert backend_error_payload(BackendError("Not found", 404, "Not found")) == {"message": "Not found", "error_code": "not_found", "http_status": 404}
+        assert backend_error_payload(BackendError("local", None, None)) == {"message": "local", "error_code": "request_failed"}
 
 
 # ---------------------------------------------------------------------------
@@ -1206,7 +1220,7 @@ class TestRevisionTools:
             ("issue_revision", {"identifier": "CHT-1", "version": 9}),
         ):
             result = await _tools(fake)[name](**kwargs)
-            assert result == {"error": {"message": "Revision not found", "http_status": 404}}, name
+            assert result == {"error": {"message": "Revision not found", "error_code": "revision_not_found", "http_status": 404}}, name
 
     async def test_issue_revisions_go_through_the_issue_id(self, fake):
         result = await _tools(fake)["issue_revisions"]("CHT-1")
@@ -1389,7 +1403,7 @@ class TestLabelBody:
 
     async def test_exact_id_and_id_prefix_resolve(self, fake):
         result = await _tools(fake)["issue_label"]("CHT-2", add=["lab-2"], remove=["lab-"])
-        assert "error" in result and "Ambiguous label id prefix" in result["error"]["message"]
+        assert "error" in result and "Ambiguous label ID prefix" in result["error"]["message"]
         result = await _tools(fake)["issue_label"]("CHT-2", add=["lab-2"])
         assert result["labels_added"] == ["lab-2"]
         fake.labels.append({"id": "zz-unique", "name": "other"})
@@ -1407,7 +1421,7 @@ class TestLabelBody:
     async def test_non_auth_backend_error_during_lookup_propagates(self):
         fake = FakeBackend(fail_on={"list_labels": BackendError("boom", 500, "boom")})
         result = await _tools(fake)["issue_label"]("CHT-1", add=["bug"])
-        assert result["error"] == {"message": "boom", "http_status": 500}
+        assert result["error"] == {"message": "boom", "error_code": "unexpected", "http_status": 500}
 
 
 class TestSprintBody:
@@ -1538,6 +1552,20 @@ class TestRitualBody:
         assert "close/claim" in sprint["error"]["message"]
         assert len(fake.calls_to("reject_ritual_for_issue")) == 1
 
+    async def test_complete_approves_a_review(self, fake):
+        """An owner asked for one answers it with the same tool (CHT-2456)."""
+        fake.rituals[1] = dict(fake.rituals[1], approval_mode="review")
+        result = await _tools(fake)["ritual_complete"](ritual="close-gate", identifier="CHT-1", note="read it")
+        assert result["attestation"]["approved_at"]
+        assert fake.calls_to("approve_ritual_for_issue") == [(("r-ticket", "i1", "read it"), {})]
+        assert not fake.calls_to("complete_gate_ritual_for_issue")
+
+    def test_what_comes_next_names_whom_it_waits_for(self):
+        from chaotic_mcp_tools.constants import awaiting_next
+        assert "Post or Bea looks after this part" in awaiting_next({"asked": ["Post", "Bea"]})
+        assert awaiting_next({"no_owner_because": "the ticket has no owner"}).endswith("answer it: the ticket has no owner.")
+        assert "A human approves" in awaiting_next({}), "an older server says neither"
+
     async def test_complete_ticket_ritual(self, fake):
         result = await _tools(fake)["ritual_complete"](ritual="close-gate", identifier="CHT-1", note="ok")
         assert result == {"scope": "ticket", "ritual": "close-gate", "identifier": "CHT-1", "attestation": {"id": "att-4"}}
@@ -1572,6 +1600,18 @@ class TestRitualBody:
         assert fake.calls_to("complete_gate_ritual_for_issue") == [
             (("r-ticket", "i1", "ok"), {"document_id": None, "url": "https://github.com/x/pull/1#issuecomment-9"}),
         ]
+
+    async def test_completing_a_review_approves_it(self, fake):
+        next(r for r in fake.rituals if r["id"] == "r-ticket").update(approval_mode="review", artifact="url")
+        fake.approve_ritual_for_issue = AsyncMock(return_value={"id": "a1", "warnings": ["it did not close"]})
+        about = {"ritual": "close-gate", "identifier": "CHT-1", "note": "ok"}
+        result = await _tools(fake)["ritual_complete"](**about)
+        assert result["warnings"] == ["it did not close"] and "warnings" not in result["attestation"]
+        fake.approve_ritual_for_issue.assert_awaited_once_with("r-ticket", "i1", "ok")
+        for extra in ({"url": "https://example.com/1"}, {"document": "Notes"}):
+            refused = await _tools(fake)["ritual_complete"](**about, **extra)
+            assert refused["error"]["error_code"] == "tool_input" and "whoever attests" in refused["error"]["message"]
+        assert fake.approve_ritual_for_issue.await_count == 1
 
     async def test_unknown_ritual_lists_the_known_ones(self, fake):
         result = await _tools(fake)["ritual_attest"](ritual="nope", note="x")
@@ -2523,6 +2563,37 @@ class TestOwnerTools:
         assert found["nobody"] == ["web/x.js"], "whoever built it has left"
         assert (found["builds"][0]["files"], found["nobody_files"]) == (1, 1)
         assert not fake.calls_to("set_owner")
+
+    def test_a_ticket_is_filed_for_an_owner(self):
+        fake = FakeBackend()
+        self._call("issue_create", fake, title="T", owner="ada")
+        self._call("issue_update", fake, identifier="CHT-1", owner="nobody")
+        assert fake.calls_to("create_issue")[0][1]["owner_id"] and fake.calls_to("update_issue")[0][1] == {"owner_id": None}
+        self._call("issue_update", fake, identifier="CHT-1", owner="unassigned")
+        assert fake.calls_to("update_issue")[1][1] == {"owner_id": None}
+        refused = self._call("issue_create", fake, title="T", owner="Zed")
+        assert "Owners in this project: Ada." in str(refused)
+        assert len(fake.calls_to("create_issue")) == 1
+
+    def test_no_name_is_refused_and_an_older_server_is_warned_about(self):
+        for tool, about in (("issue_create", {"title": "T"}), ("issue_update", {"identifier": "CHT-1"})):
+            fake = FakeBackend()
+            assert self._call(tool, fake, **about, owner="")["error"]["error_code"] == "tool_input"
+            saved = {"id": "i1", "identifier": "CHT-1", "title": "T", "warnings": ["w"]}
+            fake.create_issue = fake.update_issue = AsyncMock(return_value=saved)
+            first, warning = self._call(tool, fake, **about, owner="ada")["warnings"]
+            assert first == "w" and "too old" in warning
+
+    def test_a_ticket_says_whose_part_it_looks_like(self):
+        assert self._call("issue_create", FakeBackend(), title="Fix billing/a.py")["suggested_owner"]["owners"]
+        assert "suggested_owner" not in self._call("issue_create", FakeBackend(), title="Fix it")
+        assert "suggested_owner" not in self._call("issue_create", FakeBackend(), title="Fix billing/a.py", owner="nobody")
+
+    def test_a_filed_ticket_is_filed_whatever_happens_to_the_suggestion(self):
+        """An error would have an agent file it twice."""
+        for error in (TransportError("timeout", "timeout"), RuntimeError("no")):
+            fake = FakeBackend(fail_on={"list_owners": error})
+            assert self._call("issue_create", fake, title="Fix billing/a.py")["identifier"]
 
     def test_telling_is_about_a_ticket_and_quiet_unless_asked(self):
         fake = FakeBackend()

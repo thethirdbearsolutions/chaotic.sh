@@ -19,6 +19,7 @@ What does not fit the target is mapped, and every mapping is reported:
 - the root's parent, when it stays behind: detached;
 - open claim/close intents: their blockers are the old project's
   rituals, so they are canceled (INTENT_CANCELED activity);
+- an owner with no part in the target (CHT-2457): the issue has none there;
 - an estimate off the target's estimate scale: kept, with a warning.
 
 A project's default epic cannot move: the project would point its new
@@ -31,6 +32,7 @@ transaction: a failed move changes nothing.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from oxyde import IntegrityError
@@ -41,7 +43,8 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
-from app.services import epics, waiting_move
+from app.oxyde_models.project_owner import OxydeProjectOwner
+from app.services import epics, issue_lookup, issue_responses, waiting_move
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
 from app.services.notices import NothingToDecide, try_to_tell
@@ -110,10 +113,12 @@ async def move_issue(
     *,
     with_children: bool = False,
     dry_run: bool = False,
+    ask: Callable[[OxydeIssue], Awaitable[None]],
 ) -> MovePlan:
     """Move ``issue`` (and, with ``with_children``, its descendants) from
     ``source`` to ``target``. The caller has already checked that the
-    user can see both projects."""
+    user can see both projects. ``ask`` is called with every issue that
+    will go, before anything is written, and raises when it may not."""
     from chaotic_mcp_tools.estimates import off_scale_warning
 
     if target.id == source.id:
@@ -131,6 +136,8 @@ async def move_issue(
                 "or re-parent them first."
             )
         issues = [issue]
+    for moving in issues:
+        await ask(moving)
 
     ids = {i.id for i in issues}
     default_epic_of = await OxydeProject.objects.filter(default_epic_id__in=list(ids)).first()
@@ -169,6 +176,8 @@ async def move_issue(
         if warning:
             plan.warnings.append(f"{i.identifier}: {warning}")
 
+    mapped = plan.warnings
+    plan.warnings = mapped + _owner_warnings(await _losing_owner(issues, target), target)
     for attempt in range(_MAX_RETRIES):
         start = await next_free_number(target.id, target.key)
         plan.moved = [
@@ -179,7 +188,7 @@ async def move_issue(
             return plan
         try:
             await _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id,
-                         with_children=with_children)
+                         with_children=with_children, mapped=mapped)
             break
         except (_NumbersTaken, IntegrityError):
             # Another create or move took the same numbers; take fresh ones.
@@ -188,10 +197,7 @@ async def move_issue(
     else:  # pragma: no cover - the loop either breaks or raises
         raise IssueMoveError("Could not allocate identifiers in the target project.")
 
-    from app.services.issue_service import IssueService
-
     # The move has committed: nothing after this point may fail it.
-    service = IssueService()
     try:
         if old_parent_id:
             await epics.rederive_parents([old_parent_id], user_id)
@@ -202,7 +208,7 @@ async def move_issue(
     by_id = {i.id: i for i in issues}
     for intent in open_intents:
         try:
-            moved = await service.get_by_id(intent.issue_id)
+            moved = await issue_lookup.get_by_id(intent.issue_id)
             if moved is not None:
                 await waiting_move.announce(
                     moved, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
@@ -216,12 +222,27 @@ async def move_issue(
             await try_to_tell(NothingToDecide(issue_id=issue_id))
     for i in issues:
         try:
-            moved = await service.get_by_id(i.id)
+            moved = await issue_lookup.get_by_id(i.id)
             if moved is not None:
-                await service._broadcast_issue_updated(moved)
+                await issue_responses.broadcast_issue_updated(moved)
         except Exception:
             logger.exception("Failed to broadcast moved issue=%s", i.id)
     return plan
+
+
+async def _losing_owner(issues, target) -> dict[str, tuple[str, str]]:
+    """{issue id: (identifier, owner)} of those whose owner looks after
+    nothing in the target. Read again, as someone may just have set one."""
+    rows = await OxydeIssue.objects.filter(id__in=[i.id for i in issues]).values("id", "identifier", "owner_id").all()
+    if not any(r["owner_id"] for r in rows):
+        return {}
+    there = {o.user_id for o in await OxydeProjectOwner.objects.filter(project_id=target.id).all()}
+    return {r["id"]: (r["identifier"], r["owner_id"]) for r in rows if r["owner_id"] and r["owner_id"] not in there}
+
+
+def _owner_warnings(losing: dict[str, tuple[str, str]], target) -> list[str]:
+    return [f"{identifier}: whoever's part it is looks after nothing in {target.key}, so it is in nobody's part there."
+            for identifier, _ in losing.values()]
 
 
 async def _unchanged_since_planned(issues, source, old_parent_id, *, with_children: bool) -> None:
@@ -267,7 +288,7 @@ async def _unchanged_since_planned(issues, source, old_parent_id, *, with_childr
         raise IssueMoveError(f"Part of {root.identifier}'s tree was moved or deleted while this move ran. Try again.")
 
 
-async def _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id, *, with_children=False):
+async def _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id, *, mapped, with_children=False):
     new_identifiers = [f"{target.key}-{start + n}" for n in range(len(issues))]
     async with atomic():
         # Under SQLite's writer lock, so the
@@ -293,6 +314,8 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
             or await last_number_counted(target.id, target.key) >= start
         ):
             raise _NumbersTaken()
+        losing_owner = await _losing_owner(issues, target)
+        plan.warnings = mapped + _owner_warnings(losing_owner, target)
         for n, i in enumerate(issues):
             await waiting_move.none_due(i.id)
             new_number = start + n
@@ -310,6 +333,8 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
                 await OxydeIssue.objects.filter(id=i.id).update(
                     project_id=target.id, identifier=new_identifier, number=new_number, sprint_id=None,
                 )
+                if i.id in losing_owner:
+                    await OxydeIssue.objects.filter(id=i.id).update(owner_id=None)
             except RuntimeError as e:
                 # The driver reports a unique violation on update as a plain
                 # RuntimeError: a racing create took the number after our check.
@@ -327,6 +352,11 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
                 old_value=old_identifier,
                 new_value=new_identifier,
             )
+            if i.id in losing_owner:
+                await OxydeIssueActivity.objects.create(
+                    issue_id=i.id, user_id=user_id, activity_type=ActivityType.UPDATED,
+                    field_name="owner_id", old_value=losing_owner[i.id][1],
+                )
             if old_sprint_id:
                 await OxydeIssueActivity.objects.create(
                     issue_id=i.id,

@@ -41,5 +41,7 @@ style:
     forbiddenImports:
       - value: 'sh.chaotic.api.models.*Update'
         reason: 'A generated partial-update model cannot send an explicit null (CHT-1647): send a JsonObject, as ApiRemote.updateIssue does.'
+      - value: 'sh.chaotic.api.models.IssueExpect'
+        reason: 'It cannot say that a field was empty: the null is left out, and the server checks nothing (CHT-2549). Send a JsonObject.'
       - value: 'sh.chaotic.api.models'
         reason: 'Import the generated models by name, so the partial-update ones stay refused (CHT-1647).'

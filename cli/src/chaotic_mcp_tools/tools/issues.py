@@ -1,6 +1,7 @@
 """Issue and label tools."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -29,6 +30,7 @@ from ..constants import (
     TEAM_FIELD_DESC,
     WHERE_DESC,
 )
+from ..owners import means_nobody, named_in, owner_named, suggest
 from ..query import simple_filter_rows
 from ..errors import (
     ISSUE_NOT_FOUND_DETAIL,
@@ -38,6 +40,7 @@ from ..errors import (
     TransportError,
     backend_error_payload,
 )
+from .. import lookup
 from ..estimates import off_scale_warning
 from ..quota import ASK_AGENT, quota_line
 from ..ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
@@ -80,11 +83,9 @@ _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
 
 
 async def _resolve_label_id(backend: Backend, team_id: str, value: str, cache: dict | None = None) -> str:
-    """Resolve a label name or id to a label id: exact id, then
-    case-insensitive name, then id prefix. `cache` holds the team's
-    label list across the values of one call (PR #586 review)."""
-    if not value:
-        raise ToolInputError("A label name or id is blank.")
+    """The id of the label a name or id means (``lookup.find_label``).
+    `cache` holds the team's label list across the values of one call
+    (PR #586 review)."""
     # limit=1000: the API default is 100, and a team past that would make
     # a real label silently unresolvable -- reported as "no label matching
     # 'x'", a false negative dressed as user error (CHT-1351). project_list
@@ -112,29 +113,10 @@ async def _resolve_label_id(backend: Backend, team_id: str, value: str, cache: d
                 "a name."
             ) from e
         raise
-    if not labels:
-        raise ToolInputError("No labels exist in this team yet.")
-
-    for label in labels:
-        if label["id"] == value:
-            return label["id"]
-
-    lowered = value.lower()
-    by_name = [l for l in labels if (l.get("name") or "").lower() == lowered]
-    if len(by_name) == 1:
-        return by_name[0]["id"]
-    if len(by_name) > 1:
-        listed = ", ".join(f"{l['name']} (id={l['id']})" for l in by_name)
-        raise ToolInputError(f"Ambiguous label name '{value}'. Matches: {listed}.")
-
-    by_prefix = [l for l in labels if l["id"].startswith(value)]
-    if len(by_prefix) == 1:
-        return by_prefix[0]["id"]
-    if len(by_prefix) > 1:
-        raise ToolInputError(f"Ambiguous label id prefix '{value}'.")
-
-    known = ", ".join(sorted(l["name"] for l in labels))
-    raise ToolInputError(f"No label matching '{value}'. Team labels: {known}.")
+    try:
+        return lookup.find_label(labels, value)["id"]
+    except lookup.LookupFailed as e:
+        raise ToolInputError(str(e)) from e
 
 
 async def issue_list(
@@ -323,6 +305,12 @@ async def issue_view(
     return iss
 
 
+OWNER_DESC = (
+    "Whose part of the project it is, in whose queue it shows: 'me', a name from owner_list, or 'nobody'. "
+    "Not the assignee, whose move it is now."
+)
+
+
 async def issue_create(
     backend: Backend,
     title: Annotated[str, Field(description="Issue title.")],
@@ -352,11 +340,13 @@ async def issue_create(
         Field(description="Assign the new issue: 'me', a user/agent id, or a name/email "
                           "('unassigned' leaves it unassigned, the default).")
     ] = None,
+    owner: Annotated[str | None, Field(description=OWNER_DESC)] = None,
 ) -> dict:
     """Create a new issue (optionally as a sub-issue of `parent`).
 
     `warnings` says when the estimate is off the project's scale (it is
-    stored anyway) or an @handle in the description reached nobody.
+    stored anyway) or an @handle in the description reached nobody. Without
+    `owner`, `suggested_owner` says whose part the paths it names are in.
     """
     resolved_type = _resolve_issue_type(issue_type)
     parent_row = await backend.get_issue(parent) if parent else None
@@ -368,6 +358,7 @@ async def issue_create(
         await backend.resolve_assignee(assignee, await backend.team_for_project(project_id), project_id=project_id)
         if assignee and assignee.strip().lower() != "unassigned" else None
     )
+    owner_id = await _owner_id(backend, project_id, owner) if owner is not None else None
     created = await backend.create_issue(
         project_id,
         title=title,
@@ -378,8 +369,41 @@ async def issue_create(
         estimate=estimate,
         parent_id=parent_row["id"] if parent_row else None,
         assignee_id=assignee_id,
+        owner_id=owner_id,
     )
+    created = _owner_kept(created, owner_id)
+    if owner is None and await asyncio.to_thread(named_in, f"{title}\n{description or ''}"):
+        try:
+            found = await asyncio.to_thread(suggest, await backend.list_owners(project_id), title, description)
+        except Exception:
+            found = None  # the ticket is filed: an error here would have it filed twice
+        if found:
+            created = {**created, "suggested_owner": found}
     return await _with_estimate_warning(backend, _without_empty_warnings(created), project_id, estimate)
+
+
+async def _owner_id(backend: Backend, project_id: str, owner: str) -> str | None:
+    """Whom `owner` names among those with a part of the project."""
+    if means_nobody(owner):
+        return None
+    owners, me = await backend.list_owners(project_id), await backend.me_id()
+    try:
+        return owner_named(owners, owner, me)["user_id"]
+    except ValueError as e:
+        # A handle or an email, which the list of owners does not carry.
+        try:
+            who = await backend.resolve_assignee(owner, await backend.team_for_project(project_id), project_id)
+            return owner_named(owners, who, me)["user_id"]
+        except (ToolInputError, BackendError, ValueError):
+            raise ToolInputError(str(e)) from e
+
+
+def _owner_kept(row: dict, owner_id: str | None) -> dict:
+    """An older server drops a field it does not know, and answers success."""
+    if owner_id is None or "owner_id" in row:
+        return row
+    return {**row, "warnings": [
+        *(row.get("warnings") or []), "The issue was saved, but this server is too old to keep whose part it is (`owner`)."]}
 
 
 async def _project_for_new_issue(
@@ -512,6 +536,7 @@ async def issue_update(
         str | None,
         Field(description="New assignee: 'me', a user/agent id, a name/email, or 'unassigned' to clear it.")
     ] = None,
+    owner: Annotated[str | None, Field(description=OWNER_DESC)] = None,
     title: Annotated[str | None, Field(description="New title.")] = None,
     description: Annotated[str | None, Field(description="New description (markdown).")] = None,
     issue_type: Annotated[
@@ -602,6 +627,8 @@ async def issue_update(
             fields["assignee_id"] = None
         else:
             fields["assignee_id"] = await _resolve_new_assignee(backend, iss, assignee)
+    if owner is not None:
+        fields["owner_id"] = await _owner_id(backend, iss["project_id"], owner)
     if parent_id is not None:
         fields["parent_id"] = parent_id
     if no_parent:
@@ -612,7 +639,7 @@ async def issue_update(
     if not fields:
         raise ToolInputError("No fields provided to update.")
 
-    updated = await backend.update_issue(iss["id"], **fields)
+    updated = _owner_kept(await backend.update_issue(iss["id"], **fields), fields.get("owner_id"))
     # What a close left open (CHT-1901, CHT-1884): kept when present,
     # dropped when null so an ordinary update's output is unchanged.
     updated = _without_nulls(updated, "parent_prompt", "open_children", "attested", "awaiting_approval")
@@ -691,10 +718,10 @@ def _with_note(e: Exception, prefix: str, note: str) -> Exception:
     server's structured detail (its error_code above all)."""
     if isinstance(e, TransportError):
         return TransportError(f"{prefix}{e}" + (f" ({note})." if note else ""), e.error_code)
-    message = backend_error_payload(e)["message"].rstrip(".")
+    payload = backend_error_payload(e)
+    message = payload["message"].rstrip(".")
     full = f"{prefix}{message}" + (f" ({note})." if note else ".")
-    detail = {**e.detail, "message": full} if isinstance(e.detail, dict) else {"message": full}
-    return BackendError(full, e.http_status, detail)
+    return BackendError(full, e.http_status, {**payload, "message": full})
 
 
 def _unanswered(e: Exception) -> bool:
@@ -883,7 +910,8 @@ async def issue_start(
     """Claim an issue: assign it to yourself and move it to in_progress.
 
     Refused while the issue has one of its project's `never_ready_labels`
-    (see project_list): don't take the label off yourself to get past this.
+    (see project_list), unless you held it until your claim ran out: don't
+    take the label off yourself to get past this.
     Refused too, where the project's `ready_statuses` is `todo`, while the
     issue is in the backlog: nobody has chosen it. Moving it to todo chooses
     it, so do that only for a ticket you were asked to work on.
@@ -952,8 +980,8 @@ async def issue_ready(
     Backlog and todo, or only todo where the project's `ready_statuses` is
     `todo`. There an empty list comes with a `message` and `backlog_count`:
     report that rather than picking from the backlog yourself. Leaves out
-    issues with a `never_ready_labels` label (see project_list): don't take
-    the label off yourself. Urgent first, then oldest.
+    issues with a `never_ready_labels` label (see project_list), unless your
+    own claim on one ran out: don't take the label off yourself. Urgent first, then oldest.
 
     Unassigned by default. `mine` is your own assigned, not-started work.
     `include_assigned` adds everyone's, which may be assigned on purpose.

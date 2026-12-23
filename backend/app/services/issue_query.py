@@ -41,6 +41,7 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueLabel
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
@@ -496,6 +497,7 @@ _COLUMN = {
     "type": "issue_type",
     "assignee": "assignee_id",
     "creator": "creator_id",
+    "owner": "owner_id",
     "project": "project_id",
     "sprint": "sprint_id",
     "estimate": "estimate",
@@ -511,7 +513,7 @@ _TEXT_COLUMNS = {
     # (column, nullable)
     "text": (("title", False), ("description", True), ("identifier", False)),
 }
-_NULLABLE = {"assignee_id", "creator_id", "sprint_id", "estimate", "parent_id", "completed_at", "due_date"}
+_NULLABLE = {"assignee_id", "creator_id", "owner_id", "sprint_id", "estimate", "parent_id", "completed_at", "due_date"}
 
 _ORDER_COLUMN = {
     "created": "created_at",
@@ -753,7 +755,7 @@ class _Compiler:
         if kind == "enum":
             ids = [spec.enum(v) for v in vals]  # members: the filter stores .name
         elif kind == "user":
-            ids = [await self._user(v) for v in dict.fromkeys(vals)]
+            ids = [await self._user(v, row.field) for v in dict.fromkeys(vals)]
         elif kind == "project":
             ids = [await self._project(v) for v in vals]
         elif kind == "sprint":
@@ -799,7 +801,7 @@ class _Compiler:
 
     # -- value resolution ---------------------------------------------------
 
-    async def _user(self, value: str) -> str:
+    async def _user(self, value: str, field_name: str = "assignee") -> str:
         lowered = value.lower()
         if lowered == ME:
             return self.scope.user.id
@@ -815,8 +817,26 @@ class _Compiler:
             return matches[0].id
         if len(matches) > 1:
             raise QueryError(self._teammates.ambiguous(value, matches))
-        hint = " (for no assignee, write `assignee=` with no value)" if lowered in ("unassigned", "none") else ""
+        if field_name == "owner" and (gone := await self._owner_who_left(lowered)):
+            return gone
+        hint = (
+            f" (for no {field_name}, write `{field_name}=` with no value)"
+            if lowered in ("unassigned", "none", "nobody") else ""
+        )
         raise QueryError(f"no one on this team is '{value}'{hint}")
+
+    async def _owner_who_left(self, lowered: str) -> str | None:
+        """Someone who left still has their part and its tickets until
+        those are given away, so their queue can be listed (CHT-2457).
+        Only owners in the projects asked about, whom the caller can list,
+        and of tickets there."""
+        there = {"project_id__in": self.scope.project_ids}
+        ids = {r.user_id for r in await OxydeProjectOwner.objects.filter(**there).all()} | {
+            r["owner_id"] for r in await OxydeIssue.objects.filter(
+                owner_id__isnull=False, **there).values("owner_id").distinct().all()}
+        users = await OxydeUser.objects.filter(id__in=list(ids)).all() if ids else []
+        found = [u.id for u in users if lowered in (u.id.lower(), (u.name or "").lower())]
+        return found[0] if len(found) == 1 else None
 
     async def _team_projects(self) -> list[OxydeProject]:
         """The team's projects this caller can name: all of them, or for a
@@ -867,7 +887,7 @@ class _Compiler:
         missing = [v for v in values if v not in known and v.upper() not in known]
         if missing:
             # An identifier an issue had before it moved (CHT-2127), as
-            # IssueService.find_id_by_identifier_in_scope resolves it.
+            # issue_lookup.find_id_by_identifier_in_scope resolves it.
             moved = await self._moved_issues([v.upper() for v in missing])
             ids += [i for i in moved.values() if i not in ids]
             missing = [v for v in missing if v.upper() not in moved]

@@ -9,6 +9,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 
+from app.auth.authorize import authorize_new_key
+from app.db.write_guard import system_work
 from app.db import write_queue
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.schemas.api_key import APIKeyCreate
@@ -107,6 +109,7 @@ class APIKeyService:
         that mistake raises AgentKeyNeedsHolderError instead of minting a
         dead key. `session` and `session_label` are for a lasting owner's
         key (CHT-2358). Returns (api_key_model, full_key)."""
+        await authorize_new_key()
         if holder_user_id is None:
             from app.oxyde_models.user import OxydeUser
 
@@ -203,6 +206,7 @@ class APIKeyService:
         # A row in neither format (corrupted or foreign) matches nothing.
         return None, False
 
+    @system_work("when a key was last used")
     async def validate_key(self, full_key: str) -> OxydeAPIKey | None:
         """Validate an API key and return the associated key record if valid."""
         api_key, legacy = await self.find_by_key(full_key)

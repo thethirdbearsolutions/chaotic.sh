@@ -2471,6 +2471,53 @@
         }
       }
     },
+    "/api/issues/batch": {
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Change Issues",
+        "description": "Change many tickets in one call, each with an answer of its own\n(CHT-2551).\n\nEach change is what ``PATCH /issues/{id}`` takes. They are done in the\norder sent, each saved or refused by itself, and other people's writes\ngo in between: the answer is 200 even when every one was refused. So\nclosing many can go over the sprint's budget partway, and the rest are\nthen refused as sprint_in_arrears.\n\nGive each change a ``key``, as a PATCH's ``Idempotency-Key``: after a\nlost answer, send it again with the same key, alone or in any batch.\nThat header on this call does nothing.\n\nA result has a PATCH's status and body, not its headers; ``replayed``\nis its ``Idempotent-Replayed``. On a busy server the call stops, and\nthe changes it did not get to have status 503: send those again.",
+        "operationId": "change_issues_api_issues_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueBatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/issues/batch-update": {
       "post": {
         "tags": [
@@ -2881,7 +2928,7 @@
           "issues"
         ],
         "summary": "Update Issue",
-        "description": "Update an issue.\n\nClosing one also reports what that leaves open (CHT-1901, CHT-1884):\n``parent_prompt`` when it was the last open child of an open parent,\n``open_children`` when it still has open children.\n\n``attest`` (CHT-1472) attests ticket rituals and updates the issue as\none write: a refusal undoes both. One kind of refusal keeps the\nattestations, naming them in its ``attested``: when all that is left\nis for a person to approve or complete, since that request is what\nthe person answers.",
+        "description": "Update an issue.\n\nClosing one also reports what that leaves open (CHT-1901, CHT-1884):\n``parent_prompt`` when it was the last open child of an open parent,\n``open_children`` when it still has open children.\n\n``attest`` (CHT-1472) attests ticket rituals and updates the issue as\none write: a refusal undoes both. One kind of refusal keeps the\nattestations, naming them in its ``attested``: when all that is left\nis for a person to approve or complete, since that request is what\nthe person answers.\n\n``expect`` (CHT-2549) saves only if the fields it names still hold\nwhat the caller last saw. If one does not, nothing is saved, and the\n409 ``changed_since`` has ``changed``, their names, and ``issue``, the\nticket as it is now. A server from before CHT-2549 ignores ``expect``\nand saves.",
         "operationId": "update_issue_api_issues__issue_id__patch",
         "security": [
           {
@@ -5581,7 +5628,7 @@
           "rituals"
         ],
         "summary": "Reject Issue Attestation",
-        "description": "Reject a ticket-level GATE request or REVIEW attestation, with a\nrequired reason (CHT-1606). Same permission as approve: a human team\nadmin.\n\nThe gate stays pending. The ticket does not move, unless it was\nclaimed ahead of this review (CHT-1379): then the claim is undone and\nit goes back to todo, unassigned. A REVIEW attestation is withdrawn,\nso the agent attests again; a GATE request\nstays open until the requester asks again. The reason reaches the\nattester (and its owner) in the inbox, the issue's activity, and the\nritual's pending view. 409 when it was already approved or rejected,\n404 when nothing is waiting.",
+        "description": "Reject a ticket-level GATE request or REVIEW attestation, with a\nrequired reason (CHT-1606). Same permission as approve: a human team\nadmin, or on a REVIEW ritual that says so an owner (CHT-2456).\n\nThe gate stays pending. The ticket does not move, unless it was\nclaimed ahead of this review (CHT-1379): then the claim is undone and\nit goes back to todo, unassigned. A REVIEW attestation is withdrawn,\nso the agent attests again; a GATE request\nstays open until the requester asks again. The reason reaches the\nattester (and its owner) in the inbox, the issue's activity, and the\nritual's pending view. 409 when it was already approved or rejected,\n404 when nothing is waiting.",
         "operationId": "reject_issue_attestation_api_rituals__ritual_id__reject_issue__issue_id__post",
         "security": [
           {
@@ -9870,7 +9917,7 @@
           "nested-aliases"
         ],
         "summary": "List Project Ready Issues",
-        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357), and nothing\nwith one of its `never_ready_labels` (CHT-2150). `lapsed` lists only\ntickets still assigned to someone whose claim ran out (CHT-2010). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
+        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357), and nothing\nwith one of its `never_ready_labels` (CHT-2150), unless the caller\nheld it until their claim ran out (CHT-2547). `lapsed` lists only\ntickets still assigned to someone whose claim ran out (CHT-2010). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
         "operationId": "list_project_ready_issues_api_projects__project_id__issues_ready_get",
         "security": [
           {
@@ -14191,6 +14238,25 @@
         "title": "EpicTicket",
         "description": "One ticket under an epic, as the Epics list shows it (CHT-2043):\nan in-flight one, or the one that shipped last."
       },
+      "ErrorSummary": {
+        "description": "What every API error says: a sentence, and a name that does not change.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "error_code"
+        ],
+        "title": "ErrorSummary",
+        "type": "object"
+      },
       "EstimateScale": {
         "type": "string",
         "enum": [
@@ -15121,6 +15187,43 @@
         "title": "IssueActivityResponse",
         "description": "Schema for activity response."
       },
+      "IssueBatchRequest": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/IssueChange"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Changes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "changes"
+        ],
+        "title": "IssueBatchRequest",
+        "description": "POST /issues/batch (CHT-2551)."
+      },
+      "IssueBatchResponse": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/IssueChangeResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "IssueBatchResponse",
+        "description": "One result for each change, in the order they were sent."
+      },
       "IssueBatchUpdate": {
         "properties": {
           "issue_ids": {
@@ -15190,6 +15293,91 @@
         ],
         "title": "IssueBatchUpdate",
         "description": "Schema for batch-updating multiple issues.\n\nOnly safe fields are supported (no status/assignee/sprint changes, which\nneed validation via the single-issue update endpoint)."
+      },
+      "IssueChange": {
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "title": "Issue Id"
+          },
+          "update": {
+            "$ref": "#/components/schemas/IssueUpdate"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[\\x21-\\x7E]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "issue_id",
+          "update"
+        ],
+        "title": "IssueChange",
+        "description": "One ticket, and what PATCH /issues/{id} would be sent for it.\nAn unknown name is refused: an ``expect`` or a key that is misspelt,\nor beside ``update`` instead of in it, must not be saved unchecked."
+      },
+      "IssueChangeResult": {
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "title": "Issue Id"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved"
+          },
+          "replayed": {
+            "type": "boolean",
+            "title": "Replayed",
+            "default": false
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueUpdateResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "integer",
+            "title": "Status"
+          },
+          "detail": {
+            "title": "Detail"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "issue_id",
+          "saved",
+          "status"
+        ],
+        "title": "IssueChangeResult",
+        "description": "What became of one change: the ticket if it was saved, or the\nrefusal PATCH would have answered: its status, and both parts of its\nbody.\n\n``saved`` is false where this call could not save it. An earlier try\nwith the same ``key`` may have: ``idempotency_busy`` and\n``idempotency_in_flight`` ask for another try, and\n``idempotency_key_expired`` says in ``detail`` what became of it."
       },
       "IssueCommentCreate": {
         "properties": {
@@ -15435,6 +15623,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "sprint_id": {
             "anyOf": [
               {
@@ -15560,6 +15759,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "creator_id": {
             "anyOf": [
               {
@@ -15615,6 +15825,17 @@
             ],
             "title": "Assignee Name"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "sprint_name": {
             "anyOf": [
               {
@@ -15659,6 +15880,16 @@
             ]
           },
           "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrincipalSummary"
@@ -15898,6 +16129,147 @@
         ],
         "title": "IssueDescriptionRevisionResponse",
         "description": "Full description-revision snapshot."
+      },
+      "IssueExpect": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuePriority"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "sprint_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sprint Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "label_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IssueExpect",
+        "description": "What the sender last saw in the fields it names, null for one that\nwas empty (CHT-2549). An unknown name is refused: ignored, it would\nsave what the sender asked to have checked."
       },
       "IssueMoveEntry": {
         "properties": {
@@ -16357,6 +16729,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "creator_id": {
             "anyOf": [
               {
@@ -16412,6 +16795,17 @@
             ],
             "title": "Assignee Name"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "sprint_name": {
             "anyOf": [
               {
@@ -16456,6 +16850,16 @@
             ]
           },
           "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrincipalSummary"
@@ -16662,6 +17066,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "sprint_id": {
             "anyOf": [
               {
@@ -16746,6 +17161,16 @@
               }
             ],
             "title": "Attest"
+          },
+          "expect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueExpect"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -16827,6 +17252,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "creator_id": {
             "anyOf": [
               {
@@ -16882,6 +17318,17 @@
             ],
             "title": "Assignee Name"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "sprint_name": {
             "anyOf": [
               {
@@ -16926,6 +17373,16 @@
             ]
           },
           "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrincipalSummary"
@@ -17707,6 +18164,15 @@
         ],
         "title": "OverviewTicket",
         "description": "One ticket anywhere under an epic, as its page lists it (CHT-2097)."
+      },
+      "OwnerReview": {
+        "type": "string",
+        "enum": [
+          "wait",
+          "pass"
+        ],
+        "title": "OwnerReview",
+        "description": "What a REVIEW ritual does when the owner of the ticket's part may\nanswer it and nobody can (CHT-2456). None on the ritual: only a team\nadmin answers."
       },
       "OwnersTold": {
         "properties": {
@@ -19064,6 +19530,11 @@
             ],
             "title": "Set By Id"
           },
+          "set_by_admin": {
+            "type": "boolean",
+            "title": "Set By Admin",
+            "default": false
+          },
           "set_by": {
             "anyOf": [
               {
@@ -19753,6 +20224,7 @@
           "type",
           "assignee",
           "creator",
+          "owner",
           "project",
           "sprint",
           "label",
@@ -20305,6 +20777,25 @@
             ],
             "title": "Claimed Unapproved At"
           },
+          "asked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Asked",
+            "default": []
+          },
+          "no_owner_because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Owner Because"
+          },
           "attester": {
             "anyOf": [
               {
@@ -20784,6 +21275,25 @@
             ],
             "title": "Claimed Unapproved At"
           },
+          "asked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Asked",
+            "default": []
+          },
+          "no_owner_because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Owner Because"
+          },
           "attester": {
             "anyOf": [
               {
@@ -20886,6 +21396,16 @@
             "type": "boolean",
             "title": "Claim Before Approval",
             "default": false
+          },
+          "owner_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "conditions": {
             "anyOf": [
@@ -21249,6 +21769,16 @@
             "title": "Claim Before Approval",
             "default": false
           },
+          "owner_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conditions": {
             "anyOf": [
               {
@@ -21417,6 +21947,16 @@
               }
             ],
             "title": "Claim Before Approval"
+          },
+          "owner_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "conditions": {
             "anyOf": [
@@ -23716,25 +24256,6 @@
         ],
         "title": "VapidPublicKeyResponse",
         "description": "The server's VAPID public key, for the app to pass to its push\ndistributor: the uncompressed P-256 point, base64url (Web Push's\napplicationServerKey)."
-      },
-      "ErrorSummary": {
-        "description": "What every API error says: a sentence, and a name that does not change.",
-        "properties": {
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "error_code": {
-            "title": "Error Code",
-            "type": "string"
-          }
-        },
-        "required": [
-          "message",
-          "error_code"
-        ],
-        "title": "ErrorSummary",
-        "type": "object"
       }
     },
     "securitySchemes": {

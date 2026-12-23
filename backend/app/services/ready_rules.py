@@ -10,6 +10,12 @@ Otherwise the two differ on purpose. The list leaves out epics, blocked
 tickets, those in review and, unless asked, assigned ones, all of which
 can be started by name. And a ticket it offers can still be refused: by a
 full or waiting sprint, a ritual, or a missing estimate or assignee.
+
+They stay two because they are asked of different things. A start is asked
+of the ticket as this request will leave it, with labels that may not be
+saved yet, and must name the rule that refused it; the list has to pass
+over every ticket in one query. What both read off the stored row, that
+its holder may take it up again, is one piece of SQL: ``_RESUMABLE_BY``.
 """
 from __future__ import annotations
 
@@ -46,6 +52,11 @@ _HOLDER_CLAIMED = """i.assignee_id = (
 )"""
 
 
+# SQL, with a user id as its parameter: ticket ``i`` is theirs, and only
+# their claim ran out, so starting it goes on with work under way.
+_RESUMABLE_BY = f"(i.assignee_id = ? AND i.status = 'TODO' AND {LEASE_LAPSED})"
+
+
 async def label_ids_of(issue_id: str) -> list[str]:
     return await OxydeIssueLabel.objects.filter(issue_id=issue_id).values_list("label_id", flat=True).all()
 
@@ -75,7 +86,7 @@ async def _may_resume(issue, user_id: str | None) -> bool:
         return False
     # raw: the lapsed-claim rule is a subquery on the ticket's history
     return bool(await execute_raw(
-        f"SELECT 1 FROM issues i WHERE i.id = ? AND i.status = 'TODO' AND {LEASE_LAPSED}", [issue.id],
+        f"SELECT 1 FROM issues i WHERE i.id = ? AND {_RESUMABLE_BY}", [issue.id, user_id],
     ))
 
 
@@ -132,6 +143,8 @@ async def list_ready_issues(
     assignee_id: str | None = None,
     limit: int = 50,
     lapsed: bool = False,
+    *,
+    viewer_id: str | None,
 ) -> list[OxydeIssue]:
     """'What can I start right now' -- Beads' bd-ready equivalent (CHT-1245).
 
@@ -156,7 +169,9 @@ async def list_ready_issues(
     container for work, not work -- a fleet agent should never
     'start' one. Its sub-issues surface individually on their own
     merits. So are tickets with one of their project's
-    ``never_ready_labels`` (CHT-2150).
+    ``never_ready_labels`` (CHT-2150), except one that ``viewer_id``,
+    whoever is asking, held until their claim ran out: they may start it
+    again, and nobody else may (CHT-2547).
 
     Lazily releases expired leases in this scope first (CHT-1246) so
     an issue whose lease just expired can appear as ready in this
@@ -193,9 +208,9 @@ async def list_ready_issues(
         JOIN issues h ON h.id = il.issue_id AND h.project_id = hp.id
         WHERE hp.never_ready_labels IS NOT NULL AND """ + ("hp.id = ?" if project_id else "hp.team_id = ?") + ")"
     params.append(project_id or team_id)
-    if assignee_id and assignee_id != "any":
-        # Its holder may resume what they had started (_may_resume).
-        held = f"({held} OR (i.status = 'TODO' AND {LEASE_LAPSED}))"
+    if viewer_id:
+        held = f"({held} OR {_RESUMABLE_BY})"
+        params.append(viewer_id)
     conditions.append(held)
     if project_id:
         conditions.append("i.project_id = ?")

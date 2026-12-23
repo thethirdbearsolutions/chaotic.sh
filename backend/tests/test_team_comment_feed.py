@@ -2,7 +2,7 @@
 
 Without a project_id, the comment and activity feeds keep another team's
 rows out only through their services' raw-SQL team pins:
-IssueService.list_team_comments and list_team_activities (`p.team_id =
+issue_comments.list_team_comments and list_team_activities (`p.team_id =
 ?`) and their DocumentService counterparts (`d.team_id = ?`). The caller
 here owns both teams, so it passes every access check for either, and
 only those clauses separate the feeds. Rows are created through the ORM,

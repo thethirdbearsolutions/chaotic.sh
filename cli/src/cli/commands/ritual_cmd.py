@@ -3,7 +3,7 @@ import json as json_module
 import sys
 
 import click
-from chaotic_mcp_tools.constants import AWAITING_APPROVAL_NEXT, AWAITING_APPROVAL_NEXT_SPRINT
+from chaotic_mcp_tools.constants import AWAITING_APPROVAL_NEXT_SPRINT, awaiting_next
 from rich.markup import escape
 from rich.panel import Panel
 from ..output import Fail, yes_option
@@ -13,9 +13,27 @@ from ..principals import principal_markup
 from .shared import _client, console, print_warnings, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id, conditions_text
 
 
+def _only_in_the_web_app(ctx, param, given: bool) -> None:
+    """These loosen a gate, so only a person turns them on. Without the
+    flag, Click offers whoever tries it the one that turns it off."""
+    if given:
+        raise Fail(
+            f"Only a person signed in to the web app can turn on {param.opts[0]}.", "person_required",
+            hint="Project settings, the ritual: "
+            + ("Who can approve" if param.name == "owner_review" else "Let work start before a person approves") + ".",
+        )
+
+
+#: How the note of a review that passed because no owner could answer it
+#: begins (CHT-2456). Nobody approved it.
+UNSEEN = "Nobody else looked at this"
+
+
 def print_approval_note(attestation: dict, indent: str = "      ") -> None:
     """What the approver said, under a completed ritual (CHT-2359)."""
-    if attestation.get("approval_note"):
+    if attestation.get("approval_note") and not attestation.get("approved_by") and attestation["approval_note"].startswith(UNSEEN):
+        console.print(f"{esc(indent)}[yellow]{esc(attestation['approval_note'])}[/yellow]")
+    elif attestation.get("approval_note"):
         who_markup = principal_markup(attestation.get("approver"), attestation.get("approved_by_name")) or "Someone"
         console.print(f"{esc(indent)}[green]Approved by {who_markup}:[/green] {esc(attestation['approval_note'])}")
 
@@ -331,6 +349,11 @@ def register(cli):
             console.print("  Claim before approval: yes (attesting is enough to claim; the ticket "
                           "cannot close until a human approves, and a rejection undoes the claim)")
 
+        if rit.get("owner_review"):
+            nobody = {"wait": "it waits for a team admin", "pass": "it passes, noted as not looked at, and so does any ticket without an owner"}
+            console.print("  Owners answer: yes (whoever looks after the ticket's part, never whoever did the work; "
+                          f"when nobody can, {esc(nobody.get(rit['owner_review'], rit['owner_review']))})")
+
         # Note required
         note_req = rit.get("note_required", True)
         console.print(f"  Note required: {esc('yes' if note_req else 'no')}")
@@ -490,9 +513,12 @@ def register(cli):
 
             if result.get("approved_at"):
                 console.print(f"[green]Ritual '{esc(ritual_name)}' cleared for {esc(ticket_id)}.[/green]")
+                if result.get("approved_by") is None and result.get("approval_note"):
+                    console.print(f"[yellow]{esc(result['approval_note'])}[/yellow]")
             else:
-                console.print(f"[yellow]Ritual '{esc(ritual_name)}' attested for {esc(ticket_id)}, pending human approval.[/yellow]")
-                console.print(f"[dim]{esc(AWAITING_APPROVAL_NEXT)}[/dim]")
+                waits = f"{' or '.join(result['asked'])}'s" if result.get("asked") else "human"
+                console.print(f"[yellow]Ritual '{esc(ritual_name)}' attested for {esc(ticket_id)}, pending {esc(waits)} approval.[/yellow]")
+                console.print(f"[dim]{esc(awaiting_next(result))}[/dim]")
             print_warnings(result)
         else:
             # Sprint ritual
@@ -640,9 +666,14 @@ def register(cli):
     @click.option("--no-claim-before-approval", "claims_wait", is_flag=True,
                   help="Make claims wait for a human's approval again. Letting them go ahead of it "
                        "is turned on only in the web app, by a person signed in there (CHT-1379)")
+    @click.option("--claim-before-approval", is_flag=True, hidden=True, expose_value=False, callback=_only_in_the_web_app)
+    @click.option("--owner-review", is_flag=True, hidden=True, expose_value=False, callback=_only_in_the_web_app)
+    @click.option("--no-owner-review", "admins_only", is_flag=True,
+                  help="Only team admins answer it again. Letting owners answer is turned on only in the "
+                       "web app, by a person signed in there")
     @_main().require_project
     @_main().handle_error
-    def ritual_update(ritual_name, new_prompt, prompt_file, new_name, mode, note_required, artifact, group, weight, percentage, conditions, claims_wait):
+    def ritual_update(ritual_name, new_prompt, prompt_file, new_name, mode, note_required, artifact, group, weight, percentage, conditions, claims_wait, admins_only):
         """Update a ritual's prompt, name, mode, group or conditions.
 
         RITUAL_NAME is the current name of the ritual to update.
@@ -684,6 +715,8 @@ def register(cli):
             kwargs["percentage"] = percentage
         if claims_wait:
             kwargs["claim_before_approval"] = False
+        if admins_only:
+            kwargs["owner_review"] = None
         if conditions is not None:
             kwargs["conditions"] = _parse_conditions(conditions)
             if kwargs["conditions"] and rit.get("trigger") not in ("ticket_close", "ticket_claim"):
@@ -867,7 +900,10 @@ def register(cli):
     @_main().require_project
     @_main().handle_error
     def ritual_approve(ritual_name, ticket_id, note):
-        """Approve a ritual attestation (admin only, for REVIEW mode).
+        """Approve a ritual attestation (for REVIEW mode).
+
+        For a team admin or, where the ritual lets owners answer, whoever
+        looks after the ticket's part. Never for whoever did the work.
 
         For a ticket-level ritual (close or claim), pass --ticket. The
         opposite is `chaotic ritual reject`.
@@ -911,7 +947,9 @@ def register(cli):
     @_main().require_project
     @_main().handle_error
     def ritual_reject(ritual_name, ticket_id, note):
-        """Reject a ticket's GATE request or REVIEW attestation (human admin only).
+        """Reject a ticket's GATE request or REVIEW attestation.
+
+        For whoever may approve it.
 
         The gate stays pending and the ticket does not move: a REVIEW
         attestation is withdrawn so the agent attests again, and a GATE
@@ -1024,6 +1062,8 @@ def register(cli):
                 approval_mode = entry.get("approval_mode", "auto")
                 if approval_mode == "auto":
                     status_markup = "[green]Auto[/green]"
+                elif not entry.get("approved_by") and (entry.get("approval_note") or "").startswith(UNSEEN):
+                    status_markup = "[yellow]Let through[/yellow]"
                 else:
                     approver_markup = principal_markup(entry.get("approver"), entry.get("approved_by_name", ""))
                     status_markup = f"[green]Approved[/green] by {approver_markup}"
@@ -1036,7 +1076,8 @@ def register(cli):
             note = entry.get("rejection_note") or entry.get("note") or ""
             if entry.get("approval_note"):
                 # Named: the row's own column is "Attested By" (CHT-2359).
-                note = f"{entry.get('approved_by_name') or 'Approver'}: {entry['approval_note']}"
+                by = "" if entry["approval_note"].startswith(UNSEEN) else f"{entry.get('approved_by_name') or 'Approver'}: "
+                note = f"{by}{entry['approval_note']}"
             note = note[:40]
 
             table.add_row(
@@ -1070,9 +1111,7 @@ def register(cli):
 
         if ticket:
             # Ticket-level limbo clearing
-            from cli.commands.shared import resolve_issue_id
-            team_id = m.get_current_team()
-            issue_id = resolve_issue_id(ticket, team_id)
+            issue_id = _client().get_issue_by_identifier(ticket)["id"]
 
             if not yes:
                 console.print(f"[yellow]Warning: This will force-clear ticket limbo for {esc(ticket)}.[/yellow]")

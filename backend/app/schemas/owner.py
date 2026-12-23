@@ -65,6 +65,9 @@ class ProjectOwnerResponse(HasPrincipals, BaseModel):
     asleep: bool = False
     # Who last changed this. Null once they are deleted.
     set_by_id: str | None = None
+    # A team admin confirmed these paths, so they may answer rituals about
+    # them where a ritual allows it (CHT-2456). New paths need one again.
+    set_by_admin: bool = False
     set_by: PrincipalSummary | None = None
     updated_at: DateTimeUTC
 

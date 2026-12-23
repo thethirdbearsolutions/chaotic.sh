@@ -1,33 +1,48 @@
 """Issue API routes."""
+import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status, Query
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from pydantic import ValidationError
 from app.auth.access import reads, writes
 from app.auth.actor import is_human_request as actor_is_human_request
+from app.auth.authorize import authorize
+from app.auth.field_actions import (
+    IssueState, Need, issue_batch_update_actions, issue_create_actions, issue_update_actions,
+)
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
-from app.api.idempotency import IdempotentRoute, idempotent
+from app.api.errors import error_body
+from app.api.idempotency import BUSY_DETAIL as IDEMPOTENCY_BUSY, REPLAYED_HEADER, IdempotentRoute, do_once, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
     confined_project_id, is_eligible_project_member,
 )
+from app.auth.reach import accessible_project_ids
 from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
-from app.db.transactions import atomic
+from app.db import write_queue
+from app.db.transactions import atomic, take_writer_lock
 from app.utils import ensure_utc
 
 logger = logging.getLogger(__name__)
 from app.schemas.issue import (
     IssueCreate,
+    IssueExpect,
     IssueUpdate,
     IssueCreateResponse,
     IssueResponse,
     IssueUpdateResponse,
     ParentPrompt,
     OpenChildrenWarning,
+    IssueBatchRequest,
+    IssueBatchResponse,
+    IssueChangeResult,
     IssueBatchUpdate,
     AddLabelRequest,
     IssueCommentCreate,
@@ -42,16 +57,18 @@ from app.schemas.issue import (
     TeamCommentResponse,
     IssueRelationCreate,
     IssueRelationResponse,
-    LabelResponse,
 )
 from app.schemas.document import DocumentResponse
+from app.schemas.error import ErrorSummary
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
-from app.services import claim_review
+from app.services import issue_lookup
 from app.services import epics
 from app.services import label_service
 from app.services import issue_relations
+from app.services.issue_responses import issue_response, issue_to_response, issues_to_responses
 from app.services import issue_lists
+from app.services import issue_comments
 from app.services import issue_history
 from app.services import claim_leases
 from app.services import ready_rules
@@ -64,6 +81,7 @@ from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
+from app.services.ritual_service import RitualService
 from app.services import waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
@@ -84,7 +102,8 @@ from app.services.issue_service import (
     IssueAlreadyClaimedError,
     AssigneeChangedError,
 )
-from app.services.principals import fill_principals, load_principals
+from app.services.principals import fill_principals
+from app.services.owner_service import OwnerService
 from app.services.project_service import ProjectService
 from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
 from app.services.sprint_service import SprintService
@@ -92,7 +111,6 @@ from app.services.team_service import TeamService
 from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
-from app.oxyde_models.sprint import OxydeSprint
 from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType, LimboType
 from app.enums import DocumentActivityType
 
@@ -149,6 +167,19 @@ async def _validate_assignee(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Assignee not found",
+        )
+
+
+async def _validate_owner(owner_id: str | None, project, current_owner_id: str | None = None) -> None:
+    """The owner of a ticket is someone here who looks after part of its
+    project (CHT-2457): a queue of tickets for anybody else would be one
+    that nobody has said they keep. The one it has may be sent again."""
+    if owner_id is None or owner_id == current_owner_id:
+        return
+    if not await OwnerService().is_here(project, owner_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Owner not found: a ticket's owner must be someone who looks after part of its project.",
         )
 
 
@@ -210,8 +241,7 @@ async def _validate_parent(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="An issue cannot be its own parent",
         )
-    issue_service = IssueService()
-    parent = await issue_service.get_by_id(parent_id)
+    parent = await issue_lookup.get_by_id(parent_id)
     parent_project = await ProjectService().get_by_id(parent.project_id) if parent else None
     if not await can_see_project(current_user, parent_project):
         raise not_found("Parent issue not found", status.HTTP_400_BAD_REQUEST)
@@ -238,37 +268,9 @@ async def _validate_parent(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Parent chain too deep (possible pre-existing cycle)",
                 )
-            ancestor = await issue_service.get_by_id(ancestor_id)
+            ancestor = await issue_lookup.get_by_id(ancestor_id)
             ancestor_id = ancestor.parent_id if ancestor else None
             depth += 1
-
-
-def issue_to_response(issue: Issue) -> IssueResponse:
-    """Convert Issue model to IssueResponse with creator_name."""
-    return IssueResponse(
-        id=issue.id,
-        project_id=issue.project_id,
-        identifier=issue.identifier,
-        number=issue.number,
-        title=issue.title,
-        description=issue.description,
-        status=issue.status,
-        priority=issue.priority,
-        issue_type=issue.issue_type,
-        estimate=issue.estimate,
-        assignee_id=issue.assignee_id,
-        creator_id=issue.creator_id,
-        creator_name=issue.creator.name if issue.creator else None,
-        sprint_id=issue.sprint_id,
-        parent_id=issue.parent_id,
-        due_date=ensure_utc(issue.due_date),
-        completed_at=ensure_utc(issue.completed_at),
-        lease_expires_at=ensure_utc(issue.lease_expires_at),
-        status_pinned=bool(getattr(issue, "status_pinned", False)) and _is_epic(issue),
-        created_at=ensure_utc(issue.created_at),
-        updated_at=ensure_utc(issue.updated_at),
-        labels=[LabelResponse.model_validate(label) for label in issue.labels] if issue.labels else [],
-    )
 
 
 def _is_epic(issue) -> bool:
@@ -320,67 +322,6 @@ async def _close_followups(issue, old_status) -> dict:
             ),
         )
     return out
-
-
-async def issues_to_responses(issues) -> list[IssueResponse]:
-    """Build IssueResponses with the UUID foreign keys resolved to names
-    (CHT-1371): assignee_name, sprint_name, parent_identifier, project_key.
-
-    Five batched lookups for the whole list, however long it is, so
-    list_issues at limit=500 costs the same as one issue. Every tool
-    input on the MCP surface addresses assignees, sprints, parents and
-    projects by name/identifier, so this is what makes a row's output
-    usable as the next call's input.
-    """
-    issues = list(issues or [])
-    if not issues:
-        return []
-
-    async def _lookup(model, ids, attr):
-        ids = [i for i in ids if i]
-        if not ids:
-            return {}
-        # Two columns, not whole rows: the parent lookup would otherwise
-        # load every parent's description to read one identifier.
-        rows = await model.objects.filter(id__in=list(set(ids))).values("id", attr).all()
-        return {
-            (row["id"] if isinstance(row, dict) else row.id):
-            (row[attr] if isinstance(row, dict) else getattr(row, attr))
-            for row in rows
-        }
-
-    # Creators and assignees as principal summaries (CHT-1500): two
-    # queries for both roles, and the assignee name is read off them.
-    principals = await load_principals(
-        {i.assignee_id for i in issues} | {i.creator_id for i in issues}
-    )
-    sprints = await _lookup(OxydeSprint, {i.sprint_id for i in issues}, "name")
-    parents = await _lookup(Issue, {i.parent_id for i in issues}, "identifier")
-    projects = await _lookup(OxydeProject, {i.project_id for i in issues}, "key")
-    pending_review = await claim_review.waiting_issue_ids(i.id for i in issues)
-
-    return [
-        issue_to_response(issue).model_copy(update={
-            "assignee_name": _principal_name(principals, issue.assignee_id),
-            "creator": principals.get(issue.creator_id) if issue.creator_id else None,
-            "assignee": principals.get(issue.assignee_id) if issue.assignee_id else None,
-            "sprint_name": sprints.get(issue.sprint_id),
-            "parent_identifier": parents.get(issue.parent_id),
-            "project_key": projects.get(issue.project_id),
-            "claim_pending_review": issue.id in pending_review,
-        })
-        for issue in issues
-    ]
-
-
-def _principal_name(principals, user_id):
-    principal = principals.get(user_id) if user_id else None
-    return principal.name if principal else None
-
-
-async def issue_response(issue: Issue) -> IssueResponse:
-    """One issue, with companions resolved -- see issues_to_responses."""
-    return (await issues_to_responses([issue]))[0]
 
 
 def _arrears_detail(e: SprintInArrearsError) -> dict:
@@ -483,10 +424,17 @@ async def _ritual_refusal_detail(
         awaiting, gate = [], []
         pending = e.pending_rituals
     parts = []
+    by_owner = {r.name: " or ".join(r.attestation.asked) for r in rows if r.attestation and r.attestation.asked}
     if unattested:
         parts.append(f"{len(unattested)} unattested ({', '.join(unattested)})")
     if awaiting:
-        parts.append(f"{len(awaiting)} attested, awaiting human approval ({', '.join(awaiting)})")
+        by_human = [
+            f"{r.name}; no owner can answer it: {r.attestation.no_owner_because}" if r.attestation.no_owner_because else r.name
+            for r in rows if r.attestation and r.name not in by_owner
+        ]
+        if by_human:
+            parts.append(f"{len(by_human)} attested, awaiting human approval ({', '.join(by_human)})")
+        parts.extend(f"{name} attested, awaiting {who}, who looks after this part" for name, who in by_owner.items())
     if gate:
         parts.append(f"{len(gate)} gate ritual{'s' if len(gate) != 1 else ''} only a human can complete ({', '.join(gate)})")
     # CHT-1606: a human's rejection is what the caller must fix, so the
@@ -531,22 +479,28 @@ async def _ritual_refusal_detail(
             )
         review = _review_unattested(rows)
         if review:
+            owners_may = any(r.name in review and getattr(r, "owner_review", None) for r in e.rituals)
             # CHT-2133: an agent read a review ritual's sign-off prompt as
             # "wait for a human before you may attest", and stalled. Say
             # how the mechanism works, not what to decide: the attestation
             # is the request, and a human approves or rejects it.
             action += (
                 f" Attesting {', '.join(review)} does not approve it: your note becomes a request, "
-                "and a human approves or rejects it. If the prompt asks whether someone signed "
-                "off, answer that truthfully in the note; it is what the human reviews."
+                f"and {'whoever looks after this part, or a team admin,' if owners_may else 'a human'} approves or "
+                "rejects it. If the prompt asks whether someone signed "
+                "off, answer that truthfully in the note; it is what "
+                f"{'they review' if owners_may else 'the human reviews'}."
             )
     else:
         human = []
-        if awaiting:
+        if len(awaiting) > len(by_owner):
             human.append("approve the attested ones")
         if gate:
             human.append(f"complete the gate ritual{'s' if len(gate) != 1 else ''}")
-        action = f"Nothing more to attest; a human must {' and '.join(human) or 'act'} before {verb}."
+        acts = [f"{who} (or a team admin) must approve {name}" for name, who in by_owner.items()]
+        if human or not acts:
+            acts.append(f"a human must {' and '.join(human) or 'act'}")
+        action = f"Nothing more to attest; {', and '.join(acts)} before {verb}."
     return {
         "error_code": error_code,
         "message": f"{lead}: {'; '.join(parts)}. {action}",
@@ -562,7 +516,7 @@ async def _ritual_refusal_detail(
     }
 
 
-@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "sprint.modify")
 async def create_issue(
     project_id: str,
     issue_in: IssueCreate,
@@ -582,9 +536,11 @@ async def create_issue(
     # Team membership for humans, agent scope for agents; a project the
     # caller cannot see answers like a missing one (CHT-1785).
     project = await visible_project(current_user, project_id)
+    await authorize(issue_create_actions(issue_in), project_id=project.id)
 
     # Validate assignee, sprint, labels, and parent (CHT-293, CHT-294, CHT-296, CHT-295)
     await _validate_assignee(issue_in.assignee_id, project.team_id, project.id)
+    await _validate_owner(issue_in.owner_id, project)
     await _validate_sprint(current_user, issue_in.sprint_id, project_id)
     await _validate_labels(current_user, issue_in.label_ids, project.team_id)
     await _validate_parent(current_user, issue_in.parent_id, project_id)
@@ -688,7 +644,8 @@ async def list_ready_issues(
     """What can I start right now (CHT-1245) -- the agent's first
     shell-out. A project's ``ready_statuses`` decides whether its backlog
     counts (CHT-2357), and its ``never_ready_labels`` keep tickets with
-    one of them out (CHT-2150). Not directly routed here: canonical routes are the
+    one of them out (CHT-2150), except from whoever held it until their
+    claim ran out (CHT-2547). Not directly routed here: canonical routes are the
     path-nested ``GET /projects/{project_id}/issues/ready`` and
     ``GET /teams/{team_id}/issues/ready`` in nested.py (CHT-1223's
     convention for new endpoints -- see nested.py's module docstring).
@@ -721,7 +678,7 @@ async def list_ready_issues(
 
     issues = await ready_rules.list_ready_issues(
         project_id=project_id, team_id=team_id,
-        assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
+        assignee_id=assignee_filter, limit=limit, lapsed=lapsed, viewer_id=current_user.id,
     )
     return await issues_to_responses(issues)
 
@@ -1007,6 +964,79 @@ async def search_issues(
     return await issues_to_responses(issues)
 
 
+# How long one POST /issues/batch goes on, standing in line included, before
+# it answers for the rest that they were not reached: clients give up at
+# 30 s or later, and would lose every answer.
+BATCH_SECONDS = 20.0
+
+
+@router.post("/batch", response_model=IssueBatchResponse)
+@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify", "ritual.attest", "ritual.approve")
+async def change_issues(batch: IssueBatchRequest, current_user: CurrentUser, request: Request) -> IssueBatchResponse:
+    """Change many tickets in one call, each with an answer of its own
+    (CHT-2551).
+
+    Each change is what ``PATCH /issues/{id}`` takes. They are done in the
+    order sent, each saved or refused by itself, and other people's writes
+    go in between: the answer is 200 even when every one was refused. So
+    closing many can go over the sprint's budget partway, and the rest are
+    then refused as sprint_in_arrears.
+
+    Give each change a ``key``, as a PATCH's ``Idempotency-Key``: after a
+    lost answer, send it again with the same key, alone or in any batch.
+    That header on this call does nothing.
+
+    A result has a PATCH's status and body, not its headers; ``replayed``
+    is its ``Idempotent-Replayed``. On a busy server the call stops, and
+    the changes it did not get to have status 503: send those again.
+    """
+    sent = json.loads(await request.body())["changes"]
+    results: list[IssueChangeResult] = []
+    stop_at = time.monotonic() + BATCH_SECONDS
+    busy = False
+    for change, raw in zip(batch.changes, sent):
+        result = IssueChangeResult(issue_id=change.issue_id, saved=False, status=status.HTTP_200_OK)
+        results.append(result)
+        left = stop_at - time.monotonic()
+        try:
+            if busy or left <= 0:
+                raise write_queue.WriterBusy("not reached")
+            answer, result.replayed = await do_once(
+                request, current_user.id, change.key, method="PATCH", path=f"/api/issues/{change.issue_id}",
+                body=raw["update"], do=partial(update_issue, change.issue_id, change.update, current_user),
+                wait=min(left, write_queue.MAX_WAIT_SECONDS),
+            )
+            result.saved = True
+        except HTTPException as e:
+            refusal = e
+            result.replayed = REPLAYED_HEADER in (e.headers or {})
+        except Exception as e:
+            busy = write_queue.is_busy(e)
+            if busy:
+                refusal = HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, IDEMPOTENCY_BUSY if change.key else _NOT_REACHED)
+            else:
+                logger.exception("Could not change issue %s in a batch", change.issue_id)
+                refusal = HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal server error")
+        if result.saved:
+            try:
+                result.issue = IssueUpdateResponse.model_validate(answer)
+            except ValidationError:  # kept by an earlier version, with another shape
+                if not result.replayed:
+                    raise
+        else:
+            result.status = refusal.status_code
+            body = error_body(refusal.status_code, refusal.detail)
+            result.detail, result.error = body["detail"], ErrorSummary(**body["error"])
+    return IssueBatchResponse(results=results)
+
+
+_NOT_REACHED = {
+    "error_code": write_queue.BUSY_DETAIL["error_code"],
+    "message": "The server is busy with other writes. This change was not saved; try again shortly.",
+}
+
+
 @router.post("/batch-update", response_model=list[IssueResponse])
 @writes("issue.update_fields", "label.apply", "label.remove")
 async def batch_update_issues(
@@ -1039,6 +1069,10 @@ async def batch_update_issues(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Issues not found: {missing}",
         )
+
+    label_ids = await label_service.label_ids_by_issue(list(issues))
+    for issue in issues.values():
+        await authorize(issue_batch_update_actions(batch_in, IssueState.of(issue, label_ids[issue.id])), issue)
 
     # All issues must belong to the same team for label validation
     team_ids = {p.team_id for p in projects.values()}
@@ -1138,7 +1172,6 @@ async def list_team_activities(
         )
     if since is not None and since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
-    issue_service = IssueService()
     sprint_service = SprintService()
     document_service = DocumentService()
 
@@ -1220,7 +1253,7 @@ async def list_team_activities(
     # now: rows of comments edited or deleted before CHT-2255 still have
     # the first text (PR #645 review 5). A poll asks for neither.
     comment_ids = [a.comment_id for a in issue_activities if a.comment_id] if user_id else []
-    reached = await issue_service.comment_recipients(comment_ids) if comment_ids else {}
+    reached = await issue_comments.comment_recipients(comment_ids) if comment_ids else {}
     live = {
         c["id"]: c["content"] for c in await OxydeIssueComment.objects.filter(id__in=comment_ids)
         .values("id", "content").all()
@@ -1286,7 +1319,6 @@ async def list_team_comments(
     project the caller sees in another team answers 404, as on the
     activity feed beside it.
     """
-    issue_service = IssueService()
     document_service = DocumentService()
 
     if project_id:
@@ -1299,7 +1331,7 @@ async def list_team_comments(
     # Fetch skip + limit from each source to handle worst case where
     # all top results come from one source
     fetch_count = skip + limit
-    issue_comments = await issue_service.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
+    on_issues = await issue_comments.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
     doc_comments = await document_service.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
 
     # Convert to unified response format
@@ -1316,7 +1348,7 @@ async def list_team_comments(
             created_at=ensure_utc(c.created_at),
             updated_at=ensure_utc(c.updated_at),
         )
-        for c, issue in issue_comments
+        for c, issue in on_issues
     ]
 
     doc_responses = [
@@ -1392,7 +1424,65 @@ async def update_issue(
     attestations, naming them in its ``attested``: when all that is left
     is for a person to approve or complete, since that request is what
     the person answers.
+
+    ``expect`` (CHT-2549) saves only if the fields it names still hold
+    what the caller last saw. If one does not, nothing is saved, and the
+    409 ``changed_since`` has ``changed``, their names, and ``issue``, the
+    ticket as it is now. A server from before CHT-2549 ignores ``expect``
+    and saves.
     """
+    expect = issue_in.expect
+    issue_in = issue_in.model_copy(update={"expect": None})
+    issue_in.model_fields_set.discard("expect")
+    if expect is None:
+        return await _attest_or_update(issue_id, issue_in, current_user)
+    refusal = None
+    # One transaction, so nobody changes the ticket between the look and
+    # the write.
+    async with atomic():
+        await take_writer_lock()
+        issue, _project = await visible_issue(current_user, issue_id)
+        try:
+            # As a read does, so it is compared as the caller would see it.
+            await _refuse_if_changed(await claim_leases.release_lease_if_expired(issue), expect)
+            response = await _attest_or_update(issue_id, issue_in, current_user)
+        except HTTPException as e:
+            if e.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                raise
+            # What a refusal leaves behind stays, as without `expect`: the
+            # request for an approval, say, or a lapsed claim let go.
+            refusal = e
+    if refusal is not None:
+        raise refusal
+    return response
+
+
+async def _refuse_if_changed(issue, expect: IssueExpect) -> None:
+    now = issue_to_response(issue)
+    holds, saw = now.model_dump(), expect.model_dump(exclude_unset=True)
+    holds["label_ids"] = {label.id for label in now.labels}
+    if "label_ids" in saw:
+        saw["label_ids"] = set(saw["label_ids"] or [])
+    if "due_date" in saw:
+        saw["due_date"] = ensure_utc(saw["due_date"])
+    changed = sorted(field for field, value in saw.items() if value != holds[field])
+    if not changed:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "error_code": "changed_since",
+            "message": (
+                f"{issue.identifier} has changed since you last saw it "
+                f"({', '.join(changed)}). Nothing was saved."
+            ),
+            "changed": changed,
+            "issue": (await issue_response(issue)).model_dump(mode="json"),
+        },
+    )
+
+
+async def _attest_or_update(issue_id: str, issue_in: IssueUpdate, current_user) -> IssueUpdateResponse:
     if not issue_in.attest:
         return await _update_issue(issue_id, issue_in, current_user)
     try:
@@ -1558,9 +1648,13 @@ async def _update_issue(
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
+    label_ids = await ready_rules.label_ids_of(issue.id) if issue_in.label_ids is not None else ()
+    await authorize(issue_update_actions(issue_in, IssueState.of(issue, label_ids), current_user.id), issue)
     old_status = issue.status
+    old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
     # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
+    await _validate_owner(issue_in.owner_id, project, issue.owner_id)
     if issue_in.assignee_id is not None:
         await _validate_assignee(issue_in.assignee_id, project.team_id, project.id, issue.assignee_id)
     if issue_in.sprint_id is not None:
@@ -1638,6 +1732,13 @@ async def _update_issue(
             },
         )
 
+    if (issue.owner_id, issue.assignee_id, issue.status) != old_work:
+        # After the commit: the change stands whether or not they hear of it.
+        try:
+            await RitualService.ask_again(project.id, issue_id=issue.id)
+        except Exception:
+            logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
+
     base = await issue_response(issue)
     # The warnings are the editor's alone: the broadcast sends `base`.
     response = IssueUpdateResponse(
@@ -1667,6 +1768,7 @@ async def delete_issue(issue_id: str, current_user: CurrentUser):
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("issue.delete", issue)
 
     # Broadcast before deleting (need the ID)
     # Title and actor let the web toast say what went and who did it (CHT-2034).
@@ -1697,10 +1799,13 @@ async def move_issue_to_project(
     reports the plan and writes nothing."""
     issue, source = await visible_issue(current_user, issue_id)
     target = await visible_project(current_user, body.project_id)
+    # Taken out of one project and put into the other, each issue that goes.
+    needs = [Need("issue.move"), Need("issue.move", moves_to_project=True, project_id=target.id)]
     try:
         plan = await move_issue(
             issue, source, target, current_user.id,
             with_children=body.with_children, dry_run=body.dry_run,
+            ask=lambda moving: authorize(needs, moving),
         )
     except IssueMoveError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -1728,6 +1833,7 @@ async def add_label_to_issue(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Label does not belong to this team",
         )
+    await authorize(Need("label.apply", label_ids=frozenset({label.id})), issue)
 
     issue = await label_service.add_label_to_issue(issue, label)
     response = await issue_response(issue)
@@ -1755,6 +1861,7 @@ async def remove_label_from_issue(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Label does not belong to this team",
         )
+    await authorize(Need("label.remove", label_ids=frozenset({label.id})), issue)
 
     issue = await label_service.remove_label_from_issue(issue, label)
     response = await issue_response(issue)
@@ -2023,12 +2130,11 @@ async def create_comment(
 ) -> IssueCommentCreated:
     """Create a comment on an issue. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("comment.create", issue)
 
     warnings: list[str] = []
-    comment = await issue_service.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
+    comment = await issue_comments.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
@@ -2049,7 +2155,7 @@ async def create_comment(
         warnings=warnings,
     )
     await fill_principals(response)
-    await _with_recipients(issue_service, [response])
+    await _with_recipients([response])
     # The warnings are the author's alone.
     await broadcast_comment_event(
         project.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
@@ -2064,10 +2170,10 @@ async def create_comment(
 MAX_COMMENT_CURSOR_PAGE = 1000
 
 
-async def _with_recipients(issue_service: IssueService, responses: list) -> list:
+async def _with_recipients(responses: list) -> list:
     """Fill each comment response's `recipients` (CHT-2251): one query
     per list."""
-    found = await issue_service.comment_recipients([r.id for r in responses])
+    found = await issue_comments.comment_recipients([r.id for r in responses])
     for r in responses:
         r.recipients = [CommentRecipient(id=i, name=n) for i, n in found.get(r.id, [])]
     return responses
@@ -2102,8 +2208,6 @@ async def list_comments(
     of this issue, ever, is a 404 here, which is how a client tells the
     two apart.
     """
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     if (after is not None or since is not None) and limit > MAX_COMMENT_CURSOR_PAGE:
@@ -2115,7 +2219,7 @@ async def list_comments(
         since = since.replace(tzinfo=timezone.utc)
     cursor = None
     if after is not None:
-        cursor = await issue_service.get_comment_by_id(after)
+        cursor = await issue_comments.get_comment_by_id(after)
         if cursor is not None and cursor.issue_id != issue.id:
             cursor = None
         elif cursor is None:
@@ -2123,17 +2227,17 @@ async def list_comments(
             # history row survives with the id, so start from about when
             # it was posted. The second of slack may repeat a comment or
             # two, never skip one; readers dedupe by id.
-            row = await issue_service.get_comment_activity(issue.id, after)
+            row = await issue_comments.get_comment_activity(issue.id, after)
             if row is not None:
                 bound = ensure_utc(row.created_at) - timedelta(seconds=1)
                 since = bound if since is None else max(since, bound)
                 after = None
         if after is not None and cursor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-    comments = await issue_service.list_comments(
+    comments = await issue_comments.list_comments(
         issue.id, skip, limit, after=cursor, since=since, newest=newest,
     )
-    return await _with_recipients(issue_service, await fill_principals([
+    return await _with_recipients(await fill_principals([
         IssueCommentResponse(
             id=c.id,
             issue_id=c.issue_id,
@@ -2156,17 +2260,17 @@ async def update_comment(
     current_user: CurrentUser,
 ):
     """Update a comment."""
-    issue_service = IssueService()
     project_service = ProjectService()
 
     issue, project = await visible_issue(current_user, issue_id)
 
-    comment = await issue_service.get_comment_by_id(comment_id)
+    comment = await issue_comments.get_comment_by_id(comment_id)
     if not comment or comment.issue_id != issue_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.edit_own", comment, project_id=project.id)
 
     if comment.author_id != current_user.id:
         raise HTTPException(
@@ -2174,7 +2278,7 @@ async def update_comment(
             detail="Can only update own comments",
         )
 
-    comment = await issue_service.update_comment(comment, comment_in)
+    comment = await issue_comments.update_comment(comment, comment_in)
     # CHT-803: re-run cross-referencing on edit, consistent with comment
     # creation and description updates -- editing a comment to add a
     # "CHT-123" reference should auto-link it too. Idempotent: existing
@@ -2192,7 +2296,7 @@ async def update_comment(
         updated_at=ensure_utc(comment.updated_at),
     )
     await fill_principals(response)
-    await _with_recipients(issue_service, [response])
+    await _with_recipients([response])
     project = await project_service.get_by_id(issue.project_id)
     if project:
         await broadcast_comment_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
@@ -2209,16 +2313,15 @@ async def delete_comment(
     current_user: CurrentUser,
 ):
     """Delete a comment."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    comment = await issue_service.get_comment_by_id(comment_id)
+    comment = await issue_comments.get_comment_by_id(comment_id)
     if not comment or comment.issue_id != issue_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.delete_own", comment, project_id=project.id)
 
     if comment.author_id != current_user.id:
         raise HTTPException(
@@ -2226,7 +2329,7 @@ async def delete_comment(
             detail="Can only delete own comments",
         )
 
-    await issue_service.delete_comment(comment)
+    await issue_comments.delete_comment(comment)
     if project:
         await broadcast_comment_event(
             project.team_id,
@@ -2255,6 +2358,9 @@ async def create_relation(
     related_issue, related_project = await visible_issue(
         current_user, relation_in.related_issue_id, detail="Related issue not found",
     )
+    # It changes both.
+    await authorize("issue.relate", issue)
+    await authorize("issue.relate", related_issue)
 
     # Prevent cross-team relations
     if project.team_id != related_project.team_id:
@@ -2343,8 +2449,6 @@ async def delete_relation(
     current_user: CurrentUser,
 ) -> None:
     """Delete a relation."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     relation = await issue_relations.get_relation_by_id(relation_id)
@@ -2366,8 +2470,13 @@ async def delete_relation(
     # (CHT-1840); one whose issue is gone is unknown (None), which no
     # confined socket matches.
     other_id = relation.related_issue_id if relation.issue_id == issue_id else relation.issue_id
-    other = await issue_service.get_by_id(other_id)
+    other = await issue_lookup.get_by_id(other_id)
     projects = {issue_id: project.id, other_id: other.project_id if other else None}
+    await authorize("issue.relate", issue)
+    # The other end too, unless the caller can't see it: then a refusal
+    # would say which project it is in.
+    if other is not None and await accessible_project_ids(current_user, [other.project_id]):
+        await authorize("issue.relate", other)
     await issue_relations.delete_relation(relation)
     await broadcast_relation_event(
         project.team_id, "deleted", relation_data,

@@ -981,7 +981,7 @@ class TestActionsByCredential:
 
         async def resolve(token):
             return Principal(
-                user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+                user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
                 scopes=frozenset({"chaotic:read"}),
             )
         monkeypatch.setattr(deps.rest_resolver, "resolve", resolve)

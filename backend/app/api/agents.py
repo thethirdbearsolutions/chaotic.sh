@@ -3,8 +3,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from app.auth.access import reads, registers, writes
+from app.auth.authorize import authorize
+from app.auth.field_actions import Need, agent_picture_actions, agent_update_actions
 from app.api.deps import (
-    CurrentPrincipal, CurrentUser, NotAppSession, agent_refusal, can_manage_agent, check_not_app_session,
+    CurrentPrincipal, CurrentUser, NotAppSession, agent_refusal, body_of, can_manage_agent, check_not_app_session,
     get_api_key_record,
 )
 from app.api.visibility import team_hidden, visible_agent, visible_project, visible_team
@@ -147,6 +149,7 @@ async def create_team_agent(
     team_service = TeamService()
     # Visible (else 404, as if missing), then membership (403) (CHT-1785).
     await visible_team(current_user, team_id)
+    await authorize([Need("agent.manage"), Need("credential.manage")])
 
     # The caller can see the team, so the refusal names the action: an
     # agent is refused as an agent, not as an outsider (CHT-1842).
@@ -199,6 +202,7 @@ async def create_project_agent(
     # Verify project exists and user has access
     # Visible (else 404, as if missing), then membership (403) (CHT-1785).
     project = await visible_project(current_user, project_id)
+    await authorize([Need("agent.manage"), Need("credential.manage")])
 
     # The caller can see the project, so the refusal names the action
     # (CHT-1842).
@@ -438,6 +442,7 @@ async def update_agent(
     agent_service = AgentService()
     # Visible (else 404, as if missing), then manageable (403) (CHT-1785).
     agent = await visible_agent(current_user, agent_id)
+    await authorize(agent_update_actions(agent_in, actor_id=current_user.id, agent_id=agent.id))
 
     self_edit = _is_self_edit(current_user, agent, agent_in)
     if not (self_edit or await can_manage_agent(current_user, agent)):
@@ -496,6 +501,7 @@ async def _picture_target(current_user: OxydeUser, agent_id: str) -> OxydeUser:
     only registers and reads (CHT-1561), so it sets an identity's picture
     with that identity's key, which it holds."""
     agent = await visible_agent(current_user, agent_id)
+    await authorize(agent_picture_actions(actor_id=current_user.id, agent_id=agent.id))
     if not (current_user.id == agent.id or await can_manage_agent(current_user, agent)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -524,8 +530,13 @@ async def upload_agent_avatar(agent_id: str, request: Request, current_user: Cur
     team's admins."""
     from app.api.avatars import store_avatar
 
+    async def picture():
+        async for chunk in body_of(request):
+            yield chunk
+        await _picture_target(current_user, agent_id)  # as before the body (CHT-2579)
+
     agent = await _picture_target(current_user, agent_id)
-    await store_avatar(agent, request.stream())
+    await store_avatar(agent, picture())
     return await _picture_response(current_user, agent)
 
 
@@ -557,6 +568,7 @@ async def create_agent_key(
     agent_service = AgentService()
     # Visible (else 404, as if missing), then manageable (403) (CHT-1785).
     agent = await visible_agent(current_user, agent_id)
+    await authorize([Need("agent.manage"), Need("credential.manage")])
 
     if not await can_manage_agent(current_user, agent):
         raise HTTPException(

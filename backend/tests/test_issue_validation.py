@@ -11,6 +11,7 @@ from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.user import OxydeUser
 from app.enums import TeamRole
 from app.utils.security import get_password_hash
+from app.services import issue_lookup
 
 
 @pytest_asyncio.fixture
@@ -253,14 +254,14 @@ class TestAssigneeCompareAndSet:
 
         service = IssueService()
         await service.update(
-            await service.get_by_id(test_issue.id), IssueUpdate(assignee_id=test_user.id),
+            await issue_lookup.get_by_id(test_issue.id), IssueUpdate(assignee_id=test_user.id),
             user_id=test_user.id,
         )
         # The stale request has read the issue with test_user assigned...
-        stale = await service.get_by_id(test_issue.id)
+        stale = await issue_lookup.get_by_id(test_issue.id)
         # ...then an admin unassigns it before the stale write lands.
         await service.update(
-            await service.get_by_id(test_issue.id), IssueUpdate(assignee_id=None),
+            await issue_lookup.get_by_id(test_issue.id), IssueUpdate(assignee_id=None),
             user_id=test_user.id,
         )
         before = len(await self._activities(test_issue.id))
@@ -272,7 +273,7 @@ class TestAssigneeCompareAndSet:
             )
         assert exc_info.value.assignee_id is None
 
-        final = await service.get_by_id(test_issue.id)
+        final = await issue_lookup.get_by_id(test_issue.id)
         assert final.assignee_id is None
         # The whole update rolled back, not just the assignee.
         assert final.title == test_issue.title
@@ -285,16 +286,16 @@ class TestAssigneeCompareAndSet:
         from app.services.issue_service import IssueService, AssigneeChangedError
 
         service = IssueService()
-        stale = await service.get_by_id(test_issue.id)
+        stale = await issue_lookup.get_by_id(test_issue.id)
         assert stale.assignee_id != test_user.id
         await service.update(
-            await service.get_by_id(test_issue.id), IssueUpdate(assignee_id=test_user.id),
+            await issue_lookup.get_by_id(test_issue.id), IssueUpdate(assignee_id=test_user.id),
             user_id=test_user.id,
         )
         with pytest.raises(AssigneeChangedError) as exc_info:
             await service.update(stale, IssueUpdate(assignee_id=None), user_id=test_user.id)
         assert exc_info.value.assignee_id == test_user.id
-        assert (await service.get_by_id(test_issue.id)).assignee_id == test_user.id
+        assert (await issue_lookup.get_by_id(test_issue.id)).assignee_id == test_user.id
 
     async def test_api_answers_a_lost_race_with_409(
         self, client, auth_headers, test_issue, test_user, monkeypatch,

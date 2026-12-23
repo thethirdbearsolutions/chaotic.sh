@@ -6,7 +6,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from ..markup import Markup, Table, esc
 
-from .shared import _client, _warn_off_scale_estimate, print_warnings, console, fetch_all_comments, fetch_all_labels, resolve_content_value
+from .shared import _client, _warn_off_scale_estimate, print_warnings, console, fetch_all_comments, resolve_label_ids, resolve_content_value
 
 
 def _main():
@@ -59,18 +59,7 @@ def register(cli):
         if estimate is not None:  # 0 is a real (zero-point) estimate, not "unset" (CHT-1397)
             data["estimate"] = estimate
         if labels:
-            team_id = m.get_current_team()
-            all_labels = fetch_all_labels(team_id)
-            label_ids = []
-            for label_name in labels:
-                label = next((l for l in all_labels if l["name"].lower() == label_name.lower()), None)
-                if not label:
-                    # As issue create: a ClickException is a JSON error under --json.
-                    raise click.ClickException(
-                        f"Label '{label_name}' not found. Available labels: {', '.join(l['name'] for l in all_labels)}"
-                    )
-                label_ids.append(label["id"])
-            data["label_ids"] = label_ids
+            data["label_ids"] = resolve_label_ids(labels, m.get_current_team())
         if sprint is not None:
             if sprint.lower() == "none" or sprint == "":
                 data["sprint_id"] = None

@@ -30,20 +30,28 @@ Out of scope on purpose:
 * Parents the server fills in: the project's default epic on create,
   and on a non-human close under ``require_epic_on_close`` (CHT-1900).
   The caller did not send that ``parent_id``.
+* The "relates to" links the server makes for ticket ids mentioned in a
+  description or a comment (CHT-133). Writing the text is what was asked.
 * Single-action writes (``POST /issues/{id}/labels`` is ``label.apply``,
   ``DELETE`` of one ``label.remove``): their ``@writes`` declaration is
   already the answer, so they need no mapping.
+
+* What goes with the thing itself. Removing a member ends their agents'
+  keys; retiring or deleting an agent ends its own; deleting a team,
+  project or account deletes what is in it. Each is only the named action
+  (``team.manage_members``, ``agent.manage``, ``project.delete``...):
+  nobody can do more afterwards. Making a key is the other way round, and
+  is always asked about (``authorize.authorize_new_key``).
 
 Constraint context: a ``Need`` carries a status only where a status is
 being set, labels only on ``label.apply``/``label.remove``, and a project
 only when a document moves. A constraint judged on a need that carries
 none of what it reads fails closed: ``status_in`` on ``issue.assign``, or
-``labels_in`` on ``issue.create``, never passes. Rejecting such rules
-when a policy is written belongs with ``authorize()`` (CHT-1439).
+``labels_in`` on ``issue.create``, never passes. Such a rule is refused
+when a policy is read (``policy.JUDGED``, CHT-2462).
 
-Nothing calls these on a request path yet: ``authorize()`` at every
-write is CHT-1439. It fills in what a ``Need`` leaves to the caller (the
-subject's project, whether the actor owns it, the hourly count) and
+``authorize()`` fills in what a ``Need`` leaves to the caller (the
+subject's project, whether the actor owns it) and
 resolves label ids to names for ``labels_in``.
 
 State-dependent writes (PR #630 re-review): attesting or approving a
@@ -70,7 +78,9 @@ _CLOSED = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 # The IssueUpdate fields whose change is ``issue.update_fields`` and
 # nothing more. Every other IssueUpdate field has its own rule below; a
 # test fails when a field is added to the schema without one.
-ISSUE_PLAIN_FIELDS = frozenset({"title", "description", "priority", "issue_type", "estimate", "parent_id", "due_date"})
+ISSUE_PLAIN_FIELDS = frozenset({
+    "title", "description", "priority", "issue_type", "estimate", "parent_id", "due_date", "owner_id",
+})
 DOCUMENT_FIELDS = frozenset({"title", "content", "icon", "project_id", "sprint_id"})
 
 
@@ -167,7 +177,8 @@ _UNKNOWN = _Unknown()
 
 
 def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str | None) -> tuple[Need, ...]:
-    """``PATCH /issues/{id}``: what ``update`` does to an issue in ``state``
+    """``PATCH /issues/{id}``, and each change of ``POST /issues/batch``:
+    what ``update`` does to an issue in ``state``
     when ``actor_id`` sends it. ``actor_id`` is None only for a call with
     no acting principal (the service's ``user_id=None``), which never
     self-claims.
@@ -185,6 +196,7 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
       assignee is sent; either is ``issue.lease``.
     * attest ``ritual.attest``. Completing a gate that way is
       ``ritual.approve``, which only the ritual's row can say.
+    * expect needs nothing: it only refuses.
     * Every other field ``issue.update_fields``.
     """
     sent = update.model_fields_set
@@ -205,6 +217,9 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
     elif "status" in data and data["status"] is not None and data["status"] != state.status:
         needs.append(_status_need(data["status"]))
         status_moves = True
+    elif data.get("status") == IssueStatus.CANCELED:
+        # Canceled again ends any claim or close still waiting on it (CHT-2193).
+        needs.append(_status_need(IssueStatus.CANCELED))
     # The issue's own status re-derived from its children (CHT-1901),
     # which ``derive_epic_status`` does only for an open, unpinned epic:
     # a pinned epic told to follow them again, or an issue that becomes
@@ -228,7 +243,12 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
     if rederives and not status_moves and state.status not in _CLOSED:
         needs.append(Need("issue.update_status"))
 
-    if "assignee_id" in data and data["assignee_id"] != state.assignee_id:
+    if "assignee_id" in data and (
+        data["assignee_id"] != state.assignee_id
+        # Named again on a todo ticket whose claim may have lapsed, which
+        # makes it theirs on purpose (CHT-2010).
+        or (data["assignee_id"] is not None and state.status == IssueStatus.TODO and state.claimed_at is not None)
+    ):
         needs.append(Need("issue.assign"))
     if "sprint_id" in data and data["sprint_id"] != state.sprint_id:
         needs.append(Need("sprint.modify"))
@@ -251,15 +271,20 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
 def issue_create_actions(create: IssueCreate) -> tuple[Need, ...]:
     """``POST /projects/{id}/issues``: ``issue.create`` judged on the
     status it is created with (never ``issue.update_status``: a create
-    in a status passes no claim or close ritual and takes no lease, so
-    the status is part of the create), plus what the other fields do at once: a
-    done or canceled status ``issue.close``, an assignee ``issue.assign``,
+    in a status passes no claim or close ritual, so the status is part of
+    the create), plus what the other fields do at once: a
+    done or canceled status ``issue.close``, an assignee ``issue.assign``
+    (and ``issue.lease`` when it starts in progress),
     labels ``label.apply``, a sprint ``sprint.modify``."""
     needs = [Need("issue.create", status=create.status)]
     if create.status in _CLOSED:
         needs.append(Need("issue.close", status=create.status))
     if create.assignee_id is not None:
         needs.append(Need("issue.assign"))
+        if create.status == IssueStatus.IN_PROGRESS and create.issue_type != IssueType.EPIC:
+            # An agent given it holds it under a lease (CHT-2011). Whether the
+            # assignee is one is not known here, so a person counts too.
+            needs.append(Need("issue.lease"))
     if create.label_ids:
         needs.append(Need("label.apply", label_ids=frozenset(create.label_ids)))
     if create.sprint_id is not None:
