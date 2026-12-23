@@ -4,7 +4,7 @@ import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, pickAssignee, pickPriority, pickStatus } from './commands.tsx';
 import { IssueView } from './issue.tsx';
-import { go, inFront, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
+import { go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, useWindow } from './ui.tsx';
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
@@ -94,9 +94,6 @@ export function List({ version }: { version: number }) {
         q.focus = id; setByKey(false); changed();
         if (what === 'status' || what === 'priority' || what === 'assignee') show({ ...({ status: pickStatus, priority: pickPriority, assignee: pickAssignee }[what])(), at: el.getBoundingClientRect() });
     }, [key]);
-    // With a ticket open beside or over the list, that's what's in front of you.
-    const row = split || screen.peek ? null : `row ${p.focus}`;
-    useLayoutEffect(() => { if (row) inFront(row); }, [row]);
     const focus = p.focus ? data.issues.get(p.focus) : null;
     let stuck: Line | undefined;
     for (let n = Math.floor((ref.current?.scrollTop ?? p.scroll) / TALL); n >= 0 && !stuck; n--) if (lines[n] && 'head' in lines[n]) stuck = lines[n];

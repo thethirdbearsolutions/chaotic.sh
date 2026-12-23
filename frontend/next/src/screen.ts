@@ -89,9 +89,9 @@ export function step(d: number) {
 export const show = (m: MenuSpec | null) => { screen.menu = m; changed(); };
 
 /**
- * What a decision would be about: the ticket and approval in front of you. When
- * it changes and it wasn't you (somebody else settled the one before), a key you
- * were already pressing was meant for the other one.
+ * What a decision would be about (`matter` in commands.tsx). When it changes and
+ * it wasn't you (somebody else settled the one before), a key you were already
+ * pressing was meant for the other one.
  */
 let front = '', acting = false, since = 0;
 /** A key or a click is being dealt with; what changes until that's done is your doing. */

@@ -81,6 +81,37 @@ try {
     await wait(900); await press('2'); await want('once you’ve had time to see it, it does', async () => is(await status(now), 'canceled'));
     await press('Control+z');
 
+    // Something else is selected; and the selected one goes.
+    const list = () => p.evaluate(() => [...document.querySelectorAll('.row')].map((r) => r.dataset.id)), go = async (id) => { await row(id).click(); await wait(900); };
+    let t = await list(); await go(t[0]); await press('x', 'j', 'j');
+    await click('Accept'); await want('Accept is about the ticket it’s on, not the selected one', async () => is([await status(t[0]), await status(t[2])], ['backlog', 'todo']));
+    await press('Control+z'); await wait(900);
+    await want('one is still selected', async () => is(await p.locator('.picked b').innerText(), '1 selected'));
+    const reading = (await front()).split('/')[0];
+    const picked = p.waitForFunction(() => !document.querySelector('.picked')); await call('bob', 'PATCH', `/issues/${t[0]}`, { priority: 'low' }); await picked; await press('2');
+    await want('the selected one has gone: 2 doesn’t cancel the one you’re reading', async () => is(await status(reading), 'backlog'));
+
+    // The command box, opened on a ticket that somebody else then places.
+    t = await list(); await go(t[1]); await press('Control+k'); await p.keyboard.type('cancel ticket'); await wait(200);
+    await swap(() => call('bob', 'PATCH', `/issues/${t[1]}`, { priority: 'low' }), () => wait(1200)); const next = (await front()).split('/')[0];
+    await press('Enter'); await want('the command box doesn’t cancel another ticket than it was opened on', async () => is([next === t[1], await status(next), /This changed just now/.test(await said())], [false, 'backlog', true]));
+    // Impatient fingers.
+    t = await list(); await go(t[0]); for (const k of ['1', '1', '1']) await p.keyboard.press(k);
+    await want('1 three times in a row accepts one', async () => is((await Promise.all(t.slice(0, 3).map(status))).filter((s) => s !== 'backlog').length, 1)); await press('Control+z');
+
+    // ---- in a list, and when the words change
+    const [listed, reworded] = [await asking('Listed with two', true), await asking('Reworded')];
+    await press('g', 'a'); await wait(300); await row(listed.id).hover(); await wait(900);
+    await want('a list knows of both', async () => is((await waits(listed.id)).length, 2));
+    const fewer = p.waitForFunction((x) => window.chaotic.data.approvals.get(x).length === 1, listed.id); const given = await p.evaluate((x) => window.chaotic.data.approvals.get(x)[0].ritual_id, listed.id);
+    await call('ada', 'POST', `/rituals/${given}/approve-issue/${listed.id}`, {}); await fewer; await press('1');
+    await want('in a list too, 1 isn’t taken for the second approval', async () => is((await waits(listed.id)).length, 1));
+    await press('g', 'd'); await p.locator('.letter', { hasText: 'Reworded' }).click(); await wait(900);
+    const words = p.waitForFunction(() => /quite different/.test(document.querySelector('.theirs')?.textContent ?? ''), null, { timeout: 10_000 });
+    await call('ada', 'POST', `/rituals/${review.id}/reject-issue/${reworded.id}`, { note: 'Say more.' }); await call('moss', 'POST', `/rituals/${review.id}/attest-issue/${reworded.id}`, { note: 'Something quite different.' });
+    await words; if ((await front())?.startsWith(reworded.id)) await press('1');
+    await want('words you haven’t read aren’t approved', async () => is((await waits(reworded.id)).length, 1));
+
     // ---- two approvals on one ticket, on the desk
     const two = await asking('Needs two', true), again = await asking('Needs two again', true), third = await asking('Needs two still', true);
     const show = async (i) => { if (new URL(p.url()).pathname !== '/next') await press('g', 'd'); await p.locator('.letter', { hasText: new RegExp(`^.?${i.title}(?! )`) }).first().click(); await want(`“${i.title}” is up, with both`, async () => is([(await front())?.split('/')[0], (await waits(i.id)).length], [i.id, 2])); await wait(900); };

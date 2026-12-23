@@ -1,7 +1,7 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { changed, data, dismiss, toasts, undo } from './data.ts';
-import { inFront, screen, show, type Item, type MenuSpec } from './screen.ts';
+import { screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { day, priorityName, statusName } from './words.ts';
 
@@ -95,10 +95,9 @@ function rank(items: Item[], q: string) {
  * This is about `what` now. A button in it that you pressed by keyboard lets go
  * when that changes, or the next Enter would press it for something you haven't seen.
  */
-export function useInFront(ref: React.RefObject<HTMLElement | null>, what: string) {
+export function useLetGo(ref: React.RefObject<HTMLElement | null>, what: string) {
     const was = useRef(what);
     useLayoutEffect(() => {
-        inFront(what);
         const el = document.activeElement as HTMLElement | null;
         if (was.current !== what && el && ref.current?.contains(el) && !el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el.blur();
         was.current = what;
