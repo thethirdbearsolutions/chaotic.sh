@@ -279,9 +279,10 @@ def _digest(request: Request, method: str, path: str, query: str, body) -> str:
     digest.update(body)
     # Nor is an answer handed to a credential that is held to less than
     # the one that got it: for another policy, it is another request.
-    policy = request.state.principal.policy_name
-    if policy != "write":
-        digest.update(b"\0" + policy.encode("utf-8"))
+    # Two teams may each have a policy of that name.
+    principal = request.state.principal
+    if principal.policy_name != "write":
+        digest.update(f"\0{principal.policy_team_id}\0{principal.policy_name}".encode("utf-8"))
     return digest.hexdigest()
 
 
