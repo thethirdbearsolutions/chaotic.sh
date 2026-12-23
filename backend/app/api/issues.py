@@ -53,6 +53,7 @@ from app.services import epics
 from app.services import label_service
 from app.services import issue_relations
 from app.services import issue_lists
+from app.services import issue_comments
 from app.services import issue_history
 from app.services import claim_leases
 from app.services import ready_rules
@@ -1140,7 +1141,6 @@ async def list_team_activities(
         )
     if since is not None and since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
-    issue_service = IssueService()
     sprint_service = SprintService()
     document_service = DocumentService()
 
@@ -1222,7 +1222,7 @@ async def list_team_activities(
     # now: rows of comments edited or deleted before CHT-2255 still have
     # the first text (PR #645 review 5). A poll asks for neither.
     comment_ids = [a.comment_id for a in issue_activities if a.comment_id] if user_id else []
-    reached = await issue_service.comment_recipients(comment_ids) if comment_ids else {}
+    reached = await issue_comments.comment_recipients(comment_ids) if comment_ids else {}
     live = {
         c["id"]: c["content"] for c in await OxydeIssueComment.objects.filter(id__in=comment_ids)
         .values("id", "content").all()
@@ -1288,7 +1288,6 @@ async def list_team_comments(
     project the caller sees in another team answers 404, as on the
     activity feed beside it.
     """
-    issue_service = IssueService()
     document_service = DocumentService()
 
     if project_id:
@@ -1301,7 +1300,7 @@ async def list_team_comments(
     # Fetch skip + limit from each source to handle worst case where
     # all top results come from one source
     fetch_count = skip + limit
-    issue_comments = await issue_service.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
+    on_issues = await issue_comments.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
     doc_comments = await document_service.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
 
     # Convert to unified response format
@@ -1318,7 +1317,7 @@ async def list_team_comments(
             created_at=ensure_utc(c.created_at),
             updated_at=ensure_utc(c.updated_at),
         )
-        for c, issue in issue_comments
+        for c, issue in on_issues
     ]
 
     doc_responses = [
@@ -2083,12 +2082,10 @@ async def create_comment(
 ) -> IssueCommentCreated:
     """Create a comment on an issue. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     warnings: list[str] = []
-    comment = await issue_service.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
+    comment = await issue_comments.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
@@ -2109,7 +2106,7 @@ async def create_comment(
         warnings=warnings,
     )
     await fill_principals(response)
-    await _with_recipients(issue_service, [response])
+    await _with_recipients([response])
     # The warnings are the author's alone.
     await broadcast_comment_event(
         project.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
@@ -2124,10 +2121,10 @@ async def create_comment(
 MAX_COMMENT_CURSOR_PAGE = 1000
 
 
-async def _with_recipients(issue_service: IssueService, responses: list) -> list:
+async def _with_recipients(responses: list) -> list:
     """Fill each comment response's `recipients` (CHT-2251): one query
     per list."""
-    found = await issue_service.comment_recipients([r.id for r in responses])
+    found = await issue_comments.comment_recipients([r.id for r in responses])
     for r in responses:
         r.recipients = [CommentRecipient(id=i, name=n) for i, n in found.get(r.id, [])]
     return responses
@@ -2162,8 +2159,6 @@ async def list_comments(
     of this issue, ever, is a 404 here, which is how a client tells the
     two apart.
     """
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     if (after is not None or since is not None) and limit > MAX_COMMENT_CURSOR_PAGE:
@@ -2175,7 +2170,7 @@ async def list_comments(
         since = since.replace(tzinfo=timezone.utc)
     cursor = None
     if after is not None:
-        cursor = await issue_service.get_comment_by_id(after)
+        cursor = await issue_comments.get_comment_by_id(after)
         if cursor is not None and cursor.issue_id != issue.id:
             cursor = None
         elif cursor is None:
@@ -2183,17 +2178,17 @@ async def list_comments(
             # history row survives with the id, so start from about when
             # it was posted. The second of slack may repeat a comment or
             # two, never skip one; readers dedupe by id.
-            row = await issue_service.get_comment_activity(issue.id, after)
+            row = await issue_comments.get_comment_activity(issue.id, after)
             if row is not None:
                 bound = ensure_utc(row.created_at) - timedelta(seconds=1)
                 since = bound if since is None else max(since, bound)
                 after = None
         if after is not None and cursor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-    comments = await issue_service.list_comments(
+    comments = await issue_comments.list_comments(
         issue.id, skip, limit, after=cursor, since=since, newest=newest,
     )
-    return await _with_recipients(issue_service, await fill_principals([
+    return await _with_recipients(await fill_principals([
         IssueCommentResponse(
             id=c.id,
             issue_id=c.issue_id,
@@ -2216,12 +2211,11 @@ async def update_comment(
     current_user: CurrentUser,
 ):
     """Update a comment."""
-    issue_service = IssueService()
     project_service = ProjectService()
 
     issue, project = await visible_issue(current_user, issue_id)
 
-    comment = await issue_service.get_comment_by_id(comment_id)
+    comment = await issue_comments.get_comment_by_id(comment_id)
     if not comment or comment.issue_id != issue_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2234,7 +2228,7 @@ async def update_comment(
             detail="Can only update own comments",
         )
 
-    comment = await issue_service.update_comment(comment, comment_in)
+    comment = await issue_comments.update_comment(comment, comment_in)
     # CHT-803: re-run cross-referencing on edit, consistent with comment
     # creation and description updates -- editing a comment to add a
     # "CHT-123" reference should auto-link it too. Idempotent: existing
@@ -2252,7 +2246,7 @@ async def update_comment(
         updated_at=ensure_utc(comment.updated_at),
     )
     await fill_principals(response)
-    await _with_recipients(issue_service, [response])
+    await _with_recipients([response])
     project = await project_service.get_by_id(issue.project_id)
     if project:
         await broadcast_comment_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
@@ -2269,11 +2263,9 @@ async def delete_comment(
     current_user: CurrentUser,
 ):
     """Delete a comment."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    comment = await issue_service.get_comment_by_id(comment_id)
+    comment = await issue_comments.get_comment_by_id(comment_id)
     if not comment or comment.issue_id != issue_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2286,7 +2278,7 @@ async def delete_comment(
             detail="Can only delete own comments",
         )
 
-    await issue_service.delete_comment(comment)
+    await issue_comments.delete_comment(comment)
     if project:
         await broadcast_comment_event(
             project.team_id,

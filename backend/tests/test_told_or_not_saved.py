@@ -15,6 +15,7 @@ from app.oxyde_models.issue import OxydeTicketLimbo
 from app.schemas.document import DocumentCommentCreate
 from app.schemas.ritual import RitualUpdate
 from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
+from app.services import issue_comments
 from app.services.document_service import DocumentService
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService, TicketRitualsError
@@ -62,11 +63,11 @@ async def test_a_comment(test_issue, test_user, zara, inbox_down):
     say = IssueCommentCreate(content=f"@{handle} can you look?")
     warnings: list[str] = []
     with inbox_down, pytest.raises(InboxDown):
-        await IssueService().create_comment(test_issue.id, say, test_user.id, warnings=warnings)
+        await issue_comments.create_comment(test_issue.id, say, test_user.id, warnings=warnings)
     assert await OxydeIssueComment.objects.count() == 0
     assert await OxydeIssueActivity.objects.filter(issue_id=test_issue.id).count() == 0
 
-    await IssueService().create_comment(test_issue.id, say, test_user.id)
+    await issue_comments.create_comment(test_issue.id, say, test_user.id)
     assert await OxydeIssueComment.objects.count() == 1
     assert await _told(user.id, InboxEntryKind.MENTION) == 1
 
@@ -402,10 +403,10 @@ async def test_nothing_is_announced_for_what_was_not_saved(test_issue, test_user
     monkeypatch.setattr(OxydeInboxEntry.objects, "create", second_fails)
     say = IssueCommentCreate(content=f"@{handle} @{_member_handle(second.name, second.email)} hello")
     with pytest.raises(InboxDown):
-        await IssueService().create_comment(test_issue.id, say, test_user.id)
+        await issue_comments.create_comment(test_issue.id, say, test_user.id)
     assert len(calls) == 2 and sent == []
 
-    await IssueService().create_comment(test_issue.id, say, test_user.id)
+    await issue_comments.create_comment(test_issue.id, say, test_user.id)
     assert await _told(user.id, InboxEntryKind.MENTION) == 1
     assert len(sent) == 3  # an event each, one push batch
 
