@@ -562,7 +562,7 @@ class TestReconfigureHoldsTheDeployGate:
         system.UPGRADE_LOCK.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(system.UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            os.write(fd, b"4242\nupgrade\n")
+            os.write(fd, f"{os.getpid()}\nupgrade\n".encode())
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             stop = MagicMock(return_value=True)
             monkeypatch.setattr(system, "stop_service", stop)
@@ -573,7 +573,7 @@ class TestReconfigureHoldsTheDeployGate:
 
         assert result.exit_code == 1, result.output
         out = " ".join(result.output.split())
-        assert "Another `chaotic system upgrade` is running (pid 4242)" in out
+        assert f"Another `chaotic system upgrade` is running (pid {os.getpid()})" in out
         assert "Nothing was changed." in out
         stop.assert_not_called()
         assert not system.DEPLOY_HOLD.exists()

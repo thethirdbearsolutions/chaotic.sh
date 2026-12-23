@@ -1,6 +1,7 @@
 """CHT-2369: a server says that its database has been served, so that
 `chaotic system upgrade` never puts a backup over what people wrote."""
-from types import SimpleNamespace
+from types import contextlib
+import SimpleNamespace
 
 import pytest
 
@@ -38,6 +39,8 @@ async def test_the_server_says_so_before_it_takes_requests(mark, monkeypatch):
         return None
     for name in ("init_oxyde", "bootstrap_if_empty", "verify_migrations_current", "close_oxyde"):
         monkeypatch.setattr(main, name, nothing)
+    # Its session manager starts once per process, and another test may have.
+    monkeypatch.setattr(main, "mcp_lifespan", contextlib.nullcontext)
     async with main.lifespan(main.app):
         assert not mark.exists()
 
