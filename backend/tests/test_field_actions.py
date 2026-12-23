@@ -230,6 +230,7 @@ def test_editing_a_title_under_someone_elses_lease_leaves_it():
 def test_every_issue_update_field_has_a_rule():
     ruled = ISSUE_PLAIN_FIELDS | {
         "status", "status_follows_children", "assignee_id", "sprint_id", "label_ids", "lease_seconds", "attest",
+        "expect",
     }
     assert set(IssueUpdate.model_fields) == ruled, "a new IssueUpdate field needs a rule in field_actions"
 
@@ -606,7 +607,7 @@ async def test_claim_transition_needs_match_waiting_move(
     can_hold = await service._can_hold(ids[requester], test_issue.project_id)
     assert can_hold == (requester == "AGENT")
     intent = await OxydeTicketLimbo.objects.create(
-        issue_id=test_issue.id, limbo_type=LimboType.CLAIM, requested_by_id=ids[requester],
+        issue_id=test_issue.id, limbo_type=LimboType.CLAIM, requested_by_id=ids[requester], move_due=True,
     )
     before = IssueState.of(test_issue)
     needs = acts(claim_transition_actions(

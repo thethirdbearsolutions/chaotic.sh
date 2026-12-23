@@ -132,7 +132,7 @@ class TestErrorBoundary:
         result = await mcp_mod.issue_view(identifier="CHT-999")
         # One envelope on both transports (CHT-1350, ADR-0006): message
         # always a string, structure additive.
-        assert result == {"error": {"message": "Issue not found", "http_status": 404}}
+        assert result == {"error": {"message": "Issue not found", "error_code": "not_found", "http_status": 404}}
 
     async def test_structured_api_error_keeps_error_code_and_fields(self, mcp_mod):
         """A governance 409 arrives with the server's structured detail; the
@@ -489,7 +489,7 @@ class TestIssueView:
     async def test_not_found(self, mcp_mod):
         from cli.main import client
         client.get_issue_by_identifier = MagicMock(side_effect=APIError("Issue not found"))
-        assert await mcp_mod.issue_view(identifier="CHT-999") == {"error": {"message": "Issue not found"}}
+        assert await mcp_mod.issue_view(identifier="CHT-999") == {"error": {"message": "Issue not found", "error_code": "request_failed"}}
 
 
 # ---------------------------------------------------------------------------
@@ -1135,7 +1135,7 @@ class TestDocs:
         the tool returns the error envelope rather than an empty list."""
         from cli.main import client
         client.get_documents = MagicMock(side_effect=APIError("Project not found", status_code=404))
-        assert await mcp_mod.doc_list() == {"error": {"message": "Project not found", "http_status": 404}}
+        assert await mcp_mod.doc_list() == {"error": {"message": "Project not found", "error_code": "not_found", "http_status": 404}}
 
     async def test_doc_list_empty_returns_empty_list(self, mcp_mod):
         from cli.main import client
@@ -1874,7 +1874,7 @@ class TestMCPProtocolLoop:
         # error (isError=False); the error is data, per CHT-1247's contract.
         assert result.is_error is not True
         text = next(c.text for c in result.content if c.type == "text")
-        assert json.loads(text) == {"error": {"message": "Issue not found"}}
+        assert json.loads(text) == {"error": {"message": "Issue not found", "error_code": "request_failed"}}
 
     def test_unknown_argument_is_refused_over_protocol(self, mcp_mod):
         """CHT-1951: an argument the tool does not take comes back as the

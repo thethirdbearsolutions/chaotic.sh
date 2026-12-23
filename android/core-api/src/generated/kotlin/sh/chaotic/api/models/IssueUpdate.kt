@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.IssueExpect
 import sh.chaotic.api.models.IssuePriority
 import sh.chaotic.api.models.IssueStatus
 import sh.chaotic.api.models.IssueType
@@ -53,6 +54,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param leaseSeconds 
  * @param statusFollowsChildren 
  * @param attest 
+ * @param `expect` 
  */
 @Serializable
 
@@ -98,7 +100,10 @@ data class IssueUpdate (
     val statusFollowsChildren: kotlin.Boolean? = null,
 
     @SerialName(value = "attest")
-    val attest: kotlin.collections.Map<kotlin.String, kotlin.String>? = null
+    val attest: kotlin.collections.Map<kotlin.String, kotlin.String>? = null,
+
+    @SerialName(value = "expect")
+    val `expect`: IssueExpect? = null
 
 ) {
 
