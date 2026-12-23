@@ -33,7 +33,7 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
     get_profile, list_profiles, non_file_profiles, profile_loads, ProfileError,
     not_a_file_error,
 )
-from chaotic_mcp_tools import names
+from chaotic_mcp_tools import lookup, names
 from chaotic_mcp_tools.errors import code_for_status
 
 from . import __version__
@@ -591,53 +591,17 @@ def resolve_project(identifier: str) -> dict:
     """
     identifier = identifier.strip()
     team_id = get_current_team()
-    projects = client.get_projects(team_id)
+    projects = client.get_projects(team_id, limit=1000)
 
     if not projects:
         raise click.ClickException(
             "No projects found in this team. Create one with 'chaotic project create'"
         )
 
-    # Try exact match on ID first
-    for p in projects:
-        if p["id"] == identifier:
-            return p
-
-    # Try match on key (case-insensitive)
-    identifier_upper = identifier.upper()
-    for p in projects:
-        if p["key"].upper() == identifier_upper:
-            return p
-
-    # Try match on name (case-insensitive)
-    identifier_lower = identifier.lower()
-    name_matches = [p for p in projects if p["name"].lower() == identifier_lower]
-    if len(name_matches) == 1:
-        return name_matches[0]
-    if len(name_matches) > 1:
-        matches = "\n".join(
-            f"  {p.get('key', '?')}: {p.get('name', 'Unnamed')} ({p['id'][:8]}…)"
-            for p in name_matches
-        )
-        raise click.ClickException(
-            f"Ambiguous project name '{identifier}'. Matches:\n{matches}\n"
-            f"Use the project key or ID for precision."
-        )
-
-    # Try UUID prefix match
-    prefix_matches = [p for p in projects if p["id"].startswith(identifier)]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]
-    if len(prefix_matches) > 1:
-        matches = "\n".join(
-            f"  {p['id']} ({p.get('key', '?')}: {p.get('name', 'Unnamed')})"
-            for p in prefix_matches
-        )
-        raise click.ClickException(
-            f"Ambiguous project ID prefix '{identifier}'. Matches:\n{matches}"
-        )
-
-    raise click.ClickException(f"Project not found: '{identifier}'")
+    try:
+        return lookup.find_project(projects, identifier)
+    except lookup.LookupFailed as e:
+        raise click.ClickException(str(e)) from e
 
 
 def resolve_project_id(identifier: str) -> str:
@@ -1128,7 +1092,7 @@ def _run_quickstart_wizard():
     project_key = None
 
     try:
-        projects = client.get_projects(team_id)
+        projects = client.get_projects(team_id, limit=1000)
     except Exception:
         projects = []
 

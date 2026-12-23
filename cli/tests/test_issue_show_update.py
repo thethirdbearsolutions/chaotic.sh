@@ -1089,7 +1089,7 @@ class TestIssueUpdateRituals:
                 {"id": "r1", "name": "run-tests", "approval_mode": "auto"},
             ],
         })
-        client.attest_ritual_for_issue = MagicMock()
+        client.update_issue = MagicMock(return_value={**mock_issue, 'attested': ['run-tests']})
 
         result = cli_runner.invoke(cli, [
             'issue', 'update', 'CHT-100',
@@ -1097,7 +1097,7 @@ class TestIssueUpdateRituals:
         ])
 
         assert result.exit_code == 0
-        client.attest_ritual_for_issue.assert_called_once_with('r1', 'issue-uuid-123', 'Trivial fix')
+        client.update_issue.assert_called_once_with('issue-uuid-123', attest={'run-tests': 'Trivial fix'})
         assert 'run-tests' in result.output
 
     def test_unceremonious_skips_gate_rituals(self, cli_runner, mock_issue):
@@ -1111,7 +1111,7 @@ class TestIssueUpdateRituals:
                 {"id": "r2", "name": "design-review", "approval_mode": "gate"},
             ],
         })
-        client.attest_ritual_for_issue = MagicMock()
+        client.update_issue = MagicMock(return_value={**mock_issue, 'attested': ['run-tests']})
 
         result = cli_runner.invoke(cli, [
             'issue', 'update', 'CHT-100',
@@ -1119,7 +1119,7 @@ class TestIssueUpdateRituals:
         ])
 
         assert result.exit_code == 0
-        client.attest_ritual_for_issue.assert_called_once_with('r1', 'issue-uuid-123', 'Skip')
+        client.update_issue.assert_called_once_with('issue-uuid-123', attest={'run-tests': 'Skip'})
         assert 'GATE' in result.output
 
     def test_unceremonious_requires_note(self, cli_runner, mock_issue):

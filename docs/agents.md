@@ -1898,6 +1898,14 @@ don't match the issue, it's skipped. Attesting it anyway is refused
 with 400 `ritual_not_applicable`, which names the conditions and the
 ticket's pending rituals: there is nothing to do for it.
 
+**Send the notes with the close or the claim**: `attest` on `issue_update`
+and `issue_start`, `--attest 'name:note'` on the command line. They are
+recorded with the update as one write, so a refusal for any other reason
+(a bad field, a spent sprint, a ritual you left out) records nothing: fix
+it and send everything again. The one exception is when only a person is
+left to act, to approve a `review` ritual or complete a gate. The notes are
+then kept, and the refusal lists them in `attested`; don't send them again.
+
 Conditions are `field__operator` keys: fields `estimate`, `priority`,
 `issue_type`, `status` and `labels`; operators `eq`, `in`, `gte`,
 `lte`, `contains` and `isnull`. Every key must hold (there is no OR),
@@ -1986,11 +1994,12 @@ chaotic issue close CHT-123 \
 ```
 
 MCP equivalent: `issue_update` takes an `attest` map —
-`{"close-gate": "…", "doc-refresh": "…"}` — applied before the status
-change. `issue update --status …`, `issue claim`, and `issue start`
+`{"close-gate": "…", "doc-refresh": "…"}` — recorded with the status
+change as one write. `issue update --status …`, `issue claim`, and `issue start`
 accept the same `--attest` flag (claims can be ritual-gated too).
 
-If an attempt does get blocked anyway, the open intent is durable for
+An attempt sent with notes that leaves a ritual unattested records
+nothing. If one sent without notes is blocked, the open intent is durable for
 its initiator (retrying resumes it; attesting later auto-fires the
 transition) and its exclusivity is a *renewable lease*: retries and
 attest progress keep it fresh, but after `intent_ttl_minutes` (default
