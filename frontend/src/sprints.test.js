@@ -394,7 +394,7 @@ describe('renderSprints', () => {
 
     it('treats a budget of 0 as a real budget, in arrears once anything is spent (CHT-2035)', () => {
         setSprints([
-            { id: 's1', name: 'Zero', status: 'active', budget: 0, points_spent: 1, project_id: 'p1' },
+            { id: 's1', name: 'Zero', status: 'active', budget: 0, points_spent: 1, in_arrears: true, arrears_by: 1, project_id: 'p1' },
             { id: 's2', name: 'Zero next', status: 'planned', budget: 0, project_id: 'p1' },
         ]);
         renderSprints();
@@ -478,7 +478,7 @@ describe('renderSprints', () => {
 
     it('shows arrears badge when budget exceeded', () => {
         setSprints([
-            { id: 's1', name: 'Over Budget', status: 'active', budget: 10, points_spent: 15, project_id: 'p1' },
+            { id: 's1', name: 'Over Budget', status: 'active', budget: 10, points_spent: 15, in_arrears: true, arrears_by: 5, project_id: 'p1' },
         ]);
         renderSprints();
 
@@ -1476,7 +1476,7 @@ describe('describeSprintSpan / renderSprintBurndown (CHT-1366)', () => {
     });
 
     it('renders a budget of 0 without NaN: full bar, in arrears once spent (CHT-2035)', () => {
-        const spent = renderSprintBurndown({ budget: 0, points_spent: 1, limbo: false, activated_at: null });
+        const spent = renderSprintBurndown({ budget: 0, points_spent: 1, in_arrears: true, arrears_by: 1, limbo: false, activated_at: null });
         expect(spent).not.toContain('NaN');
         expect(spent).toContain('width: 100%');
         expect(spent).toContain('in arrears by 1 pt');
@@ -1486,7 +1486,7 @@ describe('describeSprintSpan / renderSprintBurndown (CHT-1366)', () => {
     });
 
     it('renders points against budget as a progress bar, not a chart', () => {
-        const html = renderSprintBurndown({ budget: 13, points_spent: 12, limbo: false, activated_at: null });
+        const html = renderSprintBurndown({ budget: 13, points_spent: 12, points_remaining: 1, limbo: false, activated_at: null });
         expect(html).not.toContain('<svg');
         expect(html).toContain('role="progressbar"');
         expect(html).toContain('aria-valuenow="12"');
@@ -1496,7 +1496,7 @@ describe('describeSprintSpan / renderSprintBurndown (CHT-1366)', () => {
     });
 
     it('caps the bar at 100% and names arrears', () => {
-        const html = renderSprintBurndown({ budget: 10, points_spent: 12, limbo: false });
+        const html = renderSprintBurndown({ budget: 10, points_spent: 12, in_arrears: true, arrears_by: 2, limbo: false });
         expect(html).toContain('width: 100%');
         expect(html).toContain('sprint-progress-fill arrears');
         expect(html).toContain('in arrears by 2 pts');

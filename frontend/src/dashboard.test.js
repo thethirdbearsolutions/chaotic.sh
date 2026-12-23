@@ -473,7 +473,7 @@ describe('dashboard module', () => {
         it('uses a singular heading and says what is left for one project', () => {
             renderSprintStatus([{
                 project: { id: 'p1', name: 'Project 1' },
-                sprint: sprint('a', { points_spent: 15, activated_at: new Date(Date.now() - 2 * 86400000).toISOString() }),
+                sprint: sprint('a', { points_spent: 15, points_remaining: 5, activated_at: new Date(Date.now() - 2 * 86400000).toISOString() }),
                 statusCounts: { done: 3, in_progress: 1 },
             }], { single: true });
             const html = document.getElementById('dashboard-sprint-status').innerHTML;
@@ -486,7 +486,7 @@ describe('dashboard module', () => {
         });
 
         it('tells the reader to close an over-budget sprint', () => {
-            renderSprintStatus([{ project: { id: 'p1', name: 'P' }, sprint: sprint('a', { points_spent: 23 }), statusCounts: {} }], { single: true });
+            renderSprintStatus([{ project: { id: 'p1', name: 'P' }, sprint: sprint('a', { points_spent: 23, in_arrears: true, arrears_by: 3 }), statusCounts: {} }], { single: true });
             const html = document.getElementById('dashboard-sprint-status').innerHTML;
             expect(html).toContain('<strong>3</strong> pts over budget');
             expect(html).toContain('badge badge-danger');
@@ -604,7 +604,7 @@ describe('dashboard module', () => {
             const sorted = sortSprintsByAttention([
                 row('first', { points_spent: 10 }),
                 row('second', { points_spent: 10 }),
-                row('over', { points_spent: 90 }),
+                row('over', { points_spent: 90, in_arrears: true, arrears_by: 70 }),
                 row('limbo', { limbo: true }),
             ]).map(d => d.project.id);
             expect(sorted).toEqual(['limbo', 'over', 'first', 'second']);
@@ -612,7 +612,7 @@ describe('dashboard module', () => {
 
         it('puts limbo and arrears first and counts them', () => {
             const data = many(3);
-            data.push({ project: { id: 'x', name: 'Over' }, sprint: sprint('x', { points_spent: 30 }), statusCounts: {} });
+            data.push({ project: { id: 'x', name: 'Over' }, sprint: sprint('x', { points_spent: 30, in_arrears: true, arrears_by: 10 }), statusCounts: {} });
             data.push({ project: { id: 'y', name: 'Stuck' }, sprint: sprint('y', { limbo: true }), statusCounts: {} });
             renderSprintStatus(data, { single: false });
             const rows = [...document.querySelectorAll('.sprint-row-project')].map(e => e.textContent);
@@ -631,8 +631,15 @@ describe('dashboard module', () => {
             expect(sorted).toEqual(['nearly', 'half', 'busy', 'idle']);
         });
 
+        it('says what the server says about arrears, and works nothing out (CHT-2510)', () => {
+            const over = describeSprintBudget({ budget: 10, points_spent: 3, in_arrears: true, arrears_by: 7, points_remaining: -7 });
+            expect([over.overBudget, over.overBy, over.state]).toEqual([true, 7, 'arrears']);
+            const fine = describeSprintBudget({ budget: 1, points_spent: 9, in_arrears: false, arrears_by: 0, points_remaining: 4 });
+            expect([fine.overBudget, fine.left]).toEqual([false, 4]);
+        });
+
         it('treats a 0 budget as a real budget and null as unlimited', () => {
-            expect(describeSprintBudget({ budget: 0, points_spent: 1 }).overBudget).toBe(true);
+            expect(describeSprintBudget({ budget: 0, points_spent: 0 }).hasBudget).toBe(true);
             expect(describeSprintBudget({ budget: null, points_spent: 99 }).hasBudget).toBe(false);
             expect(describeSprintBudget({ budget: 10, points_spent: 8 }).state).toBe('near');
         });

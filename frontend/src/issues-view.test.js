@@ -1276,6 +1276,7 @@ describe('issues-view', () => {
                 name: 'Sprint 2',
                 points_spent: 15,
                 budget: 10,
+                in_arrears: true,
             });
             const bar = document.getElementById('sprint-budget-bar');
             expect(bar.innerHTML).toContain('In Arrears');
