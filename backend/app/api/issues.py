@@ -52,6 +52,8 @@ from app.services import label_service
 from app.services import issue_relations
 from app.services import issue_lists
 from app.services import issue_history
+from app.services import claim_leases
+from app.services import ready_rules
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
@@ -66,6 +68,7 @@ from app.services.document_service import DocumentService
 from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_relations import RelationConflictError, RelationCycleError
+from app.services.issue_errors import RequirementMissingError
 from app.services.issue_service import (
     IssueService,
     SprintInArrearsError,
@@ -76,7 +79,6 @@ from app.services.issue_service import (
     ClaimUnreviewedError,
     UnclaimedCloseRitualsError,
     IntentInFlightError,
-    RequirementMissingError,
     ParentProjectChangedError,
     IssueAlreadyClaimedError,
     AssigneeChangedError,
@@ -705,8 +707,6 @@ async def list_ready_issues(
             detail="Use only one of mine, include_assigned and lapsed",
         )
 
-    issue_service = IssueService()
-
     if project_id:
         await visible_project(current_user, project_id)
     elif team_id:
@@ -722,7 +722,7 @@ async def list_ready_issues(
     else:
         assignee_filter = None
 
-    issues = await issue_service.list_ready_issues(
+    issues = await ready_rules.list_ready_issues(
         project_id=project_id, team_id=team_id,
         assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
     )
@@ -775,13 +775,12 @@ async def query_issues(
     except issue_query.QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
-    issue_service = IssueService()
     # Lazy auto-release of expired claim leases (CHT-1246), as list_issues does.
     if project_id:
-        await issue_service.release_expired_leases(project_id=project_id)
+        await claim_leases.release_expired_leases(project_id=project_id)
         project_ids = [project_id]
     else:
-        await issue_service.release_expired_leases(team_id=scope_team_id)
+        await claim_leases.release_expired_leases(team_id=scope_team_id)
         project_ids = [p.id for p in await OxydeProject.objects.filter(team_id=scope_team_id).all()]
 
     scope = issue_query.QueryScope(user=current_user, team_id=scope_team_id, project_ids=project_ids)
@@ -851,7 +850,6 @@ async def list_issues(
 
     All filter parameters work consistently whether querying by project_id or team_id.
     """
-    issue_service = IssueService()
     team_service = TeamService()
 
     # Validate access and determine scope
@@ -861,7 +859,7 @@ async def list_issues(
         # Lazy auto-release of expired claim leases (CHT-1246) before
         # listing, so a just-expired lease's issue shows up correctly
         # released rather than still IN_PROGRESS in this same response.
-        await issue_service.release_expired_leases(project_id=project_id)
+        await claim_leases.release_expired_leases(project_id=project_id)
 
         # Use unified list_issues with project scope
         issues = await issue_lists.list_issues(
@@ -889,7 +887,7 @@ async def list_issues(
         await _check_list_scope(current_user, team_id=team_id)
 
         # Lazy auto-release of expired claim leases (CHT-1246), team-wide.
-        await issue_service.release_expired_leases(team_id=team_id)
+        await claim_leases.release_expired_leases(team_id=team_id)
 
         # Use unified list_issues with team scope
         issues = await issue_lists.list_issues(
@@ -919,7 +917,7 @@ async def list_issues(
         # Lazy lease sweep (CHT-1246, PR #217 review finding 3): the web
         # UI's sprint board queries by sprint_id alone, so without this a
         # stale claim could sit on the board indefinitely.
-        await issue_service.release_expired_leases(project_id=sprint.project_id)
+        await claim_leases.release_expired_leases(project_id=sprint.project_id)
         issues = await issue_lists.list_by_sprint(
             sprint_id, skip, limit, issue_type=issue_type, sort_by=sort_by, order=order
         )
@@ -943,10 +941,10 @@ async def list_issues(
             # whose lease already lapsed server-side (it is still its,
             # back in todo: CHT-2009).
             if confine_to:
-                await issue_service.release_expired_leases(project_id=confine_to)
+                await claim_leases.release_expired_leases(project_id=confine_to)
             else:
                 for tid in team_ids:
-                    await issue_service.release_expired_leases(team_id=tid)
+                    await claim_leases.release_expired_leases(team_id=tid)
             issues = await issue_lists.list_by_assignee(
                 assignee_id, skip, limit,
                 statuses=statuses, priorities=priorities, issue_type=issue_type, team_ids=team_ids,
@@ -1164,7 +1162,7 @@ async def list_team_activities(
     # LEASE_EXPIRED activity appear *because* something is waiting for
     # it, with no third-party issue reads required. Cheap: the scan is
     # backed by migration 0011's partial index and capped by scan_limit.
-    await issue_service.release_expired_leases(team_id=team_id)
+    await claim_leases.release_expired_leases(team_id=team_id)
 
     # Fetch both issue and document activities (CHT-639), merge, sort,
     # then page. Each source must supply its first skip + limit rows: the
@@ -1354,8 +1352,6 @@ async def get_issue_by_identifier(
     identifier: str, current_user: CurrentUser
 ) -> IssueResponse:
     """Get issue by identifier (e.g., PRJ-123)."""
-    issue_service = IssueService()
-
     # Out of scope answers like missing: no identifier oracle (CHT-809,
     # CHT-1785).
     issue, _project = await visible_issue_by_identifier(current_user, identifier)
@@ -1363,7 +1359,7 @@ async def get_issue_by_identifier(
     # Lazy auto-release of an expired claim lease (CHT-1246): an issue
     # read is one of the surfaces that must never keep surfacing a
     # crashed agent's stale claim.
-    issue = await issue_service.release_lease_if_expired(issue)
+    issue = await claim_leases.release_lease_if_expired(issue)
 
     return await issue_response(issue)
 
@@ -1372,12 +1368,10 @@ async def get_issue_by_identifier(
 @reads
 async def get_issue(issue_id: str, current_user: CurrentUser) -> IssueResponse:
     """Get issue by ID."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     # Lazy auto-release of an expired claim lease (CHT-1246).
-    issue = await issue_service.release_lease_if_expired(issue)
+    issue = await claim_leases.release_lease_if_expired(issue)
 
     return await issue_response(issue)
 

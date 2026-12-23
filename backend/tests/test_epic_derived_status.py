@@ -5,6 +5,7 @@ child is in progress, in review or done; todo when any child is todo; else
 backlog. It never closes itself. Setting its status by hand pins it;
 `status_follows_children: true` unpins it.
 """
+from app.services import claim_leases
 import pytest
 
 
@@ -180,7 +181,7 @@ async def test_lease_expiry_rederives(test_project, test_user, db):
     await OxydeIssue.objects.filter(id=child.id).update(
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
     )
-    released = await svc.release_lease_if_expired(await svc.get_by_id(child.id))
+    released = await claim_leases.release_lease_if_expired(await svc.get_by_id(child.id))
     assert released.status == IssueStatus.TODO
     assert (await svc.get_by_id(epic.id)).status == IssueStatus.TODO
 

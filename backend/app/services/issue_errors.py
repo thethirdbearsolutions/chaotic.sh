@@ -1,0 +1,36 @@
+"""What a refused change to a ticket raises. The API turns each into an
+answer; services raise them without importing one another."""
+from __future__ import annotations
+
+
+class RequirementMissingError(Exception):
+    """A per-project requirement refused a claim or close: the ticket
+    lacks something the project says it must have first (an estimate,
+    an assignee, an epic). Answered as a 400 with the message."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+
+
+class EstimateRequiredError(RequirementMissingError):
+    """Raised when estimate is required but missing."""
+
+
+class AssigneeRequiredError(RequirementMissingError):
+    """require_assignee_on_claim: an agent claimed a ticket and left it
+    unassigned (CHT-1900)."""
+
+
+class LabelNotReadyError(RequirementMissingError):
+    """never_ready_labels: a ticket with a label its project keeps out of
+    the ready list was started (CHT-2150)."""
+
+
+class NotChosenError(RequirementMissingError):
+    """ready_statuses is todo, and a ticket nobody moved out of the
+    backlog was started (CHT-2452)."""
+
+
+class EpicRequiredError(RequirementMissingError):
+    """require_epic_on_close: an agent closed a non-epic ticket that has
+    no parent, and the project has no usable default epic (CHT-1900)."""
