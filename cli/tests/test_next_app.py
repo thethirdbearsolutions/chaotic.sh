@@ -95,6 +95,13 @@ class TestStaging:
 
 
 class TestTheBuild:
+    def test_a_full_disk_does_not_raise(self, npm):
+        """prepare_release() calls it too, before anything was stopped."""
+        _source(system.STAGING_DIR)
+        with patch.object(system.Path, "write_text", side_effect=OSError(28, "No space left")):
+            app, message = system._build_next_in(system.STAGING_DIR, NEW)
+        assert app is None and "No space left" in message
+
     def test_without_node_it_says_so(self, npm, monkeypatch):
         _source(system.STAGING_DIR)
         monkeypatch.setattr(system.shutil, "which", lambda name: None)
@@ -109,11 +116,19 @@ class TestTheBuild:
     @pytest.mark.parametrize("trouble, said", [
         (subprocess.TimeoutExpired("npm", 1), "timed out"), (OSError("no fork"), "no fork"),
         (subprocess.CalledProcessError(1, "npm", output="a.ts: error TS1", stderr="npm warn old"), "failed: a.ts: error TS1"),
+        (subprocess.CalledProcessError(1, "npm", output="> build\n", stderr=(
+            "error during build:\nCould not resolve './x.js'\n    at getError (y.js:1)\n")),
+         "failed: error during build: Could not resolve './x.js'"),
     ])
     def test_npm_s_trouble_is_told_not_raised(self, tmp_path, trouble, said):
         with patch.object(system, "run_command", side_effect=trouble) as run:
             assert said in system._npm_build(tmp_path)
         assert run.call_args.kwargs["own_group"]
+
+    def test_both_npm_commands_can_be_killed_whole(self, tmp_path):
+        with patch.object(system, "run_command") as run:
+            assert system._npm_build(tmp_path) is None
+        assert [c.kwargs["own_group"] for c in run.call_args_list] == [True, True]
 
     def test_git_does_not_see_it_where_the_version_does_not_ignore_it(self, npm):
         subprocess.run(["git", "init", "-q", str(system.STAGING_DIR)], check=True)
@@ -172,7 +187,8 @@ class TestPuttingItInPlace:
     def test_unless_told_not_to_build(self, server, npm):
         _source(server)
         _built(server, "older", page="old")
-        assert refresh_next_app(build=False) == (True, "", False)
+        ok, message, _ = refresh_next_app(build=False)
+        assert ok and "not built yet" in message and "chaotic system upgrade --version" in message
         assert _page(server) is None and not npm.built
 
     def test_a_build_that_was_cut_short_is_done_again(self, server, npm):
@@ -183,17 +199,32 @@ class TestPuttingItInPlace:
     @pytest.mark.parametrize("trouble", [KeyboardInterrupt(), OSError("disk full"), RuntimeError("?")])
     @pytest.mark.parametrize("where", ["_build_next_in", "get_current_commit"])
     def test_it_never_raises(self, server, npm, monkeypatch, trouble, where):
+        """And where git cannot tell the version, what is there stays."""
         _source(server)
         _built(server, "older", page="old")
         monkeypatch.setattr(system, where, MagicMock(side_effect=trouble))
         ok, message, interrupted = refresh_next_app()
-        assert not ok and message and _page(server) is None
+        assert not ok and message
+        assert _page(server) == ("old" if where == "get_current_commit" else None)
         assert interrupted is isinstance(trouble, KeyboardInterrupt)
+
+    def test_git_not_knowing_the_version_changes_nothing(self, server, npm, monkeypatch):
+        _source(server)
+        _built(server, NEW)
+        monkeypatch.setattr(system, "get_current_commit", lambda: None)
+        assert refresh_next_app(build=False) == (True, "", False) and _page(server) == "new"
+
+    def test_one_that_cannot_be_removed_is_said(self, server, npm, monkeypatch):
+        _source(server)
+        _built(server, "older", page="old")
+        monkeypatch.setattr(system, "_remove_tree", lambda path: None)
+        ok, message, _ = refresh_next_app()
+        assert not ok and "could not remove" in message
 
     def test_saying_so_does_not_raise_either(self, capsys):
         with patch.object(system, "get_current_commit", side_effect=subprocess.TimeoutExpired("git", 60)):
             assert system._put_next_app_in_place(lambda *a, **k: (False, "boom", False)) is False
-        assert "missing from /next: boom" in capsys.readouterr().out
+        assert "/next was not updated: boom" in capsys.readouterr().out
 
 
 class TestUpgrade:
@@ -215,12 +246,17 @@ class TestUpgrade:
         result, _ = _upgrade(refresh_next_app=dict(return_value=(False, "npm ci/build failed: x", False)))
         said = _flat(result.output)
         assert result.exit_code == 0 and "Upgraded to" in said
-        assert "missing from /next: npm ci/build failed: x" in said and "the web app at / works as usual" in said
+        assert "/next was not updated: npm ci/build failed: x" in said and "the web app at / works as usual" in said
         assert f"chaotic system upgrade --version {NEW}" in said
 
     def test_an_interrupt_shows_in_the_exit_code(self):
         result, _ = _upgrade(refresh_next_app=dict(return_value=(False, "interrupted", True)))
         assert result.exit_code == 130 and "Upgraded to" in result.output
+
+    def test_ctrl_c_during_the_cli_starts_no_build(self):
+        result, m = _upgrade(reinstall_cli_after_upgrade=dict(return_value=(True, "ok", True)),
+                             refresh_next_app=dict(return_value=(True, "", False)))
+        assert result.exit_code == 130 and m["refresh_next_app"].call_args.kwargs["build"] is False
 
     @pytest.mark.parametrize("fails", [
         dict(run_migrations=dict(return_value=(False, "boom"))),
@@ -240,14 +276,19 @@ class TestUpgrade:
                              refresh_next_app=dict(return_value=(not interrupted, "built", interrupted)))
         assert "Already on the latest version" in result.output
         assert result.exit_code == (130 if interrupted else 0)
-        m["refresh_next_app"].assert_called_once_with(None, build=True)
+        m["refresh_next_app"].assert_called_once_with(None, build=True, commit=NEW)
         m["stop_service"].assert_not_called()
 
 
 class TestUnattended:
     def test_a_failure_is_noted(self):
         _nightly(refresh_next_app=dict(return_value=(False, "boom", False)))
-        assert _record()["outcome"] == "upgraded" and "missing from /next" in _record()["reason"]
+        assert _record()["outcome"] == "upgraded" and "/next could not be updated" in _record()["reason"]
+
+    def test_an_interrupt_is_not_the_cli_failing(self):
+        _nightly(refresh_next_app=dict(return_value=(False, "interrupted", True)))
+        assert _record()["outcome"] == "upgraded"
+        assert _record()["reason"].endswith("The new web app at /next could not be updated.")
 
     def test_the_new_version_is_not_blamed_for_a_kill_by_then(self):
         during = []
@@ -258,7 +299,7 @@ class TestUnattended:
         _, m = _nightly(get_current_commit=dict(return_value=NEW), installed_cli_is_stale=dict(return_value=False),
                         refresh_next_app=dict(return_value=(True, "", False)))
         assert _record()["outcome"] == "nothing_new"
-        m["refresh_next_app"].assert_called_once_with(None, build=False)
+        m["refresh_next_app"].assert_called_once_with(None, build=False, commit=NEW)
 
 
 class TestInstall:
@@ -268,4 +309,4 @@ class TestInstall:
 
         result = _run_install(tmp_path, refresh_next_app=MagicMock(return_value=(ok, "boom", interrupted)))
         assert result.exit_code == (130 if interrupted else 0), result.output
-        assert "Next steps" in result.output and ("missing from /next: boom" in _flat(result.output)) is not ok
+        assert "Next steps" in result.output and ("/next was not updated: boom" in _flat(result.output)) is not ok

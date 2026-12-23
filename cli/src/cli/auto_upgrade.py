@@ -60,6 +60,7 @@ MIGRATIONS = "backend/migrations"
 # compared against; the rest are only words.
 LOCK = "starting"
 CLI = "reinstalling the chaotic command"
+NEXT_APP = "putting the new web app in place"
 
 
 class UnattendedRun:
@@ -160,7 +161,7 @@ def frontend(ok: bool, message: str) -> None:
 
 def next_app_missing() -> None:
     if _run is not None:
-        _run.notes.append("The new web app could not be built, so it is missing from /next.")
+        _run.notes.append("The new web app at /next could not be updated.")
 
 
 def fetch(ops: ServerOps, target_version: str | None) -> bool:
@@ -500,7 +501,7 @@ def runs_unattended(func):
 def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
     """Write the outcome; the exit code systemd should see."""
     outcome, reason, failed = run.outcome, run.reason, run.failed
-    if outcome is None and code == 0:
+    if outcome is None and (code == 0 or run.phase == NEXT_APP):  # that one is in the notes
         outcome, reason = "upgraded", " ".join(run.notes) or None
     elif outcome == "nothing_new" and code != 0:
         reason = "The server is up to date, but the chaotic command on it could not be. The next run tries that again."

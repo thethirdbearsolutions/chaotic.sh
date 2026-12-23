@@ -1226,7 +1226,10 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     else:
         console.print(f"[red]{escape(cli_message)}[/red]")
         _system._print_cli_not_updated(window.progress)
-    next_interrupted = _system._put_next_app_in_place(ops.release.refresh_next_app, prepared, commit=new_commit)
+    if cli_ok and not cli_interrupted:
+        auto_upgrade.phase(auto_upgrade.NEXT_APP)
+    next_interrupted = _system._put_next_app_in_place(
+        ops.release.refresh_next_app, prepared, build=not cli_interrupted, commit=new_commit)
     version_after = ops.probe.get_remote_version(port, host=host)
     if version_after and version_after.get("git_dirty"):
         console.print("[yellow]Warning: the server checkout has uncommitted changes (git_dirty).[/yellow]")
