@@ -1,6 +1,7 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
+import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, pickAssignee, pickPriority, pickStatus } from './commands.tsx';
 import { IssueView } from './issue.tsx';
 import { go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
@@ -9,9 +10,8 @@ import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, useWindow } from 
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
 
 export const TALL = 32;
-const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', epic: 'Epic', inbox: 'Inbox', issue: '' };
+const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', epic: 'Epic', desk: 'Desk', issue: '' };
 
-export const isNew = (i: Issue) => i.status === 'backlog' && i.priority === 'no_priority' && !i.assignee_id && i.issue_type !== 'epic';
 /** How many wait in triage, counted as the list counts them: one you have touched stays until you leave. */
 export const newIn = (p: { id: string; key: string }) => { const stay = place(`triage/${p.key}`).stay; return [...data.issues.values()].filter((i) => i.project_id === p.id && (isNew(i) || (where().view === 'triage' && stay.has(i.id) && i.status === 'backlog'))).length; };
 function belongs(w: Where, stay: Set<string>) {

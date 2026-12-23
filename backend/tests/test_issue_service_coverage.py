@@ -464,13 +464,13 @@ async def test_uncomplete_issue_clears_completed_at(
 
 @pytest.mark.asyncio
 async def test_batch_update_replace_labels(
-    db, issue_service, test_issue, test_label
+    db, issue_service, test_issue, test_label, test_team, test_user
 ):
     """batch_update replaces labels when label_ids provided (covers L1346-1357, L1383)."""
     issue = await OxydeIssue.objects.get(id=test_issue.id)
 
     updated = await issue_service.batch_update(
-        [issue], update_data={}, label_ids=[test_label.id]
+        [issue], update_data={}, label_ids=[test_label.id], team_id=test_team.id, user_id=test_user.id,
     )
     assert len(updated) == 1
     assert any(l.id == test_label.id for l in updated[0].labels)
@@ -478,14 +478,15 @@ async def test_batch_update_replace_labels(
 
 @pytest.mark.asyncio
 async def test_batch_update_replace_labels_missing(
-    db, issue_service, test_issue
+    db, issue_service, test_issue, test_team, test_user
 ):
     """batch_update raises when replace label_ids include nonexistent (covers L1350-1353)."""
     issue = await OxydeIssue.objects.get(id=test_issue.id)
 
     with pytest.raises(ValueError, match="Labels not found"):
         await issue_service.batch_update(
-            [issue], update_data={}, label_ids=["00000000-0000-0000-0000-000000000006"]
+            [issue], update_data={}, label_ids=["00000000-0000-0000-0000-000000000006"],
+            team_id=test_team.id, user_id=test_user.id,
         )
 
 
@@ -493,11 +494,12 @@ async def test_batch_update_replace_labels_missing(
 
 @pytest.mark.asyncio
 async def test_batch_update_add_label_wrong_team(
-    db, issue_service, test_issue, test_team
+    db, issue_service, test_issue, test_team, test_user
 ):
     """batch_update raises when add_label belongs to different team (covers L1342)."""
-    from app.oxyde_models.team import OxydeTeam
+    from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
     other_team = await OxydeTeam.objects.create(name="Other Team", key="OTH", description="Other")
+    await OxydeTeamMember.objects.create(team_id=other_team.id, user_id=test_user.id)
 
     other_label = await OxydeLabel.objects.create(team_id=other_team.id, name="OtherLabel", color="#000000")
 
@@ -507,7 +509,7 @@ async def test_batch_update_add_label_wrong_team(
         await issue_service.batch_update(
             [issue], update_data={},
             add_label_ids=[other_label.id],
-            team_id=test_team.id,
+            team_id=test_team.id, user_id=test_user.id,
         )
 
 
@@ -599,11 +601,12 @@ async def test_list_issues_unassigned_filter(
 
 @pytest.mark.asyncio
 async def test_batch_update_replace_label_wrong_team(
-    db, issue_service, test_issue, test_team
+    db, issue_service, test_issue, test_team, test_user
 ):
     """batch_update raises when replace label belongs to different team (covers L1355-1357)."""
-    from app.oxyde_models.team import OxydeTeam
+    from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
     other_team = await OxydeTeam.objects.create(name="Replace Team", key="RPL", description="Other")
+    await OxydeTeamMember.objects.create(team_id=other_team.id, user_id=test_user.id)
 
     other_label = await OxydeLabel.objects.create(team_id=other_team.id, name="Foreign", color="#000000")
 
@@ -613,5 +616,5 @@ async def test_batch_update_replace_label_wrong_team(
         await issue_service.batch_update(
             [issue], update_data={},
             label_ids=[other_label.id],
-            team_id=test_team.id,
+            team_id=test_team.id, user_id=test_user.id,
         )

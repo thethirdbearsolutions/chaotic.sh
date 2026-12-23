@@ -369,6 +369,7 @@ class TestAcceptGate:
         assert a.status_code == 403
         assert a.json()["detail"]["error_code"] == "email_unverified"
         assert a.headers["cache-control"] == "no-store"
+        assert a.headers["referrer-policy"] == "no-referrer"
 
     async def test_an_unknown_token_is_still_404_first(self, client, auth_headers2, outbox):
         response = await _accept(client, "no-such-token-" + "x" * 30, auth_headers2)
@@ -391,6 +392,7 @@ class TestAcceptGate:
         response = await _accept(client, token, auth_headers2)
         assert response.status_code == 403
         assert response.json()["detail"] == "Invitation is for a different email"
+        assert response.headers["referrer-policy"] == "no-referrer"
 
     async def test_without_smtp_accepting_is_unchanged(self, client, test_team, test_user, auth_headers2, no_smtp):
         token = await _invite(test_team.id, test_user.id, "test2@example.com")

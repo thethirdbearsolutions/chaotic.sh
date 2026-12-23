@@ -539,7 +539,7 @@ async def test_concurrent_self_claims_exactly_one_winner(
 
 
 @pytest.mark.asyncio
-async def test_stale_read_claim_loses_cas(db, test_project, test_issue, test_user, test_user2):
+async def test_stale_read_claim_loses_cas(db, test_project, test_issue, test_user, user2_in_team):
     """Deterministic TOCTOU: both claimants read the unassigned issue,
     then write in turn. The CAS predicate (assignee_id is still what we
     read) makes the second write match zero rows and raise -- the exact
@@ -555,8 +555,8 @@ async def test_stale_read_claim_loses_cas(db, test_project, test_issue, test_use
 
     with pytest.raises(IssueAlreadyClaimedError) as exc_info:
         await service.update(
-            stale_b, IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=test_user2.id),
-            user_id=test_user2.id, is_human_request=True,
+            stale_b, IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=user2_in_team.id),
+            user_id=user2_in_team.id, is_human_request=True,
         )
     assert exc_info.value.assignee_id == test_user.id
 

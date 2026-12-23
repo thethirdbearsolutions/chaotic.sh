@@ -486,7 +486,7 @@ def test_the_cli_audit_folds_exactly_as_the_app_does(email):
 
     from app.utils.email_address import fold_email
 
-    path = Path(__file__).resolve().parents[2] / "cli" / "src" / "cli" / "system.py"
+    path = Path(__file__).resolve().parents[2] / "cli" / "src" / "cli" / "system_audit.py"
     tree = ast.parse(path.read_text())
     wanted = [
         node for node in tree.body

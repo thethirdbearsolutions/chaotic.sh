@@ -244,16 +244,16 @@ class TestIssueUpdateBranches:
         """A 409 assignee_changed (CHT-1832) reaches an MCP caller with its
         error_code and fields intact, so an agent can tell it from other
         refusals and re-read instead of resending."""
-        from app.api import issues as issues_api
+        from app.services import issue_pointers
         from app.oxyde_models.issue import OxydeIssue
 
-        real_validate = issues_api._validate_assignee
+        real_validate = issue_pointers.assignee
 
         async def validate_then_race(*args, **kwargs):
             await real_validate(*args, **kwargs)
             await OxydeIssue.objects.filter(id=test_issue.id).update(assignee_id=test_user2.id)
 
-        monkeypatch.setattr(issues_api, "_validate_assignee", validate_then_race)
+        monkeypatch.setattr(issue_pointers, "assignee", validate_then_race)
 
         result = await tools.issue_update(test_issue.identifier, assignee="me")
         error = result["error"]

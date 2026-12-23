@@ -1,6 +1,19 @@
-"""A claim or close refused because the ticket lacks something its project
-asks for first. They import nothing, so any service can raise them."""
+"""A change to a ticket refused: it points at something it may not, or a
+claim or close lacks something its project asks for first. They import
+nothing, so any service can raise them."""
 from __future__ import annotations
+
+
+class CannotPointAtError(ValueError):
+    """The assignee, owner, sprint, label or parent given to a ticket is
+    not one it may have (``issue_pointers``). Answered as a 400 with the
+    message."""
+
+
+class ParentProjectChangedError(CannotPointAtError):
+    """The new issue's parent was moved to another project after the
+    request checked it (CHT-2128): creating it would leave a child in one
+    project under a parent in another."""
 
 
 class RequirementMissingError(Exception):

@@ -1,7 +1,7 @@
 """Tests for issue creation/update validation edge cases (CHT-886).
 
-Covers uncovered lines in issues.py: _validate_assignee, _validate_sprint,
-_validate_parent, and create_issue error paths. All via HTTP client.
+Covers issue_pointers.assignee, issue_pointers.sprint,
+issue_pointers.parent, and create_issue error paths. All via HTTP client.
 """
 import pytest
 import pytest_asyncio
@@ -48,7 +48,7 @@ async def second_project(db, test_team):
 
 @pytest.mark.asyncio
 class TestAssigneeValidation:
-    """Test _validate_assignee paths."""
+    """Test issue_pointers.assignee paths."""
 
     async def test_create_issue_with_nonexistent_assignee(
         self, client, auth_headers, test_project
@@ -96,7 +96,7 @@ class TestAssigneeValidation:
 
 @pytest.mark.asyncio
 class TestSprintValidation:
-    """Test _validate_sprint paths."""
+    """Test issue_pointers.sprint paths."""
 
     async def test_create_issue_with_nonexistent_sprint(
         self, client, auth_headers, test_project
@@ -136,7 +136,7 @@ class TestSprintValidation:
 
 @pytest.mark.asyncio
 class TestParentValidation:
-    """Test _validate_parent paths."""
+    """Test issue_pointers.parent paths."""
 
     async def test_create_issue_with_nonexistent_parent(
         self, client, auth_headers, test_project
@@ -302,17 +302,17 @@ class TestAssigneeCompareAndSet:
     ):
         """The whole row re-sent with the current assignee, while another
         request removes that assignee between the read and the write."""
-        from app.api import issues as issues_api
+        from app.services import issue_pointers
         from app.oxyde_models.issue import OxydeIssue
 
         await OxydeIssue.objects.filter(id=test_issue.id).update(assignee_id=test_user.id)
-        real_validate = issues_api._validate_assignee
+        real_validate = issue_pointers.assignee
 
         async def validate_then_race(*args, **kwargs):
             await real_validate(*args, **kwargs)
             await OxydeIssue.objects.filter(id=test_issue.id).update(assignee_id=None)
 
-        monkeypatch.setattr(issues_api, "_validate_assignee", validate_then_race)
+        monkeypatch.setattr(issue_pointers, "assignee", validate_then_race)
 
         response = await client.patch(
             f"/api/issues/{test_issue.id}",

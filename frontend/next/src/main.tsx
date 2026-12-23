@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, toast, token, useData, write } from './data.ts';
 import { COMMANDS, current, draft, keepDraft, onKey, onPointer, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
-import { Inbox, letters } from './inbox.tsx';
+import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
@@ -24,7 +24,7 @@ function App() {
     return (
         <div className="app" data-side={screen.side || undefined}>
             {screen.side && <Side version={version} />}
-            {w.view === 'inbox' ? <Inbox /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : <List key={screen.path} version={version} />}
+            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
             {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}
@@ -36,7 +36,7 @@ function App() {
 
 function Side({ version: _ }: { version: number }) {
     // An issue belongs to the list you came to it from.
-    const at = where(), w = at.view === 'issue' && screen.list ? where(screen.list.path) : at, p = project(), fresh = letters().filter((l) => l.needs).length;
+    const at = where(), w = at.view === 'issue' && screen.list ? where(screen.list.path) : at, p = project(), fresh = data.desk.filter((l) => l.part === 'needs').length;
     const news = p ? newIn(p) : 0;
     const item = (path: string, name: string, icon: React.ReactNode, on: boolean, n?: number, k?: string) => (
         <a href={path} aria-current={on || undefined} title={k && `${name}: ${k.replace(' ', ' then ')}`} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(path); }}>{icon}<span>{name}</span>{!!n && <em>{n}</em>}</a>
@@ -47,7 +47,7 @@ function Side({ version: _ }: { version: number }) {
                 <button className="quiet" aria-label="Search" title="Search ( / )" onClick={() => show(COMMANDS.find((c) => c.id === 'search')!.run() as any)}><Icon is="search" /></button>
                 <button className="quiet" aria-label="New issue" title="New issue ( C )" onClick={() => draft()}><Icon is="edit" /></button>
             </header>
-            {item('/next/inbox', 'Inbox', <Icon is="inbox" />, w.view === 'inbox', fresh, 'G I')}
+            {item('/next', 'Desk', <Icon is="inbox" />, w.view === 'desk', fresh, 'G D')}
             {item('/next/mine', 'My issues', <Icon is="person" />, w.view === 'mine', undefined, 'G M')}
             {data.projects.map((x) => <section key={x.id}>
                 <button className="project" onClick={() => go(`/next/${x.key}/active`)}><i style={{ background: x.color }} />{x.name}</button>

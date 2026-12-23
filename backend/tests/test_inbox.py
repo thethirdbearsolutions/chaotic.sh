@@ -687,20 +687,20 @@ class TestIntegrationHooks:
         assert entries[0].read_at is not None
 
     async def test_assignee_change_writes_assignment_entry(
-        self, db, test_issue, test_user, test_user2,
+        self, db, test_issue, test_user, user2_in_team,
     ):
         await IssueService().update(
-            test_issue, IssueUpdate(assignee_id=test_user2.id), user_id=test_user.id,
+            test_issue, IssueUpdate(assignee_id=user2_in_team.id), user_id=test_user.id,
         )
         entries = await OxydeInboxEntry.objects.filter(
-            recipient_user_id=test_user2.id, kind=InboxEntryKind.ASSIGNMENT.name,
+            recipient_user_id=user2_in_team.id, kind=InboxEntryKind.ASSIGNMENT.name,
         ).all()
         assert len(entries) == 1
         assert entries[0].issue_id == test_issue.id
 
-    async def test_unassign_writes_no_entry(self, db, test_issue, test_user, test_user2):
+    async def test_unassign_writes_no_entry(self, db, test_issue, test_user, user2_in_team):
         await IssueService().update(
-            test_issue, IssueUpdate(assignee_id=test_user2.id), user_id=test_user.id,
+            test_issue, IssueUpdate(assignee_id=user2_in_team.id), user_id=test_user.id,
         )
         issue = await issue_lookup.get_by_id(test_issue.id)
         await IssueService().update(
@@ -731,24 +731,24 @@ class TestIntegrationHooks:
         assert entries == []  # self-assign skip survives (CHT-1250)
 
     async def test_claim_assigning_someone_else_still_writes_entry(
-        self, db, test_issue, test_user, test_user2,
+        self, db, test_issue, test_user, user2_in_team,
     ):
         """Assigning someone ELSE while moving to IN_PROGRESS is not a
         self-claim (no lease) but IS an assignment -- entry fires.
         """
         updated = await IssueService().update(
             test_issue,
-            IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=test_user2.id),
+            IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=user2_in_team.id),
             user_id=test_user.id,
         )
         assert updated.lease_expires_at is None  # not a self-claim, no lease
         entries = await OxydeInboxEntry.objects.filter(
-            recipient_user_id=test_user2.id, kind=InboxEntryKind.ASSIGNMENT.name,
+            recipient_user_id=user2_in_team.id, kind=InboxEntryKind.ASSIGNMENT.name,
         ).all()
         assert len(entries) == 1
 
     async def test_lost_claim_race_writes_no_assignment_entry(
-        self, db, test_issue, test_user, test_user2,
+        self, db, test_issue, test_user, user2_in_team,
     ):
         """A self-claim that loses to an existing valid lease raises
         IssueAlreadyClaimedError inside the transaction -- it must never
@@ -759,8 +759,8 @@ class TestIntegrationHooks:
         # user2 self-claims first (valid lease).
         await IssueService().update(
             test_issue,
-            IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=test_user2.id),
-            user_id=test_user2.id,
+            IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=user2_in_team.id),
+            user_id=user2_in_team.id,
         )
         issue = await issue_lookup.get_by_id(test_issue.id)
 
