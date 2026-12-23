@@ -1,0 +1,280 @@
+"""`chaotic owner`: who looks after which part of a project (CHT-2454)."""
+from __future__ import annotations
+
+import subprocess
+import sys
+import unicodedata
+
+import click
+
+from chaotic_mcp_tools import owners as rule
+
+#: More files than this for one owner are counted, not listed.
+SHOWN = 20
+
+
+def _main():
+    """Late-bind to cli.main for test mock compatibility."""
+    return sys.modules['cli.main']
+
+
+def _say(line: str = "") -> None:
+    """One plain line. Rules and file names are other people's text, so no
+    control character in them reaches the terminal."""
+    click.echo("".join(c for c in line if unicodedata.category(c) != "Cc"))
+
+
+def _git(*args: str, cwd: str | None = None) -> list[str]:
+    """The NUL-separated paths a git command prints."""
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="surrogateescape")
+    except FileNotFoundError:
+        raise click.ClickException("git is not installed here.") from None
+    if done.returncode:
+        raise click.ClickException(done.stderr.strip() or f"git {args[0]} failed")
+    return [p for p in done.stdout.split("\0") if p]
+
+
+def _top() -> str | None:
+    """The top of the checkout this runs in, None outside one."""
+    try:
+        done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    return done.stdout.rstrip("\n") if done.returncode == 0 else None
+
+
+def changed_files(commits: str) -> list[str]:
+    """The files a range of commits changes, a renamed one under both its
+    names: it left one part and entered another."""
+    if commits.startswith("-"):
+        raise click.UsageError("--range takes commits, such as main...HEAD.")
+    return _git("diff", "--name-only", "--no-renames", "-z", commits, "--")
+
+
+def named_files(paths: tuple[str, ...]) -> list[str]:
+    """PATHs as typed here, from the top of the checkout: a folder is its
+    tracked files, and a path git does not track is itself. Outside a
+    checkout, as they are."""
+    top = _top()
+    if top is None:
+        return [_clean(p) for p in paths]
+    prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], capture_output=True, text=True).stdout.rstrip("\n")
+    found = []
+    for path in paths:
+        tracked = _git("--literal-pathspecs", "ls-files", "-z", "--full-name", "--", path)
+        found += tracked or [_clean(_from_top(prefix, path, top))]
+    return found
+
+
+def _from_top(prefix: str, path: str, top: str) -> str:
+    import os.path
+
+    full = os.path.normpath(path if os.path.isabs(path) else os.path.join(top, prefix, path))
+    return os.path.relpath(full, top)
+
+
+def _clean(path: str) -> str:
+    try:
+        return rule.clean_path(path)
+    except ValueError as exc:
+        raise click.UsageError(f"{exc}.") from None
+
+
+def _files(paths: list[str]) -> str:
+    return "1 file" if len(paths) == 1 else f"{len(paths)} files"
+
+
+def _part(owner: dict) -> None:
+    """One owner, as `list` and `show` print it."""
+    asleep = " (asleep)" if owner["asleep"] else ""
+    gone = "" if owner["here"] else "  No longer here, so nobody looks after this."
+    _say(f"{rule.name_of(owner)}{asleep}: {owner['rule'] or 'no rule said'}{gone}")
+    for verb in ("builds", "reviews"):
+        if owner[verb]:
+            _say(f"  {verb}  {', '.join(owner[verb])}")
+
+
+def _overlap(o: dict) -> str:
+    if o["shared"]:
+        return f"{o['path']}: {o['name']} and {o['inside_name']} both build it. One of them should let go."
+    return f"{o['path']}: {o['name']} has it, inside {o['inside_name']}'s {o['inside']}"
+
+
+def register(cli):
+    """Register the owner group on the CLI group."""
+    m = _main()
+
+    def project_option(f):
+        return click.option("--project", metavar="KEY", help="The project (ID, key, or name). Default: the current one.")(f)
+
+    def in_project(project):
+        if project:
+            return m.require_team(m.resolve_project_id)(project)
+        return m.require_project(lambda: m.get_current_project())()
+
+    @cli.group()
+    def owner():
+        """Who looks after which part of a project.
+
+        An owner is a person or an agent. They have the last word on their
+        part, but nobody is locked out of changing it.
+        """
+
+    @owner.command("list")
+    @project_option
+    @m.json_option
+    @m.require_auth
+    @m.handle_error
+    def owner_list(project):
+        """List who looks after what, and where two builders' paths meet."""
+        owners = m.client.get_owners(in_project(project))
+        overlaps = rule.overlaps(owners)
+        if m.is_json_output():
+            m.output_json({"owners": owners, "overlaps": overlaps})
+            return
+        if not owners:
+            _say('Nobody looks after a part of this project yet. Say who does: '
+                 'chaotic owner set me --rule "who gets told" --builds src/inbox')
+        for each in owners:
+            _part(each)
+        if overlaps:
+            _say()
+            _say("Paths inside another builder's:")
+            for overlap in overlaps:
+                _say(f"  {_overlap(overlap)}")
+        if owners:
+            _say()
+            _say("Files nobody looks after, in the checkout you are in: chaotic owner for --all")
+
+    @owner.command("show")
+    @click.argument("who")
+    @project_option
+    @m.json_option
+    @m.require_auth
+    @m.handle_error
+    def owner_show(who, project):
+        """Show what WHO (a name, an ID, or `me`) looks after."""
+        owners = m.client.get_owners(in_project(project))
+        found = _among(owners, who)
+        if found is None:
+            raise click.ClickException(f"{who} looks after nothing in this project.")
+        if m.is_json_output():
+            m.output_json(found)
+            return
+        _part(found)
+        for overlap in rule.overlaps(owners):
+            if rule.name_of(found) in (overlap["name"], overlap["inside_name"]):
+                _say(f"  {_overlap(overlap)}")
+
+    def _among(owners, who):
+        """The owner `who` means. Among the owners first, so that one who
+        left the team is still found."""
+        found = None if who.strip().casefold() == "me" else rule.find_owner(owners, who)
+        if found:
+            return found
+        user_id = m.require_team(m.resolve_assignee_id)(who)
+        return next((o for o in owners if o["user_id"] == user_id), None)
+
+    @owner.command("for")
+    @click.argument("paths", nargs=-1)
+    @click.option("--range", "commits", metavar="BASE..HEAD", help="The files these commits change, as git diff reads it.")
+    @click.option("--all", "every", is_flag=True, help="Every tracked file in this checkout: who has how much, and what nobody has.")
+    @project_option
+    @m.json_option
+    @m.require_auth
+    @m.handle_error
+    def owner_for(paths, commits, every, project):
+        """Say who looks after PATHs, a change, or everything here.
+
+        Tells nobody and changes nothing. A file has one builder, whoever
+        named the more specific path, and any number of reviewers.
+
+        \b
+        Examples: chaotic owner for src/inbox.py docs
+                  chaotic owner for --range main...HEAD
+                  chaotic owner for --all
+        """
+        if sum(map(bool, (paths, commits, every))) != 1:
+            raise click.UsageError("Say which files: PATHs, --range BASE..HEAD, or --all.")
+        if every and (top := _top()) is None:
+            raise click.UsageError("--all reads the checkout you are in, and this is not one.")
+        files = _git("ls-files", "-z", cwd=top) if every else changed_files(commits) if commits else named_files(paths)
+        found = rule.for_paths(m.client.get_owners(in_project(project)), files)
+        if m.is_json_output():
+            m.output_json(found)
+            return
+        if not files:
+            _say("No files.")
+        for verb in ("builds", "reviews"):
+            for row in found[verb]:
+                asleep = " (asleep)" if row["asleep"] else ""
+                said = f": {row['rule']}" if row["rule"] else ""
+                _say(f"{row['name']}{asleep} {verb} {_files(row['paths'])}{said}")
+                if not every:
+                    _listed(row["paths"])
+        if found["shared"]:
+            _say(f"Two builders claim {_files(found['shared'])} equally:")
+            _listed([f"{s['path']}  ({' and '.join(s['names'])})" for s in found["shared"]])
+        if found["nobody"]:
+            _say(f"Nobody builds {_files(found['nobody'])}:")
+            _listed(rule.folders(found["nobody"], files) if every else found["nobody"], at_most=None if every else SHOWN)
+
+    def _listed(lines, at_most=SHOWN):
+        for line in lines[:at_most]:
+            _say(f"  {line}")
+        if at_most and len(lines) > at_most:
+            _say(f"  and {len(lines) - at_most} more")
+
+    @owner.command("set")
+    @click.argument("who")
+    @click.option("--rule", "said", help='The one thing they decide, such as "who gets told, and how". Empty clears it.')
+    @click.option("--builds", multiple=True, metavar="PATH", help="A path they build. Repeat it for more; replaces the list.")
+    @click.option("--reviews", multiple=True, metavar="PATH",
+                  help="A path they review when someone else changes it. Repeat it for more; replaces the list.")
+    @project_option
+    @m.json_option
+    @m.require_auth
+    @m.handle_error
+    def owner_set(who, said, builds, reviews, project):
+        """Say what WHO (a name, @handle, email, ID, or `me`) looks after.
+
+        Only the options you pass change. A PATH starts at the top of the
+        repository and names a file, a folder and everything in it, or a
+        pattern: * is part of one name, ** is any folders. Quote those.
+        An empty PATH ('') empties the list.
+
+        \b
+        Examples: chaotic owner set me --rule "who gets told, and how" --builds src/inbox
+                  chaotic owner set Ada --reviews 'src/**/*.sql' --reviews migrations
+        """
+        change = {} if said is None else {"rule": said}
+        for name, given in (("builds", builds), ("reviews", reviews)):
+            if given:
+                change[name] = [_clean(p) for p in given if p.strip()]
+        if not change:
+            raise click.UsageError("Say what they look after: --rule, --builds or --reviews.")
+        project_id = in_project(project)
+        row = m.client.set_owner(project_id, m.require_team(m.resolve_assignee_id)(who), **change)
+        if m.is_json_output():
+            m.output_json(row)
+            return
+        _part(row)
+
+    @owner.command("clear")
+    @click.argument("who")
+    @project_option
+    @m.json_option
+    @m.require_auth
+    @m.handle_error
+    def owner_clear(who, project):
+        """WHO looks after nothing in the project any more."""
+        project_id = in_project(project)
+        found = _among(m.client.get_owners(project_id), who)
+        if found is None:
+            raise click.ClickException(f"{who} looks after nothing in this project.")
+        m.client.clear_owner(project_id, found["user_id"])
+        if m.is_json_output():
+            m.output_json({"cleared": found["user_id"]})
+        else:
+            _say(f"{rule.name_of(found)} looks after nothing in this project any more.")

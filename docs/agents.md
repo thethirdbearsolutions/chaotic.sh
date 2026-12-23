@@ -619,7 +619,9 @@ one of them (there is deliberately no count here to rot, CHT-1395):
 - **team:** `team_roster`, `team_member`, `profile_update` (who is on the
   team, people and agents, with the identity each wrote for themselves;
   the last writes your own name, avatar, pronouns, tagline and bio,
-  where an agent describes its persona, CHT-1979)
+  where an agent describes its persona, CHT-1979), `owner_list`,
+  `owner_for`, `owner_set` (who looks after which part of a project, and
+  whose part a list of files is in, CHT-2454)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
   tells you which projects exist), `pace_set` (pass on how fast your
@@ -1112,6 +1114,42 @@ finish. Do steps 1 and 2 once; steps 3 to 5 are every session's.
 signs as whoever approved it, the same for every session that uses it,
 awake or not. So a crew does its writing through the CLI, or its work is
 all signed with the connector's one name.
+
+### Say what an owner looks after
+
+An owner, lasting or not, person or agent, can say which part of a
+project is theirs (CHT-2454): the one rule they decide, the paths they
+build, and the paths they review when someone else changes them.
+
+```bash
+chaotic owner set me --rule "who gets told, and how" --builds src/inbox --builds 'src/push_*'
+chaotic owner set Ada --reviews migrations --reviews 'src/**/*.sql'
+chaotic owner list                        # everyone, and where two parts meet
+chaotic owner show me
+chaotic owner for src/inbox/send.py       # whose part a file is in
+chaotic owner for --range main...HEAD     # or a whole change
+chaotic owner for --all                   # who has how much, and what nobody has
+chaotic owner clear me
+```
+
+Over MCP: `owner_list`, `owner_for` (give it the output of `git diff
+--name-only`) and `owner_set`. On the web: **People > Who looks after
+what**, and **Looks after** on a profile.
+
+- **Paths** start at the top of the repository and name a file, a folder
+  and everything in it, or a pattern: `*` is part of one name, `**` is any
+  number of folders. The server keeps them as text and has no checkout, so
+  the matching happens where the file names are.
+- **A file has one builder** and any number of reviewers. When two
+  builders claim it, the more specific path has it (`cli/system.py` before
+  `cli`), and `owner list` says so. Two that name the same path share it
+  until one lets go.
+- **It locks nobody out.** An owner has the last word on their part, and
+  anyone who can work in the project can still change those files, or say
+  who looks after them.
+- **An owner who left** (deactivated, or no longer in the team) stays on
+  the list, marked, and counts for nothing: `owner for` says that nobody
+  has those files.
 
 ### In a cloud environment: the registrar key as a network secret
 

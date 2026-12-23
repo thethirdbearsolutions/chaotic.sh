@@ -565,6 +565,7 @@
                         <div class="view-actions">
                             <!-- Admin-only controls stay hidden until the viewer's role is
                                  confirmed (CHT-1226): permission gates fail closed. -->
+                            <a class="btn btn-secondary" href="/owners" data-action="open-owners">Who looks after what</a>
                             <button id="edit-team-btn" class="btn btn-secondary hidden" data-action="showEditTeamModal">Edit team</button>
                             <button id="invite-member-btn" class="btn btn-secondary hidden" data-action="showInviteModal">Invite person</button>
                             <button class="btn btn-primary" data-action="showCreateAgentModal">Create agent</button>
@@ -593,6 +594,14 @@
                         <div class="section-header"><h3>Pending invitations <span id="people-invitations-count" class="section-count"></span></h3></div>
                         <div id="team-invitations-list" class="people-rows"></div>
                     </div>
+                </div>
+
+                <div id="owners-view" class="view hidden">
+                    <div class="view-header">
+                        <h2 id="owners-title">Who looks after what</h2>
+                    </div>
+                    <p class="team-description">Each owner has the last word on their part. Nobody is locked out of changing it.</p>
+                    <div id="owners-list"></div>
                 </div>
 
                 <div id="query-view" class="view hidden">

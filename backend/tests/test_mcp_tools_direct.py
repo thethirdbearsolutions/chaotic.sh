@@ -1366,6 +1366,9 @@ class TestNoLeakedEnumNames:
             "server_info": await tools.server_info(),
             "team_roster": await tools.team_roster(detail=True),
             "team_member": await tools.team_member(who="me"),
+            "owner_set": await tools.owner_set(who="me", rule="the sweep", builds=["src"]),
+            "owner_list": await tools.owner_list(),
+            "owner_for": await tools.owner_for(paths=["src/a.py", "b.py"]),
         }
 
         # A tool that raised comes back as {"error": ...} and would sweep
@@ -1441,6 +1444,9 @@ class TestNoLeakedInternalFields:
             "project_list": await tools.project_list(),
             "team_roster": await tools.team_roster(detail=True),
             "team_member": await tools.team_member(who="me"),
+            "owner_set": await tools.owner_set(who="me", rule="the sweep", builds=["src"]),
+            "owner_list": await tools.owner_list(),
+            "owner_for": await tools.owner_for(paths=["src/a.py", "b.py"]),
             "profile_update": await tools.profile_update(tagline="Sweeping"),
             "sprint_current": await tools.sprint_current(),
             "sprint_list": await tools.sprint_list(),

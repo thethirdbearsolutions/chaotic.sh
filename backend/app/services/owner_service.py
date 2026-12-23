@@ -1,0 +1,108 @@
+"""What a person or an agent looks after in a project (CHT-2454, epic
+CHT-2453): the rule they decide, the paths they build in and the paths
+they review.
+
+An owner has the last word on their part, but nobody is locked out of it:
+nothing here refuses a change to a file. Anyone who can work in the
+project may say who looks after what, for themselves or for someone else,
+as they may assign a ticket, and the row says who last did.
+
+The server has no checkout, so it only keeps the paths, as text. Who looks
+after a given file is worked out where the file names are, by the one rule
+in ``chaotic_mcp_tools.owners``.
+"""
+import json
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+
+from app.db.transactions import atomic
+from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.project_owner import OxydeProjectOwner
+from app.oxyde_models.team import OxydeTeamMember
+from app.oxyde_models.user import OxydeUser
+from app.schemas.owner import ProjectOwnerResponse, ProjectOwnerUpdate
+from app.services.agent_service import AgentService, is_asleep
+from app.services.principals import fill_principals
+from app.services.team_service import eligible_on_project_work
+
+
+class OwnerService:
+
+    async def in_project(self, project) -> list[ProjectOwnerResponse]:
+        """Everyone with a part of ``project``, by name. Those who can no
+        longer work in it are listed too, with ``here`` false: their part
+        has nobody."""
+        return await self._responses([project], await OxydeProjectOwner.objects.filter(project_id=project.id).all())
+
+    async def set(self, actor, project, user_id: str, change: ProjectOwnerUpdate) -> ProjectOwnerResponse:
+        """``user_id``: already checked to be someone who may work in the
+        project, or to have a part of it."""
+        sent = change.model_dump(exclude_unset=True)
+        for paths in ("builds", "reviews"):
+            if paths in sent:
+                sent[paths] = json.dumps(sent[paths] or [], ensure_ascii=False)
+        async with atomic():
+            kept = await self._row(project.id, user_id)
+            row = kept or OxydeProjectOwner(project_id=project.id, user_id=user_id)
+            for field, value in sent.items():
+                setattr(row, field, value)
+            if row.rule is None and row.builds == row.reviews == "[]":
+                raise HTTPException(422, "Say what they look after: a rule, a path they build, or a path they review.")
+            row.set_by_id = actor.id
+            row.updated_at = datetime.now(timezone.utc)
+            # A new row's id is set already, so save() would UPDATE nothing.
+            if kept:
+                await row.save(update_fields=[*sent, "set_by_id", "updated_at"])
+            else:
+                await OxydeProjectOwner.objects.create(**row.model_dump(exclude={"project", "user", "set_by"}))
+        return (await self._responses([project], [row]))[0]
+
+    async def clear(self, project, user_id: str) -> bool:
+        """Whether they had a part."""
+        return bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
+
+    async def has_part(self, project_id: str, user_id: str) -> bool:
+        return await self._row(project_id, user_id) is not None
+
+    @staticmethod
+    async def _row(project_id: str, user_id: str) -> OxydeProjectOwner | None:
+        return await OxydeProjectOwner.objects.filter(project_id=project_id, user_id=user_id).first()
+
+    async def of(self, user_id: str, viewer) -> list[ProjectOwnerResponse]:
+        """What one person or agent looks after, in every project
+        ``viewer`` can see, by project key."""
+        from app.api.deps import accessible_project_ids
+
+        rows = await OxydeProjectOwner.objects.filter(user_id=user_id).all()
+        allowed = await accessible_project_ids(viewer, [row.project_id for row in rows])
+        projects = await OxydeProject.objects.filter(id__in=list(allowed)).all() if allowed else []
+        found = await self._responses(projects, [row for row in rows if row.project_id in allowed])
+        return sorted(found, key=lambda o: o.project_key)
+
+    @staticmethod
+    async def _responses(projects, rows) -> list[ProjectOwnerResponse]:
+        """``projects``: those the rows are in."""
+        by_id, ids = {p.id: p for p in projects}, list({row.user_id for row in rows})
+        if not ids:
+            return []
+        users = {u.id: u for u in await OxydeUser.objects.filter(id__in=ids).all()}
+        teams = list({p.team_id for p in projects})
+        members = {
+            (m.team_id, m.user_id)
+            for m in await OxydeTeamMember.objects.filter(team_id__in=teams, user_id__in=ids).all()
+        }
+        uses = await AgentService.session_use([u for u in users.values() if u.is_agent])
+        found = []
+        for row in rows:
+            project = by_id[row.project_id]
+            found.append(ProjectOwnerResponse(
+                project_id=project.id, project_key=project.key,
+                user_id=row.user_id, rule=row.rule, builds=json.loads(row.builds), reviews=json.loads(row.reviews),
+                here=eligible_on_project_work(
+                    users.get(row.user_id), project.team_id, project.id,
+                    is_member=(project.team_id, row.user_id) in members),
+                asleep=is_asleep(uses.get(row.user_id)), set_by_id=row.set_by_id, updated_at=row.updated_at,
+            ))
+        await fill_principals(found)
+        return sorted(found, key=lambda o: ((o.user.name if o.user else "").casefold(), o.user_id))

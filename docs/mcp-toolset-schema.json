@@ -101,6 +101,9 @@
       "issue_list",
       "issue_ready",
       "label_list",
+      "owner_for",
+      "owner_list",
+      "owner_set",
       "pace_set",
       "project_list",
       "ritual_attest",
@@ -1489,6 +1492,145 @@
       "inputSchema": {
         "properties": {},
         "title": "label_listArguments",
+        "type": "object"
+      }
+    },
+    "owner_for": {
+      "description": "Say who looks after these files: whose part you are in, before or\nafter you change it.\n\n`builds` and `reviews` have a row for each owner with their files.\n`nobody` lists files no one builds, and `shared` files that two\nbuilders claim equally. Tells nobody and changes nothing.",
+      "inputSchema": {
+        "properties": {
+          "paths": {
+            "description": "Files from the top of the repository, such as the output of `git diff --name-only main...HEAD`.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Paths",
+            "type": "array"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "title": "Project"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "title": "owner_forArguments",
+        "type": "object"
+      }
+    },
+    "owner_list": {
+      "description": "List who looks after what in a project: each owner's rule (the one\nthing they decide), the paths they build and the paths they review.\n\nAn owner is a person or an agent. They have the last word on their\npart, but nobody is locked out of changing it. `here` false: they have\nleft, so nobody looks after that part now. `overlaps` lists paths\ninside another builder's: the more specific one has the file, unless\n`shared`, when both named the same path and one should let go.",
+      "inputSchema": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "title": "Project"
+          }
+        },
+        "title": "owner_listArguments",
+        "type": "object"
+      }
+    },
+    "owner_set": {
+      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
+      "inputSchema": {
+        "properties": {
+          "builds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What they build. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "title": "Builds"
+          },
+          "clear": {
+            "default": false,
+            "description": "They look after nothing here any more.",
+            "title": "Clear",
+            "type": "boolean"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "title": "Project"
+          },
+          "reviews": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What they review when someone else changes it. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "title": "Reviews"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The one thing they decide, in a sentence, such as \"who gets told, and how\". Empty string clears it.",
+            "title": "Rule"
+          },
+          "who": {
+            "description": "Who: a name, an @handle, an email, a user/agent id, or 'me'.",
+            "title": "Who",
+            "type": "string"
+          }
+        },
+        "required": [
+          "who"
+        ],
+        "title": "owner_setArguments",
         "type": "object"
       }
     },

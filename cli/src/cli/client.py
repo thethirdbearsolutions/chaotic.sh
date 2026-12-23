@@ -893,6 +893,18 @@ class Client:
         query = f"?{urlencode({'project_id': project_id})}" if project_id else ""
         return self._request("GET", f"/users/me/quota{query}", timeout=3)
 
+    def get_owners(self, project_id: str) -> list:
+        """Who looks after what in a project (CHT-2454): each one's rule,
+        the paths they build and the paths they review."""
+        return self._request("GET", f"/projects/{project_id}/owners")
+
+    def set_owner(self, project_id: str, user_id: str, **change) -> dict:
+        """`change`: rule, builds, reviews; only what is passed changes."""
+        return self._request("PATCH", f"/projects/{project_id}/owners/{user_id}", change)
+
+    def clear_owner(self, project_id: str, user_id: str) -> None:
+        self._request("DELETE", f"/projects/{project_id}/owners/{user_id}")
+
     def get_pace(self) -> dict:
         """How fast you asked for work to go (CHT-2372)."""
         return self._request("GET", "/users/me/pace")
