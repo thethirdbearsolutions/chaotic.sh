@@ -28,8 +28,8 @@ import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.j
 import { leaseState, leaseChip } from './lease.js';
 import { serverNow } from './server-clock.js';
 import { keepEntryProject } from './url-helpers.js';
+import { LOGBOOK_PAGE } from './page-sizes.js';
 
-const PAGE = 100;
 const PRESENCE_MS = 15 * 1000;
 // A poll this recent counts as listening now: `chaotic await` polls every
 // few seconds while it waits.
@@ -108,7 +108,7 @@ export async function viewLogbook(userId, { push = true } = {}) {
     try {
         [entry, rows, open, seen] = await Promise.all([
             findEntry(team.id, userId),
-            api.getTeamActivities(team.id, 0, PAGE, { userId }),
+            api.getTeamActivities(team.id, 0, LOGBOOK_PAGE, { userId }),
             api.getTeamIssues(team.id, { assignee_id: userId, status: OPEN_STATUSES, limit: 30 }),
             api.getTeamPresence(team.id).catch(() => null),
         ]);
@@ -126,7 +126,7 @@ export async function viewLogbook(userId, { push = true } = {}) {
         return false;
     }
     book = {
-        userId, teamId: team.id, entry, rows: rows || [], done: (rows || []).length < PAGE,
+        userId, teamId: team.id, entry, rows: rows || [], done: (rows || []).length < LOGBOOK_PAGE,
         open: open || [], presence: findPresence(seen, userId), startedAt: seen?.server_started_at || null,
     };
     lastBook = book;
@@ -462,7 +462,7 @@ export async function refresh() {
     let issues;
     try {
         [rows, issues] = await Promise.all([
-            api.getTeamActivities(open.teamId, 0, PAGE, { userId: open.userId }),
+            api.getTeamActivities(open.teamId, 0, LOGBOOK_PAGE, { userId: open.userId }),
             api.getTeamIssues(open.teamId, { assignee_id: open.userId, status: OPEN_STATUSES, limit: 30 }),
         ]);
     } catch {
@@ -486,7 +486,7 @@ async function more() {
     const open = book;
     let rows;
     try {
-        rows = await api.getTeamActivities(open.teamId, open.rows.length, PAGE, { userId: open.userId });
+        rows = await api.getTeamActivities(open.teamId, open.rows.length, LOGBOOK_PAGE, { userId: open.userId });
     } catch {
         // Past the feed's deepest page (or a failure): stop offering more
         // rather than leave a button that does nothing (PR #645 review 9).
@@ -498,7 +498,7 @@ async function more() {
     if (book !== open) return;
     const known = new Set(open.rows.map(r => r.id));
     open.rows.push(...(rows || []).filter(r => !known.has(r.id)));
-    open.done = (rows || []).length < PAGE;
+    open.done = (rows || []).length < LOGBOOK_PAGE;
     redrawStream();
 }
 
