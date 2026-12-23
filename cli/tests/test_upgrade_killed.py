@@ -518,7 +518,9 @@ class TestNoWriteIsLost:
         result, _ = _upgrade(args=(), create_backup=dict(return_value=backup), restore_backup=dict(return_value=False),
                              cleanup_old_backups=dict(return_value=None), run_migrations=dict(return_value=(False, "no")),
                              **_STOPPED)
-        assert "nothing to restore" not in _flat(result.output)
+        output = _flat(result.output)
+        assert "nothing to restore" not in output and "Rolled back" not in output
+        assert "code is back, but its database is not" in output
 
     def test_what_it_keeps_is_not_a_backup(self, database, monkeypatch, tmp_path):
         """CHT-2555: `latest` meant it, and the old version cannot start on it."""

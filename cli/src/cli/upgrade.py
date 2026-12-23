@@ -147,7 +147,9 @@ def _roll_back(
         begun.append(START)  # from here on it may be up, all back or not
     if not ops.service.start_service():
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
-    else:
+    elif checked_out and not restored:
+        console.print("[red]The previous version's code is back, but its database is not: see above.[/red]")
+    elif not checkout_failed:
         console.print("[yellow]Rolled back to previous version.[/yellow]")
     if backup_path is not None and restored:
         console.print("Your data is back as it was before the upgrade. There is nothing to restore.")
