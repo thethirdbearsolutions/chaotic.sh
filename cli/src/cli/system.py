@@ -1938,6 +1938,13 @@ def restore_attachments(archive: Path, store: Path | None = None) -> tuple[int, 
     return restored, skipped
 
 
+def _backup_stamp(backup_path: Path) -> str:
+    """The backup as `--restore` is told to name it: by its timestamp, also
+    because the `chaotic` that runs a printed command can be an older one
+    than the upgrade that printed it (CHT-2445)."""
+    return backup_path.name.removeprefix("chaotic.db.backup-")
+
+
 def list_backups() -> list[Path]:
     """List all backup files, sorted newest first."""
     if not DATA_DIR.exists():
@@ -4436,19 +4443,19 @@ def _roll_back(
                 f"[red]NOT restoring the database backup: the checkout is still on the new code, which "
                 f"would refuse the old schema. Once the previous commit is checked out "
                 f"(git reset --hard {esc(current_commit)} in {esc(SERVER_DIR)}), restore by hand: "
-                f"chaotic system backup --restore {esc(backup_path.name)}[/red]"
+                f"chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
             )
         elif database_in_use(port, host):
             console.print(
                 f"[red]NOT restoring the database backup: something is still running against it"
                 f"{esc(f' (port {port} is in use)' if port is not None else '')}. "
-                f"Stop it, then restore by hand: chaotic system backup --restore {esc(backup_path.name)}[/red]"
+                f"Stop it, then restore by hand: chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
             )
         elif not (stopped and state in _STOPPED_STATES):
             console.print(
                 f"[red]NOT restoring the database backup: the server did not stop cleanly "
                 f"(service state '{esc(state)}'), so it may still have the database open. "
-                f"Stop it, then restore by hand: chaotic system backup --restore {esc(backup_path.name)}[/red]"
+                f"Stop it, then restore by hand: chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
             )
         elif not _keep_what_is_replaced():
             pass  # it said why, and what to do
@@ -4519,7 +4526,7 @@ def _leave_new_version(unfinished: "upgrade_journal.Unfinished", why: str, port:
         console.print(
             "To go back all the same, losing what was written since: 'chaotic system stop', "
             f"'git reset --hard {esc(unfinished.from_commit)}' in {esc(SERVER_DIR)}, 'just sync' there, "
-            f"'chaotic system backup --restore {esc(unfinished.backup.name)}', then 'chaotic system start'.")
+            f"'chaotic system backup --restore {esc(_backup_stamp(unfinished.backup))}', then 'chaotic system start'.")
     console.print("Once there is a newer version, 'chaotic system upgrade' moves on to it "
                   "(with --version origin/<branch> if this server follows a branch).")
     if not start_service():
@@ -4644,7 +4651,7 @@ def _start_after_interrupted_rollback(port: int | None, host: str, backup_path: 
         console.print(
             f"[red]The database may not have been restored. The backup taken before this upgrade is "
             f"{esc(backup_path)}: once the previous version is checked out, restore it with "
-            f"'chaotic system backup --restore {esc(backup_path.name)}'.[/red]"
+            f"'chaotic system backup --restore {esc(_backup_stamp(backup_path))}'.[/red]"
         )
     try:
         if not start_service():
@@ -5559,7 +5566,7 @@ def system_backup(list_mode, restore_timestamp):
         if restore_timestamp == "latest":
             backup_path = backups[0]
         else:
-            # The messages of a failed upgrade name the file (CHT-2445).
+            # Older versions told people to use the file's name (CHT-2445).
             backup_path = get_backup_path(restore_timestamp.removeprefix("chaotic.db.backup-"))
             if not backup_path.exists():
                 console.print(f"[red]Backup not found: {esc(restore_timestamp)}[/red]")

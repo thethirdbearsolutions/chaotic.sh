@@ -315,7 +315,8 @@ class TestAttachmentsBackup:
         assert not old.exists() and not system.attachments_backup_for(old).exists()
         assert new.exists() and system.attachments_backup_for(new).exists()
 
-    def test_the_restore_command_restores_both(self, live_db, store, installed):
+    @pytest.mark.parametrize("prefix", ["", "chaotic.db.backup-"])
+    def test_the_restore_command_restores_both(self, live_db, store, installed, prefix):
         from click.testing import CliRunner
 
         db, writer = live_db
@@ -325,7 +326,7 @@ class TestAttachmentsBackup:
         writer.close()
 
         stamp = backup.name.removeprefix("chaotic.db.backup-")
-        result = CliRunner().invoke(system.system, ["backup", "--restore", stamp])
+        result = CliRunner().invoke(system.system, ["backup", "--restore", prefix + stamp])
 
         assert result.exit_code == 0, result.output
         assert "Database restored" in result.output
@@ -365,6 +366,8 @@ class TestAttachmentsBackup:
                 system._roll_back("a" * 40, backup)
         [command] = re.findall(r"chaotic (system backup --restore [^'\n]*)", capsys.readouterr().out)
         assert _count(db) == 0
+        # An older CLI takes only the timestamp, and may be the one that runs it.
+        assert command.split()[-1] == backup.name.removeprefix("chaotic.db.backup-")
 
         result = CliRunner().invoke(system.system, shlex.split(command)[1:])
 
