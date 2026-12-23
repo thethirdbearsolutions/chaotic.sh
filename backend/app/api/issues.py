@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, status, Query
 from app.auth.access import reads, writes
 from app.auth.actor import is_human_request as actor_is_human_request
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
+from app.api.errors import error_body
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
@@ -29,6 +30,9 @@ from app.schemas.issue import (
     IssueUpdateResponse,
     ParentPrompt,
     OpenChildrenWarning,
+    IssueBatchRequest,
+    IssueBatchResponse,
+    IssueChangeResult,
     IssueBatchUpdate,
     AddLabelRequest,
     IssueCommentCreate,
@@ -1007,6 +1011,40 @@ async def search_issues(
     wanted = statuses or ([issue_status] if issue_status else None)
     issues = await issue_lists.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
     return await issues_to_responses(issues)
+
+
+@router.post("/batch", response_model=IssueBatchResponse)
+@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify", "ritual.attest", "ritual.approve")
+@idempotent
+async def change_issues(batch: IssueBatchRequest, current_user: CurrentUser) -> IssueBatchResponse:
+    """Change many tickets in one call, each with an answer of its own
+    (CHT-2551).
+
+    Each change is what ``PATCH /issues/{id}`` takes, done in the order
+    sent, and is saved or refused by itself: the answer is 200 even when
+    every one was refused. So closing many can go over the sprint's
+    budget partway, and the rest are then refused as sprint_in_arrears.
+
+    An error for the call itself (a 422 for a malformed change, a 503
+    from a busy server) means that none of them was saved. With an
+    ``Idempotency-Key`` the whole answer is kept, refusals included: to
+    try the refused ones again, send them with a new key.
+    """
+    results = []
+    # One transaction: it stands in line once, and a failure on the way
+    # leaves nothing half done.
+    async with atomic():
+        for change in batch.changes:
+            try:
+                saved = await update_issue(change.issue_id, change.update, current_user)
+                results.append(IssueChangeResult(issue_id=change.issue_id, saved=True, status=200, issue=saved))
+            except HTTPException as e:
+                if e.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                    raise
+                results.append(IssueChangeResult(
+                    issue_id=change.issue_id, saved=False, status=e.status_code, **error_body(e.status_code, e.detail),
+                ))
+    return IssueBatchResponse(results=results)
 
 
 @router.post("/batch-update", response_model=list[IssueResponse])

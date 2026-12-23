@@ -1,6 +1,6 @@
 """Issue schemas."""
 from datetime import datetime
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.partial import PartialUpdate
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType, IssueRelationType
@@ -219,6 +219,57 @@ class IssueUpdateResponse(IssueResponse):
     attested: list[str] | None = None
     # Those of them a person has still to approve.
     awaiting_approval: list[str] | None = None
+
+
+# How many tickets one POST /issues/batch may change: they are one
+# transaction, and every other writer waits for it (CHT-2551).
+MAX_BATCH_CHANGES = 50
+
+
+class IssueChange(BaseModel):
+    """One ticket, and what PATCH /issues/{id} would be sent for it."""
+
+    issue_id: str
+    update: IssueUpdate
+
+
+class IssueBatchRequest(BaseModel):
+    """POST /issues/batch (CHT-2551)."""
+
+    changes: list[IssueChange] = Field(min_length=1, max_length=MAX_BATCH_CHANGES)
+
+    @field_validator("changes")
+    @classmethod
+    def _each_ticket_once(cls, changes):
+        if len({c.issue_id for c in changes}) != len(changes):
+            raise ValueError("Name each ticket once")
+        return changes
+
+
+class ApiError(BaseModel):
+    """What `error` is on every error under /api (ADR-0010)."""
+
+    message: str
+    error_code: str
+
+
+class IssueChangeResult(BaseModel):
+    """What became of one change: the ticket if it was saved, or the
+    refusal PATCH would have answered: its status, and both parts of its
+    body."""
+
+    issue_id: str
+    saved: bool
+    issue: IssueUpdateResponse | None = None
+    status: int  # as PATCH answers: 200 when saved
+    detail: Any = None
+    error: ApiError | None = None
+
+
+class IssueBatchResponse(BaseModel):
+    """One result for each change, in the order they were sent."""
+
+    results: list[IssueChangeResult]
 
 
 class IssueCommentCreate(BaseModel):
