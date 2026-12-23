@@ -150,6 +150,8 @@ describe('what is in your hands', () => {
     it('has your tickets in review last, and brings one back when somebody else writes, or it moves', () => {
         const i = issue({ assignee_id: 'ada', status: 'in_review' }), on = issue({ assignee_id: 'ada', status: 'in_progress' }), gone = away(...desk(world([i])));
         expect(desk(world([i, on])).map((l) => [l.id, l.line])).toEqual([[on.id, 'You are on this'], [i.id, 'In review']]);
+        const given = issue({ assignee_id: 'ada', updated_at: h(9) });
+        expect(desk(world([i, given], { inbox: [entry('assignment', given)] })).map((l) => l.id)).toEqual([given.id, i.id]);
         expect(desk(world([i], { away: gone }))).toEqual([]);
         expect(desk(world([i], { away: gone, comments: [said(i, 'ada', 'mine', h(-1))] }))).toEqual([]);
         expect(desk(world([i], { away: gone, comments: [said(i, 'bob', 'older')] }))).toEqual([]);
@@ -180,6 +182,12 @@ describe('what is worth a look', () => {
         expect(desk(world([i, issue({ creator_id: 'wren', created_at: h(1) })]))).toEqual([]);
         expect(desk(world([i], { comments: [said(i, 'ada', 'are you there')] }))).toMatchObject([{ kind: 'quiet' }]);
     });
+    it('gives an agent its time with a ticket that was made for it', () => {
+        const i = quiet({ created_at: h(0.1), updated_at: h(0.1) }), known = (x: Issue, ...all: Activity[]) => world([x], { activity: new Map([[x.id, all]]) });
+        expect(desk(known(i, did('ada', 'created', h(0.1))))).toEqual([]);
+        expect(desk(known({ ...i, created_at: h(5), updated_at: h(5) }, did('ada', 'created', h(5))))).toMatchObject([{ kind: 'quiet', line: 'Nothing from Wren for 5 hours' }]);
+        expect(desk({ ...known(i, did('ada', 'created', h(0.1))), comments: new Map([['x', [said(i, 'wren', 'bye', h(7))]]]) })).toEqual([]);
+    });
     it('says nothing of quiet where it couldn’t have heard', () => {
         const i = quiet({ updated_at: h(30) });
         expect(desk(world([i], { heard: h(1) }))).toEqual([]);
@@ -197,6 +205,13 @@ describe('what is worth a look', () => {
         expect(life(w(own)).ask).toEqual([]);
         expect(desk(w(own, did('wren', 'labeled', h(1))))).toEqual([]);
         expect(desk(w(own, did('ada', 'assigned', h(1), 'wren')))).toEqual([]);
+        // It moved: the clock starts again, whoever moved it.
+        expect(desk(w(own, did('ada', 'status_changed', h(1))))).toEqual([]);
+        // Changed again since we asked: it may have been the agent.
+        expect(desk(world([{ ...i, updated_at: h(0.5) }], { activity: new Map([[i.id, [own, did('ada', 'priority_changed', h(1))]]]) }))).toEqual([]);
+        // Nothing to ask where nobody is working, or the last change is long ago anyway.
+        expect(life(world([{ ...i, status: 'todo' }])).ask).toEqual([]);
+        expect(life(world([{ ...i, updated_at: h(6) }])).ask).toEqual([]);
         // No need to ask about an agent we've heard from.
         expect(life(world([i], { comments: [said(i, 'wren', 'here')] })).ask).toEqual([]);
     });

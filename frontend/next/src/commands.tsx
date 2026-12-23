@@ -5,7 +5,7 @@
 import { flushSync } from 'react-dom';
 import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo } from './desk.ts';
-import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, swapped, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
@@ -19,7 +19,8 @@ export function targets(): string[] {
     const w = where();
     if (w.view === 'issue') { const i = issueOf(w.key!); return i ? [i.id] : []; }
     const p = at();
-    if (p.picked.size) return [...p.picked];
+    // Looking at one, that's the one you mean.
+    if (p.picked.size && !screen.peek) return [...p.picked];
     return p.focus && data.issues.has(p.focus) ? [p.focus] : [];
 }
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
@@ -144,8 +145,8 @@ export function decision(): { kind: 'approval' | 'triage'; issue: Issue } | null
 /** Not a new ticket any more: somebody has started on it, say. */
 const placed = () => { const on = targets().some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
 const line = () => (where().view === 'desk' ? data.desk.find((l) => l.id === at().focus) : undefined), stopped = () => line()?.kind === 'stopped';
-/** The line under your eyes was replaced a moment ago, and the key was meant for the one before. */
-const startled = () => { const is = Date.now() - (at().swapped ?? 0) < 800; if (is) toast('The desk just changed', { detail: 'Nothing was decided. Look again, then press it once more.' }); return is; };
+/** What was in front of you was replaced a moment ago, and the key was meant for the one before. */
+const startled = () => { const is = swapped(); if (is) toast('This changed just now', { detail: 'Nothing was decided. Look again, then press it once more.' }); return is; };
 const first = () => {
     if (startled()) return;
     if (stopped()) return void closeSprint(line()!.sprint!);
@@ -188,7 +189,7 @@ export function putAway() {
     if (l.kind === 'approve') return void toast('This one stays', { detail: `It waits for an answer. ${keyOf('first')} approves it, ${keyOf('second')} sends it back.` });
     if (l.kind === 'stopped') return void toast('This one stays', { detail: 'Nothing in the project can finish until the sprint is closed.' });
     p.hold = null;
-    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.asides);
+    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.asides, l.news);
 }
 /** A line about several tickets opens on the first, and J goes on through them. */
 function openLine() {
@@ -350,6 +351,12 @@ let chord = '', chordTimer = 0;
 let field: HTMLElement | null = null, typedAt = 0;
 /** The mouse was used: whatever closed, closed on purpose. */
 export const onPointer = () => { field = null; };
+/**
+ * The mouse leaves no focus behind on a button: you may be somewhere else when you
+ * next press Enter or Space, and it would press that button again. A dialog keeps
+ * it, for its own keys.
+ */
+export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a') && !el.closest('[role=dialog]')) el.blur(); };
 export function onKey(e: KeyboardEvent) {
     if (['Shift', 'Meta', 'Control', 'Alt'].includes(e.key) || e.isComposing) return;
     const el = e.target as HTMLElement;
@@ -367,7 +374,7 @@ export function onKey(e: KeyboardEvent) {
     else field = null;
     if (screen.menu || screen.prompt) return;
     if (typing && !(mod && !['mod+z', 'mod+shift+z', 'mod+a', 'mod+i', 'mod+backspace'].includes(key))) return;
-    // A button or link you have tabbed to keeps its own Enter and Space. A line you clicked doesn't: you may have moved on.
+    // A button or link you have tabbed to keeps its own Enter and Space.
     if ((key === 'enter' || key === 'space') && el.closest('button, a') && !el.closest('[role=option]') && el.matches(':focus-visible')) return;
     const full = chord ? `${chord} ${key}` : key;
     chord = '';

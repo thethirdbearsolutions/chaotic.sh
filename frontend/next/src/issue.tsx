@@ -6,7 +6,7 @@ import { byName, type Line } from './desk.ts';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
-import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon } from './ui.tsx';
+import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useInFront } from './ui.tsx';
 import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
 
 const run = (id: string) => { const next = COMMANDS.find((c) => c.id === id)!.run(); if (next) show(next); };
@@ -29,8 +29,11 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && byName(data.people, wants.requested_by_name, i.assignee_id);
     const over = kids.filter((k) => !isOpen(k)).length;
     useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
+    const whole = useRef<HTMLElement>(null);
+    const what = `${same}/${wants?.ritual_id ?? ''}`;
+    useInFront(whole, what);
     return (
-        <article className="issue" aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
+        <article className="issue" ref={whole} data-what={what} aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
             <div className="scroll" ref={scroller}>
                 <div className="page">
                     {!desk && i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
@@ -76,7 +79,7 @@ function Title({ issue: i }: { issue: Issue }) {
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
 export const Choice = ({ yes, no, children }: { yes: string; no?: string; children?: React.ReactNode }) => (
     <section className="decide" aria-label="Your decision">{children}
-        <footer><button className="main" onClick={() => run('first')}>{yes} <Keys k="1" /></button>{no && <button onClick={() => run('second')}>{no} <Keys k="2" /></button>}</footer>
+        <footer><button className="main" onClick={once(() => run('first'))}>{yes} <Keys k="1" /></button>{no && <button onClick={once(() => run('second'))}>{no} <Keys k="2" /></button>}</footer>
     </section>
 );
 function Place({ issue: i }: { issue: Issue }) {

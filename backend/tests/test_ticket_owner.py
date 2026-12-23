@@ -138,12 +138,12 @@ async def test_a_move_says_which_tickets_lose_their_owner(
 async def test_an_owner_is_not_set_on_a_ticket_that_moves_meanwhile(
     client, auth_headers, create, owners, test_team, monkeypatch,
 ):
-    from app.api import issues as api
+    from app.services import issue_pointers
 
     other = (await client.post(
         f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
     ticket = (await create()).json()
-    checked = api._validate_owner
+    checked = issue_pointers.owner
 
     async def then_move(*args):
         await checked(*args)
@@ -151,7 +151,7 @@ async def test_an_owner_is_not_set_on_a_ticket_that_moves_meanwhile(
             f"/api/issues/{ticket['id']}/move", headers=auth_headers, json={"project_id": other["id"]})
         assert r.status_code == 200, r.text
 
-    monkeypatch.setattr(api, "_validate_owner", then_move)
+    monkeypatch.setattr(issue_pointers, "owner", then_move)
     r = await client.patch(f"/api/issues/{ticket['id']}", headers=auth_headers, json={"owner_id": owners.id})
     assert r.status_code == 400 and "moved" in r.json()["detail"]
     assert (await OxydeIssue.objects.get(id=ticket["id"])).owner_id is None

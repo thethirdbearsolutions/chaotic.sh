@@ -229,7 +229,7 @@ class TestStart:
         await claim_leases.release_expired_leases(project_id=test_project.id)
 
     async def test_its_holder_can_take_it_up_again_after_a_lapse(
-        self, client, auth_headers, agent_headers, test_project, configure, held, ready,
+        self, client, auth_headers, agent_headers, test_project, configure, held, ready, user2_in_team,
     ):
         """And nobody else can, not by taking it over either. Each is
         offered it exactly when their start is let through (CHT-2547)."""
@@ -241,11 +241,11 @@ class TestStart:
             assert await ready(f"teams/{test_project.team_id}", **{shown: True}) == {"held"}
             assert await ready(headers=agent_headers, **{shown: True}) == set()
         assert await ready() == set()
-        for change in ({}, {"assignee_id": "someone-else"}):
+        for change in ({}, {"assignee_id": user2_in_team.id}):
             issue = await OxydeIssue.objects.get(id=held.id)
             with pytest.raises(LabelNotReadyError):
                 await IssueService().update(
-                    issue, IssueUpdate(status=IssueStatus.IN_PROGRESS, **change), user_id="someone-else")
+                    issue, IssueUpdate(status=IssueStatus.IN_PROGRESS, **change), user_id=user2_in_team.id)
         r = await client.patch(f"/api/issues/{held.id}", headers=auth_headers, json={"status": "in_progress"})
         assert r.status_code == 200, r.text
 

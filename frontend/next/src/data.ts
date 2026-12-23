@@ -142,9 +142,9 @@ const entry: Kind<Entry> = {
 /** What you've put away that the server knows nothing of. It's kept in this browser, and undone like anything else. */
 const aside: Kind<Aside> = {
     once: true, read: null, touched: null,
-    async send(c, { away }) {
+    async send(c, { away, news }) {
         const kept = asides().filter((a) => a.id !== c.ref);
-        localStorage.setItem(ASIDE + data.me, JSON.stringify(away ? [...kept, { id: c.ref, away, at: now() }] : kept));
+        localStorage.setItem(ASIDE + data.me, JSON.stringify(away ? [...kept, { id: c.ref, away, at: now(), news }] : kept));
         return null;
     },
 };
@@ -191,7 +191,7 @@ export const data = {
     /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
     get decides() { const i = data.people.get(data.me); return !!i && !i.is_agent && (i.role === 'owner' || i.role === 'admin'); },
     /** When you were last here, before this time. */ since: new Date(Date.now() - 864e5).toISOString(),
-    get away() { return derive('away', () => new Map([...views.aside.view.values()].filter((a) => a.away).map((a) => [a.id, a.at]))); },
+    get away() { return derive('away', () => new Map([...views.aside.view.values()].filter((a) => a.away).map((a) => [a.id, a.news ?? a.at]))); },
     /** Tickets whose history would tell whether an agent has gone quiet. */
     get doubts() { return derive('doubts', () => life(data).ask); },
     get desk() { return derive('desk', () => desk(data)); },
@@ -650,9 +650,9 @@ export function decide(id: string, a: Approval, yes: boolean, note: string) {
     act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null } }]);
 }
 /** Take a line off the desk: its notices, and what else it's about until that changes. */
-export function archive(entries: Entry[], label: string, asides: string[] = []) {
+export function archive(entries: Entry[], label: string, asides: string[] = [], news?: string) {
     for (const id of asides) changes.take('aside', { id, away: false, at: now() });
-    return act(label, [...entries.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() } })), ...asides.map((ref) => ({ kind: 'aside', ref, set: { away: true } }))]);
+    return act(label, [...entries.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() } })), ...asides.map((ref) => ({ kind: 'aside', ref, set: { away: true, news } }))]);
 }
 export function markRead(entries: Entry[]) {
     changes.act('read', entries.filter((e) => !e.read_at).map((e) => ({ kind: 'entry', ref: e.id, set: { read_at: now() } })), { forget: true });

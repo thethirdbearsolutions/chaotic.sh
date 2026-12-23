@@ -1,7 +1,7 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { changed, data, dismiss, gate, toasts, undo } from './data.ts';
-import { screen, show, type Item, type MenuSpec } from './screen.ts';
+import { inFront, screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { day, priorityName, statusName } from './words.ts';
 
@@ -91,6 +91,21 @@ export function rank(items: Item[], q: string) {
         return { item, n, s: label === w ? 9 : label.startsWith(w) ? 7 : ` ${label}`.includes(` ${w}`) ? 5 : words.every((x) => ` ${text}`.includes(` ${x}`)) ? 3 : 1 };
     }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).map((x) => x.item);
 }
+/**
+ * This is about `what` now. A button in it that you pressed by keyboard lets go
+ * when that changes, or the next Enter would press it for something you haven't seen.
+ */
+export function useInFront(ref: React.RefObject<HTMLElement | null>, what: string) {
+    const was = useRef(what);
+    useLayoutEffect(() => {
+        inFront(what);
+        const el = document.activeElement as HTMLElement | null;
+        if (was.current !== what && el && ref.current?.contains(el) && !el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el.blur();
+        was.current = what;
+    }, [what]);
+}
+/** The second click of a double one: by then it may be about the next thing. */
+export const once = (run: () => void) => (e: React.MouseEvent<HTMLElement>) => { if (e.detail < 2) run(); else e.currentTarget.blur(); };
 /** Tab goes round inside a dialog, and not to what lies behind it. */
 export function within(e: React.KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Tab' || e.defaultPrevented) return;
@@ -103,7 +118,10 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
     const items = useMemo(() => { const all = spec.items(q); return spec.ranked ? all : rank(all, q); }, [spec, q, version]);
     // Focus goes back to where it was, so the next key lands where you expect.
-    useLayoutEffect(() => { const was = document.activeElement as HTMLElement | null; return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body) was.focus(); }); }, []);
+    useLayoutEffect(() => {
+        const was = document.activeElement as HTMLElement | null, on = () => was?.closest<HTMLElement>('.issue')?.dataset.what, then = on();
+        return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body && on() === then) was.focus(); });
+    }, []);
     useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
     useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, items]);
     const found = spec.list && q.trim() ? spec.list.count(q) : 0;
@@ -131,7 +149,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const style: React.CSSProperties = r && !spec.wide ? { left: Math.max(8, Math.min(r.left, innerWidth - w - 8)), width: w, ...(r.bottom > innerHeight * 0.6 ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) } : { left: `calc(50% - ${(spec.wide ? 640 : 480) / 2}px)`, width: spec.wide ? 640 : 480, top: '16vh' };
     let section: string | undefined;
     return (
-        <div className="veil" data-clear={!!r || undefined} onMouseDown={() => show(null)}>
+        <div className="veil" data-clear={!!r || undefined} onMouseDown={once(() => show(null))}>
             <div className="menu float" ref={box} style={style} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={spec.hint}>
                 {spec.about && <div className="about"><span>{spec.about}</span></div>}
                 <input ref={input} value={q} placeholder={spec.hint} spellCheck={false} role="combobox" aria-expanded="true" aria-controls="menu-items" aria-activedescendant={items[at] && `item-${at}`} onKeyDown={key}
