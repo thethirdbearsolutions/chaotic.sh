@@ -1,0 +1,28 @@
+export type Status = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | 'canceled';
+export type Priority = 'no_priority' | 'urgent' | 'high' | 'medium' | 'low';
+export type Kind = 'task' | 'bug' | 'feature' | 'chore' | 'docs' | 'tech_debt' | 'refactor' | 'epic';
+
+export interface Label { id: string; name: string; color: string }
+export interface Issue {
+    id: string; project_id: string; identifier: string; number: number; title: string; description: string | null;
+    status: Status; priority: Priority; issue_type: Kind; estimate: number | null; assignee_id: string | null;
+    creator_id: string | null; creator_name: string | null; sprint_id: string | null; parent_id: string | null;
+    labels: Label[]; created_at: string; updated_at: string; completed_at: string | null;
+}
+export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; owner_name: string | null; avatar_url: string | null }
+export interface Project { id: string; key: string; name: string; color: string }
+export interface Sprint { id: string; project_id: string; name: string; status: 'planned' | 'active' | 'completed'; budget: number | null; points_spent: number; limbo: boolean; activated_at: string | null; /** Closed here, and not on the server yet. */ closing?: boolean }
+export interface Comment { id: string; issue_id: string; author_id: string | null; author_name: string | null; content: string; created_at: string; unsent?: boolean }
+export interface Activity { id: string; user_id: string | null; user_name: string | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
+export interface Relation { id: string; issue_id: string; related_issue_id: string; relation_type: string; related_issue_identifier: string; direction: string }
+export interface Entry {
+    id: string; kind: string; issue_id: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null;
+    title: string; body: string | null; created_at: string; read_at: string | null; archived_at: string | null; state: string;
+}
+export interface Approval {
+    ritual_id: string; ritual_name: string; ritual_prompt: string; trigger: string; approval_mode: 'review' | 'gate';
+    requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;
+}
+/** Work waiting for approval, and what you said to it. */
+export interface Decision extends Approval { id: string; issue_id: string; verdict: string | null; note: string | null }
+export type Patch = Partial<Pick<Issue, 'title' | 'description' | 'status' | 'priority' | 'issue_type' | 'estimate' | 'assignee_id' | 'sprint_id' | 'parent_id'>> & { label_ids?: string[] };

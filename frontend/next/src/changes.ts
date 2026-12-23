@@ -35,8 +35,8 @@ export interface Kind<T = any> {
     twin?(thing: T, body: Fields): boolean;
     /** Fields somebody writes. Refused, they're kept; they never go over somebody else's. */
     words?: string[];
-    /** The server can't take this back. It shows at once, and goes out this many milliseconds later. */
-    hold?: number;
+    /** The server can't take this back. It shows at once, and goes out this many milliseconds later; 0 is at once. */
+    hold?: number | ((to: Fields) => number | undefined);
     /** Who has worked on it since it was made, if anyone: then undo won't delete it. */
     touched?(ref: string): Promise<string | null>;
     /** Who last changed this field, to say so by name. */
@@ -131,6 +131,7 @@ const flat = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 
 export const same = (a: unknown, b: unknown) => flat(a) === flat(b);
 /** Times from the server, compared as text: "…00Z" comes before "…00.5Z". */
 const older = (a: string, b: string) => a.replace('Z', '') < b.replace('Z', '');
+const holdOf = (k: Kind, to: Fields) => (typeof k.hold === 'function' ? k.hold(to) : k.hold);
 const list = (v: unknown) => (Array.isArray(v) ? v : []) as unknown[];
 
 export function createChanges(o: Options) {
@@ -275,7 +276,7 @@ export function createChanges(o: Options) {
         if (s && --s.open === 0) s.settle();
     }
     const blank = (step: Step, kind: string, ref: string, does: Change['does'], to: Fields, was: Fields, line?: string): Change =>
-        ({ id: uid(), key: uid(), kind, ref, does, to, was, line: line ?? name(kind, ref), step: step.id, made: Date.now(), due: Date.now() + (o.kinds[kind].hold ?? 0), state: 'waiting' });
+        ({ id: uid(), key: uid(), kind, ref, does, to, was, line: line ?? name(kind, ref), step: step.id, made: Date.now(), due: Date.now() + (holdOf(o.kinds[kind], to) ?? 0), state: 'waiting' });
 
     /**
      * Do something: one step, however many things it touches. Null when it
@@ -532,7 +533,7 @@ export function createChanges(o: Options) {
         const step = begin(from.label, way), out: Change[] = [], quiet: Left[] = [];
         all(() => {
             for (const c of [...from.changes].reverse()) {
-                const live = log.includes(c), hold = o.kinds[c.kind].hold, never = neverSent.has(c);
+                const live = log.includes(c), hold = holdOf(o.kinds[c.kind], c.to), never = neverSent.has(c);
                 c.ref = real(c.ref);
                 const back = blank(step, c.kind, c.ref, c.does === 'set' ? 'set' : c.does === 'make' ? 'drop' : 'make', c.does === 'set' ? { ...c.was } : c.to, c.does === 'set' ? { ...c.to } : {}, c.line);
                 back.undoes = true;
@@ -541,7 +542,7 @@ export function createChanges(o: Options) {
                     rebase(c); remove(c); neverSent.add(back); step.changes.push(back);
                     continue;
                 }
-                if (hold && !never) { quiet.push({ change: c, reason: 'final' }); continue; }
+                if (hold !== undefined && !never) { quiet.push({ change: c, reason: 'final' }); continue; }
                 if (back.does === 'make') {
                     back.ref = `new:${uid()}`; back.undoes = false;
                     if (!isNew(c.ref) || never) renamed.set(c.ref, back.ref);
