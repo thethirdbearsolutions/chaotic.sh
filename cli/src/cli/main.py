@@ -15,8 +15,7 @@ from rich.panel import Panel
 from .config import (
     load_local_config,
     set_token, get_token, set_api_url, get_api_url, get_web_url,
-    get_current_team, set_current_team,
-    get_current_project, set_current_project,
+    set_current_team, set_current_project,
     get_api_key, set_api_key, find_local_config, get_local_config_path,
     load_config, get_global_config_file, DEFAULT_PORT,
     set_profile, get_effective_profile,
@@ -33,10 +32,15 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
     get_profile, list_profiles, non_file_profiles, profile_loads, ProfileError,
     not_a_file_error,
 )
-from chaotic_mcp_tools import lookup, names
+from .scope import get_current_team, get_current_project, default_team, default_project, need_project
+# The command modules' too, through cli.main (see above).
+from .scope import (  # noqa: F401
+    ScopedProjectGone, ScopeError, key_project, resolve_project, resolve_project_id, usable_project,
+)
+from chaotic_mcp_tools import names
 from chaotic_mcp_tools.errors import code_for_status
 
-from . import __version__
+from . import __version__, scope as _scope
 from .client import client, APIError
 from .system import system
 from .markup import esc, link_text
@@ -127,212 +131,11 @@ def require_auth(f):
     return wrapper
 
 
-def _as_configured() -> bool:
-    """Whether scope lookups go with the configured key itself: yes,
-    except when a proxy supplies the registrar key (CHT-1906), when the
-    session identity, an agent in the registrar's team, answers them."""
-    from cli import session_identity
-
-    return session_identity.proxied_ref() is None
-
-
-def _team_options(teams: list) -> str:
-    return ", ".join(f"{t.get('name')} ({t.get('key')})" for t in teams)
-
-
-def resolve_env_team() -> str:
-    """The team CHAOTIC_TEAM names (an id, key or name), looked up once
-    per process with the key the default team is asked with, and
-    recorded so get_current_team answers it (CHT-1950)."""
-    from . import config
-
-    value = config.env_team()
-    teams = client.get_teams(as_configured=_as_configured()) or []
-    lowered = value.lower()
-    for field in ("id", "key", "name"):
-        matches = [t for t in teams if (t.get(field) or "").lower() == lowered]
-        if len(matches) == 1:
-            config.set_env_team(matches[0]["id"])
-            return matches[0]["id"]
-    seen = f" Teams this key can see: {_team_options(teams)}." if teams else ""
-    raise click.ClickException(
-        f"{config.TEAM_ENV}={value!r} matches no single team.{seen} Set it to a team key, or unset it."
-    )
-
-
-def resolve_env_project() -> str:
-    """The project CHAOTIC_PROJECT names (an id, key or name), in the
-    current team (CHT-1950), or with none in the default one, which it
-    helps to choose (CHT-2214)."""
-    from . import config
-
-    value = config.env_project()
-    if not get_current_team():
-        default_team()
-        known = config.known_env_project()
-        if known:
-            return known
-    try:
-        project = resolve_project(value)
-    except click.ClickException as exc:
-        raise click.ClickException(f"{config.PROJECT_ENV}={value!r}: {exc.format_message()}") from exc
-    config.set_env_project(project["id"])
-    return project["id"]
-
-
-class ScopedProjectGone(click.ClickException):
-    """The project this key is scoped to has been deleted (CHT-1950).
-    Team-wide commands still run; one that needs a project says this
-    rather than "No project selected" (CHT-1986). `--json` gives it
-    `error_code: scoped_project_gone`."""
-
-    error_code = "scoped_project_gone"
-
-    def __init__(self):
-        from . import config
-
-        super().__init__(config.PROJECT_SCOPE_GONE)
-
-
-def key_project(timeout: float | None = None) -> dict | None:
-    """The project the key is confined to when it is a project-scoped
-    agent's (a session identity registered by one inherits it), else
-    None; asked once per process, for the CLI and the stdio MCP server
-    alike (CHT-1690, CHT-1950). A project that no longer exists says so;
-    other failures raise and are asked again next time. `timeout`, when
-    given, bounds each request it makes."""
-    from . import config
-
-    slot = config._team_slot(get_api_url(), config.lookup_credential() or "")
-    if slot in config._key_projects:
-        return config._key_projects[slot]
-    limit = {"timeout": timeout} if timeout is not None else {}
-    # The /auth/me `status` already made for the same identity (CHT-1954).
-    me = config._known_me.get(slot) or client.get_me(as_configured=_as_configured(), **limit) or {}
-    project = None
-    if me.get("is_agent") and me.get("agent_project_id"):
-        try:
-            project = client.get_project(me["agent_project_id"], **limit)
-        except APIError as exc:
-            if getattr(exc, "status_code", None) == 404:
-                raise ScopedProjectGone() from exc
-            raise
-    config._key_projects[slot] = project
-    return project
-
-
-def _key_project(timeout: float | None = None) -> dict | None:
-    """key_project, with a failed lookup (5xx, network) counted as "not
-    project-scoped" for this call. A deleted project still says so."""
-    try:
-        return key_project(timeout)
-    except (APIError, httpx.HTTPError):
-        return None
-
-
-class NoTeamToDefault(click.ClickException):
-    """The key sees no team at all, so there is none to default to.
-    `status` shows it as a plain "No team selected" (CHT-1954)."""
-
-    def __init__(self):
-        super().__init__(
-            "No team selected. Run 'chaotic team list' to see available teams, "
-            "or 'chaotic quickstart' if you don't have one yet."
-        )
-
-
-def default_team() -> str:
-    """The team to use when none is configured (CHT-1950): what
-    CHAOTIC_TEAM names, else the key's only team (as `chaotic mcp` does,
-    CHT-1687), else, of several, the one with the project CHAOTIC_PROJECT
-    names (CHT-2214). Kept for this process only, never written to a
-    config file. No team, or no way to choose, is an error that says what
-    to run."""
-    from . import config
-
-    if config.env_team():
-        return resolve_env_team()
-    teams = config.accessible_teams(
-        get_api_url(), config.lookup_credential() or "",
-        functools.partial(client.get_teams, as_configured=_as_configured()),
-    ) or []
-    if len(teams) == 1:
-        config.set_process_team(teams[0]["id"])
-        return teams[0]["id"]
-    if not teams:
-        # The server lists an agent's own team, a project-scoped one's
-        # included, so none means no team to default to, as for `chaotic
-        # mcp`.
-        raise NoTeamToDefault()
-    if config.env_project():
-        return _team_of_env_project(teams)
-    raise click.ClickException(
-        f"No team selected, and this key has access to several teams ({_team_options(teams)}). "
-        f"Run 'chaotic team use <key>', or set {config.TEAM_ENV}=<key>."
-    )
-
-
-def _team_of_env_project(teams: list) -> str:
-    """The one of `teams` that has the project CHAOTIC_PROJECT names, an
-    id before a key before a name, as resolve_project has it; kept for
-    this process with the project. A team that will not list its projects
-    to this key is passed over."""
-    from . import config
-
-    value = config.env_project()
-    lowered = value.lower()
-    projects = []
-    for team in teams:
-        try:
-            rows = client.get_projects(team["id"], limit=1000, as_configured=_as_configured()) or []
-        except APIError as exc:
-            if getattr(exc, "status_code", None) not in (403, 404):
-                raise
-            continue
-        projects += [(team, project) for project in rows]
-    for field in ("id", "key", "name"):
-        matches = [(t, p) for t, p in projects if (p.get(field) or "").lower() == lowered]
-        found = {t["id"]: t for t, _ in matches}
-        if len(found) == 1:
-            team_id = next(iter(found))
-            config.set_env_project_team(team_id)
-            if len(matches) == 1:
-                config.set_env_project(matches[0][1]["id"])
-            return team_id
-        if found:
-            raise click.ClickException(
-                f"{config.PROJECT_ENV}={value!r} is in several teams: {_team_options(list(found.values()))}. "
-                f"Set {config.TEAM_ENV}=<key> too."
-            )
-    raise click.ClickException(
-        f"{config.PROJECT_ENV}={value!r} matches no project in the teams this key can see "
-        f"({_team_options(teams)}). Set it to a project key, or unset it."
-    )
-
-
-def default_project() -> str | None:
-    """The project to use when none is configured (CHT-1950): what
-    CHAOTIC_PROJECT names, else a project-scoped key's own project when
-    it is in the current team. None when neither applies."""
-    from . import config
-
-    if config.env_project():
-        return resolve_env_project()
-    project = _key_project()
-    if project and project.get("team_id") == get_current_team():
-        config.set_process_project(project["id"])
-        return project["id"]
-    return None
-
-
 def warn_env_override(kind: str) -> None:
     """After `team use` / `project use` (and create, which switch too):
     say so when CHAOTIC_TEAM / CHAOTIC_PROJECT is set, since it overrides
     the config file just written (CHT-1953)."""
-    from . import config
-
-    name, value = ((config.TEAM_ENV, config.env_team()) if kind == "team"
-                   else (config.PROJECT_ENV, config.env_project()))
+    name, value = _scope.variable(kind)
     if value:
         console.print(
             f"[yellow]Warning: {esc(name)}={esc(value)} is set and overrides this, so it takes effect "
@@ -387,106 +190,17 @@ def server_markup() -> str:
     return f"{esc(url)} [dim]({esc(text)})[/dim]"
 
 
-def _register_env_resolvers() -> None:
-    """Let config's getters resolve CHAOTIC_TEAM / CHAOTIC_PROJECT on
-    first use (CHT-1950), through this module's names so a patched
-    client applies."""
-    from . import config
-
-    config.set_env_resolvers(lambda: resolve_env_team(), lambda: resolve_env_project(), lambda: default_team())
-
-
-_register_env_resolvers()
-
-
 def _defaulting(fn):
     """Run a default-scope lookup with handle_error's reporting: it runs
     in require_team/require_project, outside the command's own."""
     return handle_error(fn)()
 
 
-def wants_default_project() -> bool:
-    """Whether require_team looks up the default project: when the
-    environment names a team or project, or no config file names a team.
-    Shared with `chaotic status` (CHT-1954), so the two cannot drift."""
-    from . import config
-
-    return bool(config.env_project() or config.env_team() or not load_config().get("current_team"))
-
-
-def _default_scope() -> None:
-    """require_team's lookups. The getters resolve CHAOTIC_TEAM /
-    CHAOTIC_PROJECT themselves; this adds the key's defaults. The
-    project is looked up when the environment names a team or project,
-    or no config file names a team, since many commands read the project
-    without requiring it. `chaotic status` (effective_scope) makes the
-    same lookups one step at a time, so it can stop at the first server
-    that does not answer (CHT-1954)."""
-
-    if not get_current_team():
-        default_team()
-    if not get_current_project() and wants_default_project():
-        try:
-            default_project()
-        except ScopedProjectGone:
-            # Commands that need a project say so (require_project,
-            # no_project_error); team-only ones still run. Nothing else
-            # is swallowed (CHT-1986).
-            pass
-
-
-# How long no_project_error waits on the server to refine its message: a
-# local "no project" error should not wait out READ_TIMEOUT (CHT-1986).
-SCOPE_PROBE_TIMEOUT = 2.0
-
-
-def _may_be_scoped_agent() -> bool:
-    """Whether the caller could be a project-scoped agent, as far as is
-    known without a request: not when this process already knows the
-    key's scope (key_project's memo, status's /auth/me), nor for a
-    person's login token (agents sign in only with API keys)."""
-    from . import config
-    from . import session_identity
-
-    slot = config._team_slot(get_api_url(), config.lookup_credential() or "")
-    if slot in config._key_projects:
-        return False  # Asked already: it exists, or the key is not scoped.
-    me = config._known_me.get(slot)
-    if me is not None:
-        return bool(me.get("is_agent") and me.get("agent_project_id"))
-    try:
-        if session_identity.proxied_ref():
-            return True
-    except Exception:
-        return True
-    return bool(config.get_api_key())
-
-
-def no_project_error(message: str) -> click.ClickException:
-    """The error for a command that found no project: `message`, unless
-    the key is scoped to a project that has been deleted, which is the
-    real cause whatever the config files name (CHT-1986), as `chaotic
-    mcp` says. Not with CHAOTIC_PROJECT set, which says its own. Asks the
-    server only when the caller may be a project-scoped agent, within
-    SCOPE_PROBE_TIMEOUT; a failed lookup gives `message`."""
-    from . import config
-
-    if not config.env_project() and _may_be_scoped_agent():
-        try:
-            _key_project(SCOPE_PROBE_TIMEOUT)
-        except ScopedProjectGone as exc:
-            return exc
-    return click.ClickException(message)
-
-
 def require_team(f):
-    """Decorator to require current team. With none configured, the
-    default team is looked up first, and on a setup with no team in its
-    config files, or with CHAOTIC_PROJECT set, the default project too,
-    since many commands read the project without requiring it (CHT-1950)."""
+    """Decorator to require current team: `scope.settle` chooses it."""
     @require_auth
     def wrapper(*args, **kwargs):
-        _defaulting(_default_scope)
+        _defaulting(_scope.settle)
         if not get_current_team():
             raise Fail("No team selected. Run 'chaotic team list' to see available teams, "
                        "or 'chaotic quickstart' if you don't have one yet.", "no_team")
@@ -499,10 +213,9 @@ def require_project(f):
     """Decorator to require current project."""
     @require_team
     def wrapper(*args, **kwargs):
-        _defaulting(lambda: get_current_project() or default_project())
-        if not get_current_project():
-            raise Fail("No project selected. Run 'chaotic project list' to see available projects, "
-                       "or 'chaotic quickstart' if you don't have one yet.", "no_project")
+        _defaulting(lambda: need_project(
+            "No project selected. Run 'chaotic project list' to see available projects, "
+            "or 'chaotic quickstart' if you don't have one yet."))
         return f(*args, **kwargs)
     functools.update_wrapper(wrapper, f)
     return wrapper
@@ -573,44 +286,6 @@ def handle_error(f):
             e.quiet_json = True
             raise
     return wrapper
-
-
-def resolve_project(identifier: str) -> dict:
-    """Resolve a project identifier (ID, key, or name) to a project dict.
-
-    Must be called when a team is already set (e.g., after @require_team).
-
-    Args:
-        identifier: A project UUID, key (e.g., 'CHT'), or name
-
-    Returns:
-        The full project dict from the API
-
-    Raises:
-        click.ClickException if project not found
-    """
-    identifier = identifier.strip()
-    team_id = get_current_team()
-    projects = client.get_projects(team_id, limit=1000)
-
-    if not projects:
-        raise click.ClickException(
-            "No projects found in this team. Create one with 'chaotic project create'"
-        )
-
-    try:
-        return lookup.find_project(projects, identifier)
-    except lookup.LookupFailed as e:
-        raise click.ClickException(str(e)) from e
-
-
-def resolve_project_id(identifier: str) -> str:
-    """Resolve a project identifier to just the project ID.
-
-    Convenience wrapper around resolve_project() for callers
-    that only need the ID.
-    """
-    return resolve_project(identifier)["id"]
 
 
 def resolve_assignee_id(assignee_value: str, team_id: str | None = None) -> str:
@@ -1362,56 +1037,8 @@ def _display_path(path) -> str:
         return str(path)
 
 
-# Where `status` says the team or project came from (CHT-1954): the
-# `--json` value and the text shown after the name. "config" names the
-# file instead (_saved_in).
-SCOPE_SOURCE_TEXT = {
-    ("team", "env"): "from CHAOTIC_TEAM",
-    ("project", "env"): "from CHAOTIC_PROJECT",
-    ("team", "only_team"): "your only team",
-    ("team", "env_project"): "the team of CHAOTIC_PROJECT",
-    ("project", "key_project"): "your key's project",
-}
 # error_fields codes for a server that could not be reached.
 UNREACHABLE_CODES = {"connect_error", "timeout", "network_error"}
-
-
-def _saved_in(field: str) -> Path:
-    """The config file `field` (current_team / current_project) comes
-    from: a .chaotic, which overrides the global file, else the global
-    file."""
-    from . import config
-
-    local = config.find_local_config()
-    if local and field in config.load_local_config():
-        return local
-    return config.get_global_config_file()
-
-
-def _resolved(path: Path) -> Path:
-    try:
-        return Path(path).resolve()
-    except (OSError, RuntimeError):
-        return Path(path).absolute()
-
-
-def _config_path_text(path: Path, local: bool) -> str:
-    """A config file as status names it. A repository .chaotic under the
-    current directory is ./...; otherwise a file under home is ~/... (the
-    global file always is, even from home, so it never looks like a
-    local one), else the absolute path."""
-    path = _resolved(path)
-    if local:
-        cwd = _resolved(Path.cwd())
-        if cwd != Path(cwd.anchor) and path.is_relative_to(cwd):
-            return f"./{path.relative_to(cwd)}"
-    try:
-        home = _resolved(Path.home())
-    except RuntimeError:  # no home directory
-        return str(path)
-    if path.is_relative_to(home):
-        return f"~/{path.relative_to(home)}"
-    return str(path)
 
 
 def _quiet(getter):
@@ -1425,7 +1052,7 @@ def _me_is_the_keys() -> bool:
     """Whether status's own /auth/me is the request key_project makes:
     yes unless a session identity is active and key_project asks as the
     configured registrar key."""
-    if not _as_configured():
+    if not _scope._as_configured():
         return True
     from cli import session_identity
 
@@ -1436,9 +1063,9 @@ def _me_is_the_keys() -> bool:
 
 
 def effective_scope(server_down: Exception | None = None) -> dict:
-    """The team and project the issue commands would use, and where each
-    came from (CHT-1954). It makes require_team's lookups (default_team,
-    then default_project when wants_default_project), one step at a time:
+    """The team and project a command that needs them would use, and where each
+    came from (CHT-1954). It makes the lookups they make (default_team,
+    then the current or default project), one step at a time:
     the first server that cannot be reached stops it, and is reported on
     the line whose lookup failed. `server_down` is status's own /auth/me
     failing to reach the server: then nothing is looked up.
@@ -1451,19 +1078,12 @@ def effective_scope(server_down: Exception | None = None) -> dict:
     team to look a project up in), so `team_source` can be "env" while
     `team_id` is null; null only when nothing supplied one.
 
-    Commands that need a project (require_project: sprint, ritual, epic,
-    project) also take a project-scoped key's project when a config file
-    names only a team; the issue commands, and status, do not. Status
-    then gives that project as `key_project_id`.
-
     Never raises; a failure is `<kind>_error` with error_fields' code."""
-    from . import config
-
     scope = {"key_project_id": None, "unreachable": False, "_not_checked": {}}
     for kind in ("team", "project"):
         scope.update({f"{kind}_id": None, f"{kind}_source": None, f"{kind}_config_file": None,
                       f"{kind}_error": None, f"{kind}_error_code": None})
-    env = {"team": config.env_team(), "project": config.env_project()}
+    env = {"team": _scope.env_team(), "project": _scope.env_project()}
     saved = _quiet(load_config) or {}
     logged_in = bool(_quiet(has_credential))
 
@@ -1480,7 +1100,7 @@ def effective_scope(server_down: Exception | None = None) -> dict:
 
     def from_config(kind: str) -> None:
         scope[f"{kind}_source"] = "config"
-        scope[f"{kind}_config_file"] = str(_resolved(_saved_in(f"current_{kind}")))
+        scope[f"{kind}_config_file"] = str(_scope._resolved(_scope._saved_in(f"current_{kind}")))
 
     # What supplies each value, before any lookup. A saved project
     # belongs to the saved team: with CHAOTIC_TEAM set it counts only
@@ -1489,7 +1109,9 @@ def effective_scope(server_down: Exception | None = None) -> dict:
     # defaults) while no variable is set, so asking them costs nothing.
     configured = {
         "team": None if env["team"] else _quiet(get_current_team),
-        "project": None if env["project"] or env["team"] else _quiet(get_current_project),
+        # Not checked yet: the lookup below says when it can't be used.
+        "project": None if env["project"] or env["team"]
+        else saved.get("current_project") or _quiet(get_current_project),
     }
     for kind in ("team", "project"):
         if env[kind]:
@@ -1520,10 +1142,10 @@ def effective_scope(server_down: Exception | None = None) -> dict:
         team_id = get_current_team()
         if not team_id:
             team_id = default_team()
-            only = config.known_only_team(get_api_url(), config.lookup_credential() or "")
+            only = _scope.known_only_team(get_api_url(), _scope.lookup_credential() or "")
             scope["team_source"] = "only_team" if only == team_id else "env_project"
         scope["team_id"] = team_id
-    except NoTeamToDefault:
+    except _scope.NoTeamToDefault:
         pass  # A key with no team at all: "No team selected", as before.
     except Exception as exc:
         fail("team", exc)
@@ -1542,24 +1164,11 @@ def effective_scope(server_down: Exception | None = None) -> dict:
         from_config("project")
     try:
         project_id = get_current_project()
-        key_proj = gone = None
-        if not project_id and not env["project"]:
-            try:
-                key_proj = key_project()
-            except ScopedProjectGone as exc:
-                gone = exc
-        if not project_id and not gone and wants_default_project():
+        if not project_id and not env["project"] and key_project():
             project_id = default_project()
-            if project_id and not env["project"]:
-                scope["project_source"] = "key_project"
-        if gone:
-            # The project line says the real cause, not "No project
-            # selected" (CHT-1986), as the issue commands do.
-            fail("project", gone)
-            return scope
+            if project_id:
+                scope["project_source"], scope["key_project_id"] = "key_project", project_id
         scope["project_id"] = project_id
-        if not project_id and key_proj and key_proj.get("team_id") == scope["team_id"]:
-            scope["key_project_id"] = key_proj["id"]
     except Exception as exc:
         fail("project", exc)
     return scope
@@ -1569,23 +1178,20 @@ def _source_markup(kind: str, scope: dict) -> str:
     source = scope[f"{kind}_source"]
     if source == "config" and scope[f"{kind}_config_file"]:
         file = Path(scope[f"{kind}_config_file"])
-        text = f"saved in {_config_path_text(file, file.name == '.chaotic')}"
+        text = f"saved in {_scope.config_path_text(file, file.name == '.chaotic')}"
     else:
-        text = SCOPE_SOURCE_TEXT.get((kind, source))
+        text = _scope.SOURCE_TEXT.get((kind, source))
     return f" [dim]({esc(text)})[/dim]" if text else ""
 
 
 def _missing_scope_markup(kind: str, scope: dict) -> str:
     """The status line for a team or project that could not be chosen."""
-    from . import config
-
     label = "Team" if kind == "team" else "Project"
     error, code = scope[f"{kind}_error"], scope[f"{kind}_error_code"]
     reason = scope["_not_checked"].get(kind)
     if reason:
         if scope[f"{kind}_source"] == "env":
-            name, value = ((config.TEAM_ENV, config.env_team()) if kind == "team"
-                           else (config.PROJECT_ENV, config.env_project()))
+            name, value = _scope.variable(kind)
             return (f"  [yellow]![/yellow] {esc(label)}: {esc(name)}={esc(value)} "
                     f"[dim](not checked: {esc(reason)})[/dim]")
         return f"  [yellow]![/yellow] {esc(label)}: unknown [dim]({esc(reason)})[/dim]"
@@ -1599,23 +1205,12 @@ def _missing_scope_markup(kind: str, scope: dict) -> str:
     return f"  [dim]-[/dim] No {esc(kind)} selected"
 
 
-def _known_row(memo: dict, row_id: str) -> dict | None:
-    """A team or project this run already fetched, by id."""
-    from . import config
-
-    slot = config._process_team_slot()
-    row = memo.get(slot) if slot else None
-    return row if isinstance(row, dict) and row.get("id") == row_id else None
-
-
 # Shortcut: 'status' to show current context
 @cli.command("status")
 @handle_error
 def status():
     """Show current context (team, project, user): the team and project
     commands would use, and where each came from."""
-    from . import config
-
     # Who this is, asked once and shared with the scope lookups (CHT-1954).
     user = user_error = None
     # Quietly: an unreadable profile is reported by the auth line below,
@@ -1623,9 +1218,9 @@ def status():
     if _quiet(has_credential):
         try:
             user = client.get_me()
-            slot = config._process_team_slot()
+            slot = _scope._process_team_slot()
             if slot and isinstance(user, dict) and _me_is_the_keys():
-                config._known_me[slot] = user
+                _scope._known_me[slot] = user
         except Exception as e:
             user_error = e
     # The defaults commands apply (CHT-1950), not only the config files
@@ -1635,14 +1230,11 @@ def status():
     def fetch(kind: str, row_id: str):
         """The team or project row: one already fetched, else asked for,
         unless the server could not be reached."""
-        memo = config._only_teams if kind == "team" else config._key_projects
-        known = _known_row(memo, row_id)
+        known = (_scope._known_row(_scope._only_teams, row_id) if kind == "team"
+                 else _scope.known_project_row(row_id))
         if known or scope["unreachable"]:
             return known
         return (client.get_team if kind == "team" else client.get_project)(row_id)
-
-    key_project_row = (_known_row(config._key_projects, scope["key_project_id"])
-                       if scope["key_project_id"] else None)
 
     # JSON output mode (CHT-170)
     if is_json_output():
@@ -1669,8 +1261,7 @@ def status():
             "project_source": scope["project_source"],
             "project_config_file": scope["project_config_file"],
             "project": None,
-            # The project commands that need one (sprint, ritual, epic)
-            # use when the issue commands have none: the key's own.
+            # The same, when it is the key's own that was chosen.
             "key_project_id": scope["key_project_id"],
         }
         if user_error is not None:
@@ -1766,11 +1357,6 @@ def status():
             console.print(f"  [yellow]![/yellow] Project ID set: {esc(project_id[:8])}...{project_from_markup}")
     else:
         console.print(_missing_scope_markup("project", scope))
-        if key_project_row:
-            # require_project's commands take the key's project here; the
-            # issue commands do not (CHT-1954).
-            console.print(f"    [dim](sprint, ritual and epic commands use {esc(key_project_row.get('key'))}, "
-                          f"your key's project)[/dim]")
 
     # CHT-1221: bare `chaotic` already points a zero-state user at quickstart
     # (main.py's no-subcommand branch) -- `status` gave the same information

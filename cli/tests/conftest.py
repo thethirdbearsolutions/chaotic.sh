@@ -123,21 +123,23 @@ def _no_session_identity(monkeypatch):
 def _no_process_team(monkeypatch):
     """The in-memory default teams (CHT-1687) never carry over from one
     test to the next."""
-    from cli import config
-    monkeypatch.setattr(config, "_process_teams", {})
-    monkeypatch.setattr(config, "_only_teams", {})
+    from cli import config, scope
+    monkeypatch.setattr(scope, "_process_teams", {})
+    monkeypatch.setattr(scope, "_only_teams", {})
     # The CLI's defaults and the environment's choice (CHT-1950) neither.
-    monkeypatch.setattr(config, "_process_projects", {})
-    monkeypatch.setattr(config, "_key_projects", {})
-    monkeypatch.setattr(config, "_known_me", {})
-    monkeypatch.setattr(config, "_env_teams", {})
-    monkeypatch.setattr(config, "_env_projects", {})
-    monkeypatch.setattr(config, "_env_project_teams", {})
-    monkeypatch.setattr(config, "_env_failures", {})
+    monkeypatch.setattr(scope, "_process_projects", {})
+    monkeypatch.setattr(scope, "_key_projects", {})
+    monkeypatch.setattr(scope, "_known_me", {})
+    monkeypatch.setattr(scope, "_env_teams", {})
+    monkeypatch.setattr(scope, "_env_projects", {})
+    monkeypatch.setattr(scope, "_env_project_teams", {})
+    monkeypatch.setattr(scope, "_env_failures", {})
+    monkeypatch.setattr(scope, "_saved_projects", {})
+    monkeypatch.setattr(scope, "_key_projects_gone", {})
     # A --help run's deferred profile check (CHT-2185) never outlives it.
     monkeypatch.setattr(config, "_ambiguity_deferred", False)
-    monkeypatch.delenv(config.TEAM_ENV, raising=False)
-    monkeypatch.delenv(config.PROJECT_ENV, raising=False)
+    monkeypatch.delenv(scope.TEAM_ENV, raising=False)
+    monkeypatch.delenv(scope.PROJECT_ENV, raising=False)
 
 
 @pytest.fixture(autouse=True)

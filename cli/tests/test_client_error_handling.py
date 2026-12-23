@@ -273,8 +273,8 @@ class TestRefusalNamesProject:
     }
 
     def _fmt(self, detail, team="t-cur", project="p-cur"):
-        with patch("cli.config.get_current_team", return_value=team), \
-             patch("cli.config.get_current_project", return_value=project):
+        with patch("cli.scope.get_current_team", return_value=team), \
+             patch("cli.scope.get_current_project", return_value=project):
             return Client()._format_error(detail)
 
     def test_other_team_switches_team_and_project_first(self):
@@ -312,7 +312,7 @@ class TestRefusalNamesProject:
         msg = self._fmt(detail, team="t-other", project="p-oth")
         assert msg == "Sprint in project OTH is in limbo. Run `chaotic ritual pending` to see what to do next."
 
-    @pytest.mark.parametrize("failing", ["cli.config.get_current_team", "cli.config.get_current_project"])
+    @pytest.mark.parametrize("failing", ["cli.scope.get_current_team", "cli.scope.get_current_project"])
     def test_a_failing_current_lookup_keeps_the_arrears_refusal(self, failing):
         """CHT-2144: with CHAOTIC_PROJECT set, reading the current project
         can ask the server, and a refusal there must not replace the
@@ -320,8 +320,8 @@ class TestRefusalNamesProject:
         current team and project unknown, so the advice names the sprint
         by id alone, which closes it wherever it is (PR #618 review)."""
         from cli.client import APIError as ClientAPIError
-        with patch("cli.config.get_current_team", return_value="t-cur"), \
-             patch("cli.config.get_current_project", return_value="p-cur"), \
+        with patch("cli.scope.get_current_team", return_value="t-cur"), \
+             patch("cli.scope.get_current_project", return_value="p-cur"), \
              patch(failing, side_effect=ClientAPIError("Not authorized to access this team", status_code=403)):
             msg = Client()._format_error(self.ARREARS)
         assert msg.startswith("Sprint 9 in project OTH is in arrears (4/3 points).")
@@ -333,14 +333,14 @@ class TestRefusalNamesProject:
     def test_only_the_project_read_failing_drops_no_team_step_silently(self):
         """The team read alone succeeding must not turn into advice that
         assumes the current team holds OTH (PR #618 review, finding 1)."""
-        with patch("cli.config.get_current_team", return_value="t-cur"), \
-             patch("cli.config.get_current_project", side_effect=RuntimeError("lookup failed")):
+        with patch("cli.scope.get_current_team", return_value="t-cur"), \
+             patch("cli.scope.get_current_project", side_effect=RuntimeError("lookup failed")):
             msg = Client()._format_error(self.ARREARS)
         assert "`chaotic sprint close s-9`" in msg and "--project OTH" not in msg
 
     def test_a_failing_current_lookup_keeps_the_limbo_refusal(self):
         detail = {"pending_rituals": [], "sprint_id": "s-9", "project_id": "p-oth", "project_key": "OTH"}
-        with patch("cli.config.get_current_project", side_effect=RuntimeError("lookup failed")):
+        with patch("cli.scope.get_current_project", side_effect=RuntimeError("lookup failed")):
             msg = Client()._format_error(detail)
         assert msg == (
             "Sprint in project OTH is in limbo. Run `chaotic ritual pending`, "
@@ -356,7 +356,7 @@ class TestTeamHiddenHint:
     """A stale or missing current team gets a way out, not a bare 403 (CHT-1283)."""
 
     def _fmt(self, detail, team):
-        with patch("cli.config.get_current_team", return_value=team):
+        with patch("cli.scope.get_current_team", return_value=team):
             return Client()._format_error(detail)
 
     def test_names_current_team_and_team_use(self):
@@ -398,7 +398,7 @@ class TestTeamHiddenHint:
         assert "team use" not in msg
 
     def test_a_failing_team_lookup_keeps_the_original_error(self):
-        with patch("cli.config.get_current_team", side_effect=RuntimeError("lookup failed")):
+        with patch("cli.scope.get_current_team", side_effect=RuntimeError("lookup failed")):
             msg = Client()._format_error("Not authorized to access this team")
         assert msg.startswith("Not authorized to access this team.") and "current team" not in msg
 

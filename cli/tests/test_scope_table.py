@@ -18,7 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from chaotic_mcp_tools import BackendError, ToolInputError
-from cli import config
+from cli import config, scope
 
 TABLE = Path(__file__).with_name("scope_table.txt")
 
@@ -147,17 +147,16 @@ def world(tmp_path, monkeypatch):
 
 def _new_process():
     """What a fresh `chaotic` starts with: nothing remembered."""
-    for memo in (config._only_teams, config._process_teams, config._process_projects, config._key_projects,
-                 config._known_me, config._env_teams, config._env_projects, config._env_project_teams,
-                 config._env_failures):
+    for memo in (scope._only_teams, scope._process_teams, scope._process_projects, scope._key_projects,
+                 scope._known_me, scope._env_teams, scope._env_projects, scope._env_project_teams,
+                 scope._env_failures, scope._saved_projects, scope._key_projects_gone):
         memo.clear()
 
 
-def _where(m, project):
-    """The team commands go by, and the project read, flagged when it is
-    another team's."""
-    team = m.get_current_team()
-    crossed = "" if not project or PROJECTS[project]["team_id"] == team else "  <- ANOTHER TEAM'S"
+def _where(team, project):
+    """The team gone by, and the project read, flagged when it is another
+    team's."""
+    crossed = "" if not project or project not in PROJECTS or PROJECTS[project]["team_id"] == team else "  <- ANOTHER TEAM'S"
     return f"{_key(team)}/{_key(project)}{crossed}"
 
 
@@ -166,7 +165,7 @@ def _by_command(world, caller, row):
     args = ["doc", "list", "--project", flag] if flag else ["issue", "list"]
     result = CliRunner().invoke(world.main.cli, [*args, "--json"])
     if result.exit_code == 0:
-        return _where(world.main, server.listed[-1])
+        return _where(world.main.get_current_team(), server.listed[-1])
     return f"({json.loads(result.stdout)['error_code']})"
 
 
@@ -175,10 +174,10 @@ def _by_tool(world, caller, row):
 
     _, flag = world(caller, row)
     try:
-        project, _team = asyncio.run(RestBackend().resolve_project(flag, None))
+        project, team = asyncio.run(RestBackend().resolve_project(flag, None))
     except (ToolInputError, BackendError) as e:
         return f"({getattr(e, 'error_code', None) or 'tool_input'})"
-    return _where(world.main, project) if project in PROJECTS else f"{_key(world.main.get_current_team())}/gone"
+    return _where(team, project)
 
 
 def _table(world):

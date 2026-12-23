@@ -20,6 +20,10 @@ class LookupFailed(Exception):
     """Nothing, or more than one thing, is meant by the value."""
 
 
+class NotFound(LookupFailed):
+    """Nothing is."""
+
+
 def _get(row, field: str) -> str:
     value = row.get(field) if isinstance(row, dict) else getattr(row, field, None)
     return value or ""
@@ -97,7 +101,7 @@ def find_project(projects, value: str):
         or _only(_by_prefix(projects, value), "project ID prefix", value, "name")
     )
     if found is None:
-        raise LookupFailed(f"Project '{value}' not found in this team. Available: {projects_shown(projects)}.")
+        raise NotFound(f"Project '{value}' not found in this team. Available: {projects_shown(projects)}.")
     return found
 
 

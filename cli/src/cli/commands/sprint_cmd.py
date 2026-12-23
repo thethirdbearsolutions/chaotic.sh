@@ -338,16 +338,14 @@ def register(cli):
         your current one, close that project's sprint with --project KEY.
         """
         m = _main()
-        current_project_id = m.get_current_project()
         if project_key:
+            current_project_id = m.usable_project()
             project = m.resolve_project(project_key)
         else:
-            project_id = current_project_id
-            if not project_id:
-                raise m.no_project_error(
-                    "No project selected. Pass --project KEY, or run 'chaotic project use KEY'."
-                )
-            project = _client().get_project(project_id)
+            current_project_id = m.need_project(
+                "No project selected. Pass --project KEY, or run 'chaotic project use KEY'."
+            )
+            project = _client().get_project(current_project_id)
         project_id = project["id"]
         key = project.get("key") or project_id
         sprint_id = m.resolve_sprint_id(sprint_id or "current", project_id)
@@ -414,14 +412,12 @@ def register(cli):
         SPRINT_ID can be a full ID, prefix, or 'current'. Defaults to current sprint if omitted.
         """
         m = _main()
-        project_id = m.get_current_project()
         if sprint_id is None:
-            if not project_id:
-                raise m.no_project_error(
-                    "No project selected and no SPRINT_ID given. Run 'chaotic project use <project_id>' first."
-                )
+            project_id = m.need_project(
+                "No project selected and no SPRINT_ID given. Run 'chaotic project use <key>' first."
+            )
             sprint_id = m.resolve_sprint_id("current", project_id)
-        elif project_id:
+        elif project_id := m.usable_project():
             sprint_id = m.resolve_sprint_id(sprint_id, project_id)
         data = {}
         if name is not None:
@@ -456,9 +452,7 @@ def register(cli):
             chaotic sprint add CHT-123 CHT-456 CHT-789
         """
         m = _main()
-        project_id = m.get_current_project()
-        if not project_id:
-            raise m.no_project_error("No project selected. Run 'chaotic project use <project_id>' first.")
+        project_id = m.need_project("No project selected. Run 'chaotic project use <key>' first.")
         sprint_id = m.resolve_sprint_id("current", project_id)
 
         # Note: the backend's /issues/batch-update endpoint intentionally

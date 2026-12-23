@@ -30,7 +30,8 @@ def register(cli):
         has_token = bool(m.get_token())
         has_key = bool(m.get_api_key())
         team_id = m.get_current_team()
-        project_id = m.get_current_project()
+        # As set, even when it can't be used: this is where one looks.
+        project_id = m.usable_project() or m.load_config().get("current_project")
         try:
             from cli import session_identity
             session_mode = session_identity.mode()

@@ -1,113 +1,113 @@
 nothing chosen
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 --project APP
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 CHAOTIC_TEAM ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM OPS
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_PROJECT APP
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_PROJECT RUN
     in both teams  OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 folder ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: ENG/APP
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
+    agent of APP   ENG/APP
 folder OPS
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: OPS/APP  <- ANOTHER TEAM'S
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (no_project)   mcp: (tool_input)
+    agent of APP   (no_project)   mcp: ENG/APP
 folder APP
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 folder RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (several_teams)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/APP
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 folder OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 own file ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: ENG/APP
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
+    agent of APP   ENG/APP
 own file OPS
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: OPS/APP  <- ANOTHER TEAM'S
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (no_project)   mcp: (tool_input)
+    agent of APP   (no_project)   mcp: ENG/APP
 own file OTH
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/OTH
-    agent of APP   (not_found)   mcp: ENG/OTH
+    agent of APP   (stale_current_project)
 own file RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (several_teams)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 own file ENG/OTH
     in both teams  ENG/OTH
     in ENG only    ENG/OTH
-    agent of APP   (not_found)   mcp: ENG/OTH
+    agent of APP   (stale_current_project)
 own file OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 own file ENG/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 --project APP + CHAOTIC_TEAM ENG
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + CHAOTIC_TEAM OPS
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 --project APP + CHAOTIC_PROJECT RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: ENG/APP
-    agent of APP   (command_error)   mcp: ENG/APP
+    in both teams  (project_not_found)
+    in ENG only    ENG/APP
+    agent of APP   ENG/APP
 --project APP + folder ENG
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + folder OPS
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project APP + folder RUN
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + folder ENG/APP
@@ -115,7 +115,7 @@ own file ENG/RUN
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + folder OPS/RUN
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project APP + folder ENG/RUN
@@ -131,15 +131,15 @@ own file ENG/RUN
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + own file OPS
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project APP + own file OTH
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + own file RUN
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + own file ENG/OTH
@@ -147,7 +147,7 @@ own file ENG/RUN
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project APP + own file OPS/RUN
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project APP + own file ENG/RUN
@@ -155,195 +155,195 @@ own file ENG/RUN
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 --project RUN + CHAOTIC_TEAM ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + CHAOTIC_TEAM OPS
     in both teams  OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 --project RUN + CHAOTIC_PROJECT APP
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + folder ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + folder OPS
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project RUN + folder APP
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + folder ENG/APP
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + folder OPS/RUN
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project RUN + folder ENG/RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + folder ENG/gone
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + own file ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + own file OPS
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project RUN + own file OTH
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + own file ENG/OTH
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 --project RUN + own file OPS/RUN
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 --project RUN + own file ENG/RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_not_found)
+    in ENG only    (project_not_found)
+    agent of APP   (project_not_found)
 CHAOTIC_TEAM ENG + CHAOTIC_PROJECT APP
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + CHAOTIC_PROJECT RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_TEAM ENG + folder OPS
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + folder APP
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + folder RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + folder ENG/APP
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + folder OPS/RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + folder ENG/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 CHAOTIC_TEAM ENG + folder ENG/gone
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 CHAOTIC_TEAM ENG + own file OPS
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + own file OTH
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + own file RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + own file ENG/OTH
     in both teams  ENG/OTH
     in ENG only    ENG/OTH
-    agent of APP   (not_found)   mcp: ENG/OTH
+    agent of APP   (stale_current_project)
 CHAOTIC_TEAM ENG + own file OPS/RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
     agent of APP   ENG/APP
 CHAOTIC_TEAM ENG + own file ENG/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 CHAOTIC_TEAM OPS + CHAOTIC_PROJECT APP
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + CHAOTIC_PROJECT RUN
     in both teams  OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + folder ENG
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + folder APP
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + folder RUN
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + folder ENG/APP
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + folder OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + folder ENG/RUN
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + folder ENG/gone
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + own file ENG
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + own file OTH
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + own file RUN
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + own file ENG/OTH
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + own file OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_TEAM OPS + own file ENG/RUN
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (team_env_unmatched)
+    agent of APP   (team_env_unmatched)
 CHAOTIC_PROJECT APP + folder ENG
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + folder OPS
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + folder RUN
@@ -355,7 +355,7 @@ CHAOTIC_PROJECT APP + folder ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + folder OPS/RUN
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + folder ENG/RUN
@@ -371,7 +371,7 @@ CHAOTIC_PROJECT APP + own file ENG
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + own file OPS
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + own file OTH
@@ -387,7 +387,7 @@ CHAOTIC_PROJECT APP + own file ENG/OTH
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + own file OPS/RUN
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + own file ENG/RUN
@@ -395,119 +395,119 @@ CHAOTIC_PROJECT APP + own file ENG/RUN
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_PROJECT RUN + folder ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + folder OPS
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + folder APP
     in both teams  OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + folder ENG/APP
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + folder OPS/RUN
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + folder ENG/RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + folder ENG/gone
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + own file ENG
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + own file OPS
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + own file OTH
     in both teams  OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + own file ENG/OTH
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + own file OPS/RUN
     in both teams  OPS/RUN
     in ENG only    (forbidden)   mcp: (tool_input)
     agent of APP   (forbidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + own file ENG/RUN
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: (tool_input)
+    in both teams  (project_env_unmatched)
+    in ENG only    (project_env_unmatched)
+    agent of APP   (project_env_unmatched)
 folder ENG + own file OPS
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: ENG/APP
+    in both teams  (no_project)   mcp: (tool_input)
+    in ENG only    (no_project)   mcp: (tool_input)
+    agent of APP   ENG/APP
 folder ENG + own file OTH
     in both teams  ENG/OTH
     in ENG only    ENG/OTH
-    agent of APP   (not_found)   mcp: ENG/OTH
+    agent of APP   (stale_current_project)
 folder ENG + own file RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG + own file ENG/OTH
     in both teams  ENG/OTH
     in ENG only    ENG/OTH
-    agent of APP   (not_found)   mcp: ENG/OTH
+    agent of APP   (stale_current_project)
 folder ENG + own file OPS/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG + own file ENG/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS + own file ENG
-    in both teams  (command_error)   mcp: OPS/RUN
-    in ENG only    (command_error)   mcp: (tool_input)
-    agent of APP   (command_error)   mcp: OPS/APP  <- ANOTHER TEAM'S
+    in both teams  (no_project)   mcp: OPS/RUN
+    in ENG only    (no_project)   mcp: (tool_input)
+    agent of APP   (no_project)   mcp: ENG/APP
 folder OPS + own file OTH
-    in both teams  OPS/OTH  <- ANOTHER TEAM'S
-    in ENG only    OPS/OTH  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: OPS/OTH  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS + own file RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS + own file ENG/OTH
-    in both teams  OPS/OTH  <- ANOTHER TEAM'S
-    in ENG only    OPS/OTH  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: OPS/OTH  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS + own file OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS + own file ENG/RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder APP + own file ENG
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 folder APP + own file OPS
-    in both teams  OPS/APP  <- ANOTHER TEAM'S
-    in ENG only    OPS/APP  <- ANOTHER TEAM'S
-    agent of APP   OPS/APP  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder APP + own file OTH
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 folder APP + own file RUN
-    in both teams  (command_error)   mcp: (tool_input)
+    in both teams  (several_teams)
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 folder APP + own file ENG/OTH
@@ -515,37 +515,37 @@ folder APP + own file ENG/OTH
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 folder APP + own file OPS/RUN
-    in both teams  OPS/APP  <- ANOTHER TEAM'S
-    in ENG only    OPS/APP  <- ANOTHER TEAM'S
-    agent of APP   OPS/APP  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder APP + own file ENG/RUN
     in both teams  ENG/APP
     in ENG only    ENG/APP
     agent of APP   ENG/APP
 folder RUN + own file ENG
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder RUN + own file OPS
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder RUN + own file OTH
-    in both teams  (command_error)   mcp: (tool_input)
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (several_teams)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder RUN + own file ENG/OTH
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder RUN + own file OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder RUN + own file ENG/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/APP + own file ENG
     in both teams  ENG/APP
     in ENG only    ENG/APP
@@ -576,77 +576,77 @@ folder ENG/APP + own file ENG/RUN
     agent of APP   ENG/APP
 folder OPS/RUN + own file ENG
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS/RUN + own file OPS
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS/RUN + own file OTH
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS/RUN + own file RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS/RUN + own file ENG/OTH
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder OPS/RUN + own file ENG/RUN
     in both teams  OPS/RUN
-    in ENG only    (not_found)   mcp: OPS/RUN
-    agent of APP   (not_found)   mcp: OPS/RUN
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/RUN + own file ENG
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/RUN + own file OPS
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/RUN + own file OTH
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/RUN + own file RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/RUN + own file ENG/OTH
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/RUN + own file OPS/RUN
-    in both teams  ENG/RUN  <- ANOTHER TEAM'S
-    in ENG only    (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
-    agent of APP   (not_found)   mcp: ENG/RUN  <- ANOTHER TEAM'S
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone + own file ENG
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone + own file OPS
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone + own file OTH
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone + own file RUN
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone + own file ENG/OTH
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone + own file OPS/RUN
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)
 folder ENG/gone + own file ENG/RUN
-    in both teams  (not_found)   mcp: ENG/gone
-    in ENG only    (not_found)   mcp: ENG/gone
-    agent of APP   (not_found)   mcp: ENG/gone
+    in both teams  (stale_current_project)
+    in ENG only    (stale_current_project)
+    agent of APP   (stale_current_project)

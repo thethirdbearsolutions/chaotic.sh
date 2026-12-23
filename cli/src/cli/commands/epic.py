@@ -51,11 +51,9 @@ def register(cli):
         if project_key:
             project_id = m.resolve_project_id(project_key)
         else:
-            project_id = m.get_current_project()
-            if not project_id:
-                raise m.no_project_error(
-                    "No project selected. Use --project or run 'chaotic project use <project_id>' first."
-                )
+            project_id = m.need_project(
+                "No project selected. Use --project or run 'chaotic project use <key>' first."
+            )
 
         data = {"description": description or None, "status": status, "priority": priority, "issue_type": "epic"}
         if estimate is not None:  # 0 is a real (zero-point) estimate, not "unset" (CHT-1397)

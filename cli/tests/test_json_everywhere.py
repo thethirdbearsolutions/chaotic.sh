@@ -194,7 +194,7 @@ class TestPreconditionErrorsAreJson:
     def test_no_team(self, cli_runner):
         from cli.main import cli
         with patch("cli.main.get_current_team", return_value=None), \
-             patch("cli.main._default_scope", new=lambda: None):
+             patch("cli.scope.settle", new=lambda: None):
             result = cli_runner.invoke(cli, ["--json", "ritual", "group", "list"])
         assert result.exit_code == 1
         assert json.loads(result.stdout)["error_code"] == "no_team"
