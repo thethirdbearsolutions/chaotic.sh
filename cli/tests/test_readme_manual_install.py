@@ -66,16 +66,17 @@ class TestReadmeManualInstallCommandsAreRunnable:
 
         commands = _manual_install_account_setup_commands()
 
-        client.signup = MagicMock()
-        client.login = MagicMock(return_value={"access_token": "tok"})
-        client.create_team = MagicMock(return_value={
+        monkeypatch.setattr(client, "signup", MagicMock())
+        monkeypatch.setattr(client, "login", MagicMock(return_value={"access_token": "tok"}))
+        monkeypatch.setattr(client, "create_team", MagicMock(return_value={
             "id": "team-id", "name": "My Team", "key": "TEAM",
-        })
-        client.create_project = MagicMock(return_value={
+        }))
+        monkeypatch.setattr(client, "create_project", MagicMock(return_value={
             "id": "project-id", "name": "My Project", "key": "APP", "team_id": "team-id",
-        })
+        }))
 
-        with patch("cli.main.set_token"), patch("cli.main.set_current_team"):
+        with patch("cli.main.set_token"), patch("cli.main.set_current_team"), \
+             patch("cli.main.set_current_project"):
             for command in commands:
                 args = command[1:]  # drop leading "chaotic"
                 if args[0] == "init":
