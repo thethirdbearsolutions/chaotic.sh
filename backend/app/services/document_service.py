@@ -21,6 +21,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.enums import DocumentActivityType
 from app.schemas.document import DocumentCreate, DocumentUpdate, DocumentCommentCreate, DocumentCommentUpdate
+from app.services.notices import Deleted, Mentioned, tell, try_to_tell
 
 # Type aliases for API compatibility
 Document = OxydeDocument
@@ -231,12 +232,8 @@ class DocumentService:
             await OxydeDocumentRevision.objects.filter(document_id=document.id).delete()
             await document.delete()
 
-        # Its inbox entries point at nothing now (CHT-1607). Best-effort.
-        try:
-            from app.services.inbox_service import InboxService
-            await InboxService().resolve_for_document(document.id)
-        except Exception:
-            logger.exception("Failed to resolve inbox entries of deleted document=%s", document.id)
+        # Its inbox entries point at nothing now (CHT-1607).
+        await try_to_tell(Deleted(document_id=document.id))
 
     async def list_by_team(
         self, team_id: str, skip: int = 0, limit: int = 100
@@ -380,7 +377,6 @@ class DocumentService:
         from app.services.inbox_service import InboxService
         from app.services.user_service import UserService
 
-        inbox = InboxService()
         # Get the document to access team_id for activity logging
         document = await self.get_by_id(document_id)
         author = await UserService().get_by_id(author_id) if document else None
@@ -388,7 +384,7 @@ class DocumentService:
         mention_warnings: list[str] = []
         if author is not None:
             # Before the transaction: every other writer waits for that.
-            recipient_ids, mention_warnings = await inbox.resolve_mentions(
+            recipient_ids, mention_warnings = await InboxService().resolve_mentions(
                 content=comment_in.content, team_id=document.team_id, author=author,
                 project_id=document.project_id,
             )
@@ -411,10 +407,9 @@ class DocumentService:
                     document_icon=document.icon,
                 )
             if author is not None:
-                await inbox.write_mention_entries(
-                    recipient_ids=recipient_ids, content=comment_in.content,
-                    team_id=document.team_id, author=author, document=document,
-                )
+                await tell(Mentioned(
+                    text=comment_in.content, to=recipient_ids, by=author, team_id=document.team_id, document=document,
+                ))
 
         await comment.refresh()
         if warnings is not None:

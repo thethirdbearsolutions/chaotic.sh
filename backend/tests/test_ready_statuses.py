@@ -18,7 +18,7 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueRel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.ritual import RitualCreate
-from app.services.issue_service import IssueService
+from app.services import claim_leases
 from app.services.ritual_service import RitualService
 from .mcp_principal import api_key_principal
 from .test_ready_and_leases import _make_issue
@@ -205,7 +205,7 @@ class TestChosenBeforeStarted:
             assert (await _move(client, auth_headers, issue, status=status)).status_code == 200, status
         await OxydeIssue.objects.filter(id=issue.id).update(
             lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
-        await IssueService().release_expired_leases(project_id=test_project.id)
+        await claim_leases.release_expired_leases(project_id=test_project.id)
         assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.TODO
         assert (await _move(client, auth_headers, issue, status="in_progress")).status_code == 200
 

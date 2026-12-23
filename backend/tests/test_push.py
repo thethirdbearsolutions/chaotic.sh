@@ -812,12 +812,12 @@ class TestVapidFingerprint:
 async def test_a_failed_notice_registers_nothing(client, test_team, test_user, auth_headers, monkeypatch):
     """Re-review finding 1: the device and its "New device" notice are one
     transaction, so a failure cannot leave a device nobody was told of."""
-    from app.services.inbox_service import InboxService
+    from app.services.notices import PushDeviceRegistered
 
-    async def boom(self, **kwargs):
+    async def boom(self):
         raise RuntimeError("inbox is down")
 
-    monkeypatch.setattr(InboxService, "add_push_device_entry", boom)
+    monkeypatch.setattr(PushDeviceRegistered, "notices", boom)
     with pytest.raises(RuntimeError):
         await client.put(f"/api/push/devices/{INSTALL}", json=_body(), headers=auth_headers)
     assert await OxydePushDevice.objects.count() == 0

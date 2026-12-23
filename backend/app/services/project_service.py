@@ -59,7 +59,7 @@ class ProjectService:
         A DB-level UNIQUE(team_id, key) index (migration 0008) backstops
         that race: on IntegrityError, re-check and return the winner's
         row instead of surfacing a 500 -- mirrors
-        IssueService.create_relation's fallback.
+        issue_relations.create_relation's fallback.
         """
         never_ready = await self._never_ready_labels(team_id, project_in.never_ready_labels)
         try:
@@ -232,7 +232,7 @@ class ProjectService:
         ``agent_team_id``, a team-wide agent.
         """
         from app.services.agent_service import AgentService
-        from app.services.inbox_service import InboxService
+        from app.services.notices import ProjectDeleted, tell
         from app.services.revocation_service import REASON_PROJECT_DELETED
 
         async with revoking():
@@ -241,7 +241,7 @@ class ProjectService:
             )
             # Inbox entries about the project's issues and documents point
             # at nothing once they go (CHT-1626).
-            await InboxService().resolve_for_project(project.id)
+            await tell(ProjectDeleted(project_id=project.id))
             # Cascade: sprints
             await OxydeSprint.objects.filter(project_id=project.id).delete()
             # Cascade: document children then documents
