@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // Mock all dependencies before imports
 vi.mock('./inline-dropdown.js', () => ({
+    renderAssigneeOptions: vi.fn(() => ''),
+    setupDropdownKeys: vi.fn(),
     getCreateIssueLabelIds: vi.fn(() => []),
     setCreateIssueLabelIds: vi.fn(),
     updateCreateIssueLabelsLabel: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock('./ui.js', () => ({
     closeModal: vi.fn(),
     showToast: vi.fn(),
     showApiError: vi.fn(),
+    showMentionWarnings: vi.fn(),
     closeAllDropdowns: vi.fn(),
     registerDropdownClickOutside: vi.fn(),
     markModalDirty: vi.fn(),
@@ -115,11 +118,10 @@ import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabels
 import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from './storage.js';
 import { api } from './api.js';
 import { getCurrentView, getLabels, setLabels, getCurrentTeam, getCurrentProject } from './state.js';
-import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside, showMentionWarnings } from './ui.js';
 import { viewIssue } from './issue-detail-view.js';
 import { loadIssues } from './issues-view.js';
 import { loadMyIssues } from './dashboard.js';
-import { getAssigneeOptionList } from './assignees.js';
 import { getEstimateOptions } from './projects.js';
 
 function setupModalDOM() {
@@ -535,6 +537,7 @@ describe('issue-creation', () => {
 
             expect(closeModal).toHaveBeenCalled();
             expect(showToast).toHaveBeenCalledWith('Created sub-issue TST-5', 'success');
+            expect(showMentionWarnings).toHaveBeenCalledWith({ identifier: 'TST-5' });
         });
 
         it('navigates to parent issue on success', async () => {
@@ -677,6 +680,8 @@ describe('issue-creation', () => {
             await handleCreateIssueNew();
 
             expect(showToast).toHaveBeenCalledWith('Created TST-1', 'success');
+            // An @handle that reached nobody (CHT-2270).
+            expect(showMentionWarnings).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'TST-1' }));
         });
 
         it('reloads issues when on issues view', async () => {
@@ -1076,36 +1081,6 @@ describe('issue-creation', () => {
             expect(dropdown.querySelectorAll('[data-field="type"]').length).toBe(8);
         });
 
-        it('creates assignee dropdown with unassigned option', async () => {
-            const btn = document.querySelector('[data-dropdown-type="assignee"]');
-            await toggleCreateIssueDropdown('assignee', { currentTarget: btn });
-
-            const dropdown = document.querySelector('.inline-dropdown');
-            expect(dropdown.innerHTML).toContain('Assignee');
-            expect(dropdown.innerHTML).toContain('Unassigned');
-        });
-
-        it('creates assignee dropdown with team members', async () => {
-            getAssigneeOptionList.mockReturnValue([
-                { assignee: { id: 'user-1', name: 'Alice' }, indent: 0 },
-                { assignee: { id: 'user-2', name: 'Bob' }, indent: 0 },
-            ]);
-            const btn = document.querySelector('[data-dropdown-type="assignee"]');
-            await toggleCreateIssueDropdown('assignee', { currentTarget: btn });
-
-            const dropdown = document.querySelector('.inline-dropdown');
-            expect(dropdown.querySelectorAll('[data-field="assignee"]').length).toBe(3); // 2 members + unassigned
-        });
-
-        it('shows empty message when no assignees available', async () => {
-            getAssigneeOptionList.mockReturnValue([]);
-            const btn = document.querySelector('[data-dropdown-type="assignee"]');
-            await toggleCreateIssueDropdown('assignee', { currentTarget: btn });
-
-            const dropdown = document.querySelector('.inline-dropdown');
-            expect(dropdown.innerHTML).toContain('No team members or agents found');
-        });
-
         it('creates estimate dropdown from project options', async () => {
             const btn = document.querySelector('[data-dropdown-type="estimate"]');
             await toggleCreateIssueDropdown('estimate', { currentTarget: btn });
@@ -1247,7 +1222,7 @@ describe('issue-creation', () => {
             const btn = document.querySelector('[data-dropdown-type="status"]');
             await toggleCreateIssueDropdown('status', { currentTarget: btn });
 
-            expect(registerDropdownClickOutside).toHaveBeenCalledWith(expect.any(HTMLElement));
+            expect(registerDropdownClickOutside).toHaveBeenCalledWith(expect.any(HTMLElement), { ignore: null });
         });
 
         it('uses anchorEl when provided instead of event.currentTarget', async () => {

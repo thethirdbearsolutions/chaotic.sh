@@ -1,10 +1,14 @@
 package sh.chaotic.android.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -77,6 +81,7 @@ class WriteScreensTest {
     private val homeWrites = HomeWrites(
         onApprove = { entry, note -> calls += listOfNotNull("approve", entry.id, note).joinToString(":") },
         onReject = { entry, note -> calls += "reject:${entry.id}:$note" },
+        onReply = { entry, text -> calls += "reply:${entry.id}:$text" },
         onMarkRead = { calls += "read:${it.id}" },
         onArchive = { calls += "archive:${it.id}" },
         onUndo = { calls += "undo:$it" },
@@ -174,10 +179,98 @@ class WriteScreensTest {
     @Test
     fun anAnswerShowsWhatWasSaid() {
         val answer = gate.copy(kind = "review_approved", title = "Ada approved your review", body = "Option B")
-        home(HomeState(inbox = InboxSections.of(listOf(answer.copy(actions = emptyList()), mention.copy(body = "hm")))))
+        val notice = mention.copy(kind = "agent_status", body = "hm")
+        home(HomeState(inbox = InboxSections.of(listOf(answer.copy(actions = emptyList()), notice))))
 
         compose.onNodeWithText("Option B").assertIsDisplayed()
         compose.onNodeWithText("hm").assertDoesNotExist()
+    }
+
+    /** CHT-2394. */
+    @Test
+    fun aRowNamesItsIssueAndSaysWhatWasAsked() {
+        val review = gate.copy(
+            kind = "review_requested",
+            issueTitle = "Dark mode",
+            ritualName = "design-review",
+            body = "Two options",
+        )
+        home(HomeState(inbox = InboxSections.of(listOf(review))))
+
+        compose.onNodeWithText("CHT-1611  Dark mode").assertIsDisplayed()
+        compose.onNodeWithText("Two options").assertIsDisplayed()
+        compose.onNodeWithText("design-review", substring = true).assertIsDisplayed()
+    }
+
+    /** CHT-2393. */
+    @Test
+    fun aMentionIsAnsweredFromItsRow() {
+        val asked = mention.copy(
+            body = "@grace which timezone?",
+            actions = mention.actions + InboxAction(InboxAction.REPLY, "/api/inbox/m1/reply", "required"),
+        )
+        home(HomeState(inbox = InboxSections.of(listOf(asked))))
+
+        compose.onNodeWithText("Reply…").performClick()
+        compose.onNodeWithText("Reply on CHT-1600").assertIsDisplayed()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithText("Your reply").performTextInput("Eastern")
+        // Closed by mistake: what was typed is still there.
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Reply…").performClick()
+        compose.onNodeWithText("Eastern").assertIsDisplayed()
+        compose.onNodeWithText("Send").performClick()
+
+        assertEquals(listOf("reply:m1:Eastern"), calls)
+        compose.onNodeWithText("Reply on CHT-1600").assertDoesNotExist()
+    }
+
+    /** Archived while the answer was being written, here or on the web: it is kept, and cannot be sent into nothing. */
+    @Test
+    fun aReplyWhoseMentionIsGoneIsKeptAndSaysSo() {
+        val asked = mention.copy(
+            actions = mention.actions + InboxAction(InboxAction.REPLY, "/api/inbox/m1/reply", "required"),
+        )
+        var state by mutableStateOf(HomeState(inbox = InboxSections.of(listOf(asked))))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            ChaoticTheme {
+                HomeContent(
+                    state = state,
+                    nowMillis = now,
+                    onRefresh = {},
+                    onSelectTab = {},
+                    onSelectTeam = {},
+                    onOpen = {},
+                    onSignOut = {},
+                    writes = homeWrites,
+                )
+            }
+        }
+        compose.onNodeWithText("Reply…").performClick()
+        compose.onNodeWithText("Your reply").performTextInput("Eastern")
+        // A rotation, or a visit to the ticket.
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Eastern").assertIsDisplayed()
+
+        state = HomeState(inbox = InboxSections.of(emptyList()))
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Eastern").assertIsDisplayed()
+        compose.onNodeWithText("no longer in your inbox", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+    }
+
+    /** The server refuses such an approval without a note, so the swipe asks for one. */
+    @Test
+    fun swipingToApproveWhatNeedsANoteAsksForIt() {
+        val approve = InboxAction(InboxAction.APPROVE, "/api/rituals/r1/complete-issue/i1", InboxAction.NOTE_REQUIRED)
+        home(HomeState(inbox = InboxSections.of(listOf(gate.copy(actions = listOf(approve))))))
+
+        compose.onNodeWithText("CHT-1611  Gate: human review").performTouchInput { swipeRight() }
+        compose.onNodeWithText("Note (required)").assertIsDisplayed()
+
+        assertEquals(emptyList(), calls)
     }
 
     @Test
@@ -412,5 +505,23 @@ class WriteScreensTest {
         compose.onNodeWithText("Grace").performClick()
 
         assertEquals(listOf("members", "assign:grace"), calls)
+    }
+
+    /** CHT-2379. */
+    @Test
+    fun anAgentAsleepCanBeAssignedAndIsSaidToBeAsleep() {
+        val wren = Principal("wren", "Wren", isAgent = true, ownerName = "Ada", asleep = true)
+        issue(
+            IssueState(
+                IssueDetail(issue, emptyList(), emptyList()),
+                Fetch.DONE,
+                members = Members.Loaded(listOf(wren)),
+            ),
+        )
+
+        compose.onNodeWithText("Unassigned").performClick()
+        compose.onNodeWithText("Wren (agent of Ada) · asleep").performClick()
+
+        assertEquals(listOf("members", "assign:wren"), calls)
     }
 }

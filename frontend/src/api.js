@@ -135,6 +135,25 @@ export class ApiClient {
         return this.request('POST', '/auth/email-verification/confirm', { code });
     }
 
+    // How fast you want work to go, in your own words (CHT-2372), and how
+    // the week's AI quota stands (CHT-2371).
+    async getPace() {
+        return this.request('GET', '/users/me/pace');
+    }
+
+    async setPace({ words, project_id = null, until = null }) {
+        return this.request('PUT', '/users/me/pace', { words, project_id, until });
+    }
+
+    async clearPace(projectId = null) {
+        const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+        return this.request('DELETE', `/users/me/pace${query}`);
+    }
+
+    async getQuota() {
+        return this.request('GET', '/users/me/quota');
+    }
+
     // Change your own password, confirmed with the current one (CHT-2136).
     async changePassword(currentPassword, newPassword) {
         return this.request('POST', '/auth/password', {
@@ -377,8 +396,9 @@ export class ApiClient {
         return this.request('POST', `/issues/${issueId}/comments`, { content });
     }
 
-    async getComments(issueId) {
-        return this.request('GET', `/issues/${issueId}/comments`);
+    /** An issue's newest `limit` comments, oldest first (CHT-2388). */
+    async getComments(issueId, limit) {
+        return this.request('GET', `/issues/${issueId}/comments?newest=true&limit=${limit}`);
     }
 
     /** A page of an issue's comments, oldest first: by offset, or after a comment (CHT-2251) or a time. */
@@ -837,6 +857,13 @@ export class ApiClient {
 
     async archiveInbox(entryId) {
         return this.request('POST', `/inbox/${entryId}/archive`, {});
+    }
+
+    // Posts `note` where the entry's mention was made and archives the entry
+    // (CHT-2393). The key makes a resend after a lost answer post it once.
+    async replyInbox(entryId, note, { idempotencyKey } = {}) {
+        const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : null;
+        return this.request('POST', `/inbox/${entryId}/reply`, { note }, { headers });
     }
 
     async markAllInboxRead(teamId) {

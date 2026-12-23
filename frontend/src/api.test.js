@@ -834,9 +834,9 @@ describe('ApiClient', () => {
 
     describe('getComments', () => {
       it('sends GET request for issue comments', async () => {
-        await client.getComments(456);
+        await client.getComments(456, 101);
         expect(fetchMock).toHaveBeenCalledWith(
-          '/api/issues/456/comments',
+          '/api/issues/456/comments?newest=true&limit=101',
           expect.objectContaining({
             method: 'GET',
           })

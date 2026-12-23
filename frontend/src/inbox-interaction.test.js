@@ -12,6 +12,9 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, onTestFinis
 vi.mock('./last-result.js', () => ({ forgetResults: vi.fn(), forgetResultsUnlessOpen: vi.fn() }));
 vi.mock('./api.js', () => ({
     api: {
+        getIssue: vi.fn(() => Promise.resolve({ id: 'issue-9', assignee_id: 'me', status: 'in_progress' })),
+        getActivities: vi.fn(() => Promise.resolve([])),
+        getCommentsPage: vi.fn(() => Promise.resolve([])),
         getInbox: vi.fn(() => Promise.resolve([])),
         getInboxUnreadCount: vi.fn(() => Promise.resolve({ unread_count: 0 })),
         markInboxRead: vi.fn(() => Promise.resolve({})),
@@ -290,6 +293,19 @@ describe('keys on an expanded row (CHT-1320)', () => {
         const event = key(a, 'Enter');
         expect(isExpanded()).toBe(true);
         expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('arrows and Enter on a focused question leave the row open and its scrolling alone (CHT-2398)', () => {
+        key(toggleOf(row()), 'Enter');
+        const box = document.createElement('div');
+        box.className = 'inbox-ask';
+        box.tabIndex = 0;
+        row().querySelector('.inbox-row-expanded-panel').append(box);
+        box.focus();
+        for (const k of ['ArrowDown', 'ArrowUp', 'Enter']) {
+            expect(key(box, k).defaultPrevented).toBe(false);
+            expect(isExpanded()).toBe(true);
+        }
     });
 
     it('Enter in an input inside the row does not collapse it', () => {

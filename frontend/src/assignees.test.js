@@ -75,6 +75,13 @@ describe('assignees', () => {
             expect(formatAssigneeOptionLabel({ name: 'Alice', is_agent: false })).toBe('Alice');
         });
 
+        // CHT-2379
+        it('says an owner is asleep, and still offers it', () => {
+            buildAssignees(() => [], () => [{ id: 'o1', name: 'Search', parent_user_name: 'Ada', asleep: true }]);
+            const [{ assignee, indent }] = getAssigneeOptionList();
+            expect(formatAssigneeOptionLabel(assignee, indent)).toBe('Search (Ada) · asleep');
+        });
+
         it('returns name with parent for agent', () => {
             const label = formatAssigneeOptionLabel({ name: 'Bot', is_agent: true, parent_user_name: 'Alice' });
             expect(label).toContain('Bot');
@@ -140,6 +147,36 @@ describe('assignees', () => {
                 { id: 's1', name: 'Session', parent_user_id: 'u9', kind: 'session', registered_by_id: 'r1' },
             ]);
             expect(names(getAssigneeOptionList())).toEqual(['Registrar:false', 'Session:2']);
+        });
+    });
+
+    describe('two of one name (CHT-2408)', () => {
+        const labels = (opts) => getAssigneeOptionList(opts).map(o => formatAssigneeOptionLabel(o.assignee));
+        const session = (id, extra = {}) => ({
+            id, name: 'Search', parent_user_name: 'Alice', kind: 'session', mention_handle: `search.${id}`, ...extra,
+        });
+        const build = (...agents) => buildAssignees(() => [{ user_id: 'u1', user_name: 'Alice' }], () => agents);
+
+        it('those here are told apart by handle, and a sleeping one says so', () => {
+            build(session('a1'), session('b2', { asleep: true }));
+            expect(labels()).toEqual([
+                'Alice', 'Search · @search.a1', 'Search · @search.b2 · asleep',
+            ]);
+        });
+
+        it('an idle or deactivated one does not make the one here look ambiguous', () => {
+            build(session('a1'), session('b2', { idle: true }), session('c3', { is_active: false }));
+            expect(labels({ toAssign: true })).toEqual(['Alice', 'Search (Alice)']);
+            expect(labels({ toAssign: true, keepId: 'b2' })).toEqual([
+                'Alice', 'Search (Alice)', 'Search · @search.b2',
+            ]);
+        });
+
+        it('a deactivated agent is offered to filter by, not to assign to', () => {
+            build(session('c3', { is_active: false }));
+            expect(labels()).toEqual(['Alice', 'Search (Alice)']);
+            expect(labels({ toAssign: true })).toEqual(['Alice']);
+            expect(labels({ toAssign: true, keepId: 'c3' })).toEqual(['Alice', 'Search (Alice)']);
         });
     });
 

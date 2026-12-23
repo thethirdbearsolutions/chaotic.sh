@@ -101,6 +101,58 @@ export function askWith(giver, issue, comments, me) {
     return ask && !mine.some(t => t > time(ask)) ? ask : null;
 }
 
+// How much of an issue's activity is loaded (newest first). The endpoint
+// defaults to 50, which dropped older events once comments and attestations
+// went into the ticket's one stream (PR #527 review I1).
+export const ACTIVITY_PAGE = 500;
+// The most comments the server gives from a point in time on.
+export const COMMENTS_SINCE_MAX = 1000;
+
+/**
+ * The `check` for commentAndReassign: a ticket can change hands, or be
+ * closed, while you write.
+ * @param {Object} target
+ * @param {string} target.issueId
+ * @param {string} target.ref - the ticket's identifier
+ * @param {string} target.userId - who gets it back
+ * @param {string} target.me - the viewer's user id
+ * @param {boolean} posted - an earlier try put this comment on the ticket
+ * @param {string} [kept] - where the text went, when nothing is sent
+ * @returns {Promise<boolean|'done'>} still yours, and open; false says so
+ *   itself; 'done' when an earlier try reassigned it and its answer was lost
+ */
+export async function stillWaitingOnMe({ issueId, ref, userId, me }, posted, kept = '') {
+    const now = await api.getIssue(issueId);
+    if (posted && now.assignee_id === userId) return 'done';
+    const mine = now.assignee_id === me && now.status !== 'done' && now.status !== 'canceled';
+    if (!mine) {
+        showToast(posted
+            ? `${ref} is no longer waiting on you, so it was not reassigned. Your comment is on it.`
+            : `${ref} is no longer waiting on you, so ${commentPosted.has(keyOf(issueId, userId)) ? 'your changed comment was not sent' : 'nothing was sent'}.${kept}`, 'warning');
+    }
+    return mine;
+}
+
+/**
+ * What whoever gave you this ticket is asking you, for a place that has
+ * not loaded the ticket (the Inbox, CHT-2398): the same rule as its page.
+ * @param {string} issueId
+ * @param {string} me - the viewer's user id
+ * @returns {Promise<{giver: Object, ask: Object, at: string}|null>} at: when they gave it to you
+ */
+export async function findAsk(issueId, me) {
+    const [issue, activities] = await Promise.all([
+        api.getIssue(issueId), api.getActivities(issueId, 0, ACTIVITY_PAGE),
+    ]);
+    const giver = assignedToMeBy(issue, activities, me, activities.length >= ACTIVITY_PAGE);
+    if (!giver) return null;
+    let comments = await api.getCommentsPage(issueId, { since: askedFrom(giver, issue), limit: COMMENTS_SINCE_MAX });
+    // Past that many your answer may be among the newest.
+    if (comments.length >= COMMENTS_SINCE_MAX) comments = [...comments, ...await api.getComments(issueId, COMMENTS_SINCE_MAX)];
+    const ask = askWith(giver, issue, comments, me);
+    return ask && { giver, ask, at: giver.since || issue.created_at };
+}
+
 function reassignBackButton(issue, giver, { label, className }) {
     return `<button type="button" class="${className} reassign-back-btn" data-action="reassign-issue-back"
         data-issue-id="${escapeAttr(issue.id)}" data-identifier="${escapeAttr(issue.identifier)}"
@@ -114,6 +166,8 @@ export function renderReassignBack(issue, giver) {
     });
 }
 
+export const wasEdited = (ask) => Date.parse(ask.updated_at) - Date.parse(ask.created_at) > 1000;
+
 /**
  * The question, above the description, with the way to answer it: in the
  * conversation it can be a long way down, below everything it sums up.
@@ -121,7 +175,7 @@ export function renderReassignBack(issue, giver) {
 export function renderAsk(issue, giver, ask) {
     const name = escapeHtml(giver.name);
     // A one-word answer agrees to whatever it says now.
-    const edited = Date.parse(ask.updated_at) - Date.parse(ask.created_at) > 1000 ? ', edited' : '';
+    const edited = wasEdited(ask) ? ', edited' : '';
     return `
         <section class="ticket-gate you ticket-ask${ask.id === expandedAsk ? ' is-expanded' : ''}" data-comment-id="${escapeAttr(ask.id)}" aria-labelledby="ticket-ask-who">
             <h2 class="ticket-gate-kicker" id="ticket-ask-who">${name} asks you<span class="ticket-gate-when"> · ${formatTimeAgo(ask.created_at)}${edited}</span></h2>
@@ -168,8 +222,9 @@ registerActions({
  * @param {string} target.back - their name
  * @param {string} target.text - the comment
  * @param {string} [target.since] - when they gave it to you
- * @param {() => Promise<boolean>} [target.check] - asked before anything is
- *   sent; false stops it, and says why itself
+ * @param {(posted: boolean) => Promise<boolean|'done'>} [target.check] -
+ *   asked before anything is sent; false stops it, and says why itself;
+ *   'done' when there is nothing left to send
  * @param {() => void} [target.onPosted] - the comment is on the ticket
  */
 export async function commentAndReassign({ issueId, ref, userId, back, text, since, check, onPosted }) {
@@ -181,8 +236,15 @@ export async function commentAndReassign({ issueId, ref, userId, back, text, sin
     const reassigning = `reassign ${ref} back to ${back}`;
     let doing = reassigning;
     try {
-        if (check && !await check()) return null;
-        if (postedComment(issueId, userId, since) !== text) {
+        const posted = postedComment(issueId, userId, since) === text;
+        const go = check ? await check(posted) : true;
+        if (!go) return null;
+        if (go === 'done') {
+            onPosted?.();
+            forgetPostedComment(issueId, userId);
+            return {};
+        }
+        if (!posted) {
             doing = `comment on ${ref}`;
             const created = await api.createComment(issueId, text);
             doing = reassigning;

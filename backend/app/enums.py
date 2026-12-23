@@ -226,6 +226,7 @@ class InboxActionKind(str, Enum):
     REJECT = "reject"        # Send a GATE request or REVIEW attestation back, with a note (CHT-1606)
     MARK_READ = "mark_read"
     ARCHIVE = "archive"
+    REPLY = "reply"          # Answer a mention with a comment where it was made, and archive it (CHT-2393)
 
 
 class InboxActionNote(str, Enum):

@@ -159,16 +159,17 @@ def test_profile_refuses_a_blank_name(cli_runner):
 
 
 def test_whois_an_ambiguous_name_is_refused_not_guessed(cli_runner):
-    """A name two teammates answer to is refused, with their handles,
-    rather than the roster picking one."""
+    """A name two teammates answer to is refused, with what tells
+    them apart, rather than the roster picking one."""
     from cli.main import cli, client
-    client.get_team_roster = MagicMock(return_value=[{**r, "name": "Sam"} for r in ROSTER])
+    client.get_team_roster = MagicMock(return_value=[{**r, "name": "Sam", "idle": False} for r in ROSTER])
 
     result = cli_runner.invoke(cli, ["team", "whois", "sam"])
 
     assert result.exit_code != 0
     assert "Profile" not in result.output
-    assert "@ada" in result.output and "@piper" in result.output
+    said = " ".join(result.output.split())
+    assert "@ada" in said and "@piper" in said
 
 
 def test_roster_default_leaves_idle_sessions_to_the_server(cli_runner):

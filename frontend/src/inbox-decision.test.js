@@ -21,6 +21,7 @@ vi.mock('./api.js', () => ({
         approveAttestation: vi.fn(() => Promise.resolve({})),
         completeGateRitual: vi.fn(() => Promise.resolve({})),
         getIssue: vi.fn(() => Promise.resolve({ id: 'issue' })),
+        getActivities: vi.fn(() => Promise.resolve([])),
         getDocument: vi.fn(() => Promise.resolve({ id: 'doc' })),
     },
 }));
@@ -54,6 +55,7 @@ vi.mock('./state.js', () => {
     let unread = 0;
     return {
         getCurrentTeam: vi.fn(() => ({ id: 'team-1' })),
+        getCurrentUser: vi.fn(() => ({ id: 'me' })),
         getInboxEntries: vi.fn(() => entries),
         setInboxEntries: vi.fn(e => { entries = e; }),
         getInboxUnreadCount: vi.fn(() => unread),
@@ -184,6 +186,21 @@ describe('an open review row', () => {
         expect(el.querySelector('[data-action="approve-inbox-entry"]')).toBeNull();
         expect(el.querySelector('[data-action="send-back-inbox-entry"]')).toBeNull();
         expect(el.querySelector('[data-action="comment-inbox-entry"]')).not.toBeNull();
+    });
+
+    it.each([[true, 700], [false, 1400]])('keeps the buttons in view as the panel grows, if the row was in view: %s', async (inView, bottom) => {
+        const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 600, bottom });
+        const scrolled = [];
+        const before = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function () { scrolled.push(!!this.querySelector('[data-action="approve-inbox-entry"]')); };
+        try {
+            await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        } finally {
+            box.mockRestore();
+            Element.prototype.scrollIntoView = before;
+        }
+        expect(scrolled.length).toBe(inView ? 2 : 1);
+        if (inView) expect(scrolled[1]).toBe(true);
     });
 
     it('says when it was already decided', async () => {

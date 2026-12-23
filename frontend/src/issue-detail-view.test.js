@@ -30,6 +30,7 @@ vi.mock('./ui.js', () => ({
     showApiError: vi.fn(),
     showToast: vi.fn(),
     showMentionWarnings: vi.fn(),
+    isModalOpen: vi.fn(() => false),
     showModal: vi.fn(),
     closeModal: vi.fn(),
 }));
@@ -559,17 +560,128 @@ describe('issue-detail-view', () => {
             await viewIssue('issue-1');
             expect(document.querySelector('.ticket-ask .ticket-gate-note').textContent).toContain('A or B?');
             expect(document.querySelectorAll('.reassign-back-btn')).toHaveLength(1);
-            // On a long ticket the first page is the oldest comments, so
-            // those around the assignment are asked for.
-            api.getComments.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `o-${i}`, author_id: 'u-bob', content: 'old', created_at: '2024-01-01T00:00:00Z' })));
+            // On a long ticket the question can be older than the comments
+            // shown, so those around the assignment are asked for.
+            api.getComments.mockResolvedValueOnce(Array.from({ length: 101 }, (_, i) => ({ id: `o-${i}`, author_id: 'u-bob', content: 'later', created_at: '2024-03-01T00:00:00Z' })));
             api.getCommentsPage = vi.fn().mockResolvedValueOnce([{ id: 'c-2', author_id: 'a-wren', content: 'C or D?', created_at: '2024-02-01T00:00:01Z' }]);
             await viewIssue('issue-1');
-            expect(api.getCommentsPage).toHaveBeenCalledWith('issue-1', { since: '2024-01-31T23:50:00.000Z', limit: 100 });
+            expect(api.getCommentsPage).toHaveBeenCalledWith('issue-1', { since: '2024-01-31T23:50:00.000Z', limit: 1000 });
             expect(document.querySelector('.ticket-ask .ticket-gate-note').textContent).toContain('C or D?');
             canBeAssigned.mockReturnValueOnce(false);
             await viewIssue('issue-1');
             expect(document.querySelector('.reassign-back-btn')).toBeNull();
             setCurrentUser(saved);
+        });
+
+        // CHT-2388: a long ticket shows its newest comments
+        describe('a ticket with many comments', () => {
+            const all = Array.from({ length: 700 }, (_, i) => ({
+                id: `c-${i}`, author_id: 'u-bob', author_name: 'Bob', content: `comment ${i}`,
+                created_at: new Date(Date.UTC(2024, 0, 1, 0, i)).toISOString(),
+            }));
+            const shown = () => [...document.querySelectorAll('.timeline-comment .comment-content')].map(e => e.textContent.trim());
+            const earlier = () => document.querySelector('.timeline-earlier');
+            const press = async () => {
+                actions['show-earlier-comments']({ type: 'click' }, { issueId: 'issue-1' }, earlier());
+                await vi.waitFor(() => expect(earlier()?.getAttribute('aria-busy') || null).toBeNull());
+            };
+            let actions;
+            beforeEach(async () => {
+                const { registerActions } = await import('./event-delegation.js');
+                actions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]), actions);
+                window.scrollTo = vi.fn();
+                api.getComments.mockImplementation(async (_id, limit) => all.slice(-limit));
+            });
+            afterEach(() => api.getComments.mockResolvedValue([]));
+
+            it('shows the newest, and the earlier ones when asked, also after a redraw', async () => {
+                await viewIssue('issue-1');
+                expect(shown()).toHaveLength(100);
+                expect([shown()[0], shown().at(-1)]).toEqual(['comment 600', 'comment 699']);
+                expect(document.querySelector('#comments-section h3').textContent).toContain('newest 100 comments');
+                await press();
+                expect(shown()).toHaveLength(500);
+                await viewIssue('issue-1', false, { refresh: true });
+                expect(shown()).toHaveLength(500);
+                await press();
+                expect(shown()[0]).toBe('comment 0');
+                expect(earlier()).toBeNull();
+                expect(document.querySelector('#comments-section h3').textContent).toContain('· 700 comments');
+            });
+
+            it('offers the button again when they could not be loaded', async () => {
+                await viewIssue('issue-1');
+                api.getComments.mockRejectedValueOnce(new Error('down'));
+                await press();
+                expect(shown()).toHaveLength(100);
+                expect(earlier().hasAttribute('aria-busy')).toBe(false);
+            });
+
+            /** Hold the next comments request until the returned function is called. */
+            const hold = () => {
+                let go;
+                api.getComments.mockImplementationOnce((_id, limit) => new Promise(r => { go = () => r(all.slice(-limit)); }));
+                return () => go();
+            };
+            const click = () => actions['show-earlier-comments']({ type: 'click' }, { issueId: 'issue-1' }, earlier());
+
+            it('keeps them when a redraw that began before lands after', async () => {
+                await viewIssue('issue-1');
+                const answer = hold();
+                const redraw = viewIssue('issue-1', false, { refresh: true });
+                await press();
+                expect(shown()).toHaveLength(500);
+                answer();
+                await redraw;
+                expect(shown()).toHaveLength(500);
+            });
+
+            it('adds them when the page was drawn again while they loaded', async () => {
+                await viewIssue('issue-1');
+                const answer = hold();
+                earlier().focus();
+                click();
+                await viewIssue('issue-1', false, { refresh: true });
+                expect(shown()).toHaveLength(100);
+                answer();
+                await vi.waitFor(() => expect(shown()).toHaveLength(500));
+                expect(document.activeElement.textContent).toContain('comment 600');
+            });
+
+            it('starts at the same comment when new ones arrive', async () => {
+                await viewIssue('issue-1');
+                const newer = Array.from({ length: 5 }, (_, i) => ({ ...all.at(-1), id: `n-${i}`, content: `new ${i}`, created_at: `2024-06-01T00:00:0${i}Z` }));
+                api.getComments.mockImplementation(async (_id, limit) => [...all, ...newer].slice(-limit));
+                await viewIssue('issue-1', false, { refresh: true });
+                expect([shown()[0], shown().at(-1), shown().length]).toEqual(['comment 600', 'new 4', 105]);
+            });
+
+            it('leaves the focus in the comment box, and moves its own to where you were', async () => {
+                await viewIssue('issue-1');
+                const box = document.getElementById('new-comment');
+                const answer = hold();
+                click();
+                box.focus();
+                answer();
+                await vi.waitFor(() => expect(shown()).toHaveLength(500));
+                expect(document.activeElement).toBe(box);
+                expect(document.getElementById('timeline-live').textContent).toBe('400 earlier comments loaded above');
+                earlier().focus();
+                await press();
+                expect(document.activeElement.textContent).toContain('comment 200');
+            });
+
+            it('says nothing on another page when they could not be loaded', async () => {
+                await viewIssue('issue-1');
+                showApiError.mockClear();
+                let fail;
+                api.getComments.mockImplementationOnce(() => new Promise((_, no) => { fail = no; }));
+                click();
+                document.getElementById('issue-detail-view').classList.add('hidden');
+                fail(new Error('down'));
+                await new Promise(r => setTimeout(r, 0));
+                expect(showApiError).not.toHaveBeenCalled();
+            });
         });
 
         // CHT-2158: Back to /issue/APP-5 (no ?project=) after switching projects
@@ -836,11 +948,24 @@ describe('issue-detail-view', () => {
             });
         });
 
+        // The epic page stays in the document, hidden, with the same rows.
+        it('sends a field shortcut to this ticket only, never to a hidden epic', async () => {
+            await viewIssue('issue-1');
+            document.querySelector('#issue-detail-view [data-field="status"]').remove();
+            const epicRow = document.createElement('div');
+            epicRow.innerHTML = '<div class="view hidden" id="epic-detail-view"><div class="property-row" data-field="status"></div></div>';
+            document.body.append(epicRow);
+            const clicked = vi.fn();
+            epicRow.addEventListener('click', clicked);
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+            expect(clicked).not.toHaveBeenCalled();
+        });
+
         it('fetches issue data from API', async () => {
             await viewIssue('issue-1');
 
             expect(api.getIssue).toHaveBeenCalledWith('issue-1');
-            expect(api.getComments).toHaveBeenCalledWith('issue-1');
+            expect(api.getComments).toHaveBeenCalledWith('issue-1', 101);
             expect(api.getActivities).toHaveBeenCalledWith('issue-1', 0, 500);
         });
 
@@ -2231,12 +2356,85 @@ describe('issue-detail-view', () => {
             expect(api.getIssueByIdentifier).toHaveBeenCalledWith('TEST-1');
         });
 
-        it('navigates to my-issues on error', async () => {
-            api.getIssueByIdentifier.mockRejectedValue(new Error('Not found'));
+        // CHT-2210: it used to show the Dashboard and say nothing.
+        const shown = () => document.getElementById('issue-detail-content');
 
-            await viewIssueByPath('TEST-999');
+        it('says a missing issue was not found, by name', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(Object.assign(new Error('Issue not found'), { status: 404 }));
+            expect(await viewIssueByPath('TEST-999')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-999 not found');
+            expect(document.getElementById('issue-detail-view').classList.contains('hidden')).toBe(false);
+            expect(shown().querySelector('[data-action="navigate-to"]').dataset.view).toBe('issues');
+            expect(navigateTo).not.toHaveBeenCalled();
+        });
 
-            expect(navigateTo).toHaveBeenCalledWith('my-issues', false);
+        it.each(['found', 'missing'])('a late answer (%s) paints nothing over a page opened since', async (answer) => {
+            const before = window.location.pathname;
+            let reply;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise((yes, no) => {
+                reply = () => (answer === 'found' ? yes({ id: 'issue-1' }) : no(Object.assign(new Error('no'), { status: 404 })));
+            }));
+            api.getIssue.mockClear();
+            const pending = viewIssueByPath('TEST-1');
+            shown().innerHTML = 'the document';
+            History.prototype.pushState.call(history, null, '', '/document/d-1');
+            reply();
+            expect(await pending).toBe(false);
+            expect(api.getIssue).not.toHaveBeenCalled();
+            expect(shown().textContent).toBe('the document');
+            History.prototype.replaceState.call(history, null, '', before);
+        });
+
+        it('does not repeat an odd address back as a name', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(Object.assign(new Error('no'), { status: 404 }));
+            await viewIssueByPath('%3Cb%3E-x');
+            expect(shown().querySelector('h3').textContent).toBe('Issue not found');
+        });
+
+        it('offers Retry when it could not be loaded', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(new Error('offline'));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Failed to load TEST-9');
+            expect(shown().querySelector('[data-action="retry-issue-path"]').dataset.ref).toBe('TEST-9');
+        });
+
+        it('offers Retry when the issue is found but its page then fails to load', async () => {
+            api.getIssueByIdentifier.mockResolvedValueOnce({ id: 'issue-9' });
+            api.getIssue.mockRejectedValueOnce(new Error('offline'));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('[data-action="retry-issue-path"]')).not.toBeNull();
+        });
+
+        it('says not found when the issue went between the two requests', async () => {
+            api.getIssueByIdentifier.mockResolvedValueOnce({ id: 'issue-9' });
+            api.getIssue.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-9 not found');
+        });
+
+        it('says so on Back to an issue deleted since, which the history names by id', async () => {
+            const { pathname } = window.location;
+            history.replaceState({}, '', '/issue/TEST-9');
+            api.getIssue.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+            await viewIssue('issue-9', false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-9 not found');
+            expect(document.activeElement).toBe(shown().querySelector('.empty-state-cta'));
+            history.replaceState({}, '', pathname);
+        });
+
+        it.each([['fails', false], ['answers', true]])('a lookup the reader has left paints nothing when it %s late', async (_how, ok) => {
+            let settle;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise((resolve, reject) => {
+                settle = () => (ok ? resolve({ id: 'issue-9' }) : reject(new Error('offline')));
+            }));
+            const loading = viewIssueByPath('TEST-9');
+            abandonIssueLoad();
+            shown().innerHTML = 'another page';
+            api.getIssue.mockClear();
+            settle();
+            expect(await loading).toBe(false);
+            expect(shown().innerHTML).toBe('another page');
+            expect(api.getIssue).not.toHaveBeenCalled();
         });
     });
 
@@ -2659,7 +2857,7 @@ describe('issue-detail-view', () => {
             // Matches production markup closely enough to be focusable
             // (real <button data-action="edit-description">), unlike a bare
             // div — needed for the focus-restoration assertions (CHT-1214).
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -2773,6 +2971,16 @@ describe('issue-detail-view', () => {
         // CHT-1214: no equivalent of the comment form's commentSubmitting guard
         // existed for description Save — a fast double-click fired two
         // api.updateIssue() calls.
+        it('says which @handles reached nobody (CHT-2270)', async () => {
+            setCurrentDetailIssue({ id: 'i1', description: 'Current desc' });
+            const saved = { id: 'i1', description: '@nobody', warnings: ['@nobody matches nobody'] };
+            api.updateIssue.mockResolvedValue(saved);
+            await editDescription('i1');
+            document.getElementById('edit-description').value = '@nobody';
+            document.getElementById('save-description-edit').click();
+            await vi.waitFor(() => expect(showMentionWarnings).toHaveBeenCalledWith(saved));
+        });
+
         describe('double-submit guard on Save (CHT-1214)', () => {
             it('ignores a second click while the first save is in flight', async () => {
                 setCurrentDetailIssue({ id: 'i1', description: 'Current desc' });
@@ -3273,7 +3481,7 @@ describe('issue-detail-view', () => {
         let globalEscapeBlur;
 
         beforeEach(() => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -3329,7 +3537,7 @@ describe('issue-detail-view', () => {
 
     describe('setDescriptionEditorMode', () => {
         beforeEach(async () => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Test</div>
@@ -3363,7 +3571,7 @@ describe('issue-detail-view', () => {
         it('replaces description content with inline editor', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old desc' });
             // Set up the description section in DOM
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old desc</div>
@@ -3382,7 +3590,7 @@ describe('issue-detail-view', () => {
 
         it('cancel restores original content', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Original' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Original</div>
@@ -3398,7 +3606,7 @@ describe('issue-detail-view', () => {
 
         it('save calls updateIssue and shows toast', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old</div>

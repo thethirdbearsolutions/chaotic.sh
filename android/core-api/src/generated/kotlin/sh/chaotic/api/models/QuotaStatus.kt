@@ -34,7 +34,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * How the week stands. Everything but `stale` is null when nobody has reported a reading in the last two weeks.
+ * How the week stands. Everything but `line` and `stale` is null when nobody has reported a reading in the last two weeks.
  *
  * @param line 
  * @param usedPercent 

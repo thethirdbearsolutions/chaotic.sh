@@ -1131,6 +1131,7 @@ async def attest_ritual(
 
 @router.post("/{ritual_id}/approve", response_model=RitualAttestationResponse)
 @writes("ritual.approve", "sprint.modify")
+@idempotent
 async def approve_attestation(
     ritual_id: str,
     current_user: CurrentUser,
@@ -1202,6 +1203,7 @@ async def approve_attestation(
 
 @router.post("/{ritual_id}/complete", response_model=RitualAttestationResponse)
 @writes("ritual.approve", "sprint.modify")
+@idempotent
 async def complete_gate_ritual(
     ritual_id: str,
     attestation_in: RitualAttestationCreate,

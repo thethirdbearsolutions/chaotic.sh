@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -72,7 +73,8 @@ class ScreenshotsTest {
 
     private val gate = InboxEntry(
         id = "e1", teamId = "t1", kind = "gate_pending", title = "Gate: human review before close",
-        issueId = "i1", issueIdentifier = "LP-482", source = agent,
+        issueId = "i1", issueIdentifier = "LP-482", issueTitle = "Abort the countdown from the pad console",
+        ritualName = "human-review", body = "Has someone pressed the button on the test stand?", source = agent,
         createdAtMillis = now - 4 * minute, updatedAtMicros = 6,
         actions = listOf(
             InboxAction(InboxAction.APPROVE, "/api/rituals/r1/complete-issue/i1", "optional"),
@@ -80,11 +82,20 @@ class ScreenshotsTest {
         ),
     )
 
+    private val question = InboxEntry(
+        id = "e7", teamId = "t1", kind = "mention", title = "Claude mentioned you in LP-490",
+        issueId = "i7", issueIdentifier = "LP-490", issueTitle = "Fuel readings in the launch report",
+        body = QUESTION, source = agent, createdAtMillis = now - hour, updatedAtMicros = 7,
+        actions = listOf(InboxAction(InboxAction.REPLY, "/api/inbox/e7/reply", "required")),
+    )
+
     private val inbox = listOf(
         gate,
         InboxEntry(
             id = "e2", teamId = "t1", kind = "review_requested", title = "Review: countdown hold logic",
-            issueId = "i2", issueIdentifier = "LP-475", source = marcus,
+            issueId = "i2", issueIdentifier = "LP-475", issueTitle = "Hold the countdown when a sensor drops out",
+            ritualName = "code-review", body = "Reviewed twice. One finding, fixed: a hold survived a restart.",
+            source = marcus,
             createdAtMillis = now - 38 * minute, updatedAtMicros = 5,
         ),
         InboxEntry(
@@ -103,6 +114,7 @@ class ScreenshotsTest {
             documentTitle = "Launch checklist", source = marcus,
             createdAtMillis = now - 26 * hour, updatedAtMicros = 2, read = true,
         ),
+        question,
         InboxEntry(
             id = "e6", teamId = "t1", kind = "agent_status", title = "Finished: rename telemetry fields",
             issueId = "i6", issueIdentifier = "LP-461", source = agent,
@@ -243,6 +255,16 @@ class ScreenshotsTest {
     ) { Home(HomeState(teams = teams, inbox = InboxSections.of(inbox))) }
 
     @Test
+    fun inboxReply() = shoot(
+        "12-inbox-reply",
+        expect = "Reply on LP-490",
+        then = {
+            compose.onNodeWithText("Reply…").performClick()
+            compose.onNodeWithText("Your reply").performTextInput("Metric, with pounds in brackets.")
+        },
+    ) { Home(HomeState(teams = teams, inbox = InboxSections.of(listOf(question)))) }
+
+    @Test
     fun issueDetail() = shoot("05-issue-detail", expect = COMMENT) {
         IssueContent(IssueState(detail, Fetch.DONE), nowMillis = now, onBack = {}, onRefresh = {})
     }
@@ -304,7 +326,9 @@ class ScreenshotsTest {
     }
 
     private companion object {
-        const val GATE_ROW = "LP-482  Gate: human review before close"
+        const val GATE_ROW = "LP-482  Abort the countdown from the pad console"
+        const val QUESTION = "@priya the pad reports fuel in pounds and the tanks in kilograms. The report can use " +
+            "either. Which should it show, and should the other be in brackets?"
         const val STALLED = "Looks right to me; flying it on the next test."
         const val COMMENT = "Tried it on the test stand. Can the confirm step time out after ten seconds?"
     }

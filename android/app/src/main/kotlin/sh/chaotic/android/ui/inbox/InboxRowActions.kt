@@ -1,10 +1,16 @@
 package sh.chaotic.android.ui.inbox
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -17,15 +23,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.withTimeoutOrNull
 import sh.chaotic.android.R
 import sh.chaotic.android.ui.home.HomeWrites
 import sh.chaotic.android.ui.home.UndoOffer
+import sh.chaotic.android.ui.markdown.MarkdownText
 import sh.chaotic.sync.InboxAction
 import sh.chaotic.sync.InboxEntry
 import sh.chaotic.sync.WriteKind
@@ -36,12 +48,14 @@ import sh.chaotic.sync.WriteQueue
  * its entry's server-sent actions allow: on a gate or review, right
  * approves and left rejects (asking for a reason); on anything else,
  * right marks it read and left archives it. Where the approval takes a
- * note, the row also has a button for one (CHT-2359).
+ * note, the row also has a button for one (CHT-2359), and a mention has
+ * one to answer it (CHT-2393).
  */
 class InboxRowActions(
     val onApprove: (InboxEntry) -> Unit = {},
     val onApproveWithNote: (InboxEntry) -> Unit = {},
     val onReject: (InboxEntry) -> Unit = {},
+    val onReply: (InboxEntry) -> Unit = {},
     val onMarkRead: (InboxEntry) -> Unit = {},
     val onArchive: (InboxEntry) -> Unit = {},
 )
@@ -82,6 +96,7 @@ fun TooLateSnackbar(label: String?, host: SnackbarHostState, onShown: () -> Unit
 private fun undoMessage(offer: UndoOffer): String = when (offer.kind) {
     WriteKind.APPROVE -> stringResource(R.string.undo_approved, offer.label)
     WriteKind.REJECT -> stringResource(R.string.undo_rejected, offer.label)
+    WriteKind.REPLY -> stringResource(R.string.undo_replied, offer.label)
     WriteKind.MARK_READ -> stringResource(R.string.undo_marked_read, offer.label)
     else -> stringResource(R.string.undo_archived, offer.label)
 }
@@ -128,7 +143,84 @@ fun ApprovePanel(entry: InboxEntry, onApprove: (String) -> Unit, onCancel: () ->
     )
 }
 
+/**
+ * The answer to a mention (CHT-2393), under what was asked in full: the
+ * row shows only its start. [draft] is what was typed here before, so an
+ * undone or refused reply is not lost; [onDraft] keeps it.
+ */
+@Composable
+fun ReplyPanel(
+    entry: InboxEntry,
+    draft: String,
+    onDraft: (String) -> Unit,
+    onReply: (String) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    listed: Boolean = true,
+) {
+    val field = remember { FocusRequester() }
+    LaunchedEffect(entry.id) { field.requestFocus() }
+    PanelCard(
+        title = stringResource(R.string.reply_title, entry.issueIdentifier ?: entry.documentTitle ?: entry.title),
+        asked = entry.body,
+        modifier = modifier,
+        buttons = {
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = { onReply(draft) }, enabled = listed && draft.isNotBlank()) {
+                Text(stringResource(R.string.reply_send))
+            }
+        },
+    ) {
+        if (!listed) Text(stringResource(R.string.reply_gone), color = MaterialTheme.colorScheme.error)
+        OutlinedTextField(
+            value = draft,
+            onValueChange = onDraft,
+            label = { Text(stringResource(R.string.reply_text)) },
+            minLines = 2,
+            maxLines = REPLY_MAX_LINES,
+            modifier = Modifier.fillMaxWidth().focusRequester(field),
+        )
+    }
+}
+
+/**
+ * A panel above the inbox: what it is about, what was [asked], and
+ * [content]. Where there is little room (the keyboard is up, the phone is
+ * on its side) all of that scrolls, and the [buttons] stay in view.
+ */
+@Composable
+private fun PanelCard(
+    title: String,
+    asked: String?,
+    buttons: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).semantics { paneTitle = title }) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                asked?.takeIf { it.isNotBlank() }?.let { text ->
+                    Box(Modifier.heightIn(max = QUESTION_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
+                        MarkdownText(text)
+                    }
+                }
+                content()
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, content = buttons)
+        }
+    }
+}
+
+/** A longer question scrolls, so that the answer stays in view under it. */
+private val QUESTION_MAX_HEIGHT = 200.dp
+private const val REPLY_MAX_LINES = 6
+
 private const val REVIEW_REQUESTED = "review_requested"
+private const val SPRINT_RITUAL = "sprint_ritual"
 
 /** A [NotePanel]'s string resources: its title (given what it is about), the field's label, the button. */
 private class NotePanelText(val title: Int, val label: Int, val submit: Int)
@@ -143,25 +235,24 @@ private fun NotePanel(
     modifier: Modifier = Modifier,
 ) {
     var note by rememberSaveable(entry.id) { mutableStateOf("") }
-    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                stringResource(text.title, entry.issueIdentifier ?: entry.title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text(stringResource(text.label)) },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-                TextButton(onClick = { onSubmit(note) }, enabled = !required || note.isNotBlank()) {
-                    Text(stringResource(text.submit))
-                }
+    PanelCard(
+        title = stringResource(text.title, entry.issueIdentifier ?: entry.title),
+        // A sprint ritual has no ticket to open, so what it asks is said here.
+        asked = entry.body.takeIf { entry.kind == SPRINT_RITUAL },
+        modifier = modifier,
+        buttons = {
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = { onSubmit(note) }, enabled = !required || note.isNotBlank()) {
+                Text(stringResource(text.submit))
             }
-        }
+        },
+    ) {
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text(stringResource(text.label)) },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
