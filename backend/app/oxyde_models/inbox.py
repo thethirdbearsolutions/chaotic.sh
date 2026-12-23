@@ -104,6 +104,8 @@ class OxydeInboxEntry(Model):
             # in bulk when a project is deleted (CHT-1626).
             Index(("issue_id",), name="inbox_entries_issue_id_idx"),
             Index(("document_id",), name="inbox_entries_document_id_idx"),
+            # Every edit or delete of a comment looks for its entries (CHT-2386).
+            Index(("comment_id",), name="inbox_entries_comment_id_idx"),
             # One open "nothing is left open under X" entry per recipient
             # and parent (CHT-1928): two closes racing past the service's
             # exists check would otherwise both write one.
