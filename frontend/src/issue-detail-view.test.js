@@ -553,6 +553,12 @@ describe('issue-detail-view', () => {
             await viewIssue('issue-1');
             const button = document.querySelector('.reassign-back-btn');
             expect(button.dataset).toMatchObject({ issueId: 'issue-1', identifier: 'TEST-1', userId: 'a-wren', userName: 'Wren', since: '2024-02-01T00:00:00Z' });
+            expect(document.querySelector('.ticket-ask')).toBeNull();
+            // With a question, one button: under the question, not both.
+            api.getComments.mockResolvedValueOnce([{ id: 'c-1', author_id: 'a-wren', author_name: 'Wren', content: 'A or B?', created_at: '2024-02-01T00:00:01Z' }]);
+            await viewIssue('issue-1');
+            expect(document.querySelector('.ticket-ask .ticket-gate-note').textContent).toContain('A or B?');
+            expect(document.querySelectorAll('.reassign-back-btn')).toHaveLength(1);
             canBeAssigned.mockReturnValueOnce(false);
             await viewIssue('issue-1');
             expect(document.querySelector('.reassign-back-btn')).toBeNull();

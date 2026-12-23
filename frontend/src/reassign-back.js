@@ -5,7 +5,8 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
+import { renderCommentContent } from './rich-text.js';
 import { showModal, closeModal, isModalOpen, showApiError, showMentionWarnings, showToast } from './ui.js';
 
 // issue and person -> the comment already posted for a reassign whose PATCH
@@ -59,6 +60,52 @@ export function assignedToMeBy(issue, activities, me, truncated = false) {
     // Never reassigned: whoever created it gave it to you.
     if (truncated || !issue.creator_id || issue.creator_id === me) return null;
     return { id: issue.creator_id, name: issue.creator_name || 'sender', since: undefined };
+}
+
+// How long before the assignment the question can have been posted: asking
+// and assigning can be two steps, in either order.
+const ASKED_BEFORE_MS = 10 * 60 * 1000;
+
+/**
+ * What they are asking you (CHT-2146): the newest comment from whoever gave
+ * you the ticket, posted with the assignment or since. Null when they gave
+ * it to you without a word.
+ * @param {{id: string, since: string|undefined}|null} giver - assignedToMeBy's
+ * @param {Array} comments - oldest first
+ */
+export function askWith(giver, comments) {
+    if (!giver) return null;
+    const from = Date.parse(giver.since) - ASKED_BEFORE_MS;
+    return (comments || []).findLast(c => c.author_id === giver.id && !(Date.parse(c.created_at) < from)) || null;
+}
+
+function reassignBackButton(issue, giver, { label, className }) {
+    return `<button type="button" class="${className} reassign-back-btn" data-action="reassign-issue-back"
+        data-issue-id="${escapeAttr(issue.id)}" data-identifier="${escapeAttr(issue.identifier)}"
+        data-user-id="${escapeAttr(giver.id)}" data-user-name="${escapeAttr(giver.name)}" data-since="${escapeAttr(giver.since || '')}">${label}</button>`;
+}
+
+/** The button alone, beside the assignee, when nothing was asked. */
+export function renderReassignBack(issue, giver) {
+    return reassignBackButton(issue, giver, {
+        label: `Reassign back to ${escapeHtml(giver.name)}`, className: 'btn btn-secondary btn-small',
+    });
+}
+
+/**
+ * The question, above the description, with the way to answer it: in the
+ * conversation it can be a long way down, below everything it sums up.
+ */
+export function renderAsk(issue, giver, ask) {
+    const name = escapeHtml(giver.name);
+    return `
+        <section class="ticket-gate you ticket-ask" aria-labelledby="ticket-ask-who">
+            <div class="ticket-gate-kicker" id="ticket-ask-who">Waiting on you<span class="ticket-gate-when"> · ${name}, ${formatTimeAgo(ask.created_at)}</span></div>
+            <div class="ticket-gate-note comment-content markdown-body">${renderCommentContent(ask.content).trim()}</div>
+            <div class="ticket-gate-actions">
+                ${reassignBackButton(issue, giver, { label: `Answer and reassign to ${name}`, className: 'btn btn-primary' })}
+            </div>
+        </section>`;
 }
 
 /**

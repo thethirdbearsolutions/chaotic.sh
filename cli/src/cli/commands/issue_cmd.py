@@ -1441,7 +1441,9 @@ def register(cli):
         With --assign-to, the issue is assigned just before the comment is
         posted: if the assignment is refused, nothing is posted (and any
         files are removed again), so the command can be run again without
-        a duplicate comment.
+        a duplicate comment. Use it to ask a person to decide something:
+        the web app shows them your comment at the top of the ticket, with
+        a button that answers and hands it back to you.
         """
         m = _main()
         body = "\n".join([content, note]) if note else content

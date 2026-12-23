@@ -792,6 +792,12 @@ async def issue_comment(
     posted: if the assignment is refused, nothing is posted (and any
     files are removed again), so the call can be retried without a
     duplicate comment.
+
+    This is also how to ask a person to decide something: the web app
+    shows them this comment at the top of the ticket, with a button that
+    answers and hands the ticket back. So make it stand alone: what you
+    need, what you recommend, and what happens if they agree. Keep the
+    background in the description.
     """
     iss = await backend.get_issue(identifier)
     # Resolve the assignee before posting, so a name that resolves to
