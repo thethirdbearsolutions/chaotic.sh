@@ -24,19 +24,20 @@ scanned=0
 while IFS= read -r file; do
     scanned=$((scanned + 1))
     # Comments repeat the default (`default to Sort.size`), so only code
-    # counts. Each match becomes "<type> <Name>", without packages.
-    pairs="$(grep -vE '^[[:space:]]*(\*|/)' "$file" \
-        | grep -oE '[A-Za-z0-9_.>]+\?? = [A-Z][A-Za-z0-9_]*\.[A-Za-z_`]' \
+    # counts. A name that is a Kotlin word comes in backticks (`Value`.a).
+    # Each match becomes "<type> <Name>", without packages.
+    pairs="$(grep -vE '^[[:space:]]*(\*|/)' "$file" | tr -d '`' \
+        | grep -oE '[A-Za-z0-9_.>]+\?? = [A-Z][A-Za-z0-9_]*\.[A-Za-z_]' \
         | sed -E 's/^([A-Za-z0-9_]+\.)*([A-Za-z0-9_>]+)\?? = ([A-Za-z0-9_]+)\..$/\2 \3/' | sort -u || true)"
     while read -r type name; do
         [ -n "$name" ] || continue
-        # The generator's own constants (`baseUrl: String = ApiClient.BASE_URL`).
-        [ -f "$package/infrastructure/$name.kt" ] && continue
+        # The generator's own `baseUrl: String = ApiClient.BASE_URL`.
+        [ "$name" = ApiClient ] && continue
         if [ "$type" = "$name" ]; then
-            grep -qE "(class|object|interface) $name([^A-Za-z0-9_]|\$)" "$file" && continue
+            grep -qE "(class|object|interface) \`?$name([^A-Za-z0-9_]|\$)" "$file" && continue
             if [ -f "$package/models/$name.kt" ]; then
                 case "$file" in "$package"/models/*) continue ;; esac
-                grep -qE "^import .*\.$name\$" "$file" && continue
+                grep -qE "^import .*\.\`?$name\`?\$" "$file" && continue
             fi
         fi
         bad="$bad  ${file#"$package"/}: $name"$'\n'

@@ -30,6 +30,14 @@ client missing
 echo 'open suspend fun list(id: kotlin.String, sort: kotlin.String? = Sort.size, skip: kotlin.Int? = 0) {' >"$C/apis/FilesApi.kt"
 expect "a type nothing declares" refuse "$C" "apis/FilesApi.kt: Sort"
 
+echo 'fun list(`value`: kotlin.String? = `Value`.a) {' >"$C/apis/FilesApi.kt"
+expect "a type in backticks nothing declares" refuse "$C" "apis/FilesApi.kt: Value"
+echo 'fun list(requestMethod: kotlin.String? = RequestMethod.GET) {' >"$C/apis/FilesApi.kt"
+echo 'enum class RequestMethod {' >"$C/infrastructure/RequestMethod.kt"
+expect "one of the generator's own types" refuse "$C" "RequestMethod"
+echo 'class FilesApi(baseUrl: kotlin.String = ApiClient.BASE_URL) {' >"$C/apis/FilesApi.kt"
+expect "the generator's base URL" pass "$C"
+
 client named
 printf '%s\n' 'import x.models.FileSort' 'fun list(sort: FileSort? = FileSort.size) {' >"$C/apis/FilesApi.kt"
 echo 'enum class FileSort(val value: kotlin.String) {' >"$C/models/FileSort.kt"
@@ -43,6 +51,8 @@ expect "a model of the same name, for a parameter of another type" refuse "$C" "
 client nested
 printf '%s\n' '    val match: Group.Match? = Match.all' '    enum class Match(val value: kotlin.String) {' >"$C/models/Group.kt"
 expect "an enum the model declares itself" pass "$C"
+printf '%s\n' '    val match: Rule.`In`? = `In`.all' '    enum class `In`(val value: kotlin.String) {' >"$C/models/Rule.kt"
+expect "one in backticks" pass "$C"
 echo '    val match: Match? = Match.all' >"$C/models/Rule.kt"
 expect "a model nothing declares" refuse "$C" "models/Rule.kt: Match"
 echo 'enum class Match(val value: kotlin.String) {' >"$C/models/Match.kt"
