@@ -748,11 +748,12 @@ class IssueService:
         issue,
         user_id: str,
         is_human_request: bool,
-        pending_rituals: list,
         limbo_type: "LimboType",
         error_class: type,
     ) -> None:
-        """Generalized intent-open under the unified intent+limbo model.
+        """Generalized intent-open under the unified intent+limbo model:
+        returns when nothing is pending, else opens the intent and raises
+        `error_class`.
 
         Wraps the open in a transaction so concurrent claimants
         serialize: the partial UNIQUE on `ticket_limbo(issue_id,
@@ -767,7 +768,14 @@ class IssueService:
         at the parent intent. INTENT_OPENED activity + broadcast fires
         once per intent (not per blocker).
         """
-        if not pending_rituals:
+        async def read_pending() -> list:
+            read = (
+                RitualService().get_pending_claim_rituals if limbo_type == LimboType.CLAIM
+                else RitualService().get_pending_ticket_rituals
+            )
+            return await read(issue.project_id, issue.id)
+
+        if not await read_pending():
             return
 
         # Capture whether we should broadcast INTENT_OPENED after the
@@ -792,6 +800,13 @@ class IssueService:
         # (app.db.write_queue, CHT-1411): of two callers here, the second
         # reads what the first committed.
         async with atomic():
+            # Asked again now that nothing else can write: the last ritual
+            # may have been attested while this waited its turn, and an
+            # intent blocked on it would wait for ever (CHT-2391).
+            pending_rituals = await read_pending()
+            if not pending_rituals:
+                return
+
             existing_lock, canceled_stale_intent = await self._enforce_exclusive_intent_lock(
                 issue.id, limbo_type, user_id,
             )
@@ -1054,14 +1069,9 @@ class IssueService:
             if project and not project.human_rituals_required:
                 return False
 
-        ritual_service = RitualService()
-        pending_rituals = await ritual_service.get_pending_ticket_rituals(
-            issue.project_id, issue.id
-        )
-
         await self._open_intent_with_limbo(
             issue, user_id, is_human_request,
-            pending_rituals, LimboType.CLOSE, TicketRitualsError,
+            LimboType.CLOSE, TicketRitualsError,
         )
         return True
 
@@ -1080,14 +1090,9 @@ class IssueService:
             if project and not project.human_rituals_required:
                 return False
 
-        ritual_service = RitualService()
-        pending_rituals = await ritual_service.get_pending_claim_rituals(
-            issue.project_id, issue.id
-        )
-
         await self._open_intent_with_limbo(
             issue, user_id, is_human_request,
-            pending_rituals, LimboType.CLAIM, error_class or ClaimRitualsError,
+            LimboType.CLAIM, error_class or ClaimRitualsError,
         )
         return True
 
