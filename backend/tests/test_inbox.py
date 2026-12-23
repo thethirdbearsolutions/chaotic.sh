@@ -13,6 +13,8 @@ from app.services.inbox_service import InboxService, _member_handle, _strip_code
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
 
+from .mentions import notify_mentions
+
 
 async def _try_claim(issue, user_id: str):
     return await IssueService().update(
@@ -374,7 +376,7 @@ class TestNotifyAssignment:
 
 
 # ---------------------------------------------------------------------------
-# InboxService.notify_mentions
+# @mentions in a comment
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -385,7 +387,7 @@ class TestNotifyMentions:
         mentioned = await _add_distinct_member(test_team.id, "Zara")
         handle = _member_handle(mentioned.name, mentioned.email)
 
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content=f"hey @{handle} can you take a look?",
             team_id=test_team.id, author=test_user, issue=test_issue,
         )
@@ -397,20 +399,20 @@ class TestNotifyMentions:
         assert entries[0].issue_id == test_issue.id
 
     async def test_no_mention_no_entries(self, db, test_team, test_issue, test_user):
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="no mentions here", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert await OxydeInboxEntry.objects.count() == 0
 
     async def test_unresolvable_handle_no_entries(self, db, test_team, test_issue, test_user):
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="hey @nobody-like-this", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert await OxydeInboxEntry.objects.count() == 0
 
     async def test_self_mention_is_skipped(self, db, test_team, test_issue, test_user):
         handle = _member_handle(test_user.name, test_user.email)
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content=f"note to self @{handle}", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert await OxydeInboxEntry.objects.count() == 0
@@ -418,7 +420,7 @@ class TestNotifyMentions:
     async def test_document_mention(self, db, test_team, test_document, test_user):
         mentioned = await _add_distinct_member(test_team.id, "Zara")
         handle = _member_handle(mentioned.name, mentioned.email)
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content=f"@{handle} thoughts?", team_id=test_team.id, author=test_user, document=test_document,
         )
         entries = await OxydeInboxEntry.objects.filter(recipient_user_id=mentioned.id).all()
@@ -437,7 +439,7 @@ class TestNotifyMentions:
         mentioned = await _add_distinct_member(test_team.id, "Zara")
         handle = _member_handle(mentioned.name, mentioned.email)
 
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content=f"see this snippet:\n```\n@{handle} do the thing\n```\nno real mention here",
             team_id=test_team.id, author=test_user, issue=test_issue,
         )
@@ -454,7 +456,7 @@ class TestNotifyMentions:
         mentioned = await _add_distinct_member(test_team.id, "Zara")
         handle = _member_handle(mentioned.name, mentioned.email)
 
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content=f"@{handle} check this:\n```\n@{handle} example\n```\nthanks",
             team_id=test_team.id, author=test_user, issue=test_issue,
         )
@@ -471,7 +473,7 @@ class TestNotifyMentions:
         mentioned = await _add_distinct_member(test_team.id, "Zara")
         handle = _member_handle(mentioned.name, mentioned.email)
 
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content=f"run `@{handle}` as a literal example",
             team_id=test_team.id, author=test_user, issue=test_issue,
         )
