@@ -39,7 +39,7 @@ def _report_service_file_update(update: _system.ServiceFileUpdate) -> None:
                           "(systemctl --user edit chaotic) so future upgrades can update the unit.[/dim]")
 
 
-def _by_hand(ops: ServerOps, commit: str | None, backup_path: Path) -> str:
+def _by_hand(commit: str | None, backup_path: Path) -> str:
     """Every step of going back to `commit` and the database it had, in
     order. The dependencies before the start: the old code does not run on
     the new version's (CHT-2448). `commit` None: it is checked out already."""
@@ -149,19 +149,19 @@ def _roll_back(
         if checkout_failed:
             console.print("[red]NOT restoring the database backup: the checkout is still on the new code, which "
                           "would refuse the old database.[/red]")
-            _say_how_to_finish(ops, current_commit, backup_path)
+            _say_how_to_finish(current_commit, backup_path)
         elif ops.db.database_in_use(port, host):
             console.print(
                 f"[red]NOT restoring the database backup: something is still running against it"
                 f"{esc(f' (port {port} is in use)' if port is not None else '')}. Stop it first.[/red]"
             )
-            _say_how_to_finish(ops, None, backup_path)
+            _say_how_to_finish(None, backup_path)
         elif not (stopped and state in _system._STOPPED_STATES):
             console.print(
                 f"[red]NOT restoring the database backup: the server did not stop cleanly "
                 f"(service state '{esc(state)}'), so it may still have the database open. Stop it first.[/red]"
             )
-            _say_how_to_finish(ops, None, backup_path)
+            _say_how_to_finish(None, backup_path)
         elif not _keep_what_is_replaced(ops):
             pass  # it said why, and what to do
         else:
@@ -173,7 +173,7 @@ def _roll_back(
             if not restored:
                 console.print("[red]The database backup was not put back. If something still has the database "
                               "open, stop it first.[/red]")
-                _say_how_to_finish(ops, None, backup_path)
+                _say_how_to_finish(None, backup_path)
     if checked_out:
         whole = _resync_for_rollback(ops, current_commit, cli, abandoned_commit) and whole
     complete = checked_out and restored and whole
@@ -232,7 +232,7 @@ def _leave_new_version(ops: ServerOps, unfinished: "upgrade_journal.Unfinished",
     if unfinished.backup is not None and unfinished.backup.exists():
         console.print(
             "To go back all the same, losing what was written since: "
-            f"{esc(_by_hand(ops, unfinished.from_commit, unfinished.backup))}.")
+            f"{esc(_by_hand(unfinished.from_commit, unfinished.backup))}.")
     console.print("Once there is a newer version, 'chaotic system upgrade' moves on to it "
                   "(with --version origin/<branch> if this server follows a branch).")
     if not ops.service.start_service():
@@ -356,7 +356,7 @@ def _start_after_interrupted_rollback(ops: ServerOps, port: int | None, host: st
     if backup_path is not None:
         # The rollback may have stopped before the restore (review I3).
         console.print("[red]The database may not have been put back.[/red]")
-        _say_how_to_finish(ops, commit, backup_path)
+        _say_how_to_finish(commit, backup_path)
     try:
         if not ops.service.start_service():
             console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
