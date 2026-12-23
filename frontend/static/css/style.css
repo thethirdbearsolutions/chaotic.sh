@@ -5213,6 +5213,12 @@ textarea.field-locked {
 }
 /* The dialog's own header row is the header: the shared bar keeps only its
    close button, laid over that row. Its title stays for screen readers. */
+/* Held at its top edge, so it grows downward as the description does. */
+.modal-overlay:has(.create-issue-modal) { align-items: flex-start; }
+.modal:has(.create-issue-modal) {
+    margin-top: 12vh;
+    max-height: calc(88vh - 16px);
+}
 .modal:has(.create-issue-modal) .modal-header {
     position: absolute;
     top: 0;
@@ -5302,8 +5308,10 @@ textarea.field-locked {
     padding: var(--space-md) var(--dialog-inset) var(--space-xl);
 }
 
-/* Bare text on the page: the caret, in the accent, is the focus mark. A ring
-   round an unboxed line read as a form field dropped into the dialog. */
+/* Bare text on the page. A ring round an unboxed line read as a form field
+   dropped into the dialog, so these two are the exception to CHT-1215: the
+   focus mark is the caret, in the accent (and an outline in forced colours,
+   below). */
 .create-issue-modal .create-issue-title-input,
 .create-issue-modal .create-issue-description-input {
     width: 100%;
@@ -5333,6 +5341,11 @@ textarea.field-locked {
     line-height: 1.6;
     resize: none;
     field-sizing: content;
+}
+
+@media (forced-colors: active) {
+    .create-issue-modal .create-issue-title-input:focus,
+    .create-issue-modal .create-issue-description-input:focus { outline: 1px solid; }
 }
 
 .create-issue-title-input::placeholder,
@@ -5445,15 +5458,26 @@ body.theme-light .create-issue-modal .create-issue-option input[type="date"] { c
     margin-top: 0;
 }
 
-@media (max-width: 640px) {
+/* Sized for a finger wherever the rest of the app is. */
+@media (max-width: 768px), (pointer: coarse) {
     .modal:has(.create-issue-modal) .modal-header { padding: 0 var(--space-xs); }
     .modal:has(.create-issue-modal) .modal-close { width: 44px; height: 44px; }
-    .create-issue-modal { --dialog-inset: 16px; }
-    .create-issue-header .picker-btn,
     .toolbar-btn,
-    .more-options-toggle,
+    .more-options-toggle { height: 36px; }
+    .create-issue-header .picker-btn,
     .create-issue-modal .create-issue-option .picker-btn,
-    .create-issue-modal .create-issue-option input[type="date"] { height: 36px; min-height: 0; }
+    .create-issue-modal .create-issue-option input[type="date"] { height: 40px; min-height: 0; }
+}
+
+@media (max-height: 600px) {
+    .modal:has(.create-issue-modal) { margin-top: 8px; max-height: calc(100vh - 16px); }
+}
+
+@media (max-width: 640px) {
+    /* The whole screen, as every dialog on a phone. */
+    .modal-overlay:has(.create-issue-modal) { align-items: stretch; }
+    .modal:has(.create-issue-modal) { margin-top: 0; max-height: 100vh; }
+    .create-issue-modal { --dialog-inset: 16px; }
     /* 16px or iOS zooms in on focus */
     .create-issue-modal .create-issue-description-input,
     .create-issue-modal .create-issue-option input[type="date"] { font-size: var(--font-lg); }

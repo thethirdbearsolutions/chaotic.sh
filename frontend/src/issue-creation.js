@@ -83,6 +83,8 @@ const CHIP_ICON = {
     sprint: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>',
 };
 
+const CHIP_DEFAULTS = { status: 'backlog', priority: 'no_priority', type: 'task' };
+
 /** The type's dot, coloured as on the issue page's Type (CHT-2023). */
 function typeDot(type) {
     const tone = type === 'bug' ? ' is-over' : (type === 'feature' || type === 'epic' ? ' is-accent' : '');
@@ -116,14 +118,19 @@ function renderCreateChips({ sprint = false, more = '' } = {}) {
 
 const SUBMIT_KEYS = () => `${/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'}+Enter`;
 
-/** Cmd/Ctrl+Enter anywhere in the dialog presses its main button. */
+/**
+ * Cmd/Ctrl+Enter anywhere in the dialog presses its main button, once.
+ * keyboard.js does this for every dialog, but there the browser also clicks
+ * a focused button: from "Create & new" that made two issues. Handling the
+ * key here first, and preventing the click, makes one.
+ */
 function submitOnCmdEnter() {
     const dialog = document.querySelector('#modal-content .create-issue-modal');
     dialog?.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.isComposing) return;
         e.preventDefault();
         e.stopPropagation();
-        dialog.querySelector('.create-issue-footer .btn-primary')?.click();
+        if (!e.repeat) dialog.querySelector('.create-issue-footer .btn-primary')?.click();
     });
 }
 
@@ -159,7 +166,7 @@ export function showCreateIssueModal(preselectedProjectId = null) {
                 <div class="create-issue-options-content">
                     <div class="create-issue-option">
                         <label for="create-issue-template">Template</label>
-                        <select id="create-issue-template" data-action="apply-template">
+                        <select id="create-issue-template" aria-label="Template" data-action="apply-template">
                             ${ISSUE_TEMPLATES.map(t => `<option value="${t.id}">${t.label}</option>`).join('')}
                         </select>
                     </div>
@@ -279,6 +286,8 @@ export async function handleCreateSubIssue(parentId, projectId) {
         return;
     }
 
+    const submit = document.querySelector('.create-issue-footer .btn-primary');
+    if (submit) submit.disabled = true;
     try {
         const issue = await api.createIssue(projectId, {
             title,
@@ -297,6 +306,8 @@ export async function handleCreateSubIssue(parentId, projectId) {
         viewIssue(parentId);
     } catch (e) {
         showApiError('create sub-issue', e);
+    } finally {
+        if (submit) submit.disabled = false;
     }
 }
 
@@ -449,7 +460,12 @@ export function updateCreateIssueProject() {
     const sprintInput = document.getElementById('create-issue-sprint');
     const sprintLabel = document.getElementById('create-issue-sprint-label');
     if (sprintInput) sprintInput.value = '';
-    if (sprintLabel) sprintLabel.textContent = 'Sprint';
+    if (sprintLabel) {
+        sprintLabel.textContent = 'Sprint';
+        const chip = sprintLabel.closest('.toolbar-btn');
+        chip?.classList.remove('is-set');
+        chip?.removeAttribute('title');
+    }
 }
 
 export function setCreateIssueField(field, value, label) {
@@ -475,8 +491,13 @@ export function setCreateIssueField(field, value, label) {
         }
     }
 
-    // A chip holding a choice reads as text; an empty one stays muted.
-    chip?.classList.toggle('is-set', Boolean(value) && value !== 'no_priority');
+    // A chip holding a choice reads as text; an empty one, or one still at
+    // what a new issue starts with, stays muted.
+    const isSet = Boolean(value) && value !== CHIP_DEFAULTS[field];
+    chip?.classList.toggle('is-set', isSet);
+    // Long names are cut off in the chip: the tooltip has them whole.
+    if (isSet) chip?.setAttribute('title', label);
+    else chip?.removeAttribute('title');
 
     closeAllDropdowns();
     // The chosen option had focus and is gone with the dropdown; put focus

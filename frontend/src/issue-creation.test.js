@@ -320,6 +320,45 @@ describe('issue-creation', () => {
             expect(pressed).toHaveBeenCalledTimes(1);
         });
 
+        it('sends once from "Create & new", and not again while the keys are held', () => {
+            showCreateIssueModal();
+            const pressed = vi.fn();
+            document.getElementById('btn-create-issue').addEventListener('click', pressed);
+            const press = (repeat) => {
+                const e = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, repeat, bubbles: true, cancelable: true });
+                document.getElementById('btn-create-and-new').dispatchEvent(e);
+                return e;
+            };
+            // Prevented, so the browser does not click the focused button too.
+            expect(press(false).defaultPrevented).toBe(true);
+            expect(press(true).defaultPrevented).toBe(true);
+            expect(pressed).toHaveBeenCalledTimes(1);
+        });
+
+        it('clears the sprint chip when the project changes', () => {
+            showCreateIssueModal();
+            setCreateIssueField('sprint', 's-1', 'A sprint with a long name');
+            const chip = document.getElementById('create-issue-sprint-btn');
+            expect(chip.title).toBe('A sprint with a long name');
+            updateCreateIssueProject();
+            expect(chip.classList.contains('is-set')).toBe(false);
+            expect(chip.hasAttribute('title')).toBe(false);
+        });
+
+        it('leaves a chip muted when the default is chosen again', () => {
+            showCreateIssueModal();
+            setCreateIssueField('status', 'backlog', 'Backlog');
+            expect(document.getElementById('create-issue-status-btn').classList.contains('is-set')).toBe(false);
+        });
+
+        it('names the template picker, and its label focuses it', () => {
+            showCreateIssueModal();
+            const button = document.querySelector('[data-picker-for="create-issue-template"]');
+            expect(button.getAttribute('aria-label')).toContain('Template');
+            document.querySelector('label[for="create-issue-template"]').click();
+            expect(document.activeElement).toBe(button);
+        });
+
         it('keeps only template and due date behind the disclosure', () => {
             showCreateIssueModal();
             const panel = document.getElementById('create-issue-options-panel');
@@ -391,6 +430,19 @@ describe('issue-creation', () => {
     });
 
     describe('handleCreateSubIssue', () => {
+        it('cannot be sent twice while it saves', async () => {
+            showCreateSubIssueModal('parent-1', 'proj-1');
+            document.getElementById('create-issue-title').value = 'Sub';
+            let fail;
+            api.createIssue.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+            const sending = handleCreateSubIssue('parent-1', 'proj-1');
+            const button = document.querySelector('.create-issue-footer .btn-primary');
+            expect(button.disabled).toBe(true);
+            fail(new Error('down'));
+            await sending;
+            expect(button.disabled).toBe(false);
+        });
+
         beforeEach(() => {
             showCreateSubIssueModal('parent-1', 'proj-1');
         });
