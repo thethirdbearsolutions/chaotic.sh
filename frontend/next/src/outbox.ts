@@ -15,6 +15,8 @@ const HEAD = 'chaotic_next_unsent';
 const SHAPE = 1;
 /** Without locks (over plain http) an open page says it's there this often, and is taken for gone after this long. */
 const BEAT = 60_000, GONE = 5 * BEAT;
+/** Left in place of a list that was taken, so its page, if it wakes, can tell that from storage being emptied. Kept this long. */
+const TAKEN = 'chaotic_next_taken:', MARKED = 30 * 86400_000;
 interface Kept { shape: number; at: number; closed: boolean; log: Change[] }
 
 const keysOf = (user: string) => Object.keys(localStorage).filter((k) => k.startsWith(`${HEAD}:${user}:`));
@@ -38,8 +40,16 @@ export function createOutbox(user: string, o: { full(): void }) {
     }
     start();
 
-    let was: { closed: boolean; log: Change[] } | null = null;
-    const owns = () => !was || localStorage.getItem(mine) !== null;
+    let over = false, was: { closed: boolean; log: Change[] } | null = null;
+    function owns(): boolean {
+        if (!was || localStorage.getItem(mine) !== null) return true;
+        if (localStorage.getItem(TAKEN + mine) !== null) return false;
+        // Nobody has it: the browser's storage was emptied under us. So write it down again.
+        const { closed, log } = was;
+        was = null;
+        save(log, closed);
+        return true;
+    }
     /**
      * A page that slept, or came back with the Back button, may have been taken
      * for gone. What it had is another's now, and must not be written again:
@@ -48,11 +58,13 @@ export function createOutbox(user: string, o: { full(): void }) {
     function taken(): string[] | null {
         if (owns()) return null;
         const ids = was!.log.map((c) => c.id);
+        localStorage.removeItem(TAKEN + mine);
         was = null;
         start();
         return ids;
     }
     function save(log: Change[], closed = false): boolean {
+        if (over) return true;
         if (!owns()) return false;
         if (!log.length) { if (was) localStorage.removeItem(mine); was = null; return true; }
         try { localStorage.setItem(mine, JSON.stringify({ shape: SHAPE, at: Date.now(), closed, log } satisfies Kept)); was = { closed, log: [...log] }; return true; } catch { o.full(); return false; }
@@ -67,21 +79,25 @@ export function createOutbox(user: string, o: { full(): void }) {
             // Out of the old list before it goes into ours: there may not be room for both.
             // Nothing else can run in between.
             localStorage.removeItem(key);
+            try { localStorage.setItem(TAKEN + key, String(Date.now())); } catch { /* No room even for that. */ }
             let left: Change[] | void = kept.log;
             try { left = adopt(kept.log); } finally {
                 // Ours didn't fit after all, or there's something we don't know: it stays where it was.
                 const here = localStorage.getItem(mine) ?? '', still = kept.log.filter((c) => (left ?? []).includes(c) || !here.includes(c.id));
-                if (still.length) try { localStorage.setItem(key, JSON.stringify({ ...kept, closed: true, log: still })); } catch { o.full(); }
+                if (still.length) try { localStorage.removeItem(TAKEN + key); localStorage.setItem(key, JSON.stringify({ ...kept, closed: true, log: still })); } catch { o.full(); }
             }
         };
         for (const key of keysOf(user).filter((k) => k !== mine)) await ifGone(key, () => claim(key));
+        for (const k of Object.keys(localStorage)) if (k.startsWith(TAKEN) && Date.now() - Number(localStorage.getItem(k)) > MARKED) localStorage.removeItem(k);
     }
     /**
      * Somebody signs out, and wants nothing of theirs left in this browser. A
      * page of theirs that's still open keeps its own: it shows those words, and
-     * is where to be asked about them.
+     * is where to be asked about them. This page writes nothing more, not even
+     * as it closes.
      */
     async function clear() {
+        over = true;
         localStorage.removeItem(mine); was = null;
         for (const key of keysOf(user)) await ifGone(key, () => localStorage.removeItem(key));
     }

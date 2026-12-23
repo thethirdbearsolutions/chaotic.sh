@@ -23,7 +23,11 @@ export type Fields = Record<string, unknown>;
  */
 export interface Moved { add: unknown[]; drop: unknown[] }
 
-/** What it needs to know about one kind of thing. */
+/**
+ * What it needs to know about one kind of thing. Set values the way the server
+ * gives them back: one that it changes by more than the spaces at its ends
+ * may look, to the next page, like somebody else's doing.
+ */
 export interface Kind<T = any> {
     /** Do it on the server. Answers with the thing as it is now, or null if there's nothing to say. A list that's set comes as `Moved`. */
     send(change: Change, body: Fields): Promise<T | null>;
@@ -376,6 +380,9 @@ export function createChanges(o: Options) {
     // ---- sending ----------------------------------------------------------------------
     let waking: ReturnType<typeof setTimeout> | undefined;
     const waitsForName = (c: Change) => (isNew(c.ref) && c.does !== 'make') || Object.values(c.to).some((v) => ids(v).some((x) => isNew(x) && log.some((m) => m.does === 'make' && m.state !== 'refused' && m.ref === real(x))));
+    /** Done to something new that nobody is making any more. `beside`: what would be sent with it. */
+    const orphan = (c: Change, beside: Change[] = []) => [...(c.does === 'make' ? [] : [c.ref]), ...Object.values(c.to).flatMap(ids)]
+        .some((v) => isNew(v) && isNew(real(v)) && ![...log.filter((m) => m.state !== 'refused'), ...beside].some((m) => m.does === 'make' && m.ref === real(v)));
     function pump() {
         clearTimeout(waking);
         disown();
@@ -547,6 +554,8 @@ export function createChanges(o: Options) {
     // ---- what the server answered -----------------------------------------------------
     /** `again`: it had been sent before, so the answer may be the first one repeated, and old by now. */
     function settle(c: Change, answer: any, asked: number, again = false) {
+        // We may have been told of it, and of what was done to it since, before we knew it was this.
+        const since = c.does === 'make' && again && answer ? aside.get(c)?.get(answer.id) : undefined;
         if (c.does === 'make' && answer) aside.get(c)?.delete(answer.id);
         remove(c);
         if (c.does === 'drop') return lose(c.kind, c.ref);
@@ -554,6 +563,7 @@ export function createChanges(o: Options) {
             if (!answer) return;
             rename(c, answer.id);
             take(c.kind, answer, again ? undefined : asked);
+            if (since?.updated_at && !older(since.updated_at, answer.updated_at ?? '')) take(c.kind, since);
             if (again) void look(c.kind, answer.id);
             return;
         }
@@ -755,11 +765,13 @@ export function createChanges(o: Options) {
     const group = (id: string) => log.filter((c) => c.state === 'refused' && c.with === id);
     /** What was written and refused, until somebody sends it again or throws it away. */
     const kept = () => log.filter((c) => c.state === 'refused' && c.with === c.id);
-    /** Send it again as it stands. Where somebody else had changed it, this now goes over theirs. */
+    /** Send it again as it stands; null if there's nowhere for it to go. Where somebody else had changed it, this now goes over theirs. */
     function retry(id: string): Step | null {
         disown();
         const was = group(id);
         if (!was.length) return null;
+        // What it was written on never got a name, and never will. The words stay.
+        if (was.some((c) => orphan(c, was))) { was[0].why = 'What this belongs to isn’t here any more, so it can’t be sent. You can still copy it.'; keep(); o.changed(); return null; }
         const step = begin(steps.get(was[0].step)?.step.label ?? '', 'did');
         all(() => {
             was.forEach(remove);
@@ -797,9 +809,20 @@ export function createChanges(o: Options) {
         if (closed) return;
         all(() => {
             const waits = (c: Change) => c.state !== 'refused' && !inFlight.has(c);
+            // What goes together goes one at a time, in case the first is refused. The next page sends the rest.
+            const first = new Map<string, Change>();
+            for (const c of log) { const own = `${c.step} ${c.line}`; if (c.state !== 'refused' && !first.has(own)) first.set(own, c); }
+            const goes = (c: Change) => {
+                if (unreached || signedOut || !begun || !waits(c) || waitsForName(c) || first.get(`${c.step} ${c.line}`) !== c || (c.tried && !repeats(c))) return false;
+                const kind = o.kinds[c.kind], now = truth[c.kind].get(c.ref);
+                if (c.does === 'drop') return !(c.undoes && kind.touched);
+                if (c.does === 'make' || !kind.read) return true;
+                // No time to look first. If what we hold says somebody else has been there, the next page asks.
+                return !(now && compare(c, now).theirs.length) && !((c.undoes || words(c)) && !o.live?.(c.kind));
+            };
             // These go side by side and may land in any order, so no two may set the same field. Todo, then Done,
             // then Canceled, all still waiting: only Canceled goes, as a change from what Todo replaced.
-            for (const later of [...log].reverse()) if (later.does === 'set' && waits(later))
+            for (const later of [...log].reverse()) if (later.does === 'set' && goes(later))
                 for (const c of [...byThing.get(name(later.kind, later.ref)) ?? []].reverse()) if (c.does === 'set' && waits(c) && log.indexOf(c) < log.indexOf(later)) {
                     for (const f of Object.keys(c.to)) if (f in later.to && !Array.isArray(c.to[f])) {
                         // Tried before, it may have landed or not. Finding either value there is my doing.
@@ -812,17 +835,7 @@ export function createChanges(o: Options) {
                     }
                     if (!Object.keys(c.to).length) remove(c);
                 }
-            // What goes together goes one at a time, in case the first is refused. The next page sends the rest.
-            const first = new Map<string, Change>();
-            for (const c of log) { const own = `${c.step} ${c.line}`; if (c.state !== 'refused' && !first.has(own)) first.set(own, c); }
-            if (!unreached && !signedOut && begun) for (const c of log.filter(waits)) {
-                if (waitsForName(c) || first.get(`${c.step} ${c.line}`) !== c) continue;
-                const now = truth[c.kind].get(c.ref);
-                // No time to look first. If what we hold says somebody else has been there, the next page asks.
-                if (c.does === 'set' && now && o.kinds[c.kind].read && compare(c, now).theirs.length) continue;
-                if (c.does === 'set' && (c.undoes || words(c)) && o.kinds[c.kind].read && !o.live?.(c.kind)) continue;
-                if (c.does === 'drop' && c.undoes && o.kinds[c.kind].touched) continue;
-                if (c.tried && !repeats(c)) continue;
+            for (const c of log.filter(goes)) {
                 c.state = 'sending';
                 const asked = ask(), again = c.tried;
                 go(c).then((answer) => { if (!unordered(c)) all(() => settle(c, answer, asked, again)); }, (e) => { if (!unordered(c)) failed(c, e); }).finally(pump);
@@ -858,6 +871,7 @@ export function createChanges(o: Options) {
                 if (refused) close(c);
             }
             for (const c of [...before, ...mine]) back(c);
+            for (const c of log.filter((x) => x.adopted)) if (c.state !== 'refused' && log.includes(c) && orphan(c)) refuse(c, new Refusal('What this belongs to isn’t here any more.', 409, 'strayed'));
         });
         pump();
         return strange;
