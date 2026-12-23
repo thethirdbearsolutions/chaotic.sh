@@ -1871,7 +1871,7 @@
       }
     },
     "ritual_attest": {
-      "description": "Attest a ritual -- confirm you did the thing it asks about.\n\nDispatches on the ritual's own trigger, so you don't have to know\nwhether it's sprint-scoped or ticket-scoped: pass `identifier` when\nattesting a ticket's close/claim gate, omit it for a sprint ritual.\n\nIf the ritual's approval_mode is `auto` this clears it outright.\nUnder `review` it records the attestation and leaves it pending a\nhuman; `approved` in the result says which happened, and `next` what\nhappens then. Attesting a review ritual is the request for sign-off,\nnot a self-approval: attest it with an honest note, and a human\napproves it (CHT-2133).\n\nUnder `gate` this is REFUSED -- gate rituals are human-completion\nonly and the server rejects an attestation outright rather than\nrecording one. Use ritual_complete for those, and ritual_list to see\neach ritual's approval_mode before choosing.\n\nA ritual with an `artifact` (see ritual_list) binds the attestation\nto it: pass `document` (a document you wrote for it) or `url`. The\nserver verifies a document is yours and written for this sprint or\nticket; a note alone no longer clears such a ritual (CHT-1359).",
+      "description": "Attest a ritual -- confirm you did the thing it asks about.\n\nDispatches on the ritual's own trigger, so you don't have to know\nwhether it's sprint-scoped or ticket-scoped: pass `identifier` when\nattesting a ticket's close/claim gate, omit it for a sprint ritual.\n\nIf the ritual's approval_mode is `auto` this clears it outright.\nUnder `review` it records the attestation and leaves it pending a\nhuman; `approved` in the result says which happened, and `next` what\nhappens then. Attesting a review ritual is the request for sign-off,\nnot a self-approval: attest it with an honest note, and a human\napproves it (CHT-2133).\n\nUnder `gate` this is REFUSED -- gate rituals are human-completion\nonly and the server rejects an attestation outright rather than\nrecording one. Use ritual_complete for those, and ritual_list to see\neach ritual's approval_mode before choosing.\n\nA ritual with an `artifact` (see ritual_list) binds the attestation\nto it: pass `document` (a document you wrote for it) or `url`. The\nserver verifies a document is yours and written for this sprint or\nticket; a note alone no longer clears such a ritual (CHT-1359).\n\n`warnings`, when present, says what answering the last ritual should\nhave done and did not: the ticket not closed or started, or the\nsprint still in limbo. The attestation itself is saved.",
       "inputSchema": {
         "properties": {
           "document": {
@@ -1953,7 +1953,7 @@
       }
     },
     "ritual_complete": {
-      "description": "Complete a GATE-mode ritual.\n\nDistinct from ritual_attest: gate rituals are the ones a human is\nsupposed to sign off, and the server enforces that -- expect a\npermission error rather than success if the calling identity isn't\nallowed to. Attesting is the normal path; this is for the rare case\nwhere you legitimately hold that role.",
+      "description": "Complete a GATE-mode ritual.\n\nDistinct from ritual_attest: gate rituals are the ones a human is\nsupposed to sign off, and the server enforces that -- expect a\npermission error rather than success if the calling identity isn't\nallowed to. Attesting is the normal path; this is for the rare case\nwhere you legitimately hold that role. `warnings` is as in\nritual_attest.",
       "inputSchema": {
         "properties": {
           "document": {

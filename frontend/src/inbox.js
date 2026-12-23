@@ -1644,12 +1644,13 @@ export async function decideInboxEntry(entryId, { comment = null } = {}) {
     decisionInFlight.add(entryId);
     setDecisionBusy(entryId, true);
     const what = `${isReview ? 'approve' : 'sign off on'} ${r.name}`;
+    let answered;
     try {
         if (isSprint) {
-            if (isReview) await api.approveAttestation(r.id, entry.project_id, comment || null);
-            else await api.completeGateRitual(r.id, entry.project_id, comment || null);
-        } else if (isReview) await api.approveTicketRitual(r.id, entry.issue_id, comment || null);
-        else await api.completeTicketGateRitual(r.id, entry.issue_id, comment || null);
+            if (isReview) answered = await api.approveAttestation(r.id, entry.project_id, comment || null);
+            else answered = await api.completeGateRitual(r.id, entry.project_id, comment || null);
+        } else if (isReview) answered = await api.approveTicketRitual(r.id, entry.issue_id, comment || null);
+        else answered = await api.completeTicketGateRitual(r.id, entry.issue_id, comment || null);
     } catch (e) {
         decisionInFlight.delete(entryId);
         setDecisionBusy(entryId, false);
@@ -1665,6 +1666,7 @@ export async function decideInboxEntry(entryId, { comment = null } = {}) {
     const ref = entry.issue_identifier ? ` on ${entry.issue_identifier}` : '';
     if (isSprint) refreshLimboAfterSprintDecision(entry.project_id);
     showToast(`${isReview ? 'Approved' : 'Signed off on'} ${r.name}${ref}.`, 'success');
+    showMentionWarnings(answered); // the ticket or sprint it should have moved
     archiveInboxEntry(entryId);
     return true;
 }

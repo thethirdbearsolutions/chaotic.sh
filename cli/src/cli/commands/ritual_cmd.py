@@ -9,7 +9,7 @@ from rich.panel import Panel
 from ..markup import Markup, Table, esc, markup
 
 from ..principals import principal_markup
-from .shared import _client, console, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id, conditions_text
+from .shared import _client, console, print_warnings, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id, conditions_text
 
 
 def print_approval_note(attestation: dict, indent: str = "      ") -> None:
@@ -17,6 +17,22 @@ def print_approval_note(attestation: dict, indent: str = "      ") -> None:
     if attestation.get("approval_note"):
         who_markup = principal_markup(attestation.get("approver"), attestation.get("approved_by_name")) or "Someone"
         console.print(f"{esc(indent)}[green]Approved by {who_markup}:[/green] {esc(attestation['approval_note'])}")
+
+
+def _say_sprint_answered(ritual_name: str, done: str, answer: dict, project_id: str) -> None:
+    """After a sprint ritual is attested, approved or completed: whether
+    that ended the limbo, or what is left. Reading the limbo status tries
+    again what failed, so the answer's warnings are printed only if the
+    sprint is still held (CHT-2426)."""
+    status = _client().get_limbo_status(project_id)
+    if not status["in_limbo"]:
+        console.print(f"[green]Ritual '{esc(ritual_name)}' {esc(done)}. Limbo complete.[/green]")
+        return
+    pending_count = len(status["pending_rituals"])
+    console.print(f"[green]Ritual '{esc(ritual_name)}' {esc(done)}.[/green] {esc(pending_count)} remaining.")
+    if pending_count or not (answer or {}).get("warnings"):
+        console.print("Run `chaotic ritual list` to continue.")
+    print_warnings(answer)
 
 
 def print_note_outcome(approval: dict, note: str | None) -> None:
@@ -484,6 +500,7 @@ def register(cli):
             else:
                 console.print(f"[yellow]Ritual '{esc(ritual_name)}' attested for {esc(ticket_id)}, pending human approval.[/yellow]")
                 console.print(f"[dim]{esc(AWAITING_APPROVAL_NEXT)}[/dim]")
+            print_warnings(result)
         else:
             # Sprint ritual
             if ticket_id:
@@ -492,14 +509,7 @@ def register(cli):
             result = _client().attest_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
 
             if result.get("approved_at"):
-                # Check if limbo cleared
-                status = _client().get_limbo_status(project_id)
-                if not status["in_limbo"]:
-                    console.print(f"[green]Ritual '{esc(ritual_name)}' cleared. Limbo complete.[/green]")
-                else:
-                    pending_count = len(status["pending_rituals"])
-                    console.print(f"[green]Ritual '{esc(ritual_name)}' cleared.[/green] {esc(pending_count)} remaining.")
-                    console.print("Run `chaotic ritual list` to continue.")
+                _say_sprint_answered(ritual_name, "cleared", result, project_id)
             else:
                 console.print(f"[yellow]Ritual '{esc(ritual_name)}' attested, pending human approval.[/yellow]")
                 console.print(f"[dim]{esc(AWAITING_APPROVAL_NEXT_SPRINT)}[/dim]")
@@ -911,6 +921,7 @@ def register(cli):
             issue = _client().get_issue_by_identifier(ticket_id)
             approval = _client().approve_issue_attestation(rit["id"], issue["id"], note)
             console.print(f"[green]Ritual '{esc(ritual_name)}' approved for {esc(ticket_id)}.[/green]")
+            print_warnings(approval)
             print_note_outcome(approval, note)
             return
         if ticket_id:
@@ -918,14 +929,7 @@ def register(cli):
 
         approval = _client().approve_ritual(rit["id"], project_id, note)
 
-        # Check if limbo cleared
-        status = _client().get_limbo_status(project_id)
-        if not status["in_limbo"]:
-            console.print(f"[green]Ritual '{esc(ritual_name)}' approved. Limbo complete.[/green]")
-        else:
-            pending_count = len(status["pending_rituals"])
-            console.print(f"[green]Ritual '{esc(ritual_name)}' approved.[/green] {esc(pending_count)} remaining.")
-            console.print("Run `chaotic ritual list` to continue.")
+        _say_sprint_answered(ritual_name, "approved", approval, project_id)
         print_note_outcome(approval, note)
 
     @ritual.command("reject")
@@ -1001,25 +1005,18 @@ def register(cli):
 
             # Get the issue to get its ID
             issue = _client().get_issue_by_identifier(ticket_id)
-            _client().complete_gate_ritual_for_issue(
+            result = _client().complete_gate_ritual_for_issue(
                 rit["id"], issue["id"], note, document_id=document_id, url=url,
             )
             console.print(f"[green]Ritual '{esc(ritual_name)}' completed for {esc(ticket_id)}.[/green]")
+            print_warnings(result)
         else:
             # Sprint ritual
             if ticket_id:
                 console.print(f"[yellow]Note: --ticket ignored for sprint rituals.[/yellow]")
 
-            _client().complete_gate_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
-
-            # Check if limbo cleared
-            status = _client().get_limbo_status(project_id)
-            if not status["in_limbo"]:
-                console.print(f"[green]Ritual '{esc(ritual_name)}' completed. Limbo complete.[/green]")
-            else:
-                pending_count = len(status["pending_rituals"])
-                console.print(f"[green]Ritual '{esc(ritual_name)}' completed.[/green] {esc(pending_count)} remaining.")
-                console.print("Run `chaotic ritual list` to continue.")
+            result = _client().complete_gate_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
+            _say_sprint_answered(ritual_name, "completed", result, project_id)
 
     @ritual.command("history")
     @click.option("--limit", "-n", type=int, default=20, help="Number of entries to show (default: 20)")

@@ -6,7 +6,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from ..markup import Markup, Table, esc
 
-from .shared import _client, _warn_off_scale_estimate, _warn_unreached_mentions, console, fetch_all_comments, fetch_all_labels, resolve_content_value
+from .shared import _client, _warn_off_scale_estimate, print_warnings, console, fetch_all_comments, fetch_all_labels, resolve_content_value
 
 
 def _main():
@@ -82,7 +82,7 @@ def register(cli):
 
         result = _client().create_issue(project_id, title, **data)
         _warn_off_scale_estimate(project_id, data.get("estimate"))
-        _warn_unreached_mentions(result)
+        print_warnings(result)
         if m.is_json_output():
             m.output_json(result)
             return

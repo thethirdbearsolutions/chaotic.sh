@@ -360,6 +360,24 @@ NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
 CLAIM_UNREVIEWED_REASON = "its claim is still waiting for review"  # CHT-1379
 CLAIM_REJECTED_REASON = "its claim was rejected"  # CHT-1379
+# Why the last ritual's answer did not move the ticket (CHT-2425).
+ARREARS_REASON = "the sprint is over its budget"
+LIMBO_REASON = "the sprint is waiting on its rituals"
+MOVE_FAILED_REASON = "something went wrong on the server"
+
+
+def _why_not_moved(exc: Exception) -> tuple[str | None, str | None]:
+    """A refused move as the short reason its activity row keeps and the
+    sentence for whoever answered. (None, None) for anything that is not a
+    refusal."""
+    if isinstance(exc, SprintInArrearsError):
+        return ARREARS_REASON, str(exc)
+    if isinstance(exc, SprintInLimboError):
+        return LIMBO_REASON, str(exc)
+    if isinstance(exc, RequirementMissingError):
+        said = str(exc).rstrip(".")
+        return said, f"{said}."
+    return None, None
 
 
 class ParentProjectChangedError(Exception):
@@ -1396,8 +1414,9 @@ class IssueService:
     async def apply_intent_transition(
         self, issue_id: str, limbo_type: "LimboType", user_id: str,
         intent_id: str | None = None,
-    ) -> None:
-        """Fire the auto-transition for a fully-cleared intent.
+    ) -> str | None:
+        """Fire the auto-transition for a fully-cleared intent. Returns why
+        the ticket did not move, None if it did or was there already.
 
         Called by RitualService when the last limbo block on an intent
         is resolved. Bypasses ritual checks because the gate has already
@@ -1415,17 +1434,17 @@ class IssueService:
 
         issue = await OxydeIssue.objects.get_or_none(id=issue_id)
         if issue is None:
-            return
+            return None
 
         if limbo_type == LimboType.CLAIM:
             new_status = IssueStatus.IN_PROGRESS
         elif limbo_type == LimboType.CLOSE:
             new_status = IssueStatus.DONE
         else:
-            return
+            return None
 
         if issue.status == new_status:
-            return
+            return None
 
         ended = None
         held_by = await self._claim_held_by(issue, intent_id) if limbo_type == LimboType.CLAIM else None
@@ -1459,7 +1478,7 @@ class IssueService:
                 issue, user_id, limbo_type, ActivityType.INTENT_CANCELED,
                 extra={"reason": ended},
             )
-            return
+            return ended
 
         # A cleared CLAIM intent is a claim by whoever opened it
         # (CHT-1672): on a ticket nobody else holds, the transition is
@@ -1507,6 +1526,51 @@ class IssueService:
         await self._emit_intent_event(
             issue, user_id, limbo_type, ActivityType.INTENT_CLEARED,
         )
+        return None
+
+    async def finish_intent(self, issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str | None:
+        """Move the ticket for an intent whose last ritual ``user_id`` just
+        answered. The answer is saved whatever happens here, so nothing is
+        raised: a move that did not happen comes back as a sentence for them,
+        saying so and what to do (CHT-2425). It ends the request too, with
+        the reason, so whoever asked for the claim or close hears of it
+        (`chaotic await`, the ticket's activity) rather than wait on."""
+        close = intent.limbo_type == LimboType.CLOSE
+        target = IssueStatus.DONE if close else IssueStatus.IN_PROGRESS
+        try:
+            reason = await self.apply_intent_transition(
+                issue_id, intent.limbo_type, user_id, intent_id=intent.id,
+            )
+            detail = f"{reason[0].upper()}{reason[1:]}." if reason else None
+        except Exception as exc:
+            reason, detail = _why_not_moved(exc)
+            if reason is None:
+                logger.exception(
+                    "Auto-transition failed for issue=%s limbo_type=%s", issue_id, intent.limbo_type,
+                )
+                reason, detail = MOVE_FAILED_REASON, "Something went wrong on the server."
+            issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+            if issue is None or issue.status == target:
+                return None  # it moved; what failed came after
+            try:
+                await OxydeIssueActivity.objects.create(
+                    issue_id=issue.id, user_id=user_id, activity_type=ActivityType.INTENT_CANCELED,
+                    new_value=intent.limbo_type.value, field_name=reason,
+                )
+            except Exception:
+                logger.exception("Failed to record why issue=%s did not move", issue_id)
+            await self._broadcast_intent_event(
+                issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED, extra={"reason": reason},
+            )
+        if not reason:
+            return None
+        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+        if issue is None:
+            return None
+        said = f"Your answer is saved, but {issue.identifier} was not {'closed' if close else 'started'}. {detail}"
+        if reason == TICKET_CANCELED_REASON:
+            return said
+        return f"{said} Its rituals stay answered: once that is settled, it can be {'closed' if close else 'started'}."
 
     async def _broadcast_issue_updated(self, issue) -> None:
         """Broadcast an 'issue' updated event for a service-layer status

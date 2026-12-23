@@ -410,6 +410,14 @@ describe('deciding from the Inbox', () => {
         expect(showToast).toHaveBeenCalledWith('Approved design-review on PRJ-7.', 'success');
     });
 
+    it('Approve shows what the approval did not set going (CHT-2425)', async () => {
+        const answered = { warnings: ['ENG-7 was not closed.'] };
+        api.approveTicketRitual.mockResolvedValueOnce(answered);
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        expect(await decideInboxEntry(REVIEW.id)).toBe(true);
+        expect(uiMocks.showMentionWarnings).toHaveBeenCalledWith(answered);
+    });
+
     it('a failed approve keeps the row and reloads the ritual', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         api.approveTicketRitual.mockRejectedValueOnce(new Error('409'));

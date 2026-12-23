@@ -191,6 +191,18 @@ async def ritual_list(
     return {"rituals": list(rituals or [])}
 
 
+def _with_warnings(out: dict) -> dict:
+    """`out` with its attestation's `warnings` at the top, and nothing
+    about them when there are none (CHT-2425, CHT-2426). Reading the limbo
+    status after a sprint answer retries what failed, so a sprint that has
+    moved on since has nothing to warn of."""
+    attestation = {k: v for k, v in out["attestation"].items() if k != "warnings"}
+    warnings = out["attestation"].get("warnings") or []
+    if out.get("still_in_limbo") is False:
+        warnings = []
+    return {**out, "attestation": attestation, **({"warnings": warnings} if warnings else {})}
+
+
 async def ritual_attest(
     backend: Backend,
     ritual: Annotated[str, Field(description="Ritual name (or id), from ritual_pending/ritual_list.")],
@@ -246,6 +258,10 @@ async def ritual_attest(
     to it: pass `document` (a document you wrote for it) or `url`. The
     server verifies a document is yours and written for this sprint or
     ticket; a note alone no longer clears such a ritual (CHT-1359).
+
+    `warnings`, when present, says what answering the last ritual should
+    have done and did not: the ticket not closed or started, or the
+    sprint still in limbo. The attestation itself is saved.
     """
     project_id, _ = await backend.resolve_project(project, team)
     rit = await _find_ritual(backend, project_id, ritual)
@@ -267,7 +283,7 @@ async def ritual_attest(
         }
         if not out["approved"]:
             out["next"] = AWAITING_APPROVAL_NEXT
-        return out
+        return _with_warnings(out)
 
     result = await backend.attest_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
     status = await backend.get_limbo_status(project_id) or {}
@@ -281,7 +297,7 @@ async def ritual_attest(
     }
     if not out["approved"]:
         out["next"] = AWAITING_APPROVAL_NEXT_SPRINT
-    return out
+    return _with_warnings(out)
 
 
 async def ritual_complete(
@@ -315,7 +331,8 @@ async def ritual_complete(
     supposed to sign off, and the server enforces that -- expect a
     permission error rather than success if the calling identity isn't
     allowed to. Attesting is the normal path; this is for the rare case
-    where you legitimately hold that role.
+    where you legitimately hold that role. `warnings` is as in
+    ritual_attest.
     """
     project_id, _ = await backend.resolve_project(project, team)
     rit = await _find_ritual(backend, project_id, ritual)
@@ -327,18 +344,18 @@ async def ritual_complete(
         result = await backend.complete_gate_ritual_for_issue(
             rit["id"], iss["id"], note, document_id=document_id, url=url,
         )
-        return {"scope": "ticket", "ritual": rit["name"],
-                "identifier": identifier, "attestation": result}
+        return _with_warnings({"scope": "ticket", "ritual": rit["name"],
+                               "identifier": identifier, "attestation": result})
 
     result = await backend.complete_gate_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
     status = await backend.get_limbo_status(project_id) or {}
-    return {
+    return _with_warnings({
         "scope": "sprint",
         "ritual": rit["name"],
         "still_in_limbo": bool(status.get("in_limbo")),
         "remaining": [r["name"] for r in (status.get("pending_rituals") or [])],
         "attestation": result,
-    }
+    })
 
 
 async def ritual_reject(
