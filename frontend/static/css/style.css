@@ -6447,6 +6447,7 @@ body.theme-light .create-issue-modal .create-issue-option input[type="date"] { c
     gap: 8px;
     font-size: var(--font-sm);
     color: var(--text-muted);
+    flex-wrap: wrap;
 }
 
 .ritual-item-actions {
