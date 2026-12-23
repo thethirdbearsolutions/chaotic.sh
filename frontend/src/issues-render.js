@@ -10,6 +10,7 @@ import { formatStatus, formatPriority, escapeHtml, escapeAttr, sanitizeColor } f
 import { getActiveFilterCategory, setActiveFilterCategory, getCurrentProject } from './state.js';
 import { getAssigneeById, getAssigneeOptionList, formatAssigneeName, formatAssigneeOptionLabel } from './assignees.js';
 import { setCachedCurrentSprintId } from './sprints.js';
+import { describeSprintBudget } from './sprint-budget.js';
 import {
     getSelectedStatuses,
     getSelectedPriorities,
@@ -745,10 +746,9 @@ export function updateSprintBudgetBar(activeSprint) {
         return;
     }
 
-    const spent = activeSprint.points_spent || 0;
-    const budget = activeSprint.budget;
+    const { spent, budget, hasBudget, overBudget, fill } = describeSprintBudget(activeSprint);
 
-    if (budget === null || budget === undefined) {
+    if (!hasBudget) {
         bar.classList.remove('hidden', 'arrears');
         bar.innerHTML = `
             <span class="budget-label">${escapeHtml(activeSprint.name)}</span>
@@ -757,21 +757,17 @@ export function updateSprintBudgetBar(activeSprint) {
         return;
     }
 
-    // A budget of 0 is in arrears as soon as anything is spent (CHT-2035).
-    const pct = budget > 0 ? Math.min((spent / budget) * 100, 100) : (spent > 0 ? 100 : 0);
-    const isArrears = spent > budget;
-    const isWarning = pct >= 80 && !isArrears;
-    const fillClass = isArrears ? 'budget-over' : isWarning ? 'budget-warning' : '';
+    const fillClass = overBudget ? 'budget-over' : fill >= 80 ? 'budget-warning' : '';
 
     bar.classList.remove('hidden');
-    bar.classList.toggle('arrears', isArrears);
+    bar.classList.toggle('arrears', overBudget);
     bar.innerHTML = `
         <span class="budget-label">${escapeHtml(activeSprint.name)}</span>
         <div class="budget-progress">
-            <div class="budget-progress-fill ${fillClass}" style="width: ${pct}%"></div>
+            <div class="budget-progress-fill ${fillClass}" style="width: ${fill}%"></div>
         </div>
         <span class="budget-text">${spent} / ${budget} points</span>
-        ${isArrears ? '<span class="arrears-badge">In Arrears</span>' : ''}
+        ${overBudget ? '<span class="arrears-badge">In Arrears</span>' : ''}
     `;
 }
 

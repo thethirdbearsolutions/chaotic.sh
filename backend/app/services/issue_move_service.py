@@ -43,6 +43,7 @@ from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
+from app.services.notices import NothingToDecide, try_to_tell
 
 logger = logging.getLogger(__name__)
 
@@ -210,12 +211,8 @@ async def move_issue(
             logger.exception("Failed to broadcast canceled intent issue=%s", intent.issue_id)
     if open_intents:
         # Nothing on these tickets waits on a decision now (as after a force-clear).
-        from app.services.inbox_service import InboxService
         for issue_id in {li.issue_id for li in open_intents if li.issue_id in by_id}:
-            try:
-                await InboxService().resolve_for_issue(issue_id, decisions_only=True)
-            except Exception:
-                logger.exception("Failed to resolve inbox entries after moving issue=%s", issue_id)
+            await try_to_tell(NothingToDecide(issue_id=issue_id))
     for i in issues:
         try:
             moved = await service.get_by_id(i.id)

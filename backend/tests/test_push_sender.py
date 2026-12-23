@@ -29,6 +29,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from oxyde import atomic as oxyde_atomic
+
 from app.config import get_settings
 from app.db.transactions import atomic
 from app.enums import InboxEntryKind, TeamRole
@@ -40,9 +42,9 @@ from app.oxyde_models.user import OxydeUser
 from app.schemas.api_key import APIKeyCreate
 from app.services import push_sender, push_service
 from app.services.api_key_service import APIKeyService
-from app.services.inbox_service import InboxService
 from app.services.push_service import PushService
 from app.utils import vapid
+from app.services.notices import GateCompleted, GateRequested, RitualGone, TicketAssigned, tell
 
 from .mentions import notify_mentions
 
@@ -149,9 +151,7 @@ async def _device(user, phone: Phone, endpoint: str = ENDPOINT, **fields) -> Oxy
 
 
 async def _assign(test_issue, test_project, assignee, actor):
-    await InboxService().notify_assignment(
-        issue=test_issue, project=test_project, assignee_id=assignee.id, assigned_by=actor,
-    )
+    await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=assignee.id, by=actor))
     await push_sender.drain()
 
 
@@ -288,9 +288,7 @@ class TestDelivery:
         assert row.failure_count == 0 and row.last_success_at is not None
 
     async def test_no_device_means_no_task(self, push, test_user, test_user2, test_issue, test_project):
-        await InboxService().notify_assignment(
-            issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-        )
+        await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
         assert not push_sender._tasks
         assert push.requests == []
 
@@ -311,10 +309,7 @@ class TestDelivery:
     ):
         await _device(test_user, Phone())
         # test_user is the team's only admin and asked for the gate.
-        await InboxService().notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="me", requested_by_id=test_user.id,
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, by=test_user))
         await push_sender.drain()
         assert await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).count() == 1
         assert push.requests == []
@@ -324,10 +319,7 @@ class TestDelivery:
     ):
         phone = Phone()
         await _device(test_user, phone)
-        await InboxService().notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="Two", requested_by_id=test_user2.id,
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, by=test_user2))
         await push_sender.drain()
         [request] = push.requests
         assert request.headers["urgency"] == "high"
@@ -390,9 +382,7 @@ class TestAfterCommit:
     ):
         await _device(test_user, Phone())
         async with atomic():
-            await InboxService().notify_assignment(
-                issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-            )
+            await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
             await push_sender.drain()
             assert push.requests == [] and not push_sender._tasks
         await push_sender.drain()
@@ -408,9 +398,7 @@ class TestAfterCommit:
         monkeypatch.setattr(push_sender, "_spawn", lambda coro: (spawned.append(1), real(coro)))
         async with atomic():
             for _ in range(20):
-                await InboxService().notify_assignment(
-                    issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-                )
+                await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
         await push_sender.drain()
         assert len(spawned) == 1
         assert len(push.requests) == 20
@@ -421,9 +409,7 @@ class TestAfterCommit:
         await _device(test_user, Phone())
         with pytest.raises(RuntimeError):
             async with atomic():
-                await InboxService().notify_assignment(
-                    issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-                )
+                await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
                 raise RuntimeError("roll back")
         await push_sender.drain()
         assert await OxydeInboxEntry.objects.count() == 0
@@ -433,15 +419,12 @@ class TestAfterCommit:
         self, push, test_user, test_user2, test_team, test_issue, test_project, gate_close_ritual,
     ):
         await _device(test_user, Phone())
-        await InboxService().notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="Two", requested_by_id=test_user2.id,
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, by=test_user2))
         await push_sender.drain()
         push.requests.clear()
         with pytest.raises(RuntimeError):
             async with atomic():
-                await InboxService().resolve_gate_or_review(ritual_id=gate_close_ritual.id, issue_id=test_issue.id)
+                await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
                 raise RuntimeError("roll back")
         await push_sender.drain()
         assert push.requests == []
@@ -468,38 +451,28 @@ class TestAfterCommit:
 
         monkeypatch.setattr(oxyde_tx, "_commit_transaction", slow_commit)
         async with atomic():
-            await InboxService().notify_assignment(
-                issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-            )
+            await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
         await push_sender.drain()
         assert len(push.requests) == 1
 
     async def test_a_plain_oxyde_transaction_is_refused(
         self, push, test_user, test_user2, test_issue, test_project,
     ):
-        """Registering inside oxyde.atomic() cannot be honoured; it is
-        logged (and fails the test through conftest's handler)."""
-        import oxyde
-
-        from . import conftest
-
+        """Nothing would run the push later, so nothing is told at all."""
         await _device(test_user, Phone())
-        async with oxyde.atomic():
-            await InboxService().notify_assignment(
-                issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-            )
+        with pytest.raises(RuntimeError, match="CHT-1605"):
+            async with oxyde_atomic():
+                await tell(TicketAssigned(
+                    issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2,
+                ))
         await push_sender.drain()
         assert push.requests == []
-        assert any("Failed to schedule push notifications" in e for e in conftest.push_errors)
-        conftest.push_errors.clear()
+        assert await OxydeInboxEntry.objects.count() == 0
 
 
 class TestResolved:
     async def _gate(self, test_project, test_issue, ritual, requester):
-        await InboxService().notify_gate_pending(
-            ritual=ritual, issue=test_issue, project=test_project,
-            requested_by_name="Two", requested_by_id=requester.id,
-        )
+        await tell(GateRequested(ritual=ritual, issue=test_issue, team_id=test_project.team_id, by=requester))
         await push_sender.drain()
 
     async def test_resolving_a_gate_withdraws_it(
@@ -511,7 +484,7 @@ class TestResolved:
         entry = await OxydeInboxEntry.objects.get(recipient_user_id=test_user.id)
         push.requests.clear()
 
-        await InboxService().resolve_gate_or_review(ritual_id=gate_close_ritual.id, issue_id=test_issue.id)
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         await push_sender.drain()
         [request] = push.requests
         assert phone.read(request) == {
@@ -522,7 +495,7 @@ class TestResolved:
 
         # Resolving again settles nothing new and sends nothing.
         push.requests.clear()
-        await InboxService().resolve_gate_or_review(ritual_id=gate_close_ritual.id, issue_id=test_issue.id)
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         await push_sender.drain()
         assert push.requests == []
 
@@ -533,7 +506,7 @@ class TestResolved:
         await self._gate(test_project, test_issue, gate_close_ritual, test_user2)
         await PushService().set_preferences(test_user.id, {InboxEntryKind.GATE_PENDING: False})
         push.requests.clear()
-        await InboxService().resolve_for_ritual(gate_close_ritual.id)
+        await tell(RitualGone(ritual_id=gate_close_ritual.id))
         await push_sender.drain()
         assert len(push.requests) == 1
 
