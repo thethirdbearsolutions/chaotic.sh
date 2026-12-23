@@ -3214,16 +3214,35 @@ class IssueService:
     async def update_comment(
         self, comment, comment_in: IssueCommentUpdate
     ) -> OxydeIssueComment:
-        """Update a comment."""
-        comment.content = comment_in.content
-        comment.updated_at = datetime.now(timezone.utc)
-        await comment.save(update_fields={"content", "updated_at"})
+        """Update a comment, and the text its history row shows."""
+        async with atomic():
+            await self._rewrite_comment_activity(comment, comment_in.content)
+            comment.content = comment_in.content
+            comment.updated_at = datetime.now(timezone.utc)
+            await comment.save(update_fields={"content", "updated_at"})
         await comment.refresh()
         return await self.get_comment_by_id(comment.id)
 
     async def delete_comment(self, comment) -> None:
-        """Delete a comment."""
-        await comment.delete()
+        """Delete a comment. Its history row stays, without the text."""
+        async with atomic():
+            await self._rewrite_comment_activity(comment, None)
+            await comment.delete()
+
+    @staticmethod
+    async def _rewrite_comment_activity(comment, text: str | None) -> None:
+        """The COMMENTED row holds a copy of the comment: make it ``text``,
+        or a retracted secret would live on in the activity feed (CHT-2255)."""
+        rows = OxydeIssueActivity.objects.filter(issue_id=comment.issue_id, activity_type=ActivityType.COMMENTED)
+        if await rows.filter(comment_id=comment.id).update(new_value=text):
+            return
+        # A row from before CHT-2247 names no comment. It was written with
+        # it, just after: the first with this text from then on is the one.
+        row = await rows.filter(
+            comment_id=None, user_id=comment.author_id, new_value=comment.content, created_at__gte=comment.created_at,
+        ).order_by("created_at", "id").first()
+        if row is not None:
+            await OxydeIssueActivity.objects.filter(id=row.id).update(new_value=text)
 
     async def list_comments(
         self, issue_id: str, skip: int = 0, limit: int = 100,

@@ -54,7 +54,7 @@
           "auth"
         ],
         "summary": "Login",
-        "description": "Login and get access token.\n\n401 \"Incorrect email or password\" for a wrong address or password.\nAn agent's address (``agent-<uuid>@agent.local`` or\n``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``\ninstead, decided on the address's shape alone: agents sign in with an\nAPI key, never a password (CHT-2195).",
+        "description": "Login and get access token.\n\n401 \"Incorrect email or password\" for a wrong address or password.\nAn agent's address (``agent-<uuid>@agent.local`` or\n``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``\ninstead, decided on the address's shape alone: agents sign in with an\nAPI key, never a password (CHT-2195).\n\n429 ``sign_in_rate_limited`` (Retry-After) after too many failures in\nan hour, even with the right password: past\n``SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`` (default 30) from one source\naddress, or ``SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`` (default 50)\nat one account from anywhere it has not signed in from lately. It says\nnothing about whether the account exists (CHT-2349).",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
