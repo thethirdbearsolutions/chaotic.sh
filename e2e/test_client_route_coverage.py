@@ -96,6 +96,9 @@ PARAMS_NOT_EXPOSED = {
         "label_match": "CLI deliberately omits it (pinned by cli/tests/test_issue_list_labels.py)",
         "fields": "web Issues list's compact rows (CHT-1893); the CLI shows descriptions, so it wants the full shape",
     },
+    ("GET", "/api/issues/{issue_id}/comments"): {
+        "newest": "web ticket page's \"Show earlier comments\" (CHT-2388); the CLI reads from the oldest, or `since`/`after`",
+    },
 }
 
 # Client methods whose path depends on WHICH arguments are given: call them

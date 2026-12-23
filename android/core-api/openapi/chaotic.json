@@ -54,7 +54,7 @@
           "auth"
         ],
         "summary": "Login",
-        "description": "Login and get access token.\n\n401 \"Incorrect email or password\" for a wrong address or password.\nAn agent's address (``agent-<uuid>@agent.local`` or\n``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``\ninstead, decided on the address's shape alone: agents sign in with an\nAPI key, never a password (CHT-2195).",
+        "description": "Login and get access token.\n\n401 \"Incorrect email or password\" for a wrong address or password.\nAn agent's address (``agent-<uuid>@agent.local`` or\n``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``\ninstead, decided on the address's shape alone: agents sign in with an\nAPI key, never a password (CHT-2195).\n\n429 ``sign_in_rate_limited`` (Retry-After) after too many failures in\nan hour, even with the right password: past\n``SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`` (default 30) from one source\naddress, or ``SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`` (default 50)\nat one account from anywhere. It says nothing about whether the\naccount exists. A successful sign-in sets a cookie for that account;\na sign-in that brings it back is held to a cap of its own instead, so\nstrangers cannot keep a browser out that has signed in (CHT-2349).",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -1437,7 +1437,7 @@
           "teams"
         ],
         "summary": "Accept Invitation",
-        "description": "Accept a team invitation.\n\nAn account whose address is not verified (with SMTP configured) may\nsend ``{\"code\": ...}``: the code a team admin issued for this\ninvitation (CHT-1828), which lets it past the gate for this\ninvitation only and leaves the address unverified, or else a mailed\nverification code, which verifies the address as\n``/auth/email-verification/confirm`` does. A wrong one gets 400\n``invalid_verification_code``.\n\nAn unknown, expired, accepted, declined or revoked invitation gets\nthe preview's one 404, checked before the email match, so whatever\naccount asks, the answer does not tell those states apart (CHT-1265\nreview F10). Before CHT-1788 a used token could be accepted again\nand added a second membership row.\n\nAn owner invitation is refused with 403 to an account that is not a\nperson with an active account (the invitation stays pending), and\nwhen its sender is no longer an owner of the team; that refusal\nalso voids it (CHT-1868), so the link then gets the 404 and the\naddress can be invited again.\n\nA join that moves an @handle (the newcomer's name shares it) writes\nan inbox entry to whoever lost it (an agent's owner too), and to the\nnewcomer (CHT-1778).",
+        "description": "Accept a team invitation.\n\nAn account whose address is not verified (with SMTP configured) may\nsend ``{\"code\": ...}``: the code a team admin issued for this\ninvitation (CHT-1828), which lets it past the gate for this\ninvitation only and leaves the address unverified, or else a mailed\nverification code, which verifies the address as\n``/auth/email-verification/confirm`` does. A wrong one gets 400\n``invalid_verification_code``.\n\nAn unknown, expired, accepted, declined or revoked invitation gets\nthe preview's one 404, checked before the email match, so whatever\naccount asks, the answer does not tell those states apart (CHT-1265\nreview F10). Before CHT-1788 a used token could be accepted again\nand added a second membership row.\n\nAn owner invitation is refused with 403 to an account that is not a\nperson with an active account (the invitation stays pending), and\nwhen its sender is no longer an owner of the team; that refusal\nalso voids it (CHT-1868), so the link then gets the 404 and the\naddress can be invited again.\nAn admin invitation is refused, and voided, the same way when its\nsender is no longer an active admin or owner (CHT-2374).\n\nA join that moves an @handle (the newcomer's name shares it) writes\nan inbox entry to whoever lost it (an agent's owner too), and to the\nnewcomer (CHT-1778).",
         "operationId": "accept_invitation_api_teams_invitations__token__accept_post",
         "security": [
           {
@@ -3400,7 +3400,7 @@
           "issues"
         ],
         "summary": "List Comments",
-        "description": "List comments for an issue, oldest first.\n\n``after`` (a comment id of this issue) returns only the comments\nposted after it, in order: pass the last one read to page forward or\nto catch up after `chaotic await` wakes (CHT-2249). ``since`` keeps\nthose created at or after a time (ISO 8601). A cursor deleted since\nit was read starts from about when it was posted (a comment may\nrepeat; none is skipped). With either, ``limit`` is at most\nMAX_COMMENT_CURSOR_PAGE. A server that predates them ignores both\nand returns from the first comment; an ``after`` naming no comment\nof this issue, ever, is a 404 here, which is how a client tells the\ntwo apart.",
+        "description": "List comments for an issue, oldest first.\n\n``newest`` counts ``skip`` and ``limit`` from the other end: the last\n``limit`` comments, still returned oldest first.\n\n``after`` (a comment id of this issue) returns only the comments\nposted after it, in order: pass the last one read to page forward or\nto catch up after `chaotic await` wakes (CHT-2249). ``since`` keeps\nthose created at or after a time (ISO 8601). A cursor deleted since\nit was read starts from about when it was posted (a comment may\nrepeat; none is skipped). With either, ``limit`` is at most\nMAX_COMMENT_CURSOR_PAGE. A server that predates them ignores both\nand returns from the first comment; an ``after`` naming no comment\nof this issue, ever, is a 404 here, which is how a client tells the\ntwo apart.",
         "operationId": "list_comments_api_issues__issue_id__comments_get",
         "security": [
           {
@@ -3472,6 +3472,16 @@
                 }
               ],
               "title": "Since"
+            }
+          },
+          {
+            "name": "newest",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Newest"
             }
           }
         ],
@@ -20071,7 +20081,7 @@
           "invitation_invalidated"
         ],
         "title": "TeamActivityAction",
-        "description": "What a team_activities row records (CHT-1843, CHT-1845).\n\nWho did it is ``actor_id``; whom it concerns, ``target_user_id``. A\nmember leaving on their own is MEMBER_REMOVED with actor and target\nthe same user. OWNERSHIP_TRANSFERRED (CHT-1848) is the transfer as a\nwhole, actor the owner who handed it on, target the new owner; the\ntwo role changes it makes are logged as ROLE_CHANGED rows beside it,\nso that ``action=role_changed`` lists every change of role.\nINVITATION_INVALIDATED (CHT-1868) is an owner invitation voided when\nits accept was refused because its sender is no longer an owner of\nthe team, actor and target the account that tried to accept it; it\nstays in the table with status EXPIRED. An invitation expiring with\ntime is not logged."
+        "description": "What a team_activities row records (CHT-1843, CHT-1845).\n\nWho did it is ``actor_id``; whom it concerns, ``target_user_id``. A\nmember leaving on their own is MEMBER_REMOVED with actor and target\nthe same user. OWNERSHIP_TRANSFERRED (CHT-1848) is the transfer as a\nwhole, actor the owner who handed it on, target the new owner; the\ntwo role changes it makes are logged as ROLE_CHANGED rows beside it,\nso that ``action=role_changed`` lists every change of role.\nINVITATION_INVALIDATED (CHT-1868) is an admin or owner invitation\nvoided because its sender may no longer send it: when they are\nremoved or given a lower role (CHT-2374, actor whoever did it), when\ntheir account is deleted (actor that account), or when its accept was\nrefused for that reason (actor and target the account that tried to\naccept it). It stays in\nthe table with status EXPIRED. An invitation expiring with\ntime is not logged."
       },
       "TeamActivityResponse": {
         "properties": {
@@ -20186,7 +20196,7 @@
           "created_at"
         ],
         "title": "TeamActivityResponse",
-        "description": "One row of a team's administrative log (CHT-1843, CHT-1845).\n\n``actor_*`` did it, ``target_user_*`` it concerns (the same user when\na member left on their own). ``email`` is the invited address on\ninvitation rows. ``role`` is the role granted (the new one on\nrole_changed, the one held on member_removed, owner on\nownership_transferred), or on invitation_created,\ninvitation_cancelled and invitation_invalidated the role offered\n(on invitation_invalidated never granted: the owner invitation was\nvoided, CHT-1868); ``old_role`` only on role_changed and\nownership_transferred (the new owner's role before it). Names are\nnull for a user since deleted."
+        "description": "One row of a team's administrative log (CHT-1843, CHT-1845).\n\n``actor_*`` did it, ``target_user_*`` it concerns (the same user when\na member left on their own). ``email`` is the invited address on\ninvitation rows. ``role`` is the role granted (the new one on\nrole_changed, the one held on member_removed, owner on\nownership_transferred), or on invitation_created,\ninvitation_cancelled and invitation_invalidated the role offered\n(on invitation_invalidated never granted: the admin or owner\ninvitation was voided, CHT-1868); ``old_role`` only on role_changed and\nownership_transferred (the new owner's role before it). Names are\nnull for a user since deleted."
       },
       "TeamCommentResponse": {
         "properties": {

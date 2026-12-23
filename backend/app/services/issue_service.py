@@ -3272,22 +3272,44 @@ class IssueService:
     async def update_comment(
         self, comment, comment_in: IssueCommentUpdate
     ) -> OxydeIssueComment:
-        """Update a comment."""
-        comment.content = comment_in.content
-        comment.updated_at = datetime.now(timezone.utc)
-        await comment.save(update_fields={"content", "updated_at"})
+        """Update a comment, and the text its history row shows."""
+        async with atomic():
+            await self._rewrite_comment_activity(comment, comment_in.content)
+            comment.content = comment_in.content
+            comment.updated_at = datetime.now(timezone.utc)
+            await comment.save(update_fields={"content", "updated_at"})
         await comment.refresh()
         return await self.get_comment_by_id(comment.id)
 
     async def delete_comment(self, comment) -> None:
-        """Delete a comment."""
-        await comment.delete()
+        """Delete a comment. Its history row stays, without the text."""
+        async with atomic():
+            await self._rewrite_comment_activity(comment, None)
+            await comment.delete()
+
+    @staticmethod
+    async def _rewrite_comment_activity(comment, text: str | None) -> None:
+        """The COMMENTED row holds a copy of the comment: make it ``text``,
+        or a retracted secret would live on in the activity feed (CHT-2255)."""
+        rows = OxydeIssueActivity.objects.filter(issue_id=comment.issue_id, activity_type=ActivityType.COMMENTED)
+        if await rows.filter(comment_id=comment.id).update(new_value=text):
+            return
+        # A row from before CHT-2247 names no comment, but it was written in
+        # the same moment, just after it. Not matched by text: that may
+        # have been edited since, or be another comment's as well.
+        row = await rows.filter(
+            comment_id=None, user_id=comment.author_id, created_at__gte=comment.created_at,
+            created_at__lt=comment.created_at + timedelta(seconds=2),
+        ).order_by("created_at", "id").first()
+        if row is not None:
+            await OxydeIssueActivity.objects.filter(id=row.id).update(new_value=text)
 
     async def list_comments(
         self, issue_id: str, skip: int = 0, limit: int = 100,
-        *, after=None, since: datetime | None = None,
+        *, after=None, since: datetime | None = None, newest: bool = False,
     ) -> list[OxydeIssueComment]:
-        """List comments for an issue, oldest first.
+        """List comments for an issue, oldest first. ``newest`` takes the
+        page from the newest end instead, in the same order (CHT-2388).
 
         ``id`` breaks ties on ``created_at`` so that paging with ``skip``
         is stable: without it, two comments sharing a timestamp could swap
@@ -3301,7 +3323,9 @@ class IssueService:
         """
         query = OxydeIssueComment.objects.filter(issue_id=issue_id)
         if after is None and since is None:
-            return await query.join("author").order_by("created_at", "id").offset(skip).limit(limit).all()
+            order = ("-created_at", "-id") if newest else ("created_at", "id")
+            page = await query.join("author").order_by(*order).offset(skip).limit(limit).all()
+            return page[::-1] if newest else page
         # Raw for the (created_at, id) row comparison, which the ORM has
         # no lookup for on a text id.
         where, params = "issue_id = ?", [issue_id]
@@ -3318,8 +3342,9 @@ class IssueService:
         if since is not None:
             where += " AND created_at >= ?"
             params.append(since)
+        order = "created_at DESC, id DESC" if newest else "created_at, id"
         rows = await execute_raw(
-            f"SELECT id FROM issue_comments WHERE {where} ORDER BY created_at, id LIMIT ? OFFSET ?",
+            f"SELECT id FROM issue_comments WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
             [*params, limit, skip],
         )
         if not rows:

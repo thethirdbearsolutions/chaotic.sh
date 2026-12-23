@@ -350,7 +350,9 @@ class TestStatus:
             "name": "Alice", "email": "alice@test.com", "is_agent": False,
         })
 
-        with patch('cli.main.get_token', return_value='token-123'), \
+        # get_teams too: which client this is depends on what ran before.
+        with patch.object(client, 'get_teams', return_value=[], create=True), \
+             patch('cli.main.get_token', return_value='token-123'), \
              patch('cli.main.get_api_key', return_value=None), \
              patch('cli.main.get_current_team', return_value=None), \
              patch('cli.main.get_current_project', return_value=None), \
