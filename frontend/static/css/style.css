@@ -3724,6 +3724,10 @@ input[type="checkbox"] {
     background: var(--bg-hover);
 }
 
+.inline-dropdown .dropdown-option.selected > span:not(.dropdown-shortcut) {
+    font-weight: 600;
+}
+
 .dropdown-option svg {
     flex-shrink: 0;
 }
