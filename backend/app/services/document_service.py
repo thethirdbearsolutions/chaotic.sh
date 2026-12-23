@@ -458,6 +458,7 @@ class DocumentService:
             if author is not None:
                 await tell(Mentioned(
                     text=comment_in.content, to=recipient_ids, by=author, team_id=document.team_id, document=document,
+                    comment_id=comment.id,
                 ))
 
         await comment.refresh()

@@ -3594,6 +3594,7 @@ class IssueService:
             if issue is not None:
                 await tell(Mentioned(
                     text=comment_in.content, to=recipient_ids, by=author, team_id=project.team_id, issue=issue,
+                    comment_id=comment.id,
                 ))
         await comment.refresh()
         if warnings is not None:

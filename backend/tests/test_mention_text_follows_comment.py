@@ -6,10 +6,11 @@ import pytest
 from app.enums import InboxEntryKind
 from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.document import DocumentCommentCreate, DocumentCommentUpdate
 from app.schemas.issue import IssueCommentCreate, IssueCommentUpdate
 from app.services.document_service import DocumentService
-from app.services.inbox_service import MENTION_BODY_LIMIT, _member_handle
+from app.services.inbox_service import COMMENT_GONE, MENTION_BODY_LIMIT, InboxService, _member_handle
 from app.services.issue_service import IssueService
 
 from .test_inbox import _add_distinct_member
@@ -56,7 +57,7 @@ async def test_deleted(thread, zara):
     user, handle = zara
     await delete(await post(f"@{handle} {SECRET}"))
     # Still there, so they know somebody turned to them.
-    assert await _bodies(user) == [None]
+    assert await _bodies(user) == [COMMENT_GONE]
 
 
 async def test_edited_then_deleted(thread, zara):
@@ -66,7 +67,7 @@ async def test_edited_then_deleted(thread, zara):
     await edit(comment, f"@{handle} ask me for it")
     assert await _bodies(user) == [f"@{handle} ask me for it"]
     await delete(comment)
-    assert await _bodies(user) == [None]
+    assert await _bodies(user) == [COMMENT_GONE]
 
 
 async def test_a_long_one(thread, zara):
@@ -75,7 +76,48 @@ async def test_a_long_one(thread, zara):
     comment = await post(f"@{handle} " + "word " * MENTION_BODY_LIMIT)
     assert (await _bodies(user))[0].endswith("…")
     await delete(comment)
-    assert await _bodies(user) == [None]
+    assert await _bodies(user) == [COMMENT_GONE]
+
+
+async def test_the_same_words_twice(thread, zara):
+    post, edit, _ = thread
+    user, handle = zara
+    first = await post(f"@{handle} ping")
+    await post(f"@{handle} ping")
+    await edit(first, f"@{handle} never mind")
+    assert await _bodies(user) == [f"@{handle} never mind", f"@{handle} ping"]
+
+
+async def test_an_edit_read_before_another_landed(thread, zara, monkeypatch):
+    """Both requests loaded the comment before either wrote."""
+    post, edit, delete = thread
+    user, handle = zara
+    comment = await post(f"@{handle} {SECRET}")
+    await edit(comment, f"@{handle} two")
+    service = InboxService()
+    await service.reword_mentions(comment, None)  # still the first text
+    assert await _bodies(user) == [COMMENT_GONE]
+
+
+async def test_the_new_text_is_not_sent_to_someone_who_cannot_read_it(thread, zara, test_team):
+    """Mentioned while a member, and gone when the comment is edited."""
+    post, edit, _ = thread
+    user, handle = zara
+    comment = await post(f"@{handle} one")
+    await OxydeTeamMember.objects.filter(team_id=test_team.id, user_id=user.id).delete()
+    await edit(comment, f"@{handle} two")
+    assert await _bodies(user) == [COMMENT_GONE]
+
+
+@pytest.mark.parametrize("cut", [None, 280])
+async def test_an_entry_from_before_the_link(thread, zara, cut):
+    post, _, delete = thread
+    user, handle = zara
+    text = f"@{handle} " + "long " * 100
+    comment = await post(text)
+    await OxydeInboxEntry.objects.filter(recipient_user_id=user.id).update(comment_id=None, body=text[:cut])
+    await delete(comment)
+    assert await _bodies(user) == [COMMENT_GONE]
 
 
 async def test_others_from_the_same_moment_keep_theirs(thread, zara):
@@ -87,13 +129,11 @@ async def test_others_from_the_same_moment_keep_theirs(thread, zara):
     await delete(plain)
     assert await _bodies(user) == [f"@{handle} first", f"@{handle} second"]
     await delete(first)
-    assert await _bodies(user) == [None, f"@{handle} second"]
+    assert await _bodies(user) == [COMMENT_GONE, f"@{handle} second"]
 
 
 async def test_a_synced_inbox_hears_of_it_and_nobody_is_told_again(thread, zara, monkeypatch):
     from app import websocket
-    from app.services.inbox_service import InboxService
-
     post, edit, _ = thread
     user, handle = zara
     comment = await post(f"@{handle} one")

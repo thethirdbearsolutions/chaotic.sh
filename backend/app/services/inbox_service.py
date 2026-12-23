@@ -135,6 +135,11 @@ def _ambiguous_mention_warning(token: str, handles: list[str]) -> str:
 MENTION_BODY_LIMIT = 4000
 
 
+#: What a mention's entry says once its comment is deleted, or is no
+#: longer the recipient's to read.
+COMMENT_GONE = "This comment is no longer available."
+
+
 def mention_body(content: str | None) -> str:
     """The comment as its entry carries it: whole, or cut at a word and
     ending with "…"."""
@@ -354,30 +359,44 @@ class InboxService:
         return await self.settle({"id__in": entry_ids})
 
     async def reword_mentions(self, comment, text: str | None) -> None:
-        """A comment on a ticket or a document was edited to ``text``, or
-        deleted (None). A mention's entry carries the comment: it now says
-        what the comment says, or nothing, so that what was taken back is
-        not kept in other people's inboxes (CHT-2386). Nobody is told
-        again. Call it in the transaction that changes the comment, while
-        ``comment`` still has its old text.
-
-        An entry names no comment. It is the one written in the same
-        moment, just after the comment, and with its text, whole or cut
-        short. So one whose comment was edited before CHT-2386 is not
-        found, and keeps what it had."""
-        about = "issue_id" if hasattr(comment, "issue_id") else "document_id"
-        entries = await OxydeInboxEntry.objects.filter(
-            kind=InboxEntryKind.MENTION, source_user_id=comment.author_id, **{about: getattr(comment, about)},
-            created_at__gte=comment.created_at, created_at__lt=comment.created_at + timedelta(seconds=2),
-        ).all()
-        said, now = comment.content or "", datetime.now(timezone.utc)
+        """A comment on a ticket or a document is being edited to ``text``,
+        or deleted (None). A mention's entry carries the comment: it now
+        says what the comment says, so that what was taken back is not
+        kept in other people's inboxes (CHT-2386). Nobody is told again,
+        and someone who cannot read the comment any more (the ticket moved,
+        they left) does not get the new text. Call it first in the
+        transaction that changes the comment."""
+        # As it is now: another edit may have landed since it was read.
+        comment = await type(comment).objects.get_or_none(id=comment.id)
+        if comment is None:
+            return
+        entries = await OxydeInboxEntry.objects.filter(comment_id=comment.id).all()
+        if not entries:
+            entries = await self._unlinked_mentions(comment)
+        if not entries:
+            return
+        directory = await MentionDirectory.for_team(entries[0].team_id) if text is not None else None
+        now = datetime.now(timezone.utc)
         for entry in entries:
-            body = entry.body or ""
-            if body != said and not (body.endswith("…") and said.startswith(body[:-1].rstrip())):
-                continue
-            entry.body, entry.updated_at = mention_body(text) if text else None, now
+            entry.body, entry.updated_at = COMMENT_GONE, now
+            if directory is not None and directory.can_reach(entry.recipient_user_id, entry.project_id):
+                entry.body = mention_body(text)
             await entry.save(update_fields={"body", "updated_at"})
             await self.announce(entry, "updated")
+
+    async def _unlinked_mentions(self, comment) -> list[OxydeInboxEntry]:
+        """The entries from before 0073 of the people ``comment`` mentions:
+        those written in the same moment, just after it, with its text,
+        whole or cut short (at 280 characters before CHT-2300). One whose
+        comment was edited before CHT-2386 is not found."""
+        about = "issue_id" if hasattr(comment, "issue_id") else "document_id"
+        entries = await OxydeInboxEntry.objects.filter(
+            kind=InboxEntryKind.MENTION, comment_id=None, source_user_id=comment.author_id,
+            **{about: getattr(comment, about)},
+            created_at__gte=comment.created_at, created_at__lt=comment.created_at + timedelta(seconds=2),
+        ).all()
+        said = comment.content or ""
+        return [e for e in entries if e.body and e.body in (said, said[:280], mention_body(said))]
 
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
