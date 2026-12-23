@@ -432,9 +432,9 @@ class TestFireAndForgetInATransaction:
 
 @pytest.mark.asyncio
 class TestGatePendingEmailOnAKeyedClose:
-    """The ticket's case (PR #620 review, finding 4): a keyed issue PATCH
-    that opens a GATE close runs in one transaction, so its gate-pending
-    email is deferred to the commit; an unkeyed one sends at once."""
+    """An issue PATCH that opens a GATE close asks the admins in the
+    request's transaction (CHT-2427), so its gate-pending email waits for
+    the commit, whether or not the PATCH is keyed."""
 
     async def _close(self, client, agent_headers, issue, gate_close_ritual, key):
         from unittest.mock import patch as mock_patch
@@ -456,10 +456,7 @@ class TestGatePendingEmailOnAKeyedClose:
         assert resp.status_code == 409, resp.text
         return calls
 
-    async def test_keyed_waits_for_the_commit(self, client, agent_headers, test_issue, gate_close_ritual):
-        calls = await self._close(client, agent_headers, test_issue, gate_close_ritual, "k-gate")
+    @pytest.mark.parametrize("key", ["k-gate", None])
+    async def test_it_waits_for_the_commit(self, client, agent_headers, test_issue, gate_close_ritual, key):
+        calls = await self._close(client, agent_headers, test_issue, gate_close_ritual, key)
         assert calls and all(calls)
-
-    async def test_unkeyed_sends_at_once(self, client, agent_headers, test_issue, gate_close_ritual):
-        calls = await self._close(client, agent_headers, test_issue, gate_close_ritual, None)
-        assert calls and not any(calls)

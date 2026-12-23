@@ -4573,7 +4573,7 @@
           "sprints"
         ],
         "summary": "Close Sprint",
-        "description": "Close the current sprint.\n\nIf the project has pending EVERY_SPRINT rituals for this sprint, it\nenters limbo. Rituals must be attested before the next sprint\nactivates. Ticket-scoped rituals (TICKET_CLOSE/TICKET_CLAIM) never\ngate a sprint close -- that decision is made by SprintService.close_sprint\n(via RitualService.get_pending_rituals), not duplicated here (CHT-1278).\n\nIf no pending sprint rituals, immediately rotates to next sprint.",
+        "description": "Close the current sprint.\n\nIf the project has pending EVERY_SPRINT rituals for this sprint, it\nenters limbo. Rituals must be attested before the next sprint\nactivates. Ticket-scoped rituals (TICKET_CLOSE/TICKET_CLAIM) never\ngate a sprint close -- that decision is made in\napp/services/sprint_rotation.py, not duplicated here (CHT-1278).\n\nIf no pending sprint rituals, immediately rotates to next sprint.",
         "operationId": "close_sprint_api_sprints__sprint_id__close_post",
         "security": [
           {
