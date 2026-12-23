@@ -91,10 +91,10 @@ RULES: dict[InboxEntryKind, Rule] = {
     InboxEntryKind.MENTION: Rule("everyone the text @mentions, up to a limit, never its author", Wakes.YES),
     InboxEntryKind.ASSIGNMENT: Rule("the new assignee, unless they took it themselves", Wakes.YES),
     # Something of theirs changed.
-    # (Of an @handle, InboxService.write_handle_notice keeps one open notice.)
     InboxEntryKind.CHILDREN_CLOSED: Rule(
         "the parent's assignee, else its creator, and that agent's owner", Wakes.YES, Again.SKIP,
     ),
+    # (Of an @handle, InboxService.write_handle_notice keeps one open notice.)
     InboxEntryKind.AGENT_STATUS: Rule(
         "whoever answers for the agent, connection or @handle", Wakes.IF_ASKED,
     ),
@@ -199,7 +199,10 @@ def _ids(event: Event) -> str:
     """What ``event`` is about, for the log: ids only, never a row, which
     may hold a password hash, or what somebody wrote."""
     about = {f.name: getattr(event, f.name) for f in fields(event)}
-    ids = {name: v if name.endswith("_id") else getattr(v, "id", None) for name, v in about.items()}
+    ids = {
+        name: v if name == "to" or name.endswith(("_id", "_ids")) else getattr(v, "id", None)
+        for name, v in about.items()
+    }
     return ", ".join(f"{name}={i}" for name, i in ids.items() if i is not None)
 
 
