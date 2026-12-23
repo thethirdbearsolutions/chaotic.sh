@@ -234,6 +234,17 @@ describe('an assignment that came with a question', () => {
         expect(document.querySelector('.inbox-row')).toBeNull();
     });
 
+    it('does not say nothing was sent when an earlier wording was', async () => {
+        await toggle();
+        click(button());
+        api.updateIssue.mockRejectedValueOnce(new Error('timeout'));
+        await send('agree');
+        api.getIssue.mockResolvedValue({ ...ISSUE, assignee_id: 'wren' });
+        await send('agree, both');
+        expect(api.createComment).toHaveBeenCalledTimes(1);
+        expect(showToast).toHaveBeenCalledWith('ENG-4 is no longer waiting on you, so your changed comment was not sent. What you wrote is in its comment box.', 'warning');
+    });
+
     it('says the comment is there when someone took the ticket after it was posted', async () => {
         await toggle();
         click(button());

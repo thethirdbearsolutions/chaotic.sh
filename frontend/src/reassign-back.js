@@ -116,7 +116,7 @@ export const COMMENTS_SINCE_MAX = 1000;
  * @param {string} target.ref - the ticket's identifier
  * @param {string} target.userId - who gets it back
  * @param {string} target.me - the viewer's user id
- * @param {boolean} posted - an earlier try put the comment on the ticket
+ * @param {boolean} posted - an earlier try put this comment on the ticket
  * @param {string} [kept] - where the text went, when nothing is sent
  * @returns {Promise<boolean|'done'>} still yours, and open; false says so
  *   itself; 'done' when an earlier try reassigned it and its answer was lost
@@ -128,7 +128,7 @@ export async function stillWaitingOnMe({ issueId, ref, userId, me }, posted, kep
     if (!mine) {
         showToast(posted
             ? `${ref} is no longer waiting on you, so it was not reassigned. Your comment is on it.`
-            : `${ref} is no longer waiting on you, so nothing was sent.${kept}`, 'warning');
+            : `${ref} is no longer waiting on you, so ${commentPosted.has(keyOf(issueId, userId)) ? 'your changed comment was not sent' : 'nothing was sent'}.${kept}`, 'warning');
     }
     return mine;
 }
