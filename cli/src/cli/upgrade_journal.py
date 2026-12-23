@@ -65,6 +65,9 @@ class Unfinished:
     # Versions that have run here (migrations, or the server) and have not
     # been shown to work.
     failed: list[str] = field(default_factory=list)
+    # Nothing answered when find() asked, so do not wait for it again.
+    # About this moment only, so not written down.
+    silent: bool = False
 
 
 @dataclass
@@ -92,7 +95,9 @@ def _write(entry: Unfinished) -> None:
 
 
 def _as_json(entry: Unfinished) -> dict:
-    return {**asdict(entry), "backup": str(entry.backup) if entry.backup else None}
+    written = {**asdict(entry), "backup": str(entry.backup) if entry.backup else None}
+    del written["silent"]
+    return written
 
 
 def _to_disk(fd: int) -> None:
@@ -273,10 +278,19 @@ def _parse(data) -> Unfinished | None:
 
 def answers(commit: str | None) -> bool:
     """The server is up, and nothing says it runs another version."""
+    return bool(commit) and _is_up() and _may_be(commit)
+
+
+def _is_up() -> bool:
     info = _system.load_server_json()
-    port, host = info.get("port", _system.DEFAULT_PORT), info.get("host", "127.0.0.1")
-    return bool(commit) and _system.health_check(port, host=host) and (
-        _system.verify_deployed_commit(port, commit, host=host)[0] is not False)
+    return _system.health_check(info.get("port", _system.DEFAULT_PORT), host=info.get("host", "127.0.0.1"),
+                                already_running=True)
+
+
+def _may_be(commit: str) -> bool:
+    info = _system.load_server_json()
+    return _system.verify_deployed_commit(
+        info.get("port", _system.DEFAULT_PORT), commit, host=info.get("host", "127.0.0.1"))[0] is not False
 
 
 def _checkout_is_whole() -> bool:
@@ -296,6 +310,7 @@ def find(current_commit: str | None) -> Unfinished | None:
     entry = read()
     if entry is None:
         return None
+    console.print("Found an upgrade that was not finished. Checking what state it left the server in...")
     if current_commit and current_commit not in (entry.from_commit, entry.to_commit):
         # Put right by hand since. Going on from it would undo that.
         console.print("[yellow]An earlier upgrade was cut short, but the server has been moved to another version "
@@ -304,7 +319,8 @@ def find(current_commit: str | None) -> Unfinished | None:
         return None
     if entry.phase == CHANGING and current_commit != entry.from_commit:
         return entry
-    if not answers(current_commit) or not _checkout_is_whole():
+    entry.silent = not _is_up()
+    if entry.silent or not current_commit or not _may_be(current_commit) or not _checkout_is_whole():
         return entry
     end()
     return None
@@ -315,8 +331,14 @@ def should_undo(entry: Unfinished) -> bool:
     is the nightly run and the new version was already running (its migrations,
     then itself) when an earlier one died, so it may be what killed it. Never
     if it works now."""
-    return not auto_upgrade._answers_as(entry.to_commit) and (
+    return not _works(entry) and (
         entry.phase in (ROLLING_BACK, ROLLED_BACK) or (auto_upgrade.unattended() and _failed(entry)))
+
+
+def _works(entry: Unfinished) -> bool:
+    """The new version is up. Waits for an answer once, not each time."""
+    entry.silent = entry.silent or not _is_up()
+    return not entry.silent and auto_upgrade._answers_as(entry.to_commit)
 
 
 def _failed(entry: Unfinished) -> bool:
@@ -326,7 +348,7 @@ def _failed(entry: Unfinished) -> bool:
 def is_stuck(entry: Unfinished, current_commit: str | None) -> bool:
     """The new version is in place, has not been shown to work, and going
     back would lose data. A newer one may be the cure."""
-    return (current_commit == entry.to_commit and _failed(entry) and not auto_upgrade._answers_as(entry.to_commit)
+    return (current_commit == entry.to_commit and _failed(entry) and not _works(entry)
             and isinstance(way_back(entry), str))
 
 
