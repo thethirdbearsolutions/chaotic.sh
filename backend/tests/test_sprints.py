@@ -372,7 +372,7 @@ async def test_budget_deduction_unestimated_defaults_to_one(client, auth_headers
 class TestBudgetDeductionRaceSafe:
     """CHT-329: the budget deduction must be race-safe.
 
-    The arrears *gate* (_check_sprint_arrears) is a read done before the
+    The arrears *gate* (sprint_gate.refuse_if_stopped) is a read done before the
     increment, so two concurrent DONE closes could both pass it and both
     increment, overshooting the budget without either being blocked. The
     fix makes the increment a conditional atomic UPDATE (increment only
@@ -407,14 +407,14 @@ class TestBudgetDeductionRaceSafe:
             budget=3, points_spent=3,  # exactly at budget
         )
         issue = await self._issue(test_project, test_user, 900, estimate=2)
-        await IssueService()._deduct_from_sprint_budget(issue, test_user.id)
+        await IssueService()._charge_sprint(issue, test_user.id)
         sprint = await OxydeSprint.objects.get(id=sprint.id)
         assert sprint.points_spent == 5, "at-budget close should cross the line, not be blocked"
 
     @pytest.mark.asyncio
     async def test_deduct_backstops_a_bypassed_fastpath(self, test_project, test_user, db):
         """The core TOCTOU fix: two deductions that both got past the
-        read-based gate (simulated by calling _deduct directly). The
+        read-based gate (simulated by charging directly). The
         first crosses over budget; the second must be blocked by the
         conditional UPDATE, raise SprintInArrearsError, NOT increment,
         and leave NO orphan transaction row."""
@@ -429,11 +429,11 @@ class TestBudgetDeductionRaceSafe:
         second = await self._issue(test_project, test_user, 902, estimate=2)
 
         # First crosses (5 -> 7, over budget) — allowed.
-        await svc._deduct_from_sprint_budget(first, test_user.id)
+        await svc._charge_sprint(first, test_user.id)
         # Second got past the fast-path gate too, but the sprint is now
         # over budget — the conditional UPDATE must block it.
         with pytest.raises(SprintInArrearsError):
-            await svc._deduct_from_sprint_budget(second, test_user.id)
+            await svc._charge_sprint(second, test_user.id)
 
         sprint = await OxydeSprint.objects.get(id=sprint.id)
         assert sprint.points_spent == 7, "blocked deduction must NOT increment (no overshoot)"
@@ -453,7 +453,7 @@ class TestBudgetDeductionRaceSafe:
         )
         svc = IssueService()
         for n in (910, 911, 912):
-            await svc._deduct_from_sprint_budget(
+            await svc._charge_sprint(
                 await self._issue(test_project, test_user, n, estimate=5), test_user.id
             )
         sprint = await OxydeSprint.objects.get(id=sprint.id)
@@ -461,8 +461,8 @@ class TestBudgetDeductionRaceSafe:
 
     @pytest.mark.asyncio
     async def test_create_as_done_blocked_when_over_budget(self, client, auth_headers, test_project, test_user, db):
-        """The create-issue-as-DONE path shares _deduct, so it must honor
-        the same arrears backstop (create() wraps _deduct in atomic() just
+        """The create-issue-as-DONE path charges the same way, so it must honor
+        the same arrears backstop (create() charges inside atomic() just
         like update()). Creating a DONE issue while over budget is a 409,
         with no deduction and no transaction row."""
         sprint = await OxydeSprint.objects.create(
@@ -1506,15 +1506,23 @@ class TestSprintModelProperties:
         sprint = OxydeSprint(name="test", project_id="p1", budget=20, points_spent=25)
         assert sprint.in_arrears is True
 
-    def test_remaining_budget_none(self):
+    def test_a_budget_of_zero_is_a_budget(self):
+        sprint = OxydeSprint(name="test", project_id="p1", budget=0, points_spent=1)
+        assert (sprint.in_arrears, sprint.arrears_by, sprint.points_remaining) == (True, 1, -1)
+
+    def test_arrears_by_is_zero_unless_over(self):
+        for budget, spent in ((None, 5), (5, 5), (5, 3)):
+            assert OxydeSprint(name="t", project_id="p1", budget=budget, points_spent=spent).arrears_by == 0
+
+    def test_points_remaining_none(self):
         """Sprint with no budget returns None remaining."""
         sprint = OxydeSprint(name="test", project_id="p1", budget=None, points_spent=5)
-        assert sprint.remaining_budget is None
+        assert sprint.points_remaining is None
 
-    def test_remaining_budget_value(self):
+    def test_points_remaining_value(self):
         """Sprint with budget returns correct remaining."""
         sprint = OxydeSprint(name="test", project_id="p1", budget=20, points_spent=8)
-        assert sprint.remaining_budget == 12
+        assert sprint.points_remaining == 12
 
 
 
