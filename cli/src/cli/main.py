@@ -432,10 +432,10 @@ def warn_env_override(kind: str) -> None:
 
 
 def shown_url(url: str) -> str:
-    """`url` without any user:password@ in it."""
-    scheme, sep, rest = url.partition("://")
-    authority, slash, path = rest.partition("/")
-    return f"{scheme}{sep}{authority.rpartition('@')[2]}{slash}{path}" if sep else url
+    """`url` without any user:password@ in it. Everything up to the last
+    @ goes: a password may hold a / or an @ of its own."""
+    scheme, sep, rest = url.rpartition("://") if url.count("://") == 1 else ("", "", url)
+    return f"{scheme}{sep}{rest.rpartition('@')[2]}"
 
 
 def warn_setting_overridden(variable: str, setting: str, saved: str, *, secret: bool = False) -> None:

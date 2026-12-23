@@ -919,9 +919,13 @@ finish. Do steps 1 and 2 once; steps 3 to 5 are every session's.
 
    [More about this mode](#in-a-cloud-environment-the-registrar-key-as-a-network-secret).
    On your own machine, give the registrar a profile of its own, so your
-   own key stays: `chaotic --profile crew auth set-key ck_...`, then
-   `chaotic --profile crew config set-session-identity auto`, and
-   `CHAOTIC_PROFILE=crew` in the sessions.
+   own key stays, and set `CHAOTIC_PROFILE=crew` in the sessions:
+
+   ```bash
+   chaotic --profile crew config set-url https://<your-chaotic-host>
+   chaotic --profile crew auth set-key ck_...
+   chaotic --profile crew config set-session-identity auto
+   ```
 3. **Wake first.** Start each session with `chaotic wake app:search`,
    its own ref for each owner (`app:billing`, `app:docs`). The first
    waking creates the owner. Write its bio then, for the next waking to

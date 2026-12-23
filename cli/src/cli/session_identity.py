@@ -595,6 +595,8 @@ def _hinted_team(ref: str, api_url: str, registrar_fp: str) -> str | None:
     if not record or (record.get("external_ref"), record.get("api_url"), record.get("registrar")) != (
             ref, api_url, registrar_fp):
         return None
+    if _config.env_project() and record.get("project") != _config.env_project():
+        return None  # another project may mean another team
     team_id = record.get("team_id")
     return team_id if isinstance(team_id, str) and team_id else None
 
@@ -915,7 +917,7 @@ def _registrar_team(credential: str, api_url: str) -> str:
     if len(teams) == 1:
         return teams[0]["id"]
     if teams:
-        if credential == _config.get_api_key():
+        if credential == _config.lookup_credential():
             try:
                 chosen = _config.project_team()  # CHAOTIC_PROJECT's (CHT-2214)
             except click.ClickException as exc:
@@ -1168,6 +1170,7 @@ def session_key(
                 # refused registration removes it again below.
                 write_cache(hint_path, {
                     "external_ref": ref, "api_url": api_url, "registrar": fp, "team_id": team_id,
+                    "project": _config.env_project(),  # what may have chosen it (CHT-2214)
                 })
                 key = cached(trusted)
                 if key:

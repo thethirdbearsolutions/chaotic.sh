@@ -49,6 +49,15 @@ def test_no_warning_when_the_variable_says_the_same(run, monkeypatch):
     assert "Warning" not in run("config", "set-url", "http://localhost:1").output
 
 
+@pytest.mark.parametrize("url", [
+    "https://ada:hunter2@h.example.com/api", "https://ada:hun/ter2@h.example.com/api",
+    "https://ada:hun@ter2@h.example.com/api", "ada:hunter2@h.example.com/api", "https://h.example.com/api",
+])
+def test_shown_url(url):
+    shown = m.shown_url(url)
+    assert shown.endswith("h.example.com/api") and "ter2" not in shown and "ada" not in shown
+
+
 def test_a_password_in_the_url_is_not_shown(run, monkeypatch):
     monkeypatch.setenv("CHAOTIC_API_URL", "http://ada:hunter2@other.example.com/api")
     monkeypatch.setattr(m, "client", type("C", (), {"get_me": lambda self: {

@@ -865,10 +865,18 @@ class TestMcpDefaultTeam:
             Client()._request("GET", "/issues")
         assert teams_server.registrations == []
 
+    @pytest.mark.parametrize("signed_in_with", ["key", "login"])
     @pytest.mark.parametrize("first", ["request", "default team", "wake"])
-    def test_a_person_registrar_registers_in_the_team_of_chaotic_project(self, auto, teams_server, monkeypatch, first):
+    def test_a_person_registrar_registers_in_the_team_of_chaotic_project(
+        self, auto, teams_server, monkeypatch, first, signed_in_with,
+    ):
         """CHT-2214, with a team that will not list its projects."""
         import cli.main as m
+        if signed_in_with == "login":
+            monkeypatch.setattr(cli_config, "load_global_config", lambda: {"token": REGISTRAR_KEY})
+            monkeypatch.setattr(cli_config, "load_local_config", lambda: {})
+            monkeypatch.setattr(cli_config, "get_api_key", lambda: None)
+            monkeypatch.setattr(cli_config, "get_token", lambda: REGISTRAR_KEY)
         teams_server.me = {"id": "u-1", "name": "Ada", "is_agent": False}
         teams_server.teams += [{"id": "team-2", "name": "Beta", "key": "BET"}, {"id": "team-3", "name": "C", "key": "C"}]
         monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
@@ -879,7 +887,10 @@ class TestMcpDefaultTeam:
             if path == "/api/teams/team-3/projects":
                 return httpx.Response(403, json={"detail": "Not authorized to access this team"})
             if path.startswith("/api/teams/") and path.endswith("/projects"):
-                rows = [{"id": "p-1", "key": "APP", "name": "App"}] if "team-2" in path else []
+                rows = {
+                    "team-2": [{"id": "p-1", "key": "APP", "name": "App"}],
+                    "team-only": [{"id": "p-0", "key": "DEMO", "name": "Demo"}],
+                }[path.split("/")[3]]
                 return httpx.Response(200, json=rows)
             return base(request)
 
@@ -891,6 +902,13 @@ class TestMcpDefaultTeam:
         Client()._request("GET", "/issues")
         assert {r["team_id"] for r in teams_server.registrations} == {"team-2"}
         assert m.get_current_project() == "p-1"
+        if first == "request":
+            # Another project, in a new process: not the remembered team.
+            for memo in (cli_config._process_teams, cli_config._env_projects, cli_config._env_project_teams):
+                memo.clear()
+            monkeypatch.setenv(cli_config.PROJECT_ENV, "DEMO")
+            Client()._request("GET", "/issues")
+            assert teams_server.registrations[-1]["team_id"] == "team-only"
 
     def test_a_person_registrar_registers_in_the_team_chaotic_team_names(self, auto, teams_server, monkeypatch):
         """CHT-1950: CHAOTIC_TEAM is a configured team, not a lookup
