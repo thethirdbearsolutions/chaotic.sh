@@ -83,8 +83,13 @@ def register(cli):
         # surprise (CHT-2156).
         profiles = sorted(set(m.list_profiles()) | set(m.non_file_profiles()))
         unreadable = {p for p in profiles if not m.profile_loads(p)}
-        if m.is_json_output():
+        # None is active when commands would refuse to pick one (CHT-2335).
+        try:
+            m.check_profile_ambiguity()
             current = m.get_effective_profile()
+        except m.ProfileAmbiguityError:
+            current = None
+        if m.is_json_output():
             m.output_json([{"name": p, "active": p == current, "readable": p not in unreadable}
                            for p in profiles])
             return
@@ -93,7 +98,6 @@ def register(cli):
             console.print("Create one with: chaotic profile create <name>")
             return
 
-        current = m.get_effective_profile()
         console.print("[bold]Available profiles:[/bold]\n")
         for p in profiles:
             row_markup = f"  [green]* {esc(p)}[/green] [dim](active)[/dim]" if p == current else f"    {esc(p)}"
@@ -102,14 +106,21 @@ def register(cli):
             else:
                 console.print(row_markup)
         console.print()
-        console.print(f"[dim]Set profile with: CHAOTIC_PROFILE=<name> or --profile <name>[/dim]")
+        if current is None:
+            console.print("[yellow]No profile is chosen[/yellow], so other commands will ask for one.")
+        console.print("[dim]Set profile with: CHAOTIC_PROFILE=<name> or --profile <name>[/dim]")
 
     @profile.command("current")
     def profile_current():
-        """Show the currently active profile."""
+        """Show the currently active profile, and what chose it."""
         m = _main()
+        # Refuses like any other command when none is chosen (CHT-2335) or
+        # the one chosen isn't there (CHT-2336).
+        m.check_profile_ambiguity()
+        if missing := m.missing_profile():
+            raise missing
         current = m.get_effective_profile()
-        source = "CHAOTIC_PROFILE" if m.get_profile() else "default"
+        source = m.profile_source()
 
         # A broken profile file is an error, not "no auth" (CHT-2156):
         # ConfigFileError is a ClickException, so it reaches the user as
@@ -121,7 +132,8 @@ def register(cli):
             return
 
         console.print(f"[bold]Active profile:[/bold] {esc(current)}")
-        console.print(f"[dim]Source: {esc(source)}[/dim]")
+        shown = "the only one there is" if source == "only_profile" else source
+        console.print(f"[dim]Source: {esc(shown)}[/dim]")
 
         # An API key wins over a token, as in the client (CHT-1181).
         if cfg.get("api_key"):

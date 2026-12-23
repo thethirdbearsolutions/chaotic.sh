@@ -1,6 +1,5 @@
 """Ritual API routes."""
 import logging
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
@@ -382,9 +381,7 @@ async def force_clear_ticket_limbo(
     current_user: CurrentUser,
 ):
     """Force-clear ticket-level limbo for a specific issue (admin only)."""
-    from app.oxyde_models.issue import (
-        OxydeTicketLimbo, OxydeTicketLimboBlocker,
-    )
+    from app.oxyde_models.issue import OxydeTicketLimbo
 
     team_service = TeamService()
 
@@ -409,11 +406,10 @@ async def force_clear_ticket_limbo(
             detail="Issue has no pending ticket limbo",
         )
 
-    from app.oxyde_models.issue import OxydeIssueActivity
+    from app.services import waiting_move
     from app.websocket import broadcast_activity_event
     from app.db.transactions import atomic
 
-    now = datetime.now(timezone.utc)
     canceled_payloads = []
     # All-or-nothing: clear blockers, parent intents, AND audit rows in
     # a single transaction. A mid-loop failure (DB error, FK violation,
@@ -421,32 +417,11 @@ async def force_clear_ticket_limbo(
     # leaving a half-canceled state.
     async with atomic():
         for limbo in limbo_records:
-            blockers = await OxydeTicketLimboBlocker.objects.filter(
-                limbo_id=limbo.id, resolved_at=None,
-            ).all()
-            for blocker in blockers:
-                blocker.resolved_at = now
-                blocker.resolved_by_id = current_user.id
-                await blocker.save(update_fields={"resolved_at", "resolved_by_id"})
-            limbo.cleared_at = now
-            limbo.cleared_by_id = current_user.id
-            await limbo.save(update_fields={"cleared_at", "cleared_by_id"})
-
-            # Force-clear is "scrub" semantics: emit INTENT_CANCELED
-            # rather than firing the auto-transition. The user must
-            # re-attempt the claim/close, but the await primitive can
-            # wake on the cancel.
-            limbo_type_value = limbo.limbo_type.value
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue_id,
-                user_id=current_user.id,
-                activity_type=ActivityType.INTENT_CANCELED,
-                new_value=limbo_type_value,
-            )
+            await waiting_move.force_clear(limbo, current_user.id)
             canceled_payloads.append({
                 "issue_id": issue_id,
                 "issue_identifier": issue.identifier,
-                "limbo_type": limbo_type_value,
+                "limbo_type": limbo.limbo_type.value,
                 "user_id": current_user.id,
                 "intent_initiator_id": limbo.requested_by_id,
             })
