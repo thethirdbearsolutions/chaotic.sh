@@ -23,6 +23,8 @@ OLD, NEW = _COMMITS
 _migrations_at = upgrade_journal.migrations_at
 MIGRATIONS = {OLD: {"0001"}, NEW: {"0001", "0002"}}
 
+_GIT_QUERY = system._git_query  # before `_any_ref` replaces it
+
 
 @pytest.fixture
 def database(tmp_path, monkeypatch):
@@ -806,6 +808,19 @@ class TestGitCutShort:
         assert (server / "a").read_text() == "1"
         assert not (server / "new.py").exists()
         assert [p.name for p in (server / "backend" / "migrations").iterdir()] == ["0001_old.py"]
+
+    @pytest.mark.parametrize("own_group", [False, True])
+    def test_nor_when_git_quotes_the_damage(self, server, own_group, monkeypatch):
+        """Garbage where an extension's name should be, which git repeats
+        as it is: not always UTF-8."""
+        monkeypatch.setattr(system, "_git_query", _GIT_QUERY)
+        index = server / ".git" / "index"
+        whole = index.read_bytes()
+        index.write_bytes(whole[:-20] + b"\x9a\xff+{" + bytes(4) + whole[-20:])
+        said = system.run_command(["git", "ls-files"], cwd=server, check=False, own_group=own_group)
+        assert said.returncode and "extension" in said.stderr
+        upgrade_journal.mend_index()
+        assert system.checkout_version("HEAD", force=True) == (True, "")
 
     def test_nor_when_git_does_not_notice(self, server, versions):
         """HEAD is on the old version already, with the newer one's files."""
