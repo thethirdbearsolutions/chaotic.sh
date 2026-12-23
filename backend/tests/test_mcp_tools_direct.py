@@ -1366,6 +1366,7 @@ class TestNoLeakedEnumNames:
             "owner_set": await tools.owner_set(who="me", rule="the sweep", builds=["src"]),
             "owner_list": await tools.owner_list(),
             "owner_for": await tools.owner_for(paths=["src/a.py", "b.py"]),
+            "owner_tell": await tools.owner_tell(identifier=iss["identifier"], paths=["src/a.py", "b.py"]),
         }
 
         # A tool that raised comes back as {"error": ...} and would sweep
@@ -1444,6 +1445,7 @@ class TestNoLeakedInternalFields:
             "owner_set": await tools.owner_set(who="me", rule="the sweep", builds=["src"]),
             "owner_list": await tools.owner_list(),
             "owner_for": await tools.owner_for(paths=["src/a.py", "b.py"]),
+            "owner_tell": await tools.owner_tell(identifier=iss["identifier"], paths=["src/a.py", "b.py"]),
             "profile_update": await tools.profile_update(tagline="Sweeping"),
             "sprint_current": await tools.sprint_current(),
             "sprint_list": await tools.sprint_list(),

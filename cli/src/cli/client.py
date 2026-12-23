@@ -930,8 +930,12 @@ class Client:
         return self._request("GET", f"/projects/{project_id}/owners")
 
     def set_owner(self, project_id: str, user_id: str, **change) -> dict:
-        """`change`: rule, builds, reviews; only what is passed changes."""
+        """`change`: rule, builds, reviews, always_review; only what is passed changes."""
         return self._request("PATCH", f"/projects/{project_id}/owners/{user_id}", change)
+
+    def tell_owners(self, issue_id: str, files: list[str], review: bool = False) -> dict:
+        """Tell the owners whose files a change for this ticket touches."""
+        return self._request("POST", f"/issues/{issue_id}/tell-owners", {"files": files, "review": review})
 
     def clear_owner(self, project_id: str, user_id: str) -> None:
         self._request("DELETE", f"/projects/{project_id}/owners/{user_id}")

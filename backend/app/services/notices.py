@@ -34,6 +34,7 @@ What holds for every notice:
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
@@ -93,6 +94,14 @@ RULES: dict[InboxEntryKind, Rule] = {
     # Something of theirs changed.
     InboxEntryKind.CHILDREN_CLOSED: Rule(
         "the parent's assignee, else its creator, and that agent's owner", Wakes.YES, Again.SKIP,
+    ),
+    # Quiet by design (CHT-2455): someone who needs an answer now @mentions
+    # them on the ticket.
+    InboxEntryKind.PART_CHANGED: Rule(
+        "whoever looks after a file that a change touches, unless it is their change", Wakes.IF_ASKED, Again.ASK_ANEW,
+    ),
+    InboxEntryKind.PART_REVIEW: Rule(
+        "the same, when the change needs their review", Wakes.IF_ASKED, Again.ASK_ANEW,
     ),
     # (Of an @handle, InboxService.write_handle_notice keeps one open notice.)
     InboxEntryKind.AGENT_STATUS: Rule(
@@ -434,6 +443,89 @@ class SubIssuesAnswered(Event):
 
     async def settles(self) -> Sequence[dict]:
         return [{"issue_id": self.issue_id, "kind": InboxEntryKind.CHILDREN_CLOSED}]
+
+
+@dataclass(frozen=True, kw_only=True)
+class TouchedFiles:
+    """What a change touches of one owner's part."""
+
+    owner_id: str
+    files: Sequence[str]
+    review: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class PartsChanged(Event):
+    """A change for ``issue`` touches files that people look after
+    (CHT-2455). One open line for each of them about the ticket. Telling
+    them again brings it up to date; one they have read or archived comes
+    back only for a file it did not name, or when a review is asked for.
+
+    A line that needs their review takes the place of a quiet one, and
+    stays asked for: the merge check that runs after the author does not
+    know that they asked."""
+
+    issue: object
+    team_id: str
+    by: object
+    touched: Sequence[TouchedFiles]
+    #: ``by`` asks for a review now; ``TouchedFiles.review`` may be a standing one.
+    asks: bool = False
+
+    #: Files a line names, in order; the rest are counted.
+    NAMED = 100
+    KINDS = (InboxEntryKind.PART_CHANGED, InboxEntryKind.PART_REVIEW)
+
+    async def settles(self) -> Sequence[dict]:
+        asked = [t.owner_id for t in self.touched if t.review]
+        return [{
+            "issue_id": self.issue.id, "kind": InboxEntryKind.PART_CHANGED, "recipient_user_id__in": asked,
+        }] if asked else ()
+
+    async def notices(self) -> Sequence[Notice]:
+        from app.services.user_service import UserService
+
+        standing = {e.recipient_user_id: e for e in await OxydeInboxEntry.objects.filter(
+            issue_id=self.issue.id, kind__in=list(self.KINDS), resolved_at=None).all()}
+        found = []
+        for touched in self.touched:
+            line = standing.get(touched.owner_id)
+            review = touched.review or (line is not None and line.kind == InboxEntryKind.PART_REVIEW)
+            body = self._files(touched.files)
+            seen = line is not None and (line.read_at is not None or line.archived_at is not None)
+            if seen and not self.asks and (line.kind == InboxEntryKind.PART_REVIEW) == review and not self._adds(body, line.body):
+                continue
+            # A line goes on naming whoever told them first: the author,
+            # not the check that ran after.
+            first = await UserService().get_by_id(line.source_user_id) if line and line.source_user_id else None
+            by = first or self.by
+            said = f"{by.name} changed files of yours in {self.issue.identifier}"
+            found.append(Notice(
+                kind=InboxEntryKind.PART_REVIEW if review else InboxEntryKind.PART_CHANGED, to=[touched.owner_id],
+                title=f"Needs your review: {said}" if review else said, body=body,
+                team_id=self.team_id, project_id=self.issue.project_id, issue_id=self.issue.id,
+                source_id=by.id, by_id=self.by.id,
+            ))
+        return found
+
+    @staticmethod
+    def _adds(body: str, before: str | None) -> bool:
+        """Whether ``body`` names, or counts, a file ``before`` did not.
+        Of a cut list, a file that moved up into it is not news: as many
+        names are new as the change has fewer files."""
+        def read(text):
+            *names, last = (text or "").split("\n")
+            more = re.fullmatch(r"and (\d+) more", last)
+            return {*names, *(() if more else (last,))}, int(more[1]) if more else 0
+
+        (names, more), (names_before, more_before) = read(body), read(before)
+        fewer = len(names_before) + more_before - len(names) - more
+        new = len(names - names_before)
+        return more > more_before or new > (max(fewer, 0) if more_before else 0)
+
+    def _files(self, files: Sequence[str]) -> str:
+        more = len(files) - self.NAMED
+        return "\n".join([*files[:self.NAMED], *([f"and {more} more"] if more > 0 else [])])
 
 
 @dataclass(frozen=True, kw_only=True)
