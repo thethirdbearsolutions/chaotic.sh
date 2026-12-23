@@ -63,8 +63,10 @@ class TestNames:
         for name, setting in ss.KNOWN.items():
             # A field read under another name declares it as an alias
             # (CHAOTIC_ATTACHMENTS_DIR is attachments_dir).
-            # ...on the field's own line, not anywhere in the file.
-            assert re.search(rf"^    ({name.lower()}: |\w+: .*AliasChoices\(\"{name}\")", config, re.M), name
+            # ...within that field's own declaration, not anywhere in the file.
+            assert re.search(
+                rf"^    ({name.lower()}: |\w+: (?:[^\n]|\n(?!    [\w#)]))*AliasChoices\(\"{name}\")", config, re.M,
+            ), name
 
     def test_secrets(self):
         assert ss.is_secret("SMTP_PASSWORD")

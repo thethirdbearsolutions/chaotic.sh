@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..attachments import (
     OUTCOME_UNKNOWN,
     attachment_markdown,
+    lift_warnings,
     decode_base64,
     removal_note,
     with_attachment_lines,
@@ -754,11 +755,16 @@ async def issue_attach(
     3 MiB (a larger request is refused with HTTP 413 before the tool
     runs). Returns the attachment; its
     `markdown` is the line that shows it in a comment. To attach files
-    with a comment, use issue_comment's `attach`."""
+    with a comment, use issue_comment's `attach`. `warnings`, when
+    there, says the project's attachment space is nearly full: tell a
+    person."""
     iss = await backend.get_issue(identifier)
     data, name = await _file_bytes(backend, path, content_base64, filename)
     attachment = await backend.upload_attachment(iss["id"], data, name)
-    return {**attachment, "markdown": attachment_markdown(attachment)}
+    warnings = lift_warnings([attachment])
+    return {
+        **attachment, "markdown": attachment_markdown(attachment), **({"warnings": warnings} if warnings else {}),
+    }
 
 
 ALREADY_ASSIGNED = (
@@ -886,7 +892,10 @@ async def issue_comment(
     if "warnings" in comment and not comment["warnings"]:
         comment = {k: v for k, v in comment.items() if k != "warnings"}
     if uploaded:
+        nearly_full = lift_warnings(uploaded)
         comment = {**comment, "attachments": uploaded}
+        if nearly_full:
+            comment["warnings"] = [*(comment.get("warnings") or []), *nearly_full]
     # Assigning it to whoever holds it changes nothing, so nobody is told
     # (CHT-2146). Not worth saying about yourself.
     if assign_to and iss.get("assignee_id") == assignee_id != comment.get("author_id"):

@@ -1,11 +1,12 @@
 """Project management commands."""
 import sys
+from datetime import datetime, timedelta, timezone
 
 import click
 from rich.panel import Panel
 from ..markup import Table, esc
 
-from .shared import _client, console, resolve_content_value
+from .shared import _client, console, parse_duration, resolve_content_value, size_text
 
 
 def _main():
@@ -32,6 +33,36 @@ def _default_epic_label(p: dict) -> str:
     except Exception:
         return epic_id
     return f"{epic.get('identifier', epic_id)} {epic.get('title', '')}".strip()
+
+
+def _space_text(usage: dict) -> str:
+    """"312.4 MiB of 1.0 GiB (30%)", for `project show` and `project attachments`."""
+    used, limit = usage["used_bytes"], usage["limit_bytes"]
+    return f"{size_text(used)} of {size_text(limit)} ({used * 100 // limit}%)"
+
+
+def _attachment_usage(project_id: str) -> dict | None:
+    """The project's attachment space without the files; None when the
+    server is older than the route (CHT-2409)."""
+    try:
+        usage = _client().get_project_attachments(project_id, limit=1)
+    except _main().APIError as e:
+        if e.status_code == 404:
+            return None
+        raise
+    return {k: v for k, v in usage.items() if k != "attachments"}
+
+
+def _project_or_current(identifier: str | None) -> dict:
+    m = _main()
+    if identifier:
+        return m.resolve_project(identifier)
+    project_id = m.get_current_project()
+    if not project_id:
+        raise m.no_project_error(
+            "No current project set. Use 'chaotic project use <key>' or provide an identifier."
+        )
+    return _client().get_project(project_id)
 
 
 def register(cli):
@@ -197,21 +228,17 @@ def register(cli):
         If not provided, shows the current project.
         """
         m = _main()
-        if identifier:
-            p = m.resolve_project(identifier)
-            project_id = p["id"]
-        else:
-            project_id = m.get_current_project()
-            if not project_id:
-                raise m.no_project_error(
-                    "No current project set. Use 'chaotic project use <key>' or provide an identifier."
-                )
-            p = _client().get_project(project_id)
+        p = _project_or_current(identifier)
+        project_id = p["id"]
+        space = _attachment_usage(project_id)
 
         if m.is_json_output():
-            m.output_json(p)
+            m.output_json({**p, "attachments": space})
             return
 
+        space_line = f"Attachments: {esc(_space_text(space))}\n" if space else ""
+        if space and space["nearly_full"]:
+            space_line = f"[yellow]{space_line.rstrip()}, nearly full[/yellow]\n"
         scale = p.get('estimate_scale', 'fibonacci').replace('_', ' ').title()
         budget = p.get('default_sprint_budget')
         budget_str = str(budget) if budget is not None else "Unlimited"
@@ -222,6 +249,7 @@ def register(cli):
             f"Key: {esc(p['key'])}\n"
             f"Description: {esc(p.get('description') or 'None')}\n"
             f"Issues: {esc(p['issue_count'])}\n"
+            f"{space_line}"
             f"Estimate Scale: {esc(scale)}\n"
             f"Default Sprint Budget: {esc(budget_str)}\n"
             f"Unestimated Handling: {esc(unest)}\n"
@@ -232,6 +260,90 @@ def register(cli):
             f"Default Epic: {esc(_default_epic_label(p))}",
             title="Project Details"
         ))
+
+    @project.command("attachments")
+    @click.argument("identifier", required=False)
+    @click.option("--sort", type=click.Choice(["size", "oldest"]), default="size", show_default=True,
+                  help="Largest first, or oldest first")
+    @click.option("--closed/--open", "closed", default=None,
+                  help="Only files on done or canceled tickets, or only on open ones")
+    @click.option("--limit", type=click.IntRange(1, 500), default=20, show_default=True, help="How many to list")
+    @_main().json_option
+    @_main().require_team
+    @_main().handle_error
+    @_main().json_result()
+    def project_attachments(identifier, sort, closed, limit):
+        """Show how much attachment space a project uses, and what takes it.
+
+        IDENTIFIER can be a project ID, key or name; without one, the
+        current project. Each file is listed with the ticket it is on.
+        """
+        p = _project_or_current(identifier)
+        usage = _client().get_project_attachments(p["id"], sort=sort, closed=closed, limit=limit)
+        console.print(f"[bold]{esc(p['name'])}[/bold]: {esc(_space_text(usage))} in {esc(usage['count'])} file(s)")
+        if usage["nearly_full"]:
+            console.print("[yellow]Nearly full: once it is, new files are refused. Whoever runs the server can raise "
+                          "CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES (`chaotic system config set`).[/yellow]")
+        if usage["closed_count"]:
+            console.print(f"[dim]On closed tickets: {esc(size_text(usage['closed_bytes']))} in "
+                          f"{esc(usage['closed_count'])} file(s)[/dim]")
+        if usage["attachments"]:
+            table = Table()
+            for heading in ("Size", "File", "Ticket", "Status", "Added", "By"):
+                table.add_column(heading)
+            for a in usage["attachments"]:
+                table.add_row(
+                    esc(size_text(a["size"])), esc(a["filename"]),
+                    f"{esc(a['issue_identifier'])} {esc(a['issue_title'])}", esc(a["issue_status"]),
+                    esc(a["created_at"][:10]), esc(a.get("uploader_name") or "?"),
+                )
+            console.print(table)
+        return usage
+
+    @project.command("clear-attachments")
+    @click.argument("identifier", required=False)
+    @click.option("--closed-for", required=True, metavar="DURATION",
+                  help="Clear files on tickets that have been closed at least this long, e.g. 90d")
+    @click.option("--dry-run", is_flag=True, help="Only say what would be deleted")
+    @click.option("--yes", "-y", is_flag=True, help="Delete without asking first")
+    @_main().json_option
+    @_main().require_team
+    @_main().handle_error
+    @_main().json_result()
+    def project_clear_attachments(identifier, closed_for, dry_run, yes):
+        """Delete the files on a project's long-closed tickets.
+
+        For a team admin, and a person: an agent is refused. Says what
+        would go and asks first. A file that an open ticket or a document
+        still links to is kept. The tickets and their comments stay; a
+        comment that shows a deleted file shows it as missing.
+        """
+        m = _main()
+        if m.is_json_output() and not (dry_run or yes):
+            raise click.UsageError("--json cannot ask first: pass --dry-run, or --yes to delete.")
+        seconds = parse_duration(closed_for, "--closed-for")
+        if seconds is None:
+            raise click.BadParameter("--closed-for needs a duration, e.g. 90d.")
+        try:
+            before = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+        except OverflowError:
+            raise click.BadParameter(f"--closed-for {closed_for!r} is too long ago.") from None
+        p = _project_or_current(identifier)
+        plan = _client().clear_project_attachments(p["id"], before, dry_run=True)
+        kept = (f" {plan['kept_count']} more stay, because an open ticket or a document links to them."
+                if plan["kept_count"] else "")
+        if not plan["count"]:
+            console.print(f"Nothing to delete in {esc(p['name'])}.{esc(kept)}")
+            return plan
+        console.print(f"{esc(plan['count'])} file(s) on {esc(plan['issue_count'])} closed ticket(s) in {esc(p['name'])}, "
+                      f"{esc(size_text(plan['bytes']))}.{esc(kept)}")
+        if dry_run:
+            return plan
+        if not yes:
+            click.confirm("Delete them? This cannot be undone", abort=True)
+        done = _client().clear_project_attachments(p["id"], before, dry_run=False)
+        console.print(f"[green]Deleted {esc(done['count'])} file(s). Now using {esc(_space_text(done))}.[/green]")
+        return done
 
     @project.command("update")
     @click.option("--name")

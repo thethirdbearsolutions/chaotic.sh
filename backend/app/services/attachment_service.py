@@ -17,7 +17,8 @@ What is stored:
   while the body streams in, so a larger one is refused (413) without
   being held whole. One project's files may total at most
   ``attachment_project_quota_bytes`` (1 GiB, counted per row, so the
-  same file attached twice counts twice); past it, 409.
+  same file attached twice counts twice); past it, 409. From
+  ``NEARLY_FULL`` (90%) on, each upload is answered with a warning.
 * **Names.** ``filename`` is display text. Its path components and
   control characters are dropped and it is cut to ``MAX_FILENAME``
   characters; the blob's own name on disk is its sha256.
@@ -57,6 +58,7 @@ import unicodedata
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from oxyde import execute_raw
@@ -64,6 +66,7 @@ from oxyde import execute_raw
 from app.config import get_settings
 from app.db.transactions import atomic
 from app.oxyde_models.attachment import OxydeAttachment
+from app.oxyde_models.issue import OxydeIssue
 
 logger = logging.getLogger(__name__)
 
@@ -115,11 +118,26 @@ def too_large(max_bytes: int) -> AttachmentRefused:
 
 
 def _size(n: int) -> str:
-    if n >= 1024 * 1024 and n % (1024 * 1024) == 0:
-        return f"{n // (1024 * 1024)} MiB"
-    if n >= 1024 and n % 1024 == 0:
-        return f"{n // 1024} KiB"
+    """A size as people read one: "1 GiB", "10 MiB", "245.3 KiB"."""
+    for unit, name in ((1 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")):
+        if n >= unit:
+            return f"{n / unit:.1f}".removesuffix(".0") + f" {name}"
     return f"{n} bytes"
+
+
+# The share of a project's attachment space past which uploads warn.
+NEARLY_FULL = 0.9
+QUOTA_SETTING = "CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES"
+
+
+def _raise_the_limit(quota: int) -> str:
+    """Who can make room, and how. Never "delete something": whoever
+    reads this is often an agent, and the files are other people's."""
+    return (
+        f"The limit is a setting on the server, so ask whoever runs it to raise {QUOTA_SETTING} (to double it: "
+        f"`chaotic system config set {QUOTA_SETTING} {quota * 2}`, then restart). "
+        "Don't delete other people's files to make room. `chaotic project attachments` lists what takes the space."
+    )
 
 
 def sniff_binary_type(head: bytes) -> str | None:
@@ -374,6 +392,22 @@ def sqlite_path(url: str) -> str | None:
     return None
 
 
+# On a ticket that is done or canceled (enums are stored by name).
+_CLOSED = "(i.status IN ('DONE', 'CANCELED'))"
+# A link to an attachment, in any text that markdown is written in.
+_LINK = re.compile(r"/attachments/([0-9a-fA-F-]{36})")
+
+
+@dataclass(frozen=True)
+class ClearResult:
+    """What ``clear_closed`` deleted, or would."""
+
+    count: int
+    bytes: int
+    issue_count: int
+    kept_count: int
+
+
 class AttachmentService:
     def __init__(self, store: BlobStore | None = None):
         self.store = store or BlobStore()
@@ -395,11 +429,105 @@ class AttachmentService:
             # 409, not 413: it says how the project stands now, not what
             # the file is, so an Idempotency-Key does not store it and a
             # resend after a deletion goes through.
+            needs = f", and this file needs {_size(adding)}" if adding else ""
             raise AttachmentRefused(
                 409, "attachment_quota_exceeded",
-                f"This project's attachments would exceed its {_size(quota)} quota "
-                f"({_size(used)} used). Delete some attachments first.",
+                f"This project's attachment space is full: {_size(used)} of {_size(quota)} used{needs}. "
+                f"The file was not attached. {_raise_the_limit(quota)}",
             )
+
+    async def space_warnings(self, project_id: str) -> list[str]:
+        """What to tell whoever just attached a file: nothing, or that the
+        project's space is nearly gone (CHT-2409)."""
+        quota = get_settings().attachment_project_quota_bytes
+        used = await self.project_usage(project_id)
+        if used < quota * NEARLY_FULL:
+            return []
+        return [
+            f"This project's attachment space is {used * 100 // quota}% full ({_size(used)} of {_size(quota)}). "
+            f"Once it is full, new files are refused. {_raise_the_limit(quota)}"
+        ]
+
+    @staticmethod
+    async def project_totals(project_id: str) -> tuple[int, int, int, int]:
+        """(files, bytes, files on closed tickets, bytes on closed tickets)."""
+        rows = await execute_raw(
+            f"SELECT COUNT(*) AS n, COALESCE(SUM(a.size), 0) AS used, COALESCE(SUM({_CLOSED}), 0) AS closed, "
+            f"COALESCE(SUM(CASE WHEN {_CLOSED} THEN a.size ELSE 0 END), 0) AS closed_used "
+            "FROM attachments a JOIN issues i ON i.id = a.issue_id WHERE i.project_id = ?",
+            [project_id],
+        )
+        row = rows[0]
+        return int(row["n"]), int(row["used"]), int(row["closed"]), int(row["closed_used"])
+
+    @staticmethod
+    async def list_for_project(
+        project_id: str, *, sort: str = "size", closed: bool | None = None, skip: int = 0, limit: int = 50,
+    ) -> list[tuple[OxydeAttachment, OxydeIssue]]:
+        """A page of the project's files with their tickets: the largest
+        or the oldest first, on closed tickets only, open ones only, or
+        (None) all."""
+        only = "" if closed is None else f"AND {'' if closed else 'NOT '}{_CLOSED} "
+        order = {"size": "a.size DESC, a.created_at", "oldest": "a.created_at"}[sort]
+        page = await execute_raw(
+            "SELECT a.id FROM attachments a JOIN issues i ON i.id = a.issue_id "
+            f"WHERE i.project_id = ? {only}ORDER BY {order}, a.id LIMIT ? OFFSET ?",
+            [project_id, limit, skip],
+        )
+        ids = [row["id"] for row in page]
+        files = {a.id: a for a in await OxydeAttachment.objects.filter(id__in=ids).all()} if ids else {}
+        issue_ids = list({a.issue_id for a in files.values()})
+        issues = {i.id: i for i in await OxydeIssue.objects.filter(id__in=issue_ids).all()} if issue_ids else {}
+        # A file deleted between the reads is left out.
+        return [(files[i], issues[files[i].issue_id]) for i in ids if i in files and files[i].issue_id in issues]
+
+    async def clear_closed(self, project, closed_before: datetime, *, dry_run: bool) -> ClearResult:
+        """Delete the files on the project's tickets closed before then,
+        or with ``dry_run`` only count them. A file that an open ticket, a
+        comment on one or a document still links to is kept. Their blobs
+        stay for the sweep, as after any delete."""
+        async with atomic():
+            # The writer lock first: a ticket reopened, or a link added,
+            # between the check and the delete cannot lose its file.
+            await execute_raw("UPDATE attachments SET size = size WHERE 0", [])
+            rows = await execute_raw(
+                # A canceled ticket has no completed_at: count from its
+                # last change, which is never earlier than the closing.
+                "SELECT a.id, a.issue_id, a.size, a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id "
+                f"WHERE i.project_id = ? AND {_CLOSED} AND COALESCE(i.completed_at, i.updated_at) < ?",
+                [project.id, closed_before.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")],
+            )
+            linked = await self._linked_from_live(project.team_id) if rows else set()
+            going = [row for row in rows if row["id"] not in linked]
+            if not dry_run and going:
+                shas = {row["sha256"] for row in going}
+                await asyncio.to_thread(lambda: [self.store.touch(sha) for sha in shas])
+                for start in range(0, len(going), _SWEEP_BATCH):
+                    ids = [row["id"] for row in going[start:start + _SWEEP_BATCH]]
+                    await OxydeAttachment.objects.filter(id__in=ids).delete()
+        return ClearResult(
+            count=len(going), bytes=sum(int(row["size"]) for row in going),
+            issue_count=len({row["issue_id"] for row in going}), kept_count=len(rows) - len(going),
+        )
+
+    @staticmethod
+    async def _linked_from_live(team_id: str) -> set[str]:
+        """The attachments that the team's open tickets, comments on them,
+        documents and comments on those link to."""
+        in_team = "i.project_id IN (SELECT id FROM projects WHERE team_id = ?)"
+        sources = (
+            f"SELECT i.description AS body FROM issues i WHERE {in_team} AND NOT {_CLOSED}",
+            f"SELECT c.content AS body FROM issue_comments c JOIN issues i ON i.id = c.issue_id "
+            f"WHERE {in_team} AND NOT {_CLOSED}",
+            "SELECT content AS body FROM documents WHERE team_id = ?",
+            "SELECT c.content AS body FROM document_comments c JOIN documents d ON d.id = c.document_id "
+            "WHERE d.team_id = ?",
+        )
+        found: set[str] = set()
+        for source in sources:
+            for row in await execute_raw(f"SELECT body FROM ({source}) WHERE body LIKE '%/attachments/%'", [team_id]):
+                found.update(m.lower() for m in _LINK.findall(row["body"]))
+        return found
 
     async def upload(
         self, *, issue, project_id: str, uploader_id: str, chunks: AsyncIterator[bytes],

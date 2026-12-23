@@ -484,6 +484,7 @@ async function uploadBatch(issueId, queue, ref) {
     if (!queue.length) return 0;
     let attached = 0;
     let unsure = false;
+    let warnings = [];
     for (const [i, file] of queue.entries()) {
         const refusal = uploadRefusal(file);
         if (refusal) {
@@ -494,6 +495,7 @@ async function uploadBatch(issueId, queue, ref) {
         try {
             const attachment = await uploadOne(issueId, file);
             attached += 1;
+            warnings = attachment.warnings || [];
             rememberAttachments([attachment]);
             if (current?.issueId === issueId && current.attachments) {
                 current.attachments = [...current.attachments.filter(a => a.id !== attachment.id), attachment];
@@ -517,6 +519,8 @@ async function uploadBatch(issueId, queue, ref) {
     refreshList(issueId);
     setStatus(issueId, attached ? (attached === 1 ? '1 file attached' : `${attached} files attached`) : '');
     if (attached) showToast(`${attached === 1 ? 'File' : `${attached} files`} attached${to}`, 'success');
+    // The project's space is nearly full (CHT-2409): once, after the last file.
+    if (warnings.length) showToast('This project\'s attachment space is nearly full. Project settings show what takes it.', 'warning');
     return attached;
 }
 

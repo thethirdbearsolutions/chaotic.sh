@@ -1260,6 +1260,24 @@ class Client:
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")
 
+    def get_project_attachments(
+        self, project_id: str, *, sort: str | None = None, closed: bool | None = None,
+        skip: int | None = None, limit: int | None = None,
+    ) -> dict:
+        """What a project's attachments take, and a page of them with the
+        ticket each is on (CHT-2409)."""
+        return self._request("GET", self._with_query(
+            f"/projects/{project_id}/attachments", sort=sort, closed=closed, skip=skip, limit=limit,
+        ))
+
+    def clear_project_attachments(self, project_id: str, closed_before: str, dry_run: bool = True) -> dict:
+        """Delete the files on tickets closed before ``closed_before`` (an
+        ISO time), or with ``dry_run`` say what would go (CHT-2409)."""
+        return self._request(
+            "POST", f"/projects/{project_id}/attachments/clear",
+            {"closed_before": closed_before, "dry_run": dry_run},
+        )
+
     def get_comments(
         self, issue_id: str, limit: int | None = None, skip: int | None = None,
         *, after: str | None = None, since: str | None = None,

@@ -465,6 +465,12 @@ export class ApiClient {
         return this.request('POST', `/issues/${issueId}/attachments?filename=${name}`, file, { headers });
     }
 
+    // What a project's files take, and a page of them (CHT-2409).
+    async getProjectAttachments(projectId, params = {}) {
+        const query = new URLSearchParams(params).toString();
+        return this.request('GET', `/projects/${projectId}/attachments${query ? `?${query}` : ''}`);
+    }
+
     async deleteAttachment(attachmentId) {
         return this.request('DELETE', `/attachments/${encodeURIComponent(attachmentId)}`);
     }
