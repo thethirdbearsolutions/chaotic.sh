@@ -49,6 +49,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param createdAt 
  * @param updatedAt 
  * @param artifact 
+ * @param claimBeforeApproval 
  * @param conditions 
  * @param groupId 
  * @param groupName 
@@ -89,6 +90,9 @@ data class RitualResponse (
 
     @Contextual @SerialName(value = "artifact")
     val artifact: RitualArtifact? = null,
+
+    @SerialName(value = "claim_before_approval")
+    val claimBeforeApproval: kotlin.Boolean? = false,
 
     @Contextual @SerialName(value = "conditions")
     val conditions: kotlin.collections.Map<kotlin.String, kotlinx.serialization.json.JsonElement>? = null,

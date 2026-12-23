@@ -1017,6 +1017,8 @@ def register(cli):
                 f"[dim]Assignee:[/dim] {_assignee_markup(iss)}",
                 f"[dim]Creator:[/dim] {principal_markup(iss.get('creator'), iss.get('creator_name')) or 'Unknown'}",
             ]
+            if iss.get("claim_pending_review"):
+                panel_lines_markup.insert(2, "[yellow]Claimed before its review: it cannot close until a human approves.[/yellow]")
 
             # Show parent info if this is a sub-issue
             if iss.get('parent_id'):
@@ -2243,8 +2245,13 @@ def register(cli):
         kwargs = {"assignee_id": user["id"], "status": "in_progress"}
         if lease_seconds is not None:
             kwargs["lease_seconds"] = int(lease_seconds)
-        _client().update_issue(iss["id"], **kwargs)
+        claimed = _client().update_issue(iss["id"], **kwargs)
         console.print(f"[green]Issue {esc(identifier)} claimed and moved to In Progress.[/green]")
+        if isinstance(claimed, dict) and claimed.get("claim_pending_review"):
+            console.print(
+                "[yellow]A human still has to review what you attested.[/yellow] You can work meanwhile. "
+                "The ticket cannot close until they approve, and a rejection puts it back in todo, unassigned."
+            )
         print_quota_line(_client(), iss.get("project_id"))
 
     @issue.command("start")

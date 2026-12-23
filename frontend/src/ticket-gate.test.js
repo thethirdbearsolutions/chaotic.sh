@@ -44,6 +44,13 @@ describe('classifyTicketRituals', () => {
         expect(other.waiting.map(r => r.id)).toEqual(['r-review', 'r-gate', 'r-auto']);
     });
 
+    it('says when work started ahead of the review', () => {
+        const ahead = { ...review, trigger: 'ticket_claim', attestation: { ...review.attestation, claimed_unapproved_at: new Date(Date.now() - 2 * 3600e3).toISOString() } };
+        const when = (r) => dom(renderTicketGatePanel({ pending_rituals: [r], completed_rituals: [] }, 'i1', { canAct: true })).querySelector('.ticket-gate-when').textContent;
+        expect(when(ahead)).toMatch(/^ · work started 2.*ago, needed to close$/);
+        expect(when({ ...ahead, attestation: review.attestation })).toBe(' · needed to start');
+    });
+
     it('treats a missing payload as no rituals', () => {
         expect(classifyTicketRituals(null).total).toBe(0);
         expect(renderTicketGatePanel(null, 'i1')).toBe('');

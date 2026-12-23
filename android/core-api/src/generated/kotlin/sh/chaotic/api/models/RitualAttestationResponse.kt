@@ -50,6 +50,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param artifactRef 
  * @param approvedByName 
  * @param approvalNote 
+ * @param claimedUnapprovedAt 
  * @param attester 
  * @param approver 
  */
@@ -95,6 +96,9 @@ data class RitualAttestationResponse (
 
     @SerialName(value = "approval_note")
     val approvalNote: kotlin.String? = null,
+
+    @SerialName(value = "claimed_unapproved_at")
+    val claimedUnapprovedAt: kotlin.String? = null,
 
     @SerialName(value = "attester")
     val attester: PrincipalSummary? = null,
