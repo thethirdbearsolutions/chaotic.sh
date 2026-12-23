@@ -273,6 +273,12 @@ def check_server(commit: str | None, unfinished: bool = False) -> None:
         raise SystemExit(1)
 
 
+def failed_before(commit: str) -> bool:
+    """Whether an earlier nightly run got as far as starting `commit` and
+    failed, or died."""
+    return _run is not None and _run.failed["failed_commit"] == commit
+
+
 def lock_busy() -> None:
     if _run is not None:
         _run.outcome = "skipped"

@@ -15,11 +15,18 @@ upgrade`, by hand or the nightly one, finds it and
 - finishes that upgrade, from the checkout on (every step can be repeated),
   going back to where the killed one started if that fails, or
 - finishes the rollback, if that is what was cut short.
+
+The backup goes back only if nobody has used the database since. No clock
+can tell: after a power cut the server starts by itself and people write to
+it within seconds. So the upgrade leaves a file beside the database, and a
+server removes it before its first request
+(backend/app/db/first_served.py).
 """
 import json
 import os
+import sys
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import auto_upgrade
@@ -36,10 +43,9 @@ ROLLING_BACK = "rolling_back"
 ROLLED_BACK = "rolled_back"
 _PHASES = (CHANGING, STARTING, ROLLING_BACK, ROLLED_BACK)
 
-# A database written to longer than this after the journal's last entry has
-# been used by a running server since: longer than migrating (120 seconds)
-# and the first health check together can take.
-_UPGRADE_S_OWN_WRITES_SEC = 180
+# The file that a server which can take requests removes.
+_NOT_SERVED = ".not-served"
+_SAYS_IT_SERVED = "backend/app/db/first_served.py"
 
 
 @dataclass
@@ -50,6 +56,7 @@ class Unfinished:
     backup: Path | None
     phase: str
     at: float
+    service: dict | None = None  # see service_file()
 
 
 @dataclass
@@ -69,29 +76,71 @@ def _write(entry: Unfinished) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(f".{path.name}.tmp")
     with open(staged, "w") as f:
-        json.dump({"from_commit": entry.from_commit, "to_commit": entry.to_commit,
-                   "backup": str(entry.backup) if entry.backup else None, "phase": entry.phase, "at": entry.at}, f)
+        json.dump({**asdict(entry), "backup": str(entry.backup) if entry.backup else None}, f)
         f.flush()
-        os.fsync(f.fileno())
+        _to_disk(f.fileno())
     os.replace(staged, path)
     _system._fsync_dir(path.parent)
 
 
-def begin(from_commit: str | None, to_commit: str, backup: Path | None) -> None:
+def _to_disk(fd: int) -> None:
+    """fsync, which on macOS stops at the drive's own cache."""
+    if sys.platform == "darwin":
+        import fcntl
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+            return
+        except OSError:
+            pass  # not every filesystem can
+    os.fsync(fd)
+
+
+def begin(from_commit: str | None, to_commit: str, backup: Path | None, *, fresh: bool = True,
+          service: dict | None = None) -> None:
     """The upgrade is about to change the server. Raises OSError when that
-    cannot be written down (a full disk): nothing has been changed then."""
+    cannot be written down (a full disk): nothing has been changed then.
+    `fresh`: `backup` holds all that is in the database now. Finishing an
+    upgrade, it does not, and whether it may go back is as it was."""
     if from_commit:
-        _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time()))
+        _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time(), service))
+        if fresh:
+            not_served_yet()
 
 
 def phase(name: str) -> None:
     """The upgrade (or rollback) in the journal, if any, got to `name`."""
+    _update(phase=name)
+
+
+def service_file(update: "_system.ServiceFileUpdate") -> None:
+    """The upgrade rewrote the service file; a rollback needs to know. The
+    killed run's own entry stays: its backup is the old version's file."""
+    entry = read()
+    if entry and not entry.service and (update.status == "updated" or update.socket_change):
+        _update(service={
+            "status": update.status, "path": str(update.path) if update.path else None,
+            "backup": str(update.backup) if update.backup else None,
+            "socket_change": update.socket_change, "socket_previous": update.socket_previous})
+
+
+def service_file_update(entry: Unfinished | None) -> "_system.ServiceFileUpdate | None":
+    """What service_file() wrote down."""
+    if entry is None or not isinstance(entry.service, dict):
+        return None
+    said = entry.service
+    update = _system.ServiceFileUpdate(
+        str(said.get("status")), Path(said["path"]) if said.get("path") else None,
+        Path(said["backup"]) if said.get("backup") else None)
+    update.socket_change, update.socket_previous = said.get("socket_change"), said.get("socket_previous")
+    return update
+
+
+def _update(**changes) -> None:
     entry = read()
     if entry is None:
         return
-    entry.phase, entry.at = name, time.time()
     try:
-        _write(entry)
+        _write(replace(entry, at=time.time(), **changes))
     except OSError as e:  # the entry before it still leads to a repair
         console.print(f"[yellow]Could not write {esc(_system.UPGRADE_JOURNAL)}: {esc(e)}[/yellow]")
 
@@ -105,16 +154,42 @@ def end() -> None:
     try:
         _system.UPGRADE_JOURNAL.unlink(missing_ok=True)
         _system._fsync_dir(_system.UPGRADE_JOURNAL.parent)
+        not_served_file().unlink(missing_ok=True)
     except OSError as e:
         console.print(f"[yellow]Could not remove {esc(_system.UPGRADE_JOURNAL)}: {esc(e)}[/yellow]")
+
+
+def not_served_file() -> Path:
+    return _system.DATABASE_PATH.with_name(_system.DATABASE_PATH.name + _NOT_SERVED)
+
+
+def not_served_yet() -> None:
+    """From here on, a server that starts on this database says so."""
+    if not _system.DATABASE_PATH.exists():
+        return
+    path = not_served_file()
+    with open(path, "w") as f:
+        f.write("Removed by the server when it starts: see chaotic's docs/self-upgrade.md.\n")
+        f.flush()
+        _to_disk(f.fileno())
+    _system._fsync_dir(path.parent)
+
+
+def may_have_served(commit: str) -> bool:
+    """Whether a server of `commit` (or anything else) may have taken
+    requests on this database since not_served_yet()."""
+    if not not_served_file().exists():
+        return True
+    can_say = _system._git_query(["cat-file", "-e", f"{commit}:{_SAYS_IT_SERVED}"])
+    return can_say is None or can_say.returncode != 0
 
 
 def read() -> Unfinished | None:
     try:
         data = json.loads(_system.UPGRADE_JOURNAL.read_text())
-        entry = Unfinished(data["from_commit"], data["to_commit"],
-                           Path(data["backup"]) if data["backup"] else None, data["phase"], float(data["at"]))
-    except (OSError, ValueError, KeyError, TypeError):
+        entry = Unfinished(data["from_commit"], data["to_commit"], Path(data["backup"]) if data["backup"] else None,
+                           data["phase"], float(data["at"]), data.get("service"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     commits = all(isinstance(c, str) and _system.validate_git_ref(c) for c in (entry.from_commit, entry.to_commit))
     return entry if commits and entry.phase in _PHASES else None
@@ -129,49 +204,56 @@ def answers(commit: str | None) -> bool:
 
 
 def find(current_commit: str | None) -> Unfinished | None:
-    """The upgrade a kill left unfinished, or None. One that only never got
-    to say that it was done is done."""
+    """The upgrade a kill left unfinished, or None. It is over if the
+    server answers as what is checked out: a server refuses a database that
+    is not of its version. Except while CHANGING to a new version that came
+    up by itself: its frontend and service file may be the old ones."""
     entry = read()
     if entry is None:
         return None
-    done = entry.phase == ROLLED_BACK or (
-        entry.phase == STARTING and current_commit == entry.to_commit and answers(entry.to_commit))
-    if done:
+    if current_commit and current_commit not in (entry.from_commit, entry.to_commit):
+        # Put right by hand since. Going on from it would undo that.
+        console.print("[yellow]An earlier upgrade was cut short, but the server has been moved to another version "
+                      "since, so that one is left at that.[/yellow]")
         end()
         return None
-    return entry
-
-
-def way_back(entry: Unfinished) -> WayBack | None:
-    """How to undo it, or None when that would lose data.
-
-    The backup is from before the server was stopped. Putting it back is
-    right as long as nobody has used the database since, which holds while
-    a migration is still missing (neither version starts on such a
-    database), or when the last write to it is the upgrade's own."""
-    applied = auto_upgrade._applied_migrations()
-    if not _system.DATABASE_PATH.exists():
-        return WayBack(entry.from_commit, None, as_it_is=True)
-    old, new = migrations_at(entry.from_commit), migrations_at(entry.to_commit)
-    if applied is not None and old is not None and applied <= old:
-        return WayBack(entry.from_commit, None, as_it_is=True)
-    if entry.backup is None or not entry.backup.exists():
-        return None
-    unfinished = applied is not None and new is not None and bool(new - applied)
-    if unfinished or _last_written() <= entry.at + _UPGRADE_S_OWN_WRITES_SEC:
-        return WayBack(entry.from_commit, entry.backup)
+    if entry.phase == CHANGING and current_commit != entry.from_commit:
+        return entry
+    if not answers(current_commit):
+        return entry
+    end()
     return None
 
 
-def _last_written() -> float:
-    """When the database was last written to, the WAL included."""
-    times = [0.0]
-    for path in (_system.DATABASE_PATH, _system.DATABASE_PATH.with_name(_system.DATABASE_PATH.name + "-wal")):
-        try:
-            times.append(path.stat().st_mtime)
-        except OSError:
-            pass
-    return max(times)
+def should_undo(entry: Unfinished) -> bool:
+    """Whether to go back rather than on: a rollback was under way, or this
+    is the nightly run and the new version was already running (its migrations,
+    then itself) when an earlier one died, so it may be what killed it."""
+    return entry.phase in (ROLLING_BACK, ROLLED_BACK) or auto_upgrade.failed_before(entry.to_commit)
+
+
+def way_back(entry: Unfinished) -> WayBack | str:
+    """How to undo it, or why that would lose data. Ask with the server
+    stopped: until then it may still be used.
+
+    The backup is from before the upgrade changed anything. Putting it back
+    is right as long as nobody has used the database since: a migration is
+    still missing (neither version starts on such a database), or no server
+    got as far as taking requests."""
+    if entry.phase == ROLLED_BACK or not _system.DATABASE_PATH.exists():
+        return WayBack(entry.from_commit, None, as_it_is=True)
+    applied = auto_upgrade._applied_migrations()
+    old, new = migrations_at(entry.from_commit), migrations_at(entry.to_commit)
+    if applied is not None and old is not None and applied <= old:
+        return WayBack(entry.from_commit, None, as_it_is=True)
+    if entry.backup is None:
+        return "the database was already changed for the new version, and no backup was taken before"
+    if not entry.backup.exists():
+        return f"the database was already changed for the new version, and the backup {entry.backup} is gone"
+    unfinished = applied is not None and new is not None and bool(new - applied)
+    if unfinished or not may_have_served(entry.to_commit):
+        return WayBack(entry.from_commit, entry.backup)
+    return "the database was already changed for the new version, and may have been used since"
 
 
 def migrations_at(commit: str) -> set[str] | None:
@@ -192,18 +274,19 @@ def whats_missing(current_commit: str | None) -> str | None:
     pending = sorted(wanted - applied) if wanted else []
     if pending:
         return f"{len(pending)} database migration(s) have not run ({', '.join(pending)})"
-    if not answers(current_commit) and not auto_upgrade._stopped_by_hand(died=False):
+    if not answers(current_commit) and not auto_upgrade._marked_since_boot():
         return "the server is not answering as that version"
     return None
 
 
 def remove_stale_git_locks() -> None:
     """A git killed in the middle leaves its lock files, and every later
-    git command refuses. We hold the upgrade lock, so whatever holds one now
-    is a git that outlived the killed upgrade: give it time to finish."""
+    git command refuses. A git that outlived a killed upgrade holds the
+    upgrade lock too, so none of those is running now. In case it is
+    someone's own git, give it time to finish."""
     git_dir = _system.SERVER_DIR / ".git"
-    locks = [git_dir / name for name in ("index.lock", "HEAD.lock", "ORIG_HEAD.lock")]
-    locks += (git_dir / "refs" / "heads").rglob("*.lock")
+    locks = [git_dir / name for name in ("index.lock", "HEAD.lock", "ORIG_HEAD.lock", "FETCH_HEAD.lock", "packed-refs.lock", "shallow.lock")]
+    locks += (git_dir / "refs").rglob("*.lock")
     deadline = time.monotonic() + 10
     for lock in locks:
         while lock.exists() and time.monotonic() < deadline:

@@ -693,8 +693,9 @@ class TestRestoreDurability:
 
         assert system.restore_backup(backup) is True
         assert order == [
-            ("unlink", "chaotic.db-wal"), ("unlink", "chaotic.db-shm"), ("fsync_dir", tmp_path),
-            "replace", ("fsync_dir", tmp_path),
+            ("unlink", "chaotic.db-wal"), ("unlink", "chaotic.db-shm"),
+            ("fsync_dir", tmp_path), "replace", ("fsync_dir", tmp_path),
+            ("unlink", "chaotic.db.not-served"),  # last: before, a kill would lose the way back (CHT-2369)
         ]
         assert _rows(db) == 10
         assert not (tmp_path / "chaotic.db-wal").exists()

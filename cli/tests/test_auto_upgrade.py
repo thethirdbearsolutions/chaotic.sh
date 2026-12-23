@@ -159,7 +159,7 @@ class TestOutcomes:
         import fcntl
         system.UPGRADE_LOCK.parent.mkdir(parents=True, exist_ok=True)
         with open(system.UPGRADE_LOCK, "w") as held:
-            held.write("123\nupgrade\n")
+            held.write(f"{os.getpid()}\nupgrade\n")
             held.flush()
             fcntl.flock(held, fcntl.LOCK_EX)
             result, m = _nightly()

@@ -34,6 +34,7 @@ from app.oauth.errors import FRAME_HEADERS, OAuthHTTPError, oauth_error_handler
 from app.version import get_version_info, last_auto_upgrade
 from app.http_caching import ApiNoStoreMiddleware, CachedStaticFiles, CodingAwareGZipMiddleware, NO_STORE, REVALIDATE
 from app import log_redaction
+from app.db import first_served
 from app.utils import vapid
 
 settings = get_settings()
@@ -117,6 +118,8 @@ async def lifespan(app: FastAPI):
     # CHT-1996: orphaned attachment blobs and stale upload files, now and
     # on a timer, in the background: a large store must not hold up
     # startup, and a failed sweep only logs.
+    # CHT-2369: from here on people may write to this database.
+    first_served.say_so()
     sweeper = asyncio.create_task(run_attachment_sweeper(), name="attachment-sweeper")
     try:
         async with mcp_lifespan():
