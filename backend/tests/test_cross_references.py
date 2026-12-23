@@ -5,6 +5,7 @@ When an issue description or comment mentions another issue by identifier
 """
 import pytest
 import pytest_asyncio
+from app.services import issue_relations
 from app.services.issue_service import IssueService
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
@@ -60,13 +61,13 @@ async def third_issue(db, test_project, test_user):
 
 
 class TestCreateCrossReferences:
-    """Tests for IssueService.create_cross_references()."""
+    """Tests for issue_relations.create_cross_references()."""
 
     @pytest.mark.asyncio
     async def test_creates_relates_to_link(self, issue_service, test_issue, second_issue):
         """Mentioning an issue identifier creates a relates_to relation."""
         text = f"This is related to {second_issue.identifier}"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
 
         assert len(relations) == 1
         assert relations[0].issue_id == test_issue.id
@@ -77,7 +78,7 @@ class TestCreateCrossReferences:
     async def test_multiple_references(self, issue_service, test_issue, second_issue, third_issue):
         """Multiple identifiers in text create multiple relations."""
         text = f"See {second_issue.identifier} and {third_issue.identifier}"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
 
         assert len(relations) == 2
         related_ids = {r.related_issue_id for r in relations}
@@ -88,7 +89,7 @@ class TestCreateCrossReferences:
     async def test_skips_self_reference(self, issue_service, test_issue):
         """Mentioning the source issue's own identifier should not create a relation."""
         text = f"Updated {test_issue.identifier} to fix the bug"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
 
         assert len(relations) == 0
 
@@ -96,7 +97,7 @@ class TestCreateCrossReferences:
     async def test_skips_nonexistent_identifier(self, issue_service, test_issue):
         """Mentioning a non-existent identifier should not create a relation."""
         text = "See FAKE-999 for details"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
 
         assert len(relations) == 0
 
@@ -104,11 +105,11 @@ class TestCreateCrossReferences:
     async def test_skips_duplicate_relation(self, issue_service, test_issue, second_issue):
         """Should not create a duplicate relation if one already exists."""
         text = f"Related to {second_issue.identifier}"
-        relations1 = await issue_service.create_cross_references(test_issue.id, text)
+        relations1 = await issue_relations.create_cross_references(test_issue.id, text)
         assert len(relations1) == 1
 
         # Same reference again should be skipped
-        relations2 = await issue_service.create_cross_references(test_issue.id, text)
+        relations2 = await issue_relations.create_cross_references(test_issue.id, text)
         assert len(relations2) == 0
 
     @pytest.mark.asyncio
@@ -116,39 +117,39 @@ class TestCreateCrossReferences:
         """Should not create A->B if B->A already exists."""
         # Create B -> A first
         text1 = f"Related to {test_issue.identifier}"
-        await issue_service.create_cross_references(second_issue.id, text1)
+        await issue_relations.create_cross_references(second_issue.id, text1)
 
         # Now A -> B should be skipped
         text2 = f"Related to {second_issue.identifier}"
-        relations = await issue_service.create_cross_references(test_issue.id, text2)
+        relations = await issue_relations.create_cross_references(test_issue.id, text2)
         assert len(relations) == 0
 
     @pytest.mark.asyncio
     async def test_case_insensitive(self, issue_service, test_issue, second_issue):
         """Lowercase identifiers should still match."""
         text = f"see {second_issue.identifier.lower()} for context"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
 
         assert len(relations) == 1
 
     @pytest.mark.asyncio
     async def test_empty_text(self, issue_service, test_issue):
         """Empty or None text should return empty list."""
-        assert await issue_service.create_cross_references(test_issue.id, "") == []
-        assert await issue_service.create_cross_references(test_issue.id, None) == []
+        assert await issue_relations.create_cross_references(test_issue.id, "") == []
+        assert await issue_relations.create_cross_references(test_issue.id, None) == []
 
     @pytest.mark.asyncio
     async def test_no_identifiers_in_text(self, issue_service, test_issue):
         """Text without identifiers should return empty list."""
         text = "Just a plain comment with no references"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
         assert len(relations) == 0
 
     @pytest.mark.asyncio
     async def test_duplicate_mentions_only_creates_one(self, issue_service, test_issue, second_issue):
         """Same identifier mentioned twice should only create one relation."""
         text = f"{second_issue.identifier} is mentioned again: {second_issue.identifier}"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
 
         assert len(relations) == 1
 
@@ -180,7 +181,7 @@ class TestCreateCrossReferences:
 
         # Reference the other team's issue — should be silently ignored
         text = f"See {other_issue.identifier} for details"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
 
         assert len(relations) == 0
 
@@ -259,12 +260,12 @@ class TestCrossReferenceCodeSpans:
 
     async def test_skips_reference_in_fenced_code(self, issue_service, test_issue, second_issue):
         text = f"example:\n```\n{second_issue.identifier}\n```"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
         assert relations == []
 
     async def test_skips_reference_in_inline_code(self, issue_service, test_issue, second_issue):
         text = f"run `{second_issue.identifier}` to see it"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
         assert relations == []
 
     async def test_links_only_references_outside_code(
@@ -272,7 +273,7 @@ class TestCrossReferenceCodeSpans:
     ):
         # second_issue in prose -> linked; third_issue in inline code -> skipped
         text = f"related to {second_issue.identifier} but not `{third_issue.identifier}`"
-        relations = await issue_service.create_cross_references(test_issue.id, text)
+        relations = await issue_relations.create_cross_references(test_issue.id, text)
         linked = {r.related_issue_id for r in relations}
         assert second_issue.id in linked
         assert third_issue.id not in linked
@@ -285,7 +286,7 @@ class TestCrossReferenceCodeSpans:
         # it. Spans are replaced with a space, so the fragments stay apart.
         key, num = second_issue.identifier.rsplit("-", 1)
         welded = f"{key}-`x`{num}"  # delete-stripping would have made second_issue.identifier
-        relations = await issue_service.create_cross_references(test_issue.id, welded)
+        relations = await issue_relations.create_cross_references(test_issue.id, welded)
         assert second_issue.id not in {r.related_issue_id for r in relations}
 
 

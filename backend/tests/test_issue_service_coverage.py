@@ -14,6 +14,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.enums import IssueStatus, IssueType, IssueRelationType, SprintStatus
+from app.services import issue_relations
 from app.services.issue_service import IssueService
 
 
@@ -424,7 +425,7 @@ async def test_list_relations_incoming_blocks(
     )
 
     # View from the blocked issue's perspective - should show as "blocked_by"
-    relations = await issue_service.list_relations(blocked.id)
+    relations = await issue_relations.list_relations(blocked.id)
     assert len(relations) == 1
     assert relations[0]["direction"] == "incoming"
     assert relations[0]["relation_type"] == "blocked_by"
@@ -514,7 +515,7 @@ async def test_batch_update_add_label_wrong_team(
 @pytest.mark.asyncio
 async def test_cross_references_source_not_found(db, issue_service):
     """create_cross_references returns empty for nonexistent source (covers L1139)."""
-    result = await issue_service.create_cross_references(
+    result = await issue_relations.create_cross_references(
         "00000000-0000-0000-0000-000000000000", "see PROJ-999"
     )
     assert result == []
@@ -527,7 +528,7 @@ async def test_cross_references_self_reference_filtered(
     db, issue_service, test_issue
 ):
     """create_cross_references filters out self-references (covers L1143)."""
-    result = await issue_service.create_cross_references(
+    result = await issue_relations.create_cross_references(
         test_issue.id, f"see {test_issue.identifier}"
     )
     assert result == []
@@ -540,7 +541,7 @@ async def test_cross_references_target_not_found(
     db, issue_service, test_issue
 ):
     """create_cross_references skips identifiers that don't exist (covers L1178)."""
-    result = await issue_service.create_cross_references(
+    result = await issue_relations.create_cross_references(
         test_issue.id, "see NONEXISTENT-999"
     )
     assert result == []
