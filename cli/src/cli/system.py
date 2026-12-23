@@ -2007,6 +2007,14 @@ def list_backups() -> list[Path]:
 # one, which no version of `system backup --list` takes for a backup.
 _UNFINISHED_BACKUP = "chaotic.db.unfinished-backup-"
 _SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
+# Ends the name of a database that a restore by hand replaced (CHT-2499). It
+# is a backup like the others, except that it is not what `latest` means and
+# is counted apart, so that it pushes none of them out.
+_REPLACED = "-replaced"
+
+
+def _is_replaced(backup_path: Path) -> bool:
+    return backup_path.name.endswith(_REPLACED)
 
 
 def _cut_off(backup_path: Path) -> bool:
@@ -2044,14 +2052,14 @@ def _clear_unfinished_backups() -> None:
             pass  # only disk space
 
 
-def _new_backup_path() -> Path:
+def _new_backup_path(suffix: str = "") -> Path:
     """A name no backup has. They are named after the second they are made
     in, so a second one in the same second takes the next (CHT-2449): one
     may be all there is to go back to. An attachments archive counts too,
     or it would pass for this backup's."""
     now = int(time.time())
     while True:
-        path = get_backup_path(time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)))
+        path = get_backup_path(time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)) + suffix)
         if not os.path.lexists(path) and not os.path.lexists(attachments_backup_for(path)):
             return path
         now += 1
@@ -2147,6 +2155,41 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     return backup_path
 
 
+def _keep_database() -> Path | None:
+    """A copy of the database as it is, before a restore replaces it. None
+    if there is nothing to keep. Raises OSError if it cannot be kept.
+
+    Only for a database that nothing has open: then its file can be copied,
+    which works for a damaged one too. That may be why it is being replaced,
+    and most of it may still be readable."""
+    if not DATABASE_PATH.exists() or DATABASE_PATH.stat().st_size == 0:
+        return None
+    _clear_unfinished_backups()
+    kept = _new_backup_path(_REPLACED)
+    unfinished = kept.with_name(_UNFINISHED_BACKUP + _backup_stamp(kept))
+    companions = [unfinished.with_name(unfinished.name + end) for end in _SQLITE_COMPANIONS]
+    wal, unfinished_wal = _sidecars(DATABASE_PATH)[0], _sidecars(unfinished)[0]
+    try:
+        # Not copy2: backups are sorted by their time, and this one is new.
+        shutil.copy(DATABASE_PATH, unfinished)
+        if wal.exists():
+            # Still there only if SQLite could not write it into the database.
+            shutil.copy(wal, unfinished_wal)
+        with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(unfinished)) as conn:
+            conn.execute("PRAGMA journal_mode=DELETE")  # one file, as create_backup makes
+        for path, name in ((unfinished_wal, _sidecars(kept)[0]), (unfinished, kept)):
+            if path.exists():
+                with open(path, "rb") as f:
+                    os.fsync(f.fileno())
+                os.replace(path, name)
+        _fsync_dir(DATA_DIR)
+    except BaseException:
+        for path in (unfinished, *companions, _sidecars(kept)[0]):
+            path.unlink(missing_ok=True)
+        raise
+    return kept
+
+
 def database_in_use(port: int | None = None, host: str = "127.0.0.1") -> bool:
     """True if something that could hold the database open is still running:
     the managed service, or (when a port is given) any process on the port.
@@ -2162,7 +2205,8 @@ def database_in_use(port: int | None = None, host: str = "127.0.0.1") -> bool:
     return port is not None and is_port_in_use(port, host)
 
 
-def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.0.0.1") -> bool:
+def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.0.0.1",
+                   keep: bool = False, even_if_damaged: bool = False) -> bool:
     """Restore database from a backup. Returns True on success.
 
     A backup made by create_backup is a single self-contained file, so
@@ -2176,6 +2220,11 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
     under a live connection loses the restore at best and corrupts the file
     at worst. Callers stop the server first and pass the port so a process
     the service unit could not stop is caught too.
+
+    With `keep`, the database that is replaced is kept, and its name said;
+    if it cannot be kept, it is not replaced. `even_if_damaged`: put back a
+    backup that SQLite finds fault with. Never one that was cut off: there
+    is nothing in it.
     """
     if not backup_path.exists():
         return False
@@ -2205,13 +2254,29 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         with open(staging, "rb") as f:
             os.fsync(f.fileno())
         damage = _damage(staging)
-        if damage or _cut_off(backup_path):
+        cut_off = _cut_off(backup_path)
+        if damage and even_if_damaged and not cut_off:
+            console.print(f"[yellow]This backup is damaged ({esc(damage)}). Putting it back all the same.[/yellow]")
+        elif damage or cut_off:
             # Better the database that is there than one nothing can read.
             staging.unlink(missing_ok=True)
             console.print(f"[red]Refusing to restore {esc(backup_path.name)}: this backup is damaged or was cut off "
                           f"halfway{esc(f' ({damage})' if damage else '')}. Your database was not touched. "
                           "'chaotic system backup --list' shows the other backups.[/red]")
+            if keep and not cut_off:
+                console.print("If there is no better one, --even-if-damaged puts it back all the same.")
             return False
+        kept = None
+        if keep:
+            try:
+                kept = _keep_database()
+            except OSError as e:
+                staging.unlink(missing_ok=True)
+                console.print(f"[red]Not restoring: the database as it is now could not be kept first ({esc(e)}). "
+                              "It was not touched.[/red]")
+                console.print("Free some space and try again. Or add --no-copy to go on without: everything "
+                              "written since the backup is then gone for good.")
+                return False
         # The sidecars belong to the file being replaced, and a WAL replayed
         # onto the restored one would undo the restore. Remove them (durably)
         # BEFORE the rename, so there is no moment, crash included, in which
@@ -2225,6 +2290,9 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         _fsync_dir(DATABASE_PATH.parent)
         # What is there now was chosen: no later repair may replace it.
         upgrade_journal.not_served_file().unlink(missing_ok=True)
+        if kept is not None:
+            console.print(f"The database it replaced is kept in {esc(kept)}.")
+            console.print(f"  [dim]To go back to it: chaotic system backup --restore {esc(_backup_stamp(kept))}[/dim]")
     except OSError as e:
         staging.unlink(missing_ok=True)
         console.print(f"[red]Could not restore {esc(backup_path.name)}: {esc(e)}. "
@@ -2303,16 +2371,19 @@ def _database_lock_holder(db_path: Path, timeout: float = RESTORE_LOCK_TIMEOUT) 
 
 
 def cleanup_old_backups(keep: int = MAX_BACKUPS):
-    """Remove old backups, keeping only the most recent N.
+    """Remove old backups, keeping only the most recent N, and as many of
+    the databases that restores replaced.
 
     This is best-effort cleanup - individual file deletion failures
     (permissions, file in use, etc.) are silently ignored.
     """
     needed = upgrade_journal.backups_needed()
-    for old_backup in list_backups()[keep:]:
+    backups = list_backups()
+    replaced = [b for b in backups if _is_replaced(b)]
+    for old_backup in [b for b in backups if not _is_replaced(b)][keep:] + replaced[keep:]:
         if old_backup in needed:
             continue  # it may be the only way back (CHT-2369)
-        for path in (old_backup, attachments_backup_for(old_backup)):
+        for path in (old_backup, attachments_backup_for(old_backup), *_sidecars(old_backup)):
             try:
                 path.unlink(missing_ok=True)
             except OSError:
@@ -4579,69 +4650,39 @@ def system_upgrade(ops, target_version, no_backup, yes, fake_initial, allow_down
                         allow_downgrade=allow_downgrade)
 
 
-@system.command("backup")
-@click.option("--list", "list_mode", is_flag=True, help="List available backups")
-@click.option("--restore", "restore_timestamp", default=None, help="Restore from backup (timestamp, file name or 'latest')")
-@_releases_upgrade_lock
-def system_backup(list_mode, restore_timestamp):
-    """Manage database backups.
-
-    Without options, creates a new backup.
-    Use --list to see available backups.
-    Use --restore to restore from a backup.
-    """
-    if not is_server_installed():
-        console.print("[red]Chaotic server is not installed.[/red]")
+def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) -> None:
+    """`system backup --restore`. Keeps the database it replaces (CHT-2499),
+    and never leaves the server down without a word, interrupted or not."""
+    backups = list_backups()
+    if not backups:
+        console.print("[red]No backups found.[/red]")
         raise SystemExit(1)
 
-    if list_mode:
-        backups = list_backups()
-        if not backups:
-            console.print("[yellow]No backups found.[/yellow]")
-            return
-
-        console.print("[bold]Available backups:[/bold]")
-        for i, backup in enumerate(backups):
-            size_mb = backup.stat().st_size / (1024 * 1024)
-            # Extract timestamp from filename
-            timestamp = backup.name.replace("chaotic.db.backup-", "")
-            age_markup = ""
-            if i == 0:
-                age_markup = " [dim](latest)[/dim]"
-            archive = attachments_backup_for(backup)
-            files_note = ""
-            if archive.exists():
-                files_note = f", attachments {archive.stat().st_size / (1024 * 1024):.1f} MB"
-            console.print(f"  {esc(timestamp)}  ({size_mb:.1f} MB{esc(files_note)}){age_markup}")
-        return
-
-    # CHT-1977: never replace the database under an upgrade's migrate, nor
-    # snapshot it half migrated (a later `--restore latest` would pick that)
-    # and prune backups alongside the upgrade's own.
-    _refuse_if_upgrade_locked("backup --restore" if restore_timestamp else "backup")
-
-    if restore_timestamp:
-        backups = list_backups()
-        if not backups:
-            console.print("[red]No backups found.[/red]")
+    if restore_timestamp == "latest":
+        # Not what an earlier restore replaced: running one again must not
+        # bring that back.
+        made = [b for b in backups if not _is_replaced(b)]
+        if not made:
+            console.print("[red]No backups found, only databases that a restore replaced. "
+                          "'chaotic system backup --list' shows them.[/red]")
+            raise SystemExit(1)
+        backup_path = made[0]
+    else:
+        # Older versions told people to use the file's name (CHT-2445).
+        backup_path = get_backup_path(restore_timestamp.removeprefix("chaotic.db.backup-"))
+        if not backup_path.exists():
+            console.print(f"[red]Backup not found: {esc(restore_timestamp)}[/red]")
+            console.print("Run 'chaotic system backup --list' to see available backups.")
             raise SystemExit(1)
 
-        if restore_timestamp == "latest":
-            backup_path = backups[0]
-        else:
-            # Older versions told people to use the file's name (CHT-2445).
-            backup_path = get_backup_path(restore_timestamp.removeprefix("chaotic.db.backup-"))
-            if not backup_path.exists():
-                console.print(f"[red]Backup not found: {esc(restore_timestamp)}[/red]")
-                console.print("Run 'chaotic system backup --list' to see available backups.")
-                raise SystemExit(1)
+    console.print(f"Restoring from {esc(backup_path.name)}...")
 
-        console.print(f"Restoring from {esc(backup_path.name)}...")
+    server_info = load_server_json()
+    port = server_info.get("port", DEFAULT_PORT)
+    host = server_info.get("host", "127.0.0.1")
 
-        server_info = load_server_json()
-        port = server_info.get("port", DEFAULT_PORT)
-        host = server_info.get("host", "127.0.0.1")
-
+    was_running = restored = False
+    try:
         # An idle socket would start the server mid-restore (CHT-1970).
         was_running = is_service_running() or _socket_active()
         if was_running:
@@ -4655,12 +4696,17 @@ def system_backup(list_mode, restore_timestamp):
 
         # restore_backup refuses while the service or anything on the port
         # is still up: a restore under a live connection is not a restore.
-        if restore_backup(backup_path, port=port, host=host):
-            console.print("[green]Database restored.[/green]")
-        else:
+        # An interrupt waits: it is restored, and said, or it is not.
+        with upgrade._signals_deferred():
+            restored = restore_backup(backup_path, port=port, host=host, keep=keep, even_if_damaged=even_if_damaged)
+            if restored:
+                console.print("[green]Database restored.[/green]")
+        if not restored:
             console.print("[red]Failed to restore backup.[/red]")
             if was_running:
+                console.print("Starting server...")
                 start_service()
+                _print_service_state(server_ops.for_command(), port, host)
             raise SystemExit(1)
 
         # The attachments that go with it (CHT-1996), while the server is
@@ -4679,7 +4725,7 @@ def system_backup(list_mode, restore_timestamp):
             )
         elif archive.exists():
             try:
-                restored, skipped = restore_attachments(archive, store)
+                files, skipped = restore_attachments(archive, store)
             except (OSError, tarfile.TarError) as e:
                 attachments_failed = True
                 console.print(
@@ -4689,7 +4735,7 @@ def system_backup(list_mode, restore_timestamp):
                 )
             else:
                 note = f" ({skipped} archive entries skipped: not attachment files, or damaged)" if skipped else ""
-                console.print(f"[green]Attachments restored: {esc(restored)} file(s) put back into "
+                console.print(f"[green]Attachments restored: {esc(files)} file(s) put back into "
                               f"{esc(store)}{esc(note)}.[/green]")
         else:
             console.print("[dim]This backup has no attachments archive; the attachments on disk were left as they are.[/dim]")
@@ -4704,6 +4750,70 @@ def system_backup(list_mode, restore_timestamp):
                 console.print("[yellow]TIMEOUT[/yellow]")
         if attachments_failed:
             raise SystemExit(1)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Interrupted.[/yellow] " + (
+            "The database was restored, its attachments perhaps not: run this restore again." if restored
+            else "The database was NOT restored."))
+        if was_running:
+            console.print("Starting server...")
+            with upgrade._hangups_ignored():
+                start_service()
+                _print_service_state(server_ops.for_command(), port, host)
+        raise SystemExit(130)
+
+
+@system.command("backup")
+@click.option("--list", "list_mode", is_flag=True, help="List available backups")
+@click.option("--restore", "restore_timestamp", default=None, help="Restore from backup (timestamp, file name or 'latest')")
+@click.option("--no-copy", is_flag=True, help="With --restore: do not keep a copy of the database it replaces")
+@click.option("--even-if-damaged", is_flag=True, help="With --restore: use the backup even if it is damaged")
+@_releases_upgrade_lock
+def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
+    """Manage database backups.
+
+    Without options, creates a new backup.
+    Use --list to see available backups.
+    Use --restore to restore from a backup. The database it replaces is
+    kept, and named; if it cannot be kept, nothing is replaced unless you
+    add --no-copy.
+    """
+    if (no_copy or even_if_damaged) and not restore_timestamp:
+        raise click.UsageError("--no-copy and --even-if-damaged go with --restore.")
+    if not is_server_installed():
+        console.print("[red]Chaotic server is not installed.[/red]")
+        raise SystemExit(1)
+
+    if list_mode:
+        backups = list_backups()
+        if not backups:
+            console.print("[yellow]No backups found.[/yellow]")
+            return
+
+        console.print("[bold]Available backups:[/bold]")
+        latest = next((b for b in backups if not _is_replaced(b)), None)
+        for backup in backups:
+            size_mb = backup.stat().st_size / (1024 * 1024)
+            # Extract timestamp from filename
+            timestamp = backup.name.replace("chaotic.db.backup-", "")
+            age_markup = ""
+            if backup == latest:
+                age_markup = " [dim](latest)[/dim]"
+            elif _is_replaced(backup):
+                age_markup = " [dim](the database that a restore replaced)[/dim]"
+            archive = attachments_backup_for(backup)
+            files_note = ""
+            if archive.exists():
+                files_note = f", attachments {archive.stat().st_size / (1024 * 1024):.1f} MB"
+            console.print(f"  {esc(timestamp)}  ({size_mb:.1f} MB{esc(files_note)}){age_markup}")
+        return
+
+    # CHT-1977: never replace the database under an upgrade's migrate, nor
+    # snapshot it half migrated (a later `--restore latest` would pick that)
+    # and prune backups alongside the upgrade's own.
+    _refuse_if_upgrade_locked("backup --restore" if restore_timestamp else "backup")
+
+    if restore_timestamp:
+        _restore_by_hand(restore_timestamp, keep=not no_copy, even_if_damaged=even_if_damaged)
         return
 
     # Default: create backup

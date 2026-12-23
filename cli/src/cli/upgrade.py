@@ -57,7 +57,8 @@ def _say_how_to_finish(commit: str | None, backup_path: Path) -> None:
         console.print(f"[red]The backup from before this upgrade, {esc(backup_path)}, is damaged ({esc(damage)}) and "
                       f"cannot be put back.[/red] The database as it is now was not touched: {esc(_system.DATABASE_PATH)}. "
                       "Keep both files.")
-        older = [b for b in _system.list_backups() if b != backup_path and _system._backup_stamp(b) < _system._backup_stamp(backup_path)]
+        older = [b for b in _system.list_backups() if not _system._is_replaced(b)
+                 and b != backup_path and _system._backup_stamp(b) < _system._backup_stamp(backup_path)]
         if older:
             console.print("[bold]Next[/bold], to go back to the backup before that one, losing what was written "
                           f"since: {esc(_by_hand(commit, older[0]))}.")
