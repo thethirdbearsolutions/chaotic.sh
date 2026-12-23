@@ -8,7 +8,7 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
-from app.services import sprint_rotation, waiting_move
+from app.services import epics, sprint_rotation, waiting_move
 from app.services.issue_service import (
     AssigneeChangedError, ClaimUndoneError, ClaimUnreviewedError, IssueAlreadyClaimedError, IssueService, TicketRitualsError,
 )
@@ -280,7 +280,7 @@ async def test_a_failure_after_the_ticket_moved_is_not_a_ticket_that_did_not(
     async def fails(*args, **kwargs):
         raise RuntimeError("no inbox")
 
-    monkeypatch.setattr(IssueService, "notify_children_closed", fails)
+    monkeypatch.setattr(epics, "notify_children_closed", fails)
     assert (await _answer(client, auth_headers, ritual, test_issue))["warnings"] == []
     assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.DONE
     assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CLEARED, None)]

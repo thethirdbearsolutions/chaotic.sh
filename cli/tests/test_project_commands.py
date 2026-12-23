@@ -283,12 +283,12 @@ class TestProjectEpicKnobs:
         client.update_project = MagicMock()
         result = cli_runner.invoke(cli, [
             'project', 'update', '--require-epic-on-close', '--no-require-assignee-on-claim',
-            '--require-estimate-on-claim',
+            '--require-estimate-on-claim', '--require-owners',
         ])
         assert result.exit_code == 0, result.output
         client.update_project.assert_called_once_with(
             'test-project-123', require_estimate_on_claim=True,
-            require_assignee_on_claim=False, require_epic_on_close=True,
+            require_assignee_on_claim=False, require_epic_on_close=True, require_owners=True,
         )
 
     def test_default_epic_resolves_identifier(self, cli_runner):
@@ -325,7 +325,7 @@ class TestProjectEpicKnobs:
         client.get_issue = MagicMock(return_value={"identifier": "CHT-12", "title": "Goal"})
         result = cli_runner.invoke(cli, ['project', 'show'])
         assert result.exit_code == 0, result.output
-        assert "Require Epic on Close: Yes" in result.output
+        assert "Require Epic on Close: Yes" in result.output and "Require Owners: No" in result.output
         assert "Require Assignee on Claim: No" in result.output
         assert "CHT-12 Goal" in result.output
 

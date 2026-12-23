@@ -52,7 +52,8 @@ stops counting as claimed.
 
 Settled and ended both have `cleared_at`; `move_due` tells them apart. It is
 set when an answer settles a request, and cleared in the transaction that moves
-the ticket or says why it did not. `settle_orphans`, and `answered_by_itself`
+the ticket or says why it did not, or that changes its status by any other way:
+what people do since counts for more than an old request. `settle_orphans`, and `answered_by_itself`
 where nobody had asked, never set it: those rows are ended from the start.
 
 What is saved together: an answer with the blocker it resolves and the
@@ -85,7 +86,7 @@ from app.oxyde_models.issue import (
 )
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
-from app.services import claim_review
+from app.services import claim_review, epics
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, RejectionAnswered, tell
 from app.services.user_service import UserService
@@ -134,9 +135,6 @@ class Tickets(Protocol):
 
     def why_not_moved(self, exc: Exception) -> tuple[str | None, str | None]:
         """A refused `move` as a short reason and a sentence."""
-
-    async def rederive_parents(self, issue_ids: list, user_id: str | None = None) -> None:
-        """Work out these tickets' status from their children again."""
 
     async def show(self, issue_id: str, instead: OxydeIssue | None = None) -> None:
         """Tell open pages how the ticket reads now; `instead` if it is gone."""
@@ -879,6 +877,12 @@ async def turn_taken(issue_id: str, status: IssueStatus) -> None:
             issue_id=issue_id, limbo_type__in=over[status], keeps_turn=True).update(keeps_turn=False)
 
 
+async def none_due(issue_id: str) -> None:
+    """The ticket's status was changed, or it left the project: a mark that a
+    failure left behind must not move it at some later start."""
+    await OxydeTicketLimbo.objects.filter(issue_id=issue_id, move_due=True).update(move_due=False)
+
+
 async def _forget(intent_id: str, what: Callable[[str], Awaitable[None]]) -> None:
     """`what`, where a failure must not fail the answer."""
     try:
@@ -890,7 +894,7 @@ async def _forget(intent_id: str, what: Callable[[str], Awaitable[None]]) -> Non
 async def finish_interrupted() -> int:
     """At startup: finish each request that was answered just before the
     server stopped (CHT-2537). It moves its ticket, or ends with the reason,
-    as if the server had gone on; so none is tried twice."""
+    as if the server had gone on. Returns how many there were."""
     due = await OxydeTicketLimbo.objects.filter(move_due=True).order_by("cleared_at").all()
     for intent in due:
         try:
@@ -898,7 +902,7 @@ async def finish_interrupted() -> int:
         except Exception:
             logger.exception("Could not finish the interrupted request %s", intent.id)
     if due:
-        logger.info("Finished %d requests the last stop had interrupted", len(due))
+        logger.info("%d answered requests had yet to move their ticket when the server stopped", len(due))
     return len(due)
 
 
@@ -1306,6 +1310,7 @@ async def undo_claim(issue_id: str, actor_id: str) -> UndoneClaim | None:
     if status in (IssueStatus.DONE, IssueStatus.CANCELED):
         await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
         return None
+    await none_due(issue_id)
     intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
     for intent in intents:
         await call_off(intent, actor_id, reason=CLAIM_REJECTED_REASON)
@@ -1339,7 +1344,7 @@ async def after_claim_undone(undone: UndoneClaim, actor_id: str) -> None:
     """What follows a committed ``undo_claim``, best effort."""
     issue = undone.issue
     try:
-        await _tickets().rederive_parents([issue.id, issue.parent_id], actor_id)
+        await epics.rederive_parents([issue.id, issue.parent_id], actor_id)
     except Exception:
         logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
     await _tickets().show(issue.id, issue)

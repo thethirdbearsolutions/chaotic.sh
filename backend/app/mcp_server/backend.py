@@ -54,7 +54,7 @@ from app.schemas.document import DocumentCreate, DocumentUpdate
 from app.schemas.issue import (
     AddLabelRequest, IssueCommentCreate, IssueCreate, IssueMoveRequest, IssueRelationCreate, IssueUpdate,
 )
-from app.schemas.owner import ProjectOwnerUpdate
+from app.schemas.owner import ChangedFiles, ProjectOwnerUpdate
 from app.schemas.pace import PaceSet
 from app.schemas.quota import QuotaReport
 from app.schemas.ritual import RitualAttestationCreate, RitualRejectCreate
@@ -674,6 +674,10 @@ class InProcessBackend:
     @_translated(owners_api.set_owner)
     async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
         return _dump(await owners_api.set_owner(project_id, user_id, ProjectOwnerUpdate(**change), self._user))
+
+    @_translated(owners_api.tell_owners)
+    async def tell_owners(self, issue_id: str, files: list[str], review: bool) -> dict:
+        return _dump(await owners_api.tell_owners(issue_id, ChangedFiles(files=files, review=review), self._user))
 
     @_translated(owners_api.clear_owner)
     async def clear_owner(self, project_id: str, user_id: str) -> None:
