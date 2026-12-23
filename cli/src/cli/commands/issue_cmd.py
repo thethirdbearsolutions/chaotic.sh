@@ -10,7 +10,7 @@ import httpx
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
-from ..output import yes_option
+from ..output import Fail, yes_option
 from ..markup import Markup, Table, esc, markup
 
 from chaotic_mcp_tools import ToolInputError
@@ -355,7 +355,7 @@ def _owner_id(m, project_id: str, owner: str, team_id: Callable[[], str]) -> str
         try:
             return owner_named(owners, m.resolve_assignee_id(owner, team_id()), me)["user_id"]
         except (click.ClickException, m.APIError, ValueError):
-            raise click.ClickException(str(e)) from e
+            raise Fail(str(e), "owner_not_found") from e
 
 
 def _warn_lost_owner(iss: dict, owner_id: str | None) -> None:
