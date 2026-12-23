@@ -200,6 +200,17 @@ class WriteQueue(
     }
 
     /**
+     * Answer the mention [entry] with [text], after [undoMillis] (CHT-2393).
+     * The server posts it where the mention was made and archives the entry.
+     */
+    @Suppress("ReturnCount") // each reason not to queue is an early null
+    suspend fun reply(entry: InboxEntry, text: String, undoMillis: Long = UNDO_MILLIS): String? {
+        val words = text.trim().takeIf { it.isNotEmpty() } ?: return null
+        val action = entry.action(InboxAction.REPLY) ?: return null
+        return decide(entry, WriteKind.REPLY, action, words, undoMillis)
+    }
+
+    /**
      * Approve ([note] null) or reject (with [note]) the entry [entryId]
      * from a notification's button (CHT-1665), at once: there is no undo
      * on a lock screen. The entry is looked up in the cache, through the
@@ -478,9 +489,9 @@ class WriteQueue(
         if (!followed) stale += issueId
     }
 
-    /** The issue [this] changes on the server, if it changes one: an issue write, or a gate or review decided. */
+    /** The issue [this] changes on the server, if it changes one: an issue write, a decision, or a reply. */
     private fun PendingWrite.changedIssue(): String? = issueId?.takeIf {
-        it.isNotEmpty() && (kind in ISSUE_KINDS || kind == WriteKind.APPROVE || kind == WriteKind.REJECT)
+        it.isNotEmpty() && (kind in ISSUE_KINDS || kind in CHANGING_KINDS)
     }
 
     /**
@@ -497,6 +508,13 @@ class WriteQueue(
         result is Remote.Unreachable && !remote.reachable() -> FlushOutcome.Retry(offlineBackoff())
 
         else -> null
+    }
+
+    /** A mention archived elsewhere leaves the inbox now, not with the next sync. */
+    private suspend fun CacheStore.dropIfArchived(write: PendingWrite, refused: Remote.HttpError) {
+        val entryId = write.entryId?.takeIf { refused.errorCode == ALREADY_ARCHIVED } ?: return
+        noteDropped(entryId)
+        completeWrite(write.key, WriteEffect.DropEntry(entryId))
     }
 
     /** Record the server's answer to [write]: done, refused, or to be tried again later. */
@@ -528,6 +546,7 @@ class WriteQueue(
                     // The entry is settled for good: an earlier decision on it can only be refused too.
                     if (write.kind in DECISIONS && result.settlesEntry()) dropSupersededBy(write)
                     refuseWrite(refusal(write, result))
+                    dropIfArchived(write, result)
                 }
 
             else -> {
@@ -577,7 +596,8 @@ class WriteQueue(
             origin,
         )
 
-        WriteKind.REJECT -> remote.act(write.path.orEmpty(), buildJsonObject { put("note", write.value) }, origin)
+        WriteKind.REJECT, WriteKind.REPLY ->
+            remote.act(write.path.orEmpty(), buildJsonObject { put("note", write.value) }, origin)
 
         WriteKind.COMMENT -> remote.addComment(write.issueId.orEmpty(), write.value.orEmpty(), origin)
 
@@ -593,9 +613,13 @@ class WriteQueue(
     }
 
     private fun effect(write: PendingWrite, answer: Any?): WriteEffect? = when (write.kind) {
-        WriteKind.APPROVE, WriteKind.REJECT, WriteKind.ARCHIVE -> write.entryId?.let(WriteEffect::DropEntry)
+        WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY, WriteKind.ARCHIVE ->
+            write.entryId?.let(WriteEffect::DropEntry)
+
         WriteKind.MARK_READ -> write.entryId?.let(WriteEffect::MarkRead)
+
         WriteKind.COMMENT -> (answer as? Comment)?.let(WriteEffect::AddComment)
+
         WriteKind.UPDATE_ISSUE -> (answer as? Issue)?.let(WriteEffect::UpdateIssue)
     }
 
@@ -757,16 +781,23 @@ class WriteQueue(
 
         private const val HTTP_UNAVAILABLE = 503
 
-        private val DECISIONS = setOf(WriteKind.APPROVE, WriteKind.REJECT, WriteKind.ARCHIVE)
+        private val DECISIONS = setOf(WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY, WriteKind.ARCHIVE)
+
+        /** The inbox writes that change the entry's issue. */
+        private val CHANGING_KINDS = setOf(WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY)
 
         /** Someone already decided the gate or review: the 409 a decision on a settled entry gets. */
         const val ALREADY_RESOLVED = "ritual_already_resolved"
 
+        /** The mention was answered or archived elsewhere: the 409 a reply to it gets. */
+        const val ALREADY_ARCHIVED = "inbox_entry_archived"
+        private val SETTLED_CODES = setOf(ALREADY_RESOLVED, ALREADY_ARCHIVED)
+
         private fun Remote.HttpError.settlesEntry() =
-            status == HTTP_NOT_FOUND || (status == HTTP_CONFLICT && errorCode == ALREADY_RESOLVED)
+            status == HTTP_NOT_FOUND || (status == HTTP_CONFLICT && errorCode in SETTLED_CODES)
 
         /** Writes whose value the person typed, kept on a refusal (CHT-1683). */
-        private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.APPROVE, WriteKind.REJECT)
+        private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY)
 
         /** The writes that change an issue, and so outdate a fetch of it. */
         private val ISSUE_KINDS = setOf(WriteKind.COMMENT, WriteKind.UPDATE_ISSUE)

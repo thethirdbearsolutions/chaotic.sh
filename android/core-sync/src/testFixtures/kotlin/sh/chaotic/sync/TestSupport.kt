@@ -140,7 +140,7 @@ class FakeRemote : ChaoticRemote {
     /** The answer to each write; Ok with no value unless a test says otherwise. */
     var answerWrite: suspend (SentWrite) -> Remote<Any?> = { Remote.Ok(null) }
 
-    override suspend fun members(teamId: String) = members[teamId] ?: Remote.HttpError(403)
+    override suspend fun members(teamId: String, projectId: String?) = members[teamId] ?: Remote.HttpError(403)
 
     override suspend fun act(path: String, body: JsonObject, origin: WriteOrigin): Remote<Unit> =
         sent(SentWrite("POST", path, body, origin.idempotencyKey, origin.owner)).map { }

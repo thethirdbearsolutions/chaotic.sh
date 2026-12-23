@@ -175,6 +175,8 @@ constructor(
 
     fun reject(entry: InboxEntry, note: String) = offerUndo(entry, WriteKind.REJECT) { writes.reject(entry, note) }
 
+    fun reply(entry: InboxEntry, text: String) = offerUndo(entry, WriteKind.REPLY) { writes.reply(entry, text) }
+
     fun markRead(entry: InboxEntry) = offerUndo(entry, WriteKind.MARK_READ) { writes.markRead(entry) }
 
     fun archive(entry: InboxEntry) = offerUndo(entry, WriteKind.ARCHIVE) { writes.archive(entry) }

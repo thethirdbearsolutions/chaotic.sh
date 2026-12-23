@@ -43,6 +43,8 @@ data class InboxEntryEntity(
     val read: Boolean,
     /** The entry's actions (CHT-1613), one per line: kind, note and path, tab-separated. */
     val actions: String,
+    val issueTitle: String?,
+    val ritualName: String?,
 ) {
     fun toEntry() = InboxEntry(
         id = id,
@@ -60,6 +62,8 @@ data class InboxEntryEntity(
         updatedAtMicros = updatedAtMicros,
         read = read,
         actions = decodeActions(actions),
+        issueTitle = issueTitle,
+        ritualName = ritualName,
     )
 
     companion object {
@@ -94,6 +98,8 @@ data class InboxEntryEntity(
             updatedAtMicros = entry.updatedAtMicros,
             read = entry.read,
             actions = encodeActions(entry.actions),
+            issueTitle = entry.issueTitle,
+            ritualName = entry.ritualName,
         )
     }
 }
