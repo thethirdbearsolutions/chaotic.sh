@@ -10,7 +10,6 @@ from fastapi.templating import Jinja2Templates
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi import Request
-from oxyde import ManagerError
 import os
 
 from app.auth.actor import ActorScopeMiddleware
@@ -23,7 +22,6 @@ from app.services import credential_events, email_service, push_sender
 from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
 from app.services.email_verification_service import log_invitation_gate, warn_if_app_base_url_is_local
 from app.services.push_service import PushService
-from app.services.registration_service import is_sqlite_busy
 from app.services.user_service import warn_if_accounts_share_an_address
 from app import ws_auth
 from app.mcp_server.asgi import mcp_lifespan, mount_mcp
@@ -286,14 +284,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 
 @app.exception_handler(write_queue.WriterBusy)
-@app.exception_handler(ManagerError)
-async def busy_exception_handler(request: Request, exc: Exception):
+async def busy_exception_handler(request: Request, exc: write_queue.WriterBusy):
     """503 ``server_busy`` for a write that could not get its turn
     (CHT-1411): the wait in app.db.write_queue ran out, or another process
-    held SQLite's lock past the busy timeout. Any other database error
-    goes on to the handler above."""
-    if not is_sqlite_busy(exc):
-        raise exc
+    held SQLite's lock past the busy timeout."""
     logger.warning(
         "Busy: %s %s: %s", request.method, log_redaction.redact_request_target(request.url.path), exc,
     )

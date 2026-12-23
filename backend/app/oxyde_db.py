@@ -222,7 +222,8 @@ def _patch_execute_to_wait_its_turn() -> None:
         if not (write_queue.writes(ir) and self.url.startswith("sqlite")):
             return await execute(self, ir)
         async with write_queue.turn():
-            return await execute(self, ir)
+            with write_queue.busy_as_writer_busy():
+                return await execute(self, ir)
 
     AsyncDatabase.execute = in_turn
     AsyncDatabase._chaotic_write_queue_patched = True

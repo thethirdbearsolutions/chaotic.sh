@@ -51,6 +51,7 @@ from oxyde import IntegrityError, execute_raw
 from oxyde.db.transaction import get_active_transaction
 
 from app.config import get_settings
+from app.db.write_queue import is_busy
 from app.enums import AgentKind
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.project import OxydeProject
@@ -168,13 +169,6 @@ def name_matches_agent_detail(message: str) -> dict:
     return {"error_code": "name_matches_agent", "message": message}
 
 
-def is_sqlite_busy(exc: BaseException) -> bool:
-    """SQLITE_BUSY / SQLITE_BUSY_SNAPSHOT / "database is locked", however
-    the driver words it."""
-    text = str(exc).lower()
-    return "database is locked" in text or "busy" in text
-
-
 class RegistrationService:
     async def register(
         self, caller: OxydeUser, calling_key: OxydeAPIKey | None, req: AgentRegister,
@@ -182,19 +176,14 @@ class RegistrationService:
         """Get or create the identity, mint its key. Raises
         RegistrationRefused for anything the rules refuse.
 
-        Opens its own transaction and takes SQLite's writer lock as the
-        first statement, so concurrent registrations (a session's CLI,
-        its stdio MCP server and its subagents all register the same ref
-        at start) queue behind one another, and each sees the previous
+        Opens its own transaction, which has the database to itself
+        (app.db.write_queue), so concurrent registrations (a session's
+        CLI, its stdio MCP server and its subagents all register the same
+        ref at start) follow one another, and each sees the previous
         one's commit: the second finds the identity and takes the get
-        path, and the caps count what was just committed. Without the
-        lock a transaction that has already read cannot upgrade to a
-        writer once another has committed (SQLITE_BUSY_SNAPSHOT), which
-        was a 500 (CHT-1311/CHT-1411, the same reason as
-        IssueService._take_relation_write_lock)."""
+        path, and the caps count what was just committed."""
         if get_active_transaction() is not None:
-            # Inside a transaction that has already read, the lock cannot
-            # wait: it fails. See above.
+            # The retry below needs a transaction of its own.
             raise RuntimeError("RegistrationService.register must open its own transaction")
         try:
             return await self._register(caller, calling_key, req)
@@ -205,11 +194,10 @@ class RegistrationService:
             # now, so the second attempt takes the get path.
             return await self._register(caller, calling_key, req)
         except Exception as exc:
-            if not is_sqlite_busy(exc):
+            if not is_busy(exc):
                 raise
-            # The lock wait outlasted the pool's busy_timeout: retryable.
             refused = RegistrationRefused(
-                503, "registration_busy", "Another registration is in progress; retry shortly.",
+                503, "registration_busy", "The server is busy with other writes; retry shortly.",
                 retry_after_seconds=1,
             )
             refused.headers = {"Retry-After": "1"}
@@ -220,8 +208,6 @@ class RegistrationService:
     ) -> Registration:
         settings = get_settings()
         async with revoking():
-            # First statement: the database-wide writer lock (see register).
-            await execute_raw("UPDATE users SET can_register = can_register WHERE 0")
             team_id, project_id, holder_id = await self._authorize(caller, calling_key, req)
 
             existing = await self._find(team_id, req.external_ref)

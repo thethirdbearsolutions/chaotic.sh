@@ -28,7 +28,6 @@ from __future__ import annotations
 import functools
 
 from fastapi import HTTPException
-from oxyde import ManagerError
 from pydantic import ValidationError as PydanticValidationError
 
 from chaotic_mcp_tools import BackendError, Capabilities, ToolInputError, backend_error_payload
@@ -59,7 +58,6 @@ from app.schemas.user import UserUpdate
 from app.services.attachment_service import too_large
 from app.db.write_queue import BUSY_DETAIL, WriterBusy
 from app.services.project_service import ProjectService
-from app.services.registration_service import is_sqlite_busy
 
 
 def translate_http_exception(e: HTTPException) -> BackendError:
@@ -114,10 +112,8 @@ def _translated(api_fn):
                 raise translate_http_exception(e) from e
             except PydanticValidationError as e:
                 raise translate_validation_error(e) from e
-            except (WriterBusy, ManagerError) as e:
+            except WriterBusy as e:
                 # REST's 503 (app.main.busy_exception_handler).
-                if not is_sqlite_busy(e):
-                    raise
                 raise BackendError(None, 503, BUSY_DETAIL) from e
         wrapper.api_access = access
         wrapper.api_fn = None if isinstance(api_fn, Access) else api_fn

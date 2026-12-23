@@ -93,9 +93,11 @@ def _unhooked() -> RuntimeError:
 
 
 class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
-    """``oxyde.atomic()`` that runs on-commit callbacks (module docstring)."""
+    """``oxyde.atomic()`` that runs on-commit callbacks (module docstring).
+    ``wait`` is how long to stand in line to write (``write_queue.turn``)."""
 
-    def __init__(self, *, timeout: float | int | timedelta | None = None):
+    def __init__(self, *, timeout: float | int | timedelta | None = None, wait: float | None = None):
+        self._wait = wait
         self._inner = _oxyde_atomic(timeout=timeout)
         self._frame: _Frame | None = None
         self._token = None
@@ -122,14 +124,15 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
         if not await write_queue.is_sqlite():
             await self._inner.__aenter__()
             return
-        turn = write_queue.turn()
+        turn = write_queue.turn(self._wait)
         await turn.__aenter__()
         try:
             await self._inner.__aenter__()
             try:
                 # A write that changes nothing: BEGIN IMMEDIATE, which
                 # Oxyde cannot say.
-                await execute_raw("UPDATE users SET id = id WHERE 0")
+                with write_queue.busy_as_writer_busy():
+                    await execute_raw("UPDATE users SET id = id WHERE 0")
             except BaseException as exc:
                 await self._inner.__aexit__(type(exc), exc, exc.__traceback__)
                 raise
@@ -156,9 +159,11 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
             _dropped(frame.events)
             raise
         finally:
-            _frame.reset(self._token)
-            if self._turn is not None:
-                await self._turn.__aexit__()
+            try:
+                _frame.reset(self._token)
+            finally:  # never kept: every later write would wait for it
+                if self._turn is not None:
+                    await self._turn.__aexit__()
         if exc_type is None and not frame.rollback:
             if frame.events:
                 await _dispatch(frame.events)

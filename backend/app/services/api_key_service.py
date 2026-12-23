@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 
+from app.db import write_queue
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.schemas.api_key import APIKeyCreate
 from app.services.token_service import API_KEY_PREFIX, mint_secret
@@ -228,8 +229,13 @@ class APIKeyService:
         ):
             api_key.last_used_at = now
             update_fields.add("last_used_at")
-        if update_fields:
-            await api_key.save(update_fields=update_fields)
+        # Best effort: a caller who may only read must not wait in line, or
+        # be refused, for this (PR #742 review). A later call records it.
+        if update_fields and write_queue.idle():
+            try:
+                await api_key.save(update_fields=update_fields)
+            except write_queue.WriterBusy:
+                logger.warning("could not record use of API key %s", api_key.id, exc_info=True)
 
         return api_key
 

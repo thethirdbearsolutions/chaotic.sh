@@ -6,8 +6,9 @@ then has N agents, each with its own API key, write as fast as they can
 for a while: comments that mention one another, field updates, sub-issues
 created under a few shared epics, claims with their releases, closes, and
 document edits. The project has a claim and a close ritual, so a claim is
-refused, attested and thereby made, and a close is attested first. A few pollers read the project's activity feed beside them, as
-``chaotic await`` does.
+refused, attested and thereby made, and a close is attested first. A few
+pollers read the project's activity feed beside them, as ``chaotic await``
+does.
 
     cd backend && uv run python scripts/write_load.py                # without keys
     cd backend && uv run python scripts/write_load.py --keys         # as the CLI writes
