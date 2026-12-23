@@ -176,7 +176,13 @@ class RestBackend:
     async def _current_project(self) -> str | None:
         """The current project: what CHAOTIC_PROJECT names, which is
         looked up on first read (CHT-1950), else the configured one."""
-        return await self._call(_main().get_current_project)
+        try:
+            return await self._call(_main().get_current_project)
+        except ToolInputError as e:
+            # An agent may have no command line to run `project use` in.
+            if e.error_code == "stale_current_project":
+                raise ToolInputError(f"{e} Or pass `project` with one of this team's.", e.error_code) from e
+            raise
 
     async def _key_project(self) -> dict | None:
         """The project the configured key is confined to when it is a
