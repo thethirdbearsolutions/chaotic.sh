@@ -500,7 +500,7 @@ export function sortSprintsByAttention(sprintData) {
     const rank = ({ sprint }) => {
         const b = describeSprintBudget(sprint);
         if (sprint.limbo) return [0, 0];
-        if (b.overBudget) return [1, -(b.spent - b.budget)];
+        if (b.overBudget) return [1, -b.overBy];
         if (b.hasBudget) return [2, -b.pct];
         return [3, -b.spent];
     };
@@ -518,8 +518,8 @@ function sprintDaysRunning(sprint) {
 
 function sprintBudgetHeadline(b) {
     if (!b.hasBudget) return `<strong>${b.spent}</strong> pts spent <span class="sprint-focus-muted">· no budget</span>`;
-    if (b.overBudget) return `<strong>${b.spent - b.budget}</strong> pts over budget <span class="sprint-focus-muted">· ${b.spent}/${b.budget}</span>`;
-    return `<strong>${b.budget - b.spent}</strong> pts left <span class="sprint-focus-muted">· ${b.spent}/${b.budget}</span>`;
+    if (b.overBudget) return `<strong>${b.overBy}</strong> pts over budget <span class="sprint-focus-muted">· ${b.spent}/${b.budget}</span>`;
+    return `<strong>${b.left}</strong> pts left <span class="sprint-focus-muted">· ${b.spent}/${b.budget}</span>`;
 }
 
 function sprintStateBadge(sprint, b) {

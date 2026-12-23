@@ -37,7 +37,10 @@ class OxydeSprint(Model):
     def in_arrears(self) -> bool:
         ...
     @property
-    def remaining_budget(self) -> int | None:
+    def arrears_by(self) -> int:
+        ...
+    @property
+    def points_remaining(self) -> int | None:
         ...
     objects: ClassVar["OxydeSprintManager"]
 
