@@ -221,8 +221,7 @@ class IssueUpdateResponse(IssueResponse):
     awaiting_approval: list[str] | None = None
 
 
-# How many tickets one POST /issues/batch may change: they are one
-# transaction, and every other writer waits for it (CHT-2551).
+# How many changes one POST /issues/batch may hold (CHT-2551).
 MAX_BATCH_CHANGES = 50
 
 
@@ -231,19 +230,15 @@ class IssueChange(BaseModel):
 
     issue_id: str
     update: IssueUpdate
+    # As that PATCH's Idempotency-Key, and the same key: sent again, alone
+    # or in another batch, it is answered as the first time.
+    key: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[\x21-\x7E]+$")
 
 
 class IssueBatchRequest(BaseModel):
     """POST /issues/batch (CHT-2551)."""
 
     changes: list[IssueChange] = Field(min_length=1, max_length=MAX_BATCH_CHANGES)
-
-    @field_validator("changes")
-    @classmethod
-    def _each_ticket_once(cls, changes):
-        if len({c.issue_id for c in changes}) != len(changes):
-            raise ValueError("Name each ticket once")
-        return changes
 
 
 class ApiError(BaseModel):

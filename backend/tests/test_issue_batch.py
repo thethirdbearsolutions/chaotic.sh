@@ -1,5 +1,6 @@
 """POST /issues/batch (CHT-2551): many tickets in one call, each change
 saved or refused by itself, as PATCH /issues/{id} would."""
+import asyncio
 from unittest.mock import patch as mock_patch
 
 import pytest
@@ -25,10 +26,11 @@ def make(client, auth_headers, test_project):
     return _make
 
 
-async def send(client, headers, *changes, key=None):
-    if key:
-        headers = {**headers, "Idempotency-Key": key}
-    body = {"changes": [{"issue_id": i, "update": update} for i, update in changes]}
+async def send(client, headers, *changes):
+    """Each change: (ticket, update) or (ticket, update, key)."""
+    body = {"changes": [
+        {"issue_id": i, "update": update, **({"key": key[0]} if key else {})} for i, update, *key in changes
+    ]}
     return await client.post("/api/issues/batch", json=body, headers=headers)
 
 
@@ -89,38 +91,105 @@ async def test_a_refused_close_still_asks_for_its_approval(client, agent_headers
     assert await OxydeTicketLimbo.objects.filter(issue_id=a["id"], cleared_at=None).count() == 1
 
 
-async def test_a_resend_with_a_key_gets_the_same_answers(client, auth_headers, make):
+async def test_a_change_resent_with_its_key_in_any_batch_is_answered_as_before(client, auth_headers, make):
+    a, b, c = await make(3)
+    changes = [
+        (a["id"], {"title": "New", "expect": {"title": "T0"}}, "k-a"),
+        (b["id"], {"assignee_id": "nobody"}, "k-b"),
+        (c["id"], {"priority": "high"}, "k-c"),
+    ]
+    first = (await send(client, auth_headers, *changes)).json()["results"]
+    assert [x["saved"] for x in first] == [True, False, True]
+    await client.patch(f"/api/issues/{c['id']}", json={"priority": "low"}, headers=auth_headers)
+
+    assert (await send(client, auth_headers, changes[2], changes[1])).json()["results"] == [first[2], first[1]]
+    assert (await send(client, auth_headers, changes[0])).json()["results"] == [first[0]]
+    assert (await OxydeIssue.objects.get(id=c["id"])).priority.value == "low"  # not done again
+
+
+async def test_a_key_is_the_same_key_on_a_patch(client, auth_headers, make):
     a, b = await make(2)
-    changes = [(a["id"], {"title": "New", "expect": {"title": "T0"}}), (b["id"], {"title": "x", "expect": {"title": "Old"}})]
-    first = await send(client, auth_headers, *changes, key="k-1")
-    again = await send(client, auth_headers, *changes, key="k-1")
-    assert [x["saved"] for x in first.json()["results"]] == [True, False]
-    assert again.json() == first.json()
-    # With a new key it is asked again.
-    assert [x["saved"] for x in (await send(client, auth_headers, *changes, key="k-2")).json()["results"]] == [False, False]
+
+    async def alone(issue, key, body):
+        return await client.patch(
+            f"/api/issues/{issue['id']}", content=body, headers={**auth_headers, "Idempotency-Key": key, "Content-Type": "application/json"})
+
+    [batched] = (await send(client, auth_headers, (a["id"], {"title": "Né", "estimate": 2}, "k-a"))).json()["results"]
+    again = await alone(a, "k-a", '{"estimate":2,"title":"Né"}')
+    assert (again.json(), again.headers["Idempotent-Replayed"]) == (batched["issue"], "true")
+
+    first = await alone(b, "k-b", '{"title": "New"}')
+    [replayed] = (await send(client, auth_headers, (b["id"], {"title": "New"}, "k-b"))).json()["results"]
+    assert replayed["issue"] == first.json()
+
+    # For another change it is refused, and nothing else is.
+    results = (await send(
+        client, auth_headers, (b["id"], {"title": "Other"}, "k-b"), (a["id"], {"title": "Last"}, "k-c"))).json()["results"]
+    assert [x["error"] and x["error"]["error_code"] for x in results] == ["idempotency_key_reused", None]
 
 
-@pytest.mark.parametrize("key", [None, "k-1"])
-async def test_a_failure_on_the_way_saves_and_announces_none(client, auth_headers, make, key):
-    from app.api import issues
+async def test_a_refusal_of_the_moment_is_asked_again(client, auth_headers, make):
+    [a] = await make(1)
+    change = (a["id"], {"title": "Mine", "expect": {"title": "Theirs"}}, "k-1")
+    assert (await send(client, auth_headers, change)).json()["results"][0]["error"]["error_code"] == "changed_since"
+    await client.patch(f"/api/issues/{a['id']}", json={"title": "Theirs"}, headers=auth_headers)
+    assert (await send(client, auth_headers, change)).json()["results"][0]["saved"] is True
+
+
+async def test_a_refused_close_with_a_key_still_asks(client, agent_headers, make, gate_close_ritual):
+    [a] = await make(1)
+    [refused] = (await send(client, agent_headers, (a["id"], {"status": "done"}, "k-1"))).json()["results"]
+    assert refused["error"]["error_code"] == "ticket_rituals_pending"
+    assert await OxydeTicketLimbo.objects.filter(issue_id=a["id"], cleared_at=None).count() == 1
+
+
+@pytest.mark.parametrize("key", [[], ["k-1"]])
+async def test_one_that_fails_saves_nothing_of_itself_and_can_be_sent_again(client, auth_headers, make, key):
     from app.websocket import manager
 
-    a, b = await make(2)
-    original, sent = issues.update_issue, []
-
-    async def fails_on_b(issue_id, *args):
-        if issue_id == b["id"]:
-            raise RuntimeError("no")
-        return await original(issue_id, *args)
-
+    a, b, c = await make(3)
+    sent = []
+    changes = [(a["id"], {"title": "New"}), (b["id"], {"title": "Fails"}, *key), (c["id"], {"title": "New"})]
     with (
-        mock_patch.object(manager, "_send_to_team", side_effect=lambda *a: sent.append(a)),
-        mock_patch.object(issues, "update_issue", fails_on_b),
-        pytest.raises(RuntimeError),
+        mock_patch.object(manager, "_send_to_team", side_effect=lambda _t, m: sent.append(m["data"].get("title"))),
+        mock_patch("app.api.issues.broadcast_activity_event", side_effect=[None, RuntimeError("no"), None]),
     ):
-        await send(client, auth_headers, (a["id"], {"title": "New"}), (b["id"], {"title": "New"}), key=key)
-    assert sent == []
-    assert (await OxydeIssue.objects.get(id=a["id"])).title == "T0"
+        results = (await send(client, auth_headers, *changes)).json()["results"]
+    assert [(x["saved"], x["status"]) for x in results] == [(True, 200), (False, 500), (True, 200)]
+    assert results[1]["error"]["error_code"] == "unexpected"
+    assert (await OxydeIssue.objects.get(id=b["id"])).title == "T1"
+    assert "Fails" not in sent
+    assert (await send(client, auth_headers, changes[1])).json()["results"][0]["saved"] is True
+
+
+async def test_a_busy_server_is_asked_once(client, auth_headers, make):
+    """The rest would each wait as long, and be told the same."""
+    from app.api import issues
+    from app.db.write_queue import WriterBusy
+
+    a, b, c = await make(3)
+    with mock_patch.object(issues, "update_issue", create=False) as asked:
+        asked.side_effect = [await issues_answer(client, auth_headers, a), WriterBusy("busy")]
+        results = (await send(client, auth_headers, *((t["id"], {"title": "New"}, t["id"]) for t in (a, b, c)))).json()["results"]
+    assert asked.call_count == 2
+    assert [(x["saved"], x["status"]) for x in results] == [(True, 200), (False, 503), (False, 503)]
+    assert results[2]["error"]["error_code"] == "server_busy"
+    assert (await send(client, auth_headers, (b["id"], {"title": "New"}, b["id"]))).json()["results"][0]["saved"] is True
+
+
+async def issues_answer(client, headers, issue):
+    from app.schemas.issue import IssueUpdateResponse
+
+    return IssueUpdateResponse(**(await client.get(f"/api/issues/{issue['id']}", headers=headers)).json())
+
+
+async def test_the_same_change_twice_at_once_is_done_once(client, auth_headers, make, pool_of_four):
+    [a] = await make(1)
+    change = (a["id"], {"title": "New", "expect": {"title": "T0"}}, "k-1")
+    answers = await asyncio.gather(*(send(client, auth_headers, change) for _ in range(3)))
+    results = [r.json()["results"] for r in answers]
+    assert results[0][0]["saved"] is True
+    assert results[1] == results[2] == results[0]
 
 
 async def test_each_saved_ticket_is_announced_once(client, auth_headers, make):
@@ -142,7 +211,7 @@ async def test_each_saved_ticket_is_announced_once(client, auth_headers, make):
 async def test_what_is_refused_whole(client, auth_headers, make):
     [a] = await make(1)
     for changes in (
-        [], [(a["id"], {"title": "New"})] * 2, [(a["id"], {"title": "New"}), ("x", {"title": ""})],
+        [], [(a["id"], {"title": "New"}), ("x", {"title": ""})], [(a["id"], {"title": "New"}, "has space")],
         [(str(n), {}) for n in range(MAX_BATCH_CHANGES + 1)],
     ):
         assert (await send(client, auth_headers, *changes)).status_code == 422

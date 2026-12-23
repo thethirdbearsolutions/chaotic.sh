@@ -53,7 +53,7 @@ _NOT_API_FUNCTIONS = {"deps", "errors", "visibility"}
 # Idempotency-Key endpoint marker and its test (CHT-1621). A decorator
 # returns the function it was given, not a schema. Anything else public
 # in their module is checked like the rest of app/api.
-_PLUMBING = {("idempotency", "idempotent"), ("idempotency", "is_idempotent")}
+_PLUMBING = {("idempotency", "idempotent"), ("idempotency", "is_idempotent"), ("idempotency", "do_once")}
 
 
 def _route_decorated(node: ast.AST) -> bool:

@@ -239,23 +239,25 @@ def _valid_key(key: str) -> bool:
 
 async def _fingerprint(request: Request) -> str:
     """What a resend must match: method, path, query, the interactive
-    signal and the body. A JSON body is compared by value, so key order
-    and spacing do not matter."""
+    signal and the body."""
     body = await request.body()
     try:
-        canonical = (
-            json.dumps(json.loads(body), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-            if body
-            else b""
-        )
+        body = json.loads(body) if body else body
     except ValueError:  # not JSON (UnicodeDecodeError included): the bytes as sent
-        canonical = body
+        pass
+    return _digest(request, request.method, request.url.path, request.url.query, body)
+
+
+def _digest(request: Request, method: str, path: str, query: str, body) -> str:
+    """``body`` is the bytes as sent, or parsed JSON, which is compared by
+    value, so key order and spacing do not matter."""
+    if not isinstance(body, bytes):
+        body = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     digest = hashlib.sha256()
-    parts = (request.method, request.url.path, request.url.query, request.headers.get(INTERACTIVE_HEADER, ""))
-    for part in parts:
+    for part in (method, path, query, request.headers.get(INTERACTIVE_HEADER, "")):
         digest.update(part.encode("utf-8"))
         digest.update(b"\0")
-    digest.update(canonical)
+    digest.update(body)
     return digest.hexdigest()
 
 
@@ -350,6 +352,20 @@ async def _answer(claim: _Claim, *, status_code: int, refused: bool, body: str |
         raise _ClaimLost(claim.token)
 
 
+async def _settle_refusal(claim: _Claim, exc: HTTPException) -> None:
+    """Store a refusal that says something of the request, or drop the
+    claim for one that says something of the moment. Inside the write's
+    transaction: what it wrote before it was refused commits with this."""
+    if _stored(exc.status_code):
+        await _answer(
+            claim, status_code=exc.status_code, refused=True,
+            body=json.dumps(jsonable_encoder(exc.detail)), headers=dict(exc.headers or {}),
+        )
+    elif not await _release(claim):
+        # Taken over: what this request wrote must not commit.
+        raise _ClaimLost(claim.token) from exc
+
+
 async def _release(claim: _Claim) -> bool:
     """Drop this request's claim (a resend is then a fresh attempt).
     False when it was no longer this request's."""
@@ -434,14 +450,7 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
             except HTTPException as exc:
                 if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
                     raise
-                if _stored(exc.status_code):
-                    await _answer(
-                        claim, status_code=exc.status_code, refused=True,
-                        body=json.dumps(jsonable_encoder(exc.detail)), headers=dict(exc.headers or {}),
-                    )
-                elif not await _release(claim):
-                    # Taken over: what this request wrote must not commit.
-                    raise _ClaimLost(claim.token) from exc
+                await _settle_refusal(claim, exc)
                 refusal = exc
             else:
                 response: Response | None = getattr(request.state, _RESPONSE, None)
@@ -466,6 +475,43 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
         raise
     if refusal is not None:
         raise refusal
+
+
+async def do_once(request: Request, user_id: str, key: str | None, *, method: str, path: str, body, do) -> dict:
+    """One write among several in a request (POST /issues/batch,
+    CHT-2551), done by ``do`` and answered as ``method path`` with
+    ``body`` would be, which sent by itself under the same key is the
+    same write. Returns the answer's JSON, or raises its refusal.
+
+    One transaction holds all of it, the claim too, so it stands in line
+    once: nobody sees the claim unanswered, and a failure or a
+    cancellation leaves nothing to release. A resend at the same moment
+    waits its turn and then finds the answer."""
+    refusal: HTTPException | None = None
+    try:
+        async with atomic():
+            claim = _Claim(user_id, key, str(uuid.uuid4())) if key is not None else None
+            if claim is not None:
+                await _take(claim, method, path, _digest(request, method, path, "", body))
+            try:
+                answer = (await do()).model_dump(mode="json")
+            except HTTPException as exc:
+                if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                    raise
+                if claim is not None:
+                    await _settle_refusal(claim, exc)
+                refusal = exc
+            else:
+                if claim is not None:
+                    await _answer(
+                        claim, status_code=status.HTTP_200_OK, refused=False,
+                        body=json.dumps(answer), headers={"content-type": "application/json"},
+                    )
+    except _Replay as replay:
+        return json.loads(replay.response().body)  # or raises the refusal kept
+    if refusal is not None:
+        raise refusal
+    return answer
 
 
 class IdempotentRoute(APIRoute):

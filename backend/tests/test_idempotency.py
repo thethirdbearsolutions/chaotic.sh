@@ -80,7 +80,6 @@ EXPECTED_ROUTES = {
     ("POST", "/api/rituals/{ritual_id}/attest-issue/{issue_id}"),
     ("POST", "/api/sprints/{sprint_id}/close"),
     ("POST", "/api/documents/{document_id}/comments"),
-    ("POST", "/api/issues/batch"),
 }
 
 
