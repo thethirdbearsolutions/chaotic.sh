@@ -319,10 +319,10 @@ async def test_rejecting_a_claim_that_went_ahead_undoes_it(world, how):
     assert (found[0], found[-1]) == (False, True)
 
 
-async def _answered_then_stopped(world, ritual, status, **fields):
+async def _answered_then_stopped(world, ritual, target, **fields):
     """A ticket whose last answer was saved, and the server stopped there."""
     issue = await world.ticket(**fields)
-    await world.ask(issue, status)
+    await world.ask(issue, target)
     with pytest.MonkeyPatch.context() as patch:
         async def stop(*_a, **_k):
             raise Stopped
