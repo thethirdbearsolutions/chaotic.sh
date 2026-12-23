@@ -2,6 +2,7 @@
 from datetime import datetime
 from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.schemas.partial import PartialUpdate
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType, IssueRelationType
 from app.schemas.authorship import name_deleted_author
 from app.schemas.principal import HasPrincipals, PrincipalSummary
@@ -37,8 +38,10 @@ class IssueCreate(BaseModel):
     label_ids: list[str] = []
 
 
-class IssueUpdate(BaseModel):
+class IssueUpdate(PartialUpdate):
     """Schema for updating an issue."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({"title", "status", "priority", "issue_type"})
 
     title: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = None
@@ -248,8 +251,10 @@ class LabelCreate(BaseModel):
     description: str | None = None
 
 
-class LabelUpdate(BaseModel):
+class LabelUpdate(PartialUpdate):
     """Schema for updating a label."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({"name", "color"})
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     color: str | None = None
