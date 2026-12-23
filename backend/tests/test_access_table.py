@@ -49,6 +49,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.document import OxydeDocumentIssue
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueRelation
 from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeam, OxydeTeamInvitation, OxydeTeamMember
@@ -230,7 +231,7 @@ WRITES_NOTHING = {
 # a read: that is most of the run time. ``sprint_current`` and its route
 # make a project's first sprints, so they count as writes.
 READING_TOOLS = {
-    "issue_list", "issue_ready", "issue_view", "issue_relations", "issue_revision", "issue_revisions",
+    "owner_list", "owner_for", "issue_list", "issue_ready", "issue_view", "issue_relations", "issue_revision", "issue_revisions",
     "activity_recent", "doc_list", "doc_view", "doc_revision", "doc_revisions", "project_list", "label_list",
     "team_roster", "team_member", "inbox_list", "sprint_list", "sprint_transactions", "ritual_list",
     "ritual_pending", "server_info",
@@ -290,6 +291,8 @@ async def table_world(db, tmp_path, monkeypatch):
         "TA": await _team_rows(team_a, author, "A Bot"),
         "TB": await _team_rows(team_b, outsider, "B Bot"),
     }
+    for project, person in ((proj, author), (sib, author), (qqq, outsider)):
+        await OxydeProjectOwner.objects.create(project_id=project.id, user_id=person.id, rule="Tests")
     artifacts = await _artifact_rituals(proj)
     second = await OxydeIssue.objects.get(identifier="PROJ-2")
     more, attested = await _ritual_states(proj, second, author)
