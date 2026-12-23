@@ -37,6 +37,7 @@
         "estimate",
         "assignee_name",
         "assignee",
+        "owner_name",
         "sprint_name",
         "parent_identifier",
         "labels",
@@ -701,7 +702,7 @@
       }
     },
     "issue_create": {
-      "description": "Create a new issue (optionally as a sub-issue of `parent`).\n\n`warnings` says when the estimate is off the project's scale (it is\nstored anyway) or an @handle in the description reached nobody.",
+      "description": "Create a new issue (optionally as a sub-issue of `parent`).\n\n`warnings` says when the estimate is off the project's scale (it is\nstored anyway) or an @handle in the description reached nobody. Without\n`owner`, `suggested_owner` says whose part the paths it names are in.",
       "inputSchema": {
         "properties": {
           "assignee": {
@@ -748,6 +749,19 @@
             "description": "Issue type. One of: task, bug, feature, chore, docs, tech_debt, refactor, epic (aliases accepted, e.g. 'feat').",
             "title": "Issue Type",
             "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whose part of the project it is, in whose queue it shows: 'me', a name from owner_list, or 'nobody'. Not the assignee, whose move it is now.",
+            "title": "Owner"
           },
           "parent": {
             "anyOf": [
@@ -1047,7 +1061,7 @@
               }
             ],
             "default": null,
-            "description": "A query, ANDed with the other filters. Clauses are `field op values`, space-separated and ANDed; `or` binds looser; parentheses nest. Ops: = (any of, comma-separated), != (none of), ~= contains, !~= does not contain, ^= begins with; an empty value means empty (`sprint=`), `a..b`/`a..`/`..b` is a range for estimate and dates. Fields: status, priority, type, assignee, creator, project, sprint, label, estimate, parent, blocks, blocked_by, related, identifier, created, updated, completed, due, title, text (blocks=CHT-1: issues that block CHT-1). Dates take YYYY-MM-DD, today, or -7d/-2w/-12h. A name that matches nothing (label, person, sprint, issue) is an error, not an empty list. Examples: `status=todo,in_progress priority!=low`, `assignee=me or assignee=`, `label=bug estimate=3..`, `created=-7d..`, `title~=\"login page\"`. sort_by/order still apply.",
+            "description": "A query, ANDed with the other filters. Clauses are `field op values`, space-separated and ANDed; `or` binds looser; parentheses nest. Ops: = (any of, comma-separated), != (none of), ~= contains, !~= does not contain, ^= begins with; an empty value means empty (`sprint=`), `a..b`/`a..`/`..b` is a range for estimate and dates. Fields: status, priority, type, assignee, owner (whose part it is; `owner=` for nobody's), creator, project, sprint, label, estimate, parent, blocks, blocked_by, related, identifier, created, updated, completed, due, title, text (blocks=CHT-1: issues that block CHT-1). Dates take YYYY-MM-DD, today, or -7d/-2w/-12h. A name that matches nothing (label, person, sprint, issue) is an error, not an empty list. Examples: `status=todo,in_progress priority!=low`, `assignee=me or assignee=`, `label=bug estimate=3..`, `created=-7d..`, `title~=\"login page\"`. sort_by/order still apply.",
             "title": "Where"
           }
         },
@@ -1394,6 +1408,19 @@
             "description": "Detach this issue from its parent. Cannot be combined with `parent`.",
             "title": "No Parent",
             "type": "boolean"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whose part of the project it is, in whose queue it shows: 'me', a name from owner_list, or 'nobody'. Not the assignee, whose move it is now.",
+            "title": "Owner"
           },
           "parent": {
             "anyOf": [

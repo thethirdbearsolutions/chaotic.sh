@@ -36,7 +36,7 @@ import kotlinx.serialization.encoding.Encoder
 /**
  * A field a filter row can test (``FIELDS`` says how).
  *
- * Values: status,priority,type,assignee,creator,project,sprint,label,estimate,parent,blocks,blocked_by,related,identifier,created,updated,completed,due,title,text,unknown_default_open_api
+ * Values: status,priority,type,assignee,creator,owner,project,sprint,label,estimate,parent,blocks,blocked_by,related,identifier,created,updated,completed,due,title,text,unknown_default_open_api
  */
 @Serializable(with = QueryFieldSerializer::class)
 enum class QueryField(val value: kotlin.String) {
@@ -55,6 +55,9 @@ enum class QueryField(val value: kotlin.String) {
 
     @SerialName(value = "creator")
     creator("creator"),
+
+    @SerialName(value = "owner")
+    owner("owner"),
 
     @SerialName(value = "project")
     project("project"),

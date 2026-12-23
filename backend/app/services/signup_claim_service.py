@@ -113,6 +113,7 @@ logger = logging.getLogger(__name__)
 # covered without a change here). ``tests/test_signup_claim.py`` fails
 # when the schema gains a user-like column that is in neither.
 NON_FK_REFERENCES: tuple[tuple[str, str], ...] = (
+    ("issues", "owner_id"),  # whose part of the project it is (CHT-2457)
     ("inbox_entries", "recipient_user_id"),
     ("inbox_entries", "source_user_id"),
     ("inbox_entries", "handle_user_id"),  # whose @handle a notice is about (CHT-1778)

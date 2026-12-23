@@ -1171,6 +1171,23 @@ run it on every push. Pass the whole change each time.
 - **A file nobody looks after** is listed, and fails nothing. To make it
   fail: `chaotic project update --require-owners`, and `owner tell` exits 1.
 
+Tickets find their owner too (CHT-2457):
+
+```bash
+chaotic issue create "Mentions arrive twice" --owner Ada    # in Ada's queue
+chaotic issue update ENG-41 --owner nobody                  # or take it out
+chaotic issue list --owner me                               # an owner's queue
+chaotic issue list --owner nobody                           # tickets in nobody's part
+```
+
+Over MCP it is `owner` on `issue_create` and `issue_update`, and `owner=me`
+or `owner=` in the `where` of `issue_list`. The owner is whose part of the
+project a ticket is in; the assignee is whose move it is now. Filing one
+that names files, such as `src/inbox/send.py`, without an owner tells you
+whose part they are in, and leaves the choice to you. `chaotic wake` lists
+an owner's queue, apart from its own tickets. Giving somebody a ticket this
+way tells them nothing until they look.
+
 How the parts work:
 
 - **Paths** start at the top of the repository and name a file, a folder

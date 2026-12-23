@@ -1942,6 +1942,7 @@ class IssueService:
                         issue_type=issue_in.issue_type,
                         estimate=issue_in.estimate,
                         assignee_id=issue_in.assignee_id,
+                        owner_id=issue_in.owner_id,
                         creator_id=creator_id,
                         sprint_id=issue_in.sprint_id,
                         parent_id=issue_in.parent_id,

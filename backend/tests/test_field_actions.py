@@ -245,7 +245,7 @@ def test_every_issue_create_field_has_a_rule():
     # Fields create_issue maps beyond issue.create; the rest are part of it.
     assert set(IssueCreate.model_fields) == {
         "title", "description", "priority", "issue_type", "estimate", "parent_id", "due_date",
-        "status", "assignee_id", "sprint_id", "label_ids",
+        "status", "assignee_id", "sprint_id", "label_ids", "owner_id",
     }
 
 

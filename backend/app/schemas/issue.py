@@ -32,6 +32,7 @@ class IssueCreate(BaseModel):
     issue_type: IssueType = IssueType.TASK
     estimate: int | None = Field(None, ge=0, le=100)
     assignee_id: str | None = None
+    owner_id: str | None = None  # whose part it is: someone who looks after one (CHT-2457)
     sprint_id: str | None = None
     parent_id: str | None = None
     due_date: datetime | None = None
@@ -50,6 +51,7 @@ class IssueUpdate(PartialUpdate):
     issue_type: IssueType | None = None
     estimate: int | None = Field(None, ge=0, le=100)
     assignee_id: str | None = None
+    owner_id: str | None = None  # whose part it is: someone who looks after one (CHT-2457)
     sprint_id: str | None = None
     parent_id: str | None = None
     due_date: datetime | None = None
@@ -82,7 +84,7 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
 
     web_link_issue: ClassVar[str | None] = "identifier"
     web_link_document: ClassVar[str | None] = None
-    principal_fields: ClassVar[dict[str, str]] = {"creator": "creator_id", "assignee": "assignee_id"}
+    principal_fields: ClassVar[dict[str, str]] = {"creator": "creator_id", "assignee": "assignee_id", "owner": "owner_id"}
 
     id: str
     project_id: str
@@ -96,6 +98,7 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     issue_type: IssueType
     estimate: int | None
     assignee_id: str | None
+    owner_id: str | None = None
     creator_id: str | None  # None: author deleted (CHT-1427)
     creator_name: str | None = None
     sprint_id: str | None
@@ -105,12 +108,14 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     # handed a model a UUID it had no tool to look up. Populated by
     # app.api.issues.issues_to_responses (batched); None when unset.
     assignee_name: str | None = None
+    owner_name: str | None = None
     sprint_name: str | None = None
     parent_identifier: str | None = None
     project_key: str | None = None
     # Who, as a person or an agent (CHT-1500); see app.schemas.principal.
     creator: PrincipalSummary | None = None
     assignee: PrincipalSummary | None = None
+    owner: PrincipalSummary | None = None  # whose part it is (CHT-2457)
     due_date: DateTimeUTC | None
     completed_at: DateTimeUTC | None
     lease_expires_at: DateTimeUTC | None = None

@@ -46,6 +46,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param issueType 
  * @param estimate 
  * @param assigneeId 
+ * @param ownerId 
  * @param sprintId 
  * @param parentId 
  * @param dueDate 
@@ -78,6 +79,9 @@ data class IssueUpdate (
 
     @SerialName(value = "assignee_id")
     val assigneeId: kotlin.String? = null,
+
+    @SerialName(value = "owner_id")
+    val ownerId: kotlin.String? = null,
 
     @SerialName(value = "sprint_id")
     val sprintId: kotlin.String? = null,

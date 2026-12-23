@@ -67,6 +67,11 @@ class OwnerService:
         """Whether they had a part."""
         return bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
 
+    async def is_here(self, project, user_id: str) -> bool:
+        """Whether they have a part of the project and are here to keep it."""
+        row = await self._row(project.id, user_id)
+        return row is not None and (await self._responses([project], [row]))[0].here
+
     async def tell(self, actor, issue, project, change: ChangedFiles) -> OwnersTold:
         """Tell the owners whose files a change touches (CHT-2455): one
         line for each in their inbox, about the ticket it is for.

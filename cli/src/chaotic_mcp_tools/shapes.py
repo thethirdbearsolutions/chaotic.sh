@@ -21,7 +21,7 @@ from __future__ import annotations
 # agent and, for an agent, whose.
 COMPACT_ISSUE_FIELDS = (
     "identifier", "url", "title", "status", "priority", "issue_type", "estimate",
-    "assignee_name", "assignee", "sprint_name", "parent_identifier", "labels", "updated_at",
+    "assignee_name", "assignee", "owner_name", "sprint_name", "parent_identifier", "labels", "updated_at",
 )
 COMPACT_DOCUMENT_FIELDS = (
     "id", "url", "title", "icon", "project_id", "sprint_id", "author_name", "author", "labels", "updated_at",

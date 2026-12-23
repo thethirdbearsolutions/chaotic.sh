@@ -295,7 +295,7 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
     order_text = None
     if sort_by.lower() == "random":
         if ctx.get_parameter_source("sort_by") is not ParameterSource.DEFAULT:
-            raise click.UsageError("--sort random cannot be combined with --where")
+            raise click.UsageError("--sort random cannot be combined with --where or --owner")
     else:
         order_text = ("-" if order.lower() == "desc" else "") + sort_by.lower()
 
@@ -337,6 +337,56 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
         m, result["issues"], all_projects=all_projects, project_id=project_id,
         team_id=team_id, limit=limit, skip=skip, total=result["total"],
     )
+
+
+def _owner_id(m, project_id: str, owner: str) -> str | None:
+    """Whom `--owner` names among those who look after part of the project
+    (CHT-2457); None for 'nobody'."""
+    from chaotic_mcp_tools.owners import owner_named
+
+    if owner.strip().casefold() == "nobody":
+        return None
+    owners, me = _client().get_owners(project_id), _client().get_me()["id"]
+    try:
+        return owner_named(owners, owner, me)["user_id"]
+    except ValueError as e:
+        # A handle or an email, which the list of owners does not carry.
+        try:
+            return owner_named(owners, m.resolve_assignee_id(owner), me)["user_id"]
+        except (click.ClickException, m.APIError, ValueError):
+            raise click.ClickException(str(e)) from e
+
+
+def _warn_lost_owner(iss: dict, owner_id: str | None) -> None:
+    """An older server drops the field it does not know, and answers success."""
+    if owner_id and "owner_id" not in iss:
+        console.print("[yellow]Whose part it is was not kept: this server is too old for --owner.[/yellow]")
+
+
+def _suggest_owner(project_id: str, iss: dict, *texts: str | None) -> None:
+    """Say whose part the paths a new ticket names are in (CHT-2457). The
+    ticket is filed already, so nothing here may fail it."""
+    from chaotic_mcp_tools.owners import named_in, suggest
+
+    if not named_in("\n".join(t for t in texts if t)):
+        return
+    try:
+        found = suggest(_client().get_owners(project_id), *texts)
+    except Exception:
+        return
+    if not found:
+        return
+    iss["suggested_owner"] = found
+    for row in found["owners"]:
+        console.print(f"[dim]{esc(row['name'])} looks after {esc(', '.join(row['paths'][:3]))}"
+                      f"{' and more' if len(row['paths']) > 3 else ''}.[/dim]", soft_wrap=True)
+    if found["owners"]:
+        import shlex
+        console.print(f"[dim]  To put it in their queue: chaotic issue update {esc(iss['identifier'])} "
+                      f"--owner {esc(shlex.quote(found['owners'][0]['name']))}[/dim]", soft_wrap=True)
+    else:
+        console.print(f"[dim]Nobody looks after {esc(', '.join(found['nobody'][:3]))}"
+                      f"{' and more' if len(found['nobody']) > 3 else ''}.[/dim]", soft_wrap=True)
 
 
 def _once_each(names) -> list[str]:
@@ -453,6 +503,7 @@ def register(cli):
     @click.option("--exclude-type", "exclude_issue_type", help="Exclude issues with these types. Comma-separated for multiple.")
     @click.option("--exclude-assignee", "exclude_assignee", help="Exclude issues assigned to this user ('me', a name, user ID, or 'unassigned'). Comma-separated for multiple.")
     @click.option("--assignee", help="Filter by assignee ('me', a name, or user ID)")
+    @click.option("--owner", help="Filter by whose part of the project it is ('me', a name, or 'nobody')")
     @click.option("--search", help="Search in title, description, and identifier.")
     @click.option("--where", "-w", "where", multiple=True, metavar="QUERY", help="Filter with a query (repeatable; all must match, and so must any other filter flag). Syntax above.")
     @click.option("--limit", "-n", type=int, default=50, help="Maximum number of issues to show (default: 50)")
@@ -462,7 +513,7 @@ def register(cli):
     @click.option("--all-projects", "all_projects", is_flag=True, help="List issues across all projects in the team (adds a Project column)")
     @_main().require_team
     @_main().handle_error
-    def issue_list(status, priority, sprint, no_sprint, epic, label, exclude_label, exclude_status, exclude_priority, exclude_issue_type, exclude_assignee, assignee, search, where, limit, skip, sort_by, order, all_projects):
+    def issue_list(status, priority, sprint, no_sprint, epic, label, exclude_label, exclude_status, exclude_priority, exclude_issue_type, exclude_assignee, assignee, owner, search, where, limit, skip, sort_by, order, all_projects):
         """List issues in current project (or team-wide with --all-projects).
 
         \b
@@ -477,7 +528,7 @@ def register(cli):
           f=   (no value) is empty; f!= is set  sprint=   assignee!=
           ..   range (estimate, dates)         estimate=3..8  created=-7d..
         \b
-        Fields: status priority type assignee creator project sprint
+        Fields: status priority type assignee owner creator project sprint
         label estimate parent identifier created updated completed due
         title text. People: me, a name, an email or an id. Sprints: a
         name, an id or current. Dates: YYYY-MM-DD, today, yesterday,
@@ -493,6 +544,12 @@ def register(cli):
         Reference: docs/issue-query.md.
         """
         m = _main()
+        if owner:
+            import json
+
+            # Quoted, so that a name is one value whatever is in it.
+            who = "" if owner.strip().casefold() == "nobody" else json.dumps(owner.strip(), ensure_ascii=False)
+            where = (*where, f"owner={who}")
         if where:
             return _issue_query(
                 m, where=where, status=status, priority=priority, sprint=sprint,
@@ -843,10 +900,11 @@ def register(cli):
     @click.option("--blocked-by", "blocked_by", multiple=True, help="Issue identifier(s) that block this issue (can be used multiple times)")
     @click.option("--relates-to", "relates_to", multiple=True, help="Related issue identifier(s) (can be used multiple times)")
     @click.option("--assignee", help="Assign the new issue: 'me', a user/agent ID, or a name/email ('unassigned' for none, the default)")
+    @click.option("--owner", help="Whose part of the project it is: 'me' or a name from `chaotic owner list`")
     @click.option("--project", "project_key", help="Project (ID, key, or name) - overrides current project")
     @_main().require_team
     @_main().handle_error
-    def issue_create(title, title_opt, description, status, priority, issue_type, estimate, sprint, parent, epic, labels, blocked_by, relates_to, assignee, project_key):
+    def issue_create(title, title_opt, description, status, priority, issue_type, estimate, sprint, parent, epic, labels, blocked_by, relates_to, assignee, owner, project_key):
         """Create a new issue (or sub-issue with --parent/--epic)."""
         m = _main()
         # Resolve title from positional arg or --title option
@@ -900,6 +958,8 @@ def register(cli):
             # Before the create, so a name that matches nobody refuses the
             # command instead of leaving an unassigned issue (CHT-1951).
             data["assignee_id"] = m.resolve_assignee_id(assignee, team_id=team_id)
+        if owner and (owner_id := _owner_id(m, project_id, owner)):
+            data["owner_id"] = owner_id
         if labels:
             all_labels = fetch_all_labels(team_id)
             label_ids = []
@@ -928,6 +988,9 @@ def register(cli):
             console.print(f"[green]Issue created: {esc(result['identifier'])} - {esc(result['title'])}[/green]")
         if result.get("url"):
             console.print(f"[dim]{esc(result['url'])}[/dim]", soft_wrap=True)
+        _warn_lost_owner(result, data.get("owner_id"))
+        if not owner:
+            _suggest_owner(project_id, result, title, description)
 
         # Create relations if specified. Must run unconditionally, before
         # any --json return, or --json silently drops --blocked-by/--relates-to
@@ -1012,6 +1075,7 @@ def register(cli):
                 f"[dim]Type:[/dim] {esc(iss.get('issue_type', 'task').replace('_', ' ').title())}",
                 f"[dim]Estimate:[/dim] {esc('-' if iss.get('estimate') is None else iss['estimate'])} points",
                 f"[dim]Assignee:[/dim] {_assignee_markup(iss)}",
+                *([f"[dim]Owner:[/dim] {principal_markup(iss.get('owner'), iss.get('owner_name'))}"] if iss.get("owner_id") else []),
                 f"[dim]Creator:[/dim] {principal_markup(iss.get('creator'), iss.get('creator_name')) or 'Unknown'}",
             ]
             if iss.get("claim_pending_review"):
@@ -1185,6 +1249,7 @@ def register(cli):
     @click.option("--assignee", help="Assign: 'me', a user/agent ID, or a name/email; 'unassigned' clears it")
     @click.option("--sprint", help="Set sprint (name, 'current', 'next', 'none', or ID)")
     @click.option("--no-sprint", "clear_sprint", is_flag=True, help="Remove from sprint")
+    @click.option("--owner", help="Whose part of the project it is: 'me', a name from `chaotic owner list`, or 'nobody'")
     @click.option("--parent", help="Set parent issue (e.g., CHT-123) to make this a sub-issue")
     @click.option("--no-parent", "clear_parent", is_flag=True, help="Detach from parent issue")
     @click.option("--follow-children", is_flag=True,
@@ -1204,7 +1269,7 @@ def register(cli):
                        "and deliberate (CHT-1326).")
     @_main().require_auth
     @_main().handle_error
-    def issue_update(identifier, title, description, status, priority, issue_type, estimate, assignee, sprint, clear_sprint, parent, clear_parent, follow_children, add_labels, remove_labels, blocked_by, relates_to, unceremonious, note, attest_specs):
+    def issue_update(identifier, title, description, status, priority, issue_type, estimate, assignee, sprint, clear_sprint, owner, parent, clear_parent, follow_children, add_labels, remove_labels, blocked_by, relates_to, unceremonious, note, attest_specs):
         """Update an issue.
 
         An epic's status follows its sub-issues until set by hand with
@@ -1278,6 +1343,8 @@ def register(cli):
             data["issue_type"] = issue_type
         if estimate is not None:
             data["estimate"] = estimate
+        if owner is not None:
+            data["owner_id"] = _owner_id(m, iss["project_id"], owner)
         if parent:
             parent_issue = resolve("--parent", parent)[1]
             if parent_issue["id"] == iss["id"]:
@@ -1370,6 +1437,7 @@ def register(cli):
                 updated = _client().update_issue(iss["id"], **data)
                 report_attested(updated)
                 _report_close_followups(updated)
+                _warn_lost_owner(updated, data.get("owner_id"))
                 _warn_unreached_mentions(updated)
             except m.APIError as e:
                 # Say what already happened, and that no relation was sent.
@@ -2516,6 +2584,8 @@ def activity_details(a: dict) -> str:
         # field_name (CHT-2359).
         name = a.get("new_value") or ""
         return f"{name}: {a['field_name']}" if a.get("field_name") else ""
+    if a.get("field_name") == "owner_id":
+        return "whose part it is" if a.get("new_value") else "in nobody's part"
     if a.get("field_name"):
         old = a.get("old_value") or ""
         new = a.get("new_value") or ""

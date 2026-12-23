@@ -79,6 +79,7 @@ from app.services.issue_service import (
     AssigneeChangedError,
 )
 from app.services.principals import fill_principals, load_principals
+from app.services.owner_service import OwnerService
 from app.services.project_service import ProjectService
 from app.services.sprint_service import SprintService
 from app.services.team_service import TeamService
@@ -142,6 +143,19 @@ async def _validate_assignee(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Assignee not found",
+        )
+
+
+async def _validate_owner(owner_id: str | None, project, current_owner_id: str | None = None) -> None:
+    """The owner of a ticket is someone here who looks after part of its
+    project (CHT-2457): a queue of tickets for anybody else would be one
+    that nobody has said they keep. The one it has may be sent again."""
+    if owner_id is None or owner_id == current_owner_id:
+        return
+    if not await OwnerService().is_here(project, owner_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Owner not found",
         )
 
 
@@ -250,6 +264,7 @@ def issue_to_response(issue: Issue) -> IssueResponse:
         issue_type=issue.issue_type,
         estimate=issue.estimate,
         assignee_id=issue.assignee_id,
+        owner_id=issue.owner_id,
         creator_id=issue.creator_id,
         creator_name=issue.creator.name if issue.creator else None,
         sprint_id=issue.sprint_id,
@@ -350,7 +365,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
     # Creators and assignees as principal summaries (CHT-1500): two
     # queries for both roles, and the assignee name is read off them.
     principals = await load_principals(
-        {i.assignee_id for i in issues} | {i.creator_id for i in issues}
+        {i.assignee_id for i in issues} | {i.creator_id for i in issues} | {i.owner_id for i in issues}
     )
     sprints = await _lookup(OxydeSprint, {i.sprint_id for i in issues}, "name")
     parents = await _lookup(Issue, {i.parent_id for i in issues}, "identifier")
@@ -360,6 +375,8 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
     return [
         issue_to_response(issue).model_copy(update={
             "assignee_name": _principal_name(principals, issue.assignee_id),
+            "owner_name": _principal_name(principals, issue.owner_id),
+            "owner": principals.get(issue.owner_id) if issue.owner_id else None,
             "creator": principals.get(issue.creator_id) if issue.creator_id else None,
             "assignee": principals.get(issue.assignee_id) if issue.assignee_id else None,
             "sprint_name": sprints.get(issue.sprint_id),
@@ -583,6 +600,7 @@ async def create_issue(
 
     # Validate assignee, sprint, labels, and parent (CHT-293, CHT-294, CHT-296, CHT-295)
     await _validate_assignee(issue_in.assignee_id, project.team_id, project.id)
+    await _validate_owner(issue_in.owner_id, project)
     await _validate_sprint(current_user, issue_in.sprint_id, project_id)
     await _validate_labels(current_user, issue_in.label_ids, project.team_id)
     await _validate_parent(current_user, issue_in.parent_id, project_id)
@@ -1569,6 +1587,7 @@ async def _update_issue(
     old_status = issue.status
 
     # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
+    await _validate_owner(issue_in.owner_id, project, issue.owner_id)
     if issue_in.assignee_id is not None:
         await _validate_assignee(issue_in.assignee_id, project.team_id, project.id, issue.assignee_id)
     if issue_in.sprint_id is not None:
