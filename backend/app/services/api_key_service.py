@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 
+from app.auth.authorize import authorize_new_key
 from app.db import write_queue
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.schemas.api_key import APIKeyCreate
@@ -107,6 +108,7 @@ class APIKeyService:
         that mistake raises AgentKeyNeedsHolderError instead of minting a
         dead key. `session` and `session_label` are for a lasting owner's
         key (CHT-2358). Returns (api_key_model, full_key)."""
+        await authorize_new_key()
         if holder_user_id is None:
             from app.oxyde_models.user import OxydeUser
 

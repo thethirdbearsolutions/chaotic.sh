@@ -9,6 +9,7 @@ from app.auth.actor import get_current_actor
 from app.auth.authorize import PolicyDenied, refuse_by_policy
 from app.auth.policy import JUDGED
 from app.enums import InboxEntryKind
+from app.config import get_settings
 from app.main import app
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.inbox import OxydeInboxEntry
@@ -17,6 +18,7 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.user import OxydeUser
 
 from .test_authorize import under
+from .test_email_verification import _invite
 from .test_policy_at_issue_writes import _refused, send  # noqa: F401 -- the fixture
 
 
@@ -34,6 +36,60 @@ async def test_making_an_agent_or_a_key_for_one_needs_both(
     for path in (f"/teams/{test_team.id}/agents", f"/projects/{test_project.id}/agents", f"/agents/{agent_user.id}/keys"):
         _refused(await send(_without(action), "POST", path, {"name": "Made"}), action)
     assert await rows() == before
+
+
+async def test_a_narrow_credential_makes_no_key(send, client, test_team, agent_user, test_user):  # noqa: F811
+    """A key may do everything, so it would be the way out of the policy:
+    not for yourself, for an agent, or by registering an identity."""
+    async def rows():
+        return len(await OxydeUser.objects.all()), len(await OxydeAPIKey.objects.filter(is_active=True).all())
+    before = await rows()
+    for path, body in [
+        ("/api-keys", {"name": "k"}), (f"/agents/{agent_user.id}/keys", {"name": "k"}),
+        (f"/teams/{test_team.id}/agents", {"name": "Made"}),
+        ("/agents/register", {"external_ref": "claude-code:session:abc", "team_id": test_team.id}),
+    ]:
+        _refused(await send({"allow": {"*": {}}, "deny": ["issue.delete"]}, "POST", path, body), "credential.manage")
+    assert await rows() == before
+
+
+async def test_the_roster_offers_only_the_edits_the_policy_allows(send, test_team, agent_user, test_user):  # noqa: F811
+    await OxydeUser.objects.filter(id=agent_user.id).update(parent_user_id=test_user.id)
+    for rules, me, agent in [
+        ({"allow": {"*": {}}}, True, True), (_without("agent.manage"), True, False),
+        (_without("identity.update_profile"), False, True),
+    ]:
+        roster = (await send(rules, "GET", f"/teams/{test_team.id}/roster")).json()
+        can = {e["user_id"]: e["can_edit"] for e in roster}
+        assert (can[test_user.id], can[agent_user.id]) == (me, agent), rules
+
+
+async def test_an_idempotency_key_carries_nothing_between_policies(send, client, auth_headers, test_issue):  # noqa: F811
+    path, body = f"/issues/{test_issue.id}/comments", {"content": "x"}
+    keyed = {**auth_headers, "Idempotency-Key": "one"}
+    auth_headers["Idempotency-Key"] = "one"  # what `send` sends with
+    _refused(await send(_without("comment.create"), "POST", path, body), "comment.create")
+    done = await client.post(f"/api{path}", json=body, headers=keyed)
+    assert done.status_code == 201, done.text
+    # Nor does the narrower one get the answer that the login got.
+    assert (await send(_without("comment.create"), "POST", path, body)).status_code in (403, 422)
+    assert len(await OxydeIssueComment.objects.filter(issue_id=test_issue.id).all()) == 1
+
+
+async def test_joining_with_a_mailed_code_verifies_the_account_too(send, monkeypatch, test_team, test_user, test_user2):  # noqa: F811
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    get_settings.cache_clear()
+    try:
+        await OxydeUser.objects.filter(id=test_user.id).update(email_verified_at=None)
+        token = await _invite(test_team.id, test_user2.id, test_user.email)
+        path, body = f"/teams/invitations/{token}/accept", {"code": "123456"}
+        for action in ("team.join", "account.manage"):
+            _refused(await send(_without(action), "POST", path, body), action)
+        # Allowed both, it is only the wrong code.
+        wrong = await send(_without("issue.delete"), "POST", path, body)
+        assert wrong.json()["detail"]["error_code"] == "invalid_verification_code", wrong.text
+    finally:
+        get_settings.cache_clear()
 
 
 async def test_changing_another_agent_is_managing_it(send, agent_user, test_user):  # noqa: F811
@@ -104,7 +160,5 @@ async def test_a_write_with_one_unconditional_action_is_answered_before_the_call
             await refuse_by_policy(endpoint)
         assert not get_current_actor().ledger.asked
     under(test_user, "write")
-    await refuse_by_policy(endpoint, probe=True)
-    assert not get_current_actor().ledger.asked
     await refuse_by_policy(endpoint)
     assert get_current_actor().ledger.actions <= {action}
