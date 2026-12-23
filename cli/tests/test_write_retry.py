@@ -505,6 +505,10 @@ class TestIdempotentRoutes:
         ("POST", "/inbox/e1/read"),
         ("POST", "/rituals/r1/complete-issue/i1"),
         ("POST", "/rituals/r1/reject-issue/i1?x=1"),
+        ("POST", "/rituals/r1/attest?project_id=p1"),
+        ("POST", "/rituals/r1/attest-issue/i1"),
+        ("POST", "/sprints/s1/close"),
+        ("POST", "/documents/d1/comments"),
     ])
     def test_honoured(self, method, path):
         assert honours_idempotency_key(method, path)

@@ -120,6 +120,10 @@ IDEMPOTENT_ROUTES = (
     ("POST", "/rituals/{ritual_id}/complete-issue/{issue_id}"),
     ("POST", "/rituals/{ritual_id}/approve-issue/{issue_id}"),
     ("POST", "/rituals/{ritual_id}/reject-issue/{issue_id}"),
+    ("POST", "/rituals/{ritual_id}/attest"),
+    ("POST", "/rituals/{ritual_id}/attest-issue/{issue_id}"),
+    ("POST", "/sprints/{sprint_id}/close"),
+    ("POST", "/documents/{document_id}/comments"),
 )
 
 
