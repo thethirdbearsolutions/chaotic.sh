@@ -492,6 +492,28 @@ class TestNoWriteIsLost:
         assert str(_FRESH) in output
         assert "Your data is back as it was before the upgrade. There is nothing to restore." in output
 
+    def test_if_it_cannot_the_way_back_is_by_hand(self, database, backup):
+        """The next `upgrade` would go on to the version that failed."""
+        def start(**_):
+            upgrade_journal.not_served_file().unlink(missing_ok=True)
+            return True
+
+        def migrations(**_):
+            database("0001", "0002")
+            return True, "ok"
+        result, m = _upgrade(args=(), create_backup=dict(return_value=backup),
+                             keep_database=dict(side_effect=OSError("No space")), run_migrations=dict(side_effect=migrations),
+                             cleanup_old_backups=dict(return_value=None), start_service=dict(side_effect=start),
+                             health_check=dict(return_value=False), **_STOPPED)
+        m["restore_backup"].assert_not_called()
+        output = _flat(result.output)
+        assert "No space" in output and "Next, run 'chaotic system upgrade" not in output
+        assert f"'chaotic system backup --restore {system._backup_stamp(backup)}'" in output
+
+    def test_without_a_backup_it_does_not_say_the_data_is_back(self, database):
+        result, _ = _upgrade(args=("--no-backup",), health_check=dict(return_value=False), **_STOPPED)
+        assert "nothing to restore" not in _flat(result.output)
+
     def test_and_does_not_say_the_data_is_back_when_it_is_not(self, database, backup):
         result, _ = _upgrade(args=(), create_backup=dict(return_value=backup), restore_backup=dict(return_value=False),
                              cleanup_old_backups=dict(return_value=None), run_migrations=dict(return_value=(False, "no")),

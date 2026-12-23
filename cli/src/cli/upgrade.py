@@ -48,7 +48,7 @@ def _by_hand(commit: str | None, backup_path: Path, flag: str = "") -> str:
             "then 'chaotic system start'")
 
 
-def _say_how_to_finish(commit: str | None, backup_path: Path) -> None:
+def _say_how_to_finish(ops: ServerOps, commit: str | None, backup_path: Path) -> None:
     """The database did not go back. Where it is, the one command that
     finishes the rollback, and the same by hand."""
     damage = _system._damage(backup_path) if backup_path.exists() else None
@@ -67,7 +67,9 @@ def _say_how_to_finish(commit: str | None, backup_path: Path) -> None:
                           f"{esc(_by_hand(commit, backup_path, ' --even-if-damaged'))}.")
         return
     console.print(f"Your data is safe: the database from before this upgrade is in {esc(backup_path)}.")
-    if upgrade_journal.read() is not None:
+    entry = upgrade_journal.read()
+    # Once the new version may have been used, the next run goes forward, to it.
+    if entry is not None and (commit or not isinstance(upgrade_journal.way_back(ops, entry), str)):
         console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes putting the old version back"
                       + (", or keeps the new one if that works by then." if commit else "."))
         console.print(f"[dim]Or by hand, losing what was written since the backup: {esc(_by_hand(commit, backup_path))}.[/dim]")
@@ -190,24 +192,24 @@ def _put_database_back(ops: ServerOps, backup_path: Path, port: int | None, host
     if not_checked_out is not None:
         console.print("[red]NOT restoring the database backup: the checkout is still on the new code, which "
                       "would refuse the old database.[/red]")
-        _say_how_to_finish(not_checked_out, backup_path)
+        _say_how_to_finish(ops, not_checked_out, backup_path)
         return False
     if ops.db.database_in_use(port, host):
         console.print(
             f"[red]NOT restoring the database backup: something is still running against it"
             f"{esc(f' (port {port} is in use)' if port is not None else '')}. Stop it first.[/red]"
         )
-        _say_how_to_finish(None, backup_path)
+        _say_how_to_finish(ops, None, backup_path)
         return False
     if not_stopped is not None:
         console.print(
             f"[red]NOT restoring the database backup: the server did not stop cleanly "
             f"(service state '{esc(not_stopped)}'), so it may still have the database open. Stop it first.[/red]"
         )
-        _say_how_to_finish(None, backup_path)
+        _say_how_to_finish(ops, None, backup_path)
         return False
     if not _keep_what_is_replaced(ops):
-        _say_how_to_finish(None, backup_path)
+        _say_how_to_finish(ops, None, backup_path)
         return False
     try:
         restored = ops.db.restore_backup(backup_path, port=port, host=host)
@@ -217,7 +219,7 @@ def _put_database_back(ops: ServerOps, backup_path: Path, port: int | None, host
     if not restored:
         console.print("[red]The database backup was not put back. If something still has the database "
                       "open, stop it first.[/red]")
-        _say_how_to_finish(None, backup_path)
+        _say_how_to_finish(ops, None, backup_path)
     return restored
 
 
@@ -235,7 +237,8 @@ def _keep_what_is_replaced(ops: ServerOps) -> bool:
         # unless a server gets in between.
         if kept is not None:  # else the file is empty
             console.print("[yellow]The new version may have been used for a moment. Its database is set aside in "
-                          f"{esc(kept)}. You need it only if something written in that moment is missing.[/yellow]")
+                          f"{esc(kept)}. You need it only if something written in that moment is missing"
+                          f"{esc('; the previous version cannot start on it' if _system._too_new(kept) else '')}.[/yellow]")
         upgrade_journal.not_served_yet()
     except OSError as e:
         console.print(f"[red]NOT restoring the database backup: the database as it is now could not be kept "
@@ -466,7 +469,7 @@ def _start_after_interrupted_rollback(window: _Window) -> None:
     if window.restore is not None and not (entry and entry.phase == upgrade_journal.ROLLED_BACK):
         # The rollback may have stopped before the restore (review I3).
         console.print("[red]The database may not have been put back.[/red]")
-        _say_how_to_finish(window.commit, window.restore)
+        _say_how_to_finish(window.ops, window.commit, window.restore)
     try:
         if not window.ops.service.start_service():
             console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")

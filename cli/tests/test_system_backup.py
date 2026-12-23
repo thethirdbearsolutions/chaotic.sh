@@ -917,6 +917,40 @@ class TestWhatARestoreReplacesIsKept:
         output = restore()
         assert f"Skipping {newer.name}" in output and _count(restore.db) == 50
 
+    def test_one_from_before_the_last_database_changes_says_how_to_make_them(self, restore, newer, monkeypatch):
+        (system.SERVER_DIR / "backend" / "migrations" / "0002_second.py").write_text("")
+        monkeypatch.setattr(system, "get_current_commit", lambda: "c" * 40)
+        output = restore(system._backup_stamp(restore.backup))
+        assert "make the database changes again and start the server" in output
+        assert f"'chaotic system upgrade --yes --version {'c' * 12}'" in output
+        assert "database changes" not in restore(system._backup_stamp(newer))
+
+    def test_without_the_servers_migrations_none_is_newer(self, restore, newer):
+        for path in (system.SERVER_DIR / "backend" / "migrations").iterdir():
+            path.unlink()
+        assert "Skipping" not in restore()
+
+    def test_looking_leaves_nothing_beside_a_backup(self, newer):
+        with contextlib.closing(sqlite3.connect(newer)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+        before = set(newer.parent.iterdir())
+        assert system._too_new(newer) and set(newer.parent.iterdir()) == before
+
+    def test_the_list_marks_what_was_set_aside_too(self, restore, newer):
+        from click.testing import CliRunner
+
+        restore(system._backup_stamp(newer))
+        restore()
+        lines = CliRunner().invoke(system.system, ["backup", "--list"], env={"COLUMNS": "200"}).output.splitlines()
+        aside = lines[lines.index("Set aside when a restore or a failed upgrade put another one back:") + 1:]
+        assert sum("from a newer version" in line for line in aside) == 1
+
+    def test_a_database_being_written_to_is_not_kept_by_halves(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_database_lock_holder", lambda path: "the database is locked")
+        with pytest.raises(OSError, match="locked"):
+            system._keep_database()
+        assert not self._kept()
+
     def test_latest_changes_nothing_if_all_are(self, restore, newer):
         restore.backup.unlink()
         assert "Every backup is from a newer version" in restore(exit_code=1)
@@ -941,7 +975,19 @@ class TestWhatARestoreReplacesIsKept:
             monkeypatch.setattr(system, name, lambda *_, answer=answer, **__: answer)
         output = restore(exit_code=1)
         assert "Server is DOWN" in output
-        assert f"To undo this restore: chaotic system backup --restore {self._kept()[0].name.removeprefix('chaotic.db.')}" in output
+        stamp = self._kept()[0].name.removeprefix("chaotic.db.")
+        assert f"To undo this restore: 'chaotic system backup --restore {stamp}', then 'chaotic system start'." in output
+        assert "still is. To start it: 'chaotic system start'" in restore(stamp), "as printed, it says how it ends"
+        assert _count(restore.db) == 1
+
+    def test_without_a_copy_there_is_no_way_back_to_offer(self, restore, monkeypatch):
+        restore()  # leaves a copy, which is not of this restore
+        running = iter([True])
+        monkeypatch.setattr(system, "is_service_running", lambda: next(running, False))
+        for name, answer in (("stop_service", True), ("wait_for_service_stop", True), ("start_service", True),
+                             ("health_check", False)):
+            monkeypatch.setattr(system, name, lambda *_, answer=answer, **__: answer)
+        assert "To undo" not in restore("latest", "--no-copy", exit_code=1)
 
     @pytest.fixture
     def full_disk(self, monkeypatch):
@@ -952,7 +998,12 @@ class TestWhatARestoreReplacesIsKept:
                 return real(src, dst)
             Path(dst).write_bytes(b"half")
             raise OSError(28, "No space left on device")
+
+        def snapshot(target, timeout=None):
+            Path(target).write_bytes(b"half")
+            raise sqlite3.OperationalError("database or disk is full")
         monkeypatch.setattr(system.shutil, "copy", copy)
+        monkeypatch.setattr(system, "_snapshot", snapshot)
 
     def test_if_it_cannot_be_kept_nothing_is_replaced(self, restore, full_disk):
         before = restore.db.read_bytes()

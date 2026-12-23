@@ -2029,16 +2029,23 @@ def list_replaced() -> list[Path]:
                   key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def _too_new(backup_path: Path) -> bool:
-    """A database with migrations that the installed version does not have:
-    its server refuses to start on it (CHT-2555). False if that cannot be told."""
+def _other_version(backup_path: Path) -> str | None:
+    """"newer" for a database with migrations that the installed version does
+    not have, "older" for one that lacks some of them: the server refuses to
+    start on either (CHT-2555). None if it fits, or if that cannot be told."""
     try:
         known = {path.stem for path in (SERVER_DIR / "backend" / "migrations").glob("[0-9]*.py")}
         with contextlib.closing(sqlite3.connect(f"{backup_path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
             applied = {row[0] for row in conn.execute("SELECT name FROM oxyde_migrations")}
     except (OSError, sqlite3.Error):
-        return False
-    return bool(known and applied - known)
+        return None
+    if not known or not applied:
+        return None
+    return "newer" if applied - known else "older" if known - applied else None
+
+
+def _too_new(backup_path: Path) -> bool:
+    return _other_version(backup_path) == "newer"
 
 
 def _cut_off(backup_path: Path) -> bool:
@@ -2106,6 +2113,34 @@ class BackupError(RuntimeError):
 BACKUP_TIMEOUT = 60.0
 
 
+def _snapshot(target: Path, timeout: float = BACKUP_TIMEOUT) -> bool:
+    """Copy the database into `target` with SQLite's online backup API.
+    Whether the copy is whole (PRAGMA quick_check)."""
+    deadline = time.monotonic() + timeout
+
+    def _check_deadline(_status, _remaining, _total):
+        # Called after every backup step, including the BUSY retries.
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"backup did not finish within {timeout:g}s: the database is locked by a writer"
+            )
+
+    src = sqlite3.connect(f"file:{DATABASE_PATH}?mode=ro", uri=True)
+    try:
+        dst = sqlite3.connect(target)
+        try:
+            src.backup(dst, pages=256, progress=_check_deadline, sleep=0.05)
+            # The copy inherits the WAL flag from the live file; flip the
+            # backup to a rollback journal so it is one self-contained
+            # file that never grows -wal/-shm sidecars of its own.
+            dst.execute("PRAGMA journal_mode=DELETE")
+            return dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
 def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
                   store: Path | None = None) -> Path | None:
     """Create a backup of the database. Returns backup path or None if no db.
@@ -2141,31 +2176,8 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     _clear_unfinished_backups()
     backup_path = _new_backup_path()
     unfinished = backup_path.with_name(_UNFINISHED_BACKUP + _backup_stamp(backup_path))
-    deadline = time.monotonic() + timeout
-
-    def _check_deadline(_status, _remaining, _total):
-        # Called after every backup step, including the BUSY retries.
-        if time.monotonic() > deadline:
-            raise TimeoutError(
-                f"backup did not finish within {timeout:g}s: the database is locked by a writer"
-            )
-
     try:
-        src = sqlite3.connect(f"file:{DATABASE_PATH}?mode=ro", uri=True)
-        try:
-            dst = sqlite3.connect(unfinished)
-            try:
-                src.backup(dst, pages=256, progress=_check_deadline, sleep=0.05)
-                # The copy inherits the WAL flag from the live file; flip the
-                # backup to a rollback journal so it is one self-contained
-                # file that never grows -wal/-shm sidecars of its own.
-                dst.execute("PRAGMA journal_mode=DELETE")
-                ok = dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-            finally:
-                dst.close()
-        finally:
-            src.close()
-        if not ok:
+        if not _snapshot(unfinished, timeout):
             raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
         with open(unfinished, "rb") as f:
             os.fsync(f.fileno())
@@ -2203,8 +2215,8 @@ def _keep_database() -> Path | None:
     """A copy of the database as it is, before a restore replaces it. None
     if there is nothing to keep. Raises OSError if it cannot be kept.
 
-    A copy of the file, not a backup: that works for a damaged one too, which
-    may be why it is being replaced, and most of it may still be readable."""
+    If SQLite cannot make a whole copy, a copy of the file: it may be damaged,
+    which may be why it is being replaced, and most of it still readable."""
     if not DATABASE_PATH.exists() or DATABASE_PATH.stat().st_size == 0:
         return None
     if holder := _database_lock_holder(DATABASE_PATH):
@@ -2215,7 +2227,13 @@ def _keep_database() -> Path | None:
         now += 1
     unfinished = DATA_DIR / f"{_UNFINISHED_BACKUP}{kept.name.removeprefix('chaotic.db.')}"
     try:
-        _copy_database(DATABASE_PATH, unfinished)
+        try:
+            whole = _snapshot(unfinished)
+        except (sqlite3.Error, TimeoutError):
+            whole = False
+        if not whole:
+            _remove_database(unfinished)
+            _copy_database(DATABASE_PATH, unfinished)
         for path, name in ((_sidecars(unfinished)[0], _sidecars(kept)[0]), (unfinished, kept)):
             if path.exists():
                 with open(path, "rb") as f:
@@ -4877,6 +4895,12 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         if _too_new(backup_path):
             console.print("[yellow]This database is from a newer version than the installed one: the server cannot start "
                           "on it until it is upgraded to that version.[/yellow]")
+    older = _other_version(backup_path) == "older"
+    if older:
+        console.print("[yellow]This backup is from before the installed version's last database changes. The server "
+                      "cannot start on it until they are made again.[/yellow]")
+    commit = get_current_commit() if older else None
+    make_changes = f"'chaotic system upgrade --yes{f' --version {commit[:12]}' if commit else ''}'"
 
     console.print(f"Restoring from {esc(backup_path.name)}...")
 
@@ -4959,11 +4983,19 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
             else:
                 console.print("[yellow]TIMEOUT[/yellow]")
                 if not _print_service_state(server_ops.for_command(), port, host):
+                    if older:
+                        console.print("[bold]Next[/bold], to go on with this backup, make the database changes again "
+                                      f"and start: {esc(make_changes)}.")
                     undo = [path for path in list_replaced() if path not in replaced_before]
                     if undo:
-                        console.print("To undo this restore: chaotic system backup --restore "
-                                      f"{esc(undo[0].name.removeprefix('chaotic.db.'))}")
+                        console.print("To undo this restore: 'chaotic system backup --restore "
+                                      f"{esc(undo[0].name.removeprefix('chaotic.db.'))}', then 'chaotic system start'.")
                     raise SystemExit(1)
+        elif older:
+            console.print("[bold]Next[/bold], make the database changes again and start the server: "
+                          f"{esc(make_changes)}.")
+        else:
+            console.print("The server was stopped before, and still is. To start it: 'chaotic system start'.")
         if attachments_failed:
             raise SystemExit(1)
     except KeyboardInterrupt:
@@ -4990,8 +5022,8 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
 
     Without options, creates a new backup.
     Use --list to see available backups.
-    Use --restore to restore from a backup; 'latest' is the newest one the
-    installed version can start on. The database it replaces is
+    Use --restore to restore from a backup; 'latest' is the newest one that
+    is not from a newer version than the installed one. The database it replaces is
     kept, and named; if it cannot be kept, nothing is replaced unless you
     add --no-copy.
     """

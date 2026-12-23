@@ -111,9 +111,10 @@ chaotic system start
   those you made by hand included. The databases that a restore or a
   failed upgrade replaced (listed apart, as `replaced-...`) are counted apart:
   the newest 5 of them too. Copy one elsewhere to keep it.
-- **`--restore latest`** is the newest backup that the installed version can
-  start on. It is never a `replaced-...` one, and it passes over backups from a
-  newer version, which `--list` marks.
+- **`--restore latest`** is the newest backup that is not from a newer version
+  than the installed one. `--list` marks those it passes over. It is never a
+  `replaced-...` one. A backup from before the installed version's last
+  database changes needs them made again: the restore prints the command.
 - **It runs at low priority**, and if memory runs out it is what dies, not the
   server. Building takes about 350 MB beside the server.
 - **Environment.** The timer remembers the `PATH` of the shell that turned it
@@ -134,8 +135,9 @@ chaotic system start
   version stays, even one that starts but does not work, and the command says
   how to go back by hand. The next upgrade, nightly or by hand, takes a newer
   version as soon as there is one. Until then the nightly run only tries to
-  start the one it has seen fail; it does not upgrade to it again. When an upgrade fails its last check, the database it replaces is
-  kept as a backup and named.
+  start the one it has seen fail; it does not upgrade to it again. When an
+  upgrade fails its last check, the database it replaces is set aside as
+  `replaced-...` and named.
 - **The version that does the repair must know how.** The first upgrade to a
   version with this repair is still run by the older command, and an older
   command ignores what a newer one left. After a cut in that one, install the
