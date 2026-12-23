@@ -390,11 +390,12 @@ sender's: it stays pending when they are removed, made a plain member or
 deactivated, or their account is deleted (CHT-1504). The admin and owner
 invitations they sent are voided when they are removed from the team or
 made a plain member (CHT-2374), or their account (a person's or an
-agent's) is deleted, and an owner invitation is refused at acceptance
-unless its sender is still an owner (CHT-1868). Deactivating an account
-leaves its admin invitations pending. After deactivating an admin, or
-removing one you no longer trust, review the team's pending invitations
-and revoke what they sent.
+agent's) is deleted. An admin invitation is also refused at acceptance
+unless its sender is still an admin or owner with an active account, and
+an owner invitation unless its sender is still an owner (CHT-1868), so
+one sent by someone deactivated, or demoted before you upgraded, gives
+nothing. After removing or deactivating an admin you no longer trust,
+review the member invitations they sent and revoke those you don't want.
 
 **Where the link points.** Invitation links are
 `<APP_BASE_URL>/invite/<token>`. With SMTP they are emailed; without it

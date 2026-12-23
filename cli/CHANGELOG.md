@@ -40,7 +40,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Changed
 
-- On your own server, removing an admin from a team, or making them a plain member, now cancels the admin and owner invitations they had sent and nobody had accepted. Before, accepting one from a second account gave them back what they had lost. Invitations to join as a member stay (CHT-2374).
+- On your own server, removing an admin from a team, or making them a plain member, now cancels the admin and owner invitations they had sent and nobody had accepted. Before, accepting one from a second account gave them back what they had lost. An admin invitation whose sender is no longer an active admin is refused, so ones sent by people demoted before the upgrade stop working too. Invitations to join as a member stay (CHT-2374).
 - On your own server, making an owner or admin a plain member now ends the keys and connections they hold for agents they didn't create, so they can't go on acting as those agents. People demoted before the upgrade keep theirs: make them an admin and then a member again to end it (CHT-2352).
 - Deleting an account now passes its agents that did work, and any it had inherited, to the team's first owner. Before, such an agent blocked the deletion, and inherited ones were deleted (CHT-2353).
 - In the web app, the New issue and New sub-issue dialogs are redrawn: one header line with the project, a title and description without boxes around them, and quieter chips for status, priority and the rest that show their value once set. On a phone the dialog fits the screen and its menus stay on it (CHT-2099).

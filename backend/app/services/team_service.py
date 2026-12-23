@@ -2,6 +2,7 @@
 
 Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 """
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 import secrets
 from app.oxyde_models.user import OxydeUser
@@ -59,14 +60,22 @@ class LastOwnerError(Exception):
     """The change would leave the team with no owner (CHT-1848)."""
 
 
+_PRIVILEGED = (TeamRole.ADMIN, TeamRole.OWNER)
+
+
+def _may_invite(role: TeamRole) -> tuple[TeamRole, ...]:
+    """Who may send an invitation with ``role``: only owners make owners."""
+    return (TeamRole.OWNER,) if role == TeamRole.OWNER else _PRIVILEGED
+
+
 class NotAnOwnerCandidate(Exception):
     """Only a person with an active account can own a team (CHT-1848)."""
 
 
-class OwnerInvitationRefused(Exception):
-    """An invitation with the owner role that cannot make an owner
-    (PR #455 review 1): the account accepting it is not a person with an
-    active account, or the person who sent it is no longer an owner."""
+class InvitationRefused(Exception):
+    """An admin or owner invitation that cannot give its role: whoever
+    sent it could no longer send it (PR #455 review 1, CHT-2374), or an
+    owner one is accepted by an account that is not an active person."""
 
     def __init__(self, message: str):
         self.message = message
@@ -302,9 +311,10 @@ class TeamService:
         MembershipChanged when the role changed meanwhile.
 
         Becoming a plain member ends, in the same transaction, what they
-        hold for agents they may no longer manage (CHT-2352), and voids
-        the admin and owner invitations they sent (CHT-2374); the agents
-        it changed are told to the team's admins.
+        hold for agents they may no longer manage (CHT-2352); the agents
+        it changed are told to the team's admins. The invitations they
+        sent and could no longer send are voided (CHT-2374): the admin and
+        owner ones of a plain member, the owner ones of an admin.
         """
         from app.services.agent_service import AgentService
         from app.services.user_service import UserService
@@ -335,9 +345,11 @@ class TeamService:
                 member.team_id, TeamActivityAction.ROLE_CHANGED, actor_id=actor_id,
                 target_user_id=member.user_id, role=role, old_role=old_role,
             )
-            if role == TeamRole.MEMBER:
+            if role != TeamRole.OWNER:
                 await self.void_privileged_invitations_sent_by(
-                    member.user_id, team_id=member.team_id, actor_id=actor_id)
+                    member.user_id, team_id=member.team_id, actor_id=actor_id,
+                    roles=[TeamRole.OWNER] if role == TeamRole.ADMIN else _PRIVILEGED)
+            if role == TeamRole.MEMBER:
                 heirs = await self.acting_owner_ids(member.team_id, excluding=member.user_id)
                 heir_id = heirs[0] if heirs else None
                 released = await AgentService().release_after_demotion(
@@ -401,6 +413,8 @@ class TeamService:
                 target.team_id, TeamActivityAction.ROLE_CHANGED, actor_id=actor_id,
                 target_user_id=actor_id, role=TeamRole.ADMIN, old_role=TeamRole.OWNER,
             )
+            await self.void_privileged_invitations_sent_by(
+                actor_id, team_id=target.team_id, actor_id=actor_id, roles=[TeamRole.OWNER])
         await target.refresh()
         return target
 
@@ -495,18 +509,20 @@ class TeamService:
 
     async def void_privileged_invitations_sent_by(
         self, user_id: str, *, actor_id: str | None, team_id: str | None = None,
+        roles: Sequence[TeamRole] = _PRIVILEGED,
     ) -> None:
         """Void (EXPIRED, logged INVITATION_INVALIDATED by ``actor_id``)
-        the pending admin and owner invitations ``user_id`` sent: for
-        ``team_id`` when they stop being an admin there, or accepting one
-        would give back what they lost (CHT-2374); for every team before
+        the live admin and owner invitations (or those of ``roles``)
+        ``user_id`` sent: for ``team_id`` when they may no longer send
+        them there, or accepting one from a second account would give back
+        what they lost (CHT-2374); for every team before
         their account is deleted, a person's or an agent's (an agent may
         hold a team role), see record_account_deleted. Call it inside that
         change's transaction."""
         sent = {"team_id": team_id} if team_id else {}
         privileged = await OxydeTeamInvitation.objects.filter(
             invited_by_id=user_id, status=InvitationStatus.PENDING,
-            role__in=[TeamRole.ADMIN, TeamRole.OWNER], **sent,
+            role__in=list(roles), expires_at__gt=datetime.now(timezone.utc), **sent,
         ).all()
         for invitation in privileged:
             await OxydeTeamInvitation.objects.filter(id=invitation.id).update(status=InvitationStatus.EXPIRED)
@@ -522,8 +538,8 @@ class TeamService:
         invited_by: OxydeUser,
     ) -> OxydeTeamInvitation:
         """Create a team invitation (logged: INVITATION_CREATED, never the
-        token). Raises MembershipChanged when ``invited_by`` stopped being
-        an admin meanwhile: their demotion voided what it could see."""
+        token). Raises MembershipChanged when ``invited_by`` may no longer
+        send one with this role: their demotion voided what it could see."""
         async with atomic():
             invitation = await OxydeTeamInvitation.objects.create(
                 team_id=team.id,
@@ -536,7 +552,8 @@ class TeamService:
                 expires_at=datetime.now(timezone.utc) + timedelta(days=7),
             )
             # Under the writer lock the insert took.
-            if not await self.is_team_admin(team.id, invited_by.id):
+            sender = await self.get_member(team.id, invited_by.id)
+            if sender is None or sender.role not in _may_invite(invitation_in.role):
                 raise MembershipChanged()
             await self.record_activity(
                 team.id, TeamActivityAction.INVITATION_CREATED, actor_id=invited_by.id,
@@ -611,9 +628,9 @@ class TeamService:
         when it created the membership, as MEMBER_ADDED too (with the
         invitation's id), so that ``action=member_added`` lists every join.
 
-        Raises OwnerInvitationRefused for an owner invitation that cannot
-        make this account an owner. When that is because its sender is no
-        longer an owner, the invitation is first voided (status EXPIRED,
+        Raises InvitationRefused for an owner invitation that cannot
+        make this account an owner, or an admin one whose sender is no
+        longer an admin. When it is because of the sender, the invitation is first voided (status EXPIRED,
         logged as INVITATION_INVALIDATED) in the claim's transaction
         (CHT-1868); when it is about the account, nothing changes.
         """
@@ -624,11 +641,11 @@ class TeamService:
             if claimed != 1:
                 return None
             refused = (
-                await self._check_owner_invitation(invitation, user)
-                if invitation.role == TeamRole.OWNER else None
+                await self._check_privileged_invitation(invitation, user)
+                if invitation.role in _PRIVILEGED else None
             )
             if refused is not None:
-                # It can never make an owner (CHT-1868): void it, so the
+                # It can never give its role (CHT-1868): void it, so the
                 # address can be invited again and the link stops
                 # previewing as a live invitation. Committed with the
                 # claim, then refused outside the transaction.
@@ -675,22 +692,37 @@ class TeamService:
         await member.refresh()
         return member
 
-    async def _check_owner_invitation(
+    async def _check_privileged_invitation(
         self, invitation: OxydeTeamInvitation, user: OxydeUser,
-    ) -> OwnerInvitationRefused | None:
+    ) -> InvitationRefused | None:
         """An owner invitation makes an owner only of a person with an
         active account, and only while its sender is still an acting owner
         of the team (PR #455 review 1: one sent by an admin before only
-        owners could send them must not make an owner). Read after the
-        claim, under its writer lock.
+        owners could send them must not make an owner). An admin one makes
+        an admin only while its sender, a person or an agent, is an admin
+        or owner with an active account: this covers a sender deactivated,
+        or demoted before a demotion voided what they had sent (CHT-2374).
+        Read after the claim, under its writer lock.
 
         A refusal about the accepting account is raised: that rolls the
         claim back, so the invitation stays pending for its person to
-        accept. A refusal about the invitation itself (its sender is not
-        an acting owner) is returned, for the caller to void the
+        accept. A refusal about the invitation itself (its sender may
+        no longer send it) is returned, for the caller to void the
         invitation before refusing (CHT-1868). Voided, not left pending:
         no other account can accept it (it is for one address), and a
-        sender who later becomes an owner again sends a new one."""
+        sender who later may again sends a new one."""
+        if invitation.role == TeamRole.ADMIN:
+            rows = await execute_raw(
+                "SELECT m.role AS role FROM team_members m JOIN users u ON u.id = m.user_id "
+                "WHERE m.team_id = ? AND m.user_id = ? AND u.is_active = 1",
+                [invitation.team_id, invitation.invited_by_id],
+            )
+            if rows and TeamRole[rows[0]["role"]] in _may_invite(TeamRole.ADMIN):
+                return None
+            return InvitationRefused(
+                "This admin invitation was sent by someone who is no longer an admin of the team; "
+                "ask an admin to invite you again"
+            )
         [row] = await execute_raw(
             "SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND is_agent = 0 AND is_active = 1) AS person, "
             "EXISTS (SELECT 1 FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.team_id = ? "
@@ -698,9 +730,9 @@ class TeamService:
             [user.id, invitation.team_id, invitation.invited_by_id, TeamRole.OWNER.name],
         )
         if not row["person"]:
-            raise OwnerInvitationRefused("Only a person with an active account can accept an owner invitation")
+            raise InvitationRefused("Only a person with an active account can accept an owner invitation")
         if not row["sender_owns"]:
-            return OwnerInvitationRefused(
+            return InvitationRefused(
                 "This owner invitation was sent by someone who is not an owner of the team; "
                 "ask an owner to invite you again"
             )
