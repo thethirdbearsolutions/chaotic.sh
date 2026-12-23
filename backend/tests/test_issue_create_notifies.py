@@ -1,14 +1,17 @@
 """Creating an issue notifies like a later edit would (CHT-2201): its
 assignee gets an ASSIGNMENT inbox entry and @mentions in its description
 get MENTION entries, on the service, REST and MCP create paths."""
+import asyncio
+
 import pytest
 
 from app.enums import InboxEntryKind
 from app.mcp_server import context, tools
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.schemas.issue import IssueCreate
+from app.schemas.issue import IssueCreate, IssueUpdate
 from app.services.inbox_service import InboxService, _member_handle
 from app.services.issue_service import IssueService
+from app.services.mention_handles import MentionDirectory
 
 from .mcp_principal import api_key_principal
 from .test_inbox import _add_distinct_member
@@ -215,6 +218,53 @@ class TestDescriptionEdit:
         assert resp.status_code == 201, resp.text
         assert len(resp.json()["warnings"]) == 1
         assert sent and all("warnings" not in data for data in sent)
+
+    async def test_a_dropped_mention_that_comes_back_tells_nobody_again(
+        self, client, db, zara, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        for text in (f"cc @{handle}", "gone", f"cc @{handle} again", None, f"@{handle}"):
+            await self._edit(client, auth_headers, test_issue, text)
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_another_handle_for_the_same_person_tells_them_nothing_new(
+        self, client, db, zara, test_team, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"cc @{handle}")
+        other = (await MentionDirectory.for_team(test_team.id))._id_handle[user.id]
+        assert other != handle
+        await self._edit(client, auth_headers, test_issue, f"cc @{other}")
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_edits_at_once_tell_the_person_once(self, db, zara, test_issue, test_user):
+        user, handle = zara
+        service = IssueService()
+        rows = [await service.get_by_id(test_issue.id) for _ in range(4)]
+        await asyncio.gather(*(
+            service.update(row, IssueUpdate(description=f"{n} @{handle}"), test_user.id) for n, row in enumerate(rows)
+        ))
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_the_entry_starts_at_the_paragraph_that_was_added(
+        self, client, db, zara, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        old = "Long story. " * 500
+        await self._edit(client, auth_headers, test_issue, old)
+        await self._edit(client, auth_headers, test_issue, f"{old}\n\n@{handle} please check\n\n- the totals")
+        [entry] = await _entries(user.id, InboxEntryKind.MENTION)
+        assert entry.body == f"@{handle} please check\n\n- the totals"
+
+    async def test_an_assignment_that_failed_leaves_the_mention(
+        self, client, db, zara, test_issue, auth_headers, monkeypatch,
+    ):
+        async def boom(*a, **k):
+            raise RuntimeError("inbox down")
+        monkeypatch.setattr(InboxService, "notify_assignment", boom)
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"@{handle} please", assignee_id=user.id)
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
 
     async def test_a_failing_inbox_leaves_the_edit(
         self, client, db, zara, test_issue, auth_headers, monkeypatch,

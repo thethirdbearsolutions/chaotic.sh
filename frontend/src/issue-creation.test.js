@@ -536,6 +536,7 @@ describe('issue-creation', () => {
 
             expect(closeModal).toHaveBeenCalled();
             expect(showToast).toHaveBeenCalledWith('Created sub-issue TST-5', 'success');
+            expect(showMentionWarnings).toHaveBeenCalledWith({ identifier: 'TST-5' });
         });
 
         it('navigates to parent issue on success', async () => {

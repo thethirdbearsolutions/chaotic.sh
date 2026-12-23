@@ -4,6 +4,7 @@ Tests cover: epic create (basic, options, labels, sprint, project override),
 epic list (table with progress, status filter, JSON, empty),
 epic show (detailed view, sub-issues, non-epic rejection, JSON).
 """
+import json
 from unittest.mock import patch, MagicMock
 import pytest
 
@@ -76,6 +77,9 @@ class TestEpicCreate:
             result = cli_runner.invoke(cli, args)
             assert result.exit_code == 0, result.output
             assert "Warning: @nobody matches nobody" in result.stderr, args
+        client.get_issue_by_identifier.return_value = {k: v for k, v in row.items() if k != "warnings"}
+        result = cli_runner.invoke(cli, ['issue', 'update', 'CHT-200', '--description', 'ask @nobody', '--json'])
+        assert json.loads(result.stdout)["warnings"] == row["warnings"]
 
     def test_show_renders_a_zero_point_estimate_as_zero(self, cli_runner):
         """CHT-1406: 0 is a real estimate, not "-"."""

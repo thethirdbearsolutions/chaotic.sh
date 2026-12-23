@@ -1419,8 +1419,10 @@ def register(cli):
             })
 
         if m.is_json_output():
-            updated = _client().get_issue_by_identifier(identifier)
-            m.output_json(updated)
+            shown = _client().get_issue_by_identifier(identifier)
+            if data and updated.get("warnings"):
+                shown["warnings"] = updated["warnings"]  # said once, to the write (CHT-2270)
+            m.output_json(shown)
             return
         console.print(f"[green]Issue {esc(identifier)} updated.[/green]")
 

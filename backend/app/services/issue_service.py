@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import random
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from oxyde import execute_raw, IntegrityError
@@ -477,6 +478,10 @@ def identifier_lookup_sql(scope_clause: str) -> str:
         f"JOIN projects p ON i.project_id = p.id WHERE a.identifier = ? AND {scope_clause} "
         "ORDER BY via LIMIT 1"
     )
+
+
+#: How many earlier versions of a description say who it told already.
+EARLIER_DESCRIPTIONS = 100
 
 
 class IssueService:
@@ -2077,7 +2082,7 @@ class IssueService:
                 await OxydeIssueActivity.objects.create(**act_data)
 
             if description_changed:
-                await self._snapshot_description_revision(issue, user_id)
+                revision = await self._snapshot_description_revision(issue, user_id)
 
             # Deduct from sprint budget inside transaction (CHT-974 review fix)
             if needs_budget_deduction:
@@ -2132,8 +2137,9 @@ class IssueService:
                 logger.exception(
                     "Failed to write assignment inbox entry for issue=%s", issue.id,
                 )
+                new_assignee_id = None  # not told, so a mention may tell them
         if description_changed:
-            said = await self._notify_description_edit(issue, user_id, description_before, new_assignee_id)
+            said = await self._notify_description_edit(issue, user_id, revision, description_before, new_assignee_id)
             if warnings is not None:
                 warnings.extend(said)
 
@@ -2154,21 +2160,24 @@ class IssueService:
         except Exception:
             logger.exception("Failed to load the creator of new issue=%s", issue.id)
             return []
+        told = None
         if issue.assignee_id:
             try:
                 await self._notify_assignment(issue, creator_id, issue.assignee_id, project=project, actor=author)
+                told = issue.assignee_id
             except Exception:
                 logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
-        return await self._notify_description_mentions(issue, project, author, told=issue.assignee_id)
+        return await self._notify_description_mentions(issue, project, author, told=told)
 
     async def _notify_description_mentions(
-        self, issue: OxydeIssue, project, author, *, before: str | None = None, told: str | None = None,
+        self, issue: OxydeIssue, project, author, *, before: Sequence[str | None] = (), told: str | None = None,
     ) -> list[str]:
         """Tell whoever the description @mentions, by a comment's rules; for
-        an edit, only the handles not in `before` (CHT-2270). `told` just
+        an edit, only people no earlier text in `before` (newest first)
+        mentions (CHT-2270). `told` just
         got an assignment entry, so no second one. Returns the author's
         warnings about handles that reached nobody. Best-effort."""
-        from app.services.inbox_service import InboxService
+        from app.services.inbox_service import InboxService, from_first_added_mention
 
         if not issue.description or author is None or project is None:
             return []
@@ -2180,7 +2189,8 @@ class IssueService:
                 project_id=issue.project_id, before=before, what="description",
             )
             await inbox.write_mention_entries(
-                recipient_ids=[i for i in recipient_ids if i != told], content=issue.description,
+                recipient_ids=[i for i in recipient_ids if i != told],
+                content=from_first_added_mention(issue.description, before[0]) if before else issue.description,
                 team_id=project.team_id, author=author, issue=issue,
             )
         except Exception:
@@ -2188,18 +2198,27 @@ class IssueService:
         return warnings
 
     async def _notify_description_edit(
-        self, issue: OxydeIssue, user_id: str | None, before: str | None, told: str | None,
+        self, issue: OxydeIssue, user_id: str | None, revision: OxydeIssueDescriptionRevision,
+        before: str | None, told: str | None,
     ) -> list[str]:
-        """_notify_description_mentions for an edit by `user_id`."""
+        """_notify_description_mentions for an edit by `user_id`, which made
+        `revision`. The revisions before it say who was told already, so of
+        several edits at once that add the same person, one tells them;
+        `before` stands in when the issue had none."""
         from app.services.user_service import UserService
 
         try:
             author = await UserService().get_by_id(user_id) if user_id else None
             project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+            earlier = await OxydeIssueDescriptionRevision.objects.filter(
+                issue_id=issue.id, version__lt=revision.version,
+            ).order_by("-version").limit(EARLIER_DESCRIPTIONS).all()
         except Exception:
             logger.exception("Failed to load who edited the description of issue=%s", issue.id)
             return []
-        return await self._notify_description_mentions(issue, project, author, before=before, told=told)
+        return await self._notify_description_mentions(
+            issue, project, author, before=[r.description for r in earlier] or [before], told=told,
+        )
 
     async def _notify_assignment(
         self, issue, actor_id: str | None, assignee_id: str, *, project=None, actor=None,

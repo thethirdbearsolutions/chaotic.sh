@@ -8,6 +8,7 @@ vi.mock('./api.js', () => ({
     api: {
         getTeamEpicProgress: vi.fn(),
         getProjectEpicProgress: vi.fn(),
+        createIssue: vi.fn(),
     },
 }));
 
@@ -29,11 +30,11 @@ vi.mock('./ui.js', () => ({
     showMentionWarnings: vi.fn(),
 }));
 
-import { setCurrentTeam, setCurrentProject, getSelectedEpicIndex, setSelectedEpicIndex } from './state.js';
-import { loadEpics, renderEpics, renderSprintStrip, getCurrentEpics, resetEpicsViewState, pctLabel } from './epics.js';
+import { setCurrentTeam, setCurrentProject, getSelectedEpicIndex, setSelectedEpicIndex, setProjects } from './state.js';
+import { loadEpics, showCreateEpicModal, renderEpics, renderSprintStrip, getCurrentEpics, resetEpicsViewState, pctLabel } from './epics.js';
 import { api } from './api.js';
 import { navigateToEpicByIdentifier } from './router.js';
-import { showApiError } from './ui.js';
+import { showApiError, showMentionWarnings } from './ui.js';
 import { forgetResults } from './last-result.js';
 
 // Each test starts with no remembered view results (CHT-1973).
@@ -488,4 +489,18 @@ describe('renderSprintStrip', () => {
         expect(document.querySelectorAll('.epic-sprint-tick').length).toBe(0);
         expect(document.querySelector('.epic-sprint-strip')).toBeTruthy();
     });
+});
+
+it('says which @handles in a new epic reached nobody (CHT-2270)', async () => {
+    setupDom();
+    document.body.insertAdjacentHTML('beforeend', '<h2 id="modal-title"></h2><div id="modal-content"></div>');
+    setProjects([{ id: 'p1', name: 'App' }]);
+    setCurrentProject('p1');
+    showCreateEpicModal();
+    document.getElementById('create-epic-title').value = 'T';
+    document.getElementById('create-epic-description').value = '@nobody';
+    const made = { identifier: 'CHT-1', warnings: ['@nobody matches nobody'] };
+    api.createIssue.mockResolvedValue(made);
+    document.getElementById('create-epic-form').dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => expect(showMentionWarnings).toHaveBeenCalledWith(made));
 });

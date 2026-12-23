@@ -1131,7 +1131,13 @@ class TestEstimateScaleWarning:
         result = await _tools(fake)["issue_create"](title="T", description="@nobody", estimate=7)
         assert result["warnings"][0] == "@nobody matches nobody"
         assert len(result["warnings"]) == 2
+
+        async def updated(issue_id, **fields):
+            return {"id": issue_id, "warnings": list(said)}
+        fake.update_issue = updated
+        assert (await _tools(fake)["issue_update"]("CHT-1", description="@nobody"))["warnings"] == said
         said.clear()
+        assert "warnings" not in await _tools(fake)["issue_update"]("CHT-1", description="hi")
         assert "warnings" not in await _tools(fake)["issue_create"](title="T")
 
     async def test_create_off_scale_carries_a_warning(self, fake):

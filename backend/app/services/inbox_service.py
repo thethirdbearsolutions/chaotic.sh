@@ -19,6 +19,7 @@ fan out one entry per team admin, mirroring the authorization check.
 """
 import logging
 import re
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -75,6 +76,20 @@ def _mention_tokens(text: str | None) -> list[str]:
     """The @handles in `text`, normalized, once each, in order."""
     found = (normalize_token(m) for m in _MENTION_RE.findall(_strip_code_spans(text or "")))
     return [t for t in dict.fromkeys(found) if t]
+
+
+def from_first_added_mention(content: str, before: str | None) -> str:
+    """`content` from the paragraph with the first @handle `before` did not
+    have: what an edited text's mention entry carries, so that it shows the
+    mention and what follows it and not the text's old beginning."""
+    already = set(_mention_tokens(before))
+    start = 0
+    for gap in [*re.finditer(r"\n[ \t]*\n", content), None]:
+        end = gap.start() if gap else len(content)
+        if any(t not in already for t in _mention_tokens(content[start:end])):
+            return content[start:].strip("\n")
+        start = gap.end() if gap else end
+    return content
 
 
 def _unknown_mention_warning(token: str) -> str:
@@ -881,7 +896,7 @@ class InboxService:
 
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
-        before: str | None = None, what: str = "comment",
+        before: Sequence[str | None] = (), what: str = "comment",
     ) -> tuple[list[str], list[str]]:
         """Who the @handles in `content` reach, and the author's warnings.
         Reads only: an issue comment records the result with itself
@@ -908,25 +923,32 @@ class InboxService:
         recipient cap cut the list. A word with an '@' inside it (an
         email) is no mention, so it never warns.
 
-        `before` is what an edited text said until now: a handle that was
-        a mention there already is left out, so editing tells nobody twice
-        (CHT-2270). `what` names the text in the cap's warning.
+        `before` is an edited text's earlier versions, newest first
+        (CHT-2270). Whoever any of them mentions, under whatever handle, is
+        left out: rewriting one text tells nobody twice, also not when a
+        mention is dropped and comes back. Handles the newest of them has
+        are not warned about again. `what` names the text in the warnings.
         """
         # In order of appearance, so the cap below keeps the first ones;
         # "@ada" and "@Ada." are one token.
-        already = set(_mention_tokens(before))
-        tokens = [t for t in _mention_tokens(content) if t not in already]
+        said = set(_mention_tokens(before[0])) if before else set()
+        tokens = [t for t in _mention_tokens(content) if t not in said]
         if not tokens:
             return [], []
 
         directory = await MentionDirectory.for_team(team_id)
+        told = {
+            ids[0] for token in dict.fromkeys(t for text in before for t in _mention_tokens(text))
+            if len(ids := list(directory.claimants(token))) == 1
+        }
         matched: dict[str, None] = {}
         unreached: list[str] = []
         for token in tokens:
             ids = directory.claimants(token)
             reachable = [i for i in ids if directory.can_reach(i, project_id)]
             if len(ids) == 1 and reachable:
-                matched[reachable[0]] = None
+                if reachable[0] not in told:
+                    matched[reachable[0]] = None
                 continue
             if len(ids) > 1:
                 logger.info("@%s is ambiguous in team %s; nobody was notified", token, team_id)
@@ -945,12 +967,13 @@ class InboxService:
             # One comment pasting a long `agent list` must not write
             # hundreds of entries, broadcasts and pushes (CHT-1731 review).
             logger.warning(
-                "Comment by %s mentions %d principals; notifying the first %d",
-                author.id, len(others), MAX_MENTION_RECIPIENTS,
+                "The %s by %s mentions %d principals; notifying the first %d",
+                what, author.id, len(others), MAX_MENTION_RECIPIENTS,
             )
             warnings.append(
                 f"This {what} mentions {len(others)} members; only the first "
                 f"{MAX_MENTION_RECIPIENTS} were notified."
+                + (" Mention the others in a comment." if what == "description" else "")
             )
         return list(matched), warnings
 
