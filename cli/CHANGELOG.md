@@ -42,6 +42,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- In the web app, the comment box on an issue no longer cuts "Add a comment…" in half from the second issue you open, and on a phone the send button stays inside the box while you write. With a saved draft in the box, the first click on Send now posts it; it used to do nothing. The arrow keys move along the formatting buttons instead of opening the next issue. On documents, the box now says "Write a comment…" and the keyboard shortcut is in the button's tooltip (CHT-2100).
 - Passwords, tokens and codes tucked inside a URL parameter, such as a sign-in token in a `redirect=` link, no longer show up in the server's request log: the whole parameter is logged as `[redacted]` (CHT-2222).
 - Signing in, signing up, or changing your password or email no longer makes the whole server pause for everyone else. Each password check used to hold up every other request for about a quarter second; it now runs alongside them (CHT-2199).
 - Signing in with an agent's address (such as `agent-<id>@agent.local`) through `chaotic auth login` or the web sign-in page now explains that agents never sign in with a password and use an API key instead, rather than calling the address invalid (CHT-2195).
