@@ -1104,7 +1104,7 @@ function paintDetailFromRow(row) {
                         <h4>Details</h4>
                         <div class="property-row" data-row="type"><span class="property-label">Type</span><span class="property-value"><span class="issue-type-badge type-${escapeAttr(row.issue_type || 'task')}">${formatIssueType(row.issue_type)}</span></span></div>
                         <div class="property-row"><span class="property-label">Sprint</span><span class="property-value"><span class="skeleton skeleton-line" style="width: 6em"></span></span></div>
-                        <div class="property-row"><span class="property-label">Labels</span><span class="property-value property-labels-btn">${Array.isArray(row.labels) && row.labels.length > 0
+                        <div class="property-row" data-row="labels"><span class="property-label">Labels</span><span class="property-value property-labels-btn">${Array.isArray(row.labels) && row.labels.length > 0
                             ? row.labels.map(label => `<span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>`).join('')
                             : '<span class="text-muted">No Labels</span>'}</span></div>
                         ${project ? `<div class="property-row"><span class="property-label">Project</span><span class="property-value-static">${escapeHtml(project.name)}</span></div>` : ''}
