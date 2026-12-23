@@ -327,7 +327,7 @@ class TestNoWriteIsLost:
         m["restore_backup"].assert_not_called()
         assert _checkouts(m) == [NEW]
         out = _flat(result.output)
-        assert "may have been used since" in out and f"--restore {backup.name}" in out
+        assert "may have been used since" in out and f"--restore {backup.name.removeprefix('chaotic.db.backup-')}" in out
         m["start_service"].assert_called()
         # The way back by hand is still known, and the next run tries again.
         entry = upgrade_journal.read()
