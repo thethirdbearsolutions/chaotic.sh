@@ -48,15 +48,31 @@ def _by_hand(ops: ServerOps, commit: str | None, backup_path: Path) -> str:
             "then 'chaotic system start'")
 
 
-def _say_how_to_finish(ops: ServerOps, commit: str | None, backup_path: Path) -> None:
+def _say_how_to_finish(commit: str | None, backup_path: Path) -> None:
     """The database did not go back. Where it is, the one command that
     finishes the rollback, and the same by hand."""
+    damage = _system._damage(backup_path) if backup_path.exists() else None
+    if damage:
+        # Trying again would only say so again.
+        console.print(f"[red]The backup from before this upgrade, {esc(backup_path)}, is damaged ({esc(damage)}) and "
+                      f"cannot be put back.[/red] The database as it is now was not touched: {esc(_system.DATABASE_PATH)}. "
+                      "Keep both files.")
+        older = [b for b in _system.list_backups() if b != backup_path and _system._backup_stamp(b) < _system._backup_stamp(backup_path)]
+        if older:
+            console.print("[bold]Next[/bold], to go back to the backup before that one, losing what was written "
+                          f"since: {esc(_by_hand(commit, older[0]))}.")
+        else:
+            console.print("[bold]Next, run 'chaotic system status'[/bold]: it says whether the server works with the "
+                          "database as it is. There is no older backup.")
+        return
     console.print(f"Your data is safe: the database from before this upgrade is in {esc(backup_path)}.")
     if upgrade_journal.read() is not None:
-        console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes putting the old version back.")
-        console.print(f"[dim]Or by hand: {esc(_by_hand(ops, commit, backup_path))}.[/dim]")
+        console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes putting the old version back"
+                      + (", or keeps the new one if that works by then." if commit else "."))
+        console.print(f"[dim]Or by hand, losing what was written since the backup: {esc(_by_hand(commit, backup_path))}.[/dim]")
     else:
-        console.print(f"[bold]Next[/bold]: {esc(_by_hand(ops, commit, backup_path))}.")
+        console.print("[bold]Next[/bold], losing what was written since the backup: "
+                      f"{esc(_by_hand(commit, backup_path))}.")
 
 
 def _roll_back(

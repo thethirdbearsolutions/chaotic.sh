@@ -59,6 +59,8 @@ On a route marked ``@idempotent``, sent with the header:
      claim is released, so a resend is a fresh attempt. A wait for the
      other writers that ran out, and SQLite's own busy errors, become a
      503 ``idempotency_busy`` with ``Retry-After``.
+   * A request cancelled at any point from the claim on, short of its
+     commit, releases its claim the same way (CHT-2435).
 
 A request without the header is untouched: no transaction is opened
 around it, and nothing is stored.
@@ -91,6 +93,7 @@ in-process with no header and so is never affected.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -108,7 +111,7 @@ from oxyde import IntegrityError, execute_raw
 
 from app.auth.actor import INTERACTIVE_HEADER
 from app.api.deps import CurrentPrincipal
-from app.db.transactions import atomic
+from app.db.transactions import atomic, run_to_end
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.db import write_queue
 
@@ -222,7 +225,11 @@ class _ClaimLost(Exception):
 
 @dataclass(frozen=True)
 class _Claim:
-    id: str
+    """This request's hold on a key. ``token`` is made before the claim
+    is, so a request cancelled while claiming can still release it."""
+
+    user_id: str
+    key: str
     token: str
 
 
@@ -252,19 +259,19 @@ async def _fingerprint(request: Request) -> str:
     return digest.hexdigest()
 
 
-async def _claim(user_id: str, key: str, method: str, path: str, digest: str) -> _Claim:
-    """Claim ``key`` for this request, in a transaction of its own (step
+async def _take(claim: _Claim, method: str, path: str, digest: str) -> None:
+    """Claim the key for this request, in a transaction of its own (step
     1 of the module docstring); or raise what the resend gets instead."""
     now = datetime.now(timezone.utc)
-    token = str(uuid.uuid4())
+    user_id, key, token = claim.user_id, claim.key, claim.token
     async with atomic():
         try:
             async with atomic():  # a savepoint: a failed insert must not end the transaction (Postgres)
-                record = await OxydeIdempotencyRecord.objects.create(
+                await OxydeIdempotencyRecord.objects.create(
                     user_id=user_id, idempotency_key=key, method=method, path=path,
                     request_hash=digest, claim_token=token, claimed_at=now, created_at=now,
                 )
-                return _Claim(record.id, token)
+                return
         except IntegrityError:
             pass
         existing = await OxydeIdempotencyRecord.objects.filter(user_id=user_id, idempotency_key=key).first()
@@ -272,11 +279,11 @@ async def _claim(user_id: str, key: str, method: str, path: str, digest: str) ->
             await existing.delete()  # forgotten: the key is new again
             existing = None
         if existing is None:  # forgotten, or swept since the insert failed
-            record = await OxydeIdempotencyRecord.objects.create(
+            await OxydeIdempotencyRecord.objects.create(
                 user_id=user_id, idempotency_key=key, method=method, path=path,
                 request_hash=digest, claim_token=token, claimed_at=now, created_at=now,
             )
-            return _Claim(record.id, token)
+            return
         if (existing.method, existing.path, existing.request_hash) != (method, path, digest):
             raise _refusal(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "idempotency_key_reused",
@@ -294,7 +301,7 @@ async def _claim(user_id: str, key: str, method: str, path: str, digest: str) ->
             )
             if not taken:  # pragma: no cover -- the insert above holds the write lock
                 raise _in_flight()
-            return _Claim(existing.id, token)
+            return
         if existing.created_at <= now - REPLAY_WINDOW:
             raise _expired(existing)
         raise _Replay(existing)
@@ -331,19 +338,20 @@ async def _answer(claim: _Claim, *, status_code: int, refused: bool, body: str |
     still this request's."""
     answered = await execute_raw(
         "UPDATE idempotency_records SET status = ?, refused = ?, response_body = ?, response_headers = ? "
-        "WHERE id = ? AND claim_token = ? AND status IS NULL RETURNING id",
-        [status_code, refused, body, json.dumps(headers, sort_keys=True), claim.id, claim.token],
+        "WHERE user_id = ? AND idempotency_key = ? AND claim_token = ? AND status IS NULL RETURNING id",
+        [status_code, refused, body, json.dumps(headers, sort_keys=True), claim.user_id, claim.key, claim.token],
     )
     if not answered:
-        raise _ClaimLost(claim.id)
+        raise _ClaimLost(claim.token)
 
 
 async def _release(claim: _Claim) -> bool:
     """Drop this request's claim (a resend is then a fresh attempt).
     False when it was no longer this request's."""
     released = await execute_raw(
-        "DELETE FROM idempotency_records WHERE id = ? AND claim_token = ? AND status IS NULL RETURNING id",
-        [claim.id, claim.token],
+        "DELETE FROM idempotency_records "
+        "WHERE user_id = ? AND idempotency_key = ? AND claim_token = ? AND status IS NULL RETURNING id",
+        [claim.user_id, claim.key, claim.token],
     )
     return bool(released)
 
@@ -352,13 +360,18 @@ async def _release_after_rollback(claim: _Claim) -> None:
     """``_release`` after the write's transaction rolled back, ahead of
     the line: until it is done, a resend is told that this write is still
     being done. If it fails too the claim goes stale, and a resend after
-    ``STALE_CLAIM`` takes it over."""
+    ``STALE_CLAIM`` takes it over. A cancellation that comes meanwhile
+    does not stop it."""
+    await run_to_end(_release_now(claim))
+
+
+async def _release_now(claim: _Claim) -> None:
     try:
         with write_queue.ahead():
             async with atomic():
                 await _release(claim)
     except Exception:
-        logger.exception("could not release idempotency claim %s; it will go stale", claim.id)
+        logger.exception("could not release idempotency claim %s; it will go stale", claim.token)
 
 
 async def sweep(now: datetime | None = None) -> None:
@@ -403,13 +416,18 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
     # One wait for the whole request, claim and write together: the client
     # gives up after 60 s, and a resend would then meet its own claim.
     wait_until = time.monotonic() + write_queue.MAX_WAIT_SECONDS
+    claim = _Claim(principal.user.id, key, str(uuid.uuid4()))
     try:
-        claim = await _claim(principal.user.id, key, request.method, request.url.path, digest)
+        await _take(claim, request.method, request.url.path, digest)
+        await _maybe_sweep()
+    except asyncio.CancelledError:
+        # The claim may have committed all the same (CHT-2435).
+        await _release_after_rollback(claim)
+        raise
     except Exception as exc:
         if write_queue.is_busy(exc):
             raise _busy() from exc
         raise
-    await _maybe_sweep()
 
     refusal: HTTPException | None = None
     try:
@@ -426,7 +444,7 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
                     )
                 elif not await _release(claim):
                     # Taken over: what this request wrote must not commit.
-                    raise _ClaimLost(claim.id) from exc
+                    raise _ClaimLost(claim.token) from exc
                 refusal = exc
             else:
                 response: Response | None = getattr(request.state, _RESPONSE, None)

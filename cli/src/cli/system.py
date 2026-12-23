@@ -1688,19 +1688,19 @@ HEALTH_POLL_INTERVAL_SEC = 0.2
 _CRASHED_TOO_OFTEN = 3
 
 
-def _keeps_crashing() -> bool:
-    """systemd is waiting to restart a server that has died time and again.
-    While it is starting once more, not yet: that start may be the good one."""
+def _crashes() -> int | None:
+    """How often systemd has restarted the server since someone last started
+    it, if it is down again now. None while it is starting once more: that
+    start may be the good one."""
     if get_os() != "linux":
-        return False
+        return None
     try:
         shown = run_command(["systemctl", "--user", "show", SYSTEMD_SERVICE, "-p", "SubState", "-p", "NRestarts"],
                             check=False, timeout=5).stdout or ""
         said = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
-        return (said.get("SubState") in ("auto-restart", "failed")
-                and int(said.get("NRestarts") or 0) >= _CRASHED_TOO_OFTEN)
+        return int(said.get("NRestarts") or 0) if said.get("SubState") in ("auto-restart", "failed") else None
     except (subprocess.TimeoutExpired, OSError, ValueError):
-        return False
+        return None
 
 
 def health_check(port: int, timeout: int = 30, host: str = "localhost", already_running: bool = False) -> bool:
@@ -1714,6 +1714,7 @@ def health_check(port: int, timeout: int = 30, host: str = "localhost", already_
     url = _health_url(port, host)
     start = next_look = time.time()
     told = False
+    crashes_before = None
 
     while time.time() - start < timeout:
         try:
@@ -1731,9 +1732,14 @@ def health_check(port: int, timeout: int = 30, host: str = "localhost", already_
                 told = True
                 console.print(f"The server does not answer. Giving it up to {esc(timeout)} seconds...")
             if time.time() >= next_look:
-                if _keeps_crashing():
-                    console.print("It keeps crashing, so there is no point in waiting.")
-                    return False
+                crashes = _crashes()
+                if crashes is not None:
+                    # Those from before may have had another cause: it has
+                    # to crash once more while this looks.
+                    crashes_before = crashes if crashes_before is None else crashes_before
+                    if crashes >= _CRASHED_TOO_OFTEN and crashes > crashes_before:
+                        console.print("It keeps crashing, so there is no point in waiting.")
+                        return False
                 next_look = time.time() + 1
         time.sleep(HEALTH_POLL_INTERVAL_SEC)
 
@@ -2005,8 +2011,15 @@ _SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
 
 def _cut_off(backup_path: Path) -> bool:
     """A backup that a CLI from before CHT-2397, which wrote it under its
-    final name, was killed over: SQLite writes the first page last, and its
-    journal is still there. Nothing can be read from such a file."""
+    final name, was killed over. Killed before the first write it is empty,
+    which SQLite would take for a database with nothing in it. After that,
+    the first page is still missing, as SQLite writes it last, and its
+    journal is there. Nothing can be read from such a file."""
+    try:
+        if backup_path.stat().st_size == 0:
+            return True
+    except OSError:
+        return False
     if not backup_path.with_name(backup_path.name + "-journal").exists():
         return False
     try:

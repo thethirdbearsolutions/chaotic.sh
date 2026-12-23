@@ -393,7 +393,7 @@ class TestFailedMigrationRollsBack:
         return result, m, backup
 
     def test_rolls_back_checkout_restores_backup_and_restarts_old_code(self, tmp_path):
-        stopped = iter([True, False])  # was_running; down at the restore; then up again
+        stopped = iter([True])  # was_running; then up again
         result, m, backup = self._with_backup(
             tmp_path,
             is_service_running=dict(side_effect=lambda: next(stopped, True)),
@@ -466,7 +466,7 @@ class TestFailedMigrationRollsBack:
             tmp_path,
             is_service_running=dict(side_effect=iter([True] + [False] * 20).__next__),
             wait_for_service_settled=dict(return_value="inactive"),
-            is_port_in_use=dict(return_value=True),
+            database_in_use=dict(return_value=True),
         )
 
         assert result.exit_code == 1
