@@ -41,7 +41,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
-from app.services import epics, issue_lookup, waiting_move
+from app.services import epics, issue_lookup, issue_responses, waiting_move
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
 from app.services.notices import NothingToDecide, try_to_tell
@@ -188,10 +188,7 @@ async def move_issue(
     else:  # pragma: no cover - the loop either breaks or raises
         raise IssueMoveError("Could not allocate identifiers in the target project.")
 
-    from app.services.issue_service import IssueService
-
     # The move has committed: nothing after this point may fail it.
-    service = IssueService()
     try:
         if old_parent_id:
             await epics.rederive_parents([old_parent_id], user_id)
@@ -218,7 +215,7 @@ async def move_issue(
         try:
             moved = await issue_lookup.get_by_id(i.id)
             if moved is not None:
-                await service._broadcast_issue_updated(moved)
+                await issue_responses.broadcast_issue_updated(moved)
         except Exception:
             logger.exception("Failed to broadcast moved issue=%s", i.id)
     return plan

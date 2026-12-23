@@ -12,7 +12,7 @@ from app.db.transactions import atomic
 from app.enums import CLOSED_STATUSES, ActivityType, IssueStatus, IssueType
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
-from app.services import issue_lookup
+from app.services import issue_lookup, issue_responses
 from app.services.issue_history import activity_value
 from app.services.notices import SubIssuesAnswered, SubIssuesDone, tell
 
@@ -132,8 +132,6 @@ async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
     review 2). Best-effort, after the child's own write has
     committed: a failure here is logged, never surfaced as a failure
     of that write."""
-    from app.services.issue_service import IssueService  # it imports this module
-
     queue = [p for p in parent_ids if p]
     seen: set[str] = set()
     while queue and len(seen) < _PARENT_WALK_LIMIT:
@@ -148,7 +146,7 @@ async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
             logger.exception("Failed to derive epic status for issue=%s", parent_id)
             continue
         if epic is not None:
-            await IssueService()._broadcast_issue_updated(epic)
+            await issue_responses.broadcast_issue_updated(epic)
             if epic.parent_id:
                 queue.append(epic.parent_id)
 

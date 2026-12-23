@@ -15,7 +15,7 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
-from app.services import claim_review, sprint_rotation, waiting_move
+from app.services import claim_review, issue_responses, sprint_rotation, waiting_move
 from app.services.notices import (
     GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
     RitualRejected, SprintRitualApproved, SprintRitualsDecided, tell, tickets_asked_about, try_to_tell,
@@ -686,7 +686,7 @@ class RitualService:
         (CHT-2429). After the commit, best effort."""
         for issue_id in issue_ids:
             try:
-                await waiting_move.show(issue_id)
+                await issue_responses.show(issue_id)
             except Exception:
                 logger.exception("Failed to announce that issue=%s no longer waits for approval", issue_id)
 

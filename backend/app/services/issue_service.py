@@ -32,7 +32,7 @@ from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
 from app.enums import UnestimatedHandling
 from app.enums import LimboType
 from app.enums import RitualTrigger
-from app.services import claim_review, epics, issue_history, issue_lookup, ready_rules, sprint_gate, waiting_move
+from app.services import claim_review, epics, issue_history, issue_lookup, issue_responses, ready_rules, sprint_gate, waiting_move
 from app.services.issue_errors import (
     AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError, NotChosenError,
     RequirementMissingError,
@@ -403,7 +403,7 @@ class IssueService:
             gate_intent_id=intent_id,
         )
 
-        await self._broadcast_issue_updated(updated_issue)
+        await issue_responses.broadcast_issue_updated(updated_issue)
         if new_status == IssueStatus.DONE:
             # Nobody is waiting on this response to ask "close the
             # parent, or add more?", so its owner's inbox asks (CHT-1909).
@@ -412,38 +412,6 @@ class IssueService:
             )
 
     why_not_moved = staticmethod(why_not_moved)
-
-    async def show(self, issue_id: str, instead=None) -> None:
-        """Tell open pages how the ticket reads now, with its labels: a
-        list replaces its row with this. `instead`, if it is gone."""
-        issue = await issue_lookup.get_by_id(issue_id) or instead
-        if issue is not None:
-            await self._broadcast_issue_updated(issue)
-
-    async def _broadcast_issue_updated(self, issue) -> None:
-        """Broadcast an 'issue' updated event for a service-layer status
-        change (CHT-1225). Mirrors every direct-PATCH broadcast in
-        api/issues.py (issue_to_response + broadcast_issue_event); kept
-        best-effort/logged like every other broadcast helper in this file
-        so a transient websocket failure never fails the underlying
-        transition.
-        """
-        try:
-            from app.websocket import broadcast_issue_event
-            from app.api.issues import issue_response
-
-            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-            if project is None:
-                return
-            response = await issue_response(issue)
-            await broadcast_issue_event(
-                project.team_id, "updated", response.model_dump(mode="json"),
-                project_id=project.id,
-            )
-        except Exception:
-            logger.exception(
-                "Failed to broadcast issue update for issue=%s", issue.id,
-            )
 
     async def _claim_rituals_for_new_issue(self, project_id: str, issue_in: IssueCreate) -> list:
         """The active claim rituals whose conditions match the issue
