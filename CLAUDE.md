@@ -276,7 +276,7 @@ cd backend && uv run pytest -q -n 0     # serial: for -s/print debugging (worker
                                         # drops to serial on its own
 ```
 
-The full backend suite takes about five minutes on four cores. The test
+The full backend suite takes five to six minutes on four cores. The test
 environment sets `BCRYPT_ROUNDS=4`
 (both `backend/tests/conftest.py` and `e2e/conftest.py`), so a
 fixture user costs ~1 ms instead of ~250 ms, and pytest-xdist spreads the
@@ -285,8 +285,8 @@ gate. Run `just ci` locally before every push: GitHub Actions CI runs
 only by hand (`gh workflow run CI --ref <branch>`) and at releases, not
 on pushes or PRs (CHT-2140), so the local run is the gate. Add
 `just ci-android` when a change touches `android/`. The cli suite takes
-about a minute on four cores (serial with `-n 0`, like the backend's), e2e
-about two, frontend under one; all of `just ci` takes about 14.
+about a minute on four cores, two on Python 3.10 (serial with `-n 0`, like
+the backend's), e2e about two, frontend about one; all of `just ci` takes about 14.
 
 ## Project Structure
 
