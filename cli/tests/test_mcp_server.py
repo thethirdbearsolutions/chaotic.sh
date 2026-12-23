@@ -1636,15 +1636,15 @@ class TestProjectScopedKeyTeamWide:
 
     @pytest.fixture(autouse=True)
     def _project_key(self, monkeypatch):
-        from cli import config
+        from cli import scope
         from cli.main import client
-        config._key_projects.clear()
+        scope._key_projects.clear()
         monkeypatch.setattr(client, "get_me", MagicMock(return_value={
             "id": "a-1", "is_agent": True, "agent_team_id": "test-team-123", "agent_project_id": "p-1"}))
         monkeypatch.setattr(client, "get_project", MagicMock(return_value={
             "id": "p-1", "key": "APP", "name": "App", "team_id": "test-team-123"}))
         yield
-        config._key_projects.clear()
+        scope._key_projects.clear()
 
     async def test_activity_recent_without_a_project(self, mcp_mod):
         from cli.main import client
@@ -1662,9 +1662,9 @@ class TestProjectScopedKeyTeamWide:
         client.create_document.assert_not_called()
 
     async def test_a_person_key_is_unaffected(self, mcp_mod):
-        from cli import config
+        from cli import scope
         from cli.main import client
-        config._key_projects.clear()
+        scope._key_projects.clear()
         client.get_me.return_value = {"id": "u-1", "is_agent": False}
         client.get_team_activities = MagicMock(return_value=[])
         assert (await mcp_mod.activity_recent())["count"] == 0

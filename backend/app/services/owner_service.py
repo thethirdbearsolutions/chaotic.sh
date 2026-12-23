@@ -96,7 +96,7 @@ class OwnerService:
     async def of(self, user_id: str, viewer) -> list[ProjectOwnerResponse]:
         """What one person or agent looks after, in every project
         ``viewer`` can see, by project key."""
-        from app.api.deps import accessible_project_ids
+        from app.auth.reach import accessible_project_ids
 
         rows = await OxydeProjectOwner.objects.filter(user_id=user_id).all()
         allowed = await accessible_project_ids(viewer, [row.project_id for row in rows])
