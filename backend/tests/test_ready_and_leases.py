@@ -944,6 +944,19 @@ async def test_release_unassigns_an_owner_who_can_no_longer_hold_it(db, test_tea
 # --- CHT-2010: a lapsed claim is not a deliberate assignment ---
 
 
+async def _lapsed(client, headers, project, user, **claim):
+    """A ticket ``user`` claimed over the API, whose lease then ran out."""
+    issue = await _make_issue(project, user, status=IssueStatus.BACKLOG)
+    r = await client.patch(
+        f"/api/issues/{issue.id}", headers=headers,
+        json={"status": "in_progress", "assignee_id": user.id, **claim})
+    assert r.status_code == 200, r.text
+    await OxydeIssue.objects.filter(id=issue.id).update(
+        lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+    await IssueService().release_expired_leases(project_id=project.id)
+    return await IssueService().get_by_id(issue.id)
+
+
 async def _lapsed_ids(client, headers, path):
     r = await client.get(f"/api{path}/issues/ready?lapsed=true", headers=headers)
     assert r.status_code == 200, r.text
@@ -954,24 +967,25 @@ async def _lapsed_ids(client, headers, path):
 async def test_lapsed_lists_only_claims_that_ran_out(client, auth_headers, test_project, test_team, test_user, db):
     await _make_issue(test_project, test_user, status=IssueStatus.TODO, assignee_id=test_user.id)
     await _make_issue(test_project, test_user, status=IssueStatus.TODO)
-    released = await _released(test_project, test_user)
+    released = await _lapsed(client, auth_headers, test_project, test_user)
     # One whose lease this very read releases counts too.
-    expiring = await _make_issue(
-        test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
-        lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
-    )
+    expiring = await _lapsed(client, auth_headers, test_project, test_user)
+    r = await client.patch(f"/api/issues/{expiring.id}", headers=auth_headers, json={"status": "in_progress"})
+    assert r.status_code == 200, r.text
+    await OxydeIssue.objects.filter(id=expiring.id).update(
+        lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
     for path in (f"/projects/{test_project.id}", f"/teams/{test_team.id}"):
         assert set(await _lapsed_ids(client, auth_headers, path)) == {released.id, expiring.id}
 
 
 @pytest.mark.asyncio
-async def test_the_mcp_tool_lists_them_too(test_project, test_user, db):
+async def test_the_mcp_tool_lists_them_too(client, auth_headers, test_project, test_user, db):
     from app.mcp_server import context, tools
 
     from .mcp_principal import api_key_principal
 
     await _make_issue(test_project, test_user, status=IssueStatus.TODO, assignee_id=test_user.id)
-    released = await _released(test_project, test_user)
+    released = await _lapsed(client, auth_headers, test_project, test_user)
     token = context.current_mcp_principal.set(api_key_principal(test_user))
     try:
         rows = (await tools.issue_ready(lapsed=True, project=test_project.key))["issues"]
@@ -985,6 +999,7 @@ async def test_the_mcp_tool_lists_them_too(test_project, test_user, db):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changes", [
     [{"assignee": 2}],                          # handed to someone
+    [{"assignee": 1}],                          # left with its holder, on purpose
     [{"assignee": None}, {"assignee": 1}],      # and to the same one, on purpose
     [{"status": "backlog"}, {"status": "todo"}],
     [{"status": "in_progress", "assignee": 1}],  # reclaimed
@@ -994,7 +1009,7 @@ async def test_any_later_decision_ends_the_lapse(
     client, auth_headers, test_project, test_user, test_user2, db, changes,
 ):
     await _add_team_member(test_project, test_user2)
-    released = await _released(test_project, test_user)
+    released = await _lapsed(client, auth_headers, test_project, test_user)
     people = {1: test_user.id, 2: test_user2.id, None: None}
     for change in changes:
         body = {k: v for k, v in change.items() if k != "assignee"}
@@ -1007,10 +1022,42 @@ async def test_any_later_decision_ends_the_lapse(
 
 @pytest.mark.asyncio
 async def test_an_edit_or_comment_does_not_end_the_lapse(client, auth_headers, test_project, test_user, db):
-    released = await _released(test_project, test_user)
+    released = await _lapsed(client, auth_headers, test_project, test_user)
     await client.patch(f"/api/issues/{released.id}", headers=auth_headers, json={"title": "Renamed"})
     await client.post(f"/api/issues/{released.id}/comments", headers=auth_headers, json={"content": "Hm"})
     assert await _lapsed_ids(client, auth_headers, f"/projects/{test_project.id}") == [released.id]
+
+
+@pytest.mark.asyncio
+async def test_a_ticket_started_for_its_holder_is_no_lapsed_claim(
+    client, auth_headers, test_project, test_user, agent_user, db,
+):
+    """Assigned to an agent and put in progress by someone else: its
+    lease (CHT-2011) runs out though the agent never claimed it."""
+    issue = await _make_issue(test_project, test_user, status=IssueStatus.TODO)
+    r = await client.patch(
+        f"/api/issues/{issue.id}", headers=auth_headers,
+        json={"status": "in_progress", "assignee_id": agent_user.id})
+    assert r.status_code == 200 and r.json()["lease_expires_at"], r.text
+    await OxydeIssue.objects.filter(id=issue.id).update(
+        lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+    assert await _lapsed_ids(client, auth_headers, f"/projects/{test_project.id}") == []
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.TODO
+
+
+@pytest.mark.asyncio
+async def test_a_never_ready_label_keeps_a_lapsed_ticket_out(client, auth_headers, test_project, test_user, db):
+    from app.oxyde_models.issue import OxydeIssueLabel
+    from app.oxyde_models.label import OxydeLabel
+
+    released = await _lapsed(client, auth_headers, test_project, test_user)
+    label = await OxydeLabel.objects.create(team_id=test_project.team_id, name="ideas")
+    await OxydeIssueLabel.objects.create(issue_id=released.id, label_id=label.id)
+    path = f"/projects/{test_project.id}"
+    assert await _lapsed_ids(client, auth_headers, path) == [released.id]
+    r = await client.patch(f"/api{path}", headers=auth_headers, json={"never_ready_labels": ["ideas"]})
+    assert r.status_code == 200, r.text
+    assert await _lapsed_ids(client, auth_headers, path) == []
 
 
 @pytest.mark.asyncio

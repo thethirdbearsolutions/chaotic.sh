@@ -237,7 +237,9 @@ still assigned to it, in `issue ready --mine` and `issue list
 principal's `issue start` takes it over. `issue ready --lapsed` (MCP
 `lapsed`) lists exactly these: tickets whose claim ran out and whose
 status and assignee nobody has touched since (CHT-2010). A ticket
-assigned on purpose is not among them; `issue ready --include-assigned`
+assigned on purpose is not among them, nor one that somebody else assigned
+and started for its holder, and naming the same holder again counts as on
+purpose; `issue ready --include-assigned`
 lists both kinds together. Prefer unassigned work, since the owner may
 still come back. A crashed agent's work is never wedged in
 `in_progress`; it is still its owner's until someone takes it over. An

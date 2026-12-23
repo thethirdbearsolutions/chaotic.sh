@@ -1061,6 +1061,9 @@ async def issue_ready(
         lapsed=lapsed,
         limit=limit + 1,
     )
+    if lapsed and any(not i.get("assignee_id") for i in issues):
+        # An older server ignores it and lists unassigned work instead.
+        raise ToolInputError("This server is too old for `lapsed`.")
     result = listing("issues", issues, limit, COMPACT_ISSUE_FIELDS, detail)
     if not issues and not lapsed:
         result.update(await _nothing_ready(
