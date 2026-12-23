@@ -42,7 +42,7 @@ from app.enums import ApprovalMode, RitualTrigger
 from app.services import claim_review
 from app.services.mention_handles import MentionDirectory
 from app.services.notices import (
-    Deleted, Mentioned, NothingToDecide, SubIssuesAnswered, SubIssuesDone, TicketAssigned, tell, try_to_tell,
+    Deleted, GateRequested, Mentioned, NothingToDecide, SubIssuesAnswered, SubIssuesDone, TicketAssigned, tell, try_to_tell,
 )
 from app.services.ritual_service import RitualService
 from app.schemas.issue import (
@@ -1004,26 +1004,16 @@ class IssueService:
         return again, {r.id for r in outstanding if r.ritual_id in answered_ritual_ids}
 
     async def _notify_gate_pending(self, issue, requester_id: str, gate_rituals: list) -> None:
-        """CHT-1250/CHT-1251: a GATE ritual just became blocking on
-        `issue`. Fan an inbox entry + email out to every team admin, one
-        per newly-blocked ritual, in the request's transaction. The
-        email, the push and the live event wait for its commit.
-        """
-        from app.services.inbox_service import InboxService
+        """GATE rituals just became blocking on `issue`: ask for each, in
+        the request's transaction."""
         from app.services.user_service import UserService
 
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
             return
         requester = await UserService().get_by_id(requester_id) if requester_id else None
-        requester_name = requester.name if requester else "Someone"
-
-        inbox_service = InboxService()
         for ritual in gate_rituals:
-            await inbox_service.notify_gate_pending(
-                ritual=ritual, issue=issue, project=project,
-                requested_by_name=requester_name, requested_by_id=requester_id,
-            )
+            await tell(GateRequested(ritual=ritual, issue=issue, team_id=project.team_id, by=requester))
 
     async def _record_intent_activity(
         self, issue, user_id: str, limbo_type: "LimboType",

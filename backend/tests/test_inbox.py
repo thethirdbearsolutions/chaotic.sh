@@ -1,6 +1,7 @@
 """Tests for the Inbox feature (CHT-1250): InboxService, its hooks into
 IssueService/RitualService/DocumentService, and the /inbox API routes.
 """
+from types import SimpleNamespace
 import pytest
 
 from app.enums import InboxEntryKind, IssueStatus, TeamRole
@@ -12,7 +13,9 @@ from app.services.document_service import DocumentService
 from app.services.inbox_service import InboxService, _member_handle, _strip_code_spans, _MENTION_RE
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
-from app.services.notices import TicketAssigned, tell
+from app.services.notices import (
+    GateCompleted, GateRequested, Notice, ReviewRequested, TicketAssigned, _ask_anew, tell,
+)
 
 from .mentions import notify_mentions
 
@@ -68,8 +71,12 @@ class TestMemberHandle:
         assert _member_handle(None, "Grace@Example.com") == "grace"
 
 
+def attested(note):
+    return SimpleNamespace(note=note, attested_by=None)
+
+
 # ---------------------------------------------------------------------------
-# InboxService.notify_gate_pending
+# GateRequested
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -85,10 +92,7 @@ class TestNotifyGatePending:
             team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER,
         )
 
-        await InboxService().notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="Someone",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
 
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(entries) == 1
@@ -102,14 +106,8 @@ class TestNotifyGatePending:
         self, db, test_project, test_issue, gate_close_ritual,
     ):
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="A",
-        )
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(entries) == 1
 
@@ -121,15 +119,9 @@ class TestNotifyGatePending:
         reclaimed) (CHT-1623).
         """
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="A",
-        )
-        await service.resolve_gate_or_review(ritual_id=gate_close_ritual.id, issue_id=test_issue.id)
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(entries) == 2
 
@@ -144,14 +136,10 @@ class TestNotifyGatePending:
         from datetime import datetime, timezone
 
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=datetime.now(timezone.utc))
         before = (await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()).updated_at
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(rows) == 1
         assert rows[0].read_at is None
@@ -166,14 +154,10 @@ class TestNotifyGatePending:
         from datetime import datetime, timezone
 
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         now = datetime.now(timezone.utc)
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now, archived_at=now)
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(rows) == 1
         assert rows[0].archived_at is None and rows[0].read_at is None
@@ -188,16 +172,12 @@ class TestNotifyGatePending:
 
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
         await OxydeInboxEntry.objects.filter(
             issue_id=test_issue.id, recipient_user_id=test_user2.id,
         ).update(read_at=datetime.now(timezone.utc))
         with patch.object(InboxService, "push") as push:
-            await service.notify_gate_pending(
-                ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
-            )
+            await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
         pushed = push.call_args.args[0]
         assert [e.recipient_user_id for e in pushed] == [test_user2.id]
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
@@ -209,15 +189,13 @@ class TestNotifyGatePending:
         from unittest.mock import patch
 
         service = InboxService()
-        await service.notify_review_requested(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            attested_by_name="A", attestation_note="first",
-        )
+        await tell(ReviewRequested(
+            ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested("first"),
+        ))
         with patch.object(InboxService, "push") as push:
-            await service.notify_review_requested(
-                ritual=gate_close_ritual, issue=test_issue, project=test_project,
-                attested_by_name="A", attestation_note="second",
-            )
+            await tell(ReviewRequested(
+                ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested("second"),
+            ))
         assert push.call_args.args[0] == []
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(rows) == 1 and rows[0].body == "second"
@@ -230,14 +208,15 @@ class TestNotifyGatePending:
         from datetime import datetime, timezone
 
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
         now = datetime.now(timezone.utc)
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now)
         stale = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()
         await OxydeInboxEntry.objects.filter(id=stale.id).update(resolved_at=now)
-        assert await service._reopen(stale) is None
+        notice = Notice(
+            kind=InboxEntryKind.GATE_PENDING, to=[], title="t", team_id=stale.team_id, body=stale.body,
+        )
+        assert await _ask_anew(stale, notice) is None
         row = await OxydeInboxEntry.objects.get(id=stale.id)
         assert row.read_at is not None and row.resolved_at is not None
 
@@ -247,15 +226,13 @@ class TestNotifyGatePending:
         from datetime import datetime, timezone
 
         service = InboxService()
-        await service.notify_review_requested(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            attested_by_name="A", attestation_note="first",
-        )
+        await tell(ReviewRequested(
+            ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested("first"),
+        ))
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=datetime.now(timezone.utc))
-        await service.notify_review_requested(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            attested_by_name="A", attestation_note="second",
-        )
+        await tell(ReviewRequested(
+            ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested("second"),
+        ))
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(rows) == 1 and rows[0].body == "second" and rows[0].read_at is None
 
@@ -291,11 +268,8 @@ class TestGatePendingEmailLink:
         # the assertion is deterministic (no event-loop-turn roulette).
         captured = []
         with mock_patch.object(EmailService, "send", fake_send), \
-             mock_patch("app.services.inbox_service.fire_and_forget", side_effect=captured.append):
-            await InboxService().notify_gate_pending(
-                ritual=gate_close_ritual, issue=test_issue, project=test_project,
-                requested_by_name="Agent A",
-            )
+             mock_patch("app.services.notices.fire_and_forget", side_effect=captured.append):
+            await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
             assert len(captured) == 1
             await captured[0]
 
@@ -306,7 +280,7 @@ class TestGatePendingEmailLink:
 
 
 # ---------------------------------------------------------------------------
-# InboxService.notify_review_requested
+# ReviewRequested
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -314,10 +288,9 @@ class TestNotifyReviewRequested:
     async def test_fans_out_to_admins(
         self, db, test_project, test_team, test_user, test_issue, review_close_ritual,
     ):
-        await InboxService().notify_review_requested(
-            ritual=review_close_ritual, issue=test_issue, project=test_project,
-            attested_by_name="An Agent",
-        )
+        await tell(ReviewRequested(
+            ritual=review_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested(None),
+        ))
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(entries) == 1
         assert entries[0].recipient_user_id == test_user.id
@@ -328,10 +301,9 @@ class TestNotifyReviewRequested:
     async def test_body_is_the_attestation_note(
         self, db, test_project, test_team, test_user, test_issue, review_close_ritual,
     ):
-        await InboxService().notify_review_requested(
-            ritual=review_close_ritual, issue=test_issue, project=test_project,
-            attested_by_name="An Agent", attestation_note="  Checked the spec  ",
-        )
+        await tell(ReviewRequested(
+            ritual=review_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested("  Checked the spec  "),
+        ))
         entry = await OxydeInboxEntry.objects.get(issue_id=test_issue.id)
         assert entry.body == "Checked the spec"
 
@@ -551,7 +523,7 @@ class TestInboxReaders:
 
 
 # ---------------------------------------------------------------------------
-# resolve_gate_or_review
+# GateCompleted
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -616,19 +588,12 @@ class TestResolveGateOrReview:
         self, db, test_project, test_issue, gate_close_ritual, review_close_ritual,
     ):
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="A",
-        )
-        await service.notify_review_requested(
-            ritual=review_close_ritual, issue=test_issue, project=test_project,
-            attested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
+        await tell(ReviewRequested(
+            ritual=review_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested(None),
+        ))
 
-        resolved = await service.resolve_gate_or_review(
-            ritual_id=gate_close_ritual.id, issue_id=test_issue.id,
-        )
-        assert resolved == 1
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
 
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         by_ritual = {e.ritual_id: e for e in entries}
@@ -639,16 +604,13 @@ class TestResolveGateOrReview:
         self, db, test_project, test_issue, test_user, gate_close_ritual,
     ):
         service = InboxService()
-        await service.notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         mention = await OxydeInboxEntry.objects.create(
             recipient_user_id=test_user.id, kind=InboxEntryKind.MENTION,
             team_id=test_project.team_id, issue_id=test_issue.id,
             ritual_id=gate_close_ritual.id, title="unrelated mention",
         )
-        await service.resolve_gate_or_review(ritual_id=gate_close_ritual.id, issue_id=test_issue.id)
+        await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         mention = await OxydeInboxEntry.objects.get(id=mention.id)
         assert mention.read_at is None
 
@@ -854,10 +816,7 @@ class TestInboxBroadcast:
     async def test_notify_gate_pending_broadcasts_inbox_event(
         self, db, test_project, test_issue, gate_close_ritual, captured_broadcasts,
     ):
-        await InboxService().notify_gate_pending(
-            ritual=gate_close_ritual, issue=test_issue, project=test_project,
-            requested_by_name="A",
-        )
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         inbox_broadcasts = [m for _, m in captured_broadcasts if m.get("entity") == "inbox"]
         assert len(inbox_broadcasts) == 1
         assert inbox_broadcasts[0]["type"] == "created"
@@ -914,7 +873,7 @@ class TestInboxApi:
         await OxydeInboxEntry.objects.create(
             recipient_user_id=test_user.id, kind=InboxEntryKind.MENTION, team_id=test_team.id, title="mention",
         )
-        await InboxService().resolve_gate_or_review(ritual_id=review_close_ritual.id, issue_id=test_issue.id)
+        await tell(GateCompleted(ritual_id=review_close_ritual.id, issue_id=test_issue.id))
         resp = await client.get("/api/inbox", headers=auth_headers)
         assert [e["title"] for e in resp.json()] == ["mention"]
 

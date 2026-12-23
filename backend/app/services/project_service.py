@@ -242,7 +242,7 @@ class ProjectService:
         ``agent_team_id``, a team-wide agent.
         """
         from app.services.agent_service import AgentService
-        from app.services.inbox_service import InboxService
+        from app.services.notices import ProjectDeleted, tell
         from app.services.revocation_service import REASON_PROJECT_DELETED
 
         async with revoking():
@@ -251,7 +251,7 @@ class ProjectService:
             )
             # Inbox entries about the project's issues and documents point
             # at nothing once they go (CHT-1626).
-            await InboxService().resolve_for_project(project.id)
+            await tell(ProjectDeleted(project_id=project.id))
             # Cascade: sprints
             await OxydeSprint.objects.filter(project_id=project.id).delete()
             # Cascade: document children then documents

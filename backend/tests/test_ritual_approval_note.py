@@ -21,7 +21,7 @@ from app.oxyde_models.ritual import OxydeRitualAttestation
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.issue import IssueUpdate
-from app.services.inbox_service import InboxService
+from app.services.notices import ProjectDeleted, tell
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.push_service import DEFAULT_KIND_ENABLED
 from app.services.ritual_service import RitualService
@@ -253,7 +253,7 @@ class TestSprintRitual:
         assert all(e.body == NOTE and e.issue_id is None and current.name in e.title for e in entries)
 
         # Nothing else settles them once the project is gone.
-        await InboxService().resolve_for_project(test_project.id)
+        await tell(ProjectDeleted(project_id=test_project.id))
         assert all(e.resolved_at is not None for e in await _answers())
 
         history = await client.get(f"/api/rituals/history?project_id={test_project.id}", headers=auth_headers)

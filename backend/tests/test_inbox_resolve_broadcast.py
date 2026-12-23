@@ -5,8 +5,8 @@ import pytest
 
 from app.enums import InboxEntryKind
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.services.inbox_service import InboxService
-from app.services.notices import Deleted, tell
+from app.services import notices
+from app.services.notices import Deleted, ProjectDeleted, tell
 
 
 @pytest.fixture
@@ -60,7 +60,7 @@ async def test_many_resolve_calls_in_one_transaction_send_one_event(sent, monkey
     from app.oxyde_models.issue import OxydeIssue
 
     monkeypatch.setattr(inbox_module, "_RESOLVED_IDS_CAP", 3)
-    monkeypatch.setattr(InboxService, "_RESOLVE_CHUNK", 2)
+    monkeypatch.setattr(notices, "CHUNK", 2)
     issues = []
     for n in range(5):
         issue = await OxydeIssue.objects.create(
@@ -73,7 +73,7 @@ async def test_many_resolve_calls_in_one_transaction_send_one_event(sent, monkey
 
     async with atomic():
         # Five issues in chunks of two: three settle calls.
-        await InboxService().resolve_for_project(test_project.id)
+        await tell(ProjectDeleted(project_id=test_project.id))
         assert _resolved(sent) == []  # not before the commit
 
     [(_team, _type, to, data)] = _resolved(sent)
