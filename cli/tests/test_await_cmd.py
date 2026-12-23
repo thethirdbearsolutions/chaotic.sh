@@ -1452,7 +1452,7 @@ class TestAwaitScopeKeyResolution:
         assert result.exit_code == 124
         assert captured["team_id"] == "resolved_platform"
 
-    def test_team_without_positional_uses_current_team(self, monkeypatch):
+    def test_team_without_positional_uses_current_team(self, monkeypatch, quiet_client):
         from click.testing import CliRunner
 
         captured = self._patch_await_event(monkeypatch)
