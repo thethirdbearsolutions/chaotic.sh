@@ -1398,7 +1398,8 @@ async def update_issue(
     ``expect`` (CHT-2549) saves only if the fields it names still hold
     what the caller last saw. If one does not, nothing is saved, and the
     409 ``changed_since`` has ``changed``, their names, and ``issue``, the
-    ticket as it is now.
+    ticket as it is now. A server from before CHT-2549 ignores ``expect``
+    and saves.
     """
     expect = issue_in.expect
     issue_in = issue_in.model_copy(update={"expect": None})
@@ -1411,14 +1412,15 @@ async def update_issue(
     async with atomic():
         await take_writer_lock()
         issue, _project = await visible_issue(current_user, issue_id)
-        await _refuse_if_changed(issue, expect)
         try:
+            # As a read does, so it is compared as the caller would see it.
+            await _refuse_if_changed(await claim_leases.release_lease_if_expired(issue), expect)
             response = await _attest_or_update(issue_id, issue_in, current_user)
         except HTTPException as e:
             if e.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
                 raise
             # What a refusal leaves behind stays, as without `expect`: the
-            # request for an approval, say.
+            # request for an approval, say, or a lapsed claim let go.
             refusal = e
     if refusal is not None:
         raise refusal

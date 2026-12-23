@@ -1,6 +1,8 @@
 """`expect` on PATCH /issues/{id} (CHT-2549): saved only if the fields it
 names still hold what the caller last saw."""
 import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch as mock_patch
 
 import pytest
 
@@ -109,6 +111,59 @@ async def test_a_refused_close_still_asks_for_its_approval(
     assert (r.status_code, r.json()["detail"]["error_code"]) == (409, "ticket_rituals_pending")
     assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id).count() == 1
     assert await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.GATE_PENDING).count() >= 1
+
+
+async def test_and_so_it_does_with_a_key(client, agent_headers, test_issue, gate_close_ritual):
+    keyed = {**agent_headers, "Idempotency-Key": "k-1"}
+    r = await patch(client, test_issue, keyed, status="done", expect={"status": test_issue.status.value})
+    assert (r.status_code, r.json()["detail"]["error_code"]) == (409, "ticket_rituals_pending")
+    assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id, cleared_at=None).count() == 1
+
+
+async def test_an_attestation_that_waits_on_a_person_is_kept(
+    client, agent_headers, test_issue, review_close_ritual,
+):
+    r = await patch(
+        client, test_issue, agent_headers, status="done", attest={review_close_ritual.name: "ok"},
+        expect={"title": test_issue.title},
+    )
+    assert (r.status_code, r.json()["detail"]["attested"]) == (409, [review_close_ritual.name])
+    assert await OxydeRitualAttestation.objects.count() == 1
+
+
+async def test_a_failure_after_the_write_saves_and_says_nothing(client, auth_headers, test_issue):
+    from app.websocket import manager
+
+    sent = []
+    with (
+        mock_patch.object(manager, "_send_to_team", side_effect=lambda *a: sent.append(a)),
+        mock_patch("app.api.issues.broadcast_activity_event", side_effect=RuntimeError("no")),
+        pytest.raises(RuntimeError),
+    ):
+        await patch(client, test_issue, auth_headers, title="New", expect={"title": test_issue.title})
+    assert sent == []
+    assert (await OxydeIssue.objects.get(id=test_issue.id)).title == test_issue.title
+
+
+async def test_a_lapsed_claim_is_let_go_first_as_a_read_does(client, auth_headers, test_issue, agent_user):
+    await OxydeIssue.objects.filter(id=test_issue.id).update(
+        status=IssueStatus.IN_PROGRESS, assignee_id=agent_user.id,
+        lease_expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
+    )
+    r = await patch(client, test_issue, auth_headers, title="New", expect={"title": "x", "status": "in_progress"})
+    detail = r.json()["detail"]
+    assert (r.status_code, detail["changed"], detail["issue"]["status"]) == (409, ["status", "title"], "todo")
+    assert detail["issue"] == (await client.get(f"/api/issues/{test_issue.id}", headers=auth_headers)).json()
+
+    r = await patch(client, test_issue, auth_headers, title="New", expect={"title": test_issue.title, "status": "todo"})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("spelled", ["2027-03-04T05:06:07", "2027-03-04T10:36:07+05:30", "2027-03-04T05:06:07.000Z"])
+async def test_a_due_date_in_any_spelling(client, auth_headers, test_issue, spelled):
+    await patch(client, test_issue, auth_headers, due_date="2027-03-04T05:06:07Z")
+    r = await patch(client, test_issue, auth_headers, title="New", expect={"due_date": spelled})
+    assert r.status_code == 200, r.text
 
 
 async def test_with_attest_nothing_is_attested_when_it_changed(
