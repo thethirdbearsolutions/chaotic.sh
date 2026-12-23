@@ -24,11 +24,11 @@ async def _entries(user_id, kind):
 
 
 class TestServiceCreate:
-    async def test_assignee_gets_assignment_entry(self, db, test_project, test_user, test_user2):
+    async def test_assignee_gets_assignment_entry(self, db, test_project, test_user, user2_in_team):
         issue = await IssueService().create(
-            IssueCreate(title="For Bob", assignee_id=test_user2.id), test_project, test_user.id,
+            IssueCreate(title="For Bob", assignee_id=user2_in_team.id), test_project, test_user.id,
         )
-        entries = await _entries(test_user2.id, InboxEntryKind.ASSIGNMENT)
+        entries = await _entries(user2_in_team.id, InboxEntryKind.ASSIGNMENT)
         assert [e.issue_id for e in entries] == [issue.id]
         assert entries[0].source_user_id == test_user.id
 
