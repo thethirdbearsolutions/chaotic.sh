@@ -4,14 +4,14 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The inbox as the screen lays it out: "Needs you" (a decision waits on
- * the person: a gate to complete, a review to approve) above "For you"
+ * the person: a gate to complete, a review to approve, a sprint ritual) above "For you"
  * (everything else: mentions, assignments, notices), each newest first.
  */
 data class InboxSections(val needsYou: List<InboxEntry>, val forYou: List<InboxEntry>, val unread: Int) {
     val isEmpty: Boolean get() = needsYou.isEmpty() && forYou.isEmpty()
 
     companion object {
-        val NEEDS_YOU_KINDS = setOf("gate_pending", "review_requested")
+        val NEEDS_YOU_KINDS = setOf("gate_pending", "review_requested", "sprint_ritual")
 
         /** [entries] in [teamId], or in every team when it is null. */
         fun of(entries: List<InboxEntry>, teamId: String? = null): InboxSections {
@@ -19,6 +19,33 @@ data class InboxSections(val needsYou: List<InboxEntry>, val forYou: List<InboxE
             val newestFirst = compareByDescending<InboxEntry> { it.createdAtMillis }.thenBy { it.id }
             val (needsYou, forYou) = shown.sortedWith(newestFirst).partition { it.kind in NEEDS_YOU_KINDS }
             return InboxSections(needsYou, forYou, unread = shown.count { !it.read })
+        }
+    }
+}
+
+/**
+ * What an inbox row says beside who it is from and its kind (CHT-2394):
+ * [headline], what it is about, and [excerpt], what was written. A stored
+ * title such as "Wren mentioned you in ENG-4" only repeats the row's other
+ * lines, so for those kinds the issue's or document's name stands in.
+ */
+data class InboxText(val headline: String, val excerpt: String?) {
+    companion object {
+        private val ABOUT_KINDS = setOf("mention", "assignment", "review_requested", "gate_pending")
+
+        /** Kinds whose body a person wrote, or (a gate) asks the reader something. */
+        private val TOLD_KINDS =
+            setOf("mention", "review_requested", "gate_pending", "review_approved", "gate_rejected")
+
+        /** The handles a mention opens with: it reached the reader, so they say nothing more. */
+        private val OPENING_HANDLES = Regex("""^(?:@[\w.-]+[,:]?\s+)+(?=\S)""")
+
+        fun of(entry: InboxEntry): InboxText {
+            val name = if (entry.issueId != null) entry.issueTitle else entry.documentTitle
+            val about = name?.takeIf { entry.kind in ABOUT_KINDS }
+            val body = entry.body?.trim()?.takeIf { it.isNotEmpty() && entry.kind in TOLD_KINDS }
+            val excerpt = if (entry.kind == "mention") body?.replace(OPENING_HANDLES, "") else body
+            return InboxText(about ?: entry.title, excerpt)
         }
     }
 }

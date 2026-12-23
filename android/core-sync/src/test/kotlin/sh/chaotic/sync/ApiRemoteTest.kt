@@ -368,7 +368,8 @@ class ApiRemoteTest {
 
     @Test
     fun membersAreNamedByWhatTheServerHas() = runTest {
-        val api = remote {
+        val api = remote { request ->
+            if (request.url.encodedPath.endsWith("/agents")) return@remote json("[]")
             json(
                 """
                 [{"id": "m1", "user_id": "u1", "team_id": "t1", "role": "admin", "joined_at": "2026-10-14T00:00:00Z",
@@ -381,8 +382,55 @@ class ApiRemoteTest {
 
         assertEquals(
             Remote.Ok(listOf(Principal("u1", "Ada"), Principal("u2", "grace@example.com"))),
-            api.members("t1"),
+            api.members("t1", "p1"),
         )
-        assertEquals("/api/teams/t1/members", requests.single().url.encodedPath)
+        assertEquals(listOf("/api/teams/t1/members", "/api/teams/t1/agents"), requests.map { it.url.encodedPath })
+    }
+
+    /** CHT-2379: asleep is said, not hidden; another project's own agent cannot be assigned here. */
+    @Test
+    fun agentsCanBeAssignedAsleepOrNot() = runTest {
+        fun agent(id: String, more: String) =
+            """{"id": "$id", "name": "$id", "avatar_url": null, "parent_user_id": "u1", "agent_team_id": "t1",
+                "parent_user_name": "Ada", "created_at": "2026-10-14T00:00:00Z", "updated_at": "2026-10-14T00:00:00Z",
+                $more}"""
+        val api = remote { request ->
+            if (request.url.encodedPath.endsWith("/members")) return@remote json("[]")
+            json(
+                listOf(
+                    agent("awake", """"is_active": true, "agent_project_id": null, "asleep": false"""),
+                    agent("asleep", """"is_active": true, "agent_project_id": "p1", "asleep": true"""),
+                    agent("elsewhere", """"is_active": true, "agent_project_id": "p2""""),
+                    agent("retired", """"is_active": false, "agent_project_id": null"""),
+                ).joinToString(",", "[", "]"),
+            )
+        }
+
+        assertEquals(
+            Remote.Ok(
+                listOf(
+                    Principal("awake", "awake", isAgent = true, ownerName = "Ada"),
+                    Principal("asleep", "asleep", isAgent = true, ownerName = "Ada", asleep = true),
+                ),
+            ),
+            api.members("t1", "p1"),
+        )
+        assertEquals("true", requests.last().url.parameters["hide_idle"])
+    }
+
+    @Test
+    fun thePeopleAreOfferedWhenTheAgentsCannotBeFetched() = runTest {
+        val api = remote { request ->
+            if (request.url.encodedPath.endsWith("/agents")) {
+                json("""{"detail": "no"}""", HttpStatusCode.InternalServerError)
+            } else {
+                json(
+                    """[{"id": "m1", "user_id": "u1", "team_id": "t1", "role": "admin",
+                        "joined_at": "2026-10-14T00:00:00Z", "user_name": "Ada"}]""",
+                )
+            }
+        }
+
+        assertEquals(Remote.Ok(listOf(Principal("u1", "Ada"))), api.members("t1", null))
     }
 }

@@ -151,13 +151,17 @@ constructor(
         writes.update(issue, IssueFields.ASSIGNEE, person?.id, person?.name)
     }
 
-    /** The assignee picker opened: fetch the team's members, once. */
+    /** The assignee picker opened: fetch the team's people and agents, once. */
     fun loadMembers() {
         if (members.value is Members.Loaded || members.value is Members.Loading) return
         members.value = Members.Loading
         viewModelScope.launch {
-            members.value = when (val answer = remote.members(route.teamId)) {
-                is Remote.Ok -> Members.Loaded(answer.value.sortedBy { it.name.lowercase() })
+            val projectId = state.value.detail?.issue?.projectId
+            members.value = when (val answer = remote.members(route.teamId, projectId)) {
+                is Remote.Ok -> Members.Loaded(
+                    answer.value.sortedWith(compareBy({ it.isAgent }, { it.name.lowercase() })),
+                )
+
                 is Remote.Failure -> Members.Unavailable
             }
         }

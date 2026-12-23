@@ -42,6 +42,8 @@ class WriteActions(private val queue: WriteQueue, private val onQueued: () -> Un
 
     suspend fun reject(entry: InboxEntry, note: String): String? = queued(queue.reject(entry, note))
 
+    suspend fun reply(entry: InboxEntry, text: String): String? = queued(queue.reply(entry, text))
+
     suspend fun archive(entry: InboxEntry): String? = queued(queue.archive(entry))
 
     /** A swipe: undoable, like the others. */

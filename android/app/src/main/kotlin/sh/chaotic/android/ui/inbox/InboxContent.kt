@@ -55,6 +55,7 @@ import sh.chaotic.android.ui.theme.ChaoticTheme
 import sh.chaotic.sync.InboxAction
 import sh.chaotic.sync.InboxEntry
 import sh.chaotic.sync.InboxSections
+import sh.chaotic.sync.InboxText
 import sh.chaotic.sync.Principal
 import sh.chaotic.sync.RelativeAge
 import kotlin.math.abs
@@ -114,6 +115,7 @@ private fun LazyListScope.section(
                 nowMillis,
                 onOpen = { onOpen(entry) },
                 onApproveWithNote = { actions.onApproveWithNote(entry) },
+                onReply = { actions.onReply(entry) },
             )
         }
         HorizontalDivider()
@@ -243,14 +245,18 @@ private fun BoxScope.SwipeBackground(swipe: Swipe, fromStart: Boolean) {
     }
 }
 
-/** Kinds that carry a person's answer to something you asked. */
-private val ANSWER_KINDS = setOf("review_approved", "gate_rejected")
-
-/** How much of that answer a row shows; the issue has the rest. A row without one shows it all. */
-private const val ANSWER_LINES = 4
+/** How much of what was written a row shows; the issue has the rest. A row without one shows it all. */
+private const val EXCERPT_LINES = 4
 
 @Composable
-private fun InboxRow(entry: InboxEntry, nowMillis: Long, onOpen: () -> Unit, onApproveWithNote: () -> Unit) {
+private fun InboxRow(
+    entry: InboxEntry,
+    nowMillis: Long,
+    onOpen: () -> Unit,
+    onApproveWithNote: () -> Unit,
+    onReply: () -> Unit,
+) {
+    val text = InboxText.of(entry)
     val opens = entry.issueId != null
     Row(
         verticalAlignment = Alignment.Top,
@@ -286,25 +292,24 @@ private fun InboxRow(entry: InboxEntry, nowMillis: Long, onOpen: () -> Unit, onA
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            val reference = entry.issueIdentifier ?: entry.documentTitle
+            val reference = (entry.issueIdentifier ?: entry.documentTitle)?.takeIf { it != text.headline }
             Text(
-                listOfNotNull(reference, entry.title).joinToString("  "),
+                listOfNotNull(reference, text.headline).joinToString("  "),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (entry.read) FontWeight.Normal else FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            // What a person answered is the point of the row (CHT-2359).
-            entry.body?.takeIf { entry.kind in ANSWER_KINDS }?.let {
+            text.excerpt?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodyMedium,
-                    maxLines = if (opens) ANSWER_LINES else Int.MAX_VALUE,
+                    maxLines = if (opens) EXCERPT_LINES else Int.MAX_VALUE,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
-                kindLabel(entry.kind),
+                listOfNotNull(kindLabel(entry.kind), entry.ritualName).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -312,6 +317,11 @@ private fun InboxRow(entry: InboxEntry, nowMillis: Long, onOpen: () -> Unit, onA
             if (approve != null && approve.note != InboxAction.NOTE_NONE) {
                 TextButton(onClick = onApproveWithNote, contentPadding = PaddingValues(0.dp)) {
                     Text(stringResource(R.string.inbox_approve_with_note))
+                }
+            }
+            if (entry.action(InboxAction.REPLY) != null) {
+                TextButton(onClick = onReply, contentPadding = PaddingValues(0.dp)) {
+                    Text(stringResource(R.string.inbox_reply))
                 }
             }
         }

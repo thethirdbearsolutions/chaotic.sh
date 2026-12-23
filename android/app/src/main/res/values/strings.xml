@@ -23,6 +23,7 @@
     <string name="inbox_unread">Unread</string>
     <string name="who_agent">%1$s (agent of %2$s)</string>
     <string name="who_agent_unowned">%1$s (agent)</string>
+    <string name="who_asleep">%1$s · asleep</string>
     <string name="who_system">Chaotic</string>
     <string name="kind_gate_pending">Gate</string>
     <string name="kind_review_requested">Review</string>
@@ -53,23 +54,29 @@
     <!-- Writes (CHT-1613) -->
     <string name="inbox_approve">Approve</string>
     <string name="inbox_approve_with_note">Approve with a note…</string>
+    <string name="inbox_reply">Reply…</string>
     <string name="inbox_reject">Reject</string>
     <string name="inbox_mark_read">Mark read</string>
     <string name="inbox_archive">Archive</string>
     <string name="undo">Undo</string>
     <string name="undo_approved">Approving %1$s</string>
     <string name="undo_rejected">Rejecting %1$s</string>
+    <string name="undo_replied">Replying on %1$s</string>
     <string name="undo_marked_read">Marked %1$s read</string>
     <string name="undo_archived">Archived %1$s</string>
     <string name="cancel">Cancel</string>
     <string name="reject_title">Reject %1$s?</string>
     <string name="reject_reason">Why (required: the requester reads this)</string>
+    <string name="reply_title">Reply on %1$s</string>
+    <string name="reply_text">Your reply</string>
+    <string name="reply_send">Send</string>
     <string name="approve_title">Approve %1$s?</string>
     <string name="approve_note">Note (optional: the requester gets it)</string>
     <string name="approve_note_kept">Note (kept on the ticket)</string>
     <string name="approve_note_required">Note (required)</string>
     <string name="refusal_approve">Could not approve %1$s</string>
     <string name="refusal_reject">Could not reject %1$s</string>
+    <string name="refusal_reply">Could not reply on %1$s</string>
     <string name="refusal_mark_read">Could not mark %1$s read</string>
     <string name="refusal_archive">Could not archive %1$s</string>
     <string name="refusal_comment">Could not comment on %1$s</string>

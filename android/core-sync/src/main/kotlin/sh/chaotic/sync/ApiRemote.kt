@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import sh.chaotic.api.apis.AgentsApi
 import sh.chaotic.api.apis.InboxApi
 import sh.chaotic.api.apis.IssuesApi
 import sh.chaotic.api.apis.NestedAliasesApi
@@ -56,6 +57,7 @@ class ApiRemote(
 ) : ChaoticRemote,
     Closeable {
     private val inboxApi = InboxApi(baseUrl, engine, ChaoticApi.clientConfig)
+    private val agentsApi = AgentsApi(baseUrl, engine, ChaoticApi.clientConfig)
     private val teamsApi = TeamsApi(baseUrl, engine, ChaoticApi.clientConfig)
     private val nestedApi = NestedAliasesApi(baseUrl, engine, ChaoticApi.clientConfig)
     private val sprintsApi = SprintsApi(baseUrl, engine, ChaoticApi.clientConfig)
@@ -106,10 +108,19 @@ class ApiRemote(
             activity.map { it.toActivity() }
         }
 
-    override suspend fun members(teamId: String): Remote<List<Principal>> =
-        call({ teamsApi.listTeamMembersApiTeamsTeamIdMembersGet(teamId) }) { members ->
+    override suspend fun members(teamId: String, projectId: String?): Remote<List<Principal>> {
+        val people = call({ teamsApi.listTeamMembersApiTeamsTeamIdMembersGet(teamId) }) { members ->
             members.map { Principal(id = it.userId, name = it.userName ?: it.userEmail ?: it.userId) }
         }
+        if (people !is Remote.Ok) return people
+        val agents = call({ agentsApi.listTeamAgentsApiTeamsTeamIdAgentsGet(teamId, hideIdle = true) }) { agents ->
+            // An agent made for one project can be assigned only there.
+            agents.filter { it.isActive && (it.agentProjectId == null || it.agentProjectId == projectId) }
+                .map { Principal(it.id, it.name, isAgent = true, it.parentUserName, asleep = it.asleep == true) }
+        }
+        // Without the agents the people can still be offered.
+        return Remote.Ok(people.value + (agents as? Remote.Ok)?.value.orEmpty())
+    }
 
     override suspend fun act(path: String, body: JsonObject, origin: WriteOrigin): Remote<Unit> =
         write(HttpMethod.Post, path, body, origin).map { }

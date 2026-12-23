@@ -23,6 +23,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,10 +45,12 @@ import sh.chaotic.android.ui.inbox.ApprovePanel
 import sh.chaotic.android.ui.inbox.InboxList
 import sh.chaotic.android.ui.inbox.InboxRowActions
 import sh.chaotic.android.ui.inbox.RejectPanel
+import sh.chaotic.android.ui.inbox.ReplyPanel
 import sh.chaotic.android.ui.inbox.TooLateSnackbar
 import sh.chaotic.android.ui.inbox.UndoSnackbar
 import sh.chaotic.android.ui.sprint.SprintList
 import sh.chaotic.android.ui.theme.ChaoticTheme
+import sh.chaotic.sync.InboxAction
 import sh.chaotic.sync.InboxEntry
 import sh.chaotic.sync.InboxSections
 import sh.chaotic.sync.Principal
@@ -75,6 +78,7 @@ fun HomeScreen(onOpenIssue: (issueId: String, teamId: String) -> Unit, viewModel
         writes = HomeWrites(
             onApprove = viewModel::approve,
             onReject = viewModel::reject,
+            onReply = viewModel::reply,
             onMarkRead = viewModel::markRead,
             onArchive = viewModel::archive,
             onUndo = viewModel::undo,
@@ -92,6 +96,7 @@ class HomeWrites(
     /** The second argument is the approver's note, if they gave one (CHT-2359). */
     val onApprove: (InboxEntry, String?) -> Unit = { _, _ -> },
     val onReject: (InboxEntry, String) -> Unit = { _, _ -> },
+    val onReply: (InboxEntry, String) -> Unit = { _, _ -> },
     val onMarkRead: (InboxEntry) -> Unit = {},
     val onArchive: (InboxEntry) -> Unit = {},
     val onUndo: (String) -> Unit = {},
@@ -116,9 +121,12 @@ fun HomeContent(
     writes: HomeWrites = HomeWrites(),
 ) {
     val snackbar = remember { SnackbarHostState() }
-    // One panel at a time: opening either closes the other.
+    // One panel at a time: opening one closes the others.
     var rejecting by remember { mutableStateOf<InboxEntry?>(null) }
     var approving by remember { mutableStateOf<InboxEntry?>(null) }
+    var replying by remember { mutableStateOf<InboxEntry?>(null) }
+    // What was typed to each mention, by entry: still there after an undo or a refusal.
+    val replies = remember { mutableStateMapOf<String, String>() }
     UndoSnackbar(state.undo, snackbar, writes)
     TooLateSnackbar(state.tooLate, snackbar, writes.onTooLateShown)
     Scaffold(
@@ -174,6 +182,18 @@ fun HomeContent(
                     onCancel = { approving = null },
                 )
             }
+            replying?.let { entry ->
+                ReplyPanel(
+                    entry = entry,
+                    draft = replies[entry.id].orEmpty(),
+                    onDraft = { replies[entry.id] = it },
+                    onReply = { text ->
+                        replying = null
+                        writes.onReply(entry, text)
+                    },
+                    onCancel = { replying = null },
+                )
+            }
             PullToRefreshBox(
                 isRefreshing = state.refreshing,
                 onRefresh = onRefresh,
@@ -188,14 +208,28 @@ fun HomeContent(
                             onApprove = {
                                 // Swiped with its note panel open: the approval is on its way.
                                 if (approving?.id == it.id) approving = null
-                                writes.onApprove(it, null)
+                                if (it.action(InboxAction.APPROVE)?.note == InboxAction.NOTE_REQUIRED) {
+                                    // The server refuses it without a note: ask for one.
+                                    rejecting = null
+                                    replying = null
+                                    approving = it
+                                } else {
+                                    writes.onApprove(it, null)
+                                }
                             },
                             onApproveWithNote = {
                                 rejecting = null
+                                replying = null
                                 approving = it
+                            },
+                            onReply = {
+                                rejecting = null
+                                approving = null
+                                replying = it
                             },
                             onReject = {
                                 approving = null
+                                replying = null
                                 rejecting = it
                             },
                             onMarkRead = writes.onMarkRead,

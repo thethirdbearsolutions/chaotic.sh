@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * The offline cache (CHT-1611), and the write queue (CHT-1613).
@@ -49,14 +50,28 @@ abstract class ChaoticDatabase : RoomDatabase() {
         /**
          * 1: the cache (CHT-1611).
          * 2: inbox actions, the write queue and its refusals (CHT-1613).
+         * 3: an inbox entry's issue title and ritual name (CHT-2394).
          */
-        const val VERSION = 2
+        const val VERSION = 3
 
         /** Versions from before the write queue: nothing in them is lost by starting over. */
         private val CACHE_ONLY_VERSIONS = intArrayOf(1)
 
+        /**
+         * The rows cached before the columns existed get them from the
+         * server: a cursor it cannot read makes the next sync start over,
+         * announcing nothing, and the old rows stay on screen until then.
+         */
+        private val FROM_2_TO_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `inbox_entry` ADD COLUMN `issueTitle` TEXT")
+                db.execSQL("ALTER TABLE `inbox_entry` ADD COLUMN `ritualName` TEXT")
+                db.execSQL("UPDATE `sync_state` SET `value` = 'start-over' WHERE `key` = 'inbox_cursor'")
+            }
+        }
+
         /** One per version step from 2 on; each must keep the queued writes (CHT-1666). */
-        val MIGRATIONS: List<Migration> = listOf()
+        val MIGRATIONS: List<Migration> = listOf(FROM_2_TO_3)
 
         /**
          * The database as the app opens it; tests open it the same way.
