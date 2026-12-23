@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
+from cli.server_ops import ServerOps
+from cli import upgrade
 from click.testing import CliRunner
 
 from cli import auto_upgrade, system, upgrade_journal
@@ -35,7 +37,7 @@ def database(tmp_path, monkeypatch):
     connection.execute("CREATE TABLE oxyde_migrations (name TEXT)")
     connection.commit()
     monkeypatch.setattr(system, "DATABASE_PATH", path)
-    monkeypatch.setattr(upgrade_journal, "migrations_at", lambda commit: MIGRATIONS.get(commit))
+    monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: MIGRATIONS.get(commit))
 
     def applied(*names):
         connection.execute("DELETE FROM oxyde_migrations")
@@ -218,9 +220,9 @@ class TestTheNextUpgradeFinishesIt:
             [*git, *args], capture_output=True, text=True))
         for path in files[:2]:
             path.write_text("2")
-        assert upgrade_journal._checkout_is_whole()
+        assert upgrade_journal._checkout_is_whole(ServerOps.real())
         files[2].write_text("2")
-        assert not upgrade_journal._checkout_is_whole()
+        assert not upgrade_journal._checkout_is_whole(ServerOps.real())
 
     def test_nor_while_the_new_version_was_being_put_in_place(self, database, backup):
         """It started by itself, but its web app and service file are old."""
@@ -453,7 +455,7 @@ class TestNoWriteIsLost:
         database("0001", "0002")
         _killed(ROLLING_BACK, backup)
         monkeypatch.setattr(system, "_git_query", lambda args: subprocess.CompletedProcess(args, 128, "", ""))
-        assert upgrade_journal.may_have_served(NEW)
+        assert upgrade_journal.may_have_served(ServerOps.real(), NEW)
         _, m = _again()
         m["restore_backup"].assert_not_called()
 
@@ -471,7 +473,7 @@ class TestNoWriteIsLost:
 
     def test_and_does_not_replace_it_if_it_cannot(self, database):
         with patch.object(system, "create_backup", side_effect=system.BackupError("No space")):
-            assert system._keep_what_is_replaced() is False
+            assert upgrade._keep_what_is_replaced(ServerOps.real()) is False
 
     def test_the_one_that_must_say_so_is_the_new_version(self, database, backup, monkeypatch):
         """The old one may not know how, and need not."""
@@ -486,13 +488,13 @@ class TestNoWriteIsLost:
         """So a kill between the two does not leave it undone."""
         _killed(ROLLING_BACK, served=True)
         with patch.object(system, "create_backup", return_value=_FRESH):
-            assert system._keep_what_is_replaced() is True
-        assert not upgrade_journal.may_have_served(NEW)
+            assert upgrade._keep_what_is_replaced(ServerOps.real()) is True
+        assert not upgrade_journal.may_have_served(ServerOps.real(), NEW)
 
     def test_one_never_served_needs_no_copy(self, database):
         _killed(ROLLING_BACK)
         with patch.object(system, "create_backup") as copy:
-            assert system._keep_what_is_replaced() is True
+            assert upgrade._keep_what_is_replaced(ServerOps.real()) is True
         copy.assert_not_called()
 
     def test_one_restored_by_hand_is_not_replaced_later(self, database, backup):
@@ -500,14 +502,14 @@ class TestNoWriteIsLost:
         with patch.object(system, "database_in_use", return_value=False), \
                 patch.object(system, "_database_lock_holder", return_value=None):
             assert system.restore_backup(backup)
-        assert upgrade_journal.may_have_served(NEW)
+        assert upgrade_journal.may_have_served(ServerOps.real(), NEW)
 
 
     def test_the_mark_is_there_from_the_first_change_until_a_server_starts(self, database, backup):
         seen = []
 
         def migrations(**_):
-            seen.append(upgrade_journal.may_have_served(NEW))
+            seen.append(upgrade_journal.may_have_served(ServerOps.real(), NEW))
             return True, "ok"
         _upgrade(args=(), create_backup=dict(return_value=backup), cleanup_old_backups=dict(return_value=None),
                  run_migrations=dict(side_effect=migrations))
@@ -520,15 +522,15 @@ class TestNoWriteIsLost:
         seen = []
 
         def migrations(**_):
-            seen.append(upgrade_journal.may_have_served(NEW))
+            seen.append(upgrade_journal.may_have_served(ServerOps.real(), NEW))
             return False, "no"
         _again(run_migrations=dict(side_effect=migrations))
-        assert seen == [True] and upgrade_journal.may_have_served(NEW)
+        assert seen == [True] and upgrade_journal.may_have_served(ServerOps.real(), NEW)
 
     def test_no_restore_when_the_present_database_could_not_be_kept(self, database, backup):
         """In a whole rollback: 2 of its 3 migrations ran, so the way back is
         the backup, but a server may have served."""
-        with patch.object(system, "_keep_what_is_replaced", return_value=False):
+        with patch.object(upgrade, "_keep_what_is_replaced", return_value=False):
             result, m = _upgrade(args=(), create_backup=dict(return_value=backup),
                                  cleanup_old_backups=dict(return_value=None),
                                  run_migrations=dict(return_value=(False, "no")), **_STOPPED)
@@ -612,13 +614,13 @@ class TestAStuckVersion:
     def test_unless_someone_interrupted_it(self, database, backup):
         _killed(STARTING, backup, failed=[OLD, NEW])
         with patch.object(system, "_print_service_state"):
-            system._on_window_interrupt({}, OLD, None, was_running=False)
+            upgrade._on_window_interrupt(ServerOps.real(), {}, OLD, None, was_running=False)
         assert upgrade_journal.read().failed == [OLD]
 
 
 class TestTheWayBack:
     def _back(self, backup, phase=CHANGING):
-        return upgrade_journal.way_back(Unfinished(OLD, NEW, backup, phase, 0))
+        return upgrade_journal.way_back(ServerOps.real(), Unfinished(OLD, NEW, backup, phase, 0))
 
     def test_a_database_still_of_the_old_version_is_kept(self, database, backup):
         assert self._back(backup) == upgrade_journal.WayBack(OLD, None, as_it_is=True)
@@ -660,7 +662,7 @@ class TestTheNightlyRun:
         invoke = CliRunner.invoke
         with patch.object(auto_upgrade, "pending_data_changes", return_value=["held"]) as holds, \
                 patch.object(auto_upgrade, "hand_over"), \
-                patch.object(CliRunner, "invoke", lambda self, cmd, _: invoke(self, cmd, ["upgrade", "--unattended"])):
+                patch.object(CliRunner, "invoke", lambda self, cmd, _, **more: invoke(self, cmd, ["upgrade", "--unattended"], **more)):
             result, m = _again(service_state=dict(return_value="inactive"), **overrides)
         return result, m, holds, auto_upgrade.read_record()
 
@@ -712,7 +714,7 @@ class TestTheNightlyRun:
         assert seen == [_FRESH, backup]
         entry = upgrade_journal.read()
         assert (entry.from_commit, entry.to_commit, entry.backup) == (OLD, NEW, backup)
-        assert upgrade_journal.may_have_served(NEW)
+        assert upgrade_journal.may_have_served(ServerOps.real(), NEW)
 
         assert set(entry.failed) >= {NEW, "newest"}
 
@@ -800,7 +802,7 @@ class TestTheNightlyRun:
     def test_it_looks_for_a_newer_one(self, database, backup):
         with patch.object(auto_upgrade, "fetch", return_value=True) as fetch, patch.object(auto_upgrade, "check_holds"):
             _, m, _, _ = self._stuck(database, backup, health_check=dict(return_value=False))
-        assert fetch.call_args_list[0].args == ("origin/deploy/live",)
+        assert fetch.call_args_list[0].args[1:] == ("origin/deploy/live",)
         assert _checkouts(m)[0] == "newest"
 
     def test_leaves_one_stopped_by_hand_alone(self, database, backup):
@@ -899,7 +901,7 @@ class TestGitCutShort:
         index = server / ".git" / "index"
         index.write_bytes(damage(index.read_bytes()))
         (server / "a").write_text("half")
-        upgrade_journal.mend_index()
+        upgrade_journal.mend_index(ServerOps.real())
         assert system.checkout_version(versions[0], force=True) == (True, "")
         assert (server / "a").read_text() == "1"
         assert not (server / "new.py").exists()
@@ -915,7 +917,7 @@ class TestGitCutShort:
         index.write_bytes(whole[:-20] + b"\x9a\xff+{" + bytes(4) + whole[-20:])
         said = system.run_command(["git", "ls-files"], cwd=server, check=False, own_group=own_group)
         assert said.returncode and "extension" in said.stderr
-        upgrade_journal.mend_index()
+        upgrade_journal.mend_index(ServerOps.real())
         assert system.checkout_version("HEAD", force=True) == (True, "")
 
     def test_nor_when_git_does_not_notice(self, server, versions):
@@ -934,7 +936,7 @@ class TestGitCutShort:
         kept = server / "backend" / "migrations" / "0001_old.py"
         os.utime(kept, (1_000_000, 1_000_000))
         (server / ".git" / "index").write_bytes(b"")
-        upgrade_journal.mend_index()
+        upgrade_journal.mend_index(ServerOps.real())
         assert system.checkout_version(versions[0], force=True)[0]
         assert kept.stat().st_mtime == 1_000_000
 
@@ -942,13 +944,13 @@ class TestGitCutShort:
         (server / "own").write_text("")
         subprocess.run(["git", "-C", str(server), "add", "own"], check=True)
         before = (server / ".git" / "index").read_bytes()
-        upgrade_journal.mend_index()
+        upgrade_journal.mend_index(ServerOps.real())
         assert (server / ".git" / "index").read_bytes() == before
 
     def test_no_migration_goes_when_git_cannot_say_which_are_needed(self, server, versions, monkeypatch):
         old, new = versions
-        monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ref: None if ref == new else _migrations_at(ref))
-        upgrade_journal.remove_leftover_migrations(new)
+        monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, ref: None if ref == new else _migrations_at(ops, ref))
+        upgrade_journal.remove_leftover_migrations(ServerOps.real(), new)
         assert len(list((server / "backend" / "migrations").iterdir())) == 2
 
     @pytest.mark.parametrize("left_by", ["to", "from", "failed", "earlier"])
@@ -959,7 +961,7 @@ class TestGitCutShort:
         upgrade_journal._write(dict(
             to=whole, failed=replace(entry, failed=[new]), earlier=replace(entry, earlier=upgrade_journal._as_json(whole)),
             **{"from": replace(entry, from_commit=new)})[left_by])
-        upgrade_journal.remove_leftover_migrations(old)
+        upgrade_journal.remove_leftover_migrations(ServerOps.real(), old)
         assert [p.name for p in (server / "backend" / "migrations").iterdir()] == ["0001_old.py"]
 
     def test_locks_of_a_git_that_was_killed_go(self, server, monkeypatch):
@@ -991,8 +993,8 @@ class TestGitCutShort:
 
     def test_the_index_is_mended_before_the_fetch_which_needs_it(self):
         done = []
-        with patch.object(upgrade_journal, "mend_index", side_effect=lambda: done.append("mend")), \
-                patch.object(auto_upgrade, "fetch", side_effect=lambda _: done.append("fetch") or True):
+        with patch.object(upgrade_journal, "mend_index", side_effect=lambda ops: done.append("mend")), \
+                patch.object(auto_upgrade, "fetch", side_effect=lambda *_: done.append("fetch") or True):
             _again()
         assert done[:2] == ["mend", "fetch"]
 
