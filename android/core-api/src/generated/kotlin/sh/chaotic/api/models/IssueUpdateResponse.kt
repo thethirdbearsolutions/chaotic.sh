@@ -76,6 +76,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param warnings 
  * @param parentPrompt 
  * @param openChildren 
+ * @param attested 
  */
 @Serializable
 
@@ -178,7 +179,10 @@ data class IssueUpdateResponse (
     val parentPrompt: ParentPrompt? = null,
 
     @SerialName(value = "open_children")
-    val openChildren: OpenChildrenWarning? = null
+    val openChildren: OpenChildrenWarning? = null,
+
+    @SerialName(value = "attested")
+    val attested: kotlin.collections.List<kotlin.String>? = null
 
 ) {
 
