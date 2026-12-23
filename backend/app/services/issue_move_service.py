@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from oxyde import IntegrityError, execute_raw
+from oxyde import IntegrityError
 
 from app.db.transactions import atomic, take_writer_lock
 from app.enums import ActivityType
@@ -42,6 +42,7 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLi
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
 from app.services.claim_review import held_issue_ids
+from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
 
 logger = logging.getLogger(__name__)
 
@@ -78,33 +79,6 @@ class MovePlan:
             "canceled_intents": self.canceled_intents,
             "warnings": self.warnings,
         }
-
-
-async def next_free_number(project_key: str) -> int:
-    """The next issue number for a project key: past every issue that
-    holds the key and every old identifier with it. Keyed by the
-    identifier, like issue numbering, because identifiers and aliases
-    are unique across teams and a project can be recreated."""
-    rows = await execute_raw(
-        "SELECT COALESCE(MAX(number), 0) AS n FROM issues WHERE identifier LIKE ?",
-        [f"{project_key}-%"],
-    )
-    alias_rows = await execute_raw(
-        "SELECT COALESCE(MAX(number), 0) AS n FROM issue_aliases WHERE identifier LIKE ?",
-        [f"{project_key}-%"],
-    )
-    return max(rows[0]["n"], alias_rows[0]["n"], await _counter_high_water(project_key)) + 1
-
-
-async def _counter_high_water(project_key: str) -> int:
-    """The highest number any project with this key has handed out
-    (projects.issue_count, which a delete never lowers): a move must not
-    reuse a deleted issue's number any more than a create may (CHT-2181,
-    PR #714 review I1)."""
-    rows = await execute_raw(
-        "SELECT COALESCE(MAX(issue_count), 0) AS n FROM projects WHERE key = ?", [project_key],
-    )
-    return rows[0]["n"]
 
 
 async def _subtree(root: OxydeIssue) -> list[OxydeIssue]:
@@ -194,7 +168,7 @@ async def move_issue(
             plan.warnings.append(f"{i.identifier}: {warning}")
 
     for attempt in range(_MAX_RETRIES):
-        start = await next_free_number(target.key)
+        start = await next_free_number(target.id, target.key)
         plan.moved = [
             {"id": i.id, "old": i.identifier, "new": f"{target.key}-{start + n}"}
             for n, i in enumerate(issues)
@@ -321,7 +295,7 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
         if (
             await OxydeIssue.objects.filter(identifier__in=new_identifiers).exists()
             or await OxydeIssueAlias.objects.filter(identifier__in=new_identifiers).exists()
-            or await _counter_high_water(target.key) >= start
+            or await last_number_counted(target.id, target.key) >= start
         ):
             raise _NumbersTaken()
         for n, i in enumerate(issues):
@@ -374,8 +348,4 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
 
         # Raise the counter, never lower it: `target` was read before this
         # transaction, and a create may have bumped it since (review I2).
-        last = start + len(issues) - 1
-        await execute_raw(
-            "UPDATE projects SET issue_count = MAX(COALESCE(issue_count, 0), ?) WHERE id = ?",
-            [last, target.id],
-        )
+        await count_up_to(target.id, start + len(issues) - 1)

@@ -28,6 +28,16 @@ User = OxydeUser
 logger = logging.getLogger(__name__)
 
 
+async def _accounts_without_folded_address() -> list[dict]:
+    """The id and email of each account migration 0034 left without an
+    ``email_folded``, oldest first. Not as models: an address it could not
+    read (a BLOB) would fail their validation."""
+    # raw: typeof(): an address stored as anything but text is left alone
+    return await execute_raw(
+        "SELECT id, email FROM users WHERE email_folded IS NULL AND typeof(email) = 'text' ORDER BY created_at, id",
+    )
+
+
 async def give_free_addresses_to_legacy_accounts() -> list[str]:
     """Set ``email_folded`` on each account migration 0034 left without
     one whose address no account holds any more (CHT-1827), oldest
@@ -44,12 +54,8 @@ async def give_free_addresses_to_legacy_accounts() -> list[str]:
     or with a NUL character, as 0034 skips) is left alone. A concurrent
     writer that takes the address first wins: the unique index refuses
     this row's UPDATE, and it stays NULL."""
-    rows = await execute_raw(
-        "SELECT id, email FROM users WHERE email_folded IS NULL AND typeof(email) = 'text' "
-        "ORDER BY created_at, id", [],
-    )
     claimed: list[str] = []
-    for row in rows:
+    for row in await _accounts_without_folded_address():
         email = row["email"]
         if "\x00" in email:
             continue
@@ -383,13 +389,9 @@ class UserService:
         if not folded:
             return []
         rows = await OxydeUser.objects.filter(email_folded=folded).all()
-        # The NULL rows are matched on (id, email) first and only the
-        # matches loaded as models: a row 0034 could not read (a BLOB
-        # address) would fail model validation and must not break every
-        # lookup.
-        legacy = await execute_raw(
-            "SELECT id, email FROM users WHERE email_folded IS NULL AND typeof(email) = 'text'", [],
-        )
+        # Only the matches are loaded as models: one unreadable address
+        # must not break every lookup.
+        legacy = await _accounts_without_folded_address()
         legacy_ids = [row["id"] for row in legacy if fold_email(row["email"]) == folded]
         if legacy_ids:
             rows += await OxydeUser.objects.filter(id__in=legacy_ids).all()
