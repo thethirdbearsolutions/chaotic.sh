@@ -11,6 +11,8 @@ import httpx
 import pytest
 from rich.console import Console
 
+from cli.server_ops import ServerOps
+from cli import upgrade
 from cli.commands.shared import ritual_line_markup
 from cli.markup import Markup, Table, esc, markup
 
@@ -220,8 +222,8 @@ def test_a_service_file_diff_prints_without_backslashes():
     recording = Console(record=True, width=250, color_system=None)
     update = system.ServiceFileUpdate("updated", path="unit", backup="unit.bak",
                                       diff=["-ExecStart=/x [a] y", "+ExecStart=/x [b] y"])
-    with patch.object(system, "console", recording):
-        system._report_service_file_update(update)
+    with patch.object(upgrade, "console", recording):
+        upgrade._report_service_file_update(update)
     text = recording.export_text()
     assert "-ExecStart=/x [a] y" in text and "\\[" not in text
 
@@ -240,8 +242,8 @@ def test_a_restore_error_is_escaped_once(tmp_path):
             patch.object(system, "resync_checkout", return_value=(True, "re-synced")), \
             patch.object(system, "start_service", return_value=True), \
             patch.object(system, "health_check", return_value=True), \
-            patch.object(system, "console", recording):
-        system._roll_back("19ae385deployed", backup, port=24267, host="127.0.0.1")
+            patch.object(upgrade, "console", recording):
+        upgrade._roll_back(ServerOps.real(), "19ae385deployed", backup, port=24267, host="127.0.0.1")
     text = recording.export_text()
     assert "OSError: bad [x] thing" in text and "\\[" not in text
 
