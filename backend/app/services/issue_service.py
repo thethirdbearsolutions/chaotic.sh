@@ -2205,8 +2205,11 @@ class IssueService:
         `revision`. The revisions before it say who was told already, so of
         several edits at once that add the same person, one tells them;
         `before` stands in when the issue had none."""
+        from app.services.inbox_service import adds_mentions
         from app.services.user_service import UserService
 
+        if not adds_mentions(issue.description, before):
+            return []
         try:
             author = await UserService().get_by_id(user_id) if user_id else None
             project = await OxydeProject.objects.get_or_none(id=issue.project_id)

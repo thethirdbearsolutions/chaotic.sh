@@ -78,22 +78,42 @@ def _mention_tokens(text: str | None) -> list[str]:
     return [t for t in dict.fromkeys(found) if t]
 
 
+def adds_mentions(content: str | None, before: str | None) -> bool:
+    """Whether `content` has an @handle `before` did not have."""
+    return bool(set(_mention_tokens(content)) - set(_mention_tokens(before)))
+
+
 def from_first_added_mention(content: str, before: str | None) -> str:
     """`content` from the paragraph with the first @handle `before` did not
     have: what an edited text's mention entry carries, so that it shows the
     mention and what follows it and not the text's old beginning."""
     already = set(_mention_tokens(before))
-    start = 0
-    for gap in [*re.finditer(r"\n[ \t]*\n", content), None]:
-        end = gap.start() if gap else len(content)
-        if any(t not in already for t in _mention_tokens(content[start:end])):
-            return content[start:].strip("\n")
-        start = gap.end() if gap else end
-    return content
+
+    def starting_at(gaps: str, text: str) -> tuple[str, int]:
+        """`text` from its first part, between `gaps`, with an added
+        handle, and that part's length."""
+        start = 0
+        for gap in [*re.finditer(gaps, text), None]:
+            end = gap.start() if gap else len(text)
+            if any(t not in already for t in _mention_tokens(text[start:end])):
+                return text[start:].strip("\n"), end - start
+            start = gap.end() if gap else end
+        return text, 0
+
+    said, paragraph = starting_at(r"\n[ \t]*\n", content)
+    # A paragraph too long to be carried whole could lose the mention: its line, then.
+    return starting_at(r"\n", said)[0] if paragraph > MENTION_BODY_LIMIT else said
 
 
 def _unknown_mention_warning(token: str) -> str:
     return f"@{token} matches nobody who can be mentioned here; nobody was notified."
+
+
+def _already_mentioned_warning(token: str, what: str) -> str:
+    return (
+        f"@{token} was mentioned in an earlier version of this {what}, so they were not notified again. "
+        "To reach them, mention them in a comment."
+    )
 
 
 def _ambiguous_mention_warning(token: str, handles: list[str]) -> str:
@@ -926,7 +946,9 @@ class InboxService:
         `before` is an edited text's earlier versions, newest first
         (CHT-2270). Whoever any of them mentions, under whatever handle, is
         left out: rewriting one text tells nobody twice, also not when a
-        mention is dropped and comes back. Handles the newest of them has
+        mention is dropped and comes back. An earlier version may name
+        someone it never reached (they joined later, say), so the author is
+        told when an added handle is skipped. Handles the newest of them has
         are not warned about again. `what` names the text in the warnings.
         """
         # In order of appearance, so the cap below keeps the first ones;
@@ -949,6 +971,8 @@ class InboxService:
             if len(ids) == 1 and reachable:
                 if reachable[0] not in told:
                     matched[reachable[0]] = None
+                elif reachable[0] != author.id:
+                    unreached.append(_already_mentioned_warning(token, what))
                 continue
             if len(ids) > 1:
                 logger.info("@%s is ambiguous in team %s; nobody was notified", token, team_id)

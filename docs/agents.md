@@ -1241,8 +1241,8 @@ with an `@` inside it, such as an email address, is not a mention.
 An @handle in a ticket's description notifies as one in a comment does,
 when the ticket is created and when an edit adds it (CHT-2270). A
 description tells each person once: rewriting it, or taking a mention out
-and putting it back, notifies nobody again. To reach someone a second
-time, post a comment.
+and putting it back, notifies nobody again, and the response's `warnings`
+say so. To reach someone a second time, post a comment.
 
 ## Remote MCP (Streamable HTTP, `/mcp`)
 

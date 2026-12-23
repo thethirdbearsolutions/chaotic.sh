@@ -223,9 +223,18 @@ class TestDescriptionEdit:
         self, client, db, zara, test_issue, auth_headers,
     ):
         user, handle = zara
-        for text in (f"cc @{handle}", "gone", f"cc @{handle} again", None, f"@{handle}"):
-            await self._edit(client, auth_headers, test_issue, text)
+        said = [
+            (await self._edit(client, auth_headers, test_issue, text))["warnings"]
+            for text in (f"cc @{handle}", "gone", f"cc @{handle} again", None, f"@{handle}")
+        ]
         assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+        # Each time it is added and skipped, the author hears so: an
+        # earlier version may have named them before they could be reached.
+        again = [
+            f"@{handle} was mentioned in an earlier version of this description, so they were not "
+            "notified again. To reach them, mention them in a comment."
+        ]
+        assert said == [[], [], again, [], again]
 
     async def test_another_handle_for_the_same_person_tells_them_nothing_new(
         self, client, db, zara, test_team, test_issue, auth_headers,
@@ -255,6 +264,16 @@ class TestDescriptionEdit:
         await self._edit(client, auth_headers, test_issue, f"{old}\n\n@{handle} please check\n\n- the totals")
         [entry] = await _entries(user.id, InboxEntryKind.MENTION)
         assert entry.body == f"@{handle} please check\n\n- the totals"
+
+    async def test_a_mention_late_in_one_long_paragraph_is_in_its_entry(
+        self, client, db, zara, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        old = "- one more line\n" * 400
+        await self._edit(client, auth_headers, test_issue, old)
+        await self._edit(client, auth_headers, test_issue, f"{old}- @{handle} the last one")
+        [entry] = await _entries(user.id, InboxEntryKind.MENTION)
+        assert entry.body == f"- @{handle} the last one"
 
     async def test_an_assignment_that_failed_leaves_the_mention(
         self, client, db, zara, test_issue, auth_headers, monkeypatch,
