@@ -26,11 +26,11 @@ from typing import TYPE_CHECKING
 from oxyde import IntegrityError, execute_raw
 
 from app.db.transactions import atomic, on_commit, on_commit_collect
-from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueType, TeamRole
+from app.enums import InboxEntryKind, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.services.claim_review import INBOX_RANK
-from app.services.email_service import EmailService, fire_and_forget
 from app.services.mention_handles import MentionDirectory, legacy_first_word_handle, normalize_token
+from app.services import notices
 from app.services.team_service import TeamService
 from app.utils.markdown import strip_code_spans
 
@@ -135,7 +135,7 @@ def _ambiguous_mention_warning(token: str, handles: list[str]) -> str:
 MENTION_BODY_LIMIT = 4000
 
 
-def _mention_body(content: str | None) -> str:
+def mention_body(content: str | None) -> str:
     """The comment as its entry carries it: whole, or cut at a word and
     ending with "…"."""
     text = content or ""
@@ -165,66 +165,14 @@ class InboxService:
     # Writers
     # ------------------------------------------------------------------
 
-    async def _team_admins(self, team_id: str) -> list:
-        """OWNER/ADMIN members of a team, with .user loaded."""
-        members = await TeamService().get_members(team_id)
-        return [m for m in members if m.role in (TeamRole.OWNER, TeamRole.ADMIN)]
-
-    async def _open_entry(
-        self, recipient_user_id: str, kind: InboxEntryKind,
-        ritual_id: str | None = None, issue_id: str | None = None,
-    ):
-        """The unsettled entry already covering this (recipient, kind,
-        ritual, issue), or None -- de-dupes repeated triggers (e.g. the
-        same GATE ritual firing again) into one inbox row per recipient.
-
-        Unsettled (resolved_at) is what counts (CHT-1623). It used to be
-        unread, so an admin who read a gate entry without deciding it got
-        a second one, with its own approve/reject, when the gate fired
-        again; and an archived, undecided request still shows under
-        Approvals (CHT-2032), so archiving doubled it there. Migration
-        0054 settles read entries from before resolved_at existed, which
-        would otherwise count as open for ever.
-        """
-        return await OxydeInboxEntry.objects.filter(
-            recipient_user_id=recipient_user_id, kind=kind.name,
-            ritual_id=ritual_id, issue_id=issue_id, resolved_at=None,
-        ).first()
-
-    async def _reopen(self, entry, **changes):
-        """A request fired again while ``entry`` still covers it. Its
-        ``changes`` (a review's new note and attester) are written either
-        way, so the entry shows what is being decided now. If its
-        recipient had read or archived it, it is also asked anew: unread,
-        back in the inbox, and returned so the caller notifies as for a
-        new entry (PR #608 review: otherwise whoever had read it heard
-        nothing). An entry still unread and in the inbox already asks:
-        None, and nothing is sent.
-
-        Guarded on resolved_at: a decision that settled the entry since
-        it was read wins, and nothing is reopened or sent (PR #608
-        re-review)."""
-        asked_anew = entry.read_at is not None or entry.archived_at is not None
-        if not asked_anew and not changes:
-            return None
-        fields = dict(changes)
-        if asked_anew:
-            fields.update(read_at=None, archived_at=None)
-        updated = await OxydeInboxEntry.objects.filter(id=entry.id, resolved_at=None).update(
-            updated_at=datetime.now(timezone.utc), **fields,
-        )
-        if not updated or not asked_anew:
-            return None
-        return await OxydeInboxEntry.objects.get(id=entry.id)
-
-    async def _broadcast(self, team_id: str, event_type: str, entry) -> None:
+    async def announce(self, entry, event_type: str = "created") -> None:
         """Tell the recipient's sockets, once the entry is committed: a
         client that refetches on the event must find it (a writer can run
         inside a transaction, as the ritual mode change's carry does)."""
         from app.schemas.inbox import InboxEntryEvent
 
         payload = InboxEntryEvent.model_validate(entry).model_dump(mode="json")
-        recipient_user_id = entry.recipient_user_id
+        team_id, recipient_user_id = entry.team_id, entry.recipient_user_id
 
         async def send() -> None:
             try:
@@ -243,7 +191,7 @@ class InboxService:
         """Tell each recipient's sockets that entries of theirs were
         settled (CHT-1927), so an open inbox refetches: its unread count
         and the rows' read state change. One event per recipient per
-        transaction, however many entries and however many ``_resolve``
+        transaction, however many entries and however many ``settle``
         calls it took: a project delete settles in chunks of 500 and must
         not send a refetch per chunk (PR #491 review 1). The payload names
         the settled ids (up to ``_RESOLVED_IDS_CAP``) and their count, so
@@ -271,379 +219,17 @@ class InboxService:
                 logger.exception("Inbox resolved event for user=%s broadcast before commit", recipient_user_id)
                 await flush([ids])
 
-    async def _push(self, entries: list, actor_id: str | None = None) -> None:
+    async def push(self, entries: list, actor_id: str | None = None) -> None:
         """Push the new entries to their recipients' devices (CHT-1605),
         except to whoever caused them. Never raises."""
         from app.services.push_sender import push_created
 
         await push_created(entries, actor_id=actor_id)
 
-    async def notify_gate_pending(
-        self, *, ritual, issue, project, requested_by_name: str, requested_by_id: str | None = None,
-        email: bool = True,
-    ) -> None:
-        """A GATE ritual just became blocking on `issue`. Fan out an
-        inbox entry + email to every team admin. The requester, when an
-        admin, gets the entry but no push (CHT-1605). ``email=False``
-        when nobody asked anew: a request carried over from REVIEW mode
-        (CHT-1626).
-        """
-        admins = await self._team_admins(project.team_id)
-        title = f"Gate pending: {ritual.name} on {issue.identifier}"
-        email_svc = EmailService()
-        created = []
-        for member in admins:
-            existing = await self._open_entry(member.user_id, InboxEntryKind.GATE_PENDING, ritual.id, issue.id)
-            if existing is not None:
-                entry = await self._reopen(existing)
-                if entry is None:
-                    continue
-            else:
-                entry = await OxydeInboxEntry.objects.create(
-                    recipient_user_id=member.user_id,
-                    kind=InboxEntryKind.GATE_PENDING,
-                    team_id=project.team_id,
-                    project_id=project.id,
-                    issue_id=issue.id,
-                    ritual_id=ritual.id,
-                    title=title,
-                    body=ritual.prompt,
-                )
-            created.append(entry)
-            await self._broadcast(project.team_id, "created", entry)
-
-            recipient_email = getattr(member.user, "email", None) if member.user else None
-            if recipient_email and email:
-                self._dispatch_gate_pending_email(
-                    to=recipient_email, issue=issue, ritual=ritual,
-                    requested_by_name=requested_by_name, email_svc=email_svc,
-                )
-        await self._push(created, requested_by_id)
-
-    def _dispatch_gate_pending_email(self, *, to, issue, ritual, requested_by_name, email_svc: EmailService) -> None:
-        """Fire-and-forget the gate-pending email; on a configured-but-
-        failing send, write a loud OxydeIssueActivity note (CHT-1251
-        fail-loud doctrine) since there's an issue to attach it to.
-        """
-        from app.config import get_settings
-
-        # The email's entire job is the clickthrough (PR #218 review
-        # finding 1): /issue/<identifier> is the frontend's canonical
-        # deep-link route (router.js's navigateToIssueByIdentifier).
-        base_url = get_settings().app_base_url.rstrip("/")
-        subject, body = email_svc.render_gate_pending(
-            requested_by_name=requested_by_name,
-            issue_identifier=issue.identifier,
-            issue_title=issue.title,
-            ritual_name=ritual.name,
-            ritual_prompt=ritual.prompt,
-            issue_url=f"{base_url}/issue/{issue.identifier}",
-        )
-
-        async def _job():
-            sent = await email_svc.send(to, subject, body)
-            if not sent and email_svc.is_configured():
-                try:
-                    from app.oxyde_models.issue import OxydeIssueActivity
-                    await OxydeIssueActivity.objects.create(
-                        issue_id=issue.id,
-                        activity_type=ActivityType.EMAIL_DELIVERY_FAILED,
-                        field_name="gate_pending_email",
-                        new_value=f"Failed to deliver gate-pending email to {to}",
-                    )
-                except Exception:
-                    logger.exception(
-                        "Failed to write email-delivery-failed activity for issue=%s", issue.id,
-                    )
-
-        fire_and_forget(_job())
-
-    async def notify_review_requested(
-        self, *, ritual, issue, project, attested_by_name: str, attested_by_id: str | None = None,
-        attestation_note: str | None = None,
-    ) -> None:
-        """A REVIEW ritual was just attested on `issue` and needs admin
-        approval. Fan out an inbox entry to every team admin. No email
-        per CHT-1251 (email is gate-requests + invitations only). The
-        attester, when an admin, gets the entry but no push (CHT-1605).
-
-        The body is what was attested, not what the ritual asks: the
-        admin deciding already knows the ritual, and the note is what
-        they are deciding on (CHT-2031). An attestation with no note
-        leaves the body empty.
-        """
-        admins = await self._team_admins(project.team_id)
-        title = f"Review requested: {ritual.name} on {issue.identifier}"
-        created = []
-        body = (attestation_note or "").strip() or None
-        for member in admins:
-            existing = await self._open_entry(member.user_id, InboxEntryKind.REVIEW_REQUESTED, ritual.id, issue.id)
-            if existing is not None:
-                # Asked anew: the new attestation is what they decide on.
-                entry = await self._reopen(existing, source_user_id=attested_by_id, body=body)
-                if entry is None:
-                    continue
-            else:
-                entry = await OxydeInboxEntry.objects.create(
-                    recipient_user_id=member.user_id,
-                    kind=InboxEntryKind.REVIEW_REQUESTED,
-                    team_id=project.team_id,
-                    project_id=project.id,
-                    issue_id=issue.id,
-                    ritual_id=ritual.id,
-                    # Who attested: the row's avatar and "from" (CHT-2031).
-                    source_user_id=attested_by_id,
-                    title=title,
-                    body=body,
-                )
-            created.append(entry)
-            await self._broadcast(project.team_id, "created", entry)
-        await self._push(created, attested_by_id)
-
-    async def notify_sprint_ritual(
-        self, *, ritual, sprint, project, attestation=None,
-    ) -> None:
-        """A sprint in limbo is waiting on an admin for `ritual` (CHT-2032):
-        a GATE to sign off, or a REVIEW attestation to approve. Fan out an
-        entry to every team admin. For a review the body is the note and
-        the source the attester, as for a ticket review (CHT-2031); for a
-        gate the body is what the ritual asks. No email: email is ticket
-        gate requests and invitations only (CHT-1251).
-
-        One open entry per (recipient, ritual): a project has at most one
-        sprint in limbo, and leaving limbo settles every entry of the
-        project's sprint rituals (``resolve_sprint_rituals``).
-        """
-        admins = await self._team_admins(project.team_id)
-        attester_id = attestation.attested_by if attestation is not None else None
-        if attestation is not None:
-            title = f"Review requested: {ritual.name} for {sprint.name}"
-            body = (attestation.note or "").strip() or None
-        else:
-            title = f"Sign-off needed: {ritual.name} for {sprint.name}"
-            body = ritual.prompt
-        created = []
-        for member in admins:
-            existing = await OxydeInboxEntry.objects.filter(
-                recipient_user_id=member.user_id, kind=InboxEntryKind.SPRINT_RITUAL,
-                ritual_id=ritual.id, resolved_at=None,
-            ).first()
-            if existing is not None:
-                continue
-            entry = await OxydeInboxEntry.objects.create(
-                recipient_user_id=member.user_id,
-                kind=InboxEntryKind.SPRINT_RITUAL,
-                team_id=project.team_id,
-                project_id=project.id,
-                ritual_id=ritual.id,
-                source_user_id=attester_id,
-                title=title,
-                body=body,
-            )
-            created.append(entry)
-            await self._broadcast(project.team_id, "created", entry)
-        await self._push(created, attester_id)
-
-    async def resolve_sprint_rituals(self, project_id: str, ritual_id: str | None = None) -> int:
-        """Settle the open SPRINT_RITUAL entries of a project (CHT-2032):
-        of one ritual when it was approved or signed off, of all of them
-        when the sprint left limbo (it rotated, or limbo was force-cleared)."""
-        filters: dict = {"project_id": project_id, "kind": InboxEntryKind.SPRINT_RITUAL}
-        if ritual_id is not None:
-            filters["ritual_id"] = ritual_id
-        return await self._resolve(filters)
-
-    async def notify_gate_rejected(self, *, ritual, issue, project, rejection, undone=None) -> None:
-        """A human rejected a gate request or review attestation (CHT-1606).
-        Tell whoever it was addressed to, and that agent's owner, why: the
-        reason is the entry's body. Nobody is told about their own reject,
-        and an owner who is also the attester gets one entry. ``undone``
-        is the claim the reject undid, if any (CHT-1379): the entry says
-        so, and whoever held the ticket is told when that was not them.
-        """
-        on = f"{ritual.name} on {issue.identifier}"
-        back = (
-            f" ({issue.identifier} is {'' if undone.issue.assignee_id else 'unassigned and '}back in "
-            f"{undone.issue.status.value})" if undone is not None else ""
-        )
-        what = "review" if ritual.approval_mode == ApprovalMode.REVIEW else "gate request"
-        await self._answer_attester(
-            kind=InboxEntryKind.GATE_REJECTED, verb="rejected", what=what,
-            subject=on + back, ritual=ritual, project=project, issue=issue,
-            attester_id=rejection.attested_by_id, decider_id=rejection.rejected_by_id, note=rejection.note,
-        )
-        if undone is not None and undone.holder_id != rejection.attested_by_id:
-            await self._answer_attester(
-                kind=InboxEntryKind.GATE_REJECTED, verb="undid", what="claim",
-                subject=on + back, ritual=ritual, project=project, issue=issue,
-                attester_id=undone.holder_id, decider_id=rejection.rejected_by_id, note=rejection.note,
-            )
-
-    async def notify_review_approved(
-        self, *, ritual, project, attestation, issue=None, sprint=None,
-    ) -> None:
-        """A human approved a review attestation and left a note
-        (CHT-2359). Tell whoever attested, and that agent's owner: the
-        note is the entry's body. The approver gets none, even when the
-        attester is their own agent. A sprint ritual's entry has no issue.
-        """
-        await self._answer_attester(
-            kind=InboxEntryKind.REVIEW_APPROVED, verb="approved", what="review",
-            subject=f"{ritual.name} on {issue.identifier}" if issue is not None else f"{ritual.name} for {sprint.name}",
-            ritual=ritual, project=project, issue=issue,
-            attester_id=attestation.attested_by, decider_id=attestation.approved_by, note=attestation.approval_note,
-        )
-
-    async def _answer_attester(
-        self, *, kind: InboxEntryKind, verb: str, what: str, subject: str, ritual, project, issue,
-        attester_id: str | None, decider_id: str | None, note: str,
-    ) -> None:
-        """Write what a human decided, and why, to the attester's inbox
-        and, for an agent, its owner's; never to whoever decided it."""
-        from app.services.user_service import UserService
-
-        if not attester_id:
-            return
-        users = UserService()
-        attester = await users.get_by_id(attester_id)
-        if attester is None:
-            return  # deleted since
-        decider = await users.get_by_id(decider_id) if decider_id else None
-        recipients = [attester_id]
-        if attester.is_agent and attester.parent_user_id:
-            recipients.append(attester.parent_user_id)
-
-        who = decider.name if decider else "Someone"
-        seen = set()
-        created = []
-        for recipient_id in recipients:
-            if recipient_id in seen or recipient_id == decider_id:
-                continue
-            seen.add(recipient_id)
-            whose = "your" if recipient_id == attester_id else f"{attester.name}'s"
-            entry = await OxydeInboxEntry.objects.create(
-                recipient_user_id=recipient_id,
-                kind=kind,
-                team_id=project.team_id,
-                project_id=project.id,
-                issue_id=issue.id if issue is not None else None,
-                ritual_id=ritual.id,
-                source_user_id=decider_id,
-                title=f"{who} {verb} {whose} {what}: {subject}",
-                body=note,
-            )
-            created.append(entry)
-            await self._broadcast(project.team_id, "created", entry)
-        await self._push(created, decider_id)
-
-    async def notify_assignment(self, *, issue, project, assignee_id: str, assigned_by) -> None:
-        """An issue was assigned to `assignee_id`. Skip self-assignment --
-        no one needs to be told they assigned themselves something.
-        """
-        if assigned_by is not None and assignee_id == assigned_by.id:
-            return
-        entry = await OxydeInboxEntry.objects.create(
-            recipient_user_id=assignee_id,
-            kind=InboxEntryKind.ASSIGNMENT,
-            team_id=project.team_id,
-            project_id=project.id,
-            issue_id=issue.id,
-            source_user_id=assigned_by.id if assigned_by else None,
-            title=f"{assigned_by.name if assigned_by else 'Someone'} assigned you {issue.identifier}",
-            body=issue.title,
-        )
-        await self._broadcast(project.team_id, "created", entry)
-        await self._push([entry], assigned_by.id if assigned_by else None)
-
-    async def notify_children_closed(self, *, parent, project, actor_id: str | None, how: str) -> None:
-        """``parent`` is open and has no open sub-issues left, and the
-        change that did it had nobody to ask "close it, or add more?"
-        (CHT-1909): a cleared intent closed the last one, it was deleted,
-        or it moved to another parent. Tell whoever owns the parent: its
-        assignee, else its creator, and that agent's owner when it is an
-        agent, counting only people who may still work in the project
-        (active, still in the team: ``eligible_on_project_work``). The
-        person who made the change is told too, since none of these paths
-        asked them (a gate approver is the usual case); the push skips
-        them. An entry still unresolved for the parent is not repeated, even by
-        two closes at once (a partial unique index, CHT-1928).
-        """
-        recipients = await self._children_closed_recipients(parent, project)
-        noun = "epic" if parent.issue_type == IssueType.EPIC else "issue"
-        created = []
-        for recipient_id in recipients:
-            if await OxydeInboxEntry.objects.filter(
-                recipient_user_id=recipient_id, kind=InboxEntryKind.CHILDREN_CLOSED.name,
-                issue_id=parent.id, resolved_at=None,
-            ).exists():
-                continue
-            try:
-                # A savepoint, so a duplicate rolls back only itself.
-                async with atomic():
-                    entry = await OxydeInboxEntry.objects.create(
-                        recipient_user_id=recipient_id,
-                        kind=InboxEntryKind.CHILDREN_CLOSED,
-                        team_id=project.team_id,
-                        project_id=project.id,
-                        issue_id=parent.id,
-                        source_user_id=actor_id,
-                        title=f"Nothing is left open under {parent.identifier}",
-                        body=(
-                            f"The last open sub-issue of {parent.identifier} ({parent.title}) {how}. "
-                            f"Close the {noun}, or add more."
-                        ),
-                    )
-            except IntegrityError as e:
-                # Another close wrote it between the check and here; the
-                # partial unique index keeps one (CHT-1928). Any other
-                # constraint (a recipient deleted meanwhile) still raises,
-                # to the caller's logging (PR #490 review 1).
-                if "UNIQUE" not in str(e):
-                    raise
-                continue
-            created.append(entry)
-            await self._broadcast(project.team_id, "created", entry)
-        await self._push(created, actor_id)
-
-    async def _children_closed_recipients(self, parent, project) -> list[str]:
-        """The first of the parent's assignee and creator who yields
-        anyone eligible: that person, and their owner when it is an
-        agent, each only if they may still work in the project."""
-        from app.services.team_service import eligible_on_project_work
-        from app.services.user_service import UserService
-
-        users, teams = UserService(), TeamService()
-
-        async def eligible(user) -> bool:
-            is_member = (
-                user is not None and not user.is_agent
-                and await teams.get_member(project.team_id, user.id) is not None
-            )
-            return eligible_on_project_work(user, project.team_id, project.id, is_member=is_member)
-
-        for candidate_id in dict.fromkeys(i for i in (parent.assignee_id, parent.creator_id) if i):
-            candidate = await users.get_by_id(candidate_id)
-            if candidate is None:
-                continue
-            found = [candidate.id] if await eligible(candidate) else []
-            if candidate.is_agent and candidate.parent_user_id:
-                owner = await users.get_by_id(candidate.parent_user_id)
-                if owner is not None and owner.id not in found and await eligible(owner):
-                    found.append(owner.id)
-            if found:
-                return found
-        return []
-
     async def has_unresolved_children_closed(self, issue_id: str) -> bool:
         return await OxydeInboxEntry.objects.filter(
             issue_id=issue_id, kind=InboxEntryKind.CHILDREN_CLOSED.name, resolved_at=None,
         ).exists()
-
-    async def resolve_children_closed(self, issue_id: str) -> int:
-        """Settle the CHILDREN_CLOSED entries about ``issue_id``: it was
-        closed, or it has an open sub-issue again, so the question is
-        answered (CHT-1909)."""
-        return await self._resolve({"issue_id": issue_id, "kind": InboxEntryKind.CHILDREN_CLOSED.name})
 
     async def notify_agent_status(self, *, agent, actor, verb: str) -> None:
         """Someone other than its creator deactivated or reactivated an
@@ -669,8 +255,8 @@ class InboxService:
             title=f"{actor.name} {verb} your agent {agent.name}",
             body=body,
         )
-        await self._broadcast(agent.agent_team_id, "created", entry)
-        await self._push([entry], actor.id)
+        await self.announce(entry)
+        await self.push([entry], actor.id)
 
     async def open_handle_notices(self, team_id: str) -> list[OxydeInboxEntry]:
         """The team's open @handle notices (CHT-1778): not resolved, not
@@ -731,8 +317,8 @@ class InboxService:
                 if existing is None:
                     raise
             else:
-                await self._broadcast(team_id, "created", entry)
-                await self._push([entry], source_user_id)
+                await self.announce(entry)
+                await self.push([entry], source_user_id)
                 return
         if existing.handle_now == handle_now:
             return
@@ -744,9 +330,9 @@ class InboxService:
             existing.read_at = None
             fields.add("read_at")
         await existing.save(update_fields=fields)
-        await self._broadcast(team_id, "updated", existing)
+        await self.announce(existing, "updated")
         if not quiet:
-            await self._push([existing], source_user_id)
+            await self.push([existing], source_user_id)
 
     async def _reopen_handle_notice(
         self, *, recipient_user_id: str, team_id: str, project_id: str | None, handle_user_id: str,
@@ -781,9 +367,9 @@ class InboxService:
             settled.read_at = None
             fields.add("read_at")
         await settled.save(update_fields=fields)
-        await self._broadcast(team_id, "updated", settled)
+        await self.announce(settled, "updated")
         if unread:
-            await self._push([settled], source_user_id)
+            await self.push([settled], source_user_id)
         return True
 
     async def resolve_handle_notices(self, entry_ids: list[str]) -> int:
@@ -792,7 +378,7 @@ class InboxService:
         renamed, or the recipient left the team."""
         if not entry_ids:
             return 0
-        return await self._resolve({"id__in": entry_ids})
+        return await self.settle({"id__in": entry_ids})
 
     async def notify_agent_keys_released(
         self, *, recipient_user_id: str, agent, actor, removed, revoked: int, new_owner,
@@ -835,8 +421,8 @@ class InboxService:
             title=f"{who} {verb}: agent {agent.name} needs attention",
             body=" ".join(parts),
         )
-        await self._broadcast(agent.agent_team_id, "created", entry)
-        await self._push([entry], actor_id)
+        await self.announce(entry)
+        await self.push([entry], actor_id)
 
     async def notify_connection_revoked_for_reuse(self, *, session, principal) -> None:
         """A refresh token of a connection was presented a second time and
@@ -871,8 +457,8 @@ class InboxService:
                 "use the app, reconnect it; if you don't recognise this, check who has access."
             ),
         )
-        await self._broadcast(team_id, "created", entry)
-        await self._push([entry])
+        await self.announce(entry)
+        await self.push([entry])
 
     async def add_push_device_entry(
         self, *, user_id: str, device, created: bool, credential_label: str,
@@ -914,8 +500,8 @@ class InboxService:
     async def broadcast_created(self, entry: OxydeInboxEntry) -> None:
         """Announce an entry written inside a transaction, once it
         committed, and push it (CHT-1605)."""
-        await self._broadcast(entry.team_id, "created", entry)
-        await self._push([entry])
+        await self.announce(entry)
+        await self.push([entry])
 
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
@@ -929,7 +515,7 @@ class InboxService:
         Every principal reached, uncapped, and the author too when they
         mention themselves: that is who the comment is addressed to, which
         `await --for-me` goes by (a note to self is not a broadcast). Who
-        is *notified* is narrower: write_mention_entries skips the author
+        is *notified* is narrower: notices.Mentioned skips the author
         and caps the list.
 
         Humans and agents (session identities included) are resolved by
@@ -1009,151 +595,6 @@ class InboxService:
             )
         return list(matched), warnings
 
-    async def write_mention_entries(
-        self, *, recipient_ids: list[str], content: str, team_id: str, author,
-        issue=None, document=None,
-    ) -> None:
-        """A MENTION inbox entry, broadcast and push for each principal
-        resolve_mentions found, but the author, capped at
-        MAX_MENTION_RECIPIENTS."""
-        recipient_ids = [i for i in recipient_ids if i != author.id][:MAX_MENTION_RECIPIENTS]
-        if not recipient_ids:
-            return
-        project_id = issue.project_id if issue is not None else document.project_id
-
-        if issue is not None:
-            title = f"{author.name} mentioned you in {issue.identifier}"
-            issue_id = issue.id
-            document_id = None
-        else:
-            title = f"{author.name} mentioned you in {document.title}"
-            issue_id = None
-            document_id = document.id
-
-        body = _mention_body(content)
-        created = []
-        for user_id in recipient_ids:
-            entry = await OxydeInboxEntry.objects.create(
-                recipient_user_id=user_id,
-                kind=InboxEntryKind.MENTION,
-                team_id=team_id,
-                project_id=project_id,
-                issue_id=issue_id,
-                document_id=document_id,
-                source_user_id=author.id,
-                title=title,
-                body=body,
-            )
-            created.append(entry)
-            await self._broadcast(team_id, "created", entry)
-        await self._push(created, author.id)
-
-    async def resolve_gate_or_review(
-        self, *, ritual_id: str, issue_id: str, recipient_user_id: str | None = None,
-    ) -> int:
-        """Mark every open GATE_PENDING/REVIEW_REQUESTED entry for this
-        (ritual, issue) as read, for every recipient -- the underlying
-        gate/review was just resolved, so it's no longer 'awaiting'
-        anyone.
-
-        With `recipient_user_id`, only that recipient's entries: a gate
-        reject settles the rejecter's prompt while the gate stays pending
-        for the other approvers (CHT-1606).
-        """
-        filters = dict(
-            ritual_id=ritual_id, issue_id=issue_id,
-            kind__in=[InboxEntryKind.GATE_PENDING.name, InboxEntryKind.REVIEW_REQUESTED.name],
-        )
-        if recipient_user_id is not None:
-            filters["recipient_user_id"] = recipient_user_id
-        return await self._resolve(filters)
-
-    # The kinds that ask a human to decide a ritual on an issue, and the
-    # answer to such a decision: what goes stale when the ritual or the
-    # gate goes away.
-    _DECISION_KINDS = (
-        InboxEntryKind.GATE_PENDING, InboxEntryKind.REVIEW_REQUESTED, InboxEntryKind.GATE_REJECTED,
-        InboxEntryKind.SPRINT_RITUAL,
-    )
-
-    async def resolve_for_issue(self, issue_id: str, *, decisions_only: bool = False) -> int:
-        """Settle the entries about `issue_id` (CHT-1607 review, finding 4):
-        every kind when the issue is deleted (the entry points at nothing),
-        only the gate/review kinds when its pending rituals were cleared
-        some other way (an admin force-clear). Without this a synced
-        device would keep an approve button whose call 404s or 400s."""
-        filters: dict = {"issue_id": issue_id}
-        if decisions_only:
-            filters["kind__in"] = [k.name for k in self._DECISION_KINDS]
-        return await self._resolve(filters)
-
-    async def resolve_for_ritual(self, ritual_id: str) -> int:
-        """Settle the gate/review entries of a ritual that was deleted or
-        deactivated: nothing is waiting on it any more (finding 4)."""
-        return await self._resolve({
-            "ritual_id": ritual_id, "kind__in": [k.name for k in self._DECISION_KINDS],
-        })
-
-    # Ids per IN (...) list: well under SQLite's bound-variable limit.
-    _RESOLVE_CHUNK = 500
-
-    async def resolve_for_project(self, project_id: str) -> int:
-        """Settle the entries about the issues and documents of a project
-        about to be deleted (CHT-1626). The database cascade removes the
-        issues without going through ``IssueService.delete``, and an
-        entry's ``issue_id`` has no foreign key, so without this their
-        entries would stay open with approve/reject actions that 404.
-        Call it inside the delete's transaction, before the rows go:
-        the push withdrawals wait for the commit."""
-        from app.oxyde_models.document import OxydeDocument
-        from app.oxyde_models.issue import OxydeIssue
-
-        unread = 0
-        for model, column in ((OxydeIssue, "issue_id"), (OxydeDocument, "document_id")):
-            ids = [row["id"] for row in await model.objects.filter(project_id=project_id).values("id").all()]
-            for start in range(0, len(ids), self._RESOLVE_CHUNK):
-                unread += await self._resolve({f"{column}__in": ids[start:start + self._RESOLVE_CHUNK]})
-        # A sprint ritual's entry names the project, not an issue (CHT-2032).
-        unread += await self.resolve_sprint_rituals(project_id)
-        # Nor does the answer to a sprint ritual's review (CHT-2359).
-        unread += await self._resolve({
-            "project_id": project_id, "issue_id": None, "kind": InboxEntryKind.REVIEW_APPROVED.name,
-        })
-        return unread
-
-    _ASK_KINDS = (InboxEntryKind.GATE_PENDING, InboxEntryKind.REVIEW_REQUESTED)
-
-    async def open_decision_issue_ids(self, ritual_id: str) -> list[str]:
-        """The issues with an open GATE_PENDING or REVIEW_REQUESTED entry
-        of this ritual."""
-        rows = await OxydeInboxEntry.objects.filter(
-            ritual_id=ritual_id, kind__in=[k.name for k in self._ASK_KINDS], resolved_at=None,
-        ).values("issue_id").all()
-        return sorted({row["issue_id"] for row in rows if row["issue_id"]})
-
-    async def settle_decisions_except(self, ritual_id: str, keep: dict[str, InboxEntryKind]) -> int:
-        """Settle this ritual's open GATE_PENDING and REVIEW_REQUESTED
-        entries, except, for each issue in ``keep``, those of the kind
-        given for it: a mode change (CHT-1626). GATE_REJECTED entries
-        are left alone; the rejection still stands. One resolve per
-        group of issues, not per issue."""
-        groups: dict[tuple[str, ...], list[str]] = {}
-        for issue_id in await self.open_decision_issue_ids(ritual_id):
-            kinds = tuple(k.name for k in self._ASK_KINDS if keep.get(issue_id) is not k)
-            groups.setdefault(kinds, []).append(issue_id)
-        unread = 0
-        for kinds, ids in groups.items():
-            for start in range(0, len(ids), self._RESOLVE_CHUNK):
-                unread += await self._resolve({
-                    "ritual_id": ritual_id, "issue_id__in": ids[start:start + self._RESOLVE_CHUNK],
-                    "kind__in": list(kinds),
-                })
-        return unread
-
-    async def resolve_for_document(self, document_id: str) -> int:
-        """Settle the entries about a deleted document (CHT-1607)."""
-        return await self._resolve({"document_id": document_id})
-
     async def forget_principals(self, user_ids: list[str]) -> None:
         """For deleted accounts or agents (CHT-1540): their own inbox goes
         with them, and entries they triggered in other people's inboxes
@@ -1190,7 +631,7 @@ class InboxService:
         except Exception:
             logger.exception("Failed to bump inbox entries %s", filters)
 
-    async def _resolve(self, filters: dict) -> int:
+    async def settle(self, filters: dict) -> int:
         """Settle the unresolved entries matching `filters` (CHT-1607):
         each gets resolved_at, and read_at if it had none, and a fresh
         updated_at so a syncing client sees the change. An entry the
@@ -1222,25 +663,10 @@ class InboxService:
         return unread
 
     async def _mark_read_for_resolve(self, filters: dict) -> int:
-        """Step one of _resolve: read_at on the unread rows, nothing else."""
+        """Step one of settle: read_at on the unread rows, nothing else."""
         return await OxydeInboxEntry.objects.filter(
             **filters, resolved_at=None, read_at=None,
         ).update(read_at=datetime.now(timezone.utc))
-
-    async def resolve_rejected(
-        self, *, ritual_id: str, issue_id: str, recipient_user_ids: list[str],
-    ) -> int:
-        """Mark the open GATE_REJECTED entries of these recipients for this
-        (ritual, issue) as read: they answered the rejection (attested or
-        asked again), or a human completed the gate anyway (CHT-1606).
-        """
-        if not recipient_user_ids:
-            return 0
-        return await self._resolve(dict(
-            ritual_id=ritual_id, issue_id=issue_id,
-            kind=InboxEntryKind.GATE_REJECTED.name,
-            recipient_user_id__in=list(recipient_user_ids),
-        ))
 
     # ------------------------------------------------------------------
     # Readers
@@ -1375,9 +801,9 @@ class InboxService:
             # (CHT-2032): the resolved filter above already drops the
             # settled ones. Other kinds never settle, so they stay out.
             where.append(
-                f"(archived_at IS NULL OR kind IN ({', '.join('?' for _ in self._DECISION_KINDS)}))"
+                f"(archived_at IS NULL OR kind IN ({', '.join('?' for _ in notices.DECISIONS)}))"
             )
-            params += [k.name for k in self._DECISION_KINDS]
+            params += [k.name for k in notices.DECISIONS]
         if unread_only:
             where.append("read_at IS NULL")
         if kinds:

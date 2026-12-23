@@ -35,6 +35,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.sprint import OxydeSprint
+from app.oxyde_models.user import OxydeUser
 from app.enums import IssueStatus, IssueType, ActivityType, IssueRelationType
 from app.enums import SprintStatus, UnestimatedHandling
 from app.enums import LimboType
@@ -42,6 +43,9 @@ from app.enums import ApprovalMode, ReadyStatuses, RitualTrigger
 from app.services import claim_review
 from app.services.issue_numbers import take_number
 from app.services.mention_handles import MentionDirectory
+from app.services.notices import (
+    Deleted, GateRequested, Mentioned, NothingToDecide, SubIssuesAnswered, SubIssuesDone, TicketAssigned, tell, try_to_tell,
+)
 from app.services.ritual_service import RitualService
 from app.services.sprint_service import SprintService
 from app.schemas.sprint import SprintResponse
@@ -1046,26 +1050,16 @@ class IssueService:
         return again, {r.id for r in outstanding if r.ritual_id in answered_ritual_ids}
 
     async def _notify_gate_pending(self, issue, requester_id: str, gate_rituals: list) -> None:
-        """CHT-1250/CHT-1251: a GATE ritual just became blocking on
-        `issue`. Fan an inbox entry + email out to every team admin, one
-        per newly-blocked ritual, in the request's transaction. The
-        email, the push and the live event wait for its commit.
-        """
-        from app.services.inbox_service import InboxService
+        """GATE rituals just became blocking on `issue`: ask for each, in
+        the request's transaction."""
         from app.services.user_service import UserService
 
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
             return
         requester = await UserService().get_by_id(requester_id) if requester_id else None
-        requester_name = requester.name if requester else "Someone"
-
-        inbox_service = InboxService()
         for ritual in gate_rituals:
-            await inbox_service.notify_gate_pending(
-                ritual=ritual, issue=issue, project=project,
-                requested_by_name=requester_name, requested_by_id=requester_id,
-            )
+            await tell(GateRequested(ritual=ritual, issue=issue, team_id=project.team_id, by=requester))
 
     async def end_held_intent(self, issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, user_id: str) -> None:
         """Record the end of an intent whose last ritual was attested in
@@ -1434,7 +1428,6 @@ class IssueService:
         """Is ``user_id`` an agent? False for None or an unknown id."""
         if user_id is None:
             return False
-        from app.oxyde_models.user import OxydeUser
 
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return bool(user and user.is_agent)
@@ -1445,7 +1438,6 @@ class IssueService:
         API's assignee rule (``is_eligible_project_member``, CHT-1830)."""
         from app.api.deps import is_eligible_project_member
         from app.oxyde_models.project import OxydeProject
-        from app.oxyde_models.user import OxydeUser
 
         project = await OxydeProject.objects.get_or_none(id=project_id)
         if project is None:
@@ -1836,11 +1828,7 @@ class IssueService:
             project = await OxydeProject.objects.get_or_none(id=parent.project_id)
             if project is None:
                 return
-            from app.services.inbox_service import InboxService
-
-            await InboxService().notify_children_closed(
-                parent=parent, project=project, actor_id=actor_id, how=how,
-            )
+            await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=actor_id, how=how))
         except Exception:
             logger.exception("Failed to notify that issue=%s has no open children", parent_id)
 
@@ -1851,12 +1839,11 @@ class IssueService:
         try:
             from app.services.inbox_service import InboxService
 
-            inbox = InboxService()
-            if not await inbox.has_unresolved_children_closed(issue_id):
+            if not await InboxService().has_unresolved_children_closed(issue_id):
                 return
             if only_if_reopened and not await self._open_child_count(issue_id):
                 return
-            await inbox.resolve_children_closed(issue_id)
+            await tell(SubIssuesAnswered(issue_id=issue_id))
         except Exception:
             logger.exception("Failed to settle children-closed entries for issue=%s", issue_id)
 
@@ -2629,11 +2616,7 @@ class IssueService:
                     extra={"intent_initiator_id": intent.requested_by_id, "reason": TICKET_CANCELED_REASON},
                 )
             # Nothing on the ticket waits on a decision now (as force-clear).
-            try:
-                from app.services.inbox_service import InboxService
-                await InboxService().resolve_for_issue(issue.id, decisions_only=True)
-            except Exception:
-                logger.exception("Failed to resolve inbox entries after cancel issue=%s", issue.id)
+            await try_to_tell(NothingToDecide(issue_id=issue.id))
 
         # The epic(s) this ticket belongs to, or belonged to, may move
         # (CHT-1901); and an epic told to follow its children again, or
@@ -2703,37 +2686,23 @@ class IssueService:
         (CHT-2427). Returns the author's warnings about handles that
         reached nobody."""
         from app.services.inbox_service import InboxService, from_first_added_mention
+        from app.services.user_service import UserService
 
         if assignee_id and project is not None:
-            await self._notify_assignment(
-                issue, actor_id, assignee_id, project=project, actor=mentions.author if mentions else None,
-            )
+            by = mentions.author if mentions else await UserService().get_by_id(actor_id) if actor_id else None
+            await tell(TicketAssigned(issue=issue, team_id=project.team_id, to=assignee_id, by=by))
         if mentions is None:
             return []
-        inbox, before = InboxService(), mentions.before
-        recipient_ids, warnings = await inbox.resolve_mentions(
+        before = mentions.before
+        reached, warnings = await InboxService().resolve_mentions(
             content=issue.description, team_id=project.team_id, author=mentions.author,
             project_id=issue.project_id, before=before, what="description", directory=mentions.directory,
         )
-        await inbox.write_mention_entries(
-            recipient_ids=[i for i in recipient_ids if i != assignee_id],
-            content=from_first_added_mention(issue.description, before[0]) if before else issue.description,
-            team_id=project.team_id, author=mentions.author, issue=issue,
-        )
+        await tell(Mentioned(
+            text=from_first_added_mention(issue.description, before[0]) if before else issue.description,
+            to=[i for i in reached if i != assignee_id], by=mentions.author, team_id=project.team_id, issue=issue,
+        ))
         return warnings
-
-    async def _notify_assignment(self, issue, actor_id: str | None, assignee_id: str, *, project, actor=None) -> None:
-        """CHT-1250: an inbox entry for the new assignee. Skips
-        self-assignment (see InboxService.notify_assignment). `actor`,
-        when the caller has it, saves the lookup."""
-        from app.services.inbox_service import InboxService
-        from app.services.user_service import UserService
-
-        if actor is None and actor_id:
-            actor = await UserService().get_by_id(actor_id)
-        await InboxService().notify_assignment(
-            issue=issue, project=project, assignee_id=assignee_id, assigned_by=actor,
-        )
 
     async def _recorded_description(self, issue: OxydeIssue) -> str | None:
         """The description the newest revision recorded, which the
@@ -2982,12 +2951,8 @@ class IssueService:
             await issue.delete()
 
         # The issue's inbox entries point at nothing now: settle them so a
-        # syncing client drops them (CHT-1607). Best-effort, after commit.
-        try:
-            from app.services.inbox_service import InboxService
-            await InboxService().resolve_for_issue(issue.id)
-        except Exception:
-            logger.exception("Failed to resolve inbox entries of deleted issue=%s", issue.id)
+        # syncing client drops them (CHT-1607).
+        await try_to_tell(Deleted(issue_id=issue.id))
 
     async def _label_ids_by_name(
         self, project_id: str | None, team_id: str | None
@@ -3674,7 +3639,6 @@ class IssueService:
         """
         from app.services.inbox_service import InboxService
 
-        inbox = InboxService()
         # Resolved before the transaction: it only reads, and inside it
         # every other writer would wait on the directory queries behind
         # SQLite's write lock (PR #643 review).
@@ -3682,7 +3646,7 @@ class IssueService:
         mention_warnings: list[str] = []
         issue, project, author = await self._comment_context(issue_id, author_id)
         if issue is not None:
-            recipient_ids, mention_warnings = await inbox.resolve_mentions(
+            recipient_ids, mention_warnings = await InboxService().resolve_mentions(
                 content=comment_in.content, team_id=project.team_id, author=author,
                 project_id=issue.project_id,
             )
@@ -3703,10 +3667,9 @@ class IssueService:
                 comment_id=comment.id,
             )
             if issue is not None:
-                await inbox.write_mention_entries(
-                    recipient_ids=recipient_ids, content=comment_in.content,
-                    team_id=project.team_id, author=author, issue=issue,
-                )
+                await tell(Mentioned(
+                    text=comment_in.content, to=recipient_ids, by=author, team_id=project.team_id, issue=issue,
+                ))
         await comment.refresh()
         if warnings is not None:
             warnings.extend(mention_warnings)
@@ -3738,9 +3701,13 @@ class IssueService:
             chunk = comment_ids[i:i + 500]
             reached = await OxydeIssueCommentRecipient.objects.filter(
                 comment_id__in=chunk, user_id__isnull=False,
-            ).join("user").all()
-            for row in sorted(reached, key=lambda r: (r.user.name, r.user.id)):
-                out.setdefault(row.comment_id, []).append((row.user.id, row.user.name))
+            ).values_list("comment_id", "user_id").all()
+            # The names alone: a whole user fails to load over one bad field.
+            names = dict(await OxydeUser.objects.filter(
+                id__in=list({user_id for _, user_id in reached}),
+            ).values_list("id", "name").all())
+            for name, user_id, comment_id in sorted((names[u], u, c) for c, u in reached if u in names):
+                out.setdefault(comment_id, []).append((user_id, name))
         return out
 
     async def get_comment_activity(self, issue_id: str, comment_id: str) -> OxydeIssueActivity | None:
