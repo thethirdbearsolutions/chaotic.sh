@@ -19,7 +19,7 @@ from app.api.errors import error_body
 from app.api.idempotency import BUSY_DETAIL as IDEMPOTENCY_BUSY, REPLAYED_HEADER, IdempotentRoute, do_once, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
-    confined_project_id, is_eligible_project_member,
+    confined_project_id,
 )
 from app.auth.reach import accessible_project_ids
 from app.api.visibility import (
@@ -95,21 +95,17 @@ from app.services.document_service import DocumentService
 from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_relations import RelationConflictError, RelationCycleError
-from app.services.issue_errors import RequirementMissingError
+from app.services.issue_errors import CannotPointAtError, RequirementMissingError
 from app.services.issue_service import (
     IssueService,
-    ParentProjectChangedError,
     IssueAlreadyClaimedError,
     AssigneeChangedError,
 )
 from app.services.principals import fill_principals
-from app.services.owner_service import OwnerService
 from app.services.project_service import ProjectService
 from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
 from app.services.sprint_service import SprintService
 from app.services.team_service import TeamService
-from app.oxyde_models.user import OxydeUser
-from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType, LimboType
 from app.enums import DocumentActivityType
@@ -134,143 +130,6 @@ from app.websocket import broadcast_issue_event, broadcast_comment_event, broadc
 
 # Idempotency-Key on the app's writes (CHT-1621): the @idempotent routes.
 router = APIRouter(route_class=IdempotentRoute)
-
-
-async def _validate_assignee(
-    assignee_id: str | None, team_id: str, project_id: str, current_assignee_id: str | None = None,
-) -> None:
-    """The assignee must be eligible for work in the project
-    (``team_id``, ``project_id``; the same arguments as
-    ``projects._validate_lead``): an active
-    member of its team, or an active agent of that team or of this
-    project (``is_eligible_project_member``, CHT-1830; the same rule as a
-    project's lead). CHT-293 checked the team, CHT-1494 refused retired
-    accounts, CHT-1780 kept a project-scoped agent in its own project.
-
-    Every refusal is the same "Assignee not found", naming nobody: a
-    name, or a "deactivated" reply, would confirm that an account exists
-    (CHT-1785, CHT-1819). An empty string names no one and is "not
-    found" too (it used to reach the users foreign key and fail with a
-    500). Re-sending an issue's existing assignee
-    (``current_assignee_id``) is not a new assignment, so an update that
-    touches other fields of an issue held by someone since retired or
-    moved still goes through. Both this check and that exemption judge
-    the assignee read at the start of the request, so the service's
-    assignee write is conditional on that value (CHT-1832): if another
-    request has changed it since, the update is refused with a 409
-    ``assignee_changed`` rather than writing the stale value back.
-    """
-    if assignee_id is None or (current_assignee_id is not None and assignee_id == current_assignee_id):
-        return
-    user = await OxydeUser.objects.get_or_none(id=assignee_id)
-    if not await is_eligible_project_member(user, team_id, project_id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Assignee not found",
-        )
-
-
-async def _validate_owner(owner_id: str | None, project, current_owner_id: str | None = None) -> None:
-    """The owner of a ticket is someone here who looks after part of its
-    project (CHT-2457): a queue of tickets for anybody else would be one
-    that nobody has said they keep. The one it has may be sent again."""
-    if owner_id is None or owner_id == current_owner_id:
-        return
-    if not await OwnerService().is_here(project, owner_id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Owner not found: a ticket's owner must be someone who looks after part of its project.",
-        )
-
-
-async def _validate_sprint(current_user, sprint_id: str | None, project_id: str) -> None:
-    """Validate that sprint exists and belongs to the project (CHT-294).
-    A sprint in a project the caller cannot see is "not found" (CHT-1785)."""
-    if not sprint_id:
-        return
-    sprint = await SprintService().get_by_id(sprint_id)
-    sprint_project = await ProjectService().get_by_id(sprint.project_id) if sprint else None
-    if not await can_see_project(current_user, sprint_project):
-        raise not_found("Sprint not found", status.HTTP_400_BAD_REQUEST)
-    if sprint.project_id != project_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Sprint does not belong to this project",
-        )
-
-
-async def _validate_labels(current_user, label_ids: list[str], team_id: str) -> None:
-    """Validate that all labels exist and belong to the team (CHT-296).
-    A label of a team the caller is not in counts as missing (CHT-1785)."""
-    if not label_ids:
-        return
-    # A label named twice is the label once (CHT-1806).
-    label_ids = list(dict.fromkeys(label_ids))
-    # One membership check per team, not per label.
-    seen_by_team: dict[str, bool] = {}
-    labels = []
-    for label in await OxydeLabel.objects.filter(id__in=label_ids).all():
-        if label.team_id not in seen_by_team:
-            seen_by_team[label.team_id] = await can_see_label(current_user, label)
-        if seen_by_team[label.team_id]:
-            labels.append(label)
-    if len(labels) != len(label_ids):
-        found = {l.id for l in labels}
-        missing = set(label_ids) - found
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Labels not found: {missing}",
-        )
-    for label in labels:
-        if label.team_id != team_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Label does not belong to this team",
-            )
-
-
-async def _validate_parent(
-    current_user, parent_id: str | None, project_id: str, issue_id: str | None = None,
-) -> None:
-    """Validate that parent issue exists and belongs to the project (CHT-295).
-    A parent in a project the caller cannot see is "not found" (CHT-1785)."""
-    if not parent_id:
-        return
-    if issue_id and parent_id == issue_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="An issue cannot be its own parent",
-        )
-    parent = await issue_lookup.get_by_id(parent_id)
-    parent_project = await ProjectService().get_by_id(parent.project_id) if parent else None
-    if not await can_see_project(current_user, parent_project):
-        raise not_found("Parent issue not found", status.HTTP_400_BAD_REQUEST)
-    if parent.project_id != project_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Parent issue does not belong to this project",
-        )
-    # CHT-297: reject cycles. The direct self-parent case is caught above;
-    # here we walk the proposed parent's ancestor chain, and if this issue
-    # appears in it, linking would close a loop (A→B→A). Bounded so a
-    # pre-existing corrupt chain can't loop forever.
-    if issue_id:
-        ancestor_id = parent.parent_id
-        depth = 0
-        while ancestor_id is not None:
-            if ancestor_id == issue_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot set parent: would create a cycle in the issue hierarchy",
-                )
-            if depth >= 1000:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Parent chain too deep (possible pre-existing cycle)",
-                )
-            ancestor = await issue_lookup.get_by_id(ancestor_id)
-            ancestor_id = ancestor.parent_id if ancestor else None
-            depth += 1
 
 
 def _is_epic(issue) -> bool:
@@ -538,13 +397,6 @@ async def create_issue(
     project = await visible_project(current_user, project_id)
     await authorize(issue_create_actions(issue_in), project_id=project.id)
 
-    # Validate assignee, sprint, labels, and parent (CHT-293, CHT-294, CHT-296, CHT-295)
-    await _validate_assignee(issue_in.assignee_id, project.team_id, project.id)
-    await _validate_owner(issue_in.owner_id, project)
-    await _validate_sprint(current_user, issue_in.sprint_id, project_id)
-    await _validate_labels(current_user, issue_in.label_ids, project.team_id)
-    await _validate_parent(current_user, issue_in.parent_id, project_id)
-
     # Ritual/estimate exemption requires BOTH a human account AND an
     # interactive caller (CHT-1302, hybrid gate), read off the request's
     # actor (CHT-1432; app.auth.actor). The interactive signal is
@@ -566,7 +418,7 @@ async def create_issue(
     warnings: list[str] = []
     try:
         issue = await issue_service.create(issue_in, project, current_user.id, is_human_request, warnings=warnings)
-    except ParentProjectChangedError as e:
+    except CannotPointAtError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RequirementMissingError as e:
         raise HTTPException(
@@ -1082,12 +934,6 @@ async def batch_update_issues(
             detail="All issues in a batch must belong to the same team",
         )
     team_id = team_ids.pop()
-
-    # Label ids the caller cannot see answer like missing ones (CHT-1785),
-    # before the service gets a chance to say anything about them.
-    for ids in (batch_in.label_ids, batch_in.add_label_ids):
-        if ids:
-            await _validate_labels(current_user, list(dict.fromkeys(ids)), team_id)
 
     # Build update dict from safe fields only
     update_data = {}
@@ -1653,17 +1499,6 @@ async def _update_issue(
     old_status = issue.status
     old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
-    # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
-    await _validate_owner(issue_in.owner_id, project, issue.owner_id)
-    if issue_in.assignee_id is not None:
-        await _validate_assignee(issue_in.assignee_id, project.team_id, project.id, issue.assignee_id)
-    if issue_in.sprint_id is not None:
-        await _validate_sprint(current_user, issue_in.sprint_id, issue.project_id)
-    if issue_in.label_ids is not None:
-        await _validate_labels(current_user, issue_in.label_ids, project.team_id)
-    if issue_in.parent_id is not None:
-        await _validate_parent(current_user, issue_in.parent_id, issue.project_id, issue_id=issue_id)
-
     # Ritual/estimate exemption requires BOTH a human account AND an
     # interactive caller (CHT-1302, hybrid gate): see create_issue.
     # The request's actor is the one this route acts for; the guard on
@@ -1716,7 +1551,7 @@ async def _update_issue(
                 "assignee_id": e.assignee_id,
             },
         )
-    except ParentProjectChangedError as e:
+    except CannotPointAtError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except AssigneeChangedError as e:
         # Another request changed the assignee between our read and our

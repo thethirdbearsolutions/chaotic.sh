@@ -10,7 +10,7 @@ async def test_next_serves_its_own_page_on_every_path(client, tmp_path, monkeypa
     page.mkdir(parents=True)
     (page / "index.html").write_text("<title>next</title>")
     monkeypatch.setattr(main, "FRONTEND_DIR", str(tmp_path))
-    for path in ("/next", "/next/inbox", "/next/issue/ENG-1"):
+    for path in ("/next", "/next/mine", "/next/issue/ENG-1"):
         response = await client.get(path)
         assert response.status_code == 200
         assert "<title>next</title>" in response.text

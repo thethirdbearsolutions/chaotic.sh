@@ -28,6 +28,7 @@ from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRi
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
 from app.services import waiting_move
+from app.services.issue_errors import CannotPointAtError
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
 
@@ -403,7 +404,8 @@ async def test_two_that_finish_the_same_close_charge_the_sprint_once(world):
         await IssueService().move(also, IssueStatus.DONE, world.person.id, request.id)
     assert (await OxydeSprint.objects.get(id=sprint.id)).points_spent == 2
     # What the loser says, not that the server went wrong.
-    assert IssueService().why_not_moved(waiting_move.MoveNotDueError(request.id))[0] == "it changed at the same moment"
+    for changed in (waiting_move.MoveNotDueError(request.id), CannotPointAtError("Assignee not found")):
+        assert IssueService().why_not_moved(changed)[0] == "it changed at the same moment"
 
 
 async def _by_hand(world, issue, *statuses):

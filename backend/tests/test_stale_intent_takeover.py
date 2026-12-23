@@ -383,7 +383,7 @@ class TestStaleIntentTakeover:
 
     @pytest.mark.asyncio
     async def test_claim_intents_get_the_same_takeover(
-        self, db, test_issue, test_user, test_user2, make_ritual
+        self, db, test_issue, test_user, user2_in_team, make_ritual
     ):
         """The trap and the fix are symmetric for CLAIM intents."""
         from app.services.issue_service import ClaimRitualsError
@@ -413,15 +413,15 @@ class TestStaleIntentTakeover:
         assert intent is not None
 
         with pytest.raises(IntentInFlightError):
-            await _attempt_claim(test_user2)
+            await _attempt_claim(user2_in_team)
 
         await _backdate_intent(intent, minutes=16)
         with pytest.raises(ClaimRitualsError):
-            await _attempt_claim(test_user2)
+            await _attempt_claim(user2_in_team)
         fresh_intent = await OxydeTicketLimbo.objects.filter(
             issue_id=test_issue.id,
             limbo_type=LimboType.CLAIM.name,
             cleared_at=None,
         ).first()
         assert fresh_intent is not None
-        assert fresh_intent.requested_by_id == test_user2.id
+        assert fresh_intent.requested_by_id == user2_in_team.id

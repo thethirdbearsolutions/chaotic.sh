@@ -3,10 +3,13 @@ export type Priority = 'no_priority' | 'urgent' | 'high' | 'medium' | 'low';
 export type Kind = 'task' | 'bug' | 'feature' | 'chore' | 'docs' | 'tech_debt' | 'refactor' | 'epic';
 
 export interface Label { id: string; name: string; color: string }
+/** A person or an agent, as things name them. */
+export interface Principal { id: string; name: string; is_agent: boolean }
 export interface Issue {
     id: string; project_id: string; identifier: string; number: number; title: string; description: string | null;
     status: Status; priority: Priority; issue_type: Kind; estimate: number | null; assignee_id: string | null;
     creator_id: string | null; creator_name: string | null; sprint_id: string | null; parent_id: string | null;
+    creator?: Principal | null; assignee?: Principal | null; /** Under way though its claim still waits for approval. */ claim_pending_review?: boolean;
     labels: Label[]; created_at: string; updated_at: string; completed_at: string | null;
 }
 export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; role: 'owner' | 'admin' | 'member' | null; owner_name: string | null; avatar_url: string | null }
@@ -16,9 +19,11 @@ export interface Comment { id: string; issue_id: string; author_id: string | nul
 export interface Activity { id: string; user_id: string | null; user_name: string | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
 export interface Relation { id: string; issue_id: string; related_issue_id: string; relation_type: string; related_issue_identifier: string; direction: string }
 export interface Entry {
-    id: string; kind: string; issue_id: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null;
+    id: string; kind: string; issue_id: string | null; project_id?: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null;
     title: string; body: string | null; created_at: string; read_at: string | null; archived_at: string | null; state: string;
 }
+/** A line on the desk that you have put away, and what it said then. */
+export interface Aside { id: string; away: boolean; at: string }
 export interface Approval {
     ritual_id: string; ritual_name: string; ritual_prompt: string; trigger: string; approval_mode: 'review' | 'gate';
     requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;
