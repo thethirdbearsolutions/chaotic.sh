@@ -62,6 +62,7 @@ vi.mock('./state.js', () => {
         setInboxUnreadCount: vi.fn(n => { unread = n; }),
         setSelectedInboxIndex: vi.fn(),
         getCurrentProject: vi.fn(() => null),
+        getCurrentView: vi.fn(() => 'inbox'),
     };
 });
 
@@ -77,7 +78,7 @@ import {
     renderInbox, toggleInboxEntryExpand, collapseInboxExpand, resetInboxLocalState,
     decideInboxEntry, submitInboxComment, showInboxCommentModal, setInboxKindFilter, loadInbox,
     markAllInboxRead, setInboxUnreadFilter, applyInboxKindFromUrl, archiveInboxEntryElement,
-    recordInboxEvent, openReassignInboxDialog, reassignInboxEntry,
+    recordInboxEvent, openReassignInboxDialog, reassignInboxEntry, refreshWorkUnderWay,
 } from './inbox.js';
 
 const actions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
@@ -795,6 +796,20 @@ describe('sprint close rituals (CHT-2032)', () => {
         const progress = section.querySelector('.inbox-row-claimed-work').textContent;
         expect(progress).toMatch(/^Lane started .+ · now in review · 2 comments sinceLatest: Tests <pass>$/);
         expect(document.querySelectorAll('.inbox-row-claimed-work').length).toBe(1);
+    });
+
+    it('looks again, once, when a listed decision\'s ticket moves (CHT-2429)', async () => {
+        api.getInbox.mockResolvedValueOnce([REVIEW]);
+        await loadInbox();
+        api.getInbox.mockClear();
+        api.getInbox.mockResolvedValue([REVIEW]);
+        refreshWorkUnderWay('another-ticket');
+        await new Promise(r => setTimeout(r, 350));
+        expect(api.getInbox).not.toHaveBeenCalled();
+        refreshWorkUnderWay(REVIEW.issue_id);
+        refreshWorkUnderWay(REVIEW.issue_id);
+        await new Promise(r => setTimeout(r, 350));
+        expect(api.getInbox).toHaveBeenCalledTimes(1);
     });
 
     it('keeps them in the day groups on the unfiltered view', async () => {

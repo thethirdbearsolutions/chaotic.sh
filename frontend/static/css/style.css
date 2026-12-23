@@ -12868,6 +12868,12 @@ a.logbook-run-head:hover .logbook-run-title {
     line-height: 16px;
 }
 
+.review-chip {
+    background: rgba(210, 153, 34, 0.16);
+    color: #d29922;
+}
+
+body.theme-light .review-chip { color: #9a6700; }
 body.theme-light .lease-held { color: #1a7f37; }
 body.theme-light .lease-lapsed { color: #9a6700; }
 

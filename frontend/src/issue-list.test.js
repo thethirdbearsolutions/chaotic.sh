@@ -478,6 +478,15 @@ describe('issue-list', () => {
     });
 
     describe('renderIssueRow', () => {
+        it('marks a ticket started before its approval (CHT-2429)', () => {
+            const issue = {
+                id: 'i', title: 'T', identifier: 'TEST-1', status: 'in_progress', priority: 'medium',
+                issue_type: 'task', project_id: 'p1', created_at: '2024-01-15T10:00:00Z',
+            };
+            expect(renderIssueRow({ ...issue, claim_pending_review: true })).toContain('Needs approval');
+            expect(renderIssueRow(issue)).not.toContain('Needs approval');
+        });
+
         it('renders a zero-point estimate instead of hiding it (CHT-1406)', () => {
             const issue = {
                 id: 'issue-0', title: 'Zero', identifier: 'TEST-0', status: 'todo', priority: 'medium',

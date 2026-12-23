@@ -5,6 +5,7 @@
  * limbo management, and sprint caching.
  */
 
+import { reviewChip } from './review-chip.js';
 import { leaseState, leaseChip } from './lease.js';
 import { serverNow } from './server-clock.js';
 import { api } from './api.js';
@@ -575,6 +576,7 @@ function renderSprintIssueRow(issue) {
                 ${safePriority ? `<span class="badge ${priorityClass}">${formatPriority(safePriority)}</span>` : ''}
                 ${issue.estimate != null ? `<span class="badge badge-estimate">${issue.estimate}pt</span>` : ''}
                 ${leaseChip(issue)}
+                ${reviewChip(issue)}
             </span>
         </div>
     `;
