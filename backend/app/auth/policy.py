@@ -123,6 +123,7 @@ ACTIONS: tuple[str, ...] = (
     "client.register",
     "notification.configure",
     "inbox.update",
+    "quota.report",
 )
 
 CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in", "max_per_hour")
