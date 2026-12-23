@@ -3,27 +3,78 @@ each one's @mentions reached. Changing or deleting one reaches its copies
 too: its row in the ticket's history and its inbox entries."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 from oxyde import execute_raw
 
+from app import websocket
+from app.auth.authorize import authorize
 from app.db.transactions import atomic
 from app.enums import ActivityType
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment, OxydeIssueCommentRecipient
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.user import OxydeUser
-from app.schemas.issue import IssueCommentCreate, IssueCommentUpdate
-from app.services import issue_lookup
+from app.schemas.issue import CommentRecipient, IssueCommentCreate, IssueCommentCreated, IssueCommentUpdate
+from app.services import issue_lookup, issue_relations
 from app.services.inbox_service import InboxService
 from app.services.notices import Mentioned, tell
+from app.services.principals import fill_principals
 from app.services.user_service import UserService
+from app.utils import ensure_utc
+
+logger = logging.getLogger(__name__)
+
+
+async def post(issue: OxydeIssue, project: OxydeProject, comment_in: IssueCommentCreate, author: OxydeUser) -> IssueCommentCreated:
+    """Comment on a ticket ``author`` can see, once their credential's
+    policy allows it: saved, linked to the tickets it names, and shown to
+    whoever is looking. The answer's `warnings` names each @handle that
+    reached nobody (CHT-1735)."""
+    from app.auth.reach import confined_project_id
+
+    await authorize("comment.create", issue)
+
+    warnings: list[str] = []
+    comment = await create_comment(issue.id, comment_in, author.id, warnings=warnings)
+
+    # Auto-link cross-referenced issues (CHT-133)
+    try:
+        await issue_relations.create_cross_references(
+            issue.id, comment_in.content, project_id=confined_project_id(author),
+        )
+    except Exception:
+        logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
+
+    response = IssueCommentCreated(
+        id=comment.id,
+        issue_id=comment.issue_id,
+        author_id=comment.author_id,
+        author_name=author.name,
+        content=comment.content,
+        created_at=ensure_utc(comment.created_at),
+        updated_at=ensure_utc(comment.updated_at),
+        warnings=warnings,
+    )
+    await fill_principals(response)
+    await with_recipients([response])
+    # The warnings are the author's alone.
+    await websocket.broadcast_comment_event(
+        project.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
+        project_id=project.id,
+    )
+    await websocket.broadcast_activity_event(
+        project.team_id, "created", {"issue_id": issue.id}, project_id=project.id,
+    )
+    return response
 
 
 async def create_comment(
     issue_id: str, comment_in: IssueCommentCreate, author_id: str,
     *, warnings: list[str] | None = None,
 ) -> OxydeIssueComment:
-    """Create a comment on an issue. `warnings`, when given, receives
+    """Save a comment on an issue, asking nothing and showing it to
+    nobody: `post` does. `warnings`, when given, receives
     the author's @mention warnings (CHT-1735, see resolve_mentions).
 
     Who the comment's @mentions reach is resolved once, just before,
@@ -104,6 +155,15 @@ async def comment_recipients(comment_ids: list[str]) -> dict[str, list[tuple[str
         for name, user_id, comment_id in sorted((names[u], u, c) for c, u in reached if u in names):
             out.setdefault(comment_id, []).append((user_id, name))
     return out
+
+
+async def with_recipients(responses: list) -> list:
+    """Fill each comment response's `recipients` (CHT-2251): one query
+    per list."""
+    found = await comment_recipients([r.id for r in responses])
+    for r in responses:
+        r.recipients = [CommentRecipient(id=i, name=n) for i, n in found.get(r.id, [])]
+    return responses
 
 
 async def get_comment_activity(issue_id: str, comment_id: str) -> OxydeIssueActivity | None:

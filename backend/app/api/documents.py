@@ -28,7 +28,7 @@ from app.schemas.document import (
     LabelAddedResponse,
 )
 from app.schemas.issue import IssueResponse, LabelResponse
-from app.services.document_service import DocumentService
+from app.services.document_service import DocumentService, comment_response
 from app.services.principals import fill_principals
 from app.websocket import (
     broadcast_comment_event, broadcast_document_event, broadcast_document_left_project,
@@ -535,19 +535,6 @@ async def get_document_revision(
 # ============================================================================
 
 
-def build_comment_response(comment, author_name: str | None = None) -> DocumentCommentResponse:
-    """Build a DocumentCommentResponse with author_name."""
-    return DocumentCommentResponse(
-        id=comment.id,
-        document_id=comment.document_id,
-        author_id=comment.author_id,
-        author_name=author_name if author_name is not None else (comment.author and comment.author.name),
-        content=comment.content,
-        created_at=ensure_utc(comment.created_at),
-        updated_at=ensure_utc(comment.updated_at),
-    )
-
-
 @router.post("/{document_id}/comments", response_model=DocumentCommentCreated, status_code=status.HTTP_201_CREATED)
 @writes("doc.comment")
 @idempotent
@@ -558,25 +545,9 @@ async def create_comment(
 ) -> DocumentCommentCreated:
     """Create a comment on a document. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
-    document_service = DocumentService()
-
     # A document the caller cannot see answers like a missing one (CHT-1785).
     document = await visible_document(current_user, document_id)
-    await authorize("doc.comment", document)
-
-    warnings: list[str] = []
-    comment = await document_service.create_comment(document_id, comment_in, current_user.id, warnings=warnings)
-    response = await fill_principals(DocumentCommentCreated(
-        **build_comment_response(comment, author_name=current_user.name).model_dump(), warnings=warnings,
-    ))
-
-    # Broadcast real-time update (the warnings are the author's alone)
-    await broadcast_comment_event(
-        document.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
-        project_id=document.project_id,
-    )
-
-    return response
+    return await DocumentService().post_comment(document, comment_in, current_user)
 
 
 @router.get("/{document_id}/comments", response_model=list[DocumentCommentResponse])
@@ -594,7 +565,7 @@ async def list_comments(
     await visible_document(current_user, document_id)
 
     comments = await document_service.list_comments(document_id, skip, limit)
-    return await fill_principals([build_comment_response(comment) for comment in comments])
+    return await fill_principals([comment_response(comment) for comment in comments])
 
 
 @router.patch("/{document_id}/comments/{comment_id}", response_model=DocumentCommentResponse)
@@ -627,7 +598,7 @@ async def update_comment(
         )
 
     comment = await document_service.update_comment(comment, comment_in)
-    response = await fill_principals(build_comment_response(comment))
+    response = await fill_principals(comment_response(comment))
 
     # Broadcast real-time update
     await broadcast_comment_event(document.team_id, "updated", response.model_dump(mode="json"), project_id=document.project_id)
