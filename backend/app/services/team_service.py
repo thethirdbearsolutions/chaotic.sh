@@ -73,9 +73,10 @@ class NotAnOwnerCandidate(Exception):
 
 
 class InvitationRefused(Exception):
-    """An admin or owner invitation that cannot give its role: whoever
-    sent it could no longer send it (PR #455 review 1, CHT-2374), or an
-    owner one is accepted by an account that is not an active person."""
+    """An invitation that this account can't accept: it is for another
+    address, or it is an admin or owner one that cannot give its role,
+    because whoever sent it could no longer send it (PR #455 review 1,
+    CHT-2374; that one is voided) or the account is not an active person."""
 
     def __init__(self, message: str):
         self.message = message

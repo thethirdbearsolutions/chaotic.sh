@@ -2,7 +2,9 @@
 
 The rules are here: who can be invited, what accepting one takes, and who
 may be handed a code for one. ``TeamService`` stores what is decided. The
-routes check that the caller may ask, and put each refusal into HTTP.
+routes check that the caller may ask, and put each refusal into HTTP. One
+question is asked here: whether a mailed code may verify the account's
+address, because only here is it known that a code is a mailed one.
 """
 from __future__ import annotations
 
@@ -125,7 +127,9 @@ async def accept(token: str, user: OxydeUser, code: str | None) -> OxydeTeamMemb
 
     Raises VerificationRefused when the account's address has to be
     verified first and ``code`` doesn't do that, and InvitationRefused
-    when the invitation is not for this account or can't give its role."""
+    when the invitation is not for this account or can't give its role; and
+    PolicyDenied when a mailed ``code`` would verify the address and the
+    credential may not do that, so it needs somebody asking."""
     teams = TeamService()
     invitation = await teams.get_valid_invitation_by_token(token)
     if invitation is None:
@@ -192,6 +196,8 @@ async def issue_code(
 ) -> tuple[str, OxydeEmailVerificationCode, OxydeUser]:
     """Make a code with which the invitee can accept without a verified
     address (CHT-1828). Returns it with its row and the account it is for.
+    The invitation is one that can still be accepted, and ``admin_id`` an
+    admin of its team: the caller has checked.
     Raises VerificationRefused."""
     verification = EmailVerificationService()
     if not verification.email.is_configured():

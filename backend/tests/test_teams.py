@@ -282,7 +282,7 @@ async def test_create_invitation_without_smtp_is_not_queued(client, auth_headers
 
 
 @pytest.mark.asyncio
-async def test_create_invitation_succeeds_even_if_email_send_raises(client, auth_headers, test_team):
+async def test_create_invitation_succeeds_even_if_email_send_raises(client, auth_headers, test_team, caplog):
     """CHT-1251 fail-soft/fail-loud doctrine: EmailService.send itself never
     raises (see test_email_service.py), but even if the dispatch call site
     somehow did, the invitation create must not 500 -- the mutating path
@@ -304,7 +304,24 @@ async def test_create_invitation_succeeds_even_if_email_send_raises(client, auth
     assert response.status_code == 201
     # Not queued, but the admin still has the link (CHT-1824).
     assert response.json()["email_queued"] is False
-    assert response.json()["accept_url"]
+    token = response.json()["accept_url"].rsplit("/", 1)[1]
+    assert "Failed to dispatch invitation email" in caplog.text
+    assert token not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_inviting_a_member_says_so_even_with_an_invitation_pending(
+    client, auth_headers, test_team, test_user, test_user2,
+):
+    from app.enums import TeamRole
+    from app.oxyde_models.team import OxydeTeamMember
+
+    url, body = f"/api/teams/{test_team.id}/invitations", {"email": test_user2.email, "role": "member"}
+    assert (await client.post(url, headers=auth_headers, json=body)).status_code == 201
+    assert (await client.post(url, headers=auth_headers, json=body)).status_code == 409
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    member = await client.post(url, headers=auth_headers, json=body)
+    assert member.json()["detail"] == "User is already a team member"
 
 
 @pytest.mark.asyncio

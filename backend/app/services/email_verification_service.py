@@ -5,7 +5,7 @@ was enough to join a team as anyone: sign up as the invited address,
 accept. A person now proves they receive mail at their account's
 address by entering a six-digit code the server mailed there, and with
 SMTP configured, accepting an invitation requires that proof
-(``app.api.teams.accept_invitation``).
+(``app.services.invitations.accept``).
 
 Rules:
 
@@ -89,7 +89,7 @@ _KEY_PURPOSE = b"chaotic-email-verification"
 def log_invitation_gate() -> None:
     """Say once, at startup, whether accepting an invitation requires a
     verified address on this server (it does exactly when SMTP is
-    configured; see app.api.teams.accept_invitation)."""
+    configured; see app.services.invitations.accept)."""
     if EmailService().is_configured():
         logger.info(
             "Invitation email-verification gate: ACTIVE (SMTP configured); "
