@@ -5,7 +5,7 @@
 
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
-import { getIssues, setIssues, getLabels, setLabels, getCurrentTeam, getCurrentProject, getCurrentDetailIssue, setCurrentDetailIssue, getCurrentDetailSprints } from './state.js';
+import { getIssues, setIssues, getLabels, setLabels, getCurrentTeam, getCurrentUser, getCurrentProject, getCurrentDetailIssue, setCurrentDetailIssue, getCurrentDetailSprints } from './state.js';
 import { getMyIssues, setMyIssues, renderMyIssues } from './dashboard.js';
 import { upsertIssue, getStoredIssue } from './issue-store.js';
 import { getGroupByValue } from './issues-filter.js';
@@ -1066,6 +1066,14 @@ export function updateDetailViewField(field, updatedIssue) {
     // Updates a specific field in the detail view sidebar without reloading the entire view
     const detailView = document.getElementById('issue-detail-view');
     if (!detailView || detailView.classList.contains('hidden')) return;
+
+    // Hand it back only while it is yours and open (CHT-2145). Hidden, not
+    // removed: a change the server refuses is rolled back through here.
+    if (field === 'assignee_id' || field === 'status') {
+        const mine = updatedIssue.assignee_id === getCurrentUser()?.id;
+        const closed = updatedIssue.status === 'done' || updatedIssue.status === 'canceled';
+        detailView.querySelector('.reassign-back-btn')?.classList.toggle('hidden', !mine || closed);
+    }
 
     // Status, assignee and priority sit under the title, the rest in the
     // sidebar (CHT-2093); both are .property-row[data-field], so look in
