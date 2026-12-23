@@ -135,6 +135,7 @@ export const matter = () => JSON.stringify([line()?.id, targets().map((id) => { 
 /** Not a new ticket any more: somebody has started on it, say. */
 const placed = (ids: string[]) => { const on = ids.some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
 const stale = () => { toast('This changed just now', { detail: 'Nothing was decided. Look again, then press it once more.' }); };
+/** When you last decided something, with nothing pressed since. */
 let decided = 0;
 /** What was in front of you was replaced a moment ago, and the key was meant for the one before. */
 const startled = () => {
@@ -393,6 +394,8 @@ export function onKey(e: KeyboardEvent) {
     e.preventDefault();
     // A key held down goes on moving, and decides only once.
     if (e.repeat && ['first', 'second', 'archive'].includes(c.id)) return;
+    // Any other key in between says you're looking.
+    if (!['first', 'second'].includes(c.id)) decided = 0;
     const next = c.run();
     if (next) show(next);
 }
