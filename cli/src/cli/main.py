@@ -1078,7 +1078,7 @@ def effective_scope(server_down: Exception | None = None) -> dict:
     `team_id` is null; null only when nothing supplied one.
 
     Never raises; a failure is `<kind>_error` with error_fields' code."""
-    scope = {"key_project_id": None, "unreachable": False, "_not_checked": {}}
+    scope = {"key_project_id": None, "unreachable": False, "_not_checked": {}, "_not_answered": []}
     for kind in ("team", "project"):
         scope.update({f"{kind}_id": None, f"{kind}_source": None, f"{kind}_config_file": None,
                       f"{kind}_error": None, f"{kind}_error_code": None})
@@ -1091,6 +1091,8 @@ def effective_scope(server_down: Exception | None = None) -> dict:
         scope[f"{kind}_error"], scope[f"{kind}_error_code"] = fields["error"], fields.get("error_code")
         if isinstance(exc, httpx.HTTPError):
             scope["unreachable"] = True
+        elif isinstance(exc, APIError):
+            scope["_not_answered"].append(kind)
 
     def not_checked(kind: str, reason: str, code: str | None) -> None:
         scope["_not_checked"][kind] = reason
@@ -1197,6 +1199,8 @@ def _missing_scope_markup(kind: str, scope: dict) -> str:
     if code in UNREACHABLE_CODES:
         # The line whose lookup failed says why, once.
         return f"  [yellow]![/yellow] {esc(label)}: unknown. {esc(error)}"
+    if kind in scope["_not_answered"]:
+        return f"  [yellow]![/yellow] {esc(label)}: could not be looked up. {esc(error)}"
     if error:
         # Several teams to choose from, or a CHAOTIC_TEAM / CHAOTIC_PROJECT
         # that matches nothing: the message says what to run.
