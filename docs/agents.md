@@ -202,7 +202,7 @@ chaotic issue start CHT-42                 # re-run while you still hold it: hea
                                             # extends the lease instead of erroring
 ```
 
-Duration accepts the same shorthand as `chaotic await --timeout`: bare
+Duration accepts the same shorthand as `chaotic await issue --timeout`: bare
 seconds (`1800`), or unit suffixes (`30m`, `4h`, `1d`, `1h30m`).
 
 **Claims are exclusive while the lease is valid.** `issue start` on a
@@ -2011,7 +2011,7 @@ those wait on a human, not the initiator.
 Canceling the ticket ends any intent it holds, and the ticket is never
 claimed or closed by its rituals clearing afterwards. The
 `INTENT_CANCELED` row says why in `field_name` ("ticket canceled",
-"ritual 'x' deleted"), and the event payload carries it as `reason`.
+"ritual 'x' deleted", "the sprint is over its budget"), and the event payload carries it as `reason`.
 
 A typical `pr-review` ritual demands you worked on a branch, opened a
 PR, and had a **separate** oppositional-reviewer agent comment on it —

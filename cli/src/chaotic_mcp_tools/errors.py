@@ -61,6 +61,20 @@ class TransportError(Exception):
         self.error_code = error_code
 
 
+_STATUS_CODES = {
+    400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
+    413: "too_large", 422: "validation_error", 429: "rate_limited",
+}
+
+
+def code_for_status(http_status: int | None) -> str:
+    """The ``error_code`` for a refusal the server gave no code of its own,
+    so a caller always has one to switch on (CHT-2470)."""
+    if http_status is None:
+        return "request_failed"
+    return _STATUS_CODES.get(http_status) or ("server_error" if http_status >= 500 else "request_failed")
+
+
 def error_envelope(message: str, error_code: str | None = None, **extra) -> dict:
     """Build ``{"error": {...}}``. ``extra`` is merged verbatim, like the
     detail-dict builders below."""

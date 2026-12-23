@@ -4,6 +4,7 @@ import sys
 import click
 
 from .shared import console
+from ..output import Fail
 from ..markup import esc
 
 
@@ -73,7 +74,6 @@ def register(cli):
         pass
 
     @profile.command("list")
-    @_main().json_option
     def profile_list():
         """List all available profiles."""
         m = _main()
@@ -105,7 +105,6 @@ def register(cli):
         console.print(f"[dim]Set profile with: CHAOTIC_PROFILE=<name> or --profile <name>[/dim]")
 
     @profile.command("current")
-    @_main().json_option
     def profile_current():
         """Show the currently active profile."""
         m = _main()
@@ -145,23 +144,20 @@ def register(cli):
 
         # Reject "default" — it maps to config.json, not default.json
         if name == "default":
-            console.print("[red]Error: 'default' is reserved (it maps to config.json).[/red]", soft_wrap=True)
-            console.print("[dim]Use a descriptive name like 'claude' or 'codex'.[/dim]")
-            raise SystemExit(1)
+            raise Fail("'default' is reserved (it maps to config.json).", "profile_reserved",
+                       hint="Use a descriptive name like 'claude' or 'codex'.")
 
         # Check if profile already exists
         existing = m.list_profiles()
         if name in existing:
-            console.print(f"[red]Error: Profile '{esc(name)}' already exists.[/red]", soft_wrap=True)
-            raise SystemExit(1)
+            raise Fail(f"Profile '{name}' already exists.", "profile_exists")
 
         # Validate the name by attempting to resolve the config file path
         try:
             m.set_profile(name)
             m.get_global_config_file()
         except m.ProfileError as e:
-            console.print(f"[red]Error: {esc(e)}[/red]", soft_wrap=True)
-            raise SystemExit(1)
+            raise Fail(str(e), "invalid_profile") from e
         finally:
             m.set_profile(None)
 
@@ -177,8 +173,7 @@ def register(cli):
         try:
             m.save_global_config(config)
         except (OSError, PermissionError) as e:
-            console.print(f"[red]Error writing profile: {esc(e)}[/red]", soft_wrap=True)
-            raise SystemExit(1)
+            raise Fail(f"Could not write the profile: {e}", "config_unwritable") from e
         finally:
             m.set_profile(None)
 
@@ -188,7 +183,6 @@ def register(cli):
 
     @profile.command("show")
     @click.argument("name")
-    @_main().json_option
     def profile_show(name):
         """Show details for a specific profile."""
         m = _main()
@@ -198,11 +192,7 @@ def register(cli):
         # One whose path is not a file exists, but cannot be read: loading
         # it below says so (config_unreadable), not "not found" (CHT-2156).
         if name not in existing and name not in m.non_file_profiles():
-            if m.is_json_output():
-                m.output_json({"error": f"Profile '{name}' not found.", "error_code": "profile_not_found"})
-            console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]", soft_wrap=True)
-            console.print(f"[dim]Available profiles: {esc(', '.join(existing) if existing else 'none')}[/dim]")
-            raise SystemExit(1)
+            raise Fail(f"Profile '{name}' not found.", "profile_not_found", hint=f"Available profiles: {', '.join(existing) if existing else 'none'}")
 
         # Load the profile's config. A corrupt file raises ConfigFileError,
         # one line naming the file with exit 1 (CHT-2156).
@@ -225,8 +215,7 @@ def register(cli):
     @profile.command("delete")
     @click.argument("name")
     @click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompt.")
-    @click.pass_context
-    def profile_delete(ctx, name, yes):
+    def profile_delete(name, yes):
         """Delete a profile.
 
         Removes ~/.chaotic/{name}.json. Cannot delete the currently active profile.
@@ -235,8 +224,7 @@ def register(cli):
 
         # Reject "default" — it maps to config.json, not default.json
         if name == "default":
-            console.print("[red]Error: Cannot delete 'default' profile (it maps to config.json).[/red]", soft_wrap=True)
-            raise SystemExit(1)
+            raise Fail("Cannot delete 'default' profile (it maps to config.json).", "profile_reserved")
 
         # Check profile exists
         existing = m.list_profiles()
@@ -249,32 +237,26 @@ def register(cli):
                     raise m.not_a_file_error(m.get_global_config_file())
                 finally:
                     m.set_profile(None)
-            console.print(f"[red]Error: Profile '{esc(name)}' not found.[/red]", soft_wrap=True)
-            raise SystemExit(1)
+            raise Fail(f"Profile '{name}' not found.", "profile_not_found")
 
         # Prevent deleting the active profile
         current = m.get_effective_profile()
         if name == current:
-            console.print(f"[red]Error: Cannot delete the active profile '{esc(name)}'.[/red]", soft_wrap=True)
-            console.print("[dim]Switch to a different profile first.[/dim]")
-            raise SystemExit(1)
+            raise Fail(f"Cannot delete the active profile '{name}'.", "profile_active",
+                       hint="Switch to a different profile first: set CHAOTIC_PROFILE, or pass --profile.")
 
         # Resolve the file path
         m.set_profile(name)
         try:
             config_file = m.get_global_config_file()
         except m.ProfileError as e:
-            console.print(f"[red]Error: {esc(e)}[/red]", soft_wrap=True)
-            raise SystemExit(1)
+            raise Fail(str(e), "invalid_profile") from e
         finally:
             m.set_profile(None)
 
-        # Confirm unless --yes or global --yes
-        skip_confirm = yes or (ctx.obj and ctx.obj.get("yes"))
-        if not skip_confirm:
-            if not click.confirm(f"Delete profile '{name}'?"):
-                console.print("[dim]Cancelled.[/dim]")
-                return
+        if not yes and not m.confirm_action(f"Delete profile '{name}'?"):
+            console.print("[dim]Cancelled.[/dim]")
+            return
 
         config_file.unlink(missing_ok=True)
         console.print(f"[green]Profile '{esc(name)}' deleted.[/green]")
