@@ -126,7 +126,10 @@ async def test_a_sprint_approval_without_a_note_looks_nothing_up(test_project, a
     service = RitualService()
     attestation = await service.attest(ritual, sprint.id, agent.id, note="recorded")
 
+    looked_up = []
+
     async def down(*args, **kwargs):
+        looked_up.append(kwargs)
         raise RuntimeError
 
     async def nothing(*args, **kwargs):
@@ -136,5 +139,4 @@ async def test_a_sprint_approval_without_a_note_looks_nothing_up(test_project, a
     monkeypatch.setattr(service, "_broadcast_sprint_event", nothing)
     monkeypatch.setattr(OxydeSprint.objects, "get_or_none", down)
     await service.approve(attestation, owner.id)
-    monkeypatch.undo()
-    assert await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.REVIEW_APPROVED).count() == 0
+    assert looked_up == []
