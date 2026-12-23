@@ -13,8 +13,8 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueCom
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.user import OxydeUser
 from app.schemas.issue import IssueCommentCreate, IssueCommentUpdate
+from app.services import issue_lookup
 from app.services.inbox_service import InboxService
-from app.services.issue_service import IssueService
 from app.services.notices import Mentioned, tell
 from app.services.user_service import UserService
 
@@ -75,7 +75,7 @@ async def create_comment(
 async def _comment_context(issue_id: str, author_id: str):
     """The issue, its project and the author a comment's mentions are
     resolved against; (None, None, None) when any is gone."""
-    issue = await IssueService().get_by_id(issue_id)
+    issue = await issue_lookup.get_by_id(issue_id)
     if issue is None:
         return None, None, None
     project = await OxydeProject.objects.get_or_none(id=issue.project_id)

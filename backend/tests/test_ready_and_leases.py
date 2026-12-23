@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueRelation, OxydeIssueActivity
 from app.enums import IssueStatus, IssuePriority, IssueType, IssueRelationType, ActivityType, TeamRole
 from app.schemas.issue import IssueUpdate
+from app.services import issue_lookup
 from app.services import claim_leases
 from app.services import ready_rules
 from app.services.issue_service import IssueService, IssueAlreadyClaimedError
@@ -371,7 +372,6 @@ async def test_release_expired_leases_team_scoped(db, test_team, test_project, t
 
 @pytest.mark.asyncio
 async def test_non_expired_lease_is_untouched(db, test_project, test_user):
-    service = IssueService()
     issue = await _make_issue(
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
         lease_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
@@ -380,14 +380,13 @@ async def test_non_expired_lease_is_untouched(db, test_project, test_user):
     released = await claim_leases.release_expired_leases(project_id=test_project.id)
 
     assert released == []
-    fresh = await service.get_by_id(issue.id)
+    fresh = await issue_lookup.get_by_id(issue.id)
     assert fresh.status == IssueStatus.IN_PROGRESS
     assert fresh.assignee_id == test_user.id
 
 
 @pytest.mark.asyncio
 async def test_no_lease_issue_is_untouched(db, test_project, test_user):
-    service = IssueService()
     issue = await _make_issue(
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
     )
@@ -395,7 +394,7 @@ async def test_no_lease_issue_is_untouched(db, test_project, test_user):
     released = await claim_leases.release_expired_leases(project_id=test_project.id)
 
     assert released == []
-    fresh = await service.get_by_id(issue.id)
+    fresh = await issue_lookup.get_by_id(issue.id)
     assert fresh.status == IssueStatus.IN_PROGRESS
 
 
@@ -546,8 +545,8 @@ async def test_stale_read_claim_loses_cas(db, test_project, test_issue, test_use
     read) makes the second write match zero rows and raise -- the exact
     interleaving the review reproduced against the pre-CAS code."""
     service = IssueService()
-    stale_a = await service.get_by_id(test_issue.id)
-    stale_b = await service.get_by_id(test_issue.id)
+    stale_a = await issue_lookup.get_by_id(test_issue.id)
+    stale_b = await issue_lookup.get_by_id(test_issue.id)
 
     await service.update(
         stale_a, IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id),
@@ -561,7 +560,7 @@ async def test_stale_read_claim_loses_cas(db, test_project, test_issue, test_use
         )
     assert exc_info.value.assignee_id == test_user.id
 
-    final = await service.get_by_id(test_issue.id)
+    final = await issue_lookup.get_by_id(test_issue.id)
     assert final.assignee_id == test_user.id
 
     assigned = await _assigned_activities(test_issue.id)
@@ -670,13 +669,12 @@ async def test_stale_read_release_emits_one_activity(db, test_project, test_user
     """Deterministic release race: two readers hold the same expired-lease
     row; both attempt the lazy release. The CAS lets exactly one perform
     it -- one LEASE_EXPIRED activity for one logical expiry event."""
-    service = IssueService()
     issue = await _make_issue(
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
     )
-    stale_a = await service.get_by_id(issue.id)
-    stale_b = await service.get_by_id(issue.id)
+    stale_a = await issue_lookup.get_by_id(issue.id)
+    stale_b = await issue_lookup.get_by_id(issue.id)
 
     ra = await claim_leases.release_lease_if_expired(stale_a)
     rb = await claim_leases.release_lease_if_expired(stale_b)
@@ -721,10 +719,10 @@ async def test_release_cas_loses_to_concurrent_heartbeat(db, test_project, test_
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
     )
-    stale = await service.get_by_id(issue.id)
+    stale = await issue_lookup.get_by_id(issue.id)
 
     # Heartbeat lands between the stale read and the release attempt.
-    fresh = await service.get_by_id(issue.id)
+    fresh = await issue_lookup.get_by_id(issue.id)
     await service.update(
         fresh, IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id, lease_seconds=3600),
         user_id=test_user.id, is_human_request=True,
@@ -849,7 +847,7 @@ async def _released(project, owner):
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
     )
     await claim_leases.release_expired_leases(project_id=project.id)
-    released = await IssueService().get_by_id(issue.id)
+    released = await issue_lookup.get_by_id(issue.id)
     assert (released.status, released.assignee_id, released.lease_expires_at) == (IssueStatus.TODO, owner.id, None)
     return released
 
@@ -863,8 +861,8 @@ async def test_rival_stale_claim_loses_to_the_owners_reclaim(db, test_project, t
     await _add_team_member(test_project, test_user2)
     service = IssueService()
     released = await _released(test_project, test_user)
-    stale_rival = await service.get_by_id(released.id)
-    stale_owner = await service.get_by_id(released.id)
+    stale_rival = await issue_lookup.get_by_id(released.id)
+    stale_owner = await issue_lookup.get_by_id(released.id)
 
     await service.update(
         stale_owner, IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id),
@@ -877,7 +875,7 @@ async def test_rival_stale_claim_loses_to_the_owners_reclaim(db, test_project, t
         )
     assert exc_info.value.assignee_id == test_user.id
 
-    final = await service.get_by_id(released.id)
+    final = await issue_lookup.get_by_id(released.id)
     assert final.assignee_id == test_user.id
     assert final.lease_expires_at is not None
 
@@ -949,7 +947,7 @@ async def _lapsed(client, headers, project, user, **claim):
     await OxydeIssue.objects.filter(id=issue.id).update(
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
     await claim_leases.release_expired_leases(project_id=project.id)
-    return await IssueService().get_by_id(issue.id)
+    return await issue_lookup.get_by_id(issue.id)
 
 
 async def _lapsed_ids(client, headers, path):

@@ -295,6 +295,7 @@ async def test_auto_transition_is_never_refused_by_the_new_gates(test_project, t
     (PR #462 review 2)."""
     from app.oxyde_models.project import OxydeProject
     from app.schemas.issue import IssueUpdate
+    from app.services import issue_lookup
     from app.services.issue_service import IssueService
     from app.enums import IssueStatus
 
@@ -302,7 +303,7 @@ async def test_auto_transition_is_never_refused_by_the_new_gates(test_project, t
         require_assignee_on_claim=True, require_epic_on_close=True,
     )
     svc = IssueService()
-    issue = await svc.get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     claimed = await svc.update(
         issue, IssueUpdate(status=IssueStatus.IN_PROGRESS), test_user.id,
         is_human_request=False, skip_ritual_check=True,

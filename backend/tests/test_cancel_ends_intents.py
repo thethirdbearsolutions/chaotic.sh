@@ -6,7 +6,7 @@ from app.enums import ActivityType, IssueStatus, LimboType
 from app.oxyde_models.issue import OxydeIssueActivity, OxydeTicketLimbo
 
 from app.schemas.issue import IssueUpdate
-from app.services import waiting_move
+from app.services import issue_lookup, waiting_move
 from app.services.issue_service import IssueService, TicketRitualsError
 
 
@@ -27,7 +27,7 @@ async def _canceled_rows(issue_id):
 
 async def test_canceling_ends_a_waiting_close(db, test_issue, test_user, review_close_ritual, captured_broadcasts):
     await _open_close_intent(test_issue, test_user)
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
 
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.CANCELED), user_id=test_user.id)
 
@@ -50,7 +50,7 @@ async def test_a_waiting_claim_ends_too(db, test_issue, test_user, review_claim_
         await IssueService().update(
             test_issue, IssueUpdate(status=IssueStatus.IN_PROGRESS), user_id=test_user.id, is_human_request=False,
         )
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.CANCELED), user_id=test_user.id)
     rows = await _canceled_rows(test_issue.id)
     assert [(r.new_value, r.field_name) for r in rows] == [("claim", "ticket canceled")]
@@ -63,7 +63,7 @@ async def test_cancel_without_an_intent_writes_no_row(db, test_issue, test_user)
 
 async def test_other_status_changes_leave_the_intent(db, test_issue, test_user, review_close_ritual):
     await _open_close_intent(test_issue, test_user)
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.IN_REVIEW), user_id=test_user.id)
     open_intents = await OxydeTicketLimbo.objects.filter(
         issue_id=test_issue.id, cleared_at=None, limbo_type=LimboType.CLOSE,
@@ -74,7 +74,7 @@ async def test_other_status_changes_leave_the_intent(db, test_issue, test_user, 
 
 async def test_canceled_again_writes_no_second_row(db, test_issue, test_user, review_close_ritual):
     await _open_close_intent(test_issue, test_user)
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     issue = await IssueService().update(issue, IssueUpdate(status=IssueStatus.CANCELED), user_id=test_user.id)
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.CANCELED), user_id=test_user.id)
     assert len(await _canceled_rows(test_issue.id)) == 1
@@ -91,7 +91,7 @@ async def test_a_left_over_intent_on_a_canceled_ticket_never_closes_it(db, test_
 
     await waiting_move.apply(test_issue.id, LimboType.CLOSE, test_user.id)
 
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     assert issue.status == IssueStatus.CANCELED
     rows = await _canceled_rows(test_issue.id)
     assert [(r.new_value, r.field_name) for r in rows] == [("close", "ticket canceled")]
@@ -103,7 +103,7 @@ async def test_canceling_settles_the_reviewers_inbox(db, test_issue, test_user, 
     await _open_close_intent(test_issue, test_user)
     await RitualService().attest_for_issue(ritual=review_close_ritual, issue_id=test_issue.id, user_id=test_user.id, note="done")
     open_entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id, resolved_at=None).all()
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.CANCELED), user_id=test_user.id)
     still_open = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id, resolved_at=None).all()
     assert len(still_open) <= len(open_entries)
@@ -112,6 +112,6 @@ async def test_canceling_settles_the_reviewers_inbox(db, test_issue, test_user, 
 
 async def test_cancel_with_no_user_still_ends_the_intent(db, test_issue, test_user, review_close_ritual):
     await _open_close_intent(test_issue, test_user)
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.CANCELED), user_id=None)
     assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id, cleared_at=None).all() == []

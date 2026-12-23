@@ -23,7 +23,7 @@ fetching the row. ``tests/test_lookup_cost_uniform.py`` pins the
 statements each lookup sends and, for a current issue identifier, the
 SQLite VM steps inside the statement; an old identifier left by a move
 still costs a few steps more when it exists out of scope
-(``app.services.issue_service.identifier_lookup_sql``). An id is not
+(``app.services.issue_lookup.identifier_lookup_sql``). An id is not
 guessable, so the id-keyed loaders fetch first and check second.
 
 What "see" means per row is the matching read rule in ``app.auth.reach``:
@@ -45,6 +45,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException, status
 
+from app.services import issue_lookup
 from app.services import label_service
 from app.auth.reach import (
     can_access_document,
@@ -192,9 +193,7 @@ async def _project_of(row):
 
 async def visible_issue(user, issue_id: str | None, detail: str = "Issue not found"):
     """``(issue, project)``, or ``not_found(detail)``."""
-    from app.services.issue_service import IssueService
-
-    issue = await IssueService().get_by_id(issue_id) if issue_id else None
+    issue = await issue_lookup.get_by_id(issue_id) if issue_id else None
     project = await _project_of(issue)
     if issue is None or not await can_see_project(user, project):
         raise not_found(detail)
@@ -212,11 +211,8 @@ async def visible_issue_by_identifier(user, identifier: str):
     same steps too; ``identifier_lookup_sql`` says what is left for an
     old one. The access check after it only runs for a row already in
     scope."""
-    from app.services.issue_service import IssueService
-
-    service = IssueService()
-    issue_id = await service.find_id_by_identifier_in_scope(identifier, *project_access_sql(user))
-    issue = await service.get_by_id(issue_id) if issue_id else None
+    issue_id = await issue_lookup.find_id_by_identifier_in_scope(identifier, *project_access_sql(user))
+    issue = await issue_lookup.get_by_id(issue_id) if issue_id else None
     project = await _project_of(issue)
     if issue is None or not await can_see_project(user, project):
         raise not_found("Issue not found")
@@ -227,10 +223,9 @@ async def visible_attachment(user, attachment_id: str, detail: str = "Attachment
     """``(attachment, issue, project)``, or ``not_found(detail)``: an
     attachment is seen through its issue (CHT-1996)."""
     from app.services.attachment_service import AttachmentService
-    from app.services.issue_service import IssueService
 
     attachment = await AttachmentService.get(attachment_id) if attachment_id else None
-    issue = await IssueService().get_by_id(attachment.issue_id) if attachment is not None else None
+    issue = await issue_lookup.get_by_id(attachment.issue_id) if attachment is not None else None
     project = await _project_of(issue)
     if issue is None or not await can_see_project(user, project):
         raise not_found(detail)
