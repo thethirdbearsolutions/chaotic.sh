@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // Mock all dependencies before imports
 vi.mock('./inline-dropdown.js', () => ({
+    renderAssigneeOptions: vi.fn(() => ''),
+    setupDropdownKeys: vi.fn(),
     getCreateIssueLabelIds: vi.fn(() => []),
     setCreateIssueLabelIds: vi.fn(),
     updateCreateIssueLabelsLabel: vi.fn(),
@@ -120,7 +122,6 @@ import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, regi
 import { viewIssue } from './issue-detail-view.js';
 import { loadIssues } from './issues-view.js';
 import { loadMyIssues } from './dashboard.js';
-import { getAssigneeOptionList } from './assignees.js';
 import { getEstimateOptions } from './projects.js';
 
 function setupModalDOM() {
@@ -1080,36 +1081,6 @@ describe('issue-creation', () => {
             expect(dropdown.querySelectorAll('[data-field="type"]').length).toBe(8);
         });
 
-        it('creates assignee dropdown with unassigned option', async () => {
-            const btn = document.querySelector('[data-dropdown-type="assignee"]');
-            await toggleCreateIssueDropdown('assignee', { currentTarget: btn });
-
-            const dropdown = document.querySelector('.inline-dropdown');
-            expect(dropdown.innerHTML).toContain('Assignee');
-            expect(dropdown.innerHTML).toContain('Unassigned');
-        });
-
-        it('creates assignee dropdown with team members', async () => {
-            getAssigneeOptionList.mockReturnValue([
-                { assignee: { id: 'user-1', name: 'Alice' }, indent: 0 },
-                { assignee: { id: 'user-2', name: 'Bob' }, indent: 0 },
-            ]);
-            const btn = document.querySelector('[data-dropdown-type="assignee"]');
-            await toggleCreateIssueDropdown('assignee', { currentTarget: btn });
-
-            const dropdown = document.querySelector('.inline-dropdown');
-            expect(dropdown.querySelectorAll('[data-field="assignee"]').length).toBe(3); // 2 members + unassigned
-        });
-
-        it('shows empty message when no assignees available', async () => {
-            getAssigneeOptionList.mockReturnValue([]);
-            const btn = document.querySelector('[data-dropdown-type="assignee"]');
-            await toggleCreateIssueDropdown('assignee', { currentTarget: btn });
-
-            const dropdown = document.querySelector('.inline-dropdown');
-            expect(dropdown.innerHTML).toContain('No team members or agents found');
-        });
-
         it('creates estimate dropdown from project options', async () => {
             const btn = document.querySelector('[data-dropdown-type="estimate"]');
             await toggleCreateIssueDropdown('estimate', { currentTarget: btn });
@@ -1251,7 +1222,7 @@ describe('issue-creation', () => {
             const btn = document.querySelector('[data-dropdown-type="status"]');
             await toggleCreateIssueDropdown('status', { currentTarget: btn });
 
-            expect(registerDropdownClickOutside).toHaveBeenCalledWith(expect.any(HTMLElement));
+            expect(registerDropdownClickOutside).toHaveBeenCalledWith(expect.any(HTMLElement), { ignore: null });
         });
 
         it('uses anchorEl when provided instead of event.currentTarget', async () => {

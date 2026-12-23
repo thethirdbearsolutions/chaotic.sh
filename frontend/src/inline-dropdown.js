@@ -12,6 +12,7 @@ import { getGroupByValue } from './issues-filter.js';
 import { closeAllDropdowns, registerDropdownClickOutside, setDropdownKeyHandler, showToast, showApiError, markModalDirty } from './ui.js';
 import { getStatusIcon, getPriorityIcon, renderIssueRow, renderIssues } from './issue-list.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
+import { renderLabelChips } from './issue-fields.js';
 import { registerActions } from './event-delegation.js';
 import { formatEstimate, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
 import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList, getAssigneeById } from './assignees.js';
@@ -164,6 +165,36 @@ export function setCreateIssueLabelIds(ids) {
 }
 
 /**
+ * The people and agents to assign to, under a search box (CHT-2149): typing
+ * filters the list, and keys typed there never reach the page's shortcuts
+ * (a "g" used to start go-to navigation). The options carry no number
+ * hints: no number key picks an assignee. Shared with the New issue dialog
+ * (CHT-2373); wire it with setupDropdownKeys.
+ * @param {Array} options - from getAssigneeOptionList
+ * @param {(id: string|null, name: string) => string} attrs - an option's data attributes
+ * @param {string|null} [selected] - id of the current choice, to mark it
+ */
+export function renderAssigneeOptions(options, attrs, selected) {
+    const cls = (id) => `dropdown-option${selected !== undefined && (selected || null) === id ? ' selected' : ''}`;
+    return `
+            <input type="text" class="dropdown-search" data-dropdown-search placeholder="Search people and agents…"
+                   aria-label="Search people and agents" autocomplete="off" spellcheck="false">
+            <button class="${cls(null)}" ${attrs(null, '')} data-search-text="unassigned none nobody">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
+                <span>Unassigned</span>
+            </button>
+            ${options.length === 0 ? `
+                <div class="dropdown-empty">No team members or agents found</div>
+            ` : options.map(({ assignee, indent }) => `
+                <button class="${cls(assignee.id)}" ${attrs(assignee.id, formatAssigneeName(assignee) || 'User')} data-search-text="${escapeAttr(searchText([assignee.name, assignee.email, assignee.mention_handle, assignee.parent_user_name]))}">
+                    ${renderAvatar(assignee, 'avatar-small')}
+                    <span>${formatAssigneeOptionLabel(assignee, indent)}</span>
+                </button>
+            `).join('')}
+            <div class="dropdown-empty" data-dropdown-no-match role="status" aria-live="polite" hidden>No one matches</div>`;
+}
+
+/**
  * Show an inline dropdown for editing issue fields
  * @param {Event} event - Click event
  * @param {string} type - Dropdown type (status, priority, type, assignee, estimate, labels, sprint)
@@ -217,33 +248,14 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         const issue = getIssues().find(i => i.id === issueId) || getMyIssues().find(i => i.id === issueId)
             || (detail?.id === issueId ? detail : null) || extraIssue(issueId);
         const assigneeOptions = getAssigneeOptionList({ keepId: issue?.assignee_id || null });
-        // A search box, focused on open (CHT-2149): typing filters the
-        // list, and keys typed there never reach the page's shortcuts (a
-        // "g" used to start go-to navigation). The options carry no number
-        // hints: no number key picks an assignee.
         dropdown.innerHTML = `
             <div class="dropdown-header">Assign to...</div>
-            <input type="text" class="dropdown-search" data-dropdown-search placeholder="Search people and agents…"
-                   aria-label="Search people and agents" autocomplete="off" spellcheck="false">
-            <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="__null__" data-search-text="unassigned none nobody">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
-                <span>Unassigned</span>
-            </button>
-            ${assigneeOptions.length === 0 ? `
-                <div class="dropdown-empty">No team members or agents found</div>
-            ` : assigneeOptions.map(({ assignee, indent }) => {
-                return `
-                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="${escapeAttr(assignee.id)}" data-search-text="${escapeAttr(searchText([assignee.name, assignee.email, assignee.mention_handle, assignee.parent_user_name]))}">
-                    ${renderAvatar(assignee, 'avatar-small')}
-                    <span>${formatAssigneeOptionLabel(assignee, indent)}</span>
-                </button>
-            `}).join('')}
-            <div class="dropdown-empty" data-dropdown-no-match role="status" aria-live="polite" hidden>No one matches</div>
+            ${renderAssigneeOptions(assigneeOptions, (value) => `data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="${escapeAttr(value ?? '__null__')}"`)}
         `;
     } else if (type === 'estimate') {
         // Get project_id from issue row or detail view
         const issueRow = document.querySelector(`.issue-row[data-issue-id="${issueId}"]`);
-        const projectId = issueRow?.dataset.projectId || getCurrentDetailIssue()?.project_id;
+        const projectId = issueRow?.dataset.projectId || extraIssue(issueId)?.project_id || getCurrentDetailIssue()?.project_id;
         const estimateOptions = getEstimateOptions(projectId);
         dropdown.innerHTML = `
             <div class="dropdown-header">Set estimate...</div>
@@ -388,7 +400,42 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
     // Show dropdown now that it's positioned
     dropdown.classList.remove('dropdown-positioning');
 
-    // Keyboard shortcut handler
+    setupDropdownKeys(dropdown, (num) => {
+        if (type === 'status' && num >= 1 && num <= 6) {
+            updateIssueField(issueId, 'status', STATUS_OPTIONS[num - 1]);
+            return true;
+        }
+        if (type === 'priority' && num >= 0 && num <= 4) {
+            updateIssueField(issueId, 'priority', PRIORITY_OPTIONS[num]);
+            return true;
+        }
+        if (type === 'estimate') {
+            // The same scale the options were drawn from: the list row's
+            // project, else the open issue's. Reading only the open issue
+            // mapped keys on a list row to another scale's values.
+            const row = document.querySelector(`.issue-row[data-issue-id="${issueId}"]`);
+            const estimateOptions = getEstimateOptions(row?.dataset.projectId || extraIssue(issueId)?.project_id || getCurrentDetailIssue()?.project_id);
+            // The zero option has no number key (CHT-1421): it sits last, so
+            // a key would land on a different value per scale.
+            if (num >= 0 && num < estimateOptions.length && estimateOptions[num].value !== 0) {
+                updateIssueField(issueId, 'estimate', estimateOptions[num].value);
+                return true;
+            }
+        }
+        return false;
+    });
+
+    // Close on click outside (a click in the search box is not one)
+    registerDropdownClickOutside(dropdown, { ignore: dropdown.querySelector('[data-dropdown-search]') });
+}
+
+/**
+ * Drive an open dropdown from the keyboard, and put the focus in it: on its
+ * search box, else on the current choice, else on the first option.
+ * @param {HTMLElement} dropdown
+ * @param {(num: number) => boolean} [onNumber] - a number key; true if it made a choice
+ */
+export function setupDropdownKeys(dropdown, onNumber = () => false) {
     const search = dropdown.querySelector('[data-dropdown-search]');
     const keyHandler = (e) => {
         const key = e.key;
@@ -421,29 +468,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
 
         const num = parseInt(key);
         if (isNaN(num)) return;
-
-        let shouldClose = false;
-        if (type === 'status' && num >= 1 && num <= 6) {
-            updateIssueField(issueId, 'status', STATUS_OPTIONS[num - 1]);
-            shouldClose = true;
-        } else if (type === 'priority' && num >= 0 && num <= 4) {
-            updateIssueField(issueId, 'priority', PRIORITY_OPTIONS[num]);
-            shouldClose = true;
-        } else if (type === 'estimate') {
-            // The same scale the options were drawn from: the list row's
-            // project, else the open issue's. Reading only the open issue
-            // mapped keys on a list row to another scale's values.
-            const row = document.querySelector(`.issue-row[data-issue-id="${issueId}"]`);
-            const estimateOptions = getEstimateOptions(row?.dataset.projectId || getCurrentDetailIssue()?.project_id);
-            // The zero option has no number key (CHT-1421): it sits last, so
-            // a key would land on a different value per scale.
-            if (num >= 0 && num < estimateOptions.length && estimateOptions[num].value !== 0) {
-                updateIssueField(issueId, 'estimate', estimateOptions[num].value);
-                shouldClose = true;
-            }
-        }
-
-        if (shouldClose) {
+        if (onNumber(num)) {
             document.removeEventListener('keydown', keyHandler);
             setDropdownKeyHandler(null);
         }
@@ -453,28 +478,28 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
     document.addEventListener('keydown', keyHandler);
 
     if (search) {
-        search.addEventListener('input', () => filterDropdownOptions(dropdown, search.value));
+        search.addEventListener('input', () => {
+            // As wide as with everyone in it, not a new width per letter.
+            dropdown.style.minWidth ||= `${dropdown.offsetWidth}px`;
+            filterDropdownOptions(dropdown, search.value);
+        });
+        // The current choice may be far down a long list.
+        dropdown.querySelector('.dropdown-option.selected')?.scrollIntoView?.({ block: 'nearest' });
         // On the dropdown itself, so it runs before the page's shortcut
         // handler on document: from an option, a typed character goes back
         // to the search box and ArrowUp from the first option returns
         // there, instead of a letter setting off go-to navigation behind
         // the open dropdown (CHT-2149 loop).
         dropdown.addEventListener('keydown', (e) => backToSearch(e, dropdown, search));
-        // Not on a touch screen: focusing would raise the on-screen
-        // keyboard over a list placed for the full window. A tap on the
-        // box searches there (CHT-2149 review).
-        if (window.matchMedia?.('(pointer: coarse)').matches) {
-            dropdown.querySelector('.dropdown-option[data-action]')?.focus();
-        } else {
-            search.focus();
-        }
-    } else {
-        // Focus the first option so Arrow/Enter work immediately (CHT-1290)
-        dropdown.querySelector('.dropdown-option[data-action]')?.focus();
     }
-
-    // Close on click outside (a click in the search box is not one)
-    registerDropdownClickOutside(dropdown, { ignore: search });
+    // The search box, but not on a touch screen: focusing would raise the
+    // on-screen keyboard over a list placed for the full window. A tap on
+    // the box searches there (CHT-2149 review). Otherwise an option, so
+    // Arrow/Enter work immediately (CHT-1290).
+    const first = search && !window.matchMedia?.('(pointer: coarse)').matches
+        ? search
+        : dropdown.querySelector('.dropdown-option.selected[data-action]') || dropdown.querySelector('.dropdown-option[data-action]');
+    first?.focus();
 }
 
 /** Lower-cased, accents folded, for matching what a person types. */
@@ -593,6 +618,9 @@ async function _doToggleIssueLabel(issueId, labelId, buttonEl) {
             setCurrentDetailIssue(withLabels(detailNow));
         }
 
+        const extraNow = extraIssue(issueId);
+        if (extraNow) extraHolder.set(withLabels(extraNow));
+
         // Re-render the row if visible
         const row = visibleIssueRow(issueId);
         if (row && row.parentNode) {
@@ -601,13 +629,10 @@ async function _doToggleIssueLabel(issueId, labelId, buttonEl) {
         }
 
         // Update detail view labels display inline (don't re-render whole detail view to preserve dropdown)
-        const detailLabelsBtn = document.querySelector('.property-labels-btn');
+        const detailLabelsBtn = detailNow?.id === issueId
+            && document.querySelector('#issue-detail-view .property-labels-btn');
         if (detailLabelsBtn) {
-            detailLabelsBtn.innerHTML = updatedLabels.length > 0
-                ? updatedLabels.map(label => `
-                    <span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>
-                `).join('')
-                : '<span class="text-muted">No Labels</span>';
+            detailLabelsBtn.innerHTML = renderLabelChips(updatedLabels);
         }
     } catch (e) {
         showApiError('update labels', e);
