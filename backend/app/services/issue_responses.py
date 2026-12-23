@@ -107,9 +107,9 @@ async def issue_response(issue: OxydeIssue) -> IssueResponse:
 
 
 async def broadcast_issue_updated(issue) -> None:
-    """Tell open pages how a ticket reads now, after a change that no
-    route answers for (CHT-1225): the same message a PATCH sends. A
-    failure is logged; the change has already been saved."""
+    """Tell open pages how a ticket reads now, after a change made in
+    a service (CHT-1225): the same message a PATCH sends. A failure is
+    logged; the change has already been saved."""
     try:
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
