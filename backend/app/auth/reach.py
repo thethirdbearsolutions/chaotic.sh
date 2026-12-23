@@ -9,6 +9,9 @@ One function per question, each taking a user and a row or its id:
   templates): ``can_read_team_data``;
 * a team's directory (the team, its members, agents and labels):
   ``is_in_team_directory``;
+* the teams and projects those two add up to, for a list or to look a
+  name up in: ``teams_with_data``, ``teams_in_directory``,
+  ``projects_in_reach``;
 * one document: ``can_access_document``. One label: ``can_see_label``;
 * the one project a caller is confined to: ``confined_project_id``;
 * who may be given work: ``is_eligible_project_member``;
@@ -226,3 +229,30 @@ async def can_see_project(user, project) -> bool:
 async def can_see_label(user, label) -> bool:
     """``label`` (a row or None) exists and is in a team ``user`` is in."""
     return label is not None and await is_in_team_directory(user, label.team_id)
+
+
+async def teams_with_data(user: User) -> list:
+    """The teams whose team-wide data ``user`` may read
+    (``can_read_team_data``)."""
+    return [t for t in await TeamService().get_user_teams(user.id) if await can_read_team_data(user, t.id)]
+
+
+async def teams_in_directory(user: User) -> list:
+    """The teams ``user`` is part of at all (``is_in_team_directory``)."""
+    return [t for t in await TeamService().get_user_teams(user.id) if await is_in_team_directory(user, t.id)]
+
+
+async def projects_in_reach(user: User, team_id: str, skip: int = 0, limit: int = 100) -> list:
+    """The projects of ``team_id`` that ``user`` may read: every one, for
+    a caller who reads the team's data; its own alone, for an agent
+    confined to one (CHT-1780); none, for anyone else."""
+    from app.services.project_service import ProjectService
+
+    confined_to = confined_project_id(user)
+    if confined_to:
+        own = await ProjectService().get_by_id(confined_to)
+        mine = own is not None and own.team_id == team_id and await is_in_team_directory(user, team_id)
+        return [own][skip:skip + limit] if mine else []
+    if not await can_read_team_data(user, team_id):
+        return []
+    return await ProjectService().list_by_team(team_id, skip, limit)
