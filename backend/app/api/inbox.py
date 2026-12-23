@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from app.auth.access import Access, is_registrar, reads, scopes_permit, writes
 from app.api.paging import MAX_PAGE_NUMBER
 from app.api.idempotency import IdempotentRoute, idempotent
-from app.api.deps import CurrentPrincipal, CurrentUser
+from app.api.deps import CurrentPrincipal, CurrentUser, confined_project_id
 from app.enums import ApprovalMode, InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
 from app.schemas.inbox import (
     InboxEntryAction,
@@ -36,11 +36,14 @@ router = APIRouter(route_class=IdempotentRoute)
 # still after the cursor. Rows newer than the lag are sent anyway; they
 # come again on the next sync, and the client upserts by id.
 #
-# 30 s, well clear of how long a write can sit between its stamp and its
-# commit: SQLite's busy_timeout is 5000 ms, so a writer can wait that long
-# for the lock alone after stamping (PR #355 re-review, R2). The cost of a
-# longer lag is only that recent rows are sent twice.
-SYNC_SAFETY_LAG = timedelta(seconds=30)
+# 60 s, clear of how long a write can sit between its stamp and its commit
+# (PR #355 re-review, R2; CHT-1411): a single statement can wait 15 s for
+# its turn (app.db.write_queue.MAX_WAIT_SECONDS), 30 s for a connection
+# (the pool's timeout) and 5 s for another process (SQLite's
+# busy_timeout). In a transaction all three come before the stamp, and only
+# the rest of the transaction follows it. The cost of a longer lag is only
+# that recent rows are sent twice.
+SYNC_SAFETY_LAG = timedelta(seconds=60)
 
 
 def _may_write(principal) -> bool:
@@ -83,6 +86,7 @@ _DECIDABLE = set(_APPROVE) | {InboxEntryKind.SPRINT_RITUAL}
 def _actions(
     entry: OxydeInboxEntry, state: InboxEntryState, *, can_decide: bool,
     ritual_mode: tuple[ApprovalMode, bool] | None = None, decide_archived: bool = False,
+    can_answer: bool = True,
 ) -> list[InboxEntryAction]:
     """The calls the recipient can make on this entry (CHT-1607). A
     tombstone offers none. Approve and reject appear only on an open gate
@@ -105,7 +109,7 @@ def _actions(
         # still hold it, so archive stays possible.
         return [InboxEntryAction(kind=InboxActionKind.ARCHIVE, path=f"/api/inbox/{entry.id}/archive")]
     actions = _decision_actions(entry, can_decide, ritual_mode)
-    if _can_reply(entry):
+    if can_answer and _can_reply(entry):
         actions.append(InboxEntryAction(
             kind=InboxActionKind.REPLY, path=f"/api/inbox/{entry.id}/reply", note=InboxActionNote.REQUIRED,
         ))
@@ -166,7 +170,9 @@ async def _build_responses(
     users are principal summaries loaded in one batch (CHT-1500), and the
     admin check is one query (CHT-1607)."""
     inbox_service = InboxService()
-    issues, documents = await inbox_service.resolve_display_fields(entries)
+    issues, documents = await inbox_service.resolve_display_fields(
+        entries, confined_to=confined_project_id(viewer),
+    )
     principals = await load_principals(e.source_user_id for e in entries)
     decide_teams: set[str] = set()
     if may_write and not viewer.is_agent:
@@ -215,6 +221,7 @@ async def _build_responses(
                 can_decide=entry.recipient_user_id == viewer.id and entry.team_id in decide_teams,
                 ritual_mode=(ritual.approval_mode, bool(ritual.note_required)) if ritual else None,
                 decide_archived=decide_archived,
+                can_answer=bool(issue or document),
             ) if may_write else [],
         )
 
@@ -440,7 +447,9 @@ async def reply_to_inbox_entry(
     The comment opens with an @mention of whoever is being answered,
     unless the text already has one, so the answer reaches them. Same
     guards as the archive endpoint, then those of commenting there. Send
-    an Idempotency-Key, so a retry never posts the answer twice.
+    an Idempotency-Key, so a retry never posts the answer twice. An entry
+    already archived is a 409: answering archives it, so it may have been
+    answered from another device, or by a request whose response was lost.
     """
     from app.api.documents import create_comment as comment_on_document
     from app.api.issues import create_comment as comment_on_issue
@@ -458,6 +467,12 @@ async def reply_to_inbox_entry(
     if not _can_reply(entry):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Only a mention can be replied to from the inbox",
+        )
+
+    if entry.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This was already answered or archived. Look at its comments before you answer again there.",
         )
 
     content = await inbox_service.reply_text(entry, reply_in.note.strip())

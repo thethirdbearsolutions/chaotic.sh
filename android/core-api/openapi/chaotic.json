@@ -8159,7 +8159,7 @@
           "inbox"
         ],
         "summary": "Reply To Inbox Entry",
-        "description": "Answer a mention from the inbox (CHT-2393): post `note` as a comment\non the ticket or document it was made on, and archive the entry.\n\nThe comment opens with an @mention of whoever is being answered,\nunless the text already has one, so the answer reaches them. Same\nguards as the archive endpoint, then those of commenting there. Send\nan Idempotency-Key, so a retry never posts the answer twice.",
+        "description": "Answer a mention from the inbox (CHT-2393): post `note` as a comment\non the ticket or document it was made on, and archive the entry.\n\nThe comment opens with an @mention of whoever is being answered,\nunless the text already has one, so the answer reaches them. Same\nguards as the archive endpoint, then those of commenting there. Send\nan Idempotency-Key, so a retry never posts the answer twice. An entry\nalready archived is a 409: answering archives it, so it may have been\nanswered from another device, or by a request whose response was lost.",
         "operationId": "reply_to_inbox_entry_api_inbox__entry_id__reply_post",
         "security": [
           {

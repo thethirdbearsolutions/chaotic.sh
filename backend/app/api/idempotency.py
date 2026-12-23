@@ -40,13 +40,9 @@ On a route marked ``@idempotent``, sent with the header:
    rolls everything back, refusal-path writes included), so the answer
    exists if and only if the write committed.
 
-   The transaction's first statement takes SQLite's write lock (a
-   zero-row UPDATE, as ``IssueService._take_relation_write_lock``
-   does). A deferred transaction that has read cannot wait for the lock
-   later: if anyone committed since its first read, its first write
-   fails at once (SQLITE_BUSY_SNAPSHOT, CHT-1411), and every endpoint
-   reads before it writes. Taken first, the lock is waited for (up to
-   the busy timeout) instead, and nothing can commit under the
+   The transaction waits its turn and takes SQLite's write lock before
+   anything in it runs, as every ``atomic()`` does
+   (``app.db.write_queue``, CHT-1411), so nothing can commit under the
    endpoint. The window is the endpoint alone: authentication, the
    claim, the sweep and reading the body come before it, and the
    response is sent after the commit. Other writers queue behind it for
@@ -60,8 +56,9 @@ On a route marked ``@idempotent``, sent with the header:
      ticket is claimed, someone already decided): not stored. The claim
      is released in the same transaction, so a resend asks again.
    * A 5xx, or anything else that raises: the write rolls back and the
-     claim is released, so a resend is a fresh attempt. SQLite's busy
-     errors become a 503 ``idempotency_busy`` with ``Retry-After``.
+     claim is released, so a resend is a fresh attempt. A wait for the
+     other writers that ran out, and SQLite's own busy errors, become a
+     503 ``idempotency_busy`` with ``Retry-After``.
 
 A request without the header is untouched: no transaction is opened
 around it, and nothing is stored.
@@ -113,7 +110,7 @@ from app.auth.actor import INTERACTIVE_HEADER
 from app.api.deps import CurrentPrincipal
 from app.db.transactions import atomic
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
-from app.services.registration_service import is_sqlite_busy
+from app.db import write_queue
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +133,11 @@ STALE_CLAIM = timedelta(minutes=10)
 SWEEP_EVERY_SECONDS = 600.0
 MAX_KEY_LENGTH = 255
 RETRY_AFTER_SECONDS = 1
+# A keyed write stands in line twice, for its claim and for itself, within
+# the one wait: under a steady line it is refused sooner than a write with
+# no key, and is the one the CLI sends again. A write whose claim used up
+# the wait still gets this long for its own turn.
+MIN_WAIT_SECONDS = 1.0
 
 # Refusals that describe the moment, not the request: not stored.
 _NOT_STORED = frozenset({
@@ -346,19 +348,15 @@ async def _release(claim: _Claim) -> bool:
     return bool(released)
 
 
-async def _take_write_lock() -> None:
-    """SQLite's write lock, as step 2's first statement (module
-    docstring): a write statement that changes nothing."""
-    await execute_raw("UPDATE idempotency_records SET status = status WHERE 0", [])
-
-
 async def _release_after_rollback(claim: _Claim) -> None:
-    """``_release`` after the write's transaction rolled back. If this
-    fails too the claim goes stale, and a resend after ``STALE_CLAIM``
-    takes it over."""
+    """``_release`` after the write's transaction rolled back, ahead of
+    the line: until it is done, a resend is told that this write is still
+    being done. If it fails too the claim goes stale, and a resend after
+    ``STALE_CLAIM`` takes it over."""
     try:
-        async with atomic():
-            await _release(claim)
+        with write_queue.ahead():
+            async with atomic():
+                await _release(claim)
     except Exception:
         logger.exception("could not release idempotency claim %s; it will go stale", claim.id)
 
@@ -379,8 +377,8 @@ async def sweep(now: datetime | None = None) -> None:
 
 async def _maybe_sweep() -> None:
     global _next_sweep
-    if time.monotonic() < _next_sweep:
-        return
+    if time.monotonic() < _next_sweep or not write_queue.idle():
+        return  # not due, or not now: a later write does it
     _next_sweep = time.monotonic() + SWEEP_EVERY_SECONDS
     try:
         await sweep()
@@ -402,18 +400,20 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
             f"{HEADER} must be 1 to {MAX_KEY_LENGTH} printable ASCII characters, without spaces.",
         )
     digest = await _fingerprint(request)
+    # One wait for the whole request, claim and write together: the client
+    # gives up after 60 s, and a resend would then meet its own claim.
+    wait_until = time.monotonic() + write_queue.MAX_WAIT_SECONDS
     try:
         claim = await _claim(principal.user.id, key, request.method, request.url.path, digest)
     except Exception as exc:
-        if is_sqlite_busy(exc):
+        if write_queue.is_busy(exc):
             raise _busy() from exc
         raise
     await _maybe_sweep()
 
     refusal: HTTPException | None = None
     try:
-        async with atomic():
-            await _take_write_lock()
+        async with atomic(wait=max(wait_until - time.monotonic(), MIN_WAIT_SECONDS)):
             try:
                 yield
             except HTTPException as exc:
@@ -446,7 +446,7 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
         raise _in_flight() from exc
     except BaseException as exc:
         await _release_after_rollback(claim)
-        if isinstance(exc, Exception) and is_sqlite_busy(exc):
+        if isinstance(exc, Exception) and write_queue.is_busy(exc):
             raise _busy() from exc
         raise
     if refusal is not None:

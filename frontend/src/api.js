@@ -381,12 +381,13 @@ export class ApiClient {
         return this.request('GET', `/issues/${issueId}/comments`);
     }
 
-    /** A page of an issue's comments, oldest first: by offset, or after a comment (CHT-2251). */
-    async getCommentsPage(issueId, { skip, limit, after } = {}) {
+    /** A page of an issue's comments, oldest first: by offset, or after a comment (CHT-2251) or a time. */
+    async getCommentsPage(issueId, { skip, limit, after, since } = {}) {
         const q = new URLSearchParams();
         if (skip !== undefined) q.set('skip', skip);
         if (limit !== undefined) q.set('limit', limit);
         if (after) q.set('after', after);
+        if (since) q.set('since', since);
         return this.request('GET', `/issues/${issueId}/comments?${q}`);
     }
 

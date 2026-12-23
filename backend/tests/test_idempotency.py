@@ -27,6 +27,7 @@ from app.api.idempotency import (
     _idempotency_scope,
     is_idempotent,
 )
+from app.db import write_queue
 from app.db.transactions import atomic
 from app.enums import InboxEntryKind, IssueStatus, TeamRole
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
@@ -37,6 +38,8 @@ from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.issue import IssueUpdate
 from app.services.issue_service import IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
+
+from .conftest import file_pool
 
 
 
@@ -562,39 +565,12 @@ async def _claim_row(user, key: str, path: str, *, claimed_minutes_ago: float) -
     )
 
 
-async def _pool(busy_timeout_ms: int):
-    from oxyde import AsyncDatabase, PoolSettings
-
-    from app.config import get_settings
-
-    url = get_settings().database_url.replace("sqlite+aiosqlite:///", "sqlite:///")
-    pool = AsyncDatabase(
-        url, overwrite=True, settings=PoolSettings(max_connections=4, sqlite_busy_timeout=busy_timeout_ms),
-    )
-    await pool.connect()
-    return pool
-
-
 @pytest_asyncio.fixture
-async def pool_of_four(client):
-    """The production shape: several connections, so a keyed request and
-    others meet on SQLite's locks rather than on a busy pool, with the
-    production busy timeout (Oxyde's 5000 ms).
-
-    The tests that wait on the write lock hold it for a deliberate 0.1 to
-    0.15 s plus the rest of a request, about 0.15 s in all on a quiet
-    machine. They used a 300 ms busy timeout, which left a loaded CI
-    runner (coverage tracing, sharded workers) too little margin: the
-    wait ran out, and the resend got the 503 it is designed to give then
-    (PR #502's CI). The 503 itself is checked with `pool_of_four_impatient`."""
-    return await _pool(5000)
-
-
-@pytest_asyncio.fixture
-async def pool_of_four_impatient(client):
-    """As `pool_of_four`, with a short busy timeout, so a wait on the
-    write lock that cannot succeed fails fast."""
-    return await _pool(300)
+async def pool_of_four_impatient(client, monkeypatch):
+    """As `pool_of_four`, with a short wait for a turn to write, so one
+    that cannot succeed fails fast."""
+    monkeypatch.setattr(write_queue, "MAX_WAIT_SECONDS", 0.3)
+    return await file_pool(300)
 
 
 def _slow_comment(entered: asyncio.Event, seconds: float, *, before_write: bool):
@@ -635,15 +611,14 @@ class TestConcurrentResend:
         """The first has claimed the key but not begun step 2: the
         duplicate is answered at once, and its retry gets the first one's
         answer. The write is done once."""
-        original = idempotency._take_write_lock
         entered = asyncio.Event()
 
         async def slow_to_start() -> None:
             entered.set()
             await asyncio.sleep(0.3)
-            await original()
 
-        with patch.object(idempotency, "_take_write_lock", slow_to_start):
+        # What runs between the claim and the write.
+        with patch.object(idempotency, "_maybe_sweep", slow_to_start):
             first_task = asyncio.ensure_future(_comment(client, auth_headers, test_issue, key="k-1"))
             await entered.wait()
             second = await _comment(client, auth_headers, test_issue, key="k-1")
@@ -723,7 +698,7 @@ class TestConcurrentResend:
     async def test_a_claim_that_cannot_get_the_lock_is_a_retryable_503(
         self, pool_of_four_impatient, client, auth_headers, test_issue,
     ):
-        """Another writer holds SQLite's write lock past the busy timeout:
+        """Another writer holds the database past the wait for a turn:
         the claim cannot be made, and the answer says to retry."""
         started, release = asyncio.Event(), asyncio.Event()
 

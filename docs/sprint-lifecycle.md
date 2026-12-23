@@ -110,10 +110,13 @@ Limbo resolves via `SprintService.complete_limbo(sprint)`, called after
 all pending rituals are attested. It's the actual transition to
 `COMPLETED` + next-sprint activation for the limbo path — an atomic
 `UPDATE ... WHERE limbo = 1` guards against two racing callers both
-trying to activate the next sprint (CHT-1278). Both guards cover the
-serialised-but-stale interleaving (pre-checks run outside the
-transaction); two genuinely overlapping writers are serialised by SQLite
-itself and the second fails at its first write (CHT-1411).
+trying to activate the next sprint (CHT-1278). Both guards are for a
+caller whose copy went stale, since the pre-checks run outside the
+transaction. Two writers never overlap: `atomic()` makes each wait its
+turn, first come first served, and hold SQLite's write lock from its
+first statement (CHT-1411, `backend/app/db/write_queue.py`). So the
+second one's guard reads what the first committed, and it returns the
+row as the winner left it instead of failing.
 
 Both rotation paths (the immediate one in `close_sprint` and the
 winner of `complete_limbo`) also advance every ROUND_ROBIN sprint ritual

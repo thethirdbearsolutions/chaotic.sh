@@ -7,6 +7,7 @@ from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssueComment
 from app.oxyde_models.sprint import OxydeSprint
+from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.ritual import RitualCreate
 from app.services.agent_service import AgentService
 from app.services.inbox_service import MENTION_BODY_LIMIT
@@ -82,7 +83,10 @@ class TestReply:
         )
         assert (await _comments(test_issue))[-1] == "Eastern, @Wren."
 
-    @pytest.mark.parametrize("text", ["- Eastern\n- not UTC", "1. Eastern", "> which?\n\nEastern", "```\nTZ=x\n```"])
+    @pytest.mark.parametrize("text", [
+        "- Eastern\n- not UTC", "1. Eastern", "> which?\n\nEastern", "```\nTZ=x\n```", "---\nEastern", "* * *",
+        "<details>x</details>",
+    ])
     async def test_markdown_that_must_start_a_line_still_does(
         self, client, db, question, test_issue, auth_headers, text,
     ):
@@ -129,6 +133,27 @@ class TestReply:
         assert first.status_code == again.status_code == 200
         assert first.json() == again.json()
         assert len(await _comments(test_issue)) == 2  # the question and one answer
+
+    async def test_a_second_answer_from_elsewhere_is_refused(
+        self, client, db, question, test_issue, auth_headers,
+    ):
+        url = f"/api/inbox/{question['id']}/reply"
+        first = {**auth_headers, "Idempotency-Key": "first-0001"}
+        sent = await client.post(url, json={"note": "Eastern"}, headers=first)
+        assert sent.status_code == 200, sent.text
+        again = await client.post(url, json={"note": "Pacific"}, headers=auth_headers)
+        assert again.status_code == 409, again.text
+        assert (await _comments(test_issue))[1:] == ["@wren Eastern"]
+        # The first one's own retry still gets its answer.
+        assert (await client.post(url, json={"note": "Eastern"}, headers=first)).json() == sent.json()
+
+    async def test_someone_who_left_the_team_cannot_reply(
+        self, client, db, question, test_team, test_user, auth_headers, test_issue,
+    ):
+        await OxydeTeamMember.objects.filter(team_id=test_team.id, user_id=test_user.id).delete()
+        resp = await client.post(f"/api/inbox/{question['id']}/reply", json={"note": "x"}, headers=auth_headers)
+        assert resp.status_code == 404
+        assert len(await _comments(test_issue)) == 1
 
     @pytest.mark.parametrize("note", ["", "  \n"])
     async def test_an_empty_reply_is_refused_and_the_entry_stays(
@@ -188,6 +213,35 @@ class TestWhatARowSays:
         [entry] = (await client.get("/api/inbox", headers=auth_headers)).json()
         assert entry["body"].endswith(" words…")
         assert len(entry["body"]) <= MENTION_BODY_LIMIT + 1
+
+
+async def test_a_scoped_agent_is_told_nothing_of_a_ticket_moved_out_of_its_project(
+    client, db, test_team, test_project, test_issue, auth_headers,
+):
+    made = await client.post(
+        f"/api/projects/{test_project.id}/agents", headers=auth_headers, json={"name": "Finch"},
+    )
+    assert made.status_code in (200, 201), made.text
+    finch = {"Authorization": f"Bearer {made.json()['api_key']}"}
+    await client.post(
+        f"/api/issues/{test_issue.id}/comments", headers=auth_headers, json={"content": "@finch which one?"},
+    )
+    [entry] = (await client.get("/api/inbox", headers=finch)).json()
+    assert entry["issue_title"] == test_issue.title
+    assert _reply_action(entry)
+
+    other = await client.post(
+        f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"},
+    )
+    assert other.status_code == 201, other.text
+    moved = await client.post(
+        f"/api/issues/{test_issue.id}/move", headers=auth_headers, json={"project_id": other.json()["id"]},
+    )
+    assert moved.status_code == 200, moved.text
+    [entry] = (await client.get("/api/inbox", headers=finch)).json()
+    assert (entry["issue_title"], entry["issue_identifier"], _reply_action(entry)) == (None, None, None)
+    [synced] = (await client.get("/api/inbox/sync", headers=finch)).json()["entries"]
+    assert synced["issue_title"] is None
 
 
 @pytest.mark.parametrize("mode", [ApprovalMode.REVIEW, ApprovalMode.GATE])

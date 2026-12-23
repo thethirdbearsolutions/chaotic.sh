@@ -236,7 +236,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/inbox/{entry_id}/reply
         * Reply To Inbox Entry
-        * Answer a mention from the inbox (CHT-2393): post &#x60;note&#x60; as a comment on the ticket or document it was made on, and archive the entry.  The comment opens with an @mention of whoever is being answered, unless the text already has one, so the answer reaches them. Same guards as the archive endpoint, then those of commenting there. Send an Idempotency-Key, so a retry never posts the answer twice.
+        * Answer a mention from the inbox (CHT-2393): post &#x60;note&#x60; as a comment on the ticket or document it was made on, and archive the entry.  The comment opens with an @mention of whoever is being answered, unless the text already has one, so the answer reaches them. Same guards as the archive endpoint, then those of commenting there. Send an Idempotency-Key, so a retry never posts the answer twice. An entry already archived is a 409: answering archives it, so it may have been answered from another device, or by a request whose response was lost.
          * @param entryId  
          * @param inboxReplyCreate  
          * @return InboxReplyResponse
