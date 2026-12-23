@@ -73,7 +73,7 @@ from pathlib import Path
 import click
 import httpx
 
-from cli import config as _config
+from cli import config as _config, scope as _choices
 
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 MODE_ENV = "CHAOTIC_SESSION_IDENTITY"
@@ -513,7 +513,7 @@ def _owner_record(ref: str, api_url: str, credential: str | None) -> dict:
     team, a person's has one."""
     if credential:
         fp = fingerprint(credential)
-        teams = dict.fromkeys((None, _hinted_team(ref, api_url, fp), _config.get_current_team()))
+        teams = dict.fromkeys((None, _hinted_team(ref, api_url, fp), _choices.get_current_team()))
         slots = [cache_path(ref, api_url, fp, team) for team in teams]
     else:
         slots = [cache_path(ref, api_url, HEADER_FP, None)]
@@ -595,7 +595,7 @@ def _hinted_team(ref: str, api_url: str, registrar_fp: str) -> str | None:
     if not record or (record.get("external_ref"), record.get("api_url"), record.get("registrar")) != (
             ref, api_url, registrar_fp):
         return None
-    if _config.env_project() and record.get("project") != _config.env_project():
+    if _choices.env_project() and record.get("project") != _choices.env_project():
         return None  # another project may mean another team
     team_id = record.get("team_id")
     return team_id if isinstance(team_id, str) and team_id else None
@@ -912,14 +912,14 @@ def _registrar_team(credential: str, api_url: str) -> str:
     lookup the stdio MCP server shares (CHT-1691). Several or none is an
     error that says what to run. It does not become the CLI's current
     team."""
-    teams = _config.accessible_teams(
+    teams = _choices.accessible_teams(
         api_url, credential, lambda: _registrar_call("GET", f"{api_url}/teams", credential))
     if len(teams) == 1:
         return teams[0]["id"]
     if teams:
-        if credential == _config.lookup_credential():
+        if credential == _choices.lookup_credential():
             try:
-                chosen = _config.project_team()  # CHAOTIC_PROJECT's (CHT-2214)
+                chosen = _choices.project_team()  # CHAOTIC_PROJECT's (CHT-2214)
             except click.ClickException as exc:
                 raise SessionIdentityError(f"{exc.format_message()} {NO_FALLBACK}") from exc
             if chosen:
@@ -1111,16 +1111,16 @@ def session_key(
     # teams are listed again.
     renewing_owner = is_owner(ref) and not wake
     awake_team = _awake_scope(ref, api_url, fp)["team_id"] if renewing_owner else None
-    configured_team = awake_team or _config.get_current_team()
-    if (not awake_team and configured_team and configured_team == _config.process_team(api_url, credential)
-            and _config.configured_team() != configured_team):
+    configured_team = awake_team or _choices.get_current_team()
+    if (not awake_team and configured_team and configured_team == _choices.process_team(api_url, credential)
+            and _choices.configured_team() != configured_team):
         # The stdio MCP server's default: the key's only team, a lookup
         # result like the memo. A team chosen with `team use` is never
         # one, even when it is the same team (re-review L1).
         configured_team = None
     if failed_key and not configured_team:
-        _config.forget_only_team(api_url, credential)
-    memo_team = None if configured_team or failed_key else _config.known_only_team(api_url, credential)
+        _choices.forget_only_team(api_url, credential)
+    memo_team = None if configured_team or failed_key else _choices.known_only_team(api_url, credential)
     team_id = configured_team or memo_team or (None if failed_key else _hinted_team(ref, api_url, fp))
     agent_slot = cache_path(ref, api_url, fp, None)
 
@@ -1170,7 +1170,7 @@ def session_key(
                 # refused registration removes it again below.
                 write_cache(hint_path, {
                     "external_ref": ref, "api_url": api_url, "registrar": fp, "team_id": team_id,
-                    "project": _config.env_project(),  # what may have chosen it (CHT-2214)
+                    "project": _choices.env_project(),  # what may have chosen it (CHT-2214)
                 })
                 key = cached(trusted)
                 if key:
@@ -1186,7 +1186,7 @@ def session_key(
                     # not chosen by hand: neither the session nor this
                     # process should go back to it.
                     hint_path.unlink(missing_ok=True)
-                    _config.forget_only_team(api_url, credential)
+                    _choices.forget_only_team(api_url, credential)
                 raise
             write_cache(cache_path(ref, api_url, fp, slot_team), new_record)
             return new_record["api_key"]

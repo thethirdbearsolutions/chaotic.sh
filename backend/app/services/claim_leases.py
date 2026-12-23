@@ -12,6 +12,7 @@ from oxyde import execute_raw
 from app.db.transactions import atomic
 from app.enums import ActivityType, IssueStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
+from app.services import epics
 from app.services.issue_history import activity_value
 from app.services.issue_service import IssueService
 
@@ -165,7 +166,7 @@ async def _release_expired_lease(issue, now: datetime) -> OxydeIssue | None:
         )
 
     # Its epic may have had this as its only active child (CHT-1901).
-    await IssueService().rederive_parents([issue.parent_id], old_assignee_id)
+    await epics.rederive_parents([issue.parent_id], old_assignee_id)
     updated = await IssueService().get_by_id(issue.id)
     logger.info(
         "Released expired lease for issue=%s (identifier=%s, held by %s, %s)",

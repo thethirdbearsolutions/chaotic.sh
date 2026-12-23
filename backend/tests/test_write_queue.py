@@ -481,7 +481,7 @@ class TestTheCallersThatFailed:
     async def test_claims_of_gated_tickets_are_refused_by_the_ritual_not_the_database(
         self, pool_of_four, test_project, test_user, make_ritual,
     ):
-        """IssueService._open_intent_with_limbo (GitHub #181)."""
+        """waiting_move.ask (GitHub #181)."""
         await make_ritual(trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.AUTO, note_required=False)
         issues = [
             await OxydeIssue.objects.create(
@@ -497,7 +497,7 @@ class TestTheCallersThatFailed:
     async def test_attesting_several_rituals_of_one_ticket_at_once_records_each(
         self, pool_of_four, test_issue, test_user, make_ritual,
     ):
-        """RitualService._clear_limbo_for_auto_attest (GitHub #181)."""
+        """waiting_move.answered_by_itself (GitHub #181)."""
         rituals = [
             await make_ritual(
                 name=f"gate-{n}", trigger=RitualTrigger.TICKET_CLOSE,

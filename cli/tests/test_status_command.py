@@ -456,8 +456,8 @@ class TestConfigPathText:
         return home
 
     def _text(self, path, local):
-        from cli.main import _config_path_text
-        return _config_path_text(path, local)
+        from cli.scope import config_path_text
+        return config_path_text(path, local)
 
     def test_the_global_file_from_home_is_under_tilde(self, home, monkeypatch):
         monkeypatch.chdir(home)
