@@ -286,7 +286,7 @@ def agent_refusal(user: User, agent: User, text: str) -> str:
     someone listed as an agent's owner learns why they can't manage it."""
     if agent.parent_user_id == user.id and getattr(agent, "parent_inherited_at", None) is not None:
         return (
-            f"{text}: you inherited it from a member who left the team, and only the team's "
+            f"{text}: it was passed to you, not created by you, and only the team's "
             "owners and admins manage an inherited agent"
         )
     return text

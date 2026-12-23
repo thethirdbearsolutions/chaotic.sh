@@ -727,6 +727,8 @@ class InboxService:
                 f"{'were' if revoked != 1 else 'was'} revoked, so anything running on "
                 f"{'them' if revoked != 1 else 'it'} has stopped."
             )
+        elif new_owner is None:
+            parts.append("A connection they had approved to act as it was ended.")
         if new_owner is not None:
             parts.append(
                 # Inherited, so only while an owner or admin (CHT-2200).

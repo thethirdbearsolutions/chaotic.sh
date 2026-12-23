@@ -1,6 +1,8 @@
 """Making an owner or admin a plain member ends what they hold for agents
 they may no longer manage (CHT-2352): keys, connections, and the session
 identities a borrowed registrar key registered."""
+from contextlib import asynccontextmanager
+
 import pytest
 
 from app.enums import InboxEntryKind, TeamRole
@@ -9,6 +11,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.oauth import OxydeHolderSession
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
+from app.services.team_service import TeamService
 from tests.test_agent_register import _bearer, _register, _registrar
 
 
@@ -124,3 +127,142 @@ async def test_an_owner_stepping_down_loses_them_and_the_other_owner_is_told(
         recipient_user_id=admin.id, kind=InboxEntryKind.AGENT_STATUS,
     ).all()
     assert "is no longer an admin of the team: agent Bot needs attention" in told.title
+
+
+def _demoting_first(monkeypatch, where, demote):
+    """Commit the demotion after the request's own checks, just before
+    the transaction `where` opens."""
+    module, name = where
+    real, done = getattr(module, name), []
+
+    @asynccontextmanager
+    async def racing(*args, **kwargs):
+        if not done:
+            done.append(True)
+            await demote()
+        async with real(*args, **kwargs) as value:
+            yield value
+
+    monkeypatch.setattr(module, name, racing)
+
+
+@pytest.fixture
+def demote(test_team, test_user, admin):
+    async def run():
+        member = await OxydeTeamMember.objects.get(team_id=test_team.id, user_id=admin.id)
+        await TeamService().update_member_role(member, TeamRole.MEMBER, actor_id=test_user.id)
+    return run
+
+
+async def test_an_agent_cannot_mint_with_a_key_a_demotion_just_ended(
+    client, auth_headers, auth_headers2, test_team, admin, demote, monkeypatch,
+):
+    from app.api import api_keys
+
+    bot, _ = await _agent(client, auth_headers, test_team, "Owner's bot")
+    borrowed = (await client.post(f"/api/agents/{bot}/keys", headers=auth_headers2)).json()["key"]
+    _demoting_first(monkeypatch, (api_keys, "atomic"), demote)
+
+    minted = await client.post("/api/api-keys", json={"name": "again"}, headers=_bearer(borrowed))
+
+    assert minted.status_code == 401
+    assert await OxydeAPIKey.objects.filter(holder_user_id=admin.id, is_active=True).count() == 0
+
+
+async def test_a_registrar_cannot_register_with_a_key_a_demotion_just_ended(
+    client, auth_headers, auth_headers2, test_team, admin, demote, monkeypatch,
+):
+    from app.services import registration_service
+
+    registrar, _ = await _registrar(client, auth_headers, team_id=test_team.id)
+    borrowed = (await client.post(f"/api/agents/{registrar}/keys", headers=auth_headers2)).json()["key"]
+    _demoting_first(monkeypatch, (registration_service, "revoking"), demote)
+
+    refused = await _register(client, borrowed)
+
+    assert refused.status_code == 403
+    assert await OxydeUser.objects.filter(registered_by_id=registrar).count() == 0
+
+
+async def test_a_code_redeemed_before_the_demotion_starts_no_session_after_it(
+    client, auth_headers, test_team, admin, demote, monkeypatch,
+):
+    from app.services.token_service import TokenError, TokenService
+    from tests.oauth_tokens import enable_oauth
+    from tests.test_revocation_cascades import connector_token
+
+    enable_oauth(monkeypatch)
+    bot = await OxydeUser.objects.get(id=(await _agent(client, auth_headers, test_team, "Owner's bot"))[0])
+    start = TokenService.start_session_from
+
+    async def late(self, redeemed, **kwargs):
+        await demote()
+        return await start(self, redeemed, **kwargs)
+
+    monkeypatch.setattr(TokenService, "start_session_from", late)
+    with pytest.raises(TokenError):
+        await connector_token(bot, test_team, admin)
+    assert await OxydeHolderSession.objects.filter(revoked_at__isnull=True).count() == 0
+
+
+async def test_an_identity_whose_registrar_was_deleted_is_not_theirs(
+    client, auth_headers, auth_headers2, test_team, admin, demote,
+):
+    registrar, _ = await _registrar(client, auth_headers, team_id=test_team.id)
+    borrowed = (await client.post(f"/api/agents/{registrar}/keys", headers=auth_headers2)).json()["key"]
+    identity = (await _register(client, borrowed)).json()["agent"]["id"]
+    assert (await client.delete(f"/api/agents/{registrar}", headers=auth_headers)).status_code == 204
+
+    await demote()
+
+    assert (await client.post(f"/api/agents/{identity}/reactivate", headers=auth_headers2)).status_code == 403
+    # Retired already: nothing stopped, so nobody is told.
+    assert await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.AGENT_STATUS).count() == 0
+
+
+async def test_an_ended_connection_is_told_and_recorded(
+    client, auth_headers, auth_headers2, test_team, test_user, admin, demote, monkeypatch,
+):
+    from app.oxyde_models.oauth import OxydeRevocationEvent
+    from tests.oauth_tokens import enable_oauth
+    from tests.test_revocation_cascades import connector_token
+
+    enable_oauth(monkeypatch)
+    bot = await OxydeUser.objects.get(id=(await _agent(client, auth_headers, test_team, "Bot"))[0])
+    await connector_token(bot, test_team, admin)
+
+    member = await OxydeTeamMember.objects.get(team_id=test_team.id, user_id=admin.id)
+    await TeamService().update_member_role(member, TeamRole.MEMBER, actor_id=admin.id)
+
+    [told] = await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.AGENT_STATUS).all()
+    assert told.recipient_user_id == test_user.id and "A connection they had approved" in told.body
+    [event] = await OxydeRevocationEvent.objects.filter(reason="member_demoted").all()
+    assert event.target_id == admin.id and event.team_id == test_team.id
+
+
+async def test_the_creator_is_told_their_bot_stopped(
+    client, auth_headers, auth_headers2, test_team, test_user, admin, demote,
+):
+    creator = await OxydeUser.objects.create(email="carol@example.com", hashed_password="x", name="Carol")
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=creator.id, role=TeamRole.MEMBER)
+    bot, _ = await _agent(client, auth_headers, test_team, "Carol's bot")
+    await OxydeUser.objects.filter(id=bot).update(parent_user_id=creator.id)
+    await client.post(f"/api/agents/{bot}/keys", headers=auth_headers2)
+
+    await demote()
+
+    assert await OxydeInboxEntry.objects.filter(
+        recipient_user_id=creator.id, kind=InboxEntryKind.AGENT_STATUS).count() == 1
+
+
+async def test_with_no_owner_to_pass_to_the_identity_is_still_lost(
+    client, auth_headers, auth_headers2, test_team, test_user, admin, demote,
+):
+    registrar, _ = await _registrar(client, auth_headers, team_id=test_team.id)
+    borrowed = (await client.post(f"/api/agents/{registrar}/keys", headers=auth_headers2)).json()["key"]
+    identity = (await _register(client, borrowed)).json()["agent"]["id"]
+    await OxydeUser.objects.filter(id=test_user.id).update(is_active=False)
+
+    await demote()
+
+    assert (await client.post(f"/api/agents/{identity}/keys", headers=auth_headers2)).status_code == 403

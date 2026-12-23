@@ -260,31 +260,47 @@ class RevocationService:
         return counts
 
     async def revoke_for_demotion(
-        self, team_id: str, user_id: str, *, agent_ids: Iterable[str], revoked_key_ids: Iterable[str],
+        self, team_id: str, user_id: str, *, agent_ids: Iterable[str], key_ids: Iterable[str],
         actor_id: str | None,
-    ) -> CascadeCounts:
+    ) -> list[str]:
         """`user_id` was just made a plain member of `team_id` and may no
-        longer manage `agent_ids`: end the sessions they answer for as
-        those agents, the codes and tickets that would start one, and what
-        the keys just revoked had opened or minted (CHT-2352). One MEMBER
-        event, recorded when it ended anything."""
+        longer manage `agent_ids`: revoke `key_ids`, which they hold for
+        them, and end the sessions they answer for as those agents, the
+        codes and tickets that would start one, and what the keys had
+        opened or minted (CHT-2352). One MEMBER event, recorded when it
+        ended anything. Returns the agents whose sessions or codes ended.
+
+        Reads what they hold in the team rather than asking per agent: a
+        registrar leaves hundreds of identities behind."""
         require_revoking()
-        reason = REASON_MEMBER_DEMOTED
-        revoked_key_ids = list(dict.fromkeys(revoked_key_ids))
-        counts = CascadeCounts()
-        for agent_id in dict.fromkeys(agent_ids):
-            counts += await self._end(
-                actor_id=actor_id, reason=reason, team_id=team_id, holder_user_id=user_id, principal_user_id=agent_id,
-                starters={"team_id": team_id, "holder_user_id": user_id, "principal_user_id": agent_id},
-            )
-        counts += await self._end_keys(revoked_key_ids, actor_id=actor_id, reason=reason)
+        reason, agent_ids, key_ids = REASON_MEMBER_DEMOTED, set(agent_ids), list(key_ids)
+        held = {"team_id": team_id, "holder_user_id": user_id, "revoked_at__isnull": True}
+        sessions = [
+            s for s in await OxydeHolderSession.objects.filter(**held).all() if s.principal_user_id in agent_ids
+        ]
+        # A code already redeemed but with no session yet is refused by
+        # ``TokenService.start_session_from`` once revoked, so it is too.
+        codes = [
+            c for c in await OxydeAuthToken.objects.filter(
+                kind__in=list(_STARTERS), holder_session_id__isnull=True, expires_at__gt=_now(), **held,
+            ).all() if c.principal_user_id in agent_ids
+        ]
+        if key_ids:
+            await OxydeAPIKey.objects.filter(id__in=key_ids).update(is_active=False)
+        counts = await self._end_keys(key_ids, actor_id=actor_id, reason=reason)
+        if sessions:
+            counts += await self._end(actor_id=actor_id, reason=reason, id__in=[s.id for s in sessions])
+        if codes:
+            counts.tokens += await OxydeAuthToken.objects.filter(
+                id__in=[c.id for c in codes], revoked_at__isnull=True,
+            ).update(revoked_at=_now())
         await self._record(
             counts, target_type=RevocationTarget.MEMBER, target_id=user_id, team_id=team_id,
             actor_id=actor_id, reason=reason,
         )
-        if revoked_key_ids:
-            await credential_events.ended(CredentialsEnded.of(reason, key_ids=revoked_key_ids))
-        return counts
+        if key_ids:
+            await credential_events.ended(CredentialsEnded.of(reason, key_ids=key_ids))
+        return list(dict.fromkeys(row.principal_user_id for row in (*sessions, *codes)))
 
     async def revoke_for_team(self, team_id: str, *, actor_id: str | None) -> CascadeCounts:
         """A team about to be deleted: end every session and unredeemed

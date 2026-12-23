@@ -225,7 +225,7 @@ class AgentService:
             ).update(is_active=False) if keys else 0
             reassigned = False
             if agent.parent_user_id == removed_user_id and new_owner_id:
-                await self.pass_on(agent, new_owner_id)
+                await self.pass_on([agent], new_owner_id)
                 reassigned = True
             if revoked or reassigned:
                 changed.append((agent, revoked, reassigned))
@@ -235,15 +235,17 @@ class AgentService:
         return changed
 
     @staticmethod
-    async def pass_on(agent: OxydeUser, heir_id: str) -> None:
-        """`agent` gets a new parent by inheritance, who manages it only
+    async def pass_on(agents: Sequence[OxydeUser], heir_id: str) -> None:
+        """`agents` get a new parent by inheritance, who manages them only
         while an owner or admin (``can_manage``, CHT-2200)."""
         inherited_at = datetime.now(timezone.utc)
-        await OxydeUser.objects.filter(id=agent.id).update(
-            parent_user_id=heir_id, parent_inherited_at=inherited_at,
-        )
-        agent.parent_user_id = heir_id
-        agent.parent_inherited_at = inherited_at
+        for i in range(0, len(agents), 500):  # the bound-parameter limit
+            await OxydeUser.objects.filter(id__in=[a.id for a in agents[i:i + 500]]).update(
+                parent_user_id=heir_id, parent_inherited_at=inherited_at,
+            )
+        for agent in agents:
+            agent.parent_user_id = heir_id
+            agent.parent_inherited_at = inherited_at
 
     async def release_after_demotion(
         self, team_id: str, user_id: str, heir_id: str | None, *, actor_id: str | None,
@@ -259,39 +261,39 @@ class AgentService:
         A session identity they registered with such an agent's key (a
         registrar's) names them as its parent, but it was never theirs
         beyond that key: it passes to `heir_id` by inheritance (with no
-        heir it stays theirs, marked inherited), so they lose it too.
+        heir it stays theirs, marked inherited), so they lose it too. So
+        does one whose registrar is gone: whose it was is no longer known,
+        and it was retired with it.
 
-        Returns (agent, keys revoked, owner reassigned) for each agent
-        that changed, as ``release_member_agents`` does."""
+        Returns (agent, keys revoked, owner reassigned) for each active
+        agent something they held was ended for: what stopped working."""
         agents = {
             a.id: a for a in await OxydeUser.objects.filter(is_agent=True, agent_team_id=team_id).all()
         }
 
-        def theirs(agent: OxydeUser) -> bool:
+        def created(agent: OxydeUser) -> bool:
             return agent.parent_user_id == user_id and agent.parent_inherited_at is None
 
-        reassigned = set()
-        for agent in agents.values():
+        def theirs(agent: OxydeUser) -> bool:
+            if not created(agent) or agent.registered_by_id in (None, user_id):
+                return created(agent)
             registrar = agents.get(agent.registered_by_id)
-            if theirs(agent) and registrar is not None and not theirs(registrar):
-                await self.pass_on(agent, heir_id or user_id)
-                if heir_id:
-                    reassigned.add(agent.id)
+            return registrar is not None and created(registrar)
+
         lost = {a.id for a in agents.values() if not theirs(a)}
+        passing = [agents[i] for i in lost if created(agents[i])]
+        await self.pass_on(passing, heir_id or user_id)
         keys = [
             k for k in await OxydeAPIKey.objects.filter(holder_user_id=user_id, is_active=True).all()
             if k.principal_user_id in lost
         ]
-        revoked: dict[str, int] = {}
+        revoked = dict.fromkeys(await RevocationService().revoke_for_demotion(
+            team_id, user_id, agent_ids=lost, key_ids=[k.id for k in keys], actor_id=actor_id,
+        ), 0)
         for key in keys:
-            await OxydeAPIKey.objects.filter(id=key.id).update(is_active=False)
             revoked[key.principal_user_id] = revoked.get(key.principal_user_id, 0) + 1
-        await RevocationService().revoke_for_demotion(
-            team_id, user_id, agent_ids=lost, revoked_key_ids=[k.id for k in keys], actor_id=actor_id,
-        )
-        return [
-            (agents[i], revoked.get(i, 0), i in reassigned) for i in agents if i in revoked or i in reassigned
-        ]
+        reassigned = {a.id for a in passing} if heir_id else set()
+        return [(agents[i], n, i in reassigned) for i, n in revoked.items() if agents[i].is_active]
 
     async def get_by_id(self, agent_id: str) -> OxydeUser | None:
         """Get agent by ID."""
@@ -623,7 +625,8 @@ class AgentService:
         self, *, team_id: str, released, removed: OxydeUser | None, actor: OxydeUser | None,
         new_owner: OxydeUser | None, what: str | None = None,
     ) -> None:
-        """Tell the team's admins (other than whoever did it) what a
+        """Tell the team's admins (other than whoever did it), and the
+        creator of an agent that lost a key if still a member, what a
         member's departure did to each agent (CHT-1510), or their demotion
         (CHT-2352) or deleted account (CHT-2353; no `actor`), which `what`
         then says. Best-effort: the change has already committed."""
@@ -637,6 +640,7 @@ class AgentService:
                 m.user_id for m in admins
                 if m.role in (TeamRole.OWNER, TeamRole.ADMIN) and (actor is None or m.user_id != actor.id)
             ]
+            member_ids = {m.user_id for m in admins}
             inbox = InboxService()
             for agent, revoked, reassigned in released:
                 logger.info(
@@ -646,7 +650,12 @@ class AgentService:
                     removed.id if removed else "?", what or "was removed", team_id,
                     actor.id if actor else "themself",
                 )
-                for recipient_id in recipients:
+                told = list(recipients)
+                # Its creator, a plain member: their bot has just stopped.
+                creator_id = agent.parent_user_id if agent.parent_inherited_at is None else None
+                if creator_id in member_ids and creator_id not in {*recipients, actor.id if actor else None}:
+                    told.append(creator_id)
+                for recipient_id in told:
                     await inbox.notify_agent_keys_released(
                         recipient_user_id=recipient_id, agent=agent, actor=actor, removed=removed,
                         revoked=revoked, new_owner=new_owner if reassigned else None, what=what,

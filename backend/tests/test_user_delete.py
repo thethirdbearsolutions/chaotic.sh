@@ -114,6 +114,25 @@ async def test_an_inherited_agent_survives_its_heirs_account(co_owner, client, a
 
 
 @pytest.mark.asyncio
+async def test_a_registrar_whose_identity_authored_work_passes_with_it(
+    co_owner, client, auth_headers, test_user, test_team, test_project,
+):
+    """Deleting it would retire the identity just passed on."""
+    from tests.test_agent_register import _register, _registrar
+
+    registrar, key = await _registrar(client, auth_headers, team_id=test_team.id)
+    identity = (await _register(client, key)).json()["agent"]["id"]
+    issue = await _issue(test_project, 510, co_owner.id)
+    await OxydeIssueComment.objects.create(issue_id=issue.id, author_id=identity, content="c")
+
+    assert (await client.delete("/api/users/me", headers=auth_headers)).status_code == 204
+
+    for agent_id in (registrar, identity):
+        row = await OxydeUser.objects.get(id=agent_id)
+        assert row.parent_user_id == co_owner.id and row.is_active
+
+
+@pytest.mark.asyncio
 async def test_an_agent_with_work_and_nobody_to_inherit_it_still_refuses(
     co_owner, client, auth_headers, test_user, test_team, test_project,
 ):

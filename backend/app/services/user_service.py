@@ -665,9 +665,11 @@ class UserService:
 
         An agent that is more than theirs is not deleted with them but
         passes to its team's first-joined acting owner, as when a member
-        is removed (CHT-2353): one they only inherited, and one that
-        authored work. Only where its team has no owner who can act does
-        an agent with work still refuse the delete.
+        is removed (CHT-2353): one they only inherited, one that authored
+        work, and a registrar with an active identity that did, which
+        deleting it would retire. Where its team has no owner who
+        can act, an agent with work still refuses the delete, and the
+        others are deleted.
 
         Refused with SoleOwnerDeletionRefused while the account is the
         only acting owner of a team (CHT-1865), checked under the writer
@@ -713,7 +715,8 @@ class UserService:
                 team_id, worked = agent.agent_team_id, any(per_agent.values())
                 if team_id and team_id not in heirs:
                     heirs[team_id] = await TeamService().acting_owner_ids(team_id, excluding=user.id)
-                if (worked or agent.parent_inherited_at is not None) and heirs.get(team_id):
+                kept = worked or agent.parent_inherited_at is not None or await self._identities_worked(agent)
+                if kept and heirs.get(team_id):
                     passing.append((agent, heirs[team_id][0]))
                     continue
                 agents.append(agent)
@@ -730,7 +733,7 @@ class UserService:
             ]
             for agent, heir_id in passing:
                 lost = sum(k.principal_user_id == agent.id for k in held)
-                await agent_service.pass_on(agent, heir_id)
+                await agent_service.pass_on([agent], heir_id)
                 passed.setdefault((agent.agent_team_id, heir_id), []).append((agent, lost, True))
             # Identities they (as a person registering for themself) or any
             # of their registrars registered are retired, not left alive
@@ -782,11 +785,24 @@ class UserService:
         # at the same address ignoring case, takes it (CHT-1827).
         # Fail-soft: the delete has happened; startup retries.
         await _give_free_addresses_safely()
+        # An identity they had registered as themself is passed on, for its
+        # work, but retired: nothing about it needs attention.
+        active = {a.id for a in await OxydeUser.objects.filter(
+            id__in=[agent.id for agent, _ in passing], is_active=True).all()} if passing else set()
         for (team_id, heir_id), released in passed.items():
+            released = [r for r in released if r[0].id in active]
             await agent_service.notify_member_agents_released(
                 team_id=team_id, released=released, removed=user, actor=None,
                 new_owner=await self.get_by_id(heir_id), what="deleted their account",
             )
+
+    @staticmethod
+    async def _identities_worked(registrar: OxydeUser) -> bool:
+        """Has an active identity `registrar` registered authored work?"""
+        for identity in await OxydeUser.objects.filter(registered_by_id=registrar.id, is_active=True).all():
+            if any((await AgentService().authored_counts(identity.id)).values()):
+                return True
+        return False
 
     async def list_users(self, skip: int = 0, limit: int = 100) -> list[OxydeUser]:
         """List all users."""

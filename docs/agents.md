@@ -1476,8 +1476,7 @@ there's no local profile to fall back on the way the stdio server has:
   the member. The new owner manages them only while an owner or admin:
   an agent passed this way is marked inherited, and inheriting it gives
   no rights of its own, so an heir later made a plain member can no
-  longer mint keys for, change or remove it (CHT-2200). A key they minted
-  for it while an admin keeps working until someone revokes it. The
+  longer mint keys for, change or remove it (CHT-2200). The
   team's owners and admins, other than whoever removed them, get an
   inbox entry for each affected
   agent, so
@@ -1489,6 +1488,21 @@ there's no local profile to fall back on the way the stdio server has:
   The sign-in check is separate from revocation, though: a key that was
   never revoked, such as one whose holder left before this release, signs
   in again once that holder is back in the team.
+- **Becoming a plain member ends the keys you hold for others' agents
+  (CHT-2352).** When an owner or admin is made a member, the keys and
+  connections they hold for agents they did not create are ended in the
+  same step, and session identities they registered with such an agent's
+  key pass to the owner who joined the team first. Agents they created,
+  and their keys for those, stay as they are. The team's other owners and
+  admins, and the agent's creator, get an inbox entry for each agent that
+  lost a key or connection. **People demoted before this release keep
+  what they had:** make them an admin and then a member again to end it.
+- **Deleting an account passes on its agents (CHT-2353).** Agents that
+  authored work, agents the person had inherited, and registrars whose
+  identities authored work pass to the owner who joined the team first; the
+  keys the person held for them are revoked. Their other agents are
+  deleted. Where the team has no owner who can act, an agent with work
+  refuses the deletion.
 - **A deactivated holder (CHT-1552).** A person whose account is
   deactivated (`is_active` false) cannot sign in, and neither can any
   agent key they hold, even while they are still a team member: the same

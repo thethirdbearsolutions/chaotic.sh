@@ -543,6 +543,29 @@ class TestApprove:
         # Refusals leave the request usable.
         assert (await self._approve(client, pending, auth_headers, team_id=test_team.id)).status_code == 200
 
+    async def test_a_demotion_during_the_approval_refuses_it(
+        self, client, pending, auth_headers, auth_headers2, test_team, test_user2, monkeypatch,
+    ):
+        """CHT-2352: checked again in the transaction that mints the code."""
+        from app.enums import TeamRole
+        from app.services import oauth_consent_service
+
+        member = await OxydeTeamMember.objects.create(
+            team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
+        made = (await client.post(f"/api/teams/{test_team.id}/agents", json={"name": "Made"},
+                                  headers=auth_headers)).json()
+        lock = oauth_consent_service.take_writer_lock
+
+        async def after_a_demotion():
+            await lock()
+            await OxydeTeamMember.objects.filter(id=member.id).update(role=TeamRole.MEMBER)
+
+        monkeypatch.setattr(oauth_consent_service, "take_writer_lock", after_a_demotion)
+        response = await self._approve(client, pending, auth_headers2, team_id=test_team.id, agent_id=made["id"])
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"]["error_code"] == "agent_not_allowed"
+        assert await OxydeAuthToken.objects.filter(kind=TokenKind.AUTH_CODE).count() == 0
+
     async def test_team_and_project_must_be_the_viewers(self, client, pending, auth_headers, test_team):
         other = await OxydeTeam.objects.create(name="Other", key="OTH")
         assert (await self._approve(client, pending, auth_headers, team_id=other.id)).status_code == 403
