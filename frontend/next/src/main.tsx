@@ -10,7 +10,7 @@ import { Cap } from './parts';
 import { asked, hints, KEYS, press, setSheet, sheet } from './keys';
 import { goTo, inside, jump, place, PLACES, setInside, tidy, viewing, type Place } from './nav';
 import { asks, byIdentifier, data, loaded, note, online, open, project, start, tell, undo } from './store';
-import { openBox, box } from './box';
+import { box, setText, text } from './box';
 import { writing } from './writing';
 
 document.documentElement.dataset.theme = localStorage.getItem('next_theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
@@ -39,7 +39,7 @@ function Top() {
 function Bottom() {
   return (
     <footer class="bottom">
-      <p classList={{ bad: note()?.bad }}><Show when={online()} fallback="Can’t reach the server. Trying again…"><span>{note()?.text}</span><Show when={note()?.undo}><button class="hint" onClick={undo}><Cap k="z" /> undo</button></Show></Show></p>
+      <p classList={{ bad: note()?.bad, old: note()?.old }}><Show when={online()} fallback="Can’t reach the server. Trying again…"><span>{note()?.text}</span><Show when={note()?.undo}><button class="hint" onClick={undo}><Cap k="z" /> undo</button></Show></Show></p>
       <div><Show when={!box() && !writing()}><For each={hints()}>{(k) => <button class="hint" classList={{ answer: asked() && k.group === 'Answer' }} onClick={k.run}><Cap k={k.cap} /> {k.hint}</button>}</For></Show><button class="hint" onClick={() => setSheet(!sheet())}><Cap k="?" /></button></div>
     </footer>
   );
@@ -76,9 +76,16 @@ function App() {
     }));
   });
   createEffect(on(loaded, () => { if (state() === 'ready') tidy(); }));
+  // Hands are faster than a cold start: keys pressed while it loads wait, then happen in order.
+  const early: KeyboardEvent[] = [];
+  const key = (e: KeyboardEvent) => {
+    if (state() === 'ready') press(e);
+    else if (state() === 'loading' && !e.ctrlKey && !e.metaKey && !e.altKey) { early.push(e); e.preventDefault(); }
+  };
+  createEffect(() => { if (state() === 'ready') queueMicrotask(() => { for (const e of early.splice(0)) if (!box() && !writing()) press(e); else if (box() && e.key.length === 1) setText(text() + e.key); }); });
   const pop = () => { if (/-\d+$/.test(path())) void visit(); else { setInside(false); if (PLACES.some(([x]) => x === path()) && path() !== place()) goTo(path() as Place); } };
-  addEventListener('keydown', press); addEventListener('popstate', pop);
-  onCleanup(() => { removeEventListener('keydown', press); removeEventListener('popstate', pop); });
+  addEventListener('keydown', key); addEventListener('popstate', pop);
+  onCleanup(() => { removeEventListener('keydown', key); removeEventListener('popstate', pop); });
   return (
     <Switch fallback={<p class="signin">{state()}</p>}>
       <Match when={state() === 'signin'}><SignIn /></Match>
@@ -88,4 +95,3 @@ function App() {
   );
 }
 render(() => (token() ? <App /> : <SignIn />), document.body);
-void openBox;

@@ -37,10 +37,10 @@ export const source = (): Source => ({
 });
 
 /* ---- What just happened: one line, in one place ---- */
-export interface Note { text: string; bad?: boolean; undo?: boolean }
+export interface Note { text: string; bad?: boolean; undo?: boolean; old?: boolean }
 export const [note, putNote] = createSignal<Note | null>(null);
 let fade = 0;
-const setNote = (n: Note) => { clearTimeout(fade); fade = window.setTimeout(() => putNote(null), n.bad ? 20000 : 10000); putNote(n); };
+const setNote = (n: Note) => { clearTimeout(fade); fade = window.setTimeout(() => putNote(n.undo ? { ...n, old: true } : null), n.bad ? 20000 : 10000); putNote(n); };
 export const tell = (text: string, bad = false) => setNote({ text, bad });
 
 /* ---- Loading ---- */
@@ -157,7 +157,7 @@ export function asks(): Ask[] {
     const path = (kind: string) => top.actions.find((a) => a.kind === kind)?.path;
     return {
       id, issue_id: top.issue_id, entries, kind: top.kind, who: top.source_user_name, whoId: top.source_user_id, verb: VERB[top.kind] ?? 'told you',
-      text: top.body ?? (top.issue_id ? null : top.title), at: top.created_at, approve: path('approve'), reject: path('reject'),
+      text: top.body && top.body !== top.issue_title ? top.body : top.issue_id ? null : top.title, at: top.created_at, approve: path('approve'), reject: path('reject'),
       ritual: top.ritual_name ?? undefined, needsYou: place(top.kind) < 99,
     };
   }).sort((a, b) => place(a.kind) - place(b.kind) || b.at.localeCompare(a.at));
@@ -335,7 +335,7 @@ export function decide(a: Ask, yes: boolean, why?: string, back?: () => void) {
       : all.filter((x) => x.id !== line));
   });
   hold({
-    issue: a.issue_id, text: yes ? `${titleOf(a)} approved` : `${titleOf(a)} sent back to ${a.who}`, show: () => mark(true), hide: () => { mark(undefined); back?.(); },
+    issue: a.issue_id, text: yes ? `${titleOf(a)} approved. ${a.who ?? 'Its owner'} can finish it now` : `${titleOf(a)} sent back to ${a.who}`, show: () => mark(true), hide: () => { mark(undefined); back?.(); },
     send: () => call('POST', (yes ? a.approve : a.reject)!, why ? { note: why } : {}), after: () => { void archive(a).catch(() => {}); wayLater(); if (id) reopen(id); },
   });
 }

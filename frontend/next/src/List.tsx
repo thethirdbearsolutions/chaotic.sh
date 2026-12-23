@@ -1,7 +1,7 @@
 // The left: where you are.
 import { createEffect, createMemo, createSignal, For, on, onMount, Show } from 'solid-js';
-import { askMap, cursor, goIn, goTo, ids, inside, lines, moved, narrow, picked, pickedIds, place, setInside, setNarrow, step, to, togglePick } from './nav';
-import { openBox } from './box';
+import { askMap, cursor, goIn, groups, goTo, ids, inside, lines, moved, narrow, picked, pickedIds, place, setInside, setNarrow, step, to, togglePick } from './nav';
+import { openBox, valueOf } from './box';
 import { data, decided, inProject, inTheWayOf, person, project, sprintNow } from './store';
 import { ago, Cap, Face, PriorityIcon, Row, StatusIcon } from './parts';
 import type { Ask } from './types';
@@ -18,11 +18,13 @@ function AskRow(p: { a: Ask }) {
 }
 export function IssueRow(p: { id: string; part?: string; on?: boolean; pick?: boolean; press: () => void; enter?: () => void }) {
   const i = () => data.issues[p.id];
+  // Rows stay put when they change, so one that belongs under another heading says so.
+  const now = () => { const g = p.pick && place() === 'issues' ? groups().find((x) => x.ids.includes(p.id))?.name : undefined, s = valueOf(i(), 'status'); return g && g !== s && g !== 'Says it inside' ? s : undefined; };
   return (
     <Show when={i()}>
       <Row on={p.on} part={p.part} picked={!!picked[p.id]} quiet={!isOpen(i().status)} id={i().identifier} title={i().title}
         lead={<><PriorityIcon p={i().priority} /><StatusIcon s={i().status} /></>}
-        tail={<><Show when={isOpen(i().status) && decided[p.id] ? decided[p.id] : place() === 'sprint' ? inTheWayOf(i()) : data.blocked[p.id] && isOpen(i().status) && 'blocked'}>{(why) => <em classList={{ good: why() === 'approved' }}>{why()}</em>}</Show><Show when={i().estimate != null}><span class="pts">{i().estimate}</span></Show><Face id={i().assignee_id} /></>}
+        tail={<><Show when={now()}><span>now {now()}</span></Show><Show when={isOpen(i().status) && decided[p.id] ? decided[p.id] : place() === 'sprint' ? inTheWayOf(i()) : data.blocked[p.id] && isOpen(i().status) && 'blocked'}>{(why) => <em classList={{ good: why() === 'approved' }}>{why()}</em>}</Show><Show when={i().estimate != null}><span class="pts">{i().estimate}</span></Show><Face id={i().assignee_id} /></>}
         onPick={p.pick ? (e) => { if (e.shiftKey) { const all = ids(), a = all.indexOf(cursor()), b = all.indexOf(p.id); all.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => !picked[x] && togglePick(x)); } else togglePick(p.id); to(p.id); } : undefined}
         onPress={p.press} onEnter={p.enter} onMenu={p.pick ? () => { if (!picked[p.id]) to(p.id); openBox('do'); } : undefined} />
     </Show>

@@ -64,6 +64,7 @@ export function Box() {
           <div class="ends"><button class="hint" onClick={() => boxGo()}><Cap k="↵" /> create</button><button class="hint" onClick={() => boxGo((issue) => startWriting({ kind: 'body', issue }))}><Cap k={`${CTRL}↵`} /> create, and write more</button></div>
         </Show>
         <Show when={box()?.mode === 'find'}>
+          <Show when={!text().trim()}><p class="said">Try <For each={['new', 'mine', 'blocked', 'urgent todo', 'not done nobody']}>{(t) => <button onClick={() => { setText(t); input!.focus(); }}>{t}</button>}</For></p></Show>
           <Show when={text().trim()}>{(() => { const r = () => read(text(), source(), true); return <Said said={r().said} rest={r().rest} lost="search" />; })()}</Show>
           <div class="ends"><span class="n">{ids().length.toLocaleString()} {ids().length === 1 ? 'ticket' : 'tickets'}</span><button class="hint" onClick={closeBox}><Cap k="↵" /> keep</button><button class="hint" onClick={boxOut}><Cap k="Esc" /> never mind</button></div>
         </Show>

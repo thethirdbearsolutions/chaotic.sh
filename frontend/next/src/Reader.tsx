@@ -73,7 +73,10 @@ export function Reader() {
     const t = thread();
     if (!t) return [];
     const quiet = t.activity.filter((a) => DID[a.activity_type]?.(a)).map((a) => ({ at: a.created_at, a, c: undefined }));
-    return [...quiet, ...said(viewing()!).map((c) => ({ at: c.created_at, c, a: undefined }))].sort((x, y) => x.at.localeCompare(y.at));
+    // Changed your mind within a couple of minutes: only where it ended up.
+    const kind = (a: Activity) => a.activity_type.replace('unassigned', 'assigned').replace('unlabeled', 'labeled');
+    const kept = quiet.filter((x, n) => !quiet.slice(n + 1).some((y) => y.a.user_name === x.a.user_name && kind(y.a) === kind(x.a) && kind(x.a) !== 'labeled' && +new Date(y.at) - +new Date(x.at) < 120000));
+    return [...kept, ...said(viewing()!).map((c) => ({ at: c.created_at, c, a: undefined }))].sort((x, y) => x.at.localeCompare(y.at));
   });
   const w = (kind: string) => (writing()?.kind === kind && writing()!.issue === viewing() ? writing()! : undefined);
   return (

@@ -1,6 +1,6 @@
 // The few parts everything is made of: Icon, Face, Cap, Row, Field.
 import { createEffect, For, type JSX, onMount, Show } from 'solid-js';
-import { person } from './store';
+import { data, person } from './store';
 import type { Priority, Status } from './types';
 
 const ring = (inner: JSX.Element, cls: string, dash?: string) => (
@@ -36,7 +36,7 @@ export function PriorityIcon(p: { p: Priority }) {
 /** Someone: round for a person, square for an agent. */
 export function Face(p: { id: string | null; name?: string | null }) {
   const who = () => person(p.id), name = () => who()?.name ?? p.name ?? '';
-  const hue = () => [...name()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const hue = () => (40 + Math.max(0, data.people.findIndex((x) => x.user_id === p.id)) * 137.5) % 360;
   return <span class="face" classList={{ agent: who()?.is_agent, none: !name() }} style={{ '--hue': hue() }} title={name() || 'Nobody'}>{name().slice(0, 1)}</span>;
 }
 export const Cap = (p: { k: string }) => <kbd>{p.k}</kbd>;
