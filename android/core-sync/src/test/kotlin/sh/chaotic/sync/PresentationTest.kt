@@ -30,11 +30,17 @@ class PresentationTest {
             title = "Wren mentioned you in ENG-4",
             issueId = "i4",
             issueTitle = "Weekly report",
-            body = "@ada @grace: which timezone?",
+            body = "@ada: which timezone?",
         )
 
         assertEquals(InboxText("Weekly report", "which timezone?"), InboxText.of(mention))
         assertEquals(InboxText("Weekly report", "@ada"), InboxText.of(mention.copy(body = "@ada")))
+        // With several, dropping one would put its question to the reader.
+        val both = "@bob please merge this. @ada for info"
+        assertEquals(InboxText("Weekly report", both), InboxText.of(mention.copy(body = both)))
+        // What a sprint ritual asks is nowhere else on the phone.
+        val ritual = entry("r", kind = "sprint_ritual").copy(title = "Sign-off needed", body = "Is it good to ship?")
+        assertEquals(InboxText("Sign-off needed", "Is it good to ship?"), InboxText.of(ritual))
         assertEquals(
             InboxText("Plan", "ok?"),
             InboxText.of(mention.copy(issueId = null, issueTitle = null, documentTitle = "Plan", body = "ok?")),

@@ -70,6 +70,7 @@
     <string name="reply_title">Reply on %1$s</string>
     <string name="reply_text">Your reply</string>
     <string name="reply_send">Send</string>
+    <string name="reply_gone">This is no longer in your inbox: it was answered or archived. What you typed is kept here, so you can copy it.</string>
     <string name="approve_title">Approve %1$s?</string>
     <string name="approve_note">Note (optional: the requester gets it)</string>
     <string name="approve_note_kept">Note (kept on the ticket)</string>

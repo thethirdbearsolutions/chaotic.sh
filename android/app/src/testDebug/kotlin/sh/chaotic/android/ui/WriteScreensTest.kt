@@ -1,10 +1,14 @@
 package sh.chaotic.android.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -219,6 +223,42 @@ class WriteScreensTest {
 
         assertEquals(listOf("reply:m1:Eastern"), calls)
         compose.onNodeWithText("Reply on CHT-1600").assertDoesNotExist()
+    }
+
+    /** Archived while the answer was being written, here or on the web: it is kept, and cannot be sent into nothing. */
+    @Test
+    fun aReplyWhoseMentionIsGoneIsKeptAndSaysSo() {
+        val asked = mention.copy(
+            actions = mention.actions + InboxAction(InboxAction.REPLY, "/api/inbox/m1/reply", "required"),
+        )
+        var state by mutableStateOf(HomeState(inbox = InboxSections.of(listOf(asked))))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            ChaoticTheme {
+                HomeContent(
+                    state = state,
+                    nowMillis = now,
+                    onRefresh = {},
+                    onSelectTab = {},
+                    onSelectTeam = {},
+                    onOpen = {},
+                    onSignOut = {},
+                    writes = homeWrites,
+                )
+            }
+        }
+        compose.onNodeWithText("Reply…").performClick()
+        compose.onNodeWithText("Your reply").performTextInput("Eastern")
+        // A rotation, or a visit to the ticket.
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Eastern").assertIsDisplayed()
+
+        state = HomeState(inbox = InboxSections.of(emptyList()))
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Eastern").assertIsDisplayed()
+        compose.onNodeWithText("no longer in your inbox", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
     }
 
     /** The server refuses such an approval without a note, so the swipe asks for one. */

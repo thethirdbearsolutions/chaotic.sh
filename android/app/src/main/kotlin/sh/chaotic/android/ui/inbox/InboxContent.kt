@@ -320,7 +320,15 @@ private fun InboxRow(
                 }
             }
             if (entry.action(InboxAction.REPLY) != null) {
-                TextButton(onClick = onReply, contentPadding = PaddingValues(0.dp)) {
+                val about = stringResource(
+                    R.string.reply_title,
+                    entry.issueIdentifier ?: entry.documentTitle ?: entry.title,
+                )
+                TextButton(
+                    onClick = onReply,
+                    modifier = Modifier.semantics { contentDescription = about },
+                    contentPadding = PaddingValues(0.dp),
+                ) {
                     Text(stringResource(R.string.inbox_reply))
                 }
             }

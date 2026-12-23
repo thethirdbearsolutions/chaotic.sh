@@ -2,6 +2,7 @@ package sh.chaotic.android.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,7 +56,12 @@ private fun SignedInApp(taps: NotificationTaps) {
             }
         }
     }
-    NavHost(navController = navController, startDestination = Destination.Home) {
+    // Every screen ends above the keyboard, so what is typed and its button stay in view.
+    NavHost(
+        navController = navController,
+        startDestination = Destination.Home,
+        modifier = Modifier.imePadding(),
+    ) {
         composable<Destination.Home> {
             HomeScreen(onOpenIssue = { issueId, teamId -> navController.navigate(Destination.Issue(issueId, teamId)) })
         }

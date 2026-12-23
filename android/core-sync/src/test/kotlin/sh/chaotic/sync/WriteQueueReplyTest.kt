@@ -68,6 +68,17 @@ class WriteQueueReplyTest {
         assertEquals(listOf("m1"), store.inbox().map { it.id })
     }
 
+    /** Answered on the web meanwhile: the row goes, the text is kept, and nothing is posted twice. */
+    @Test
+    fun aReplyToAnAnsweredMentionSettlesTheEntryAndKeepsItsText() = runTest {
+        remote.answerWrite = { Remote.HttpError(409, WriteQueue.ALREADY_ARCHIVED, message = "already answered") }
+        assertNotNull(queue.reply(mention, "Eastern", undoMillis = 0))
+        queue.flush()
+
+        assertEquals("Eastern", store.refusals().single().value)
+        assertEquals(emptyList(), store.inbox())
+    }
+
     /** Archiving the row later must not drop a reply that is stuck: it is the person's own words. */
     @Test
     fun anArchiveDoesNotSupersedeAReply() = runTest {

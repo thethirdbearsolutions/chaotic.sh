@@ -35,16 +35,23 @@ data class InboxText(val headline: String, val excerpt: String?) {
 
         /** Kinds whose body a person wrote, or (a gate) asks the reader something. */
         private val TOLD_KINDS =
-            setOf("mention", "review_requested", "gate_pending", "review_approved", "gate_rejected")
+            setOf("mention", "review_requested", "gate_pending", "sprint_ritual", "review_approved", "gate_rejected")
 
-        /** The handles a mention opens with: it reached the reader, so they say nothing more. */
-        private val OPENING_HANDLES = Regex("""^(?:@[\w.-]+[,:]?\s+)+(?=\S)""")
+        private val HANDLE = Regex("""(?<![\w.])@\w""")
+        private val OPENING_HANDLE = Regex("""^@[\w.-]+[,:]?\s+(?=\S)""")
+
+        /**
+         * A mention reached the reader, so the one handle in it is theirs and
+         * says nothing more. With several, who is asked for what is the point.
+         */
+        private fun withoutOwnHandle(text: String) =
+            if (HANDLE.findAll(text).count() == 1) text.replace(OPENING_HANDLE, "") else text
 
         fun of(entry: InboxEntry): InboxText {
             val name = if (entry.issueId != null) entry.issueTitle else entry.documentTitle
             val about = name?.takeIf { entry.kind in ABOUT_KINDS }
             val body = entry.body?.trim()?.takeIf { it.isNotEmpty() && entry.kind in TOLD_KINDS }
-            val excerpt = if (entry.kind == "mention") body?.replace(OPENING_HANDLES, "") else body
+            val excerpt = if (entry.kind == "mention") body?.let(::withoutOwnHandle) else body
             return InboxText(about ?: entry.title, excerpt)
         }
     }

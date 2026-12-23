@@ -510,6 +510,13 @@ class WriteQueue(
         else -> null
     }
 
+    /** A mention archived elsewhere leaves the inbox now, not with the next sync. */
+    private suspend fun CacheStore.dropIfArchived(write: PendingWrite, refused: Remote.HttpError) {
+        val entryId = write.entryId?.takeIf { refused.errorCode == ALREADY_ARCHIVED } ?: return
+        noteDropped(entryId)
+        completeWrite(write.key, WriteEffect.DropEntry(entryId))
+    }
+
     /** Record the server's answer to [write]: done, refused, or to be tried again later. */
     private suspend fun CacheStore.record(write: PendingWrite, result: Remote<Any?>) {
         val hint = (result as? Remote.HttpError)?.takeIf { it.isBusyHint() }?.retryAfterMillis ?: 0
@@ -539,6 +546,7 @@ class WriteQueue(
                     // The entry is settled for good: an earlier decision on it can only be refused too.
                     if (write.kind in DECISIONS && result.settlesEntry()) dropSupersededBy(write)
                     refuseWrite(refusal(write, result))
+                    dropIfArchived(write, result)
                 }
 
             else -> {
@@ -781,8 +789,12 @@ class WriteQueue(
         /** Someone already decided the gate or review: the 409 a decision on a settled entry gets. */
         const val ALREADY_RESOLVED = "ritual_already_resolved"
 
+        /** The mention was answered or archived elsewhere: the 409 a reply to it gets. */
+        const val ALREADY_ARCHIVED = "inbox_entry_archived"
+        private val SETTLED_CODES = setOf(ALREADY_RESOLVED, ALREADY_ARCHIVED)
+
         private fun Remote.HttpError.settlesEntry() =
-            status == HTTP_NOT_FOUND || (status == HTTP_CONFLICT && errorCode == ALREADY_RESOLVED)
+            status == HTTP_NOT_FOUND || (status == HTTP_CONFLICT && errorCode in SETTLED_CODES)
 
         /** Writes whose value the person typed, kept on a refusal (CHT-1683). */
         private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY)
