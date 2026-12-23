@@ -9,6 +9,7 @@ from urllib.parse import quote, unquote, urlencode
 from cli.config import get_api_url, get_token, get_api_key
 from cli import session_identity
 from cli.principals import principal_label
+from cli.web_links import reachable_answer
 from chaotic_mcp_tools.errors import ISSUE_NOT_FOUND_DETAIL
 
 logger = logging.getLogger(__name__)
@@ -581,7 +582,7 @@ class Client:
                     detail=detail,
                 )
 
-            return result
+            return reachable_answer(result, api_url)
 
     def _format_error(self, detail) -> str:
         """Format an API error detail into a user-friendly message."""

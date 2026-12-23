@@ -490,7 +490,7 @@ class TicketRitualsStatusResponse(BaseModel):
     completed_rituals: list[CompletedRitualResponse]
 
 
-class RitualAttestationHistoryItem(HasPrincipals, BaseModel):
+class RitualAttestationHistoryItem(HasPrincipals, HasWebLink, BaseModel):
     """Schema for attestation history response."""
 
     principal_fields: ClassVar[dict[str, str]] = {
@@ -505,6 +505,7 @@ class RitualAttestationHistoryItem(HasPrincipals, BaseModel):
     sprint_name: str | None = None
     issue_id: str | None = None
     issue_identifier: str | None = None
+    url: str | None = None  # the ticket's page in the web app (CHT-1871)
     attested_by_name: str
     attested_at: DateTimeUTC
     note: str | None = None

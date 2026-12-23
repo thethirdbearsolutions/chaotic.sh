@@ -36,6 +36,8 @@ class InboxEntryResponse(HasPrincipals, HasWebLink, BaseModel):
     """An 'awaiting you' entry, with source names filled in for display."""
 
     principal_fields: ClassVar[dict[str, str]] = {"source_user": "source_user_id"}
+    # A document outside the reader's project has no title here (CHT-2394).
+    web_link_requires: ClassVar[dict[str, str]] = {"document_id": "document_title"}
 
     id: str
     recipient_user_id: str

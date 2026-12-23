@@ -510,16 +510,20 @@ the same command:
 
 ### Linking people to a ticket or document
 
-Every ticket and document a tool, the API or `--json` returns carries
-`url`, its page in the web app, and so does every inbox, activity,
-comment and relation row about one (CHT-1871). When you mention a ticket
+Every ticket and document that a tool, the API or `--json` returns
+carries `url`, its page in the web app (CHT-1871). So do rows about one:
+inbox entries, activity, relations, the team's comment feed, pending
+approvals and gates, attestation history and budget transactions, and the
+answer to MCP `issue_comment`. When you mention a ticket
 to a person, make it a link: `[ENG-4](https://chaotic.example.com/issue/ENG-4)`.
 `server_info` has `web_base_url`, for a link you have to build yourself:
 `<web_base_url>/issue/<identifier>` or `/document/<id>`.
 
 The address starts with the server's `APP_BASE_URL`, which defaults to
 `http://localhost:24267`: set it to where people reach the server, or the
-links only work on the machine it runs on.
+links only work on the machine it runs on. Until then `server_info` has
+`web_base_url_is_local: true`, and the CLI (its `--json` and `chaotic mcp`
+too) puts the links on the address it reached the server at instead.
 
 ### Toolset
 

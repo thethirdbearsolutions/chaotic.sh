@@ -47,6 +47,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param sprintName 
  * @param issueId 
  * @param issueIdentifier 
+ * @param url 
  * @param note 
  * @param approvedByName 
  * @param approvedAt 
@@ -94,6 +95,9 @@ data class RitualAttestationHistoryItem (
 
     @SerialName(value = "issue_identifier")
     val issueIdentifier: kotlin.String? = null,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @SerialName(value = "note")
     val note: kotlin.String? = null,

@@ -11932,6 +11932,17 @@
             "type": "string",
             "title": "Issue Title"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "sprint_name": {
             "type": "string",
             "title": "Sprint Name"
@@ -17218,6 +17229,17 @@
             ],
             "title": "Issue Title"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "project_id": {
             "anyOf": [
               {
@@ -18733,6 +18755,17 @@
               }
             ],
             "title": "Issue Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "attested_by_name": {
             "type": "string",

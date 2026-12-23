@@ -65,6 +65,17 @@ def mock_client_request():
         yield mock_http_client
 
 
+def test_an_answers_links_are_on_the_address_reached():
+    """CHT-1871: for every command, --json and the stdio MCP server."""
+    with patch("cli.client.httpx.Client") as mock_httpx, \
+         patch("cli.client.get_api_url", return_value="https://tracker.example.com/api"), \
+         patch("cli.client.get_api_key", return_value="test-key"):
+        http = _MethodDispatchMock()
+        http.method_response = MockResponse(200, {"url": "http://localhost:24267/issue/ENG-4"})
+        mock_httpx.return_value.__enter__.return_value = http
+        assert Client()._request("GET", "/issues/1") == {"url": "https://tracker.example.com/issue/ENG-4"}
+
+
 class TestTicketRitualsErrorParsing:
     """Tests for parsing ticket ritual error responses."""
 

@@ -786,6 +786,8 @@ async def issue_comment(
 ) -> dict:
     """Add a comment to an issue, optionally assigning it in the same call.
 
+    `url` is the issue's page, for telling a person where you replied.
+
     An @handle that reached nobody (unknown, or ambiguous: it names
     several principals) is reported back in `warnings`, an ambiguous one
     with the unique handles to use instead (absent otherwise).
@@ -887,6 +889,8 @@ async def issue_comment(
         comment = {k: v for k, v in comment.items() if k != "warnings"}
     if uploaded:
         comment = {**comment, "attachments": uploaded}
+    if iss.get("url"):
+        comment = {**comment, "url": iss["url"]}
     # Assigning it to whoever holds it changes nothing, so nobody is told
     # (CHT-2146). Not worth saying about yourself.
     if assign_to and iss.get("assignee_id") == assignee_id != comment.get("author_id"):
