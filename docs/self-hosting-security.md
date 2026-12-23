@@ -385,14 +385,17 @@ invitee reads, and revoke an invitation that may have leaked
 (`DELETE /api/teams/{team_id}/invitations/{id}`). If you run a
 multi-user server where that is not good enough, configure SMTP.
 
-**When the sender goes.** An invitation is the team's, not its sender's:
-removing the admin who sent it from the team, or deactivating them,
-leaves it pending, and so does deleting their account for a member
-invitation (CHT-1504). Deleting an account (a person's or an agent's)
-voids the admin and owner invitations it sent, and an owner invitation
-is refused at acceptance unless its sender is still an owner (CHT-1868).
-After removing or deactivating an admin you no longer trust, review the
-team's pending invitations and revoke what they sent.
+**When the sender goes.** A member invitation is the team's, not its
+sender's: it stays pending when they are removed, made a plain member or
+deactivated, or their account is deleted (CHT-1504). The admin and owner
+invitations they sent are voided when they are removed from the team or
+made a plain member (CHT-2374), or their account (a person's or an
+agent's) is deleted. An admin invitation is also refused at acceptance
+unless its sender is still an admin or owner with an active account, and
+an owner invitation unless its sender is still an owner (CHT-1868), so
+one sent by someone deactivated, or demoted before you upgraded, gives
+nothing. After removing or deactivating an admin you no longer trust,
+review the member invitations they sent and revoke those you don't want.
 
 **Where the link points.** Invitation links are
 `<APP_BASE_URL>/invite/<token>`. With SMTP they are emailed; without it

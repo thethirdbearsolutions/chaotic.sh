@@ -38,7 +38,7 @@ from app.services.credential_events import revoking
 from app.services import presence
 from app.services.mention_handles import MentionDirectory
 from app.services.team_service import (
-    LastOwnerError, MembershipChanged, NotAnOwnerCandidate, OwnerInvitationRefused, TeamService,
+    LastOwnerError, MembershipChanged, NotAnOwnerCandidate, InvitationRefused, TeamService,
 )
 from app.services.user_service import UserService
 from app.services.email_service import EmailService
@@ -779,7 +779,10 @@ async def create_invitation(
             },
         )
 
-    invitation = await team_service.create_invitation(team, invitation_in, current_user)
+    try:
+        invitation = await team_service.create_invitation(team, invitation_in, current_user)
+    except MembershipChanged:
+        raise _membership_changed() from None
 
     # CHT-1251: the invitation token is otherwise undeliverable without DB
     # access (TeamInvitationResponse deliberately omits it) -- email the
@@ -951,6 +954,8 @@ async def accept_invitation(
     when its sender is no longer an owner of the team; that refusal
     also voids it (CHT-1868), so the link then gets the 404 and the
     address can be invited again.
+    An admin invitation is refused, and voided, the same way when its
+    sender is no longer an active admin or owner (CHT-2374).
 
     A join that moves an @handle (the newcomer's name shares it) writes
     an inbox entry to whoever lost it (an agent's owner too), and to the
@@ -1023,7 +1028,7 @@ async def accept_invitation(
         watch = await HandleWatch.start([await team_service.get_by_id(invitation.team_id)])
         try:
             member = await team_service.accept_invitation(invitation, current_user)
-        except OwnerInvitationRefused as e:
+        except InvitationRefused as e:
             # Caught inside: the invitation it voided must commit.
             refused, member = e, None
         if member is not None:
