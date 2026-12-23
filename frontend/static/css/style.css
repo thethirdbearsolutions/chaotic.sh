@@ -11486,6 +11486,8 @@ body.theme-light {
     color: var(--text-secondary);
     padding: 4px 8px;
 }
+/* Set off from the facts: it is something you do (CHT-2145). */
+#issue-detail-view .reassign-back-btn { margin: 4px 0 4px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #issue-detail-view .issue-state .property-row:first-child .property-value { color: var(--text-primary); font-weight: 500; }
 
 /* Waiting on you: one flat callout; the evidence is a quote, not a box. */

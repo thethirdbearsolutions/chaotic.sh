@@ -28,6 +28,8 @@ import { renderApprovalActions } from './components/approval-actions.js';
 import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
 import { loadLimboStatus } from './sprints.js';
 import { stripMarkdown } from './plain-text.js';
+import { getCommentDraft, setCommentDraft } from './storage.js';
+import { openReassignBackDialog, commentAndReassign, forgetPostedComment, resetReassignBack } from './reassign-back.js';
 
 const KIND_LABELS = {
     gate_pending: 'Gate pending',
@@ -57,10 +59,6 @@ let pendingLoadIntent = null;
 // Entries whose "Reassign back" PATCH is in flight: a second press is ignored
 // rather than sending a second PATCH (and a second notification).
 const reassignInFlight = new Set();
-// entryId -> the comment text already posted for a reassign whose PATCH then
-// failed (CHT-2029). Retrying with the same text reassigns without posting
-// the comment a second time.
-const reassignCommentPosted = new Map();
 
 // The kinds an entry waits on a human decision for (CHT-2031): its row
 // loads the ritual's live state when opened and can be decided in place.
@@ -246,7 +244,7 @@ export function resetInboxLocalState() {
     resolvedTruncated = false;
     inboxDialog = null;
     kindFilter = 'all';
-    reassignCommentPosted.clear();
+    resetReassignBack();
     surface = { id: INBOX_SURFACE };
 }
 
@@ -700,7 +698,7 @@ export async function archiveInboxEntry(entryId) {
     const alreadyArchived = !!entry.archived_at;
 
     if (expandedEntryId === entryId) expandedEntryId = null; // it's leaving the list
-    reassignCommentPosted.delete(entryId); // review finding 5
+    forgetPostedComment(entryId); // review finding 5
     decisionDetails.delete(entryId); // PR #532 review
     asksOpen.delete(entryId);
     archivedLocally.set(entryId, null); // until the server confirms (CHT-1514)
@@ -848,86 +846,27 @@ export function openReassignInboxDialog(entryId) {
     if (!entry || !entry.issue_id || !entry.source_user_id || isInboxEntrySettled(entry)) return;
     const back = entry.source_user_name || 'sender';
     const ref = entry.issue_identifier || 'this ticket';
-    // A comment already posted for a reassign whose PATCH failed (review
-    // finding 2): shown again so a retry reassigns without a second comment.
-    const posted = reassignCommentPosted.get(entryId) || '';
-    const help = posted
-        ? `Already posted on ${escapeHtml(ref)}. Submitting reassigns it to ${escapeHtml(back)} without posting it again, unless you change it.`
-        : `Posted on ${escapeHtml(ref)} before it is reassigned, so ${escapeHtml(back)} knows why.`;
-    document.getElementById('modal-title').textContent = `Reassign ${ref} back to ${back}`;
-    document.getElementById('modal-content').innerHTML = `
-        <form id="inbox-reassign-form" class="inbox-reassign-form" data-entry-id="${escapeAttr(entryId)}" novalidate>
-            <div class="form-group">
-                <label for="inbox-reassign-comment">Comment for ${escapeHtml(back)}</label>
-                <textarea id="inbox-reassign-comment" rows="4" required
-                    aria-describedby="inbox-reassign-help"
-                    placeholder="Why is this coming back, and what should happen next?">${escapeHtml(posted)}</textarea>
-                <p class="form-help" id="inbox-reassign-help">${help}</p>
-                <p class="form-error hidden" id="inbox-reassign-error" role="alert">Add a comment first.</p>
-            </div>
-            <div class="inbox-reassign-actions">
-                <button type="button" class="btn btn-secondary" data-action="close-inbox-reassign">Cancel</button>
-                <button type="submit" class="btn btn-primary" id="inbox-reassign-submit">Comment and reassign</button>
-            </div>
-        </form>
-    `;
-    const form = document.getElementById('inbox-reassign-form');
-    const textarea = document.getElementById('inbox-reassign-comment');
-    const error = document.getElementById('inbox-reassign-error');
-    textarea.addEventListener('input', () => {
-        if (textarea.value.trim()) error.classList.add('hidden');
-    });
-    textarea.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', { cancelable: true }));
-        }
-    });
-    // Ctrl/Cmd+Enter submits even while the button is disabled, so the
-    // dialog keeps its own flag (review finding 3).
-    let submitting = false;
-    form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        if (submitting) return;
-        if (!getInboxEntries().some(x => x.id === entryId)) {
+    openReassignBackDialog({
+        key: entryId, ref, back,
+        stillThere: () => {
+            if (getInboxEntries().some(x => x.id === entryId)) return true;
             // Archived elsewhere or dropped by a refresh (review finding 4).
             showToast(`That inbox item is gone, so ${ref} was not reassigned.`, 'warning');
-            if (form.isConnected) closeModal();
-            return;
-        }
-        const comment = textarea.value.trim();
-        if (!comment) {
-            error.classList.remove('hidden');
-            textarea.focus();
-            return;
-        }
-        const submit = document.getElementById('inbox-reassign-submit');
-        submitting = true;
-        if (submit) submit.disabled = true;
-        const ok = await reassignInboxEntry(entryId, comment);
-        submitting = false;
-        // Close only our own dialog: it may have been dismissed mid-flight
-        // and another modal opened in its place (review finding 1).
-        const ours = form.isConnected && isModalOpen();
-        if (ok) {
-            if (ours) {
-                closeModal();
-                // Its trigger button left with the archived row: focus the
-                // row that took its place.
-                if (!document.activeElement || document.activeElement === document.body) {
-                    const row = document.querySelector(`#${surface.id} .inbox-row.keyboard-selected`);
-                    row?.querySelector('.inbox-row-toggle')?.focus({ preventScroll: true });
-                }
+            return false;
+        },
+        submit: comment => reassignInboxEntry(entryId, comment),
+        done: (ours) => {
+            // Its trigger button left with the archived row: focus the
+            // row that took its place.
+            if (ours && (!document.activeElement || document.activeElement === document.body)) {
+                const row = document.querySelector(`#${surface.id} .inbox-row.keyboard-selected`);
+                row?.querySelector('.inbox-row-toggle')?.focus({ preventScroll: true });
             }
-        } else if (isInboxEntrySettled(getInboxEntries().find(e => e.id === entryId) || entry)) {
-            // Settled while it was open: nothing to retry (CHT-1942).
-            if (ours) closeModal();
-        } else if (submit && submit.isConnected) {
-            submit.disabled = false;
-        }
-        flushSettledAfterOwnActions();
+        },
+        // Settled while it was open: nothing to retry (CHT-1942).
+        moot: () => isInboxEntrySettled(getInboxEntries().find(e => e.id === entryId) || entry),
+        settled: flushSettledAfterOwnActions,
     });
-    showModal();
     trackDialog(entryId);
 }
 
@@ -959,38 +898,77 @@ export async function reassignInboxEntry(entryId, comment) {
     const ref = entry.issue_identifier || 'issue';
     reassignInFlight.add(entryId);
     setReassignBusy(entryId, true);
-    const fail = (what, e) => {
-        reassignInFlight.delete(entryId);
+    // Reassign before archive (PR #260 review): archive PERSISTS
+    // server-side (CHT-1316), so archiving first would orphan the entry if
+    // the reassign failed. On failure the entry stays, to be retried.
+    const ok = await commentAndReassign({
+        key: entryId, issueId: entry.issue_id, ref, userId: entry.source_user_id, back, text,
+    });
+    reassignInFlight.delete(entryId);
+    if (!ok) {
         setReassignBusy(entryId, false);
-        showApiError(what, e);
         flushSettledAfterOwnActions();
         return false;
-    };
-    if (reassignCommentPosted.get(entryId) !== text) {
-        let created;
-        try {
-            created = await api.createComment(entry.issue_id, text);
-        } catch (e) {
-            return fail(`comment on ${ref}`, e);
-        }
-        reassignCommentPosted.set(entryId, text);
-        // @handles in the comment that reached nobody (CHT-1743)
-        showMentionWarnings(created);
     }
-    // PATCH before archive (PR #260 review): archive now PERSISTS
-    // server-side (CHT-1316), so an optimistic archive-then-PATCH would
-    // silently orphan the entry if the reassign failed -- the issue stays
-    // assigned to you but the "handle me" item is gone for good. Leave the
-    // entry in place on failure so it can be retried.
-    try {
-        await api.updateIssue(entry.issue_id, { assignee_id: entry.source_user_id });
-    } catch (e) {
-        return fail(`reassign ${ref} back to ${back}`, e);
-    }
-    reassignInFlight.delete(entryId);
-    reassignCommentPosted.delete(entryId);
     archiveInboxEntry(entryId);
     return true;
+}
+
+/**
+ * "Reassign back to ___" on the issue page (CHT-2145): the Inbox's dialog
+ * and request, then the inbox entries saying this ticket was assigned to
+ * you are archived, as reassigning from the Inbox does.
+ * @param {{issueId: string, ref: string, userId: string, back: string}} target
+ */
+export function openReassignIssueDialog({ issueId, ref, userId, back }) {
+    if (!issueId || !userId) return;
+    // A comment begun in the page's box is usually the answer: carry it over.
+    const draft = getCommentDraft(issueId) || '';
+    openReassignBackDialog({
+        key: issueId, ref, back, draft,
+        submit: async (comment) => {
+            if (!await commentAndReassign({ key: issueId, issueId, ref, userId, back, text: comment })) return false;
+            if (draft && getCommentDraft(issueId) === draft) {
+                // Box and draft both, or the refresh below restores one from
+                // the other.
+                setCommentDraft(issueId, null);
+                const box = document.getElementById('new-comment');
+                if (box) box.value = '';
+            }
+            showToast(`${ref} is back with ${back}`, 'success');
+            archiveAssignments(issueId);
+            return true;
+        },
+        done: async (ours) => {
+            await viewIssue(issueId, false, { refresh: true });
+            if (ours && (!document.activeElement || document.activeElement === document.body)) {
+                document.getElementById('issue-state-assignee')?.focus({ preventScroll: true });
+            }
+        },
+    });
+}
+
+/** Archive the entries that say this ticket was assigned to you. */
+async function archiveAssignments(issueId) {
+    const team = getCurrentTeam();
+    if (!team) return;
+    try {
+        const entries = await api.getInbox(team.id, { kinds: ['assignment'], limit: 200 });
+        await Promise.all(entries.filter(e => e.issue_id === issueId && !e.archived_at).map(async (e) => {
+            archivedLocally.set(e.id, null);
+            try {
+                await api.archiveInbox(e.id);
+                confirmArchived(e.id);
+            } catch (err) {
+                archivedLocally.delete(e.id);
+                throw err;
+            }
+        }));
+    } catch (e) {
+        // The ticket is reassigned; a leftover entry can be archived by hand.
+        console.error('Failed to archive the assignment in the inbox:', e);
+    }
+    refreshInboxUnreadCount();
 }
 
 /**
@@ -2032,6 +2010,10 @@ registerActions({
         // this entry is in flight.
         event.preventDefault();
         if (data.entryId) openReassignInboxDialog(data.entryId);
+    },
+    'reassign-issue-back': (event, data) => {
+        if (event.type !== 'click') return;
+        openReassignIssueDialog({ issueId: data.issueId, ref: data.identifier, userId: data.userId, back: data.userName });
     },
     'close-inbox-reassign': (event) => {
         event.preventDefault();

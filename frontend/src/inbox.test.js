@@ -65,6 +65,7 @@ import { api } from './api.js';
 import { showApiError, isModalOpen, showModal, closeModal, showMentionWarnings, showToast } from './ui.js';
 import { viewIssue } from './issue-detail-view.js';
 import { viewDocument } from './documents.js';
+import { getCommentDraft, setCommentDraft } from './storage.js';
 import {
     getCurrentTeam, getInboxEntries, setInboxEntries, getCurrentView,
     getInboxUnreadCount, setInboxUnreadCount, setSelectedInboxIndex,
@@ -834,5 +835,69 @@ describe('Inbox triage list (CHT-1962)', () => {
         getInboxUnreadCount.mockReturnValue(0);
         renderInboxBadge();
         expect(document.getElementById('inbox-header-count').textContent).toBe('');
+    });
+});
+
+describe('reassigning back from the issue page (CHT-2145)', () => {
+    const TARGET = { issueId: 'issue-9', identifier: 'ENG-9', userId: 'a-wren', userName: 'Wren' };
+    const flush = () => new Promise(r => setTimeout(r, 0));
+    const open = () => inboxActions['reassign-issue-back']({ type: 'click' }, TARGET);
+    const send = async (text) => {
+        if (text !== undefined) document.getElementById('inbox-reassign-comment').value = text;
+        document.getElementById('inbox-reassign-form').dispatchEvent(new Event('submit', { cancelable: true }));
+        await flush();
+        await flush();
+    };
+
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div><textarea id="new-comment"></textarea><button id="issue-state-assignee"></button>';
+        localStorage.clear();
+        getCurrentTeam.mockReturnValue({ id: 'team-1' });
+        isModalOpen.mockReturnValue(true);
+        viewIssue.mockResolvedValue('rendered');
+        api.getInbox.mockResolvedValue([{ id: 'e-1', issue_id: 'issue-9' }, { id: 'e-2', issue_id: 'issue-3' }]);
+    });
+    afterEach(() => { isModalOpen.mockReturnValue(false); localStorage.clear(); api.getInbox.mockResolvedValue([]); });
+
+    it('comments, reassigns, clears that ticket from the inbox and refreshes the page', async () => {
+        open();
+        expect(document.getElementById('modal-title').textContent).toBe('Reassign ENG-9 back to Wren');
+        await send('Go with option B');
+        expect(api.createComment).toHaveBeenCalledWith('issue-9', 'Go with option B');
+        expect(api.updateIssue).toHaveBeenCalledWith('issue-9', { assignee_id: 'a-wren' });
+        expect(api.archiveInbox.mock.calls).toEqual([['e-1']]);
+        expect(closeModal).toHaveBeenCalled();
+        expect(viewIssue).toHaveBeenCalledWith('issue-9', false, { refresh: true });
+        expect(document.activeElement.id).toBe('issue-state-assignee');
+    });
+
+    it('starts from the comment already begun on the page, and clears it once sent', async () => {
+        setCommentDraft('issue-9', 'Half an answer');
+        document.getElementById('new-comment').value = 'Half an answer';
+        open();
+        expect(document.getElementById('inbox-reassign-comment').value).toBe('Half an answer');
+        await send();
+        expect(getCommentDraft('issue-9')).toBeFalsy();
+        expect(document.getElementById('new-comment').value).toBe('');
+    });
+
+    it('a failed reassign keeps the draft and the inbox entry, and a retry posts no second comment', async () => {
+        setCommentDraft('issue-9', 'Half an answer');
+        api.updateIssue.mockRejectedValueOnce(new Error('nope'));
+        open();
+        await send();
+        expect(getCommentDraft('issue-9')).toBe('Half an answer');
+        expect(api.archiveInbox).not.toHaveBeenCalled();
+        await send();
+        expect(api.createComment).toHaveBeenCalledTimes(1);
+        expect(api.updateIssue).toHaveBeenCalledTimes(2);
+    });
+
+    it('is still done when the inbox cannot be tidied', async () => {
+        api.getInbox.mockRejectedValue(new Error('down'));
+        open();
+        await send('why');
+        expect(showApiError).not.toHaveBeenCalled();
+        expect(closeModal).toHaveBeenCalled();
     });
 });

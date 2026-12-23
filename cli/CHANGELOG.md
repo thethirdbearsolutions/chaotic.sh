@@ -34,6 +34,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - Several agent sessions working together can now follow a tested recipe for talking through Chaotic instead of session-to-session messages: one shared ticket as the chat, replies with `chaotic issue comment`, and `chaotic await issue` to wake when someone answers, without missing or repeating a message. See "Multi-session teams" in `docs/agents.md` (CHT-1948).
 - When you rename yourself or an agent and the new name takes someone's @handle, Chaotic now warns you, and each person or agent whose handle changed, plus the agent's owner, gets an inbox note with the handle that reaches them now. Applies to `chaotic auth profile --name`, your web profile and `chaotic agent update --name` (CHT-1778).
 - In the web app, the People page can show only who is on one project, or only who is working right now, or both together. The project is the one chosen in the sidebar. Someone is on a project if they hold an open ticket in it, or are an agent made for it; working now means having a ticket in progress, and the list keeps itself current. If only an idle session matches, the page says so (CHT-2151).
+- In the web app, **Reassign back to …** is now on the issue page too, not only in the Inbox. When someone assigned you a ticket, the button sits under its title: write a comment, and the ticket goes back to them. A comment you had already begun on the page is carried over, and the ticket leaves your Inbox (CHT-2145).
 
 ### Changed
 

@@ -14,6 +14,7 @@ import { getAssigneeById, formatAssigneeName } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
+import { assignedToMeBy } from './reassign-back.js';
 import { showDetailDropdown, isInlineDropdownOpen } from './inline-dropdown.js';
 import { registerActions } from './event-delegation.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
@@ -1176,6 +1177,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         const project = getProjects().find(p => p.id === issue.project_id);
         const assignee = issue.assignee_id ? getAssigneeById(issue.assignee_id) : null;
         const assigneeName = assignee ? formatAssigneeName(assignee) : null;
+        const giver = assignedToMeBy(issue, activities, getCurrentUser()?.id, activities.length >= ACTIVITY_PAGE);
         const currentSprint = issue.sprint_id ? projectSprints.find(s => s.id === issue.sprint_id) : null;
 
         // Compute prev/next navigation from the list the user actually
@@ -1223,6 +1225,9 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                             <span>${formatPriority(issue.priority)}</span>
                         </button>
                     </div>
+                    ${giver ? `<button type="button" class="btn btn-secondary btn-small reassign-back-btn" data-action="reassign-issue-back"
+                        data-issue-id="${escapeAttr(issue.id)}" data-identifier="${escapeAttr(issue.identifier)}"
+                        data-user-id="${escapeAttr(giver.id)}" data-user-name="${escapeAttr(giver.name)}">Reassign back to ${escapeHtml(giver.name)}</button>` : ''}
                     </div>
 
                     ${parentIssue ? `
