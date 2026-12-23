@@ -330,8 +330,8 @@ async def test_unlimited_default_then_deleted_planned_sprint_carries_the_budget(
 
 @pytest.mark.asyncio
 async def test_close_with_no_active_sprint_is_logged(db, test_project, test_user, caplog):
-    """If a project with sprints ever has none active, a close is not
-    charged; that must not pass silently."""
+    """If a project with sprints ever has none active, a close opens a new
+    one and is charged to it (CHT-2348); that must not pass silently."""
     await OxydeSprint.objects.create(
         project_id=test_project.id, name="Done", status=SprintStatus.COMPLETED, budget=5,
     )
@@ -344,10 +344,11 @@ async def test_close_with_no_active_sprint_is_logged(db, test_project, test_user
         await IssueService()._deduct_from_sprint_budget(issue, test_user.id)
 
     assert any(
-        "no active one" in r.getMessage() and "without a budget charge" in r.getMessage()
+        "no active one" in r.getMessage() and "charged to a new one" in r.getMessage()
         for r in caplog.records
     )
-    assert await OxydeBudgetTransaction.objects.filter(issue_id=issue.id).count() == 0
+    [charge] = await OxydeBudgetTransaction.objects.filter(issue_id=issue.id).all()
+    assert (await OxydeSprint.objects.get(id=charge.sprint_id)).status == SprintStatus.ACTIVE
 
 
 @pytest.mark.asyncio
