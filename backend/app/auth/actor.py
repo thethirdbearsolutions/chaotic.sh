@@ -70,7 +70,7 @@ class ActorContext:
         A project-scoped agent's project, by the one rule for that
         (``confined_project_id``). An OAuth session's own project scope
         is not enforced yet and not reported here (CHT-1575)."""
-        from app.api.deps import confined_project_id  # deps imports this module
+        from app.auth.reach import confined_project_id
 
         project_id = confined_project_id(self.effective)
         return (project_id,) if project_id else None

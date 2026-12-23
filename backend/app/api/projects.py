@@ -7,6 +7,7 @@ from app.api.deps import (
     is_eligible_project_member, is_project_scoped_agent,
 )
 from app.api.visibility import team_hidden, visible_project, team_data_refused
+from app.auth.reach import projects_in_reach
 from app.schemas.project import ProjectCreate, ProjectUpdate, ProjectResponse
 from app.services.project_service import GATE_SETTINGS, ProjectChangedError, UnknownLabelError, ProjectService
 from app.services.team_service import TeamService
@@ -114,22 +115,15 @@ async def list_projects(
     Not directly routed here (CHT-1223): canonical route is the
     path-nested ``GET /teams/{team_id}/projects`` in nested.py.
     """
-    project_service = ProjectService()
-
     if is_project_scoped_agent(current_user):
-        # A project-scoped agent sees its team's project list confined to
-        # its own project, so a key or name resolves the way it does for
-        # everyone else (CHT-1780).
+        # It sees the list confined to its own project, so a key or name
+        # resolves the way it does for everyone else (CHT-1780).
         if not await is_in_team_directory(current_user, team_id):
             raise team_hidden()
-        own = await project_service.get_by_id(current_user.agent_project_id)
-        confined = [own] if own and own.team_id == team_id else []
-        return [ProjectResponse.model_validate(project) for project in confined[skip:skip + limit]]
-
-    if not await can_read_team_data(current_user, team_id):
+    elif not await can_read_team_data(current_user, team_id):
         raise await team_data_refused(current_user, team_id)
 
-    projects = await project_service.list_by_team(team_id, skip, limit)
+    projects = await projects_in_reach(current_user, team_id, skip, limit)
     return [ProjectResponse.model_validate(project) for project in projects]
 
 

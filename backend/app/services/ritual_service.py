@@ -251,7 +251,7 @@ class RitualService:
         since a project-scoped agent sees neither a sibling project's
         documents nor the team-level ones (CHT-1780), and the replies
         below name the document's title."""
-        from app.api.deps import can_access_document
+        from app.auth.reach import can_access_document
 
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return user is not None and await can_access_document(user, document)

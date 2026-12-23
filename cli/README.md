@@ -163,8 +163,9 @@ timeout. If it got no answer after it was sent (a timeout, a dropped
 connection, a proxy's 502, 503 or 504), the CLI sends it again with the
 same key, up to 3 attempts,
 on the routes where the server does a keyed write at most once: creating
-an issue, updating one (status, assignee, parent, ...), commenting, and
-the inbox and ritual actions. Other writes are resent only when they
+an issue, updating one (status, assignee, parent, ...), commenting on an
+issue or a document, attaching a file, closing a sprint, and the inbox
+and ritual actions. Other writes are resent only when they
 never reached the server. A write still without an answer exits 1 with
 `write_outcome_unknown`: **it may have landed, so check before retrying**
 (`chaotic issue view`), rather than sending it again blind. A write

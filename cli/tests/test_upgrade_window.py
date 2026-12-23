@@ -531,3 +531,24 @@ class TestInterruptReviewFixes:
         assert "Interrupted again" not in out
         m["resync_checkout"].assert_called_once()
         m["start_service"].assert_called_once()
+
+
+class TestTheWayBackSaysWhatWentWrong:
+    """CHT-1390: these ends used to say nothing about it."""
+
+    def test_when_the_old_code_cannot_be_checked_out_either(self):
+        result, m = _upgrade(checkout_version=dict(return_value=(False, "disk full")))
+
+        assert result.exit_code == 1
+        assert "Could not check out the previous commit" in _flat(result.output)
+        m["start_service"].assert_called_once()
+
+    def test_when_nothing_was_changed_but_the_server_does_not_start_again(self, tmp_path):
+        db = tmp_path / "chaotic.db"
+        db.write_bytes(b"")
+        result, m = _upgrade(args=(), DATABASE_PATH=dict(new=db), start_service=dict(return_value=False),
+                             create_backup=dict(side_effect=system.BackupError("no room")))
+
+        assert result.exit_code == 1
+        assert "Nothing was changed." in _flat(result.output) and "CRITICAL" in result.output
+        m["checkout_version"].assert_not_called()
