@@ -81,6 +81,7 @@ def _roll_back(
     port: int | None = None, host: str = "127.0.0.1", was_running: bool = True,
     service_update: _system.ServiceFileUpdate | None = None,
     cli: str = "unchanged",
+    begun: list[str] | None = None,
 ) -> None:
     """Undo a failed upgrade: stop whatever is running, restore the previous
     checkout, the previous service file (if the upgrade rewrote it) and (if
@@ -108,7 +109,6 @@ def _roll_back(
         service_update = upgrade_journal.service_file_update(upgrade_journal.read()) or service_update
     before = upgrade_journal.read()
     upgrade_journal.phase(upgrade_journal.ROLLING_BACK)
-    whole = True
     # A stop still in progress reads as "not active" and uvicorn closes its
     # listener on SIGTERM, so neither database_in_use() nor the port proves
     # the dying process has let go of the database. Restore only after a
@@ -127,51 +127,10 @@ def _roll_back(
         checkout_failed = not checked_out
         if checkout_failed:
             _say_checkout_failed(current_commit, err)
-    if service_update is not None and (service_update.status == "updated" or service_update.socket_change):
-        if checkout_failed:
-            # Like the database below: the new code is what will run, so
-            # it keeps the unit the upgrade wrote for it.
-            console.print(
-                f"[red]NOT restoring the previous service file: the checkout is still on the new code. "
-                f"It is at {esc(service_update.backup)}.[/red]"
-            )
-        elif ops.service.restore_service_file(service_update):
-            console.print(f"Restored the previous service file from {esc(service_update.backup)}.")
-        else:
-            whole = False
-            console.print(
-                f"[red]Could not restore the previous service file; it is at {esc(service_update.backup)}.[/red]"
-            )
-    restored = backup_path is None
-    if backup_path:
-        if checkout_failed:
-            console.print("[red]NOT restoring the database backup: the checkout is still on the new code, which "
-                          "would refuse the old database.[/red]")
-            _say_how_to_finish(current_commit, backup_path)
-        elif ops.db.database_in_use(port, host):
-            console.print(
-                f"[red]NOT restoring the database backup: something is still running against it"
-                f"{esc(f' (port {port} is in use)' if port is not None else '')}. Stop it first.[/red]"
-            )
-            _say_how_to_finish(None, backup_path)
-        elif not (stopped and state in _system._STOPPED_STATES):
-            console.print(
-                f"[red]NOT restoring the database backup: the server did not stop cleanly "
-                f"(service state '{esc(state)}'), so it may still have the database open. Stop it first.[/red]"
-            )
-            _say_how_to_finish(None, backup_path)
-        elif not _keep_what_is_replaced(ops):
-            pass  # it said why, and what to do
-        else:
-            try:
-                restored = ops.db.restore_backup(backup_path, port=port, host=host)
-            except Exception as e:  # noqa: BLE001 -- the old code must still be restarted
-                console.print(f"[red]{escape(f'{type(e).__name__}: {e}')}[/red]")
-                restored = False
-            if not restored:
-                console.print("[red]The database backup was not put back. If something still has the database "
-                              "open, stop it first.[/red]")
-                _say_how_to_finish(None, backup_path)
+    whole = _put_service_file_back(ops, service_update, checkout_failed)
+    settled = stopped and state in _system._STOPPED_STATES
+    restored = backup_path is None or _put_database_back(
+        ops, backup_path, port, host, current_commit if checkout_failed else None, None if settled else state)
     if checked_out:
         whole = _resync_for_rollback(ops, current_commit, cli, abandoned_commit) and whole
     complete = checked_out and restored and whole
@@ -182,6 +141,8 @@ def _roll_back(
             "[yellow]The server was not running before this upgrade; starting the previous "
             "version anyway so it is not left down.[/yellow]"
         )
+    if begun is not None:
+        begun.append(START)  # from here on it may be up, all back or not
     if not ops.service.start_service():
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
     else:
@@ -195,6 +156,65 @@ def _roll_back(
     if complete and (answering or (before is not None and (
             before.phase == upgrade_journal.ROLLED_BACK or before.earlier))):
         upgrade_journal.end(undone=True)
+
+
+def _put_service_file_back(ops: ServerOps, service_update: _system.ServiceFileUpdate | None, checkout_failed: bool) -> bool:
+    """If the upgrade rewrote it. False if it could not be put back."""
+    if service_update is not None and (service_update.status == "updated" or service_update.socket_change):
+        if checkout_failed:
+            # Like the database below: the new code is what will run, so
+            # it keeps the unit the upgrade wrote for it.
+            console.print(
+                f"[red]NOT restoring the previous service file: the checkout is still on the new code. "
+                f"It is at {esc(service_update.backup)}.[/red]"
+            )
+        elif ops.service.restore_service_file(service_update):
+            console.print(f"Restored the previous service file from {esc(service_update.backup)}.")
+        else:
+            console.print(
+                f"[red]Could not restore the previous service file; it is at {esc(service_update.backup)}.[/red]"
+            )
+            return False
+    return True
+
+
+def _put_database_back(ops: ServerOps, backup_path: Path, port: int | None, host: str,
+                       not_checked_out: str | None, not_stopped: str | None) -> bool:
+    """The backup, if that is safe: not under the new code (`not_checked_out`
+    is the commit that could not be put back), nor while something may have
+    the database open (`not_stopped` is the state the service is in). Says
+    why not, and what to do then."""
+    if not_checked_out is not None:
+        console.print("[red]NOT restoring the database backup: the checkout is still on the new code, which "
+                      "would refuse the old database.[/red]")
+        _say_how_to_finish(not_checked_out, backup_path)
+        return False
+    if ops.db.database_in_use(port, host):
+        console.print(
+            f"[red]NOT restoring the database backup: something is still running against it"
+            f"{esc(f' (port {port} is in use)' if port is not None else '')}. Stop it first.[/red]"
+        )
+        _say_how_to_finish(None, backup_path)
+        return False
+    if not_stopped is not None:
+        console.print(
+            f"[red]NOT restoring the database backup: the server did not stop cleanly "
+            f"(service state '{esc(not_stopped)}'), so it may still have the database open. Stop it first.[/red]"
+        )
+        _say_how_to_finish(None, backup_path)
+        return False
+    if not _keep_what_is_replaced(ops):
+        return False  # it said why, and what to do
+    try:
+        restored = ops.db.restore_backup(backup_path, port=port, host=host)
+    except Exception as e:  # noqa: BLE001 -- the old code must still be restarted
+        console.print(f"[red]{escape(f'{type(e).__name__}: {e}')}[/red]")
+        restored = False
+    if not restored:
+        console.print("[red]The database backup was not put back. If something still has the database "
+                      "open, stop it first.[/red]")
+        _say_how_to_finish(None, backup_path)
+    return restored
 
 
 def _keep_what_is_replaced(ops: ServerOps) -> bool:
@@ -355,7 +375,7 @@ class _Window:
                 console.print("Rolling back...")
                 _roll_back(self.ops, self.commit, self.restore, port=self.port, host=self.host,
                            was_running=self.was_running, service_update=self.service_update,
-                           cli=_cli_state(self.progress))
+                           cli=_cli_state(self.progress), begun=self.begun)
         self.going_back = False  # finished: no later "rollback interrupted" (review M3)
 
     def _undo_checkout(self) -> None:
@@ -531,10 +551,11 @@ def _finish_rollback(ops: ServerOps, unfinished: "upgrade_journal.Unfinished", y
     if ops.service.socket_mode_installed() and not ops.service.hold_deploy_gate():
         console.print(f"[red]Another upgrade holds {esc(_system.DEPLOY_GATE)}; wait for it to finish.[/red]")
         raise SystemExit(1)
+    window = _Window(ops, port, host, False, unfinished.from_commit, finishing=True, begun=[STOP])
     try:
         with _hangups_ignored():
             # It may have been used up to here, the wait at the prompt included.
-            was_running = ops.service.is_service_running()
+            window.was_running = ops.service.is_service_running()
             console.print("Stopping the server...")
             stopped = ops.service.stop_service(keep_socket=ops.service.socket_mode_installed())
             if not (stopped and ops.service.deploy_gate_held()):
@@ -545,15 +566,31 @@ def _finish_rollback(ops: ServerOps, unfinished: "upgrade_journal.Unfinished", y
             way_back = upgrade_journal.way_back(ops, unfinished)
             if isinstance(way_back, str):
                 # As it was found: what follows may still end without a change.
-                if was_running:
+                window.stay = (unfinished, way_back)
+                if window.was_running:
                     ops.service.start_service()
                 elif ops.service.deploy_gate_held():
                     ops.service.release_deploy_gate()
                 return
-            _roll_back(ops, way_back.commit, way_back.restore, port=port, host=host, was_running=True)
+            window.was_running = True  # what was killed left it down: start it in any case
+            window.commit, window.backup = way_back.commit, way_back.restore
+            window.begin(MIGRATE)  # as far as it can have got
+            window.unwind()
     except KeyboardInterrupt:
-        console.print("[red]The rollback was interrupted again. Run this command again to finish it.[/red]")
-        raise SystemExit(130)
+        with _hangups_ignored():
+            console.print("\n[yellow]Interrupted.[/yellow]")
+            entry = upgrade_journal.read()
+            if window.stay or START in window.begun or entry is None or entry.phase == upgrade_journal.ROLLED_BACK:
+                _start_after_interrupted_rollback(window)
+                raise SystemExit(130)
+            # Not started, and the gate stays shut: a new version that gets
+            # as far as taking requests is one the backup may not replace
+            # any more (upgrade_journal.way_back).
+            still = "may still be running" if ops.service.is_service_running() else "is stopped"
+            console.print(f"[red]Going back is not finished, and the server {esc(still)}.[/red]\n"
+                          "[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes this. Do not start the server "
+                          "before that: once the new version has run, the old one may not be able to come back.")
+            raise _StaysStopped(130)
     if upgrade_journal.read() is None:
         console.print("The earlier upgrade is undone. To try the new version again, run 'chaotic system upgrade'.")
     raise SystemExit(1)
@@ -566,6 +603,10 @@ def _cli_state(progress: dict) -> str:
     return "partial" if progress.get("cli_reinstall_started") else "unchanged"
 
 
+class _StaysStopped(SystemExit):
+    """An exit that leaves the deploy gate shut: see _finish_rollback."""
+
+
 def _opens_gate_on_handled_exit(func):
     """An upgrade that ends on its own terms (a cancel, a refused backup, a
     rollback) has put the server back as it found it, so it must not leave
@@ -574,15 +615,15 @@ def _opens_gate_on_handled_exit(func):
     covers the ones that exit with the server left as it was. A crash
     mid-window is not a handled exit and keeps the hold; Ctrl-C, a hang-up
     or SIGTERM there is, since the upgrade restarts or rolls back first
-    (CHT-2054)."""
+    (CHT-2054). Only an interrupted repair keeps it shut."""
     import functools
 
     @functools.wraps(func)
     def wrapper(ops, *args, **kwargs):
         try:
             return func(ops, *args, **kwargs)
-        except SystemExit:
-            if ops.service.deploy_gate_held():
+        except SystemExit as e:
+            if ops.service.deploy_gate_held() and not isinstance(e, _StaysStopped):
                 ops.service.release_deploy_gate()
             raise
     return wrapper
