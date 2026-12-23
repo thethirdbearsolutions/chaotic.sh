@@ -45,6 +45,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException, status
 
+from app.services import label_service
 from app.api.deps import (
     can_access_document,
     is_in_team_directory,
@@ -290,9 +291,8 @@ async def can_see_label(user, label) -> bool:
 
 async def visible_label(user, label_id: str, detail: str = "Label not found"):
     """The label, or ``not_found(detail)``."""
-    from app.services.issue_service import IssueService
 
-    label = await IssueService().get_label_by_id(label_id)
+    label = await label_service.get_label_by_id(label_id)
     if not await can_see_label(user, label):
         raise not_found(detail)
     return label

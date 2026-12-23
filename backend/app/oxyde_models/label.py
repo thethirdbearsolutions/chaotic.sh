@@ -15,7 +15,7 @@ class OxydeLabel(Model):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), db_pk=True)
     team_id: str = Field()
     # Unique per-team (not globally) -- see Meta.indexes (CHT-1223).
-    # Migration 0008 adds the compound constraint; IssueService.create_label()
+    # Migration 0008 adds the compound constraint; label_service.create_label()
     # catches the resulting IntegrityError on a lost create-create race.
     name: str = Field()
     color: str = Field(default="#6366f1")
