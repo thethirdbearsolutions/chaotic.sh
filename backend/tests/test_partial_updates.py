@@ -84,8 +84,12 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
         f"/api/projects/{test_project.id}/issues", json={"title": "Epic", "issue_type": "epic"},
         headers=auth_headers,
     )
+    # A ticket's owner is somebody who looks after a part of the project.
+    looks_after = await client.patch(
+        f"/api/projects/{test_project.id}/owners/{test_user.id}", json={"builds": ["src"]}, headers=auth_headers)
+    assert looks_after.status_code == 200, looks_after.text
     something = SOMETHING | {
-        "assignee_id": test_user.id, "lead_id": test_user.id, "sprint_id": test_sprint.id,
+        "owner_id": test_user.id, "assignee_id": test_user.id, "lead_id": test_user.id, "sprint_id": test_sprint.id,
         "project_id": test_project.id, "group_id": group.json()["id"],
         "parent_id": epic.json()["id"], "default_epic_id": epic.json()["id"],
         "never_ready_labels": [test_label.name],

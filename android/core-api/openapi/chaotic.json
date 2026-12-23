@@ -15623,6 +15623,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "sprint_id": {
             "anyOf": [
               {
@@ -15748,6 +15759,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "creator_id": {
             "anyOf": [
               {
@@ -15803,6 +15825,17 @@
             ],
             "title": "Assignee Name"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "sprint_name": {
             "anyOf": [
               {
@@ -15847,6 +15880,16 @@
             ]
           },
           "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrincipalSummary"
@@ -16162,6 +16205,17 @@
               }
             ],
             "title": "Assignee Id"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
           },
           "sprint_id": {
             "anyOf": [
@@ -16675,6 +16729,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "creator_id": {
             "anyOf": [
               {
@@ -16730,6 +16795,17 @@
             ],
             "title": "Assignee Name"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "sprint_name": {
             "anyOf": [
               {
@@ -16774,6 +16850,16 @@
             ]
           },
           "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrincipalSummary"
@@ -16980,6 +17066,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "sprint_id": {
             "anyOf": [
               {
@@ -17155,6 +17252,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "creator_id": {
             "anyOf": [
               {
@@ -17210,6 +17318,17 @@
             ],
             "title": "Assignee Name"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "sprint_name": {
             "anyOf": [
               {
@@ -17254,6 +17373,16 @@
             ]
           },
           "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PrincipalSummary"
@@ -20081,6 +20210,7 @@
           "type",
           "assignee",
           "creator",
+          "owner",
           "project",
           "sprint",
           "label",

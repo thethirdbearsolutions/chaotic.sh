@@ -243,6 +243,8 @@ function describeFieldUpdate(activity, fieldLabels, identifierOf) {
             return has(oldValue)
                 ? `Changed the estimate from <strong>${escapeHtml(estimateText(oldValue, activity))}</strong> to <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`
                 : `Estimated at <strong>${escapeHtml(estimateText(newValue, activity))}</strong>`;
+        case 'owner_id':
+            return has(newValue) ? 'Changed whose part it is' : 'Put in nobody’s part';
         case 'due_date': {
             if (!has(newValue)) return 'Removed the due date';
             return `Set the due date to <strong>${escapeHtml(dueDateText(newValue))}</strong>`;
@@ -1450,6 +1452,13 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         <div class="property-row">
                             <span class="property-label">Due date</span>
                             <span class="property-value-static">${new Date(issue.due_date).toLocaleDateString()}</span>
+                        </div>
+                        ` : ''}
+
+                        ${issue.owner_id ? `
+                        <div class="property-row" title="Whose part of the project this is. The assignee is whose move it is now.">
+                            <span class="property-label">Owner</span>
+                            <span class="property-value-static">${issue.owner ? renderAvatar(issue.owner, 'avatar-small') : ''}<span>${escapeHtml(issue.owner_name || 'Unknown')}</span> ${renderPrincipalBadge(issue.owner)}</span>
                         </div>
                         ` : ''}
 

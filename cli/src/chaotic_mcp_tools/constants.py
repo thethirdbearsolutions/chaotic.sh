@@ -29,7 +29,7 @@ WHERE_DESC = (
     "= (any of, comma-separated), != (none of), ~= contains, !~= does not "
     "contain, ^= begins with; an empty value means empty (`sprint=`), "
     "`a..b`/`a..`/`..b` is a range for estimate and dates. Fields: status, "
-    "priority, type, assignee, creator, project, sprint, label, estimate, "
+    "priority, type, assignee, owner (whose part it is; `owner=` for nobody's), creator, project, sprint, label, estimate, "
     "parent, blocks, blocked_by, related, identifier, created, updated, "
     "completed, due, title, text (blocks=CHT-1: issues that block CHT-1). "
     "Dates take YYYY-MM-DD, today, or -7d/-2w/-12h. A name that matches "

@@ -1,6 +1,7 @@
 """Issue and label tools."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -29,6 +30,7 @@ from ..constants import (
     TEAM_FIELD_DESC,
     WHERE_DESC,
 )
+from ..owners import means_nobody, named_in, owner_named, suggest
 from ..query import simple_filter_rows
 from ..errors import (
     ISSUE_NOT_FOUND_DETAIL,
@@ -303,6 +305,12 @@ async def issue_view(
     return iss
 
 
+OWNER_DESC = (
+    "Whose part of the project it is, in whose queue it shows: 'me', a name from owner_list, or 'nobody'. "
+    "Not the assignee, whose move it is now."
+)
+
+
 async def issue_create(
     backend: Backend,
     title: Annotated[str, Field(description="Issue title.")],
@@ -332,11 +340,13 @@ async def issue_create(
         Field(description="Assign the new issue: 'me', a user/agent id, or a name/email "
                           "('unassigned' leaves it unassigned, the default).")
     ] = None,
+    owner: Annotated[str | None, Field(description=OWNER_DESC)] = None,
 ) -> dict:
     """Create a new issue (optionally as a sub-issue of `parent`).
 
     `warnings` says when the estimate is off the project's scale (it is
-    stored anyway) or an @handle in the description reached nobody.
+    stored anyway) or an @handle in the description reached nobody. Without
+    `owner`, `suggested_owner` says whose part the paths it names are in.
     """
     resolved_type = _resolve_issue_type(issue_type)
     parent_row = await backend.get_issue(parent) if parent else None
@@ -348,6 +358,7 @@ async def issue_create(
         await backend.resolve_assignee(assignee, await backend.team_for_project(project_id), project_id=project_id)
         if assignee and assignee.strip().lower() != "unassigned" else None
     )
+    owner_id = await _owner_id(backend, project_id, owner) if owner is not None else None
     created = await backend.create_issue(
         project_id,
         title=title,
@@ -358,8 +369,41 @@ async def issue_create(
         estimate=estimate,
         parent_id=parent_row["id"] if parent_row else None,
         assignee_id=assignee_id,
+        owner_id=owner_id,
     )
+    created = _owner_kept(created, owner_id)
+    if owner is None and await asyncio.to_thread(named_in, f"{title}\n{description or ''}"):
+        try:
+            found = await asyncio.to_thread(suggest, await backend.list_owners(project_id), title, description)
+        except Exception:
+            found = None  # the ticket is filed: an error here would have it filed twice
+        if found:
+            created = {**created, "suggested_owner": found}
     return await _with_estimate_warning(backend, _without_empty_warnings(created), project_id, estimate)
+
+
+async def _owner_id(backend: Backend, project_id: str, owner: str) -> str | None:
+    """Whom `owner` names among those with a part of the project."""
+    if means_nobody(owner):
+        return None
+    owners, me = await backend.list_owners(project_id), await backend.me_id()
+    try:
+        return owner_named(owners, owner, me)["user_id"]
+    except ValueError as e:
+        # A handle or an email, which the list of owners does not carry.
+        try:
+            who = await backend.resolve_assignee(owner, await backend.team_for_project(project_id), project_id)
+            return owner_named(owners, who, me)["user_id"]
+        except (ToolInputError, BackendError, ValueError):
+            raise ToolInputError(str(e)) from e
+
+
+def _owner_kept(row: dict, owner_id: str | None) -> dict:
+    """An older server drops a field it does not know, and answers success."""
+    if owner_id is None or "owner_id" in row:
+        return row
+    return {**row, "warnings": [
+        *(row.get("warnings") or []), "The issue was saved, but this server is too old to keep whose part it is (`owner`)."]}
 
 
 async def _project_for_new_issue(
@@ -492,6 +536,7 @@ async def issue_update(
         str | None,
         Field(description="New assignee: 'me', a user/agent id, a name/email, or 'unassigned' to clear it.")
     ] = None,
+    owner: Annotated[str | None, Field(description=OWNER_DESC)] = None,
     title: Annotated[str | None, Field(description="New title.")] = None,
     description: Annotated[str | None, Field(description="New description (markdown).")] = None,
     issue_type: Annotated[
@@ -582,6 +627,8 @@ async def issue_update(
             fields["assignee_id"] = None
         else:
             fields["assignee_id"] = await _resolve_new_assignee(backend, iss, assignee)
+    if owner is not None:
+        fields["owner_id"] = await _owner_id(backend, iss["project_id"], owner)
     if parent_id is not None:
         fields["parent_id"] = parent_id
     if no_parent:
@@ -592,7 +639,7 @@ async def issue_update(
     if not fields:
         raise ToolInputError("No fields provided to update.")
 
-    updated = await backend.update_issue(iss["id"], **fields)
+    updated = _owner_kept(await backend.update_issue(iss["id"], **fields), fields.get("owner_id"))
     # What a close left open (CHT-1901, CHT-1884): kept when present,
     # dropped when null so an ordinary update's output is unchanged.
     updated = _without_nulls(updated, "parent_prompt", "open_children", "attested", "awaiting_approval")

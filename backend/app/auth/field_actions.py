@@ -70,7 +70,9 @@ _CLOSED = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 # The IssueUpdate fields whose change is ``issue.update_fields`` and
 # nothing more. Every other IssueUpdate field has its own rule below; a
 # test fails when a field is added to the schema without one.
-ISSUE_PLAIN_FIELDS = frozenset({"title", "description", "priority", "issue_type", "estimate", "parent_id", "due_date"})
+ISSUE_PLAIN_FIELDS = frozenset({
+    "title", "description", "priority", "issue_type", "estimate", "parent_id", "due_date", "owner_id",
+})
 DOCUMENT_FIELDS = frozenset({"title", "content", "icon", "project_id", "sprint_id"})
 
 

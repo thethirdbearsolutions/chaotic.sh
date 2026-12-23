@@ -367,7 +367,7 @@ class TestCommands:
         from cli.main import cli
 
         life = {
-            "me": {"name": "Search", "bio": "I look after search."}, "asleep_since": None, "inbox": [], "epics": [],
+            "me": {"name": "Search", "bio": "I look after search."}, "asleep_since": None, "inbox": [], "epics": [], "queue": [],
             "tickets": [], "filed": [], "blockers": [], "documents": [], "unread_parts": {},
         }
         monkeypatch.setattr(owner_life, "read", lambda client, since, name: life)

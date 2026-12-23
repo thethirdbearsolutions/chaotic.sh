@@ -390,7 +390,7 @@ class RestBackend:
 
     async def create_issue(
         self, project_id, *, title, description, status, priority, issue_type, estimate, parent_id,
-        assignee_id=None,
+        assignee_id=None, owner_id=None,
     ) -> dict:
         data = {
             "description": description,
@@ -404,6 +404,8 @@ class RestBackend:
             data["parent_id"] = parent_id
         if assignee_id:
             data["assignee_id"] = assignee_id
+        if owner_id:
+            data["owner_id"] = owner_id
         return await self._call(self._client().create_issue, project_id, title, **data)
 
     async def update_issue(self, issue_id: str, **fields) -> dict:

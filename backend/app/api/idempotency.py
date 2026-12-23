@@ -117,7 +117,7 @@ from fastapi.routing import APIRoute
 from oxyde import IntegrityError
 
 from app.auth.actor import INTERACTIVE_HEADER
-from app.api.deps import CurrentPrincipal
+from app.api.deps import CurrentPrincipal, check_sign_in_again
 from app.db.transactions import atomic, run_to_end
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.db import write_queue
@@ -248,7 +248,10 @@ def _valid_key(key: str) -> bool:
 async def _fingerprint(request: Request) -> str:
     """What a resend must match: method, path, query, the interactive
     signal and the body."""
+    arrived = hasattr(request, "_body")
     body = await request.body()
+    if not arrived:  # before the claim, so a refusal is not kept as the key's answer
+        await check_sign_in_again(request)
     try:
         body = json.loads(body) if body else body
     except ValueError:  # not JSON (UnicodeDecodeError included): the bytes as sent

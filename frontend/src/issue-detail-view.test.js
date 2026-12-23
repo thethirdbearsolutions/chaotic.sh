@@ -548,6 +548,16 @@ describe('issue-detail-view', () => {
         });
 
         // CHT-2145
+        it('shows whose part of the project it is, only when it is somebody\'s (CHT-2457)', async () => {
+            api.getIssue.mockResolvedValue({ ...mockIssue, owner_id: 'u-bob', owner_name: 'Bob' });
+            await viewIssue('issue-1');
+            const row = [...document.querySelectorAll('.property-row')].find(r => r.querySelector('.property-label')?.textContent === 'Owner');
+            expect(row.textContent).toContain('Bob');
+            api.getIssue.mockResolvedValue({ ...mockIssue, owner_id: null });
+            await viewIssue('issue-1');
+            expect([...document.querySelectorAll('.property-label')].map(l => l.textContent)).not.toContain('Owner');
+        });
+
         it('offers to hand it back to whoever assigned it to you, if they can take it', async () => {
             const giver = { activity_type: 'assigned', user_id: 'a-wren', user_name: 'Wren', new_value: 'u-me', created_at: '2024-02-01T00:00:00Z' };
             const { getCurrentUser } = await import('./state.js');
