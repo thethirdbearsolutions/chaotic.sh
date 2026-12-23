@@ -353,10 +353,9 @@ class SprintService:
             # refreshes and returns the row as the winner left it, writing
             # nothing (its next-sprint lookup would already see the
             # post-rotation world and move spillover to the wrong sprint).
-            # Genuinely overlapping writers are a different case: SQLite
-            # serialises them and the second fails at its first write
-            # (deferred BEGIN, CHT-1411); this guard is for the
-            # serialised-but-stale interleaving, which is the realistic one.
+            # Overlapping writers take turns (app.db.write_queue, CHT-1411),
+            # so the second gets here after the first committed, holding
+            # a row it read before.
             if has_rituals:
                 # Enter limbo - sprint stays ACTIVE but blocked
                 won = await execute_raw(
@@ -505,7 +504,7 @@ class SprintService:
         # met because the closing sprint is completed first in this
         # transaction; a missing project only yields a None default),
         # so a stuck limbo means a transient error
-        # (CHT-1411's BUSY) that the next check retries. check_limbo
+        # (another process holding the database) that the next check retries. check_limbo
         # rate-limits the logging of those retries.
         async with atomic():
             result = await execute_raw(
