@@ -25,6 +25,8 @@ package sh.chaotic.api.apis
 
 import sh.chaotic.api.models.HTTPValidationError
 import sh.chaotic.api.models.ProfileUpdated
+import sh.chaotic.api.models.QuotaReport
+import sh.chaotic.api.models.QuotaStatus
 import sh.chaotic.api.models.UserLookupResponse
 import sh.chaotic.api.models.UserResponse
 import sh.chaotic.api.models.UserUpdate
@@ -144,6 +146,39 @@ import io.ktor.http.ParametersBuilder
             }
 
         /**
+        * GET /api/users/me/quota
+        * Get My Quota
+        * How your weekly AI quota stands, from the readings you and your agents reported (CHT-2371). An agent gets its owner&#39;s: the quota is the person&#39;s account&#39;s. &#x60;line&#x60; is null when nobody has reported a reading in the last two weeks.
+         * @return QuotaStatus
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun getMyQuotaApiUsersMeQuotaGet(): HttpResponse<QuotaStatus> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = 
+                    io.ktor.client.utils.EmptyContent
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/api/users/me/quota",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
         * GET /api/users/{user_id}
         * Get User
         * Get user by ID.
@@ -171,6 +206,39 @@ import io.ktor.http.ParametersBuilder
             )
 
             return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * POST /api/users/me/quota
+        * Report My Quota
+        * Report how much of the week&#39;s quota is used now, and get how it stands. An agent reports for its owner.
+         * @param quotaReport  
+         * @return QuotaStatus
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun reportMyQuotaApiUsersMeQuotaPost(quotaReport: QuotaReport): HttpResponse<QuotaStatus> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = quotaReport
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/api/users/me/quota",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return jsonRequest(
             localVariableConfig,
             localVariableBody,
             localVariableAuthNames

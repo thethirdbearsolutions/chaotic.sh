@@ -5,7 +5,9 @@ from fastapi import APIRouter, HTTPException, Request, status
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
 from app.enums import AgentKind
+from app.schemas.quota import QuotaReport, QuotaStatus
 from app.schemas.user import ProfileUpdated, UserLookupResponse, UserUpdate, UserResponse
+from app.services.quota_service import QuotaService
 from app.services.user_service import SoleOwnerDeletionRefused, UserDeletionRefusedError, UserService
 from app.api.visibility import visible_user
 
@@ -85,6 +87,24 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
         user = await user_service.update(current_user, user_in)
         warnings = await watch.finish(subject=user, actor=user, old_name=old_name, new_name=user.name)
     return ProfileUpdated(**UserResponse.model_validate(user).model_dump(), warnings=warnings)
+
+
+@router.get("/me/quota", response_model=QuotaStatus)
+@reads
+async def get_my_quota(current_user: CurrentUser) -> QuotaStatus:
+    """How your weekly AI quota stands, from the readings you and your
+    agents reported (CHT-2371). An agent gets its owner's: the quota is
+    the person's account's. `line` is null when nobody has reported a
+    reading in the last two weeks."""
+    return await QuotaService().status(current_user)
+
+
+@router.post("/me/quota", response_model=QuotaStatus)
+@writes("quota.report")
+async def report_my_quota(reading: QuotaReport, current_user: CurrentUser) -> QuotaStatus:
+    """Report how much of the week's quota is used now, and get how it
+    stands. An agent reports for its owner."""
+    return await QuotaService().report(current_user, reading)
 
 
 @router.put("/me/avatar", response_model=UserResponse)

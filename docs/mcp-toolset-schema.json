@@ -1083,7 +1083,7 @@
       }
     },
     "issue_ready": {
-      "description": "List issues that are open, unblocked, and unclaimed -- what you can start right now.\n\nOpen + not-started only: backlog and todo, or just todo in a project\nwhose `ready_statuses` is `todo` (see project_list). There the backlog\nis a memory, not a queue: with nothing chosen the list is empty and\n`message` says so with `backlog_count`. Report that rather than\npicking from the backlog yourself; a ticket you were asked for by name\ncan still be started with issue_start. Excludes anything already\nin_progress/in_review/done/canceled, and excludes issues with an\nunresolved blocking relation. Priority-sorted (urgent first), then\noldest first. Unassigned by default -- `mine` restricts to your own\nassigned-but-not-started work, `include_assigned` widens to every\nnot-started issue regardless of assignee.\n\nPrefer this over issue_list when the question is \"what should I pick\nup\"; issue_list can filter by status and assignee but cannot express\n\"has no unresolved blocker\".\n\nScope is never widened silently: with no `project` and no current\nproject this refuses and says so, rather than answering with the\nwhole team's work. Pass `all_projects=true` to ask for that.",
+      "description": "List issues that are open, unblocked, and unclaimed -- what you can start right now.\n\nOpen + not-started only: backlog and todo, or just todo in a project\nwhose `ready_statuses` is `todo` (see project_list). There the backlog\nis a memory, not a queue: with nothing chosen the list is empty and\n`message` says so with `backlog_count`. Report that rather than\npicking from the backlog yourself; a ticket you were asked for by name\ncan still be started with issue_start. Excludes anything already\nin_progress/in_review/done/canceled, and excludes issues with an\nunresolved blocking relation. Priority-sorted (urgent first), then\noldest first. Unassigned by default -- `mine` restricts to your own\nassigned-but-not-started work, `include_assigned` widens to every\nnot-started issue regardless of assignee.\n\nPrefer this over issue_list when the question is \"what should I pick\nup\"; issue_list can filter by status and assignee but cannot express\n\"has no unresolved blocker\".\n\nScope is never widened silently: with no `project` and no current\nproject this refuses and says so, rather than answering with the\nwhole team's work. Pass `all_projects=true` to ask for that.\n\n`quota`, when present, says how your owner's weekly AI quota stands:\nweigh it before you pick up more. When it asks for a fresh reading,\nsee quota_report.",
       "inputSchema": {
         "properties": {
           "all_projects": {
@@ -1203,7 +1203,7 @@
       }
     },
     "issue_start": {
-      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nEquivalent to `chaotic issue start` (itself an alias for `issue\nclaim`). Re-claiming a ticket you already hold extends the lease.",
+      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nEquivalent to `chaotic issue start` (itself an alias for `issue\nclaim`). Re-claiming a ticket you already hold extends the lease.\n\n`quota`, when present, says how your owner's weekly AI quota stands.\nIt never blocks: carry on with this ticket and let it decide what you\nstart after it.",
       "inputSchema": {
         "properties": {
           "attest": {
@@ -1599,6 +1599,56 @@
           }
         },
         "title": "project_listArguments",
+        "type": "object"
+      }
+    },
+    "quota_report": {
+      "description": "Report how much of your weekly AI usage limit is used, and get back\nhow the week stands. It counts as your owner's: every agent of theirs\nreports to it, and sees it as `quota` in issue_ready and issue_start.\nOnly report a number you read, never an estimate, and only if you run\non your owner's AI account.\n\nIn a Claude Code cloud session: call list_events on your own session\nwith kinds [\"rate_limit_event\"] and limit 100 (page back if it is\nempty), and take the newest event's\nrate_limit_info.unifiedWindows.seven_day. Its `utilization` is a\nfraction, so 0.36 is reported as 36; pass its `resetsAt` as it is.\nIf that event's created_at is over 15 minutes ago, skip this: an old\nnumber reported as current makes the forecast wrong.\nOn your own computer the same numbers are in the status line's input\nas rate_limits.seven_day. If you can see neither, skip this.",
+      "inputSchema": {
+        "properties": {
+          "free_reset_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only if your owner told you they have a free reset to use, and only once: until when, as ISO 8601 (a bare date means its first moment, UTC) or Unix seconds. Remembered until it is used or expires; if it has been used, a time already past takes it back.",
+            "title": "Free Reset Until"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the week resets: Unix seconds or ISO 8601 (UTC). May be left out while the last reported reset is still ahead.",
+            "title": "Resets At"
+          },
+          "used_percent": {
+            "description": "Share of the week's limit used now, as a percentage: 36, not 0.36.",
+            "minimum": 0,
+            "title": "Used Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "used_percent"
+        ],
+        "title": "quota_reportArguments",
         "type": "object"
       }
     },

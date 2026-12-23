@@ -397,6 +397,14 @@ class FakeBackend:
         self._rec("delete_avatar")
         return {"id": "user-me", "name": "Ada", "avatar_url": None}
 
+    async def get_quota(self):
+        self._rec("get_quota")
+        return {"line": None, "stale": False}
+
+    async def report_quota(self, used_percent, resets_at, free_reset_until):
+        self._rec("report_quota", used_percent, resets_at, free_reset_until)
+        return {"line": "Week's quota: 36% used.", "stale": False}
+
     async def mark_all_inbox_read(self, team_id):
         self._rec("mark_all_inbox_read", team_id)
         n = sum(1 for e in self.inbox if e["read_at"] is None)
@@ -581,6 +589,7 @@ class TestBoundary:
         "ritual_reject": {"ritual": "close-gate", "identifier": "CHT-1", "note": "n"},
         "team_member": {"who": "@ada"},
         "profile_update": {"bio": "b"},
+        "quota_report": {"used_percent": 36},
     }
 
     def test_every_tool_is_guarded(self):
