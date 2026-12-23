@@ -6,6 +6,7 @@ import click
 from chaotic_mcp_tools.constants import AWAITING_APPROVAL_NEXT, AWAITING_APPROVAL_NEXT_SPRINT
 from rich.markup import escape
 from rich.panel import Panel
+from ..output import Fail, yes_option
 from ..markup import Markup, Table, esc, markup
 
 from ..principals import principal_markup
@@ -130,6 +131,19 @@ def _pending_json(ticket_id, rituals_list):
     raise SystemExit(1 if waiting else 0)
 
 
+def _named(rows: list, name: str, kind: str = "ritual", see: str | None = None, any_case: bool = False) -> dict:
+    """The ritual (or ritual group) called `name`, or the one error for a
+    name that isn't there."""
+    def same(row_name):
+        return row_name == name or (any_case and row_name.lower() == name.lower())
+
+    row = next((r for r in rows if same(r["name"])), None)
+    if row is None:
+        raise Fail(f"{kind.capitalize()} '{name}' not found.", kind.replace(" ", "_") + "_not_found",
+                   hint=f"Run `{see or f'chaotic {kind} list'}` to see available {kind}s.")
+    return row
+
+
 def register(cli):
     """Register ritual commands on the CLI group."""
 
@@ -150,7 +164,6 @@ def register(cli):
     @click.option("--pending", is_flag=True, help="Show only pending/incomplete rituals")
     @click.option("--ticket", "ticket_id", help="Show pending rituals for a specific ticket (e.g., CHT-123)")
     @click.option("--deleted", is_flag=True, help="Include deleted (inactive) rituals")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_list(pending, ticket_id, deleted):
@@ -177,8 +190,7 @@ def register(cli):
         if ticket_id:
             issue = _client().get_issue_by_identifier(ticket_id)
             if not issue:
-                console.print(f"[red]Issue '{esc(ticket_id)}' not found.[/red]")
-                raise SystemExit(1)
+                raise Fail(f"Issue '{ticket_id}' not found.", "issue_not_found")
             pending_rituals = _client().get_pending_issue_rituals(issue["id"])
             rituals_list = pending_rituals.get("pending_rituals", [])
             if not rituals_list:
@@ -261,7 +273,6 @@ def register(cli):
 
     @ritual.command("show")
     @click.argument("ritual_name")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_show(ritual_name):
@@ -275,12 +286,7 @@ def register(cli):
         # Find ritual by name, case-insensitive (include inactive so we can
         # show deleted ones too)
         rituals = _client().get_rituals(project_id, include_inactive=True)
-        rit = next((r for r in rituals if r["name"].lower() == ritual_name.lower()), None)
-
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list` to see available rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name, any_case=True)
 
         if m.is_json_output():
             m.output_json(rit)
@@ -338,7 +344,6 @@ def register(cli):
     @click.argument("ticket_id", required=False)
     @click.option("--ticket", "ticket_option",
                   help="The ticket to show pending rituals for, the same as TICKET_ID (e.g., CHT-123)")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_pending(ticket_id, ticket_option):
@@ -446,32 +451,20 @@ def register(cli):
 
         # Get rituals to find the ID
         rituals = _client().get_rituals(project_id)
-        rit = next((r for r in rituals if r["name"] == ritual_name), None)
-
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list` to see available rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name)
         document_id = resolve_document_id(document_ref, m.get_current_team()) if document_ref else None
 
         # Check if note is required (reject empty/whitespace-only notes)
         if rit.get("note_required", True) and not (note and note.strip()):
-            console.print("[red]Error: Attestation requires a note.[/red]", soft_wrap=True)
-            console.print()
-            console.print(f"[bold]This ritual asks:[/bold] \"{esc(rit['prompt'])}\"")
-            console.print()
-            if ticket_id:
-                console.print(f"[dim]Usage: chaotic ritual attest {esc(ritual_name)} --ticket {esc(ticket_id)} --note @FILE (Markdown; or --note - for stdin)[/dim]")
-            else:
-                console.print(f"[dim]Usage: chaotic ritual attest {esc(ritual_name)} --note @FILE (Markdown; or --note - for stdin)[/dim]")
-            raise SystemExit(1)
+            on = f" --ticket {ticket_id}" if ticket_id else ""
+            raise Fail(f"Attestation requires a note. This ritual asks: \"{rit['prompt']}\"", "note_required",
+                       hint=f"Usage: chaotic ritual attest {ritual_name}{on} --note @FILE (Markdown; or --note - for stdin)")
 
         # Check if this is a ticket-level ritual (close or claim)
         if rit.get("trigger") in ("ticket_close", "ticket_claim"):
             if not ticket_id:
                 trigger_type = "ticket-close" if rit.get("trigger") == "ticket_close" else "ticket-claim"
-                console.print(f"[red]Ritual '{esc(ritual_name)}' is a {esc(trigger_type)} ritual. Use --ticket <issue-id>.[/red]")
-                raise SystemExit(1)
+                raise Fail(f"Ritual '{ritual_name}' is a {trigger_type} ritual. Use --ticket <issue-id>.", "ticket_required")
 
             # Get the issue to get its ID
             issue = _client().get_issue_by_identifier(ticket_id)
@@ -503,6 +496,7 @@ def register(cli):
             else:
                 console.print(f"[yellow]Ritual '{esc(ritual_name)}' attested, pending human approval.[/yellow]")
                 console.print(f"[dim]{esc(AWAITING_APPROVAL_NEXT_SPRINT)}[/dim]")
+        return result
 
     @ritual.command("create")
     @click.argument("name")
@@ -521,7 +515,7 @@ def register(cli):
     @click.option("--weight", type=float, default=1.0, help="Weight for random selection in group (default: 1.0)")
     @click.option("--percentage", type=float, help="Percentage chance (0-100) for PERCENTAGE mode groups")
     @click.option("--conditions", help=CONDITIONS_HELP)
-    @_main().json_option
+    @yes_option
     @_main().require_project
     @_main().handle_error
     def ritual_create(name, ritual_prompt, prompt_file, mode, trigger, note_required, artifact, group, weight, percentage, conditions):
@@ -660,12 +654,7 @@ def register(cli):
 
         # Get rituals to find the ID
         rituals = _client().get_rituals(project_id)
-        rit = next((r for r in rituals if r["name"] == ritual_name), None)
-
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list` to see available rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name)
 
         # Build update kwargs
         kwargs = {}
@@ -700,16 +689,11 @@ def register(cli):
                 kwargs["group_id"] = ""  # Signal to remove from group
             else:
                 groups = _client().get_ritual_groups(project_id)
-                matching = next((g for g in groups if g["name"] == group), None)
-                if not matching:
-                    console.print(f"[red]Ritual group '{esc(group)}' not found.[/red]")
-                    console.print("Run `chaotic ritual group list` to see available groups.")
-                    raise SystemExit(1)
+                matching = _named(groups, group, "ritual group")
                 kwargs["group_id"] = matching["id"]
 
         if not kwargs:
-            console.print("[yellow]No changes specified. Use --prompt, --prompt-file, --name, --mode, --group, --weight, --percentage, or --conditions.[/yellow]")
-            raise SystemExit(1)
+            raise Fail("No changes specified. Use --prompt, --prompt-file, --name, --mode, --group, --weight, --percentage, or --conditions.", "nothing_to_change")
 
         result = _client().update_ritual(rit["id"], **kwargs)
         console.print(f"[green]Ritual '{esc(result['name'])}' updated.[/green]")
@@ -721,6 +705,7 @@ def register(cli):
                 console.print(f"  Applies only to tickets matching: {esc(conditions_text(applied))}")
             else:
                 console.print("  Applies to every ticket (no conditions).")
+        return result
 
     @ritual.command("delete")
     @click.argument("ritual_name")
@@ -740,12 +725,7 @@ def register(cli):
 
         # Get rituals to find the ID
         rituals = _client().get_rituals(project_id)
-        rit = next((r for r in rituals if r["name"] == ritual_name), None)
-
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list` to see available rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name)
 
         if not yes:
             if not m.confirm_action(f"Delete ritual '{ritual_name}'?"):
@@ -754,6 +734,7 @@ def register(cli):
 
         _client().delete_ritual(rit["id"])
         console.print(f"[green]Ritual '{esc(ritual_name)}' deleted.[/green]")
+        return {"deleted": True, "id": rit["id"], "name": ritual_name}
 
     @ritual.command("restore")
     @click.argument("ritual_name")
@@ -771,24 +752,19 @@ def register(cli):
 
         # Search including inactive rituals
         rituals = _client().get_rituals(project_id, include_inactive=True)
-        rit = next((r for r in rituals if r["name"] == ritual_name), None)
-
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list --deleted` to see deleted rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name, see="chaotic ritual list --deleted")
 
         if rit.get("is_active", True):
             console.print(f"[yellow]Ritual '{esc(ritual_name)}' is already active.[/yellow]")
             return
 
-        _client().update_ritual(rit["id"], is_active=True)
+        result = _client().update_ritual(rit["id"], is_active=True)
         console.print(f"[green]Ritual '{esc(ritual_name)}' restored.[/green]")
+        return result
 
     @ritual.command("status")
     @click.argument("identifier", required=False)
     @click.option("--ticket", "ticket_id", help="Show ticket-level ritual status for an issue (e.g., CHT-123)")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_status(identifier, ticket_id):
@@ -897,17 +873,11 @@ def register(cli):
 
         # Get rituals to find the ID
         rituals = _client().get_rituals(project_id)
-        rit = next((r for r in rituals if r["name"] == ritual_name), None)
-
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list` to see available rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name)
 
         if rit.get("trigger") in ("ticket_close", "ticket_claim"):
             if not ticket_id:
-                console.print(f"[red]Ritual '{esc(ritual_name)}' is a ticket-level ritual. Use --ticket <issue-id>.[/red]")
-                raise SystemExit(1)
+                raise Fail(f"Ritual '{ritual_name}' is a ticket-level ritual. Use --ticket <issue-id>.", "ticket_required")
             issue = _client().get_issue_by_identifier(ticket_id)
             approval = _client().approve_issue_attestation(rit["id"], issue["id"], note)
             console.print(f"[green]Ritual '{esc(ritual_name)}' approved for {esc(ticket_id)}.[/green]")
@@ -927,6 +897,7 @@ def register(cli):
             console.print(f"[green]Ritual '{esc(ritual_name)}' approved.[/green] {esc(pending_count)} remaining.")
             console.print("Run `chaotic ritual list` to continue.")
         print_note_outcome(approval, note)
+        return approval
 
     @ritual.command("reject")
     @click.argument("ritual_name")
@@ -945,26 +916,21 @@ def register(cli):
         activity, and shows in `chaotic ritual pending`.
         """
         if not (note and note.strip()):
-            console.print("[red]A rejection needs a reason: --note \"what to fix\".[/red]")
-            raise SystemExit(1)
+            raise Fail("A rejection needs a reason: --note \"what to fix\".", "note_required")
         m = _main()
         project_id = m.get_current_project()
 
         rituals = _client().get_rituals(project_id)
-        rit = next((r for r in rituals if r["name"] == ritual_name), None)
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list` to see available rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name)
         if rit.get("trigger") not in ("ticket_close", "ticket_claim"):
-            console.print(f"[red]Ritual '{esc(ritual_name)}' is not a ticket-level ritual; only a ticket's close/claim rituals can be rejected.[/red]")
-            raise SystemExit(1)
+            raise Fail(f"Ritual '{ritual_name}' is not a ticket-level ritual; only a ticket's close/claim rituals can be rejected.", "not_a_ticket_ritual")
 
         issue = _client().get_issue_by_identifier(ticket_id)
         rejection = _client().reject_ritual_for_issue(rit["id"], issue["id"], note.strip())
         attester_markup = principal_markup(rejection.get("attester"), rejection.get("attested_by_name"))
         to_markup = f" {attester_markup} has been told why." if attester_markup else ""
         console.print(f"[yellow]Ritual '{esc(ritual_name)}' rejected for {esc(ticket_id)}.[/yellow]{to_markup}")
+        return rejection
 
     @ritual.command("complete")
     @click.argument("ritual_name")
@@ -984,24 +950,18 @@ def register(cli):
 
         # Get rituals to find the ID
         rituals = _client().get_rituals(project_id)
-        rit = next((r for r in rituals if r["name"] == ritual_name), None)
-
-        if not rit:
-            console.print(f"[red]Ritual '{esc(ritual_name)}' not found.[/red]")
-            console.print("Run `chaotic ritual list` to see available rituals.")
-            raise SystemExit(1)
+        rit = _named(rituals, ritual_name)
         document_id = resolve_document_id(document_ref, m.get_current_team()) if document_ref else None
 
         # Check if this is a ticket-level ritual (close or claim)
         if rit.get("trigger") in ("ticket_close", "ticket_claim"):
             if not ticket_id:
                 trigger_type = "ticket-close" if rit.get("trigger") == "ticket_close" else "ticket-claim"
-                console.print(f"[red]Ritual '{esc(ritual_name)}' is a {esc(trigger_type)} ritual. Use --ticket <issue-id>.[/red]")
-                raise SystemExit(1)
+                raise Fail(f"Ritual '{ritual_name}' is a {trigger_type} ritual. Use --ticket <issue-id>.", "ticket_required")
 
             # Get the issue to get its ID
             issue = _client().get_issue_by_identifier(ticket_id)
-            _client().complete_gate_ritual_for_issue(
+            result = _client().complete_gate_ritual_for_issue(
                 rit["id"], issue["id"], note, document_id=document_id, url=url,
             )
             console.print(f"[green]Ritual '{esc(ritual_name)}' completed for {esc(ticket_id)}.[/green]")
@@ -1010,7 +970,7 @@ def register(cli):
             if ticket_id:
                 console.print(f"[yellow]Note: --ticket ignored for sprint rituals.[/yellow]")
 
-            _client().complete_gate_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
+            result = _client().complete_gate_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
 
             # Check if limbo cleared
             status = _client().get_limbo_status(project_id)
@@ -1020,10 +980,10 @@ def register(cli):
                 pending_count = len(status["pending_rituals"])
                 console.print(f"[green]Ritual '{esc(ritual_name)}' completed.[/green] {esc(pending_count)} remaining.")
                 console.print("Run `chaotic ritual list` to continue.")
+        return result
 
     @ritual.command("history")
     @click.option("--limit", "-n", type=int, default=20, help="Number of entries to show (default: 20)")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_history(limit):
@@ -1144,6 +1104,7 @@ def register(cli):
             result = _client().force_clear_limbo(project_id)
             next_name = result.get("next_sprint_name", "the next sprint")
             console.print(f"[green]Limbo cleared. {esc(next_name)} is now active.[/green]")
+        return result
 
     # Ritual Group commands
     @ritual.group("group")
@@ -1158,7 +1119,6 @@ def register(cli):
         pass
 
     @ritual_group.command("list")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def ritual_group_list():
@@ -1235,6 +1195,7 @@ def register(cli):
         project_id = m.get_current_project()
         result = _client().create_ritual_group(project_id, name, mode)
         console.print(f"[green]Ritual group created: {esc(result['name'])} ({esc(mode)})[/green]")
+        return result
 
     @ritual_group.command("update")
     @click.argument("name")
@@ -1253,12 +1214,7 @@ def register(cli):
 
         # Get groups to find the ID
         groups = _client().get_ritual_groups(project_id)
-        group = next((g for g in groups if g["name"] == name), None)
-
-        if not group:
-            console.print(f"[red]Ritual group '{esc(name)}' not found.[/red]")
-            console.print("Run `chaotic ritual group list` to see available groups.")
-            raise SystemExit(1)
+        group = _named(groups, name, "ritual group")
 
         kwargs = {}
         if new_name:
@@ -1267,11 +1223,11 @@ def register(cli):
             kwargs["selection_mode"] = mode
 
         if not kwargs:
-            console.print("[yellow]No changes specified. Use --new-name or --mode.[/yellow]")
-            raise SystemExit(1)
+            raise Fail("No changes specified. Use --new-name or --mode.", "nothing_to_change")
 
         result = _client().update_ritual_group(group["id"], **kwargs)
         console.print(f"[green]Ritual group '{esc(result['name'])}' updated.[/green]")
+        return result
 
     @ritual_group.command("delete")
     @click.argument("name")
@@ -1290,12 +1246,7 @@ def register(cli):
 
         # Get groups to find the ID
         groups = _client().get_ritual_groups(project_id)
-        group = next((g for g in groups if g["name"] == name), None)
-
-        if not group:
-            console.print(f"[red]Ritual group '{esc(name)}' not found.[/red]")
-            console.print("Run `chaotic ritual group list` to see available groups.")
-            raise SystemExit(1)
+        group = _named(groups, name, "ritual group")
 
         if not yes:
             if not m.confirm_action(f"Delete ritual group '{name}'? (rituals will be ungrouped)"):
@@ -1304,5 +1255,6 @@ def register(cli):
 
         _client().delete_ritual_group(group["id"])
         console.print(f"[green]Ritual group '{esc(name)}' deleted. Rituals ungrouped.[/green]")
+        return {"deleted": True, "id": group["id"], "name": name}
 
     return ritual

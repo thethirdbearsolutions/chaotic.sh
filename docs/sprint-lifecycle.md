@@ -214,7 +214,7 @@ starts at 0 points spent.
 | Attest a pending ritual to clear limbo | `chaotic ritual attest RITUAL_NAME` |
 | Admin override to force-clear a stuck limbo | `chaotic ritual force-clear` |
 
-There is no `chaotic sprint start` or `chaotic sprint complete` — both
+There are no `sprint start` or `sprint complete` commands — both
 would be no-ops/nonexistent given the above. `chaotic sprint create`
 exists only as a friendly alias that returns the current sprint (see
 "Sprints are auto-created" above); it never creates a second concurrent

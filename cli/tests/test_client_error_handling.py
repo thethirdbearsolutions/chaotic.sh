@@ -835,7 +835,8 @@ class TestIssueNotFoundHint:
     def test_json_carries_the_code(self):
         from cli.main import error_fields
         assert error_fields(self._get(404, "Issue not found"))["error_code"] == "issue_not_found"
-        assert "error_code" not in error_fields(self._get(404, "Project not found"))
+        # Always a code to switch on, the server's own or the status's (CHT-2470).
+        assert error_fields(self._get(404, "Project not found"))["error_code"] == "not_found"
 
     def test_real_request_path(self, mock_client_request):
         """Through _request itself, not a mocked lookup (review m4)."""

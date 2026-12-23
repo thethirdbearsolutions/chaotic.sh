@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Chaotic CLI - Command-line interface for Chaotic issue tracker."""
 import functools
-import json
 import os
 import shutil
 import subprocess
@@ -11,7 +10,6 @@ from pathlib import Path
 
 import click
 import httpx
-from rich.markup import escape
 from rich.panel import Panel
 
 from .config import (
@@ -36,11 +34,15 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
     not_a_file_error,
 )
 from chaotic_mcp_tools import names
+from chaotic_mcp_tools.errors import code_for_status
 
 from . import __version__
 from .client import client, APIError
 from .system import system
 from .markup import esc, link_text
+from .output import (  # noqa: F401 - also the command modules', through cli.main
+    Fail, asks_for_json, give_every_command_json, is_json_output, json_result, json_run, output_json,
+)
 # Re-exported for callers that reach these through cli.main. Not a stable
 # API: CHT-1702 renamed get_status_color and format_ritual_line to their
 # *_markup names here without aliases.
@@ -50,14 +52,6 @@ from .commands.shared import (  # noqa: F401
     resolve_team_id, print_sprint_panel,
     ritual_line_markup, print_ritual_prompt,
 )
-
-
-def is_json_output() -> bool:
-    """Check if JSON output mode is enabled."""
-    ctx = click.get_current_context(silent=True)
-    if ctx and ctx.obj:
-        return ctx.obj.get('json', False)
-    return False
 
 
 def is_yes_mode() -> bool:
@@ -82,12 +76,11 @@ def confirm_action(prompt: str, **kwargs) -> bool:
     if is_yes_mode():
         return True
     if is_json_output():
-        output_json({
-            "error": f"Confirmation required: {prompt} "
-                     "Pass --yes to proceed under --json (prompts are disabled in JSON mode).",
-            "error_code": "confirmation_required",
-        })
-        raise SystemExit(2)
+        failure = Fail(f"Confirmation required: {prompt} "
+                       "Pass --yes to proceed under --json (prompts are disabled in JSON mode).",
+                       "confirmation_required")
+        failure.exit_code = 2
+        raise failure
     kwargs.setdefault("err", True)
     return click.confirm(prompt, **kwargs)
 
@@ -115,81 +108,6 @@ def sanitized_prompt(*args, max_len: int = 255, **kwargs) -> str:
     return sanitize_text_input(click.prompt(*args, **kwargs), max_len=max_len)
 
 
-def json_option(f):
-    """Add --json flag to a subcommand so it works after the subcommand name.
-
-    Merges the local --json with the parent group's --json flag so that both
-    ``chaotic --json issue list`` and ``chaotic issue list --json`` work.
-
-    Must be placed above @handle_error in the decorator stack so that
-    ctx.obj['json'] is set before handle_error checks is_json_output().
-    """
-    @functools.wraps(f)
-    def wrapper(*args, json_output=False, **kwargs):
-        if json_output:
-            ctx = click.get_current_context()
-            ctx.ensure_object(dict)
-            ctx.obj['json'] = True
-        return f(*args, **kwargs)
-    # CHT-1222: was hidden=True, making --json (the CLI's core machine-output
-    # feature) undiscoverable via --help on every subcommand that has it.
-    return click.option('--json', 'json_output', is_flag=True,
-                        help='Output as JSON instead of formatted text; all other output goes to stderr.')(wrapper)
-
-
-def output_json(data):
-    """Output data as JSON and exit."""
-    click.echo(json.dumps(data, indent=2, default=str))
-
-
-def json_result(build=None):
-    """The CLI's one sanctioned pattern for wiring --json onto a mutation
-    or state-transition command (CHT-1222).
-
-    After the wrapped command body runs, if --json is active, emits a
-    single JSON object on stdout:
-
-    * If the command function returned a non-None value, that value is
-      emitted directly — use this when the mutation itself already
-      produces the payload worth reporting (a freshly created comment,
-      an updated issue from ``update_issue``'s own response, a relation).
-    * Otherwise ``build(*args, **kwargs)`` is called with the exact
-      positional/keyword arguments Click passed to the command, and its
-      return value is emitted — typically a small lambda that re-fetches
-      the affected entity by identifier.
-
-    Usage — must sit innermost in the decorator stack, directly above
-    ``def``, *below* @handle_error, so a failure raised by the command
-    body OR by ``build`` still reaches handle_error's --json error
-    formatting instead of escaping raw::
-
-        @issue.command("move")
-        @click.argument("identifier")
-        @click.argument("status")
-        @_main().json_option
-        @_main().require_auth
-        @_main().handle_error
-        @_main().json_result(lambda identifier, status: _client().update_issue(...))
-        def issue_move(identifier, status):
-            ...
-
-    Command console.print status lines don't need to be gated — the
-    shared ``console`` object (commands/shared.py) already redirects all
-    chatter to stderr while --json is active, so this decorator only
-    needs to own the stdout JSON payload.
-    """
-    def decorator(f):
-        @functools.wraps(f)
-        def wrapper(*args, **kwargs):
-            ret = f(*args, **kwargs)
-            if is_json_output():
-                payload = ret if ret is not None else (build(*args, **kwargs) if build else None)
-                output_json(payload)
-            return ret
-        return wrapper
-    return decorator
-
-
 def has_credential() -> bool:
     """Will requests be authenticated: a key or login token is configured
     here, or a proxy supplies the registrar key for this session's own
@@ -206,17 +124,10 @@ def require_auth(f):
     """Decorator to require authentication."""
     def wrapper(*args, **kwargs):
         if not has_credential():
-            if is_json_output():
-                output_json({"error": "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key'.",
-                             "error_code": "not_authenticated"})
-            console.print(
-                "[red]Not authenticated.[/red] Run 'chaotic auth login' or 'chaotic auth set-key' "
-                "first, or 'chaotic quickstart' to get set up."
-            )
-            raise SystemExit(1)
+            raise Fail("Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key', "
+                       "or 'chaotic quickstart' to get set up.", "not_authenticated")
         return f(*args, **kwargs)
-    wrapper.__name__ = f.__name__
-    wrapper.__doc__ = f.__doc__
+    functools.update_wrapper(wrapper, f)
     return wrapper
 
 
@@ -581,18 +492,10 @@ def require_team(f):
     def wrapper(*args, **kwargs):
         _defaulting(_default_scope)
         if not get_current_team():
-            if is_json_output():
-                # One JSON object on stdout, like every other --json failure (CHT-1181).
-                output_json({"error": "No team selected. Run 'chaotic team list' to see available teams.",
-                             "error_code": "no_team"})
-            console.print(
-                "[red]No team selected.[/red] Run 'chaotic team list' to see available teams, "
-                "or 'chaotic quickstart' if you don't have one yet."
-            )
-            raise SystemExit(1)
+            raise Fail("No team selected. Run 'chaotic team list' to see available teams, "
+                       "or 'chaotic quickstart' if you don't have one yet.", "no_team")
         return f(*args, **kwargs)
-    wrapper.__name__ = f.__name__
-    wrapper.__doc__ = f.__doc__
+    functools.update_wrapper(wrapper, f)
     return wrapper
 
 
@@ -602,17 +505,10 @@ def require_project(f):
     def wrapper(*args, **kwargs):
         _defaulting(lambda: get_current_project() or default_project())
         if not get_current_project():
-            if is_json_output():
-                output_json({"error": "No project selected. Run 'chaotic project list' to see available projects.",
-                             "error_code": "no_project"})
-            console.print(
-                "[red]No project selected.[/red] Run 'chaotic project list' to see available "
-                "projects, or 'chaotic quickstart' if you don't have one yet."
-            )
-            raise SystemExit(1)
+            raise Fail("No project selected. Run 'chaotic project list' to see available projects, "
+                       "or 'chaotic quickstart' if you don't have one yet.", "no_project")
         return f(*args, **kwargs)
-    wrapper.__name__ = f.__name__
-    wrapper.__doc__ = f.__doc__
+    functools.update_wrapper(wrapper, f)
     return wrapper
 
 
@@ -626,13 +522,17 @@ def error_fields(e: Exception) -> dict:
     if isinstance(e, APIError):
         detail = getattr(e, "detail", None)
         code = detail.get("error_code") if isinstance(detail, dict) else None
-        code = code or getattr(e, "error_code", None)
-        return {"error": str(e), **({"error_code": code} if code else {})}
+        code = code or getattr(e, "error_code", None) or code_for_status(getattr(e, "status_code", None))
+        return {"error": str(e), "error_code": code}
+    if isinstance(e, Reported):
+        return e.fields
     if isinstance(e, click.UsageError):
         return {"error": e.format_message(), "error_code": "usage_error"}
     if isinstance(e, click.ClickException):
         # A subclass with its own stable code says so (ScopedProjectGone).
-        return {"error": e.format_message(), "error_code": getattr(e, "error_code", None) or "command_error"}
+        hint = getattr(e, "hint", None)
+        return {"error": e.format_message(), "error_code": getattr(e, "error_code", None) or "command_error",
+                **({"hint": hint} if hint else {}), **getattr(e, "extra", {})}
     if isinstance(e, httpx.ConnectError):
         return {
             "error": f"Could not connect to server at {get_api_url()}"
@@ -651,58 +551,31 @@ def error_fields(e: Exception) -> dict:
     return {"error": f"Unexpected error: {type(e).__name__}: {e}", "error_code": "internal_error"}
 
 
-def handle_error(f):
-    """Decorator to handle API errors, httpx errors, and ClickExceptions.
+class Reported(click.ClickException):
+    """A failure from the server or the network, in the words and with the
+    code `error_fields` gives it."""
 
-    Under --json every failure it catches is one JSON object on stdout,
-    `error_fields(e)`."""
+    def __init__(self, fields: dict):
+        super().__init__(fields["error"])
+        self.fields = fields
+
+
+def handle_error(f):
+    """Turn a refusal by the server, or a failure to reach it, into the
+    CLI's own error: "Error: ..." on stderr and exit 1, or one JSON object
+    under --json (`json_run`), with nothing on stderr beside it, so that
+    `2>&1` still parses. Anything else is a bug to see."""
+    @functools.wraps(f)
     def wrapper(*args, **kwargs):
         try:
             return f(*args, **kwargs)
-        except APIError as e:
-            if is_json_output():
-                output_json(error_fields(e))
-            else:
-                # Server text (issue titles, rejection reasons) is not
-                # markup: escape it so a `[/]` cannot crash the print or
-                # a `[x]` vanish (CHT-1606).
-                console.print(f"[red]Error: {escape(str(e))}[/red]", soft_wrap=True)
-            raise SystemExit(1)
+        except (APIError, httpx.HTTPError) as e:
+            failure = Reported(error_fields(e))
+            failure.quiet_json = True
+            raise failure from e
         except click.ClickException as e:
-            if is_json_output():
-                output_json(error_fields(e))
-                # Preserve whatever exit code the non-JSON path would have
-                # produced (UsageError/BadParameter use 2, everything else
-                # ClickException's default of 1) instead of collapsing
-                # every ClickException to 1 under --json (CHT-1222).
-                raise SystemExit(getattr(e, "exit_code", 1)) from e
+            e.quiet_json = True
             raise
-        except httpx.HTTPError as e:
-            if is_json_output():
-                output_json(error_fields(e))
-            else:
-                console.print(f"[red]{esc(error_fields(e)['error'])}[/red]", soft_wrap=True)
-            raise SystemExit(1)
-        except click.exceptions.Abort:
-            # SIGINT / EOF on a prompt: what ProfileGroup.main answers too.
-            if not is_json_output():
-                raise
-            output_json({"error": "Aborted.", "error_code": "aborted"})
-            click.echo("Aborted!", err=True)
-            raise SystemExit(1)
-        except click.exceptions.Exit:
-            raise  # ctx.exit(): not a failure
-        except Exception as e:
-            # Anything else still answers --json with JSON, never a
-            # traceback alone (CHT-1957); without --json it is a bug to see.
-            if not is_json_output():
-                raise
-            import traceback
-            traceback.print_exc(file=sys.stderr)  # stdout stays one JSON value
-            output_json(error_fields(e))
-            raise SystemExit(1) from e
-    wrapper.__name__ = f.__name__
-    wrapper.__doc__ = f.__doc__
     return wrapper
 
 
@@ -847,8 +720,7 @@ class ProfileGroup(click.Group):
     ``agent create -p``).  ``-p`` still works in the normal Click position
     (before the subcommand name).
 
-    Also owns the --json contract for parse-time failures (CHT-1222): see
-    ``main()`` below.
+    Also where a --json run starts: see ``main()`` below.
     """
 
     _profile_from_args = None  # set by parse_args, read by cli()
@@ -885,53 +757,17 @@ class ProfileGroup(click.Group):
         return super().parse_args(ctx, new_args)
 
     def main(self, args=None, *main_args, standalone_mode=True, **extra):
-        """Guarantee ``{"error": ...}`` on stdout for parse-time failures
-        under --json (CHT-1222).
-
-        Click's own parameter validation — ``type=click.Choice(...)``,
-        missing required arguments, unknown flags — happens in
-        ``Command.parse_args()``/``make_context()``, entirely before any
-        command callback (and therefore before every decorator in the
-        json_option/handle_error stack) runs. Handling it per-command is
-        impossible; this is the one chokepoint that sees those errors.
-
-        Because parsing failed, ctx params are unusable — --json is
-        detected by scanning the raw argv. Non-JSON invocations take the
-        stock Click standalone path unchanged.
-        """
-        if not standalone_mode:
-            # Caller explicitly asked for exceptions to propagate; don't
-            # interpose.
-            return super().main(args, *main_args, standalone_mode=False, **extra)
-
+        """Every --json run goes through `json_run`, which also answers for
+        what fails before any command body runs: an unknown flag, a missing
+        argument, a bad choice (CHT-1222)."""
         raw_args = list(args) if args is not None else sys.argv[1:]
-        if '--json' not in raw_args:
-            return super().main(raw_args, *main_args, standalone_mode=True, **extra)
-
-        try:
-            rv = super().main(raw_args, *main_args, standalone_mode=False, **extra)
-        except click.ClickException as e:
-            # Parse-time UsageError/BadParameter (or a body-level
-            # ClickException re-raised by handle_error's non-JSON branch —
-            # unreachable here since --json is set, but harmless).
-            output_json(error_fields(e))
-            e.show()  # usage + error text; writes to stderr
-            sys.exit(e.exit_code)
-        except click.exceptions.Abort:
-            # SIGINT / EOF on a prompt. Keep the one-JSON-value contract.
-            output_json({"error": "Aborted.", "error_code": "aborted"})
-            click.echo("Aborted!", err=True)
-            sys.exit(1)
-        else:
-            # Normal completion. With standalone_mode=False, click returns
-            # either the callback's return value (a dict/None for our
-            # commands — not an exit code) or, when ctx.exit(code) was
-            # raised (--help/--version), that code as an int. Command
-            # bodies signal failure via SystemExit, which propagates past
-            # this handler untouched.
-            sys.exit(rv if isinstance(rv, int) and not isinstance(rv, bool) else 0)
-
-
+        # Not standalone: the caller asked for exceptions to propagate.
+        if not standalone_mode or not asks_for_json(self, raw_args):
+            return super().main(raw_args, *main_args, standalone_mode=standalone_mode, **extra)
+        sys.exit(json_run(
+            lambda: super(ProfileGroup, self).main(raw_args, *main_args, standalone_mode=False, **extra),
+            error_fields,
+        ))
 
 
 # Main CLI group
@@ -1002,7 +838,7 @@ def cli(ctx, profile, json_output, yes):
             console.print("  [dim]Opens browser to authenticate and configure[/dim]\n")
         else:
             # Authenticated - show status
-            ctx.invoke(status)
+            return ctx.invoke(status)
 
 
 def print_link(url: str) -> None:
@@ -1123,12 +959,10 @@ def init(url):
     server.server_close()
 
     if received_data["error"]:
-        console.print(f"\n[red]Authorization failed: {esc(received_data['error'])}[/red]")
-        raise SystemExit(1)
+        raise Fail(f"Authorization failed: {received_data['error']}", "authorization_failed")
 
     if not received_data["key"]:
-        console.print("\n[red]Authorization timed out or was cancelled.[/red]")
-        raise SystemExit(1)
+        raise Fail("Authorization timed out or was cancelled.", "authorization_timeout")
 
     # Save the config
     set_api_key(received_data["key"])
@@ -1156,9 +990,8 @@ def init(url):
 def quickstart(url):
     """Interactive setup wizard for new users."""
     if not sys.stdin.isatty():
-        console.print("[yellow]quickstart requires an interactive terminal.[/yellow]")
-        console.print("Use [bold]chaotic init[/bold] for browser-based setup instead.")
-        raise SystemExit(1)
+        raise Fail("quickstart requires an interactive terminal.", "not_a_terminal",
+                   hint="Use `chaotic init` for browser-based setup instead, or `chaotic auth set-key`.")
 
     console.print()
     console.print(Panel(
@@ -1381,13 +1214,11 @@ def upgrade(target_version, git, dry_run):
     GIT_URL = "git+https://github.com/thethirdbearsolutions/chaotic.sh.git#subdirectory=cli"
 
     if git and target_version:
-        console.print("[red]Cannot use --git and --version together.[/red]")
-        raise SystemExit(1)
+        raise Fail("Cannot use --git and --version together.", "usage_error")
 
     # Validate version string if provided
     if target_version and not re.match(r'^[0-9a-zA-Z._-]+$', target_version):
-        console.print(f"[red]Invalid version string: {esc(target_version)}[/red]")
-        raise SystemExit(1)
+        raise Fail(f"Invalid version string: {target_version}", "usage_error")
 
     # Get current version
     current = __version__  # the same answer `chaotic --version` gives (CHT-1968)
@@ -1396,11 +1227,10 @@ def upgrade(target_version, git, dry_run):
     # Detect install method
     installer = _detect_installer()
     if installer is None:
-        console.print("[red]Could not detect how chaotic-cli was installed.[/red]")
-        console.print("Try upgrading manually:")
-        console.print("  uv tool install chaotic-cli --prerelease allow")
-        console.print("  pip install --pre --upgrade chaotic-cli")
-        raise SystemExit(1)
+        raise Fail("Could not detect how chaotic-cli was installed.", "installer_unknown",
+                   hint="Try upgrading manually:\n"
+                        "  uv tool install chaotic-cli --prerelease allow\n"
+                        "  pip install --pre --upgrade chaotic-cli")
 
     console.print(f"Install method: [bold]{esc(installer)}[/bold]")
     if git:
@@ -1418,14 +1248,10 @@ def upgrade(target_version, git, dry_run):
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
-        console.print("[red]Upgrade timed out after 120 seconds.[/red]")
-        raise SystemExit(1)
+        raise Fail("Upgrade timed out after 120 seconds.", "timeout") from None
 
     if result.returncode != 0:
-        console.print(f"[red]Upgrade failed (exit {esc(result.returncode)}):[/red]")
-        if result.stderr:
-            console.print(esc(result.stderr.strip()))
-        raise SystemExit(1)
+        raise Fail(f"Upgrade failed (exit {result.returncode}):\n{(result.stderr or '').strip()}", "upgrade_failed")
 
     if result.stdout:
         console.print(esc(result.stdout.strip()))
@@ -1552,7 +1378,6 @@ def _get_installed_version(installer: str, pkg: str) -> str | None:
 
 # Shortcut: 'me' as alias for 'auth whoami'
 @cli.command("me")
-@json_option
 @require_auth
 @handle_error
 def me():
@@ -1824,7 +1649,6 @@ def _known_row(memo: dict, row_id: str) -> dict | None:
 
 # Shortcut: 'status' to show current context
 @cli.command("status")
-@json_option
 @handle_error
 def status():
     """Show current context (team, project, user): the team and project
@@ -2031,17 +1855,10 @@ def status():
 
 
 @cli.command("whoami")
-@json_option
+@require_auth
 @handle_error
 def whoami():
     """Show current authenticated identity."""
-    if not has_credential():
-        if is_json_output():
-            output_json({"error": "Not authenticated. Run `chaotic auth login` or set an API key.",
-                         "error_code": "not_authenticated"})
-        else:
-            console.print("[red]Not authenticated.[/red] Run `chaotic auth login` or set an API key.")
-        raise SystemExit(1)
 
     user = client.get_me()
     if is_json_output():
@@ -2114,6 +1931,8 @@ _template_mod.register(cli)
 _wake_mod.register(cli)
 
 cli.add_command(system)
+
+give_every_command_json(cli)
 
 
 if __name__ == "__main__":

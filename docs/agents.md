@@ -193,7 +193,7 @@ chaotic issue start CHT-42                 # re-run while you still hold it: hea
                                             # extends the lease instead of erroring
 ```
 
-Duration accepts the same shorthand as `chaotic await --timeout`: bare
+Duration accepts the same shorthand as `chaotic await issue --timeout`: bare
 seconds (`1800`), or unit suffixes (`30m`, `4h`, `1d`, `1h30m`).
 
 **Claims are exclusive while the lease is valid.** `issue start` on a

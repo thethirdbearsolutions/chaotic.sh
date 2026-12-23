@@ -9,6 +9,7 @@ import httpx
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
+from ..output import yes_option
 from ..markup import Markup, Table, esc, markup
 
 from chaotic_mcp_tools import ToolInputError
@@ -458,7 +459,6 @@ def register(cli):
     @click.option("--sort-by", "--sort", "-s", type=click.Choice(["created", "updated", "priority", "status", "title", "estimate", "random"], case_sensitive=False), default="random", help="Sort field (default: random; with --where: most recently updated)")
     @click.option("--order", "-o", type=click.Choice(["asc", "desc"], case_sensitive=False), default="desc", help="Sort direction (default: desc)")
     @click.option("--all-projects", "all_projects", is_flag=True, help="List issues across all projects in the team (adds a Project column)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def issue_list(status, priority, sprint, no_sprint, epic, label, exclude_label, exclude_status, exclude_priority, exclude_issue_type, exclude_assignee, assignee, search, where, limit, skip, sort_by, order, all_projects):
@@ -589,7 +589,6 @@ def register(cli):
     @click.option("--limit", "-n", type=int, default=50, help="Maximum number of issues to show (default: 50)")
     @click.option("--sort-by", "--sort", "-s", type=click.Choice(["created", "updated", "priority", "status", "title", "estimate", "random"], case_sensitive=False), default="random", help="Sort field (default: random)")
     @click.option("--order", "-o", type=click.Choice(["asc", "desc"], case_sensitive=False), default="desc", help="Sort direction (default: desc)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def issue_mine(status, limit, sort_by, order):
@@ -667,7 +666,6 @@ def register(cli):
     @click.option("--include-assigned", "include_assigned", is_flag=True, help="Widen beyond unassigned-only to include already-assigned (but not-started) issues too.")
     @click.option("--lapsed", is_flag=True, help="Only issues still assigned to someone whose claim ran out; 'issue start' takes one over.")
     @click.option("--limit", "-n", type=int, default=20, help="Maximum number of issues to show (default: 20)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def issue_ready(mine, all_projects, include_assigned, lapsed, limit):
@@ -777,7 +775,6 @@ def register(cli):
     @click.option("--status", type=click.Choice(["backlog", "todo", "in_progress", "in_review", "done", "canceled"], case_sensitive=False), help="Filter by status")
     @click.option("--all", "-a", "search_all", is_flag=True, help="Search all projects (ignore current project context)")
     @click.option("--limit", "-n", type=int, default=50, help="Maximum number of results (default: 50)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def issue_search(query, status, search_all, limit):
@@ -845,7 +842,6 @@ def register(cli):
     @click.option("--relates-to", "relates_to", multiple=True, help="Related issue identifier(s) (can be used multiple times)")
     @click.option("--assignee", help="Assign the new issue: 'me', a user/agent ID, or a name/email ('unassigned' for none, the default)")
     @click.option("--project", "project_key", help="Project (ID, key, or name) - overrides current project")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def issue_create(title, title_opt, description, status, priority, issue_type, estimate, sprint, parent, epic, labels, blocked_by, relates_to, assignee, project_key):
@@ -955,7 +951,6 @@ def register(cli):
     @click.argument("identifiers", nargs=-1)
     @click.option("--last", "last", type=click.IntRange(min=1), default=None,
                   help="Show only the newest N comments (all are shown by default)")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_show(identifiers, last=None):
@@ -1146,7 +1141,6 @@ def register(cli):
     @click.argument("identifiers", nargs=-1)
     @click.option("--last", "last", type=click.IntRange(min=1), default=None,
                   help="Show only the newest N comments (all are shown by default)")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_view(identifiers, last=None):
@@ -1154,7 +1148,7 @@ def register(cli):
 
         Alias for 'issue show'.
         """
-        issue_show.callback(identifiers, last=last)
+        return issue_show.callback(identifiers, last=last)
 
     @issue.command("open")
     @click.argument("identifier")
@@ -1171,13 +1165,12 @@ def register(cli):
 
     @issue.command("get")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_get(identifier):
         """Show issue details (alias for 'show')."""
         # issue_show expects a tuple (nargs=-1), so wrap the single identifier
-        issue_show.callback((identifier,))
+        return issue_show.callback((identifier,))
 
     @issue.command("update")
     @click.argument("identifier")
@@ -1187,6 +1180,7 @@ def register(cli):
     @click.option("--priority", type=click.Choice(["no_priority", "low", "medium", "high", "urgent"], case_sensitive=False))
     @click.option("--type", "issue_type", type=IssueTypeChoice(), help="Issue type")
     @click.option("--estimate", "--points", type=int, help="Story point estimate (0 is a zero-point ticket: charges nothing on close)")
+    @click.option("--assignee", help="Assign: 'me', a user/agent ID, or a name/email; 'unassigned' clears it")
     @click.option("--sprint", help="Set sprint (name, 'current', 'next', 'none', or ID)")
     @click.option("--no-sprint", "clear_sprint", is_flag=True, help="Remove from sprint")
     @click.option("--parent", help="Set parent issue (e.g., CHT-123) to make this a sub-issue")
@@ -1206,10 +1200,9 @@ def register(cli):
                        "--attest 'close-gate:ADR written'. Unlike "
                        "--unceremoniously-attest-all-rituals this is per-ritual "
                        "and deliberate (CHT-1326).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    def issue_update(identifier, title, description, status, priority, issue_type, estimate, sprint, clear_sprint, parent, clear_parent, follow_children, add_labels, remove_labels, blocked_by, relates_to, unceremonious, note, attest_specs):
+    def issue_update(identifier, title, description, status, priority, issue_type, estimate, assignee, sprint, clear_sprint, parent, clear_parent, follow_children, add_labels, remove_labels, blocked_by, relates_to, unceremonious, note, attest_specs):
         """Update an issue.
 
         An epic's status follows its sub-issues until set by hand with
@@ -1253,6 +1246,13 @@ def register(cli):
                     out.append((ref, other))
             return out
 
+        def issue_team_id():
+            # An issue in the current project is in the current team, so
+            # the common case skips the project lookup.
+            if iss["project_id"] == m.get_current_project():
+                return m.get_current_team()
+            return _client().get_project(iss["project_id"])["team_id"]
+
         blockers = once_per_issue([resolve("--blocked-by", ref) for ref in blocked_by])
         related = once_per_issue([resolve("--relates-to", ref) for ref in relates_to])
         for ref, other in blockers + related:
@@ -1283,6 +1283,9 @@ def register(cli):
             data["parent_id"] = parent_issue["id"]
         if clear_parent:
             data["parent_id"] = None
+        if assignee is not None:
+            data["assignee_id"] = (None if assignee.strip().lower() == "unassigned"
+                                   else m.resolve_assignee_id(assignee, issue_team_id()))
         if clear_sprint:
             data["sprint_id"] = None
         elif sprint is not None:
@@ -1298,13 +1301,7 @@ def register(cli):
         # project team (CHT-1711), before anything is written.
         label_adds, label_removes = [], []
         if add_labels or remove_labels:
-            # An issue in the current project is in the current team, so
-            # the common case skips the project lookup.
-            team_id = (
-                m.get_current_team() if iss["project_id"] == m.get_current_project()
-                else _client().get_project(iss["project_id"])["team_id"]
-            )
-            all_labels = fetch_all_labels(team_id)
+            all_labels = fetch_all_labels(issue_team_id())
             label_lookup = {l["name"].lower(): l["id"] for l in all_labels}
 
             def label_id(name):
@@ -1447,10 +1444,8 @@ def register(cli):
     @click.option("--attach", "attach_paths", multiple=True, metavar="FILE",
                   help="Attach a file with the comment (repeatable): PNG, JPEG, GIF, WebP, PDF or "
                        "plain text. Images show inline.")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_comment(identifier, content, note, assign_to, attach_paths):
         """Add a comment to an issue.
 
@@ -1505,7 +1500,6 @@ def register(cli):
                   help="Only comments created at or after TIME (ISO 8601, e.g. 2026-12-12T10:00:00Z).")
     @click.option("--limit", "-n", type=click.IntRange(min=1), default=None,
                   help="At most N comments (default: all of them).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_comments(identifier, after, since, limit):
@@ -1538,10 +1532,8 @@ def register(cli):
     @click.argument("identifier")
     @click.argument("comment_id")
     @click.argument("content")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_comment_edit(identifier, comment_id, content):
         """Edit a comment on an issue."""
         iss = _client().get_issue_by_identifier(identifier)
@@ -1552,10 +1544,9 @@ def register(cli):
     @issue.command("comment-delete")
     @click.argument("identifier")
     @click.argument("comment_id")
-    @_main().json_option
+    @yes_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_comment_delete(identifier, comment_id):
         """Delete a comment on an issue."""
         m = _main()
@@ -1683,10 +1674,8 @@ def register(cli):
     @issue.command("attach")
     @click.argument("identifier")
     @click.argument("files", nargs=-1, required=True, metavar="FILE...")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_attach(identifier, files):
         """Attach files to an issue, with no comment.
 
@@ -1724,10 +1713,8 @@ def register(cli):
 
     @issue.command("attachments")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_attachments(identifier):
         """List the files attached to an issue."""
         iss = _client().get_issue_by_identifier(identifier)
@@ -1744,10 +1731,8 @@ def register(cli):
                   help="Where to save it: a file, or a directory to save it in under its name "
                        "(default: the current directory). '-' writes to stdout.")
     @click.option("--force", is_flag=True, help="Overwrite an existing file")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_attachment_download(attachment_id, output, force):
         """Download an attachment by its id (`chaotic issue attachments ID` lists them)."""
         if output == "-" and _main().is_json_output():
@@ -1815,10 +1800,9 @@ def register(cli):
 
     @issue.command("attachment-delete")
     @click.argument("attachment_id")
-    @_main().json_option
+    @yes_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_attachment_delete(attachment_id):
         """Delete an attachment: its uploader or a team admin may.
         Comments that link to it then show a broken link."""
@@ -1831,10 +1815,9 @@ def register(cli):
 
     @issue.command("delete")
     @click.argument("identifier")
-    @_main().json_option
+    @yes_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_delete(identifier):
         """Delete an issue."""
         m = _main()
@@ -1847,7 +1830,6 @@ def register(cli):
 
     @issue.command("sub-issues")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_sub_issues(identifier):
@@ -1883,7 +1865,6 @@ def register(cli):
 
     @issue.command("relations")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_relations(identifier):
@@ -1915,7 +1896,6 @@ def register(cli):
     @issue.command("history")
     @click.argument("identifier")
     @click.option("--version", "-v", type=int, help="Show the full description snapshot for one version")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_history(identifier, version):
@@ -1973,10 +1953,8 @@ def register(cli):
     @click.option("--type", "relation_type", default="blocks",
                   type=click.Choice(["blocks", "relates_to", "duplicates"]),
                   help="Type of relation")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_block(identifier, blocked_identifier, relation_type):
         """Create a relation between issues.
 
@@ -1997,10 +1975,8 @@ def register(cli):
     @issue.command("unblock")
     @click.argument("identifier")
     @click.argument("relation_id")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
-    @_main().json_result()
     def issue_unblock(identifier, relation_id):
         """Remove a relation from an issue."""
         iss = _client().get_issue_by_identifier(identifier)
@@ -2013,11 +1989,9 @@ def register(cli):
     @click.option("--to", "to_project", required=True, help="Target project (key, name or id) in the current team")
     @click.option("--with-children", is_flag=True, help="Move every descendant too (required if it has sub-issues)")
     @click.option("--dry-run", is_flag=True, help="Show what would happen and change nothing")
-    @_main().json_option
     @_main().require_auth
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def issue_rehome(identifier, to_project, with_children, dry_run):
         """Move an issue to another project of the team (CHT-2106).
 
@@ -2049,7 +2023,6 @@ def register(cli):
     @issue.command("duplicate")
     @click.argument("duplicate_identifier")
     @click.argument("original_identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda duplicate_identifier, **_: _client().get_issue_by_identifier(duplicate_identifier))
@@ -2096,7 +2069,6 @@ def register(cli):
     @click.argument("identifier")
     @click.argument("assignee", required=False)
     @click.option("--comment", "comment_text", help="Also add a comment to the issue", callback=resolve_content_value)
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -2123,7 +2095,6 @@ def register(cli):
     @issue.command("move")
     @click.argument("identifier")
     @click.argument("status", type=click.Choice(["backlog", "todo", "in_progress", "in_review", "done", "canceled"], case_sensitive=False))
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -2143,7 +2114,6 @@ def register(cli):
                        "(repeatable), e.g. --attest 'close-gate:ADR written'. "
                        "Lets non-interactive callers satisfy note-required close "
                        "rituals instead of stranding a blocked intent (CHT-1326).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -2163,7 +2133,6 @@ def register(cli):
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a pending ticket ritual with a note before closing "
                        "(repeatable). See 'issue close --help' (CHT-1326).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_complete(identifier, attest_specs):
@@ -2178,11 +2147,10 @@ def register(cli):
         # would double-emit the JSON payload (CHT-1222). Keyword call so
         # close's json_result build lambda (identifier, **_) still sees
         # a single positional-free signature (same shape as issue_start).
-        issue_close.callback(identifier=identifier, attest_specs=attest_specs)
+        return issue_close.callback(identifier=identifier, attest_specs=attest_specs)
 
     @issue.command("wontfix")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -2201,7 +2169,6 @@ def register(cli):
 
     @issue.command("cancel")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_cancel(identifier):
@@ -2211,7 +2178,7 @@ def register(cli):
         """
         # See issue_complete's comment: no @json_result here, delegates
         # to wontfix's own (CHT-1222).
-        issue_wontfix.callback(identifier)
+        return issue_wontfix.callback(identifier)
 
     @issue.command("claim")
     @click.argument("identifier")
@@ -2222,7 +2189,6 @@ def register(cli):
                   help="Attest a pending claim ritual with a note before claiming "
                        "(repeatable), e.g. --attest 'claim-gate:branch cut'. "
                        "See 'issue close --help' (CHT-1326).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -2262,7 +2228,6 @@ def register(cli):
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a pending claim ritual with a note before claiming "
                        "(repeatable). See 'issue close --help' (CHT-1326).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_start(identifier, lease_spec, attest_specs):
@@ -2276,13 +2241,12 @@ def register(cli):
         # **kwargs, and Click's own normal invocation always calls by
         # keyword too, so this matches that shape instead of overloading
         # positional args onto a 2-arg callback.
-        issue_claim.callback(
+        return issue_claim.callback(
             identifier=identifier, lease_spec=lease_spec, attest_specs=attest_specs,
         )
 
     @issue.command("rituals")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def issue_rituals(identifier):
@@ -2337,7 +2301,6 @@ def register(cli):
 
     @issue.command("escalate")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -2367,7 +2330,6 @@ def register(cli):
 
     @issue.command("deescalate")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -2410,7 +2372,6 @@ def register(cli):
     @cli.command("activity")
     @click.option("--limit", "-n", type=int, default=20, help="Number of activities to show (default: 20)")
     @click.option("--project", "project_key", help="Only this project's activity (ID, key, or name)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def activity_list(limit, project_key):
@@ -2476,7 +2437,6 @@ def register(cli):
     @cli.command("comments")
     @click.option("--limit", "-n", type=int, default=20, help="Number of comments to show (default: 20)")
     @click.option("--project", "project_key", help="Only this project's comments (ID, key, or name)")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def comments_list(limit, project_key):

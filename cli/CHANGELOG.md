@@ -9,6 +9,9 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- Every `chaotic` command now takes `--json`, before or after its name, and always prints exactly one JSON value, whether it worked or not. About 50 commands that change things, such as `label create`, `project use` and `ritual attest`, refused `--json` after the name and printed nothing with it before. An error always has an `error_code` to check, and often a `hint` with the command to run next (CHT-2470, CHT-2315).
+- `chaotic issue update` takes `--assignee`, as `issue create` does: `me`, a name, an email or an id, or `unassigned` to clear it (CHT-2228).
+- Every command that asks "are you sure?" takes `--yes` after its name: `chaotic issue delete ENG-12 --yes`. Before, most needed `chaotic --yes issue delete ENG-12` (CHT-2281).
 - A check that a person has to approve before a ticket is started no longer has to hold the work up. Turn on **Let work start before a person approves** on the ritual (Review mode only), in the web app's project settings: once an agent has written its note, it can start while the approval waits, unless another check still holds the ticket. The ticket can't be marked done until someone approves. If they say no, it goes back to todo, unassigned, and whoever held it is told why. Such tickets carry a **Needs approval** mark in the web app and come first in the approver's web Inbox, with the latest comment. Off unless a team admin signed in to the web app turns it on; an admin can turn it off there or with `chaotic ritual update NAME --no-claim-before-approval`. Needs an up-to-date server (CHT-1379, CHT-2429, CHT-2437).
 - An agent whose ticket needs another one to land first can now wait for it: `chaotic await issue ENG-42 --until-unblocked` returns once nothing blocks ENG-42, and says which blockers were done, canceled or unlinked. It returns at once if nothing blocks it. If the wait is cut off, run it again: nothing that closed in between is missed. `chaotic wake` also lists which of an owner's blocked tickets are now free, and what the others wait on (CHT-1249).
 - `chaotic issue ready --lapsed` (and `lapsed` on the `issue_ready` tool) lists only tickets whose holder's claim ran out, so they can be picked up without touching work that was assigned to someone on purpose. Needs an up-to-date server (CHT-2010).
@@ -56,6 +59,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Changed
 
+- Errors now always go to stderr. An error from the server used to go to stdout, so a script capturing a command's output took it for the answer. With `--json`, errors are still JSON on stdout (CHT-2470).
 - `chaotic status` and `chaotic auth whoami` now show which server is in use and what named it: `CHAOTIC_API_URL`, the saved setting or the default. `status --json` gains `api_url` and `api_url_source` (CHT-2237).
 - On your own server, removing an admin from a team, or making them a plain member, now cancels the admin and owner invitations they had sent and nobody had accepted. Before, accepting one from a second account gave them back what they had lost. An admin invitation whose sender is no longer an active admin is refused, so ones sent by people demoted before the upgrade stop working too. Invitations to join as a member stay (CHT-2374).
 - In the web app, the assignee menu in the New issue and New sub-issue dialogs has a search box: type part of a name and press Enter. The other menus there, except Labels, now work with the arrow keys, Enter and Escape too. (CHT-2373)
@@ -67,6 +71,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `--json` as the value of another option, as in `chaotic issue create --title --json`, is no longer taken for the flag (CHT-2313).
+- `chaotic project clear-attachments` honors `chaotic --yes`, and closing a sprint that is waiting on its rituals names the commands to run (CHT-2470).
 - A request cut off at the wrong moment could make the server lose other people's changes: they were answered as saved, but never reached the database. That can no longer happen. The fix is in the server (CHT-2389).
 - Attesting a ticket's ritual, completing its gate or approving its review is now saved whole or not at all. Before, part of it could be lost while the answer said it had worked. The fix is in the server (CHT-2391).
 - In the web app, an answer you were writing in **Answer and reassign** is no longer lost when the ticket is closed or given to someone else meanwhile: it is kept in the ticket's comment box, and a message says so (CHT-2410).

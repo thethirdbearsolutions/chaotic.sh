@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import click
 from rich.markup import escape
 from rich.panel import Panel
+from ..output import Fail, yes_option
 from ..markup import Table
 
 from .shared import _client, console, parse_duration, resolve_content_value
@@ -174,9 +175,9 @@ def register(cli):
             )):
                 # Never the password on the command line: --password is
                 # asked for when left out.
-                console.print(f"[dim]With the code: chaotic auth signup --name {escape(_quote(name))} "
-                              f"--email {escape(_quote(email))} --code CODE[/dim]")
-                raise SystemExit(1)
+                raise Fail("The account isn't created yet: it needs the code from that email.", "signup_code_needed",
+                           hint=f"With the code: chaotic auth signup --name {_quote(name)} "
+                                f"--email {_quote(email)} --code CODE")
         result = _client().login(email, password)
         m.set_token(result["access_token"])
         console.print("[green]Account created and logged in![/green]")
@@ -207,8 +208,7 @@ def register(cli):
     def auth_set_key(key):
         """Set API key for authentication."""
         if not key.startswith("ck_"):
-            console.print("[red]Invalid API key format. Keys should start with 'ck_'[/red]")
-            raise SystemExit(1)
+            raise Fail("Invalid API key format. Keys should start with 'ck_'", "invalid_key_format")
         _main().set_api_key(key)
         console.print("[green]API key set successfully![/green]")
         _main().warn_setting_overridden("CHAOTIC_API_KEY", "api_key", key, secret=True)
@@ -220,7 +220,6 @@ def register(cli):
         console.print("[green]API key cleared.[/green]")
 
     @auth.command("whoami")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_whoami():
@@ -264,7 +263,6 @@ def register(cli):
 
     @auth.command("rename")
     @click.argument("name")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_rename(name):
@@ -284,11 +282,7 @@ def register(cli):
                 f"{me.get('name')!r} is not a session identity. `auth rename` renames the session "
                 f"identity you are signed in as; to rename an agent, use `chaotic agent update`."
             )
-            if m.is_json_output():
-                m.output_json({"error": message, "error_code": "not_a_session_identity"})
-            else:
-                console.print(f"[red]Error: {escape(message)}[/red]", soft_wrap=True)
-            raise SystemExit(1)
+            raise Fail(message, "not_a_session_identity")
         agent = _client().update_agent(me["id"], name=name)
         if m.is_json_output():
             m.output_json(agent)
@@ -313,7 +307,6 @@ def register(cli):
         "--photo", default=None, type=click.Path(dir_okay=False, allow_dash=False),
         help='Upload a profile picture (PNG, JPEG, WebP or GIF, at most 256 KB). "" removes it.',
     )
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_profile(name, avatar, pronouns, tagline, bio, photo):
@@ -373,7 +366,6 @@ def register(cli):
 
     @auth.command("verify-email")
     @click.option("--code", default=None, help="Confirm a code you already received, without requesting a new one.")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_verify_email(code):
@@ -394,12 +386,7 @@ def register(cli):
                 if getattr(e, "status_code", None) != 429:
                     raise
                 hint = "If you already have a code: chaotic auth verify-email --code <code>"
-                if m.is_json_output():
-                    m.output_json({"error": str(e), "error_code": "email_verification_rate_limited", "hint": hint})
-                else:
-                    console.print(f"[red]Error: {escape(str(e))}[/red]", soft_wrap=True)
-                    console.print(f"[dim]{escape(hint)}[/dim]")
-                raise SystemExit(1)
+                raise Fail(str(e), "email_verification_rate_limited", hint=hint) from e
             if m.is_json_output():
                 m.output_json({"email": sent["email"], "expires_at": sent["expires_at"]})
                 return
@@ -421,7 +408,6 @@ def register(cli):
     @click.argument("new_email")
     @click.option("--password", prompt=True, hide_input=True,
                   help="Your account's password (prompted for when not given).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_change_email(new_email, password):
@@ -447,7 +433,6 @@ def register(cli):
     @click.option("--new-password", prompt="New password", hide_input=True, confirmation_prompt=True,
                   help="The new password: at least 8 characters, at most 72 bytes (fewer characters with "
                        "accents or emoji). Prompted for, twice, when not given.")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_change_password(current_password, new_password):
@@ -470,7 +455,6 @@ def register(cli):
         pass
 
     @auth_keys.command("list")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_keys_list():
@@ -516,7 +500,6 @@ def register(cli):
              "Omit for a non-expiring key. Recommended for keys embedded "
              "in URLs (the /mcp/<key> capability URL, see docs/agents.md).",
     )
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_keys_create(name, expires_in):
@@ -547,6 +530,7 @@ def register(cli):
 
     @auth_keys.command("revoke")
     @click.argument("key_id")
+    @yes_option
     @_main().require_auth
     @_main().handle_error
     def auth_keys_revoke(key_id):
@@ -562,16 +546,15 @@ def register(cli):
         for k in keys:
             if k["id"] == key_id or k["id"].startswith(key_id):
                 if key is not None:
-                    console.print(f"[red]Ambiguous key ID prefix '{escape(key_id)}'. Please be more specific.[/red]")
-                    raise SystemExit(1)
+                    raise Fail(f"Ambiguous key ID prefix '{key_id}'. Please be more specific.", "ambiguous_ref")
                 key = k
 
         if not key:
-            console.print(f"[red]API key '{escape(key_id)}' not found.[/red]")
-            raise SystemExit(1)
+            raise Fail(f"API key '{key_id}' not found.", "key_not_found")
 
         _client().revoke_api_key(key["id"])
         console.print(f"[green]API key '{escape(key['name'])}' revoked.[/green]")
+        return {"revoked": True, "id": key["id"]}
 
     @auth.group("connections")
     def auth_connections():
@@ -579,7 +562,6 @@ def register(cli):
         pass
 
     @auth_connections.command("list")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def auth_connections_list():
@@ -635,6 +617,7 @@ def register(cli):
 
     @auth_connections.command("revoke")
     @click.argument("connection_id")
+    @yes_option
     @_main().require_auth
     @_main().handle_error
     def auth_connections_revoke(connection_id):
@@ -648,13 +631,9 @@ def register(cli):
         if exact:
             matches = exact
         if not matches:
-            console.print(f"[red]Connection '{escape(connection_id)}' not found.[/red]")
-            raise SystemExit(1)
+            raise Fail(f"Connection '{connection_id}' not found.", "connection_not_found")
         if len(matches) > 1:
-            console.print(
-                f"[red]Ambiguous connection ID prefix '{escape(connection_id)}'. Please be more specific.[/red]"
-            )
-            raise SystemExit(1)
+            raise Fail(f"Ambiguous connection ID prefix '{connection_id}'. Please be more specific.", "ambiguous_ref")
         connection = matches[0]
         name = f"{_app_name(connection)} ({_trust_label(connection)})"
         # confirm_action prompts through click, not Rich: no markup there.
@@ -662,6 +641,7 @@ def register(cli):
             raise SystemExit(0)
         _client().revoke_connection(connection["id"])
         console.print(f"[green]Disconnected '{escape(name)}'.[/green]")
+        return {"revoked": True, "id": connection["id"]}
 
     return auth
 
@@ -704,7 +684,6 @@ def _add_identity_shortcuts(cli, auth_profile):
     @click.command("avatar")
     @click.argument("file", required=False, type=click.Path(dir_okay=False, allow_dash=False))
     @click.option("--remove", is_flag=True, help="Remove your uploaded picture instead.")
-    @_main().json_option
     def profile_avatar(file, remove):
         """Upload FILE as your own profile picture on the server (PNG, JPEG,
         WebP or GIF, at most 256 KB), or remove it with --remove. The same as
@@ -714,7 +693,7 @@ def _add_identity_shortcuts(cli, auth_profile):
         if (file is None) == (not remove) or file == "":
             raise click.UsageError("Give a FILE to upload, or --remove.")
         ctx = click.get_current_context()
-        ctx.invoke(auth_profile, photo="" if remove else file)
+        return ctx.invoke(auth_profile, photo="" if remove else file)
 
     profile_avatar.callback = _unambiguous(profile_avatar.callback)
     group.add_command(profile_avatar)
