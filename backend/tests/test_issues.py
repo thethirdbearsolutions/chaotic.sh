@@ -1,6 +1,7 @@
 """Tests for issue endpoints."""
 import pytest
 import pytest_asyncio
+from app.services import issue_history
 from app.services import issue_lists
 from app.services import issue_relations
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
@@ -915,8 +916,7 @@ async def test_search_works_with_project_filter_via_list_endpoint(client, auth_h
 
 @pytest.mark.asyncio
 async def test_apply_sort_random(db, test_project, test_user):
-    """Test list_by_project with random sorting returns results (exercises shuffle path)."""
-    from app.services.issue_service import IssueService
+    """A project's issues in random order come back results (exercises shuffle path)."""
     from app.oxyde_models.issue import OxydeIssue
 
     # Create multiple issues
@@ -929,7 +929,6 @@ async def test_apply_sort_random(db, test_project, test_user):
             creator_id=test_user.id,
         )
 
-    service = IssueService()
 
     # Test random sort returns all issues (shuffled)
     issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="random")
@@ -1084,7 +1083,6 @@ async def test_check_ticket_rituals_humans_can_skip(db, test_project, test_user,
 @pytest.mark.asyncio
 async def test_list_by_project_with_filters(db, test_project, test_user):
     """Test listing issues with various filters."""
-    from app.services.issue_service import IssueService
     from app.oxyde_models.issue import OxydeIssue
     from app.enums import IssueStatus, IssuePriority
 
@@ -1117,7 +1115,6 @@ async def test_list_by_project_with_filters(db, test_project, test_user):
         creator_id=test_user.id,
     )
 
-    service = IssueService()
 
     # Test status filter
     issues = await issue_lists.list_issues(project_id=test_project.id, statuses=[IssueStatus.TODO])
@@ -1251,7 +1248,7 @@ async def test_list_activities(db, test_project, test_user, test_issue):
     await service.update(test_issue, update, user_id=test_user.id)
 
     # List activities
-    activities = await service.list_activities(test_issue.id)
+    activities = await issue_history.list_activities(test_issue.id)
     assert len(activities) >= 2
 
 
@@ -1269,7 +1266,7 @@ async def test_list_team_activities(db, test_team, test_project, test_user, test
     await service.update(test_issue, update, user_id=test_user.id)
 
     # List team activities
-    activities = await service.list_team_activities(test_team.id, limit=10)
+    activities = await issue_history.list_team_activities(test_team.id, limit=10)
     assert len(activities) >= 1
 
 
@@ -1307,17 +1304,17 @@ async def test_list_team_activities_filtered_by_project(db, test_team, test_proj
     await service.update(issue2, update, user_id=test_user.id)
 
     # Unfiltered: should see activities from both projects
-    all_activities = await service.list_team_activities(test_team.id, limit=50)
+    all_activities = await issue_history.list_team_activities(test_team.id, limit=50)
     assert len(all_activities) >= 2
 
     # Filtered to project 1: should only see test_project activities
-    proj1_activities = await service.list_team_activities(test_team.id, limit=50, project_id=test_project.id)
+    proj1_activities = await issue_history.list_team_activities(test_team.id, limit=50, project_id=test_project.id)
     assert len(proj1_activities) >= 1
     for a in proj1_activities:
         assert a.issue.project_id == test_project.id
 
     # Filtered to project 2: should only see project2 activities
-    proj2_activities = await service.list_team_activities(test_team.id, limit=50, project_id=project2.id)
+    proj2_activities = await issue_history.list_team_activities(test_team.id, limit=50, project_id=project2.id)
     assert len(proj2_activities) >= 1
     for a in proj2_activities:
         assert a.issue.project_id == project2.id
@@ -1482,7 +1479,7 @@ async def test_list_issues_with_sprint_filter(client, auth_headers, test_project
 async def test_unified_list_issues_with_project_and_assignee(client, auth_headers, test_project, test_user, db):
     """Test unified list_issues: assignee filter now works with project scope (CHT-453).
 
-    Previously assignee_id was only available via list_by_team, not list_by_project.
+    Previously assignee_id was only available for a team, not a project.
     """
     from app.oxyde_models.issue import OxydeIssue
 
@@ -1522,9 +1519,7 @@ async def test_unified_list_issues_service_requires_scope(db):
 
     Defense-in-depth: service layer validates scope even though API layer also does.
     """
-    from app.services.issue_service import IssueService
 
-    service = IssueService()
 
     with pytest.raises(ValueError, match="Must provide either project_id or team_id"):
         await issue_lists.list_issues()
@@ -4416,11 +4411,9 @@ class TestBlockingCycleCheckIsAtomic:
         from app.enums import IssueRelationType
         from app.oxyde_models.issue import OxydeIssueRelation
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService
 
         x = await self._issue(test_project, test_user, "x")
         y = await self._issue(test_project, test_user, "y")
-        service = IssueService()
         first = await issue_relations.create_relation(
             x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
         )

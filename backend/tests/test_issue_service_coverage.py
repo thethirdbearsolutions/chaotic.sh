@@ -75,7 +75,7 @@ async def active_sprint(db, test_project):
 
 @pytest.mark.asyncio
 async def test_list_issues_filter_by_label(
-    db, issue_service, test_project, test_team, labeled_issue, test_label, test_issue
+    db, test_project, test_team, labeled_issue, test_label, test_issue
 ):
     """list_issues with label_names filters to only labeled issues (covers L796-802)."""
     results = await issue_lists.list_issues(
@@ -113,7 +113,7 @@ async def dual_labeled_issue(db, test_project, test_user, test_label, test_label
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_default_is_all(
-    db, issue_service, test_team, labeled_issue, dual_labeled_issue,
+    db, test_team, labeled_issue, dual_labeled_issue,
     test_label, test_label2, test_issue,
 ):
     """Default (no label_match): only issues carrying ALL named labels match."""
@@ -130,7 +130,7 @@ async def test_list_issues_multi_label_default_is_all(
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_match_all_explicit(
-    db, issue_service, test_team, labeled_issue, dual_labeled_issue,
+    db, test_team, labeled_issue, dual_labeled_issue,
     test_label, test_label2,
 ):
     """label_match='all' behaves identically to the default."""
@@ -146,7 +146,7 @@ async def test_list_issues_multi_label_match_all_explicit(
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_match_any(
-    db, issue_service, test_team, labeled_issue, dual_labeled_issue,
+    db, test_team, labeled_issue, dual_labeled_issue,
     test_label, test_label2, test_issue,
 ):
     """label_match='any': issues carrying AT LEAST ONE named label match."""
@@ -165,7 +165,7 @@ async def test_list_issues_multi_label_match_any(
 
 @pytest.mark.asyncio
 async def test_list_issues_single_label_same_under_both_modes(
-    db, issue_service, test_team, labeled_issue, test_label, test_issue,
+    db, test_team, labeled_issue, test_label, test_issue,
 ):
     """A single label name yields identical results under all/any."""
     for mode in ("all", "any"):
@@ -181,7 +181,7 @@ async def test_list_issues_single_label_same_under_both_modes(
 
 @pytest.mark.asyncio
 async def test_list_issues_label_match_any_case_insensitive(
-    db, issue_service, test_team, labeled_issue, test_label,
+    db, test_team, labeled_issue, test_label,
 ):
     """label_match='any' matches label names case-insensitively, like 'all'."""
     results = await issue_lists.list_issues(
@@ -196,7 +196,7 @@ async def test_list_issues_label_match_any_case_insensitive(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["team", "project"])
 async def test_list_issues_non_ascii_label_names_match_without_case(
-    db, issue_service, test_team, test_project, test_user, test_issue, scope,
+    db, test_team, test_project, test_user, test_issue, scope,
 ):
     """SQLite's LOWER() folds only ASCII, so `ÜBER` never matched `Über`
     there; names are resolved to ids in Python instead (CHT-1920)."""
@@ -220,7 +220,7 @@ async def test_list_issues_non_ascii_label_names_match_without_case(
 
 @pytest.mark.asyncio
 async def test_list_issues_label_names_differing_in_non_ascii_case_mean_both(
-    db, issue_service, test_team, test_project, test_user,
+    db, test_team, test_project, test_user,
 ):
     """A team can hold `Über` and `über` both; naming either finds issues
     carrying either, under both modes and in exclusions (CHT-1920)."""
@@ -244,7 +244,7 @@ async def test_list_issues_label_names_differing_in_non_ascii_case_mean_both(
 
 @pytest.mark.asyncio
 async def test_list_issues_label_match_all_needs_every_non_ascii_name(
-    db, issue_service, test_team, test_project, test_user,
+    db, test_team, test_project, test_user,
 ):
     """'all' still ANDs per name after names became ids (CHT-1920)."""
     a = await OxydeLabel.objects.create(team_id=test_team.id, name="Ärger", color="#111111")
@@ -267,7 +267,7 @@ async def test_list_issues_label_match_all_needs_every_non_ascii_name(
 
 @pytest.mark.asyncio
 async def test_label_ids_come_from_the_projects_team_even_if_team_id_differs(
-    db, issue_service, test_project, labeled_issue, test_label,
+    db, test_project, labeled_issue, test_label,
 ):
     """A list scoped to a project matches that project's labels, whatever
     team_id is passed beside it; a missing project matches nothing."""
@@ -280,7 +280,7 @@ async def test_label_ids_come_from_the_projects_team_even_if_team_id_differs(
 
 @pytest.mark.asyncio
 async def test_list_issues_unknown_label_name_matches_nothing_and_excludes_nothing(
-    db, issue_service, test_team, labeled_issue, test_label, test_issue,
+    db, test_team, labeled_issue, test_label, test_issue,
 ):
     """A name no label has: a filter by it finds nothing, under either
     mode or beside a real name under 'all'; excluding it removes nothing."""
@@ -303,7 +303,7 @@ async def test_list_issues_unknown_label_name_matches_nothing_and_excludes_nothi
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_modes_project_scope(
-    db, issue_service, test_project, labeled_issue, dual_labeled_issue,
+    db, test_project, labeled_issue, dual_labeled_issue,
     test_label, test_label2,
 ):
     """Both match modes work identically under project_id scope."""
@@ -325,7 +325,7 @@ async def test_list_issues_multi_label_modes_project_scope(
 
 @pytest.mark.asyncio
 async def test_list_by_sprint_with_issue_type(
-    db, issue_service, test_project, test_user, active_sprint
+    db, test_project, test_user, active_sprint
 ):
     """list_by_sprint filters by issue_type (covers L858)."""
     # Create a task and a bug in the sprint
@@ -349,7 +349,7 @@ async def test_list_by_sprint_with_issue_type(
 
 @pytest.mark.asyncio
 async def test_list_by_sprint_shuffle_sort(
-    db, issue_service, test_project, test_user, active_sprint
+    db, test_project, test_user, active_sprint
 ):
     """list_by_sprint with sort_by=random invokes shuffle (covers L864)."""
     from unittest.mock import patch
@@ -370,7 +370,7 @@ async def test_list_by_sprint_shuffle_sort(
 
 @pytest.mark.asyncio
 async def test_list_by_assignee_with_type_and_shuffle(
-    db, issue_service, test_project, test_user
+    db, test_project, test_user
 ):
     """list_by_assignee filters by issue_type and supports shuffle (covers L892, L898)."""
     from unittest.mock import patch
@@ -394,7 +394,7 @@ async def test_list_by_assignee_with_type_and_shuffle(
 
 @pytest.mark.asyncio
 async def test_list_issues_of_a_team(
-    db, issue_service, test_team, test_issue
+    db, test_team, test_issue
 ):
     """A team's issues, across its projects."""
     results = await issue_lists.list_issues(team_id=test_team.id)
@@ -405,7 +405,7 @@ async def test_list_issues_of_a_team(
 
 @pytest.mark.asyncio
 async def test_list_relations_incoming_blocks(
-    db, issue_service, test_project, test_user
+    db, test_project, test_user
 ):
     """list_relations shows incoming BLOCKS as blocked_by (covers L1252-1256)."""
     num1 = await _next_issue_number(test_project)
@@ -514,7 +514,7 @@ async def test_batch_update_add_label_wrong_team(
 # --- Cross-reference: source issue not found (L1139) ---
 
 @pytest.mark.asyncio
-async def test_cross_references_source_not_found(db, issue_service):
+async def test_cross_references_source_not_found(db):
     """create_cross_references returns empty for nonexistent source (covers L1139)."""
     result = await issue_relations.create_cross_references(
         "00000000-0000-0000-0000-000000000000", "see PROJ-999"
@@ -526,7 +526,7 @@ async def test_cross_references_source_not_found(db, issue_service):
 
 @pytest.mark.asyncio
 async def test_cross_references_self_reference_filtered(
-    db, issue_service, test_issue
+    db, test_issue
 ):
     """create_cross_references filters out self-references (covers L1143)."""
     result = await issue_relations.create_cross_references(
@@ -539,7 +539,7 @@ async def test_cross_references_self_reference_filtered(
 
 @pytest.mark.asyncio
 async def test_cross_references_target_not_found(
-    db, issue_service, test_issue
+    db, test_issue
 ):
     """create_cross_references skips identifiers that don't exist (covers L1178)."""
     result = await issue_relations.create_cross_references(
@@ -552,7 +552,7 @@ async def test_cross_references_target_not_found(
 
 @pytest.mark.asyncio
 async def test_list_issues_filter_by_type(
-    db, issue_service, test_team, test_project, test_user
+    db, test_team, test_project, test_user
 ):
     """list_issues filters by issue_type (covers L773)."""
     num = await _next_issue_number(test_project)
@@ -572,7 +572,7 @@ async def test_list_issues_filter_by_type(
 
 @pytest.mark.asyncio
 async def test_list_issues_no_sprint_filter(
-    db, issue_service, test_team, test_issue
+    db, test_team, test_issue
 ):
     """list_issues with sprint_id='no_sprint' returns unsprinted issues (covers L776)."""
     results = await issue_lists.list_issues(
@@ -586,7 +586,7 @@ async def test_list_issues_no_sprint_filter(
 
 @pytest.mark.asyncio
 async def test_list_issues_unassigned_filter(
-    db, issue_service, test_team, test_issue
+    db, test_team, test_issue
 ):
     """list_issues with assignee_id='unassigned' returns unassigned issues (covers L783)."""
     results = await issue_lists.list_issues(
