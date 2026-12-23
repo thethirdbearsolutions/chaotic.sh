@@ -433,7 +433,7 @@ class TestResolveLabelIdNotFound:
             resolve_label_id("nonexistent", "team-123")
 
         assert "not found" in str(exc_info.value)
-        assert "chaotic label list" in str(exc_info.value)
+        assert "Available: " in str(exc_info.value)
 
 
 # =============================================================================

@@ -38,6 +38,7 @@ from ..errors import (
     TransportError,
     backend_error_payload,
 )
+from .. import lookup
 from ..estimates import off_scale_warning
 from ..quota import ASK_AGENT, quota_line
 from ..ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
@@ -80,11 +81,9 @@ _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
 
 
 async def _resolve_label_id(backend: Backend, team_id: str, value: str, cache: dict | None = None) -> str:
-    """Resolve a label name or id to a label id: exact id, then
-    case-insensitive name, then id prefix. `cache` holds the team's
-    label list across the values of one call (PR #586 review)."""
-    if not value:
-        raise ToolInputError("A label name or id is blank.")
+    """The id of the label a name or id means (``lookup.find_label``).
+    `cache` holds the team's label list across the values of one call
+    (PR #586 review)."""
     # limit=1000: the API default is 100, and a team past that would make
     # a real label silently unresolvable -- reported as "no label matching
     # 'x'", a false negative dressed as user error (CHT-1351). project_list
@@ -112,29 +111,10 @@ async def _resolve_label_id(backend: Backend, team_id: str, value: str, cache: d
                 "a name."
             ) from e
         raise
-    if not labels:
-        raise ToolInputError("No labels exist in this team yet.")
-
-    for label in labels:
-        if label["id"] == value:
-            return label["id"]
-
-    lowered = value.lower()
-    by_name = [l for l in labels if (l.get("name") or "").lower() == lowered]
-    if len(by_name) == 1:
-        return by_name[0]["id"]
-    if len(by_name) > 1:
-        listed = ", ".join(f"{l['name']} (id={l['id']})" for l in by_name)
-        raise ToolInputError(f"Ambiguous label name '{value}'. Matches: {listed}.")
-
-    by_prefix = [l for l in labels if l["id"].startswith(value)]
-    if len(by_prefix) == 1:
-        return by_prefix[0]["id"]
-    if len(by_prefix) > 1:
-        raise ToolInputError(f"Ambiguous label id prefix '{value}'.")
-
-    known = ", ".join(sorted(l["name"] for l in labels))
-    raise ToolInputError(f"No label matching '{value}'. Team labels: {known}.")
+    try:
+        return lookup.find_label(labels, value)["id"]
+    except lookup.LookupFailed as e:
+        raise ToolInputError(str(e)) from e
 
 
 async def issue_list(
@@ -691,10 +671,10 @@ def _with_note(e: Exception, prefix: str, note: str) -> Exception:
     server's structured detail (its error_code above all)."""
     if isinstance(e, TransportError):
         return TransportError(f"{prefix}{e}" + (f" ({note})." if note else ""), e.error_code)
-    message = backend_error_payload(e)["message"].rstrip(".")
+    payload = backend_error_payload(e)
+    message = payload["message"].rstrip(".")
     full = f"{prefix}{message}" + (f" ({note})." if note else ".")
-    detail = {**e.detail, "message": full} if isinstance(e.detail, dict) else {"message": full}
-    return BackendError(full, e.http_status, detail)
+    return BackendError(full, e.http_status, {**payload, "message": full})
 
 
 def _unanswered(e: Exception) -> bool:

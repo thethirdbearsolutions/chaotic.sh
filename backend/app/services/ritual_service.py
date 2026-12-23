@@ -18,7 +18,7 @@ from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, Ri
 from app.services import claim_review, sprint_rotation, waiting_move
 from app.services.notices import (
     GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
-    RitualRejected, SprintRitualApproved, tell, tickets_asked_about, try_to_tell,
+    RitualRejected, SprintRitualApproved, SprintRitualsDecided, tell, tickets_asked_about, try_to_tell,
 )
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
 from app.oxyde_models.sprint import OxydeSprint
@@ -595,14 +595,14 @@ class RitualService:
             let_go = await self._let_claims_go(ritual) if lets_go else []
             if mode_changed and ritual.is_active:
                 await self._carry_decisions_to_mode(ritual)
+            if sprint_moved and not deactivating:
+                await self._resync_sprint_ritual_entries(ritual)
 
         await self._announce_let_go(let_go)
         if deactivating:
             await try_to_tell(RitualGone(ritual_id=ritual.id))
-        elif sprint_moved:
-            await self._resync_sprint_ritual_entries(ritual)
-            if was_sprint and not is_sprint:
-                await self._recheck_limbo(ritual.project_id)
+        elif was_sprint and not is_sprint:
+            await self._recheck_limbo(ritual.project_id)
 
         # Reload to get fresh data
         return await self.get_by_id(ritual.id, include_inactive=True)
@@ -921,19 +921,18 @@ class RitualService:
     async def _resync_sprint_ritual_entries(self, ritual: OxydeRitual) -> None:
         """A sprint ritual changed mode: what its entries offer no longer
         fits (a gate is signed off, a review approved). Settle them, and
-        if the project is in limbo on it, ask again in the new mode."""
-        await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual.id)
-        try:
-            sprint = await sprint_rotation.limbo_sprint(ritual.project_id)
-            if sprint is None:
-                return
-            pending = await self.get_pending_rituals(ritual.project_id, sprint.id)
-            if any(r.id == ritual.id for r in pending):
-                project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-                if project is not None:
-                    await sprint_rotation.ask_admins_about(ritual, sprint, project)
-        except Exception:
-            logger.exception("Failed to re-ask sprint ritual=%s after a mode change", ritual.id)
+        if the project is in limbo on it, ask again in the new mode. In
+        the transaction that saves the change, so that the admins are not
+        left with neither (CHT-2497)."""
+        await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
+        sprint = await sprint_rotation.limbo_sprint(ritual.project_id)
+        if sprint is None:
+            return
+        pending = await self.get_pending_rituals(ritual.project_id, sprint.id)
+        if any(r.id == ritual.id for r in pending):
+            project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
+            if project is not None:
+                await sprint_rotation.ask_admins_about(ritual, sprint, project)
 
     async def _recheck_limbo(self, project_id: str) -> None:
         """A ritual stopped being a sprint ritual: the project's limbo may

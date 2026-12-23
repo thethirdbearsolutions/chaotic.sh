@@ -333,7 +333,7 @@ def register(cli):
             raise click.UsageError("Say what they look after: --rule, --builds, --reviews or --always-review.")
         project_id = in_project(project)
         try:
-            user_id = m.require_team(m.resolve_assignee_id)(who)
+            user_id = m.require_team(m.resolve_assignee_id)(who, None, project_id)
         except click.ClickException as e:
             # Nobody here has that name; someone who left may still have a part.
             if is_ambiguous(e.message):
