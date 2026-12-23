@@ -338,24 +338,25 @@ async def test_racing_first_creates_make_one_active_sprint_and_one_broadcast(
     does not announce it."""
     from app.oxyde_models.sprint import OxydeSprint
     from app.enums import SprintStatus
-    from app.services.sprint_service import SprintService
+    from app.services import sprint_rotation
 
     winner = await OxydeSprint.objects.create(
         project_id=test_project.id, name="Sprint 1", status=SprintStatus.ACTIVE,
     )
-    real = SprintService.get_current_sprint
+    real = sprint_rotation.active_sprint
     calls = {"n": 0}
 
-    async def stale_first_read(self, project_id):
+    async def stale_first_read(project_id):
         # The loser's first read predates the winner's insert.
         calls["n"] += 1
-        return None if calls["n"] == 1 else await real(self, project_id)
+        return None if calls["n"] == 1 else await real(project_id)
 
-    monkeypatch.setattr(SprintService, "get_current_sprint", stale_first_read)
+    monkeypatch.setattr(sprint_rotation, "active_sprint", stale_first_read)
     with patch("app.api.sprints.broadcast_sprint_event", new_callable=AsyncMock) as mock_broadcast:
         response = await client.post(f"/api/projects/{test_project.id}/sprints", headers=auth_headers)
     assert response.status_code == 200, response.text
     assert response.json()["id"] == winner.id
+    assert calls["n"] > 1, "the race was not taken"
     mock_broadcast.assert_not_awaited()
     active = await OxydeSprint.objects.filter(project_id=test_project.id, status=SprintStatus.ACTIVE).all()
     assert [s.id for s in active] == [winner.id]

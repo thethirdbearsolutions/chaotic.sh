@@ -29,6 +29,7 @@ import { isCurrentUserAdmin, getMembers, loadTeamInvitations, loadTeamMembers, l
 import { renderAgentSections, loadAgentCredentials, revokeAgentKey, canManageAgent, agentScope, agentFor, isRegistrar } from './agent-profile.js';
 import { getAgents, loadAgents } from './agents.js';
 import { getProjects } from './projects.js';
+import { loadLooksAfter } from './owners.js';
 import { keepEntryProject } from './url-helpers.js';
 import { revokeConnection } from './connected-apps.js';
 
@@ -668,11 +669,13 @@ export function renderPerson(entry, { withIssues = true } = {}) {
                 <div class="section-header"><h3>Working on</h3></div>
                 <div id="person-issues" class="person-issues"><div class="skeleton skeleton-title"></div></div>
             </section>
+            <section id="person-looks-after" class="person-looks-after"></section>
             ${entry.is_agent ? renderAgentSections(entry, roster) : ''}
             ${!entry.is_agent || !agentFor(entry) ? memberSection(entry) : ''}
         </div>
     `;
     if (withIssues) loadPersonIssues(entry.user_id);
+    loadLooksAfter(entry.user_id);
     if (canManageAgent(entry)) loadAgentCredentials(entry.user_id);
 }
 

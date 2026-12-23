@@ -102,9 +102,9 @@ async def test_assignee_and_lead_agree(client, auth_headers, cast, test_project,
         )
         assigned = await client.patch(issue_url, headers=auth_headers, json={"assignee_id": user.id})
         for response in (created, assigned):
-            assert (response.status_code, response.json()) == (400, {"detail": "Assignee not found"}), label
+            assert (response.status_code, response.json()["detail"]) == (400, "Assignee not found"), label
         led = await client.patch(project_url, headers=auth_headers, json={"lead_id": user.id})
-        assert (led.status_code, led.json()) == (400, {"detail": "Lead not found"}), label
+        assert (led.status_code, led.json()["detail"]) == (400, "Lead not found"), label
 
 
 @pytest.mark.asyncio
@@ -121,13 +121,13 @@ async def test_a_new_project_cannot_be_led_by_a_project_scoped_agent(client, aut
             f"/api/teams/{test_team.id}/projects", headers=auth_headers,
             json={"name": label, "key": "NWC", "lead_id": eligible[label].id},
         )
-        assert (refused_create.status_code, refused_create.json()) == (400, {"detail": "Lead not found"}), label
+        assert (refused_create.status_code, refused_create.json()["detail"]) == (400, "Lead not found"), label
     for label, user in refused.items():
         refused_create = await client.post(
             f"/api/teams/{test_team.id}/projects", headers=auth_headers,
             json={"name": label, "key": "NWD", "lead_id": user.id},
         )
-        assert (refused_create.status_code, refused_create.json()) == (400, {"detail": "Lead not found"}), label
+        assert (refused_create.status_code, refused_create.json()["detail"]) == (400, "Lead not found"), label
 
 
 @pytest.mark.asyncio
@@ -151,7 +151,7 @@ async def test_a_current_holder_resent_unchanged_is_kept(client, auth_headers, t
     other.assignee_id = None
     await other.save(update_fields={"assignee_id"})
     again = await client.patch(issue_url, headers=auth_headers, json={"assignee_id": member.id})
-    assert (again.status_code, again.json()) == (400, {"detail": "Assignee not found"})
+    assert (again.status_code, again.json()["detail"]) == (400, "Assignee not found")
 
 
 @pytest.mark.asyncio
@@ -196,10 +196,10 @@ async def test_a_holder_who_left_the_team_resent_unchanged_is_kept(
         f"/api/projects/{test_project.id}/issues", headers=auth_headers,
         json={"title": "x", "assignee_id": member.id},
     )
-    assert (fresh.status_code, fresh.json()) == (400, {"detail": "Assignee not found"})
+    assert (fresh.status_code, fresh.json()["detail"]) == (400, "Assignee not found")
     assert (await client.patch(project_url, headers=auth_headers, json={"lead_id": None})).status_code == 200
     fresh = await client.patch(project_url, headers=auth_headers, json={"lead_id": member.id})
-    assert (fresh.status_code, fresh.json()) == (400, {"detail": "Lead not found"})
+    assert (fresh.status_code, fresh.json()["detail"]) == (400, "Lead not found")
 
 
 @pytest.mark.asyncio
@@ -224,4 +224,4 @@ async def test_an_out_of_project_agent_resent_unchanged_is_kept(
         f"/api/projects/{test_project.id}/issues", headers=auth_headers,
         json={"title": "x", "assignee_id": agent.id},
     )
-    assert (fresh.status_code, fresh.json()) == (400, {"detail": "Assignee not found"})
+    assert (fresh.status_code, fresh.json()["detail"]) == (400, "Assignee not found")

@@ -297,7 +297,7 @@ def _is_self_edit(current_user: OxydeUser, agent: OxydeUser, agent_in: AgentUpda
     """Is this an agent changing only its own identity (CHT-1979): any of
     name, avatar and profile, and nothing else? Every agent may, hand-made
     or registered, as every person may on PATCH /users/me. CHT-1918 began
-    this for a session's name alone. A field sent as null counts as sent."""
+    this for a session's name alone. A null for a field that can be empty counts as a change."""
     return (
         current_user.id == agent.id
         and bool(agent_in.model_fields_set)

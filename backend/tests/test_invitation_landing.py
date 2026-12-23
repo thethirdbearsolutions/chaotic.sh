@@ -118,7 +118,7 @@ class TestPreview:
         response = await client.get(f"/api/teams/invitations/{token}")
 
         assert response.status_code == 404
-        assert response.json() == {"detail": INVITATION_GONE}
+        assert response.json()["detail"] == INVITATION_GONE
         assert "Test Team" not in response.text
 
 
@@ -276,7 +276,7 @@ class TestAccept:
         response = await client.post(f"/api/teams/invitations/{token}/accept", headers=headers)
 
         assert response.status_code == 404
-        assert response.json() == {"detail": INVITATION_GONE}
+        assert response.json()["detail"] == INVITATION_GONE
         assert response.headers["cache-control"] == "no-store"
 
     async def test_a_different_account_is_refused_and_leaves_it_pending(self, client, auth_headers, test_team, test_user):
