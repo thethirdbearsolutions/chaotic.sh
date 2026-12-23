@@ -2590,5 +2590,6 @@ def upgrade(ctx):
 # Not a downgrade(): app/oxyde_fixes/whole_rollback.py reads this (CHT-2392).
 cannot_be_undone = (
     "it made the database, and undoing it would delete everything in it. "
-    "To start again with an empty one, stop the server and move the database file away."
+    "To start again with an empty one, stop the server and move the database file away, "
+    "together with the -wal and -shm files beside it: the newest changes can be in those."
 )

@@ -67,6 +67,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Taking a database back to an older version (`oxyde migrate <name>`) no longer stops halfway when one of the steps cannot be undone: it says which one, and changes nothing. Going back far no longer fails when a ticket is waiting for an approval, and upgrading a database from before the first release keeps what each ticket was waiting for. The fix is in the server (CHT-2392).
 - A request cut off at the wrong moment could make the server lose other people's changes: they were answered as saved, but never reached the database. That can no longer happen. The fix is in the server (CHT-2389).
 - Attesting a ticket's ritual, completing its gate or approving its review is now saved whole or not at all. Before, part of it could be lost while the answer said it had worked. The fix is in the server (CHT-2391).
 - In the web app, an answer you were writing in **Answer and reassign** is no longer lost when the ticket is closed or given to someone else meanwhile: it is kept in the ticket's comment box, and a message says so (CHT-2410).
