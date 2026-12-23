@@ -32,6 +32,9 @@ class OxydeProject(Model):
     # CHT-1900: off by default, agent requests only, like the estimate knob.
     require_assignee_on_claim: bool = Field(default=False)
     require_epic_on_close: bool = Field(default=False)
+    # CHT-2455: `owner tell` reports failure for a change with a file that
+    # nobody looks after. Off: it only says so.
+    require_owners: bool = Field(default=False)
     # An open epic in this project. New non-epic issues created with no
     # parent are filed under it, and under require_epic_on_close a close
     # with no parent files the issue under it instead of refusing. No
