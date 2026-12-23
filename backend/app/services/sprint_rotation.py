@@ -436,6 +436,26 @@ async def finish_limbo_if_done(sprint_id: str) -> None:
         await finish_limbo(sprint)
 
 
+async def finish_after_answer(sprint_id: str) -> str | None:
+    """`finish_limbo_if_done`, for whoever just answered a sprint ritual.
+    The answer is saved whatever happens here, so nothing is raised: a
+    sprint that should have moved on and did not comes back as a sentence
+    for them (CHT-2426)."""
+    try:
+        await finish_limbo_if_done(sprint_id)
+        return None
+    except Exception:
+        logger.exception("Failed to check/clear limbo for sprint=%s after a ritual was answered", sprint_id)
+    sprint = await OxydeSprint.objects.get_or_none(id=sprint_id)
+    if sprint is None or not sprint.limbo:
+        return None  # someone else's request rotated it
+    return (
+        "Your answer is saved, but the sprint did not move on: something went wrong on the server. "
+        "Looking at the sprint's rituals again (`chaotic ritual pending`) tries it again; if it stays "
+        "stuck, an admin can run `chaotic ritual force-clear`."
+    )
+
+
 async def finish_project_limbo_if_done(project_id: str) -> None:
     """The same for whichever sprint of the project is in limbo."""
     sprint = await limbo_sprint(project_id)

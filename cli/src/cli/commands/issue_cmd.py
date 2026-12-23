@@ -30,7 +30,7 @@ from .quota_cmd import print_quota_line
 from .ritual_cmd import print_approval_note
 from .shared import (
     _warn_off_scale_estimate,
-    _warn_unreached_mentions,
+    print_warnings,
     _report_close_followups,
     _client,
     attestations,
@@ -918,7 +918,7 @@ def register(cli):
                 data["sprint_id"] = m.resolve_sprint_id(sprint, project_id)
         result = _client().create_issue(project_id, title, **data)
         _warn_off_scale_estimate(project_id, data.get("estimate"))
-        _warn_unreached_mentions(result)
+        print_warnings(result)
 
         if parent:
             console.print(f"[green]Sub-issue created: {esc(result['identifier'])} - {esc(result['title'])} (parent: {esc(parent)})[/green]")
@@ -1370,7 +1370,7 @@ def register(cli):
                 updated = _client().update_issue(iss["id"], **data)
                 report_attested(updated)
                 _report_close_followups(updated)
-                _warn_unreached_mentions(updated)
+                print_warnings(updated)
             except m.APIError as e:
                 # Say what already happened, and that no relation was sent.
                 done = ["labels changed before this"] if labels_modified else []

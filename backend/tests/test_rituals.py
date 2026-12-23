@@ -6444,10 +6444,15 @@ class TestAttestationIsSavedWhole:
             raise RuntimeError("the move was refused")
 
         monkeypatch.setattr(IssueService, "apply_intent_transition", refused)
-        await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+        warnings = []
+        await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done", warnings=warnings)
         assert await OxydeRitualAttestation.objects.filter(issue_id=test_issue.id).count() == 1
         [intent] = await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id).all()
         assert intent.cleared_at is not None
+        # It says so, without the server's own words (CHT-2425).
+        [said] = warnings
+        assert f"{test_issue.identifier} was not closed. Something went wrong on the server." in said
+        assert "refused" not in said
 
 
 @pytest.mark.asyncio

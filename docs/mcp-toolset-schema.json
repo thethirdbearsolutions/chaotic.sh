@@ -1922,7 +1922,7 @@
       }
     },
     "ritual_attest": {
-      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_list):\n\n- `auto`: attesting clears it.\n- `review`: attesting asks a human to approve it, so don't wait for a\n  sign-off first; write an honest note.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.",
+      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_list):\n\n- `auto`: attesting clears it.\n- `review`: attesting asks a human to approve it, so don't wait for a\n  sign-off first; write an honest note.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.\n\n`warnings`, when present: the answer is saved, but the ticket or sprint\nit should have moved did not move, and why.",
       "inputSchema": {
         "properties": {
           "document": {
@@ -2004,7 +2004,7 @@
       }
     },
     "ritual_complete": {
-      "description": "Complete a GATE-mode ritual, which only a human may sign off.\n\nExpect a permission error if you aren't allowed to. Everything else goes\nthrough ritual_attest.",
+      "description": "Complete a GATE-mode ritual, which only a human may sign off.\n\nExpect a permission error if you aren't allowed to. Everything else goes\nthrough ritual_attest.\n`warnings` is as in ritual_attest.",
       "inputSchema": {
         "properties": {
           "document": {
