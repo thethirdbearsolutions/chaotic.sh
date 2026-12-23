@@ -55,7 +55,7 @@ function Decide({ issue: i }: { issue: Issue }) {
                 <header><b>{a.requested_by_name} asks you to approve this</b><span className="note" title={a.ritual_prompt}>{a.ritual_name}</span></header>
                 {a.attestation_note && <Prose md={a.attestation_note} />}
             </>}
-            {!a && <p className="note">New, and not placed yet.</p>}
+            {!a && <p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p>}
             <footer><button className="main" onClick={() => run('first')}>{a ? 'Approve' : 'Accept'} <Keys k="1" /></button><button onClick={() => run('second')}>{a ? 'Send back' : 'Decline'} <Keys k="2" /></button></footer>
         </section>
     );

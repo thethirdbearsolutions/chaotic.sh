@@ -12,6 +12,8 @@ export const TALL = 32;
 const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', epic: 'Epic', inbox: 'Inbox', issue: '' };
 
 export const isNew = (i: Issue) => i.status === 'backlog' && i.priority === 'no_priority' && !i.assignee_id && i.issue_type !== 'epic';
+/** How many wait in triage, counted as the list counts them: one you have touched stays until you leave. */
+export const newIn = (p: { id: string; key: string }) => { const stay = place(`triage/${p.key}`).stay; return [...data.issues.values()].filter((i) => i.project_id === p.id && (isNew(i) || (where().view === 'triage' && stay.has(i.id) && i.status === 'backlog'))).length; };
 function belongs(w: Where, stay: Set<string>) {
     const p = data.projects.find((x) => x.key === w.project)?.id, sprint = p && activeSprint(p)?.id;
     return (i: Issue) => {
@@ -142,18 +144,20 @@ function SprintSide() {
     const sum = (l: Issue[]) => l.reduce((n, i) => n + (i.estimate ?? 1), 0);
     const moving = sum(open.filter((i) => i.status !== 'todo' && i.status !== 'backlog')), left = s.budget === null ? null : s.budget - s.points_spent;
     const asks = open.filter((i) => data.approvals.get(i.id)?.length), stuck = open.filter((i) => openBlockers(i.id).length);
-    const word = s.limbo ? 'Closed, waiting on its rituals' : left === null ? 'No budget set' : left < 0 ? `Over by ${points(-left)}. Close the sprint to go on` : left === 0 ? 'The budget is spent' : `${points(left)} left`;
-    const part = (n: number) => `${Math.min(100, (n / Math.max(1, s.budget ?? s.points_spent + sum(open))) * 100)}%`;
+    const all = s.points_spent + sum(open), whole = Math.max(1, s.budget ?? 0, all), over = left !== null && sum(open) > left;
+    const word = s.limbo ? 'Closed, waiting on its rituals' : left === null ? 'Running, with no budget' : left <= 0 ? 'The budget is spent' : over ? 'More open than fits' : 'On course';
+    const why = s.limbo ? 'The next sprint starts when they are answered.' : left === null ? `${points(sum(open))} still open.` : left < 0 ? `${points(-left)} over. Close the sprint before anything else can finish.` : `${points(left)} left of ${s.budget}, and ${points(sum(open))} still open.${over ? ' Move some to the next sprint.' : ''}`;
+    const part = (n: number) => `${(n / whole) * 100}%`;
     const block = (name: string, list: Issue[], note: (i: Issue) => string) => list.length > 0 && <div className="related"><h3>{name}</h3>{list.map((i) => <button key={i.id} className="prop tall" onClick={() => openIssue(i.id, { ids: list.map((x) => x.id), title: name })}><StatusIcon is={i.status} /><span>{i.title}<small>{note(i)}</small></span></button>)}</div>;
     const people = [...new Set(open.map((i) => i.assignee_id))].map((id) => ({ id, n: sum(open.filter((i) => i.assignee_id === id)) })).sort((a, b) => b.n - a.n);
     return (
         <aside className="details sprint">
-            <h2>{word}</h2>
-            <div className="budget" role="img" aria-label={`${s.points_spent} of ${s.budget ?? 'no'} points spent`}><i style={{ width: part(s.points_spent) }} /><i style={{ width: part(moving) }} /></div>
+            <h2>{word}</h2><p className="why">{why}</p>
+            <div className="budget" role="img" aria-label={`${s.points_spent} of ${s.budget ?? 'no'} points spent`}><i style={{ width: part(s.points_spent) }} /><i style={{ width: part(moving) }} />{s.budget !== null && whole > s.budget && <b title={`Budget: ${s.budget}`} style={{ left: part(s.budget) }} />}</div>
             <dl><dt><Dot c="var(--done)" />Finished</dt><dd>{points(s.points_spent)}{s.budget !== null && <span className="note"> of {s.budget}</span>}</dd><dt><Dot c="var(--in-progress)" />Under way</dt><dd>{points(moving)}</dd><dt><Dot c="var(--faint)" />Not started</dt><dd>{points(sum(open) - moving)}</dd></dl>
             {!asks.length && !stuck.length && <p className="note">Nothing is in the way.</p>}
             {block('Waiting on you', asks, (i) => `${data.approvals.get(i.id)![0].requested_by_name} asks for approval`)}
-            {block('Blocked', stuck, (i) => `by ${openBlockers(i.id).map((b) => data.issues.get(b)!.title).join(', ')}`)}
+            {block('Blocked', stuck, (i) => `by ${openBlockers(i.id).map((b) => { const x = data.issues.get(b)!; return `${x.title}${x.assignee_id === data.me ? ', which is yours' : ''}`; }).join('; ')}`)}
             <div className="related"><h3>Still open</h3>{people.map((x) => <div className="prop" key={x.id ?? ''}><Face id={x.id} /><span>{x.id ? data.people.get(x.id)?.name : 'No assignee'}</span><span className="gap" /><span className="note">{x.n}</span></div>)}</div>
         </aside>
     );

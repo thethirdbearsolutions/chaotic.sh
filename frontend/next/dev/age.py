@@ -22,6 +22,7 @@ for id_, number, status in rows:
         "completed_at = case when completed_at is null then null else datetime('now', ?) end where id = ?",
         (f"-{age:.4f} days", f"-{touched:.4f} days", f"-{touched:.4f} days", id_),
     )
+    db.execute("update issue_activities set created_at = datetime('now', ?) where issue_id = ?", (f"-{age:.4f} days", id_))
 # The hand-written ones happened over the last day, each thread in its own order.
 crafted = db.execute(
     "select i.id, i.number from issues i join projects p on p.id = i.project_id where p.key = 'ENG' "

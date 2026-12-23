@@ -77,7 +77,7 @@ await thing('Read one, go on to the next, come back', async () => {
     await press('g', 'a', 'j', 'j', 'j'); was = await p.evaluate(() => document.querySelector('[data-focus]').dataset.id);
     await press('Enter'); await wait(slow ? 900 : 100); await press('j'); await wait(slow ? 900 : 100); await press('k', 'Escape');
 }, async () => (await p.evaluate(() => document.querySelector('[data-focus]').dataset.id)) === was);
-await thing('Is the sprint going well, and what is in the way', async () => { await press('g', 'v'); await wait(slow ? 1500 : 0); }, async () => /left|over|spent/i.test(await text('.sprint h2')));
+await thing('Is the sprint going well, and what is in the way', async () => { await press('g', 'v'); await wait(slow ? 1500 : 0); }, async () => /fits|course|spent/i.test(await text('.sprint h2')));
 for (const r of rows) console.log(`${String(r.keys).padStart(3)} keys ${String(r.typed).padStart(3)} typed  ${r.thing}  ${r.ok.slice(0, 260)}`);
 if (errors.length) console.log('page errors:', errors);
 await ctx.close(); await browser.close();

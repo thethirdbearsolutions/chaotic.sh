@@ -105,6 +105,8 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean }
 const inList = () => !['issue', 'inbox'].includes(where().view);
 const onIssue = () => where().view === 'issue';
+/** By part of a screenful, or by that many pixels. */
+const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
 const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text).then(() => toast(`${what} copied`, { detail: text.length < 80 ? text : undefined }), () => toast('The browser would not copy', { bad: true })); };
 const only = () => (targets().length === 1 ? data.issues.get(targets()[0]) : undefined);
 
@@ -180,8 +182,14 @@ export const COMMANDS: Command[] = [
     { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Inbox', icon: <Icon is="trash" />, when: () => where().view === 'inbox' && targets().length > 0, run: () => { const ids = targets(); archive(data.inbox.filter((e) => ids.includes(e.issue_id!)), `${named(ids)} put away`); } },
     { id: 'readall', title: 'Mark everything read', keys: ['alt+u'], section: 'Inbox', icon: <Icon is="inbox" />, when: () => where().view === 'inbox', run: () => markRead(data.inbox) },
 
+    { id: 'line', title: 'Scroll down a little', keys: ['down'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(80) },
+    { id: 'lineup', title: 'Scroll up a little', keys: ['up'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(-80) },
     { id: 'down', title: 'Next', keys: ['j', 'down'], section: 'Moving', hide: true, run: () => (onIssue() ? step(1) : current.move(1)) },
     { id: 'up', title: 'Previous', keys: ['k', 'up'], section: 'Moving', hide: true, run: () => (onIssue() ? step(-1) : current.move(-1)) },
+    { id: 'page', title: 'Read on', keys: ['space', 'pagedown'], section: 'Moving', hide: true, when: () => !inList() || where().view === 'triage', run: () => scroll(0.8) },
+    { id: 'pageup', title: 'Read back', keys: ['shift+space', 'pageup'], section: 'Moving', hide: true, when: () => !inList() || where().view === 'triage', run: () => scroll(-0.8) },
+    { id: 'end', title: 'To the end', keys: ['end'], section: 'Moving', hide: true, run: () => scroll(1e6) },
+    { id: 'home', title: 'To the top', keys: ['home'], section: 'Moving', hide: true, run: () => scroll(-1e6) },
     { id: 'open', title: 'Open', keys: ['enter', 'o'], section: 'Moving', hide: true, when: () => !onIssue() && !!at().focus, run: () => openIssue(at().focus!, { ids: current.ids, title: current.title }) },
     { id: 'peek', title: 'Peek', keys: ['space'], section: 'Moving', hide: true, when: () => inList() && where().view !== 'triage' && !!at().focus, run: () => { screen.peek = !screen.peek; changed(); } },
     { id: 'pick', title: 'Select', keys: ['x'], section: 'Moving', hide: true, when: () => inList() && !!at().focus, run: () => { const p = at(); if (!p.picked.delete(p.focus!)) p.picked.add(p.focus!); p.picked = new Set(p.picked); changed(); } },

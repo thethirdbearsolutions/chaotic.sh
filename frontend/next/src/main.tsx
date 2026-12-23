@@ -7,7 +7,7 @@ import { COMMANDS, current, draft, onKey, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Inbox, letters } from './inbox.tsx';
 import { IssueView, Properties } from './issue.tsx';
-import { Bar, List, Tool, isNew } from './list.tsx';
+import { Bar, List, Tool, newIn } from './list.tsx';
 import { arrive, go, leaveIssue, project, screen, show, step, where, type Subject } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Icon, Keys, Menu, Toasts } from './ui.tsx';
@@ -32,8 +32,9 @@ function App() {
 }
 
 function Side({ version: _ }: { version: number }) {
-    const w = where(), p = project(), fresh = letters().filter((l) => l.needs).length;
-    const news = p ? [...data.issues.values()].filter((i) => i.project_id === p.id && isNew(i)).length : 0;
+    // An issue belongs to the list you came to it from.
+    const at = where(), w = at.view === 'issue' && screen.list ? where(screen.list.path) : at, p = project(), fresh = letters().filter((l) => l.needs).length;
+    const news = p ? newIn(p) : 0;
     const item = (path: string, name: string, icon: React.ReactNode, on: boolean, n?: number, k?: string) => (
         <a href={path} aria-current={on || undefined} title={k && `${name}: ${k.replace(' ', ' then ')}`} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(path); }}>{icon}<span>{name}</span>{!!n && <em>{n}</em>}</a>
     );
@@ -107,7 +108,7 @@ function Create() {
                 <textarea ref={title} className="name" rows={1} placeholder="Issue title" aria-label="Title" value={d.title} onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); (document.querySelector('.draft .prose') as HTMLElement)?.focus(); } }} />
                 <Writing key={again} value={d.description ?? ''} label="Description" hint="Add a description…" onChange={(md) => set({ description: md })} onSend={(how) => send(how === 'send+')} onEscape={shut} />
                 <div className="props"><Properties issue={d} on={subject} /></div>
-                <footer><span className="note">Tab to the fields, or <Keys k="mod+k" /></span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
+                <footer><span className="note">Tab past the text, then <Keys k="p" /> <Keys k="a" /> <Keys k="l" /> as anywhere, or <Keys k="mod+k" /></span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
             </section>
         </div>
     );

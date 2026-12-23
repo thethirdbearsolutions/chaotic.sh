@@ -356,10 +356,12 @@ export function decide(issue: string, a: Approval, yes: boolean, note: string) {
     hold(`${named([issue])} ${yes ? 'approved' : 'sent back'}`, () => {
         const was = data.approvals.get(issue) ?? [];
         const entries = data.inbox;
+        const asked = entries.filter((e) => e.issue_id === issue && ['review_requested', 'gate_pending'].includes(e.kind));
+        asked.forEach((e) => putAway.add(e.id));
         decided.add(key);
         data.approvals.set(issue, was.filter((x) => x.ritual_id !== a.ritual_id));
-        data.inbox = data.inbox.filter((e) => !(e.issue_id === issue && ['review_requested', 'gate_pending'].includes(e.kind)));
-        return () => { decided.delete(key); data.approvals.set(issue, was); data.inbox = entries; };
+        data.inbox = data.inbox.filter((e) => !putAway.has(e.id));
+        return () => { asked.forEach((e) => putAway.delete(e.id)); decided.delete(key); data.approvals.set(issue, was); data.inbox = entries; };
     }, async (closing) => {
         const verb = yes ? (a.approval_mode === 'gate' ? 'complete-issue' : 'approve-issue') : 'reject-issue';
         await api('POST', `/rituals/${a.ritual_id}/${verb}/${issue}`, note ? { note } : {}, closing);
