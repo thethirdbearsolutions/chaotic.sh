@@ -5611,11 +5611,11 @@ def system_backup(list_mode, restore_timestamp):
                           "and may still be making a backup.[/yellow]")
             cut_off = []
         for half in cut_off:
-            stamp = esc(_backup_stamp(half))
+            stamp = _backup_stamp(half)
             if half.stat().st_size == 0:
-                console.print(f"[yellow]Left out: {stamp} is empty, so it was cut off. You can delete it:[/yellow]")
+                console.print(f"[yellow]Left out: {esc(stamp)} is empty, so it was cut off. You can delete it:[/yellow]")
             else:
-                console.print(f"[yellow]Left out: {stamp} looks cut off halfway: its -journal file is still there. "
+                console.print(f"[yellow]Left out: {esc(stamp)} looks cut off halfway: its -journal file is still there. "
                               "If you know that it is whole, delete only that file. If not, delete both:[/yellow]")
             for path in (half, _journal_of(half)):
                 if path.exists():
