@@ -84,12 +84,12 @@ class TestAttach:
 
     def test_files_are_read_one_at_a_time(self, cli_runner, client, files, monkeypatch):
         """Each file is read just before it is sent, so only one is held."""
-        from cli.commands import issue_cmd
+        from cli.commands import issue_comments
         from cli.main import cli
 
         events = []
-        real_read = issue_cmd.read_local_file
-        monkeypatch.setattr(issue_cmd, "read_local_file",
+        real_read = issue_comments.read_local_file
+        monkeypatch.setattr(issue_comments, "read_local_file",
                             lambda path: events.append(("read", path)) or real_read(path))
         client.upload_attachment = MagicMock(side_effect=lambda issue_id, data, filename: events.append(
             ("upload", filename)) or _row(len(events)))
