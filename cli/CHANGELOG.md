@@ -68,6 +68,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- The first ticket closed in a new project now counts toward its first sprint. Before, a ticket closed before anyone had looked at the sprint was charged to none, and Sprint 1 then showed 0 points. So the project's budget, and its rule that tickets need an estimate before they close, now hold from the first ticket on. The fix is in the server (CHT-2348).
 - Taking a database back to an older version (`oxyde migrate <name>`) no longer stops halfway when one of the steps cannot be undone: it says which one, and changes nothing. Going back far no longer fails when a ticket is waiting for an approval, and upgrading a database from before the first release keeps what each ticket was waiting for. The fix is in the server (CHT-2392).
 - A backup that was cut off halfway, by a power cut say, is no longer listed as if it were whole, and the next backup clears it away. `chaotic system backup --restore` also checks a backup before it replaces your database, and refuses one that is damaged (CHT-2397).
 - Two backups made in the same second no longer overwrite each other (CHT-2449).

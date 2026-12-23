@@ -45,9 +45,7 @@ async def doc_view(
 ) -> dict:
     """Show a document's content, comments, and linked issues.
 
-    Markdown anywhere (an issue description, a comment, another document)
-    references a document as a link to its id, `[Title](/document/<id>)`;
-    the web app shows it as a link that opens the document (CHT-2120).
+    Markdown anywhere links to a document as `[Title](/document/<id>)`.
     """
     resolved_id = await backend.resolve_document(document_id)
     d = dict(await backend.get_document(resolved_id))
@@ -61,13 +59,11 @@ async def doc_revisions(
     document_id: Annotated[str, Field(description="Document id, exact title, or id prefix.")],
     limit: Annotated[int, Field(description="Maximum number of revisions to return.", ge=1, le=500)] = 20,
 ) -> dict:
-    """List a document's revision history, newest first (CHT-1335).
+    """List a document's earlier versions, newest first.
 
-    Every doc_update that changes the title or content snapshots the
-    PREVIOUS text as a revision, so this is what you check before
-    overwriting a document you did not write, and how you recover text
-    you clobbered. Rows are light (version, title, author, created_at);
-    doc_revision fetches one snapshot's full content.
+    Every doc_update of the title or content keeps the previous text here.
+    Look before overwriting a document you didn't write; doc_revision
+    fetches one version in full.
     """
     resolved_id = await backend.resolve_document(document_id)
     rows = await backend.list_document_revisions(resolved_id, limit=limit + 1)
@@ -108,9 +104,7 @@ async def doc_create(
     """Create a new document.
 
     An agent must pass `icon`; without it the document is refused.
-
-    Reference it from markdown elsewhere as `[Title](/document/<id>)`, with
-    the id this returns (CHT-2120).
+    Link to it from any markdown as `[Title](/document/<id>)`.
     """
     if is_global and not project:
         project_id = None
@@ -146,10 +140,8 @@ async def doc_update(
 ) -> dict:
     """Update a document's title, content, icon, or project.
 
-    Only the fields you pass are changed; omitted ones are left alone.
-    Editing the title or content appends a new revision snapshot, so the
-    prior version stays readable in the document's history -- an edit
-    never destroys what it replaced.
+    Only the fields you pass change. The previous title and content stay
+    readable through doc_revisions.
     """
     resolved_id = await backend.resolve_document(document_id)
 
@@ -210,11 +202,7 @@ async def doc_unlink(
     document_id: Annotated[str, Field(description="Document id, exact title, or id prefix.")],
     identifier: Annotated[str, Field(description="Issue identifier to unlink, e.g. CHT-123.")],
 ) -> dict:
-    """Remove the link between a document and an issue.
-
-    Removes only the association -- neither the document nor the issue
-    is deleted.
-    """
+    """Remove the link between a document and an issue. Neither is deleted."""
     resolved_id = await backend.resolve_document(document_id)
     iss = await backend.get_issue(identifier)
     await backend.unlink_document(resolved_id, iss["id"])

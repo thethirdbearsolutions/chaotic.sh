@@ -435,6 +435,7 @@ class PushService:
         # One statement with subqueries: the lists of dead keys and
         # sessions only grow, and would not fit in an IN (...) of
         # parameters.
+        # raw: which rows to delete is a subquery on two other tables
         rows = await execute_raw(
             "DELETE FROM push_devices"
             " WHERE credential_id IN (SELECT id FROM api_keys WHERE is_active = 0)"

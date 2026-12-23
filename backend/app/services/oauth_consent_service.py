@@ -39,14 +39,15 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import status
-from oxyde import IntegrityError, execute_raw
-from app.db.transactions import atomic
+from oxyde import IntegrityError, Q
+from app.db.transactions import atomic, take_writer_lock
 
 from app.config import get_settings
 from app.enums import AgentKind, HolderVia, OAuthClientRegistration, TokenKind
 from app.oauth.builtin import builtin_of
 from app.oauth.clients import is_loopback_redirect, redirect_host, redirect_uri_problem
 from app.oauth.discovery import RESOURCE_SCOPES
+from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.oauth import OxydeHolderSession, OxydeOAuthAuthorizationRequest, OxydeOAuthClient
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.user import OxydeUser
@@ -62,7 +63,6 @@ from app.schemas.oauth import (
 )
 from app.services.agent_service import AgentService
 from app.services.oauth_client_service import OAuthClientService
-from app.services.handle_changes import take_writer_lock
 from app.services.registration_service import member_named, name_matches_member_detail
 from app.services.team_service import TeamService
 from app.services.token_service import TokenService, issuer, mcp_resource
@@ -151,9 +151,8 @@ class OAuthConsentService:
 
         Sweeps expired requests first: anyone can create one, so they
         must not accumulate. Nothing references a request once it has
-        expired (a code minted from it names it without a foreign key).
-        Raw SQL, written before every timestamp took ORM range lookups (CHT-1782); kept as is."""
-        await execute_raw("DELETE FROM oauth_authorization_requests WHERE expires_at <= ?", [_now()])
+        expired (a code minted from it names it without a foreign key)."""
+        await OxydeOAuthAuthorizationRequest.objects.filter(expires_at__lte=_now()).delete()
         return await OxydeOAuthAuthorizationRequest.objects.create(
             id=secrets.token_urlsafe(16),  # 128 bits
             client_id=client.id,
@@ -267,19 +266,16 @@ class OAuthConsentService:
         owner = None
         if agent.parent_user_id and agent.parent_user_id != viewer.id:
             owner = await OxydeUser.objects.get_or_none(id=agent.parent_user_id)
-        # Raw SQL, written before every timestamp took ORM range lookups (CHT-1782); kept as is.
-        rows = await execute_raw(
-            "SELECT COUNT(*) AS n FROM api_keys WHERE principal_user_id = ? AND is_active = 1 "
-            "AND (expires_at IS NULL OR expires_at > ?)",
-            [agent.id, _now()],
-        )
+        live_keys = await OxydeAPIKey.objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=_now()), principal_user_id=agent.id, is_active=True,
+        ).count()
         return ConsentAgent(
             id=agent.id,
             name=agent.name,
             agent_project_id=agent.agent_project_id,
             owner_name=viewer.name if agent.parent_user_id == viewer.id else (owner.name if owner else None),
             owned_by_viewer=agent.parent_user_id == viewer.id,
-            active_api_keys=rows[0]["n"],
+            active_api_keys=live_keys,
         )
 
     @staticmethod
