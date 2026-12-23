@@ -7,7 +7,8 @@ hook: Python has no way to remove one, so no fixture, patch or import
 order undoes it. conftest.py installs it for the test process (forked
 workers keep it), and sitecustomize.py beside this file for every Python
 that a test starts. A Python told to ignore PYTHONPATH, by a flag or by an
-environment without it, would run unguarded, so it is not started at all.
+environment without it, would run unguarded, so it is not started at all,
+unless a test puts that very interpreter in ``may_run_alone``.
 
 The one address allowed is one this process has bound: a test's own
 server, which it therefore runs in its own process, in a thread or an
@@ -34,6 +35,10 @@ LOG_ENV = "CLI_TESTS_NETWORK_GUARD_LOG"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PYTHON = re.compile(r"python[0-9.]*(\.exe)?$|pythonw?$", re.IGNORECASE)
 _ANY = {"0.0.0.0", "::"}
+
+# Interpreters a test may start without the guard, because what they run is
+# known and speaks to nobody. Through monkeypatch, for that test only.
+may_run_alone: "frozenset[str]" = frozenset()
 
 _log = os.environ.get(LOG_ENV)
 _bound: "weakref.WeakSet[socket.socket]" = weakref.WeakSet()
@@ -86,7 +91,7 @@ def _unguarded_python(argv, env) -> "str | None":
     if isinstance(argv, (str, bytes)) or not argv:
         return None  # a shell line: out of reach, like any other program
     argv = [os.fsdecode(a) for a in argv]
-    if not _PYTHON.search(os.path.basename(argv[0])):
+    if not _PYTHON.search(os.path.basename(argv[0])) or argv[0] in may_run_alone:
         return None
     for arg in argv[1:]:
         if not arg.startswith("-") or arg == "-" or arg.startswith("--"):
