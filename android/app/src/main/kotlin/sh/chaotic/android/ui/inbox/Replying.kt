@@ -2,6 +2,7 @@ package sh.chaotic.android.ui.inbox
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,5 +49,7 @@ fun rememberReplying(inbox: InboxSections): Replying {
     val drafts = rememberSaveable { mutableStateOf(mapOf<String, String>()) }
     val lastSeen = remember { mutableStateOf<InboxEntry?>(null) }
     val current = openId.value?.let { id -> (inbox.forYou + inbox.needsYou).firstOrNull { it.id == id } }
+    // Kept on every look, not only when opened: after a rotation nothing else holds the entry once it is gone.
+    if (current != null) SideEffect { lastSeen.value = current }
     return Replying(openId, drafts, lastSeen, current)
 }
