@@ -4,7 +4,7 @@ import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
-import { go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
+import { isMine, go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, once, useWindow } from './ui.tsx';
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
@@ -62,7 +62,7 @@ export function useLines(w: Where, version: number) {
         }
         const ids = lines.flatMap((l) => ('issue' in l ? [l.issue.id] : []));
         // Here only because they're selected: they don't fit any more, or their group is closed.
-        const out = new Set(p.picked.size ? list.filter((i) => !(fits(i) && pass(i))).map((i) => i.id) : []);
+        const out = new Set(p.picked.size ? list.filter((i) => !(fits(i) && pass(i)) && !(w.view === 'triage' && i.status === 'backlog' && isMine(p, i))).map((i) => i.id) : []);
         return { lines, ids, odd: out.size, fit: p.picked.size ? ids.filter((id) => { const i = data.issues.get(id)!; return !out.has(id) && !(group !== 'none' && p.shut.has(headOf(i)) && (w.view === 'all' || group !== 'status')); }) : ids, total: list.length };
     }, [version, screen.path, w.view === 'triage' ? 0 : [...p.shut].join(), p.filters, p.picked, group, order]);
 }

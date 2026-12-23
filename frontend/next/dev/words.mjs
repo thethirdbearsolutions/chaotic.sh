@@ -46,14 +46,17 @@ try {
     await press('Control+z'); await want('and one undo takes all of it back', async () => is(await now(one), ['bob', 'low', 'todo', 5, 'perf']));
 
     // What people really type.
-    for (const [words, line] of [['ada high priority', /^Assign to: Ada \S+ · Priority: High$/], ['make this high priority', /^Priority: High$/], ['3 point estimate', /^Estimate: 3 points$/], ['in todo', /^Status: Todo$/], ['put it in done', /^Status: Done$/]]) {
+    for (const [words, line] of [['ada high priority', /^Assign to: Ada \S+ · Priority: High$/], ['make this high priority', /^Priority: High$/], ['3 point estimate', /^Estimate: 3 points$/], ['in todo', /^Status: Todo$/], ['put it in done', /^Status: Done$/], ['put it in the webhooks epic', /^Epic: Webhooks[^·]*$/], ['mark as done', /^Status: Done$/]]) {
         await typed(words); await want(`“${words}”`, async () => { const l = await lines(); return line.test(l[0]) && l.filter((x) => /^(Assign|Priority|Status|Estimate|Label|Type|Sprint|Epic)/.test(x)).length === 1 || l; }); await press('Escape');
     }
-    for (const words of ['no bob', 'unassign bob', 'no high', 'not urgent', 'in sprint 77', 'in high', 'high low', 'bob in', 'move it to']) {
+    for (const words of ['no bob', 'unassign bob', 'no high', 'not urgent', 'in sprint 77', 'in high', 'not in review', 'not in sprint 2', 'high low', 'bob in', 'move it to']) {
         await typed(words); await want(`“${words}” is no change`, async () => { const l = await lines(); return !l.some((x) => /^(Assign to|Priority|Status|Estimate|Label|Type|Sprint|Epic): /.test(x)) || l; }); await press('Escape');
     }
     await press('Control+k'); for (const x of 'bug in cache') { await p.keyboard.type(x); await p.waitForTimeout(30); await once('bug in cache'); }
     await want('nothing is left of what it might have meant on the way', async () => { const l = await lines(); return !l.some((x) => /Canceled/.test(x)) || l; }); await press('Escape');
+
+    await said('docs'); await said('no perf and docs'); await want('“no” is about both', async () => is(await now(one), ['bob', 'low', 'todo', 5, '']));
+    await said('add perf please'); await want('and back', async () => is(await now(one), ['bob', 'low', 'todo', 5, 'perf']));
 
     // All of it or none, also where the server says no. It's asked with the labels we know of, so nobody else's are wiped.
     const labels = await call('GET', `/teams/${seed.team}/labels?limit=100`), infra = labels.find((l) => l.name === 'infra').id;

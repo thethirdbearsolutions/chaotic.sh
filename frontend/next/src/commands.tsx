@@ -5,7 +5,7 @@
 import { flushSync } from 'react-dom';
 import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo, unplaced } from './desk.ts';
-import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { say, type Part, type Said, type Word } from './say.ts';
 import type { Approval, Issue, Patch, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
@@ -27,9 +27,10 @@ export function targets(): string[] {
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
 const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
     const p = at();
-    if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); ids.forEach((id) => p.mine.add(id)); }
+    if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); }
     p.whole = undefined;
     change(ids, patch, label);
+    if (where().view === 'triage') for (const id of ids) { const i = data.issues.get(changes.real(id)); if (i) p.mine.set(id, how(i)); }
 } });
 export const subject = (): Subject => current.draft ?? real(targets());
 const some = () => !!(current.draft || targets().length);
@@ -178,7 +179,7 @@ const startled = () => {
 const deciding = (on?: Decision) => {
     const d = on ?? decision(), all = on ? [on.issue.id] : targets();
     // Of many, those that somebody else has placed since are left as they are: started on, or given to somebody.
-    const many = all.length > 1, can = (id: string) => { const i = data.issues.get(id); return i?.status === 'backlog' && (!many || unplaced(i) || at().mine.has(id)); };
+    const many = all.length > 1, can = (id: string) => { const i = data.issues.get(id); return i?.status === 'backlog' && (!many || unplaced(i) || isMine(at(), i)); };
     const free = all.filter(can), ids = all.length > 1 && free.length ? free : all;
     if (on?.approval && !sameAsk(on.approval, data.approvals.get(on.issue.id)?.[0])) return void stale();
     if (d?.kind !== 'approval' && placed(ids, can)) return;
@@ -332,7 +333,7 @@ type Known = Word & { item: Value };
 function calls({ part, value, words = '', note = '', raw }: Value) {
     const n = parseInt(value), more = part === 'assignee' ? (raw === 'none' ? ['nobody', 'unassigned', 'unassign'] : [words, words && `@${words}`, note === 'You' ? 'me' : ''])
         : part === 'epic' ? [note] : part === 'sprint' ? [note && `${note} sprint`, note === 'Current' ? 'this sprint' : '']
-        : part === 'estimate' ? (n ? [`${n}`, `${n}pt`, `${n} pts`] : []) : value === 'Canceled' ? ['cancel', 'cancelled'] : value === 'Todo' ? ['to do'] : [];
+        : part === 'estimate' ? (n ? [`${n}`, `${n}pt`, `${n}pts`, `${n} pts`] : []) : value === 'Canceled' ? ['cancel', 'cancelled'] : value === 'Todo' ? ['to do'] : [];
     return [value, ...more].filter(Boolean);
 }
 /** While this is there, what a picker would do is only noted. */
@@ -371,7 +372,7 @@ export function box(): MenuSpec {
         const typed = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
         if (!typed.length) return first;
         const heard = s && typed.length > 1 ? say(q, words) : null, said = heard ? heard.readings.map((r) => told(s!, r)) : [];
-        if (heard?.more) said.at(-1)!.note = `and ${heard.more} more: say more of the name`;
+        if (heard?.more) said.at(-1)!.note = 'and more: say more of the name';
         const fit = [...first, ...deep].map((i, n) => {
             const label = i.label.toLowerCase(), text = ` ${label} ${(i.words ?? '').toLowerCase()} ${(i.section ?? '').toLowerCase()}`;
             const hit = typed.every((w) => text.includes(` ${w}`)), value = label.split(': ')[1];

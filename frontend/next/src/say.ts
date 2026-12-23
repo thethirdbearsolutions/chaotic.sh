@@ -11,8 +11,8 @@ export interface Said<W extends Word = Word> { word: W; off?: boolean }
 export interface Heard<W extends Word = Word> {
     /** What it may mean, the likeliest first: “al high” is Alice or Albert. */
     readings: Said<W>[][];
-    /** How many more there are than that. */
-    more: number;
+    /** Whether there are more than that. */
+    more: boolean;
     /** Why there are none. Left out while you're in the middle of saying it. */
     why?: string;
 }
@@ -20,10 +20,13 @@ export interface Heard<W extends Word = Word> {
 /** They hold a sentence together and say nothing by themselves. */
 const FILLER = new Set('a add an and as assign be change for give go is issue it make mark move of on please put set should the this ticket to with'.split(' '));
 /** More has to follow. */
-const OPEN = new Set(['to', 'in', 'under', 'no', 'not', 'without', 'remove']);
+const OPEN = new Set(['to', 'in', 'into', 'under', 'no', 'not', 'without', 'remove']);
+/** Before what's taken away. */
+const SMALL = new Set(['the', 'a', 'an', 'its', 'this', 'be']);
 const NOT = new Set(['no', 'not', 'without', 'remove']);
 const FIELD: Record<string, Part> = { status: 'status', priority: 'priority', assignee: 'assignee', owner: 'assignee', label: 'label', labels: 'label', labelled: 'label', type: 'kind', estimate: 'estimate', estimated: 'estimate', sprint: 'sprint', epic: 'epic' };
 /** Made of the words you'd search with, so these count only after “in”, “under” or “epic”, or by their whole name. */
+const IN = new Set(['in', 'into', 'under']);
 const HOMES: Part[] = ['sprint', 'epic'];
 const MOST = 8, TRIED = 200;
 
@@ -60,7 +63,7 @@ export function say<W extends Word>(phrase: string, words: W[]): Heard<W> {
     const said = tidy(phrase), homes = words.filter((w) => HOMES.includes(w.part)), plain = words.filter((w) => !HOMES.includes(w.part));
     /** For each thing said, what it may be; null: nothing after all. */
     const slots: (Said<W> | null)[][] = [];
-    const none = (why?: string): Heard<W> => ({ readings: [], more: 0, why });
+    const none = (why?: string): Heard<W> => ({ readings: [], more: false, why });
     /** The longest run of words from here that names something, and how many words that is. `whole`: only by its whole name. */
     const longest = (from: number, among: W[], whole = false): [W[], number] => {
         if (from >= said.length) return [[], 0];
@@ -70,7 +73,7 @@ export function say<W extends Word>(phrase: string, words: W[]): Heard<W> {
         for (let n = Math.min(said.length - from, Math.max(...near.flatMap((w) => namesOf(w).map((x) => x.split(' ').length)))); n > 0; n--) {
             // “Sprint” alone names none of them.
             if (n === 1 && FIELD[said[from]] && !near.some((w) => namesOf(w).includes(said[from]))) break;
-            const all = closest(near, said.slice(from, from + n).join(' '), whole || (n === 1 && NOT.has(said[from])) ? 3 : n > 1 ? 2 : 1);
+            const all = closest(near, said.slice(from, from + n).join(' '), whole || (n === 1 && OPEN.has(said[from])) ? 3 : n > 1 ? 2 : 1);
             if (all.length) return [all, n];
         }
         return [[], 0];
@@ -86,30 +89,41 @@ export function say<W extends Word>(phrase: string, words: W[]): Heard<W> {
         // “In progress” and “no priority” before “in” and “no”; “next sprint” without either.
         const here = longest(i, plain), home = longest(i, homes, true);
         if (home[1] > here[1]) { take(...home); continue; }
-        if (here[1] > 1 && !(t === 'in' || t === 'under')) { take(...here); continue; }
+        if (here[1] > 1 && !IN.has(t)) { take(...here); continue; }
         if (last && OPEN.has(t) && !here[1]) return none();
         if (NOT.has(t)) {
-            // “No estimate”, however it's put.
-            const off = FIELD[said[i + 1]], empty = off && words.filter((w) => w.part === off && namesOf(w)[0].startsWith('no '));
-            if (empty?.length) { take(empty, 2); continue; }
-            for (let n = 1, more = 1; n;) {
-                const labels = longest(i + more, plain.filter((w) => w.part === 'label'));
-                n = labels[1];
-                if (!n && more > 1 && slots.length) { i += more - 1; break; }
-                if (!n) return i + more >= said.length ? none() : none(`Only a label can be taken away, not “${said[i + more]}”`);
-                take(labels[0], more + n, true);
+            const labels = plain.filter((w) => w.part === 'label');
+            i++;
+            for (let any = false; ; any = true) {
+                // “Remove the api label”, “remove label api”.
+                while (SMALL.has(said[i]) || (FIELD[said[i]] === 'label' && i + 1 < said.length)) i++;
+                if (i >= said.length) return any ? unknown() : none();
+                const part = FIELD[said[i]], empty = part && part !== 'label' ? words.filter((w) => w.part === part && namesOf(w)[0].startsWith('no ')) : [];
+                const [those, n] = longest(i, labels), [others, m] = longest(i, plain);
+                // “No estimate”, however it's put.
+                if (empty.length) take(empty, 1);
+                else if (part === 'label') return none('Say which label to take away');
+                // A word that's a label and something else is more likely the label, after “no”.
+                else if (n && n >= m && (any ? others.some((w) => w.part === 'label') : true)) {
+                    slots.push([...those.map((word) => ({ word, off: true })), ...(any ? others.filter((w) => w.part !== 'label').map((word) => ({ word })) : [])]);
+                    i += n;
+                    if (FIELD[said[i]] === 'label') i++;
+                } else if (!any || t === 'remove' || t === 'without') return none(`Only a label can be taken away, not “${m ? said.slice(i, i + m).join(' ') : said[i]}”`);
+                else break;
                 // “No api and perf” is about both.
-                more = 0;
+                const and = i;
                 while (said[i] === 'and' || said[i] === 'or') i++;
-                if (i >= said.length || !longest(i, plain.filter((w) => w.part === 'label'))[1] || longest(i, plain)[0].some((w) => w.part !== 'label')) break;
+                if (i >= said.length) break;
+                if (i === and && !longest(i, labels)[1]) break;
+                if (NOT.has(said[i]) || (FILLER.has(said[i]) && !SMALL.has(said[i]))) break;
             }
             continue;
         }
-        if (t === 'in' || t === 'under') {
+        if (IN.has(t)) {
             // “In the epic webhooks”, “in done”, “in progress”.
             let to = i + 1;
             while (['the', 'epic'].includes(said[to]) && !longest(to, homes, true)[1]) to++;
-            const [a, n] = longest(to, homes), [b, m] = here[1] > 1 ? [here[0].filter((w) => w.part === 'status'), here[1]] : longest(to, plain.filter((w) => w.part === 'status' && !namesOf(w)[0].startsWith('in ')));
+            const [a, n] = longest(to, homes), [b, m] = here[1] > 1 ? here : longest(to, plain.filter((w) => w.part === 'status' && !namesOf(w)[0].startsWith('in ')));
             const long = Math.max(n && to - i + n, m && (here[1] > 1 ? m : to - i + m));
             if (!long) return to >= said.length || (FIELD[said[to]] && to === said.length - 1) ? none() : (i = to, unknown(FIELD[said[to]] ? 2 : 1));
             take([...(m && (here[1] > 1 ? m : to - i + m) === long ? b : []), ...(n && to - i + n === long ? a : [])], long);
@@ -118,22 +132,29 @@ export function say<W extends Word>(phrase: string, words: W[]): Heard<W> {
         if (field) {
             // “Priority to high”, then “high priority”.
             let to = i + 1;
-            while (['to', 'is', 'as', 'the', 'should', 'be'].includes(said[to])) to++;
+            while (['to', 'is', 'as', 'at', 'of', 'the', 'should', 'be'].includes(said[to])) to++;
             const [all, n] = longest(to, words.filter((w) => w.part === field)), was = slots.at(-1), same = was?.filter((x) => x?.word.part === field);
             if (n) { i = to; take(all, n); continue; }
+            if (same?.length) { slots[slots.length - 1] = same; i++; continue; }
             // “Epic” is a kind of ticket as well.
             if (here[1]) { take(...here); continue; }
-            if (same?.length) { slots[slots.length - 1] = same; i++; continue; }
             if (to >= said.length) return none();
             i = to;
             return unknown();
         }
         if (FILLER.has(t)) {
             // Somebody may be called Mark, but “mark done” is about the ticket.
-            const all = closest(plain, t, 3).map((word) => ({ word })), verb = longest(i + 1, plain)[0].some((w) => w.part === 'status');
+            let to = i + 1, as = false;
+            while (to < said.length && FILLER.has(said[to])) as = said[to++] === 'as' || as;
+            const next = longest(to, plain), all = closest(plain, t, 3).map((word) => ({ word })), verb = as || next[0].some((w) => w.part === 'status');
+            // “Move it to webhooks”.
+            const home = t === 'to' && !next[1] ? longest(to, homes) : [];
+            if (home[1]) { i = to; take(home[0] as W[], home[1] as number); continue; }
             if (all.length) slots.push(verb ? [null, ...all] : [...all, null]);
             i++; continue;
         }
+        // “High-priority”.
+        if (!here[1] && /.-./.test(t)) { said.splice(i, 1, ...t.split('-').filter(Boolean)); continue; }
         if (!here[1]) return unknown();
         // What's over and done with is the last thing to take two letters for.
         take([...here[0]].sort((a, b) => Number(over(a)) - Number(over(b))), here[1]);
@@ -154,5 +175,5 @@ export function say<W extends Word>(phrase: string, words: W[]): Heard<W> {
         if (one.length && !seen.has(key)) { seen.add(key); readings.push(one); }
     }
     if (!readings.length && clash) return none(clash[0].word === clash[1].word ? `“${clash[0].word.names[0]}” can’t be both there and not` : `It can’t be both “${clash[0].word.names[0]}” and “${clash[1].word.names[0]}”`);
-    return { readings: readings.slice(0, MOST), more: Math.max(0, readings.length - MOST) + Math.max(0, count - TRIED) };
+    return { readings: readings.slice(0, MOST), more: readings.length > MOST || count > TRIED };
 }

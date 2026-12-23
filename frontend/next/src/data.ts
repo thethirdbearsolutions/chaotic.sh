@@ -64,7 +64,8 @@ async function withLabels(c: Change, fields: Fields, { add, drop }: Moved, key: 
         // The same key always goes with the same words, or the server refuses it.
         try { return await send(c.ref, { ...fields, label_ids: now, expect: { label_ids: had } }, n === 1 ? key : `${key}-${brief([...had].sort().join())}`); } catch (e) {
             const issue = e instanceof Refusal && e.code === 'changed_since' && (e.detail as { issue?: Issue } | null)?.issue;
-            if (!issue || n === 5) throw e;
+            if (!issue) throw e;
+            if (n === 5) throw new Refusal('Its labels keep being changed. Try again in a moment.', 409, 'changed_since');
             had = issue.labels.map((l) => l.id);
         }
     }

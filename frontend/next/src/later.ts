@@ -13,10 +13,12 @@ export function later(key: string, run: () => Promise<unknown>, ms: number, done
     clearTimeout(was?.timer);
     const since = Math.min(was?.since ?? Infinity, Date.now());
     wait(key, since, Math.max(0, Math.min(ms, since + Math.max(ms, MOST) - Date.now())), async function ask(pause: number) {
-        try { await run(); done(); } catch (e) {
+        try { await run(); } catch (e) {
             // Said again meanwhile: that asks as well.
             if (again(e) && !waiting.has(key)) wait(key, Date.now() + pause, pause, () => ask(Math.min(30_000, pause * 2)));
+            return;
         }
+        done();
     });
 }
 function wait(key: string, since: number, ms: number, ask: (pause: number) => Promise<void>) {
