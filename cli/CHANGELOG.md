@@ -62,12 +62,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-<<<<<<< HEAD
+- Adding an @mention by editing a ticket's description now puts it in that person's inbox; before, only a mention written when the ticket was created did. People mentioned there already are not told again. And when an @handle in a description reaches nobody, the CLI, the MCP tools `issue_create` and `issue_update`, and the web app now say so, as they do for comments. Needs an up-to-date server (CHT-2270).
 - A name now means whoever is here now, wherever you type one: `--assignee`, `chaotic agent update`, `chaotic team whois`, the MCP tools, the `where` filter and @mentions. Before, a new session named "Search" could not be assigned to by name or mentioned while last week's still existed, though `chaotic agent list` showed only one. A session unused for 7 days, or a deactivated account, counts only when nobody here has the name. When a name still fits several, the message lists each one's id, @handle, owner and last use, and whether it is asleep. `chaotic agent deactivate` still refuses a name that an idle agent shares, and `chaotic agent reactivate` looks among deactivated agents first. The web app's assignee menus tell people and agents of one name apart by @handle, and no longer offer deactivated agents. The MCP server and @mentions need an up-to-date server (CHT-2408, CHT-2294).
-=======
 - In the web app, the browser's Back returns to the Inbox and the Dashboard where you were scrolled, and in the Inbox to the row you opened; before, both came back at the top (CHT-2209).
 - Opening a link to an issue that was deleted, or that you can't see, now says "Issue ENG-4 not found"; before, it showed the Dashboard without a word. When the issue could not be loaded, it says that and offers Retry (CHT-2210).
->>>>>>> origin/main
 - The phone app can now approve or sign off a sprint ritual from its Inbox and Home; before, no button was shown. The fix is in the server, so no app update is needed (CHT-2364).
 - With `CHAOTIC_PROJECT` set and no team chosen, commands failed with "Not authorized to access this team", or asked for a team. Now the project chooses the team. If its key is in several of your teams, the error names them and asks for `CHAOTIC_TEAM` (CHT-2214).
 - `chaotic config set-url` and `chaotic auth set-key` now warn when `CHAOTIC_API_URL` or `CHAOTIC_API_KEY` is set and overrides what you just saved. Before, they said it was set while every command went on using the variable (CHT-2237).

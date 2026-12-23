@@ -1134,6 +1134,25 @@ class TestEstimateScaleWarning:
     """issue_create / issue_update warn about an off-scale estimate in
     `warnings`; the write itself is never blocked (CHT-1365)."""
 
+    async def test_an_unreached_handle_is_reported_beside_it(self, fake):
+        """CHT-2270; and an empty list from the server is not repeated."""
+        said, create = ["@nobody matches nobody"], fake.create_issue
+
+        async def with_warnings(*args, **kwargs):
+            return {**await create(*args, **kwargs), "warnings": list(said)}
+        fake.create_issue = with_warnings
+        result = await _tools(fake)["issue_create"](title="T", description="@nobody", estimate=7)
+        assert result["warnings"][0] == "@nobody matches nobody"
+        assert len(result["warnings"]) == 2
+
+        async def updated(issue_id, **fields):
+            return {"id": issue_id, "warnings": list(said)}
+        fake.update_issue = updated
+        assert (await _tools(fake)["issue_update"]("CHT-1", description="@nobody"))["warnings"] == said
+        said.clear()
+        assert "warnings" not in await _tools(fake)["issue_update"]("CHT-1", description="hi")
+        assert "warnings" not in await _tools(fake)["issue_create"](title="T")
+
     async def test_create_off_scale_carries_a_warning(self, fake):
         result = await _tools(fake)["issue_create"](title="T", estimate=7)
         assert result["identifier"] == "CHT-1" or "identifier" in result
