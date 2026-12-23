@@ -2,6 +2,7 @@
  * Tests for sprints.js module
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { served } from './sprint.fixture.js';
 
 vi.mock('./api.js', () => ({
     api: {
@@ -382,7 +383,7 @@ describe('loadSprints', () => {
 describe('renderSprints', () => {
     it('renders active sprint with NOW label', () => {
         setSprints([
-            { id: 's1', name: 'Current Sprint', status: 'active', budget: 20, points_spent: 10, project_id: 'p1' },
+            served({ id: 's1', name: 'Current Sprint', status: 'active', budget: 20, points_spent: 10, project_id: 'p1' }),
         ]);
         renderSprints();
 
@@ -394,7 +395,7 @@ describe('renderSprints', () => {
 
     it('treats a budget of 0 as a real budget, in arrears once anything is spent (CHT-2035)', () => {
         setSprints([
-            { id: 's1', name: 'Zero', status: 'active', budget: 0, points_spent: 1, project_id: 'p1' },
+            served({ id: 's1', name: 'Zero', status: 'active', budget: 0, points_spent: 1, project_id: 'p1' }),
             { id: 's2', name: 'Zero next', status: 'planned', budget: 0, project_id: 'p1' },
         ]);
         renderSprints();
@@ -408,7 +409,7 @@ describe('renderSprints', () => {
 
     it('still says No budget set for a null budget', () => {
         setSprints([
-            { id: 's1', name: 'Open', status: 'active', budget: null, points_spent: 3, project_id: 'p1' },
+            served({ id: 's1', name: 'Open', status: 'active', budget: null, points_spent: 3, project_id: 'p1' }),
         ]);
         renderSprints();
 
@@ -467,7 +468,7 @@ describe('renderSprints', () => {
 
     it('shows limbo badge when sprint is in limbo', () => {
         setSprints([
-            { id: 's1', name: 'Limbo Sprint', status: 'active', limbo: true, budget: 20, points_spent: 5, project_id: 'p1' },
+            served({ id: 's1', name: 'Limbo Sprint', status: 'active', limbo: true, budget: 20, points_spent: 5, project_id: 'p1' }),
         ]);
         renderSprints();
 
@@ -478,7 +479,7 @@ describe('renderSprints', () => {
 
     it('shows arrears badge when budget exceeded', () => {
         setSprints([
-            { id: 's1', name: 'Over Budget', status: 'active', budget: 10, points_spent: 15, project_id: 'p1' },
+            served({ id: 's1', name: 'Over Budget', status: 'active', budget: 10, points_spent: 15, project_id: 'p1' }),
         ]);
         renderSprints();
 
@@ -503,7 +504,7 @@ describe('viewSprint', () => {
     it('shows each open ticket\'s claim lease', async () => {
         const soon = new Date(Date.now() + 45 * 60000 + 30000).toISOString();
         const agent = { id: 'a1', is_agent: true };
-        api.getSprint.mockResolvedValue({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 0, project_id: 'p1' });
+        api.getSprint.mockResolvedValue(served({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 0, project_id: 'p1' }));
         api.getIssues.mockResolvedValue([
             { id: 'i1', identifier: 'CHT-1', title: 'Held', status: 'in_progress', lease_expires_at: soon, assignee: agent },
             { id: 'i2', identifier: 'CHT-2', title: 'Unheld', status: 'in_progress', lease_expires_at: null, assignee: agent },
@@ -529,10 +530,10 @@ describe('viewSprint', () => {
     });
 
     it('loads sprint details and renders detail view', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([
             { id: 'i1', identifier: 'CHT-1', title: 'Issue 1', status: 'todo', estimate: 3 },
         ]);
@@ -551,10 +552,10 @@ describe('viewSprint', () => {
     // "points done" denominator, and it gets its own list instead of
     // vanishing from both the open and the completed one.
     it('leaves canceled issues out of the points scope and lists them separately', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 13, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([
             { id: 'i1', identifier: 'CHT-1', title: 'Open one', status: 'todo', estimate: 17 },
             { id: 'i2', identifier: 'CHT-2', title: 'Done one', status: 'done', estimate: 13 },
@@ -574,7 +575,7 @@ describe('viewSprint', () => {
     });
 
     it('omits the canceled list and note when nothing is canceled', async () => {
-        api.getSprint.mockResolvedValue({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 0, project_id: 'p1' });
+        api.getSprint.mockResolvedValue(served({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 0, project_id: 'p1' }));
         api.getIssues.mockResolvedValue([{ id: 'i1', identifier: 'CHT-1', title: 'Open one', status: 'todo', estimate: 3 }]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -587,7 +588,7 @@ describe('viewSprint', () => {
     });
 
     it('the budget tile scrolls to the budget ledger (CHT-1762)', async () => {
-        api.getSprint.mockResolvedValue({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 5, project_id: 'p1' });
+        api.getSprint.mockResolvedValue(served({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 5, project_id: 'p1' }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -651,10 +652,10 @@ describe('viewSprint', () => {
     });
 
     it('renders documents section when documents exist', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([
@@ -671,10 +672,10 @@ describe('viewSprint', () => {
     });
 
     it('shows documents section with empty state when no documents', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -690,10 +691,10 @@ describe('viewSprint', () => {
     });
 
     it('shows empty states for open and completed issues', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -709,10 +710,10 @@ describe('viewSprint', () => {
     });
 
     it('fetches documents with team and project context', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -723,10 +724,10 @@ describe('viewSprint', () => {
     });
 
     it('handles document fetch failure gracefully', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockRejectedValue(new Error('forbidden'));
@@ -741,10 +742,10 @@ describe('viewSprint', () => {
     });
 
     it('renders document icon from document data', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([
@@ -758,10 +759,10 @@ describe('viewSprint', () => {
     });
 
     it('uses default icon when document has no icon', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([
@@ -776,10 +777,10 @@ describe('viewSprint', () => {
 
     it('skips document fetch when currentTeam is null', async () => {
         setCurrentTeam(null);
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
 
@@ -793,10 +794,10 @@ describe('viewSprint', () => {
     // CHT-1211 item 1: scroll position must be saved before pushState
     describe('scroll position', () => {
         beforeEach(() => {
-            api.getSprint.mockResolvedValue({
+            api.getSprint.mockResolvedValue(served({
                 id: 's1', name: 'Sprint 1', status: 'active',
                 budget: 20, points_spent: 5, project_id: 'p1',
-            });
+            }));
             api.getIssues.mockResolvedValue([]);
             api.getSprintTransactions.mockResolvedValue([]);
             api.getDocuments.mockResolvedValue([]);
@@ -818,10 +819,10 @@ describe('viewSprint', () => {
     // sprint's own issue list, not the Issues-view-only global array.
     describe('detail nav context', () => {
         it('sets the detail nav context to the sprint issue list', async () => {
-            api.getSprint.mockResolvedValue({
+            api.getSprint.mockResolvedValue(served({
                 id: 's1', name: 'Sprint 1', status: 'active',
                 budget: 20, points_spent: 5, project_id: 'p1',
-            });
+            }));
             const sprintIssues = [
                 { id: 'i1', identifier: 'CHT-1', title: 'One', status: 'todo' },
                 { id: 'i2', identifier: 'CHT-2', title: 'Two', status: 'done' },
@@ -855,7 +856,7 @@ describe('viewSprint', () => {
             setState('currentView', 'issues');
             setState('detailNavContext', issuesList);
 
-            resolveSprint({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 5, project_id: 'p1' });
+            resolveSprint(served({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 5, project_id: 'p1' }));
             await load;
 
             expect(getDetailNavContext()).toEqual(issuesList);
@@ -868,8 +869,8 @@ describe('viewSprint', () => {
     describe('request sequencing (out-of-order responses)', () => {
         it('drops a slow response from an earlier sprint navigation', async () => {
             let resolveFirst;
-            const sprint1 = { id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 5, project_id: 'p1' };
-            const sprint2 = { id: 's2', name: 'Sprint 2', status: 'planned', budget: 10, points_spent: 0, project_id: 'p1' };
+            const sprint1 = served({ id: 's1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 5, project_id: 'p1' });
+            const sprint2 = served({ id: 's2', name: 'Sprint 2', status: 'planned', budget: 10, points_spent: 0, project_id: 'p1' });
             api.getIssues.mockResolvedValue([]);
             api.getSprintTransactions.mockResolvedValue([]);
             api.getDocuments.mockResolvedValue([]);
@@ -897,10 +898,10 @@ describe('viewSprint', () => {
 // of computing backView from getCurrentView(), like issue/epic detail do.
 describe('sprint detail Back button', () => {
     beforeEach(() => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: 's1', name: 'Sprint 1', status: 'active',
             budget: 20, points_spent: 5, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -936,10 +937,10 @@ describe('viewSprintByPath', () => {
     });
 
     it('accepts valid UUID', async () => {
-        api.getSprint.mockResolvedValue({
+        api.getSprint.mockResolvedValue(served({
             id: '12345678-1234-1234-1234-123456789abc', name: 'Sprint',
             status: 'active', budget: 20, points_spent: 0, project_id: 'p1',
-        });
+        }));
         api.getIssues.mockResolvedValue([]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -1223,7 +1224,7 @@ describe('follow project default budget (CHT-1708)', () => {
     });
 
     it('never shows it on the active sprint, even one set by hand', () => {
-        setSprints([{ id: 's1', name: 'Now', status: 'active', budget: 20, points_spent: 3, budget_explicit: true, project_id: 'p1' }]);
+        setSprints([served({ id: 's1', name: 'Now', status: 'active', budget: 20, points_spent: 3, budget_explicit: true, project_id: 'p1' })]);
         renderSprints();
         expect(document.querySelector('[data-action="follow-default-budget"]')).toBeNull();
     });
@@ -1476,17 +1477,17 @@ describe('describeSprintSpan / renderSprintBurndown (CHT-1366)', () => {
     });
 
     it('renders a budget of 0 without NaN: full bar, in arrears once spent (CHT-2035)', () => {
-        const spent = renderSprintBurndown({ budget: 0, points_spent: 1, limbo: false, activated_at: null });
+        const spent = renderSprintBurndown(served({ budget: 0, points_spent: 1, limbo: false, activated_at: null }));
         expect(spent).not.toContain('NaN');
         expect(spent).toContain('width: 100%');
         expect(spent).toContain('in arrears by 1 pt');
-        const empty = renderSprintBurndown({ budget: 0, points_spent: 0, limbo: false, activated_at: null });
+        const empty = renderSprintBurndown(served({ budget: 0, points_spent: 0, limbo: false, activated_at: null }));
         expect(empty).not.toContain('NaN');
         expect(empty).toContain('width: 0%');
     });
 
     it('renders points against budget as a progress bar, not a chart', () => {
-        const html = renderSprintBurndown({ budget: 13, points_spent: 12, limbo: false, activated_at: null });
+        const html = renderSprintBurndown(served({ budget: 13, points_spent: 12, limbo: false, activated_at: null }));
         expect(html).not.toContain('<svg');
         expect(html).toContain('role="progressbar"');
         expect(html).toContain('aria-valuenow="12"');
@@ -1496,20 +1497,20 @@ describe('describeSprintSpan / renderSprintBurndown (CHT-1366)', () => {
     });
 
     it('caps the bar at 100% and names arrears', () => {
-        const html = renderSprintBurndown({ budget: 10, points_spent: 12, limbo: false });
+        const html = renderSprintBurndown(served({ budget: 10, points_spent: 12, limbo: false }));
         expect(html).toContain('width: 100%');
         expect(html).toContain('sprint-progress-fill arrears');
         expect(html).toContain('in arrears by 2 pts');
     });
 
     it('shows limbo as closed-and-waiting', () => {
-        const html = renderSprintBurndown({ budget: 10, points_spent: 10, limbo: true });
+        const html = renderSprintBurndown(served({ budget: 10, points_spent: 10, limbo: true }));
         expect(html).toContain('sprint-progress-fill limbo');
         expect(html).toContain('waiting on sprint rituals');
     });
 
     it('asks for a budget when there is none', () => {
-        const html = renderSprintBurndown({ budget: null, points_spent: 0 });
+        const html = renderSprintBurndown(served({ budget: null, points_spent: 0 }));
         expect(html).toContain('Set a sprint budget');
         expect(html).not.toContain('progressbar');
     });

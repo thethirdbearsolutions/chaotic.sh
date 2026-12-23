@@ -36,17 +36,18 @@ class OxydeSprint(Model):
 
     @property
     def in_arrears(self) -> bool:
-        """Check if sprint is in arrears (over budget)."""
-        if self.budget is None:
-            return False
-        return self.points_spent > self.budget
+        """Over budget: more spent than the budget, and 0 is a budget."""
+        return self.budget is not None and self.points_spent > self.budget
 
     @property
-    def remaining_budget(self) -> int | None:
-        """Get remaining budget points, or None if unlimited."""
-        if self.budget is None:
-            return None
-        return self.budget - self.points_spent
+    def arrears_by(self) -> int:
+        """Points over budget; 0 when not in arrears."""
+        return self.points_spent - self.budget if self.in_arrears else 0
+
+    @property
+    def points_remaining(self) -> int | None:
+        """Points left, negative in arrears; None if there is no budget."""
+        return None if self.budget is None else self.budget - self.points_spent
 
     class Meta:
         is_table = True

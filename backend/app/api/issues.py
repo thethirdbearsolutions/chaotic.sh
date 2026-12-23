@@ -48,6 +48,7 @@ from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
 from app.services import claim_review
+from app.services import label_service
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
@@ -65,9 +66,6 @@ from app.services.issue_service import (
     IssueService,
     RelationConflictError,
     RelationCycleError,
-    SprintInArrearsError,
-    SprintInLimboError,
-    limbo_heal_failed_message,
     TicketRitualsError,
     ClaimRitualsError,
     ClaimUnreviewedError,
@@ -80,6 +78,7 @@ from app.services.issue_service import (
 )
 from app.services.principals import fill_principals, load_principals
 from app.services.project_service import ProjectService
+from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
 from app.services.sprint_service import SprintService
 from app.services.team_service import TeamService
 from app.oxyde_models.user import OxydeUser
@@ -1726,12 +1725,10 @@ async def add_label_to_issue(
     current_user: CurrentUser,
 ) -> IssueResponse:
     """Add a label to an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     # Another team's label answers like a missing one (CHT-1785).
-    label = await issue_service.get_label_by_id(body.label_id)
+    label = await label_service.get_label_by_id(body.label_id)
     if not await can_see_label(current_user, label):
         raise not_found("Label not found")
 
@@ -1741,7 +1738,7 @@ async def add_label_to_issue(
             detail="Label does not belong to this team",
         )
 
-    issue = await issue_service.add_label_to_issue(issue, label)
+    issue = await label_service.add_label_to_issue(issue, label)
     response = await issue_response(issue)
     await broadcast_issue_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
     return response
@@ -1755,12 +1752,10 @@ async def remove_label_from_issue(
     current_user: CurrentUser,
 ) -> IssueResponse:
     """Remove a label from an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     # Another team's label answers like a missing one (CHT-1785).
-    label = await issue_service.get_label_by_id(label_id)
+    label = await label_service.get_label_by_id(label_id)
     if not await can_see_label(current_user, label):
         raise not_found("Label not found")
 
@@ -1770,7 +1765,7 @@ async def remove_label_from_issue(
             detail="Label does not belong to this team",
         )
 
-    issue = await issue_service.remove_label_from_issue(issue, label)
+    issue = await label_service.remove_label_from_issue(issue, label)
     response = await issue_response(issue)
     await broadcast_issue_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
     return response
