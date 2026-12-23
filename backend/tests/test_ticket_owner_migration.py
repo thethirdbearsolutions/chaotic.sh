@@ -1,5 +1,5 @@
 """migrations/0075_ticket_owner.py (CHT-2457): down and up again leaves the
-tickets, and the table, as they were."""
+table as it was, and deleting an owner clears it from their tickets."""
 import sqlite3
 import subprocess
 import sys
@@ -29,3 +29,11 @@ def test_there_and_back(tmp_path):
     assert not any("owner_id" in (sql or "") for _, sql in table())
     _migrate(path, target=THIS)
     assert table() == before
+
+
+def test_deleting_an_owner_clears_it(tmp_path):
+    path = str(tmp_path / "db.sqlite")
+    _migrate(path, target=THIS)
+    with closing(sqlite3.connect(path)) as c:
+        [key] = [r for r in c.execute("PRAGMA foreign_key_list(issues)") if r[3] == "owner_id"]
+    assert (key[2], key[4], key[6]) == ("users", "id", "SET NULL")

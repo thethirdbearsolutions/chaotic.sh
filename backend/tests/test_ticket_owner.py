@@ -155,3 +155,15 @@ async def test_an_owner_is_not_set_on_a_ticket_that_moves_meanwhile(
     r = await client.patch(f"/api/issues/{ticket['id']}", headers=auth_headers, json={"owner_id": owners.id})
     assert r.status_code == 400 and "moved" in r.json()["detail"]
     assert (await OxydeIssue.objects.get(id=ticket["id"])).owner_id is None
+
+
+async def test_deleting_an_owner_leaves_their_tickets_to_nobody(client, auth_headers, create, test_team, test_project):
+    agent = (await client.post(
+        f"/api/teams/{test_team.id}/agents", headers=auth_headers, json={"name": "Search"})).json()
+    r = await client.patch(
+        f"/api/projects/{test_project.id}/owners/{agent['id']}", headers=auth_headers, json={"builds": ["src"]})
+    assert r.status_code == 200, r.text
+    ticket = (await create(owner_id=agent["id"])).json()
+    assert (await client.delete(f"/api/agents/{agent['id']}", headers=auth_headers)).status_code == 204
+    assert (await OxydeIssue.objects.get(id=ticket["id"])).owner_id is None
+    assert await _found(client, auth_headers, test_project, "owner=") >= {ticket["identifier"]}
