@@ -35,6 +35,16 @@ export const doing = (s: State, person: string) => {
   return best;
 };
 
+/** An agent in a word or two: stopped by you, on something, about to be, or free. */
+export function standing(s: State, id: string, waiting: Set<string>): { text: string; stuck: boolean; issue?: Issue } {
+  const d = doing(s, id);
+  if (waiting.has(id)) return { text: 'waiting', stuck: true, issue: d };
+  if (d) return Date.now() - Date.parse(lastTouched(s, d)) > 4 * HOUR ? { text: 'quiet', stuck: true, issue: d } : { text: d.identifier, stuck: false, issue: d };
+  const next = [...s.issues.values()].find((i) => i.assignee_id === id && i.status === 'todo');
+  return next ? { text: `next ${next.identifier}`, stuck: false, issue: next } : { text: 'free', stuck: false };
+}
+export const waitingFor = (d: Desk) => new Set(d.needs.flatMap((a) => ('who' in a ? [a.who] : [])));
+
 /** Asked for: a person filed it, or a person made the epic it serves. Everything else is work agents found for themselves. */
 export const wasAskedFor = (s: State, i: Issue) => {
   const epic = i.parent_id ? s.issues.get(i.parent_id) : undefined;

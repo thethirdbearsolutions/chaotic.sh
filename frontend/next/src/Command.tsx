@@ -20,6 +20,17 @@ async function inside(q: string) {
   return list.filter((i) => { const t = `${i.title} ${i.description ?? ''}`.toLowerCase(); return words.every((w) => t.includes(w)); }).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 }
 
+/** When nothing has every word: the tickets sharing the rarest of them, however you ended it. */
+function roughly(q: string): Issue[] {
+  const all = [...now().issues.values()], flat = (x: string) => x.toLowerCase().replace(/[-'’]/g, '');
+  const texts = all.map((i) => flat(`${i.title} ${i.description ?? ''} ${i.labels.map((l) => l.name).join(' ')}`)), scores = new Float64Array(all.length);
+  for (const w of flat(q).split(/\s+/).filter((x) => x.length > 2)) {
+    const stem = w.length > 5 ? w.slice(0, -2) : w, hits = texts.flatMap((t, n) => (t.includes(stem) ? [n] : []));
+    for (const n of hits) scores[n] += Math.log(all.length / hits.length);
+  }
+  return all.map((i, n) => [scores[n] * (i.status === 'done' || i.status === 'canceled' ? 0.8 : 1) + (scores[n] ? { urgent: 1, high: 0.6, medium: 0.2, low: 0, no_priority: 0 }[i.priority] : 0), i] as const).filter(([n]) => n > 1).sort((a, b) => b[0] - a[0]).slice(0, 7).map(([, i]) => i);
+}
+
 export function Command({ close }: { close: () => void }) {
   const subject = useRef(getSubject()).current, [found, setFound] = useState<Issue[]>([]), timer = useRef(0), one = subject.ids.length === 1 ? subject.ids[0] : null;
   const fixed = useMemo(() => {
@@ -50,7 +61,8 @@ export function Command({ close }: { close: () => void }) {
     const near = [...now().issues.values()].map((i) => [likely(i, q), i] as const).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0] || b[1].updated_at.localeCompare(a[1].updated_at)).slice(0, 8).map(([, i]) => i);
     // Things to do come first only when the words start one; otherwise you are looking for something.
     const acts = [...best(fixed.about, q, 3), ...best(fixed.spelled, q, 5)].filter((i) => score(`${i.label} ${i.also ?? ''}`, q) >= 3);
-    return [...(exact ? [ticket('Ticket')(now().issues.get(exact)!)] : []), ...acts, ...best(fixed.places, q, 4), ...best(fixed.agents, q, 3), ...near.filter((i) => i.id !== exact).map(ticket('Tickets')), ...found.filter((i) => !seen.has(i.id)).slice(0, 6).map(ticket('Mentioned inside')), ...best(fixed.does, q, 3)];
+    const list = [...(exact ? [ticket('Ticket')(now().issues.get(exact)!)] : []), ...acts, ...best(fixed.places, q, 4), ...best(fixed.agents, q, 3), ...near.filter((i) => i.id !== exact).map(ticket('Tickets')), ...found.filter((i) => !seen.has(i.id)).slice(0, 6).map(ticket('Mentioned inside')), ...best(fixed.does, q, 3)];
+    return list.length || q.trim().length < 3 ? list : roughly(q).map(ticket('Nothing has all those words. Closest'));
   };
   const look = (q: string) => { clearTimeout(timer.current); setFound([]); if (q.trim().length > 2) timer.current = window.setTimeout(() => inside(q).then(setFound, () => {}), 120); };
   return <Menu big items={items} placeholder={subject.ids.length ? 'Do something to this, or find anything' : 'Do or find anything'} onQuery={look} close={close} empty="Nothing like that" />;

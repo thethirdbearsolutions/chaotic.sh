@@ -2,7 +2,7 @@
 // command box all come here, so they cannot drift apart.
 import type { ReactNode } from 'react';
 import { call, type Issue, type Kind, type Label, type Priority, type Status } from './api';
-import { doing, type Ask } from './desk';
+import { desk, doing, standing, waitingFor, wasAskedFor, type Ask } from './desk';
 import type { KeyId } from './keys';
 import { Face, Icon, KIND, PRIORITY, PriorityMark, STATUS, StatusMark, ago, count, nameOf, type Item, type MenuProps, type Sign, score } from './parts';
 import { change, comment, go, hold, loadSprints, loadThread, now, putAway, save, set, type Fields } from './store';
@@ -41,11 +41,11 @@ export const kinds = (run: Pick<Kind>, on?: Kind): Item[] => KINDS.map((k) => ({
 export const labelled = (run: Pick<Label>, on: string[] = []): Item[] => now().labels.map((l) => ({ key: l.id, label: l.name, icon: <i className="dot" style={{ background: l.color }} />, on: on.includes(l.id), run: () => run(l) }));
 /** You, then people, then agents, each with what they have on. */
 export const people = (run: Pick<string | null>, on?: string | null, nobody = true): Item[] => {
-  const s = now(), all = [...s.people.values()].filter((p) => p.kind !== 'service');
+  const s = now(), waiting = waitingFor(desk(s)), all = [...s.people.values()].filter((p) => p.kind !== 'service');
   const order = (p: (typeof all)[0]) => (p.user_id === s.me ? 0 : p.is_agent ? 1 : 2);
   return [...all.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)).map((p) => {
-    const d = p.is_agent ? doing(s, p.user_id) : undefined;
-    return { key: p.mention_handle ?? p.user_id, label: p.user_id === s.me ? `${p.name} (you)` : p.name, also: p.tagline ?? '', icon: <Face id={p.user_id} />, hint: p.is_agent ? (d ? `on ${d.identifier}` : 'free') : undefined, on: p.user_id === on, run: () => run(p.user_id) };
+    const st = p.is_agent ? standing(s, p.user_id, waiting) : undefined;
+    return { key: p.mention_handle ?? p.user_id, label: p.user_id === s.me ? `${p.name} (you)` : p.name, also: p.tagline ?? '', icon: <Face id={p.user_id} />, hint: st && (st.text === 'waiting' ? 'waiting for you' : st.issue && !wasAskedFor(s, st.issue) ? `${st.text}, not asked for` : st.text), on: p.user_id === on, run: () => run(p.user_id) };
   }), ...(nobody ? [{ key: 'nobody', label: 'Nobody', icon: <Face id={null} />, on: on === null, run: () => run(null) }] : [])];
 };
 export const epics = (run: Pick<string | null>, project?: string, on?: string | null, none = true): Item[] => [
@@ -91,10 +91,14 @@ export const FACETS: { k: Facet; name: string; ask: string; icon: ReactNode }[] 
 export function choose(facet: Facet, ids: string[], el?: Element | null) {
   if (ids.length) over({ menu: { title: ids.length > 1 ? names(ids) : undefined, items: choices[facet](ids), placeholder: FACETS.find((f) => f.k === facet)!.ask, anchor: rect(el) } });
 }
+export let wantReply = '';
+export const replyTaken = () => { wantReply = ''; };
 /** The keys that change a ticket, for whatever the screen is on. */
 export const changeKeys = (ids: () => string[]) => ({
   ...(Object.fromEntries(FACETS.map((f) => [f.k, () => choose(f.k, ids())])) as Record<Facet, () => void>),
   first: () => ids().length === 1 && first(ids()[0]),
+  // Wherever you are, R is where you write: on the ticket, ready to type.
+  reply: () => { if (ids().length === 1) { wantReply = ids()[0]; openIssue(ids()[0]); } },
 });
 /** For the command box: each choice spelled out, so "high" or "give to kestrel" is one line and Enter. */
 export const spelledOut = (ids: string[]): Item[] => FACETS.flatMap((f) => choices[f.k](ids).filter((i) => !i.on || f.k === 'label').map((i) => ({ ...i, on: false, key: `${f.k}:${i.key}`, label: `${f.k === 'owner' ? 'Give to' : `${f.name}:`} ${i.label}`, also: f.k === 'owner' ? 'owner assign' : f.k === 'estimate' ? 'estimate' : '' })));
@@ -102,7 +106,7 @@ export const spelledOut = (ids: string[]): Item[] => FACETS.flatMap((f) => choic
 // ── Steering ── "stop, do this first"
 export function redirect(agent: string, id: string) {
   const s = now(), cur = doing(s, agent), next = s.issues.get(id)!, who = s.people.get(agent)!;
-  const text = `${who.name}: ${next.identifier} first`;
+  const text = `${who.name}: ${next.identifier} first${next.priority !== 'urgent' ? ', now urgent' : ''}`;
   const lift: Fields = { assignee_id: agent, status: 'todo', ...(next.priority !== 'urgent' && { priority: 'urgent' as const }) };
   if (!cur || cur.id === id) { change([id], lift, text); return; }
   // The word goes out with the change: an agent reads its ticket, not our screen.

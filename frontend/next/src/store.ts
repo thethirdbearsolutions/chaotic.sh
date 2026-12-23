@@ -11,6 +11,7 @@ export interface State {
   comments: Map<string, Comment[]>; relations: Map<string, Relation[]>; log: Map<string, Activity[]>;
   gone: Set<string>; // asks answered here and not yet confirmed by the server
   put: Record<string, string>; // notices put away, and when
+  focus: string; // an ask to return to, after undo
   since: string; path: string; toast: Toast | null;
 }
 export interface Toast { id: number; text: string; bad?: boolean; undo?: boolean }
@@ -21,7 +22,7 @@ export const save = (k: string, v: unknown) => localStorage.setItem(`chaotic_nex
 let state: State = {
   ready: false, me: '', team: '', projects: [], people: new Map(), labels: [], issues: new Map(), byKey: new Map(), loadedAll: false,
   inbox: [], sprints: new Map(), blocked: new Set(), activity: [], comments: new Map(), relations: new Map(), log: new Map(),
-  gone: new Set(), put: saved('put', {}), since: '', path: location.pathname, toast: null,
+  gone: new Set(), put: saved('put', {}), focus: '', since: '', path: location.pathname, toast: null,
 };
 const watchers = new Set<() => void>();
 export const now = () => state;
@@ -107,7 +108,7 @@ export async function loadThread(id: string) {
   ]);
   if (!busy.has(id)) put([issue]);
   set({
-    comments: new Map(state.comments).set(id, comments.sort((a, b) => a.created_at.localeCompare(b.created_at))),
+    comments: new Map(state.comments).set(id, [...comments.sort((a, b) => a.created_at.localeCompare(b.created_at)), ...(state.comments.get(id) ?? []).filter((c) => c.id.startsWith('held'))]),
     log: new Map(state.log).set(id, log), relations: new Map(state.relations).set(id, relations),
   });
 }
@@ -165,11 +166,11 @@ export function change(ids: string[], fields: Fields | ((i: Issue) => Fields), t
  */
 const waiting = new Set<() => void>();
 const PAUSE = 7000;
-export function hold(asks: string[], text: string, deliver: (keepalive: boolean) => Promise<unknown>) {
+export function hold(asks: string[], text: string, deliver: (keepalive: boolean) => Promise<unknown>, undone?: () => void) {
   const without = (drop: string[]) => { const gone = new Set(state.gone); drop.forEach((k) => gone.delete(k)); return gone; };
   set({ gone: new Set([...state.gone, ...asks]) });
   let over = false;
-  const entry: Done = { text, back: () => { over = true; clearTimeout(timer); waiting.delete(fire); set({ gone: without(asks) }); } };
+  const entry: Done = { text, back: () => { over = true; clearTimeout(timer); waiting.delete(fire); set({ gone: without(asks), focus: asks[0] ?? '' }); undone?.(); } };
   const fire = (keepalive = false) => {
     if (over) return;
     over = true; clearTimeout(timer); waiting.delete(fire); history_.splice(history_.indexOf(entry), 1);
@@ -194,6 +195,12 @@ export async function comment(id: string, content: string, keepalive = false) {
   const c = await call<Comment>('POST', `/issues/${id}/comments`, { content }, keepalive);
   if (!keepalive) loadThread(id);
   return c;
+}
+/** Say something on a ticket: it's there at once, and goes out when the time to undo has passed. */
+export function speak(id: string, key: string, content: string) {
+  const held = `held${++toastId}`, drop = () => set({ comments: new Map(state.comments).set(id, (state.comments.get(id) ?? []).filter((c) => c.id !== held)) });
+  set({ comments: new Map(state.comments).set(id, [...(state.comments.get(id) ?? []), { id: held, issue_id: id, author_id: state.me, author_name: null, content, created_at: new Date().toISOString() }]) });
+  hold([], `Said on ${key}`, (ka) => comment(id, content, ka).finally(drop), drop);
 }
 export async function create(project: string, fields: Fields & { title: string }) {
   try {

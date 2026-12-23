@@ -7,7 +7,7 @@ import { Thread } from './Issue';
 import { useKeys } from './keys';
 import { Going } from './Going';
 import { Button, Face, Field, Group, Icon, Key, Prose, Row, StatusMark, ago, count, nameOf, useList, type IconName } from './parts';
-import { go, now, use, wantThread } from './store';
+import { go, now, set, use, wantThread } from './store';
 import { mentions } from './Issue';
 
 let place = { key: '', at: 0 }; // kept while you are elsewhere
@@ -21,6 +21,8 @@ export function Desk() {
   // Stay on the same ask when things arrive; when it goes, the one that took its place.
   const found = all.findIndex((a) => a.key === cur.key), at = found >= 0 ? found : Math.min(cur.at, all.length - 1), a = all[at];
   if (a && (a.key !== cur.key || at !== cur.at)) { place = { key: a.key, at }; setCur(place); if (a.key !== cur.key && writing) setWriting(null); }
+  const focus = use((s) => s.focus);
+  useEffect(() => { const n = focus ? all.findIndex((x) => x.key === focus) : -1; if (n >= 0) { move(n); set({ focus: '' }); } }, [focus]);
   const move = (n: number) => { place = { key: all[n].key, at: n }; setCur(place); setWriting(null); };
   useList(all.length, at, move);
   const id = a && 'issue' in a ? a.issue.id : undefined;
@@ -102,12 +104,13 @@ export function Answer({ a, writing, setWriting, more }: { a: Ask; writing: Verb
       <div className="buttons"><span className="quiet"><Key k="back" /> never mind</span><Button main k="mod+Enter" onClick={send}>{w.send}</Button></div>
     </footer>
   );
-  const steer = steerable(a);
+  const steer = steerable(a), asks = a.kind === 'quiet'; // someone quiet is asked first, and stopped second
+  const stop = steer && <Button k="first" main={!asks} onClick={() => first(steer.id)}>{asks ? `Stop ${nameOf(a.who)}, do this first…` : a.kind === 'going' ? `Put someone on ${steer.identifier} first…` : 'Put someone on it first…'}</Button>;
   return (
     <footer className="answer">
-      {steer && <Button k="first" main onClick={() => first(steer.id)}>{a.kind === 'quiet' ? `Stop ${nameOf(a.who)}, do this first…` : a.kind === 'going' ? `Put someone on ${steer.identifier} first…` : 'Put someone on it first…'}</Button>}
-      {list.map((x, i) => <Button key={x.verb} k={x.verb} main={i === 0 && !steer && a.kind !== 'going' && a.kind !== 'skip'} onClick={() => (x.words ? setWriting(x.verb) : answer(a, x.verb))}>{x.label}</Button>)}
-      <span className="gap" />{more}
+      {!asks && stop}
+      {list.map((x, i) => <Button key={x.verb} k={x.verb} main={i === 0 && (!steer || asks) && a.kind !== 'going' && a.kind !== 'skip'} onClick={() => (x.words ? setWriting(x.verb) : answer(a, x.verb))}>{x.label}</Button>)}
+      {asks && stop}<span className="gap" />{more}
     </footer>
   );
 }

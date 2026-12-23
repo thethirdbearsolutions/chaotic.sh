@@ -63,3 +63,7 @@ app is small enough that each kit would be more to learn than what it saves.
    half can fail. The comment isn't taken back by undo.
 6. **Whether a ticket is blocked**, on the list row. Now it's an extra query.
 7. **Who is stopped waiting for you.** Now it's guessed from having nothing in progress.
+8. **Whether a review was approved**, on the ticket. An approved ticket still
+   reads "In review" until its agent finishes it.
+9. **Search by words**, comments included. It matches one exact phrase, so the
+   box asks for the longest word and sorts the rest out here.

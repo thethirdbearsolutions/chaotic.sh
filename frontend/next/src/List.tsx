@@ -16,8 +16,6 @@ interface Tag { name: string; test: Fields }
 const places = new Map<string, Place>();
 let lastList: string[] = [];
 /** The list a ticket was opened from, so j and k go on through it. */
-export const readTo = (id: string) => places.forEach((p) => { if (p.order === lastPlace) p.at = id; });
-let lastPlace: string[] = [];
 export const around = (id: string) => { const list = lastList.includes(id) ? lastList : []; return { list, at: list.indexOf(id) }; };
 
 const STATUS_ORDER: Status[] = ['in_review', 'in_progress', 'todo', 'backlog', 'done', 'canceled'], PRI = ['urgent', 'high', 'medium', 'low', 'no_priority'];
@@ -49,7 +47,7 @@ export function List({ project }: { project: Project | null }) {
   const fresh = useMemo(() => { const now_ = arrange(pid, place.view, place.text, place.tags).order; const same = now_.length === order.length && now_.every((x, i) => x === order[i]); return same ? 0 : Math.max(1, now_.filter((x, i) => x !== order[i] && !order.includes(x)).length); }, [issues, stamp, place.order]);
   const at = Math.max(0, order.indexOf(place.at)), curId = order[at], picked = [...place.picked].filter((i) => issues.has(i));
   const targets = () => (picked.length ? picked : curId ? [curId] : []);
-  lastList = order; lastPlace = place.order;
+  lastList = order;
 
   // Rows and headings are one height, so where things are is arithmetic.
   const lines = useMemo(() => { const out: { head?: string; id: string; n: number }[] = []; order.forEach((id, n) => { const h = place.heads.get(id); if (h) out.push({ head: h, id, n: -1 }); out.push({ id, n }); }); return out; }, [place.order, order.length]);
@@ -101,7 +99,7 @@ export function List({ project }: { project: Project | null }) {
               end={<>{t.labels.map((x) => <span className="label" key={x.id}><i className="dot" style={{ background: x.color }} />{x.name}</span>)}{t.issue_type === 'bug' && <span className="label"><i className="dot bug" />Bug</span>}{place.view === 'new' && <span className="by"><Face id={t.creator_id} />{nameOf(t.creator_id)}</span>}{epic && <span className="epic">{epic.title}</span>}<span className="pts">{t.estimate ?? ''}</span><time>{ago(place.view === 'all' && t.completed_at ? t.completed_at : t.created_at)}</time><Face id={t.assignee_id} /></>} />; })}
         </div>
       </div>
-      {picked.length > 0 && <div className="picked-bar"><b>{count(picked.length, 'ticket')}</b><Button k="status" onClick={() => changeKeys(targets).status()}>Status</Button><Button k="priority" onClick={() => changeKeys(targets).priority()}>Priority</Button><Button k="owner" onClick={() => changeKeys(targets).owner()}>Owner</Button><Button k="epic" onClick={() => changeKeys(targets).epic()}>Epic</Button><Button k="command" onClick={() => void getSubject()}>Anything</Button><Button k="back" onClick={() => set({ picked: new Set() })}>Done</Button></div>}
+      {picked.length > 0 && <div className="picked-bar"><b>{count(picked.length, 'ticket')}</b><Button k="status" onClick={() => changeKeys(targets).status()}>Status</Button><Button k="priority" onClick={() => changeKeys(targets).priority()}>Priority</Button><Button k="owner" onClick={() => changeKeys(targets).owner()}>Owner</Button><Button k="epic" onClick={() => changeKeys(targets).epic()}>Epic</Button><Button k="command" onClick={() => void getSubject()}>Anything</Button><Button k="back" onClick={() => set({ picked: new Set() })}>Clear</Button></div>}
     </div>
   );
 }

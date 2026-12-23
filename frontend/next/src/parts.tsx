@@ -83,8 +83,9 @@ export function useList(length: number, at: number, move: (n: number) => void, o
 export interface Item { key: string; label: string; also?: string; icon?: ReactNode; hint?: ReactNode; k?: KeyId; group?: string; on?: boolean; run: () => void }
 export function score(text: string, q: string): number {
   if (!q) return 1;
-  const t = text.toLowerCase(); let total = 0;
-  for (const w of q.toLowerCase().split(/\s+/)) {
+  const flat = (x: string) => x.toLowerCase().replace(/(\w)[-'’](?=[a-z])/g, '$1'); // signup finds sign-up
+  const t = flat(text); let total = 0;
+  for (const w of flat(q).split(/\s+/)) {
     if (!w) continue;
     const i = t.indexOf(w);
     if (i < 0) return 0;

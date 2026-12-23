@@ -10,13 +10,13 @@ import { Issue } from './Issue';
 import { List } from './List';
 import { onOver, openIssue, over, first, type Over } from './actions';
 import { call, setToken, token } from './api';
-import { crew, doing, freshOnes, lastTouched } from './desk';
+import { crew, freshOnes, standing, waitingFor } from './desk';
 import { KEYS, useKeys } from './keys';
 import { Button, Face, Icon, Key, Menu } from './parts';
-import { boot, go, HOUR, now, undo, use } from './store';
+import { boot, go, now, undo, use } from './store';
 
 function Rail() {
-  const s = use((x) => x), d = useDesk(), at = s.path, fresh = freshOnes(s).length, waiting = new Set(d.needs.flatMap((a) => ('who' in a ? [a.who] : [])));
+  const s = use((x) => x), d = useDesk(), at = s.path, fresh = freshOnes(s).length, waiting = waitingFor(d);
   return (
     <nav className="rail">
       <button className={`place ${at === '/next' ? 'on' : ''}`} onClick={() => go('/next')}><Icon is="desk" /><span>Desk</span>{d.needs.length > 0 && <b className="badge">{d.needs.length}</b>}</button>
@@ -25,9 +25,9 @@ function Rail() {
         <button className={`place ${at === base || at.startsWith(`/next/issue/${p.key}-`) ? 'on' : ''}`} onClick={() => go(base)}><i className="dot" style={{ background: p.color }} /><span>{p.name}</span></button>
         <button className={`place under ${at === `${base}/going` ? 'on' : ''}`} onClick={() => go(`${base}/going`)}><span>How it's going</span></button></div>; })}
       <div className="group">Agents</div>
-      <div className="crew">{crew(s).map((a) => { const t = doing(s, a.user_id), quiet = t && Date.now() - Date.parse(lastTouched(s, t)) > 4 * HOUR, w = waiting.has(a.user_id);
-        return <button key={a.user_id} className="place" title={t ? `On ${t.identifier}: ${t.title}` : w ? 'Waiting for you' : 'Free'} onClick={(e) => t ? openIssue(t.id) : over({ menu: { title: `${a.name} is free`, anchor: e.currentTarget.getBoundingClientRect(), placeholder: 'Give them something', items: [...s.issues.values()].filter((i) => i.status === 'todo' && !i.assignee_id).slice(0, 50).map((i) => ({ key: i.id, label: i.title, hint: i.identifier, run: () => first(i.id) })) } })}>
-          <Face id={a.user_id} /><span>{a.name}</span><span className={`doing ${quiet || (w && !t) ? 'warn' : ''}`}>{t ? (quiet ? 'quiet' : t.identifier) : w ? 'waiting' : 'free'}</span></button>; })}</div>
+      <div className="crew">{crew(s).map((a) => { const { text, stuck, issue: t } = standing(s, a.user_id, waiting);
+        return <button key={a.user_id} className="place" title={t ? `On ${t.identifier}: ${t.title}` : text} onClick={(e) => t ? openIssue(t.id) : over({ menu: { title: `${a.name} is free`, anchor: e.currentTarget.getBoundingClientRect(), placeholder: 'Give them something', items: [...s.issues.values()].filter((i) => i.status === 'todo' && !i.assignee_id).slice(0, 50).map((i) => ({ key: i.id, label: i.title, hint: i.identifier, run: () => first(i.id) })) } })}>
+          <Face id={a.user_id} /><span>{a.name}</span><span className={`doing ${stuck ? 'warn' : ''}`}>{text}</span></button>; })}</div>
       <span className="gap" />
       <Toast />
       <button className="place" onClick={() => over({ compose: '' })}><Icon is="plus" /><span>New ticket</span><Key k="create" /></button>
@@ -53,6 +53,7 @@ function App() {
   useEffect(() => { onOver((o) => setStack((st) => (o && 'menu' in o && st.some((x) => x && 'compose' in x) ? [...st, o] : [o]))); }, []);
   const m = /^\/next(?:\/(issue)\/([^/]+)|\/([^/]+)(?:\/(going))?)?/.exec(path) ?? [], project = projects.find((p) => p.key.toLowerCase() === m[3]?.toLowerCase());
   useEffect(() => { if (project) localStorage.setItem('chaotic_next_project', project.id); }, [project]);
+  useEffect(() => { if (ready && m[2]) localStorage.setItem('chaotic_next_project', currentProject().id); }, [path, ready]);
   useEffect(() => { const d = project?.name ?? m[2] ?? (m[3] === 'new' ? 'Newly filed' : 'Desk'); document.title = `${d} · Chaotic`; }, [path]);
   const here = () => `/next/${currentProject().key.toLowerCase()}`;
   useKeys({
