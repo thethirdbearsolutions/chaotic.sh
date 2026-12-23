@@ -92,7 +92,7 @@ from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRi
 from app.schemas.issue import IssueUpdate
 from app.services import claim_review, epics, issue_responses
 from app.services.issue_history import activity_value
-from app.services.notices import GateRequested, NothingToDecide, RejectionAnswered, tell, try_to_tell
+from app.services.notices import GateRequested, NothingToDecide, RejectionAnswered, tell
 from app.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
@@ -1405,13 +1405,16 @@ async def ritual_deleted(ritual: OxydeRitual, deleted_by_id: str | None) -> None
 async def force_clear(issue, admin_id: str) -> int:
     """An admin calls off every request open on the ticket, all or none, so
     they can try again. Returns how many there were. Unlike `call_off`, the
-    admin is named as who resolved each blocker, and an activity row that
-    can't be written undoes it."""
+    admin is named as who resolved each blocker, and an activity row or an
+    inbox entry that can't be written undoes it."""
+    open_on_it = OxydeTicketLimbo.objects.filter(issue_id=issue.id, cleared_at=None)
+    if not await open_on_it.exists():
+        return 0  # without waiting for the lock to say so
     now = datetime.now(timezone.utc)
     async with atomic():
         # Read under the lock: an answer may be ending one right now.
         await take_writer_lock()
-        intents = await OxydeTicketLimbo.objects.filter(issue_id=issue.id, cleared_at=None).all()
+        intents = await open_on_it.all()
         for intent in intents:
             await OxydeTicketLimboBlocker.objects.filter(
                 limbo_id=intent.id, resolved_at=None,
@@ -1429,14 +1432,14 @@ async def force_clear(issue, admin_id: str) -> int:
                 activity_type=ActivityType.INTENT_CANCELED,
                 new_value=intent.limbo_type.value,
             )
-    if not intents:
-        return 0
+        if intents:
+            # Nothing on the ticket waits on a decision now: settle the gate
+            # and review inbox entries, so a syncing client drops them
+            # (CHT-1607). In here, because asking again opens new ones.
+            await tell(NothingToDecide(issue_id=issue.id))
     for intent in intents:
         await announce(
             issue, admin_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
             extra={"intent_initiator_id": intent.requested_by_id},
         )
-    # Nothing on the ticket waits on a decision now: settle the gate and
-    # review inbox entries, so a syncing client drops them (CHT-1607).
-    await try_to_tell(NothingToDecide(issue_id=issue.id))
     return len(intents)

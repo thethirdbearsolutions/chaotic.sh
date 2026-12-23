@@ -590,6 +590,9 @@ class RestBackend:
             document_id=document_id, url=url,
         )
 
+    async def approve_ritual_for_issue(self, ritual_id: str, issue_id: str, note: str | None) -> dict:
+        return await self._call(self._client().approve_issue_attestation, ritual_id, issue_id, note)
+
     async def reject_ritual_for_issue(self, ritual_id: str, issue_id: str, note: str) -> dict:
         return await self._call(self._client().reject_ritual_for_issue, ritual_id, issue_id, note)
 

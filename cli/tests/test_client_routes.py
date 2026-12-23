@@ -148,6 +148,11 @@ class TestNewRoutes:
 
 
 class TestRitualArtifactBodies:
+    def test_update_ritual_sends_that_owners_may_not_answer(self, sent):
+        """Dropped, the ritual would stay as loose as it was (CHT-2456)."""
+        Client().update_ritual("r1", owner_review=None)
+        assert _call(sent) == ("PATCH", "/rituals/r1", {"owner_review": None})
+
     def test_update_ritual_sends_an_explicit_null_artifact(self, sent):
         Client().update_ritual("r1", artifact=None, name=None)
         assert _call(sent) == ("PATCH", "/rituals/r1", {"artifact": None})

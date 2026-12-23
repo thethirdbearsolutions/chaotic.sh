@@ -1309,6 +1309,7 @@ export function renderRitualList(containerId, rituals, type) {
           ${!ritual.group_name && ritual.approval_mode === 'review' ? 'Requires human approval' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'gate' ? 'Human only' : ''}
           ${ritual.claim_before_approval ? '<span class="badge badge-claim-before">work can start before a person approves</span>' : ''}
+          ${ritual.owner_review ? `<span class="badge badge-claim-before">owners can approve${ritual.owner_review === 'pass' ? ', passes if nobody can' : ''}</span>` : ''}
           ${ritual.note_required === false ? '<span class="badge badge-no-note">no note</span>' : ''}
           ${ritual.artifact ? `<span class="badge badge-artifact">${escapeHtml(ritual.artifact)}</span>` : ''}
         </div>
@@ -1331,6 +1332,26 @@ function claimBeforeField(onClaim, mode, checked) {
         </label>
         <p class="form-help" id="ritual-claim-before-help">Unchecked, an agent waits for the approval before it starts. Checked, it can start once it has answered the prompt above, unless another claim ritual is still holding the ticket. The ticket then can't be marked done until a person approves the answer. If they reject it, the work stops: the ticket goes back to todo with nobody assigned.</p>
       </div>`;
+}
+
+/** Whether whoever looks after the ticket's part may answer (CHT-2456). */
+function ownerReviewField(trigger, mode, value) {
+  const option = (v, label) => `<option value="${v}"${(value || '') === v ? ' selected' : ''}>${label}</option>`;
+  return `<div class="form-group${trigger !== 'every_sprint' && mode === 'review' ? '' : ' hidden'}" id="ritual-owner-review-group">
+        <label for="ritual-owner-review">Who can approve</label>
+        <select id="ritual-owner-review" aria-describedby="ritual-owner-review-help">
+          ${option('', 'Team admins only')}
+          ${option('wait', 'The owner of that part too. If nobody can, wait for an admin')}
+          ${option('pass', 'The owner of that part too. Goes through if nobody can, including any ticket without an owner')}
+        </select>
+        <p class="form-help" id="ritual-owner-review-help">The owner of the ticket's part is asked first, and can be an agent. Whoever did the work never approves it: then it goes to someone else who reviews that part. Only owners a team admin has confirmed count. If it is let through, the ticket says that nobody else looked.</p>
+      </div>`;
+}
+
+function ownerReview() {
+  return document.getElementById('ritual-trigger').value !== 'every_sprint'
+    && document.getElementById('ritual-mode').value === 'review'
+    && document.getElementById('ritual-owner-review')?.value || null;
 }
 
 /**
@@ -1385,6 +1406,7 @@ export async function showCreateProjectRitualModal(triggerType) {
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
       </div>
       ${claimBeforeField(triggerType === 'ticket_claim', 'auto', false)}
+      ${ownerReviewField(triggerType, 'auto', null)}
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
         <select id="ritual-artifact">
@@ -1456,6 +1478,8 @@ export function toggleRitualConditions() {
   const mode = document.getElementById('ritual-mode')?.value;
   document.getElementById('ritual-claim-before-group')
     ?.classList.toggle('hidden', !(trigger === 'ticket_claim' && mode === 'review'));
+  document.getElementById('ritual-owner-review-group')
+    ?.classList.toggle('hidden', !(trigger !== 'every_sprint' && mode === 'review'));
 }
 
 export function onRitualGroupChange() {
@@ -1531,6 +1555,7 @@ export async function handleCreateProjectRitual(event) {
     artifact: document.getElementById('ritual-artifact')?.value || null,
     conditions: conditions,
     claim_before_approval: claimBeforeApproval(),
+    owner_review: ownerReview(),
   };
 
   if (groupId) {
@@ -1609,6 +1634,7 @@ export async function showEditProjectRitualModal(ritualId) {
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
       </div>
       ${claimBeforeField(ritual.trigger === 'ticket_claim', ritual.approval_mode, ritual.claim_before_approval)}
+      ${ownerReviewField(ritual.trigger || 'every_sprint', ritual.approval_mode, ritual.owner_review)}
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
         <select id="ritual-artifact">
@@ -1706,6 +1732,7 @@ export async function handleUpdateProjectRitual(event, ritualId) {
     artifact: document.getElementById('ritual-artifact')?.value || null,
     conditions: conditions,
     claim_before_approval: claimBeforeApproval(),
+    owner_review: ownerReview(),
     group_id: groupId || '',  // empty string removes from group
   };
   // Unchanged conditions are not sent (PR #587 review): one stored before
