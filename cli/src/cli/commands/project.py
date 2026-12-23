@@ -251,9 +251,10 @@ def register(cli):
             m.output_json({**p, "attachment_space": space})
             return
 
-        space_line = f"Attachments: {esc(_space_text(space))}\n" if space else ""
-        if space and space["nearly_full"]:
-            space_line = f"[yellow]{space_line.rstrip()}, nearly full[/yellow]\n"
+        space_markup = ""
+        if space:
+            full_markup = "[yellow], nearly full[/yellow]" if space["nearly_full"] else ""
+            space_markup = f"Attachments: {esc(_space_text(space))}{full_markup}\n"
         scale = p.get('estimate_scale', 'fibonacci').replace('_', ' ').title()
         budget = p.get('default_sprint_budget')
         budget_str = str(budget) if budget is not None else "Unlimited"
@@ -264,7 +265,7 @@ def register(cli):
             f"Key: {esc(p['key'])}\n"
             f"Description: {esc(p.get('description') or 'None')}\n"
             f"Issues: {esc(p['issue_count'])}\n"
-            f"{space_line}"
+            f"{space_markup}"
             f"Estimate Scale: {esc(scale)}\n"
             f"Default Sprint Budget: {esc(budget_str)}\n"
             f"Unestimated Handling: {esc(unest)}\n"
