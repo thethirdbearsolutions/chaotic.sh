@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { askedFor, asks, desk, life, movedTo, reportOn, type Line, type World } from './desk.ts';
 import type { Activity, Approval, Comment, Entry, Issue, Person, Sprint } from './types.ts';
 
-const h = (n: number) => new Date(Date.now() - n * 3600e3).toISOString();
+/** So many hours ago, by one clock: two calls a millisecond apart mean the same moment. */
+const START = Date.now(), h = (n: number) => new Date(START - n * 3600e3).toISOString();
 let n = 0;
 const issue = (x: Partial<Issue> = {}): Issue => ({ id: `i${++n}`, project_id: 'p', identifier: `ENG-${n}`, number: n, title: `t${n}`, description: null, status: 'todo', priority: 'medium', issue_type: 'task', estimate: 1, assignee_id: null, creator_id: 'ada', creator_name: 'Ada', sprint_id: null, parent_id: null, completed_at: null, created_at: h(50), updated_at: h(1), labels: [], ...x });
 const entry = (kind: string, i: Issue | null, body = '', x: Partial<Entry> = {}): Entry => ({ id: `e${++n}`, kind, issue_id: i?.id ?? null, ritual_id: null, ritual_name: null, source_user_id: 'wren', source_user_name: 'Wren', title: kind, body, created_at: h(2), read_at: null, archived_at: null, state: 'open', ...x });
