@@ -14,6 +14,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.schemas.issue import IssueUpdate, LabelUpdate
 from app.schemas.ritual import RitualCreate
+from app.services import label_service
 from app.services.issue_service import IssueService, LabelNotReadyError
 from app.services.ritual_service import RitualService
 from .mcp_principal import api_key_principal
@@ -99,7 +100,7 @@ class TestSetting:
         assert r.status_code == 200
         assert (await configure(["suggestions"]))["never_ready_labels"] == ["suggestions"]
         assert await ready() == set()
-        await IssueService().delete_label(await OxydeLabel.objects.get(id=label.id))
+        await label_service.delete_label(await OxydeLabel.objects.get(id=label.id))
         assert await ready() == {"held"}
         assert (await client.get(f"/api/projects/{held.project_id}", headers=auth_headers)).json()[
             "never_ready_labels"] == []
@@ -117,12 +118,12 @@ class TestSetting:
         """Each request read the label before the other wrote."""
         await configure(["From-Visitors"])
         stale = await OxydeLabel.objects.get(id=label.id)
-        await IssueService().update_label(await OxydeLabel.objects.get(id=label.id), LabelUpdate(name="B"))
+        await label_service.update_label(await OxydeLabel.objects.get(id=label.id), LabelUpdate(name="B"))
         if last == "rename":
-            await IssueService().update_label(stale, LabelUpdate(name="C"))
+            await label_service.update_label(stale, LabelUpdate(name="C"))
             assert await _stored(test_project) == '["C"]'
         else:
-            await IssueService().delete_label(stale)
+            await label_service.delete_label(stale)
             assert await _stored(test_project) is None
 
     async def test_a_rename_tells_open_pages(self, client, auth_headers, configure, label, monkeypatch):

@@ -13,6 +13,7 @@ import re
 
 import pytest
 
+from app.services import label_service
 from app.mcp_server import context, tools
 from .mcp_principal import api_key_principal
 
@@ -562,8 +563,7 @@ class TestIssueRelationTools:
 class TestLabelTools:
     async def _make_label(self, team_id, name):
         from app.schemas.issue import LabelCreate
-        from app.services.issue_service import IssueService
-        return await IssueService().create_label(LabelCreate(name=name), team_id)
+        return await label_service.create_label(LabelCreate(name=name), team_id)
 
     async def test_label_list(self, test_team):
         await self._make_label(test_team.id, "triage")
@@ -1326,10 +1326,9 @@ class TestNoLeakedEnumNames:
         from app.enums import RitualTrigger
         from app.schemas.issue import LabelCreate
         from app.schemas.ritual import RitualCreate
-        from app.services.issue_service import IssueService
         from app.services.ritual_service import RitualService
 
-        await IssueService().create_label(LabelCreate(name="sweep"), test_team.id)
+        await label_service.create_label(LabelCreate(name="sweep"), test_team.id)
         await RitualService().create(
             RitualCreate(name="gate", prompt="?", trigger=RitualTrigger.TICKET_CLOSE),
             test_project.id,
@@ -1731,7 +1730,6 @@ class TestOutputMatchesResponseSchema:
         from app.enums import RitualTrigger
         from app.schemas.issue import LabelCreate
         from app.schemas.ritual import RitualCreate, RitualGroupCreate
-        from app.services.issue_service import IssueService
         from app.services.ritual_service import RitualService
 
         # A ritual IN A GROUP, so the `group` relation is populated -- an
@@ -1743,7 +1741,7 @@ class TestOutputMatchesResponseSchema:
                          group_id=group.id),
             test_project.id,
         )
-        await IssueService().create_label(LabelCreate(name="shape"), test_team.id)
+        await label_service.create_label(LabelCreate(name="shape"), test_team.id)
         await tools.sprint_current()
         a = await tools.issue_create(title="Shape A")
         b = await tools.issue_create(title="Shape B")
@@ -2044,8 +2042,7 @@ class TestCompactListing:
 
     async def test_issue_rows_are_exactly_the_compact_fields(self, test_project, test_team):
         from app.schemas.issue import LabelCreate
-        from app.services.issue_service import IssueService
-        label = await IssueService().create_label(LabelCreate(name="compact"), test_team.id)
+        label = await label_service.create_label(LabelCreate(name="compact"), test_team.id)
         created = await tools.issue_create(title="Compact me", description="x" * 3000)
         await tools.issue_label(identifier=created["identifier"], add=["compact"])
 
