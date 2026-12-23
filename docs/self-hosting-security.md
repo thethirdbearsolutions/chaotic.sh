@@ -524,7 +524,9 @@ A change takes effect when the server restarts (`chaotic system stop`
 then `chaotic system start`); `set` says so. The names it knows are
 `OAUTH_ENABLED`, `APP_BASE_URL`, `FORWARDED_ALLOW_IPS`,
 `MCP_CAPABILITY_URL_ENABLED`, `OAUTH_DCR_ENABLED`, `CORS_ORIGINS`,
-`SMTP_HOST`/`PORT`/`USER`/`PASSWORD`/`FROM`, `PUSH_ALLOW_PRIVATE_ENDPOINTS`,
+`SMTP_HOST`/`PORT`/`USER`/`PASSWORD`/`FROM`,
+`CHAOTIC_ATTACHMENTS_DIR`, `CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES` (see
+"Attachment space" below), `PUSH_ALLOW_PRIVATE_ENDPOINTS`,
 `PUSH_DEVICE_SILENT_DAYS`, `VAPID_PRIVATE_KEY` (see "Push notifications"
 below), and
 `MCP_LEGACY_SHARED_KEY_IDS`/`MCP_LEGACY_RETIRE_DATE` (see "Retiring a
@@ -613,6 +615,33 @@ with server.json, `adopt` saves server.json and stops there; then run
 nothing hand-set to drop. `reconfigure` itself refuses to replace a unit
 whose rewrite would drop or change a hand-set line (`--force` does it
 anyway), and keeps the previous file in `~/.chaotic/service-backups`.
+
+## Attachment space: `CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES`
+
+One project's attachments may take 1 GiB in all, unless you set another
+limit (CHT-2409):
+
+```bash
+chaotic system config set CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES 5GiB   # then restart the server
+```
+
+A number alone is bytes (1 MiB is the least accepted); that is also what the environment variable
+takes. From 90% on, every upload's answer warns, and at the limit new
+files are refused with 409 `attachment_quota_exceeded`. Nothing is
+deleted to make room.
+
+- **What takes the space:** `chaotic project attachments`, or
+  **Attachment space** in the web app's project settings.
+- **Making room:** `chaotic project clear-attachments --closed-for 90d`
+  deletes the files on tickets closed at least that long ago. It says
+  what would go and asks first. A team admin runs it in a
+  terminal: an agent or a script is refused, though a team admin's
+  `--dry-run` works anywhere. A file is kept while anything else on the
+  server links to it: another ticket, a comment or ritual note on one, a
+  document, a ritual, or the description of a project or sprint.
+- **On disk**, a deleted file's bytes stay for 30 days, so a database
+  restored from a backup still finds them. Clearing makes room under the
+  project's limit at once, and on the disk a month later.
 
 ## CORS and browser-based MCP clients
 

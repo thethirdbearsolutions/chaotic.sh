@@ -55,6 +55,16 @@ def parse_duration(spec: str | None, flag_name: str = "--timeout") -> float | No
     return float(total)
 
 
+def size_text(n) -> str:
+    """A file size as people read one: 245.3 KiB, 10 MiB, 1.5 GiB."""
+    if not isinstance(n, int):
+        return "?"
+    for unit, name in ((1 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")):
+        if n >= unit:
+            return f"{n / unit:.1f} {name}"
+    return f"{n} B"
+
+
 class _JsonAwareConsole:
     """Proxy that redirects Rich output to stderr while --json mode is
     active (CHT-1222), so no command's status lines/tables/panels can leak

@@ -7,8 +7,13 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def mock_dependencies(patched_client, patched_auth, patched_project):
-    """Mock client, config, and auth before importing main."""
+def mock_dependencies(patched_client, patched_auth, patched_project, monkeypatch):
+    """Mock client, config, and auth before importing main. `project show`
+    reads the attachment space, which here no server answers."""
+    from cli.main import APIError, client
+
+    monkeypatch.setattr(
+        client, "get_project_attachments", MagicMock(side_effect=APIError("no such route")), raising=False)
     yield
 
 
