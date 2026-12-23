@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Change } from './changes.ts';
 import { stillMe } from './server.ts';
-import { about, api, changed, changes, data, drafts, reconnect, reply, strays, toast, token } from './data.ts';
+import { about, api, changed, changes, data, drafts, reconnect, reply, sendAgain, strays, toast, token } from './data.ts';
 import { draft } from './commands.tsx';
 import { midSentence, openIssue, screen } from './screen.ts';
 import type { Issue } from './types.ts';
@@ -63,7 +63,7 @@ function Kept({ change: c }: { change: Change }) {
             <p className="note">{c.why}{clash && ' Sending yours replaces it.'}</p>
             {text && <blockquote>{text}</blockquote>}
             <footer>
-                <button onClick={() => changes.retry(c.id)}>{clash ? 'Use mine' : 'Send again'}</button>
+                <button onClick={() => sendAgain(c)}>{clash ? 'Use mine' : 'Send again'}</button>
                 {canEdit && <button onClick={edit}>Edit</button>}
                 {!canEdit && issue && <button onClick={() => openIssue(changes.real(issue))}>Open</button>}
                 {text && <button onClick={() => copy(text)}>Copy</button>}

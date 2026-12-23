@@ -9,10 +9,10 @@
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
 import { desk, life } from './desk.ts';
-import { patch as send, send as sendAll } from './batch.ts';
+import { patch as send, read, recall } from './batch.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
-import { api, stillMe, token } from './server.ts';
+import { api, orNull, stillMe, token } from './server.ts';
 import { count } from './words.ts';
 import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
 
@@ -42,7 +42,6 @@ function groupBy<T>(all: Iterable<T>, key: (x: T) => string | null) {
 // ---- what each kind of thing is ------------------------------------------------
 /** What the server can't take back waits this long, so that you can. */
 const HOLD = 10_000;
-const orNull = (e: unknown) => { if (e instanceof Refusal && e.status === 404) return null; throw e; };
 const wrote = (what: { user_id?: string | null; user_name?: string | null; author_id?: string | null; author_name?: string | null }) => {
     const id = what.user_id ?? what.author_id;
     return id === data.me ? 'you, somewhere else' : data.people.get(id ?? '')?.name ?? what.user_name ?? what.author_name ?? 'somebody';
@@ -69,7 +68,8 @@ const issue: Kind<Issue> = {
         creator_id: data.me, creator_name: null, sprint_id: null, parent_id: null, labels: [], created_at: now(), updated_at: now(), completed_at: null, project_id: '',
     }, { ...fields, label_ids: label_ids ?? [] }),
     twin: (i, body) => i.creator_id === data.me && i.project_id === body.project_id && i.title === body.title,
-    read: (ref) => api<Issue>('GET', `/issues/${ref}`).catch(orNull),
+    read: (ref) => read(ref, data.issues.get(ref)?.identifier, data.team.id),
+    recall: (c) => recall(c.key),
     async send(c, { label_ids, ...body }) {
         const at = `/issues/${c.ref}`;
         if (c.does === 'drop') return api('DELETE', at);
@@ -120,7 +120,9 @@ const comment: Kind<Comment> = {
 const decision: Kind<Decision> = {
     once: true, read: null, touched: null, words: ['note'], hold: HOLD,
     async send(c, { verdict, note }) {
-        const [on, ritual] = c.ref.split('/');
+        const [on, ritual] = c.ref.split('/'), now = changes.of<Decision>('decision').truth.get(c.ref);
+        // It waits ten seconds before it goes, and they may have asked again with other words.
+        if (now && c.to.asks && asksFor(now) !== c.to.asks) throw new Refusal('You were asked again since, in other words. Look at it again.', 409, 'asked_again');
         await api('POST', `/rituals/${ritual}/${verdict}/${on}`, note ? { note } : {}, { key: c.key });
         later(`decided${on}`, async () => { await load.needs(); await loadThread(on); });
         return null;
@@ -456,7 +458,7 @@ function hear(m: { type: string; entity: string; data: any }) {
 /** Whoever has words that aren't a change yet puts how to save them here. */
 export const flush = new Set<() => void>();
 addEventListener('visibilitychange', () => { if (document.hidden) flush.forEach((f) => f()); });
-addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); sendAll(true); drafts?.closing(true); });
+addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); drafts?.closing(true); });
 // About to be used: whose words may it go on with?
 addEventListener('focus', () => void drafts?.look());
 // Brought back whole by the Back button.
@@ -568,22 +570,27 @@ function reasons(left: Left[], all: boolean): string[] {
     return [...said.slice(0, 3), ...(said.length > 3 ? [`And ${count(said.length - 3, 'more reason')}.`] : [])];
 }
 const some = (keys: string[]) => (keys.length < 6 ? keys.join(', ') : `${keys.slice(0, 4).join(', ')} and ${keys.length - 4} more`);
+/** The same words, about just these. */
+const ofOnly = (label: string, refs: string[]) => { const ids = [...new Set(refs)]; return ids.length ? label.replace(/^\d+ issues (?=\S)/, `${named(ids)} `) : label; };
+/** Steps whose question waits until all of it is answered. */
+const asksLater = new WeakSet<Step>();
 /** Told by `changes` when a step was undone, or when part of one didn't happen. */
 function news(step: Step) {
     if (step.turn !== 'undid') data.refused += step.left.filter((l) => l.reason === 'refused').length;
     if (step.left.length && step.left.every((l) => l.reason === 'elsewhere')) return void toast('This page was away for a while, so another open one is saving what was waiting here', { id: 'elsewhere' });
     const { left, turn, label } = step, detail = reasons(left, !step.changes.length).join('\n') || undefined;
-    const held = left.find((l) => l.code === 'ticket_rituals_pending');
-    if (held && turn !== 'undid' && left.length === 1) dismiss(step.id);
-    if (held && turn !== 'undid' && left.length === 1 && gate.ask?.(held.change.ref, (held.detail as any)?.pending_rituals ?? [], (rite, note) => {
+    const held = turn !== 'undid' && left.length === 1 && left[0].code === 'ticket_rituals_pending' ? left[0] : undefined;
+    // One of many: others may be held up too, and then one question isn't enough.
+    if (held && step.changes.length && !asksLater.has(step)) { asksLater.add(step); void step.settled.then(() => { if (step.left.length === 1) news(step); }); }
+    else if (held) { dismiss(step.id); if (gate.ask?.(held.change.ref, (held.detail as any)?.pending_rituals ?? [], (rite, note) => {
         const issue_id = held.change.ref, on = `issue:${issue_id}`;
-        act(label, [{ kind: 'answer', make: { issue_id, ritual_id: rite.id, ritual: rite.name, mode: rite.approval_mode, note }, line: on }, { kind: 'issue', ref: issue_id, set: held.change.to }]);
-    })) return;
+        act(ofOnly(label, [issue_id]), [{ kind: 'answer', make: { issue_id, ritual_id: rite.id, ritual: rite.name, mode: rite.approval_mode, note }, line: on }, { kind: 'issue', ref: issue_id, set: held.change.to }]);
+    })) return; }
     if (turn === 'undid' || turn === 'redid') {
         const none = !step.changes.length;
         const part = left.length > 0;
         // What it was comes first: “Undone: moved to Canceled” reads as if it had just been canceled.
-        toast(`${label}: ${none ? (turn === 'undid' ? 'could not undo' : 'could not do again') : turn === 'undid' ? (part ? 'only partly undone' : 'undone') : part ? 'only partly done again' : 'done again'}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
+        toast(`${ofOnly(label, step.changes.filter((c) => c.kind === 'issue').map((c) => c.ref))}: ${none ? (turn === 'undid' ? 'could not undo' : 'could not do again') : turn === 'undid' ? (part ? 'only partly undone' : 'undone') : part ? 'only partly done again' : 'done again'}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
         return;
     }
     // The list of what isn't saved says it already, and stays.
@@ -605,8 +612,10 @@ function act(label: string, parts: Part[], say = true, detail?: string) {
     if (say) toast(label, { id: step.id, undo: true, detail });
     return step;
 }
-export function undo() { if (!changes.undo()) toast('Nothing to undo'); }
-export function redo() { if (!changes.redo()) toast('Nothing to redo'); }
+/** What couldn't be done is old news once you've gone back on it. */
+const calm = () => { for (const old of toasts.filter((t) => t.these)) dismiss(old.id); };
+export function undo() { calm(); if (!changes.undo()) toast('Nothing to undo'); }
+export function redo() { calm(); if (!changes.redo()) toast('Nothing to redo'); }
 
 /** Set by the screen: how to ask for the words a ritual wants before a ticket may move. */
 export interface Rite { id: string; name: string; prompt: string; approval_mode: string; attestation: unknown }
@@ -647,7 +656,15 @@ export function answerOn(id: string, content: string, back: string | null, asked
 }
 export function decide(id: string, a: Approval, yes: boolean, note: string) {
     const verdict = !yes ? 'reject-issue' : a.approval_mode === 'gate' ? 'complete-issue' : 'approve-issue';
-    act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null } }]);
+    act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null, asks: asksFor(a) } }]);
+}
+/** What somebody asks approval for, down to the words. */
+export const asksFor = (a?: Approval) => a && JSON.stringify([a.ritual_id, a.requested_at, a.attestation_note]);
+export const sameAsk = (a?: Approval, b?: Approval) => asksFor(a) === asksFor(b);
+/** Send what was refused once more, as an answer to what is asked now. */
+export function sendAgain(c: Change) {
+    if (c.kind === 'decision') c.to.asks = asksFor(changes.of<Decision>('decision').truth.get(c.ref));
+    changes.retry(c.id);
 }
 /** Take a line off the desk: its notices, and what else it's about until that changes. */
 export function archive(entries: Entry[], label: string, asides: string[] = [], news?: string) {

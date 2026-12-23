@@ -50,6 +50,8 @@ export async function api<T>(method: string, path: string, body?: unknown, more:
     const detail = (await res.json().catch(() => null))?.detail;
     throw refusal(res.status, detail, Number(res.headers.get('Retry-After')) || undefined);
 }
+/** It isn't there: an answer, not a failure. */
+export const orNull = (e: unknown) => { if (e instanceof Refusal && e.status === 404) return null; throw e; };
 /** What the server said no with. */
 export function refusal(status: number, detail: any, after?: number) {
     const said = typeof detail === 'string' ? detail

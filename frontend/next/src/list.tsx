@@ -2,11 +2,11 @@
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
-import { COMMANDS, current, find, pickAssignee, pickPriority, pickStatus } from './commands.tsx';
+import { COMMANDS, current, find, first, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
 import { go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
-import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, useWindow } from './ui.tsx';
+import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, once, useWindow } from './ui.tsx';
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
 
 export const TALL = 32;
@@ -14,6 +14,7 @@ const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'A
 
 /** How many wait in triage, counted as the list counts them: one you have touched stays until you leave. */
 export const newIn = (p: { id: string; key: string }) => { const stay = place(`triage/${p.key}`).stay; return [...data.issues.values()].filter((i) => i.project_id === p.id && (isNew(i) || (where().view === 'triage' && stay.has(i.id) && i.status === 'backlog'))).length; };
+/** What you've selected stays where you can see it, whatever becomes of it, until you let it go. */
 function belongs(w: Where, stay: Set<string>) {
     const p = data.projects.find((x) => x.key === w.project)?.id, sprint = p && activeSprint(p)?.id;
     return (i: Issue) => {
@@ -38,9 +39,10 @@ export function useLines(w: Where, version: number) {
     const found = w.view === 'search', group: Grouping = w.view === 'triage' ? 'none' : p.group ?? (found ? 'none' : 'status'), order = w.view === 'triage' ? 'created' : p.order ?? (found ? 'match' : 'priority');
     return useMemo(() => {
         // What it found stays in its place while you work on it; what fits only now goes last.
-        if (found) { const hits = find(w.key!, Infinity).map((i) => i.id), had = new Set(p.ids); p.ids = [...p.ids, ...hits.filter((id) => !had.has(id))]; p.stay = new Set(p.ids); }
+        if (found) { const hits = find(w.key!, Infinity, p.ids.length > 0).map((i) => i.id), had = new Set(p.ids); p.ids = [...p.ids, ...hits.filter((id) => !had.has(id))]; p.stay = new Set(p.ids); }
         const at = found ? new Map(p.ids.map((id, n) => [id, n])) : null;
-        const list = [...data.issues.values()].filter(belongs(w, p.stay)).filter(passes(p.filters));
+        const fits = belongs(w, p.stay), pass = passes(p.filters);
+        const list = [...data.issues.values()].filter((i) => p.picked.has(i.id) || (fits(i) && pass(i)));
         list.sort((a, b) => (order === 'match' ? at!.get(a.id)! - at!.get(b.id)! : order === 'priority' ? priorityRank[a.priority] - priorityRank[b.priority] : order === 'updated' ? b.updated_at.localeCompare(a.updated_at) : 0) || b.created_at.localeCompare(a.created_at) || b.number - a.number);
         const lines: Line[] = [];
         if (group === 'none') lines.push(...list.map((issue) => ({ issue })));
@@ -55,11 +57,11 @@ export function useLines(w: Where, version: number) {
             for (const [k, name, icon] of [...by.keys()].map((k) => [k, ...face(k)] as const).sort((a, b) => a[3] - b[3] || a[1].localeCompare(b[1]))) {
                 if (group === 'status' && (k === 'done' || k === 'canceled') && by.get(k)!.length > 1) by.get(k)!.sort((a, b) => (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at));
                 lines.push({ head: k, name, icon, count: by.get(k)!.length, shut: ends(k) });
-                if (!ends(k)) lines.push(...by.get(k)!.map((issue) => ({ issue })));
+                lines.push(...by.get(k)!.filter((i) => !ends(k) || p.picked.has(i.id)).map((issue) => ({ issue })));
             }
         }
         return { lines, ids: lines.flatMap((l) => ('issue' in l ? [l.issue.id] : [])), total: list.length };
-    }, [version, screen.path, w.view === 'triage' ? 0 : [...p.shut].join(), p.filters, group, order]);
+    }, [version, screen.path, w.view === 'triage' ? 0 : [...p.shut].join(), p.filters, p.picked, group, order]);
 }
 
 export function List({ version }: { version: number }) {
@@ -72,7 +74,11 @@ export function List({ version }: { version: number }) {
     if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
     if (split && !p.focus) p.focus = ids[0] ?? null;
     if (p.focus && !held) p.at = ids.indexOf(p.focus);
-    if (p.picked.size) { const gone = [...p.picked].filter((id) => !ids.includes(id)); if (gone.length) p.picked = new Set([...p.picked].filter((id) => ids.includes(id))); }
+    if (p.picked.size) {
+        // Deleted. If none are left, the next key must not be about whichever ticket is nearest.
+        const there = [...p.picked].filter((id) => data.issues.has(id));
+        if (there.length < p.picked.size) { p.picked = new Set(there); if (!there.length && !split) p.focus = null; }
+    }
     const title = w.view === 'sprint' ? activeSprint(project()?.id ?? '')?.name ?? 'Sprint' : w.view === 'search' ? `“${w.key}”` : TITLES[w.view];
     current.ids = ids; current.title = title;
     current.move = (d, grow) => {
@@ -110,7 +116,7 @@ export function List({ version }: { version: number }) {
             <div style={{ height: lines.length * TALL + (split ? 0 : 48), position: 'relative' }}>
                 <div style={{ transform: `translateY(${from * TALL}px)` }}>
                     {lines.slice(from, to).map((l) => 'issue' in l
-                        ? split ? <button key={l.issue.id} className="row slim" data-id={l.issue.id} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}><PriorityIcon is={l.issue.priority} /><span className="title">{l.issue.title}</span><span className="gap" />{l.issue.assignee_id && <Face id={l.issue.assignee_id} />}<span className="key">{l.issue.identifier}</span></button>
+                        ? split ? <button key={l.issue.id} className="row slim" data-id={l.issue.id} data-picked={p.picked.has(l.issue.id) || undefined} aria-pressed={p.picked.size ? p.picked.has(l.issue.id) : undefined} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}>{p.picked.size > 0 && <span className="box">{p.picked.has(l.issue.id) && <Icon is="check" />}</span>}<PriorityIcon is={l.issue.priority} /><span className="title">{l.issue.title}</span><span className="gap" />{l.issue.assignee_id && <Face id={l.issue.assignee_id} />}<span className="key">{l.issue.identifier}</span></button>
                             : <Row key={l.issue.id} issue={l.issue} focused={l.issue.id === p.focus} picked={p.picked.has(l.issue.id)} on={on} blocked={isOpen(l.issue) && openBlockers(l.issue.id).length > 0} asks={!!data.approvals.get(l.issue.id)?.length}
                                 parent={(p.group ?? 'status') !== 'epic' && w.view !== 'epic' && l.issue.parent_id ? data.issues.get(l.issue.parent_id)?.title : undefined} />
                         : head(l))}
@@ -130,7 +136,7 @@ export function List({ version }: { version: number }) {
                 {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" k="mod+i" />}
             </Bar>
             <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue" />)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
-            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{p.picked.size < ids.length ? <button onClick={() => { p.picked = new Set(ids); changed(); }}>Select all {ids.length} <Keys k="mod+a" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
+            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{p.picked.size < ids.length ? <button onClick={() => { p.picked = new Set(ids); changed(); }}>Select all {ids.length} <Keys k="mod+a" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
             {screen.peek && focus && <div className="peek float"><IssueView issue={focus} /></div>}
         </main>
     );

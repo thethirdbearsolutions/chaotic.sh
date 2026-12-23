@@ -17,7 +17,7 @@ const shot = (name) => shots && p.screenshot({ path: `${shots}/${name}.png` });
 const chip = () => p.locator('.picked b').innerText({ timeout: 300 }).catch(() => 'none');
 const toast = () => p.locator('.toast').innerText({ timeout: 300 }).catch(() => 'none');
 const rows = () => p.locator('.row').count();
-const sent = []; p.on('request', (r) => { if (r.method() !== 'GET' && r.url().includes('/issues')) sent.push(new URL(r.url()).pathname); });
+const sent = [], asked = []; p.on('request', (r) => { if (r.url().includes('/issues')) (r.method() === 'GET' ? asked : sent).push(new URL(r.url()).pathname); });
 
 // Six about one thing, scattered; and seventy more.
 const made = [];
@@ -43,7 +43,19 @@ await want('in one request', async () => (sent.length === 1 && sent[0].endsWith(
 await want('none of them moved or left', async () => (await rows()) === 6 && (await chip()) === '6 selected');
 await press('Control+z'); await want('one undo', () => every(made, (i) => i.priority === 'low'));
 await press('Control+Shift+z'); await want('and done again', () => every(made, (i) => i.priority === 'high'));
-await press('Escape', 'Escape'); await want('Escape goes back to where you searched from', async () => new URL(p.url()).pathname === '/next' || p.url());
+const back = (to = '/next') => async () => new URL(p.url()).pathname === to || p.url();
+await press('Escape', 'Enter', 'Escape', 'Escape'); await want('Escape goes back to where you searched from, a ticket or two later', back());
+await press('/'); await type('lantern'); await press('Enter'); const ticket = new URL(p.url()).pathname;
+await press('/'); await type('candle'); await press('Shift+Enter', 'Enter', '/'); await type('lantern'); await press('Shift+Enter', 'Escape');
+await want('also from a search made on what a search found', back(ticket));
+await press('Escape'); await want('and then on to the list before', back());
+// The only one there is gets another name: what has some of the words doesn't take its place.
+const [{ id: only }] = [await call('POST', `/projects/${seed.project}/issues`, { title: 'Zinc lantern', priority: 'low' })]; await p.waitForTimeout(800);
+await press('/'); await type('zinc lantern'); await press('Shift+Enter'); await want('one found', async () => (await rows()) === 1);
+await call('PATCH', `/issues/${only}`, { title: 'Copper kettle' }); await p.waitForTimeout(1500); await want('renamed, it stays, alone', async () => (await rows()) === 1 && (await p.locator('.row').innerText()).includes('Copper kettle'));
+await call('DELETE', `/issues/${only}`).catch(() => {}); await want('deleted, it goes, and nothing comes instead', async () => (await rows()) === 0 || rows());
+await p.goto(`${base}/next/search/50%`); await want('an odd address is no blank page', async () => (await p.locator('.bar h1').innerText({ timeout: 300 }).catch(() => '')) === '“50%”');
+await p.goto(`${base}/next`); await p.waitForSelector('.letter'); await p.waitForTimeout(800);
 await press('/'); await type('lantern'); await press('Shift+ArrowDown');
 await want('Shift+Down in search selects the first two', async () => (await chip()) === '2 selected' && (await rows()) === 6);
 await press('Shift+ArrowDown'); await want('and goes on selecting', async () => (await chip()) === '3 selected');
@@ -56,12 +68,27 @@ await press('g', 'e'); await press('f'); await type('lantern'); await shot('3-fi
 await want('a list is filtered by words in the title', async () => (await rows()) === 6 && (await p.locator('.chip').innerText()).replace(/\s+/g, ' ').includes('Title has lantern')); await shot('4-filtered');
 await press('f'); await type('todo'); await press('Enter');
 await want('and by a value, typed straight away', async () => (await rows()) === 2 || [await rows(), await p.locator('.chip').allInnerTexts()]);
-await press('Shift+F'); await press('f'); await type('candle'); await press('Enter', 'Control+a');
+await press('Shift+F', 'Control+k'); await type('lantern'); await press('Shift+Enter'); await press('Escape');
+await press('g', 'e', 'f'); await type('rate'); await want('words come before an epic that has them somewhere', async () => /^Title has/.test(await p.locator('.menu .item').first().innerText()) || p.locator('.menu .item').allInnerTexts()); await press('Escape');
+// What you've selected stays, though the filter wouldn't show it any more.
+await press('f'); await type('lantern'); await press('Enter', 'f'); await type('todo'); await press('Enter', 'Control+a', 's', '3');
+await want('two set to In Progress stay in a list of Todo', async () => (await rows()) === 2 && (await chip()) === '2 selected');
+await press('p', '1'); await want('so the next key is about them too', async () => { const s = (await now(made)).filter((i) => i.priority === 'urgent'); return (s.length === 2 && s.every((i) => i.status === 'in_progress')) || s.length; });
+await press('Control+z'); await want('that’s undone', () => every(made, (i) => i.priority === 'high')); await press('Control+z'); await want('and that', async () => (await now(made)).filter((i) => i.status === 'todo').length === 2);
+await press('Escape', 'Shift+F'); await press('f'); await type('candle'); await press('Enter', 'Control+a');
 await want('everything the filter shows, far more than fits the screen', async () => (await chip()) === '70 selected'); await shot('5-seventy');
 sent.length = 0;
 await press('s', '2'); await want('seventy at once', () => every(crowd, (i) => i.status === 'todo'));
 await want('in two requests', async () => (sent.length === 2 && sent.every((x) => x.endsWith('/batch'))) || sent);
+sent.length = asked.length = 0;
 await press('Control+z'); await want('and back with one key', () => every(crowd, (i) => i.status === 'backlog'));
+await want('in as few', async () => (sent.length <= 2 && asked.filter((x) => !x.includes('activities')).length <= 2) || [sent, asked]);
+// The line goes, and the server does it all the same.
+let gone = 1; await p.route('**/issues/batch', async (r) => { if (gone-- > 0) { void fetch(r.request().url(), { method: 'POST', headers: r.request().headers(), body: r.request().postData() }); await p.waitForTimeout(20); await r.abort(); } else await r.continue(); });
+await press('p', '2'); await press('Control+z'); await p.waitForTimeout(6000); await want('undone at once, with the answer lost: undone it stays', () => every(crowd, (i) => i.priority === 'low'));
+await want('and it’s what the page shows', () => p.evaluate((x) => x.every((i) => window.chaotic.data.issues.get(i).priority === 'low'), crowd.map((i) => i.id)));
+gone = 1; const began = Date.now(); await press('p', '3'); await want('a lost answer is made good in seconds', () => every(crowd, (i) => i.priority === 'medium')); await want('once', async () => (await p.evaluate(() => window.chaotic.changes?.status().waiting ?? 0)) === 0 && Date.now() - began < 6000);
+await press('Control+z'); await want('and back', () => every(crowd, (i) => i.priority === 'low')); await p.unroute('**/issues/batch');
 
 // ---- when some are refused
 let say = null;
@@ -77,11 +104,16 @@ await want('they look as they were', async () => { const s = (await now(made)).f
 await p.getByRole('button', { name: 'Select them' }).click(); await want('and a button selects just those', async () => (await chip()) === '2 selected' || chip());
 say = () => []; await press('p', '1'); await want('to try again', () => every(made, (i) => i.priority === 'urgent'));
 await press('Control+a'); say = (all) => all; await press('p', '4'); await want('all refused: said once', async () => { const t = await toast(); return (/Not saved: 6 issues set to Low\s+The sprint is over/.test(t)) || t; });
-await press('Control+z'); await want('undo passes over it, to the change before', async () => { const s = (await now(made)).map((i) => i.priority).sort().join(); return s === 'high,high,urgent,urgent,urgent,urgent' || s; });
+say = () => []; await press('Control+z'); await want('undo passes over it, to the change before', async () => { const s = (await now(made)).map((i) => i.priority).sort().join(); return s === 'high,high,urgent,urgent,urgent,urgent' || s; });
 await p.unroute('**/issues/batch');
 
+// ---- triage
+await press('Escape', 'g', 't'); await p.waitForTimeout(300); const news = await rows(); await press('Control+a', 'j');
+await want('triage shows what is selected', async () => (await p.locator('.row[data-picked]').count()) === news && (await p.locator('.issue .decide kbd').count()) === 0 && /Accept\s*1/.test(await p.locator('.picked').innerText()));
+await press('1'); await want('and accepts it all', async () => (await rows()) === 0 && (await chip()) === 'none'); await press('Control+z'); await want('or not', async () => (await rows()) === news);
+
 // ---- the page closes at once
-await press('Escape', 'Shift+F', 'f'); await type('candle'); await press('Enter', 'Control+a');
+await press('g', 'e', 'Shift+F', 'f'); await type('candle'); await press('Enter', 'Control+a');
 await p.keyboard.press('p'); await p.keyboard.press('1'); await p.close({ runBeforeUnload: false });
 p = await ctx.newPage(); await p.goto(`${base}/next`); await p.waitForSelector('.letter');
 await want('closing the page on seventy loses none', () => every(crowd, (i) => i.priority === 'urgent'));

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { patch, send } from './batch.ts';
+import { patch, read, recall } from './batch.ts';
 
 /** What was asked of the server, and how it answers each. */
 interface Call { path: string; body: any; key?: string; keepalive: boolean; answer: (status: number, body: unknown) => Promise<void>; drop: () => Promise<void> }
@@ -9,7 +9,7 @@ beforeEach(() => {
     calls = [];
     vi.stubGlobal('localStorage', { getItem: () => 'made-up' });
     vi.stubGlobal('fetch', (path: string, o: any) => new Promise((yes, no) => calls.push({
-        path, body: JSON.parse(o.body), key: o.headers['Idempotency-Key'], keepalive: o.keepalive,
+        path, body: o.body && JSON.parse(o.body), key: o.headers['Idempotency-Key'], keepalive: o.keepalive,
         answer: (status, body) => { yes(new Response(JSON.stringify(body), { status })); return settle(); },
         drop: () => { no(new TypeError('Failed to fetch')); return settle(); },
     })));
@@ -60,11 +60,29 @@ it('keeps four going, and gathers the rest', async () => {
     expect(calls[4].body.changes.map((c: any) => c.issue_id)).toEqual(['x', 'y']);
     await drain(); expect(await Promise.all(late)).toEqual([{ id: 'x' }, { id: 'y' }]);
 });
-it('sends all that waits when the page goes', async () => {
+it('gives back what hasn’t left yet, and only that', async () => {
     for (const id of many(4)) { ask([id]); await settle(); }
-    ask(['x']); send(true);
-    expect(calls).toHaveLength(5);
-    await settle(); await drain(); expect(calls).toHaveLength(5);
+    ask(['x', 'y']); await settle();
+    expect([recall('key-t0'), recall('key-x'), recall('key-x')]).toEqual([false, true, false]);
+    await drain(); expect(calls.map((c) => c.path.split('/').pop())).toEqual(['t0', 't1', 't2', 't3', 'y']);
+});
+it('looks at many in one question, by number, and at one by itself', async () => {
+    const all = ['a', 'b', 'c'].map((id, n) => read(id, `ENG-${n}`, 't')); await settle();
+    expect(calls.map((c) => decodeURIComponent(c.path))).toEqual(['/api/teams/t/issues/query?limit=100&where=identifier=ENG-0,ENG-1,ENG-2']);
+    // One it doesn't mention is asked for by itself.
+    await calls[0].answer(200, { issues: [{ id: 'c' }, { id: 'a' }] }); expect(calls[1].path).toBe('/api/issues/b'); await calls[1].answer(404, {});
+    expect(await Promise.all(all)).toEqual([{ id: 'a' }, null, { id: 'c' }]);
+    calls = []; const one = read('a', 'ENG-0', 't'); await settle(); expect(calls[0].path).toBe('/api/issues/a'); await calls[0].answer(200, { id: 'a' }); await one;
+});
+it('looks at each by itself when one of them is gone, and at none when the server is', async () => {
+    let all = ['a', 'b'].map((id, n) => read(id, `ENG-${n}`, 't')); await settle(); await calls[0].answer(400, { detail: 'No issue ENG-1' });
+    await calls[1].answer(200, { id: 'a' }); await calls[2].answer(404, {}); expect(await Promise.all(all)).toEqual([{ id: 'a' }, null]);
+    calls = []; all = ['a', 'b'].map((id, n) => read(id, `ENG-${n}`, 't').catch((e) => e)); await settle(); await calls[0].drop();
+    expect(await Promise.all(all)).toMatchObject([{ status: 0 }, { status: 0 }]); expect(calls).toHaveLength(1);
+});
+it.each([401, 408, 425, 429, 502, 503, 504])('takes a %i for the whole call as nothing done yet', async (status) => {
+    const all = ask(['a', 'b']); await settle(); await calls[0].answer(status, { detail: 'Later' });
+    expect(await Promise.all(all)).toMatchObject([{ status }, { status }]); expect(calls).toHaveLength(1);
 });
 it('says of each that the server wasn’t reached, so each is tried again', async () => {
     const all = ask(['a', 'b']); await settle(); await calls[0].drop();
@@ -75,7 +93,7 @@ it('says of each that the server wasn’t reached, so each is tried again', asyn
 });
 it('asks one by one, with the same keys, when one spoils it for the rest', async () => {
     const all = ask(['a', 'b']); await settle(); await calls[0].answer(422, { detail: [{ msg: 'Too long' }] });
-    expect(calls[1]).toMatchObject({ path: '/api/issues/a', key: 'key-a' }); await calls[1].answer(422, { detail: [{ msg: 'Too long' }] });
+    expect(calls).toHaveLength(2); expect(calls[1]).toMatchObject({ path: '/api/issues/a', key: 'key-a' }); await calls[1].answer(422, { detail: [{ msg: 'Too long' }] });
     expect(calls[2]).toMatchObject({ path: '/api/issues/b', key: 'key-b' }); await calls[2].answer(200, { id: 'b' });
     expect(await Promise.all(all)).toMatchObject([{ status: 422, message: 'Too long' }, { id: 'b' }]);
 });

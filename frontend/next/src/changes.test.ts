@@ -14,7 +14,7 @@ class Server {
     reads = 0;
     clock = 0;
     /** What happens to each request in turn; `ok` once these run out. */
-    script: { to?: number; back?: number; refuse?: Refusal; drop?: 'before' | 'after' }[] = [];
+    script: { to?: number; back?: number; refuse?: Refusal; drop?: 'before' | 'after'; /** The line goes after this long, and the server does it all the same. */ lost?: number }[] = [];
     down = false;
 
     stamp() { return `2026-01-01T00:00:${String(++this.clock).padStart(2, '0')}Z`; }
@@ -26,7 +26,10 @@ class Server {
     /** Somebody else, somewhere else. */
     other(id: string, to: Partial<Note>) { Object.assign(this.notes.get(id)!, to, { updated_at: this.stamp() }); return structuredClone(this.notes.get(id)!); }
     async write(c: Change, body: Fields): Promise<Note | null> {
-        const how = this.script.shift() ?? {};
+        const how = this.script.shift() ?? {}, done = this.work({ ...c }, body, how);
+        return how.lost === undefined ? done : Promise.race([done, sleep(how.lost).then(() => { throw new Refusal('no line'); })]);
+    }
+    private async work(c: Change, body: Fields, how: Server['script'][0]): Promise<Note | null> {
         if (this.down || how.drop === 'before') throw new Refusal('no line');
         await sleep(how.to ?? 10);
         if (how.refuse) throw how.refuse;
@@ -60,6 +63,8 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const no = (why = 'The budget is spent.', status = 409, code = '') => new Refusal(why, status, code);
 
 let server: Server, app: Changes, news: Step[], disk: string, commented: string | null, about: { once: boolean; wait: boolean; live: boolean; together: boolean };
+/** What `send` is given for these waits, as it does while other requests are out. */
+const holding = new Set<string>();
 /** Taken before the clock is faked, which stops this one too. */
 const clock = performance.now.bind(performance);
 /** A page. Give it what an earlier one left on disk and it carries on from there. */
@@ -68,7 +73,8 @@ function page() {
     return createChanges({
         kinds: {
             note: {
-                send: (c, body) => server.write(c, body), read: (id) => server.read(id), words: ['title', 'text'],
+                recall: (c) => holding.delete(c.ref),
+                send: (c, body) => (holding.has(c.ref) ? new Promise(() => {}) : server.write(c, body)), read: (id) => server.read(id), words: ['title', 'text'],
                 draft: (id, body) => ({ id, title: '', mood: 'calm', text: '', tags: [], author: 'ada', updated_at: '', ...body }),
                 twin: (n: Note, body) => n.author === 'ada' && n.text === body.text,
                 touched: async () => commented, by: async () => 'Bo', once: about.once, together: () => about.together,
@@ -86,7 +92,7 @@ const left = () => news.flatMap((s) => s.left);
 
 beforeEach(() => {
     vi.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') });
-    server = new Server(); commented = null; disk = '[]'; about = { once: true, wait: false, live: false, together: false };
+    server = new Server(); commented = null; disk = '[]'; holding.clear(); about = { once: true, wait: false, live: false, together: false };
     app = page();
     app.take('note', server.add({ id: 'a', title: 'Bread', text: 'Flour' }));
     app.take('note', server.add({ id: 'b', title: 'Soup' }));
@@ -1113,6 +1119,37 @@ describe('quietly', () => {
         app.act('many', Array.from({ length: 20 }, (_, n) => ({ kind: 'note', make: { text: `${n}` } }))); await after(1000);
         expect([most, server.writes.length]).toEqual([6, 20]);
     });
+    it('an undo isn’t overwritten by what it undoes, still on its way when the line went', async () => {
+        for (const together of [false, true]) {
+            about.together = together;
+            server.script = [{ to: 5000, lost: 20 }];
+            mood('glad'); await after(50); app.undo();
+            await after(20_000);
+            expect([server.notes.get('a')!.mood, shown()!.mood, app.status().waiting]).toEqual(['calm', 'calm', 0]);
+        }
+    });
+    it('asked again with the same key, it looks whether it’s still so, and does it anew if not', async () => {
+        server.script = [{ drop: 'after' }];
+        mood('glad'); await after(50); server.notes.get('a')!.mood = 'calm';
+        await after(20_000);
+        expect([server.notes.get('a')!.mood, app.status().waiting, server.writes.length]).toEqual(['glad', 0, 2]);
+    });
+    it('what hasn’t left yet is undone without being sent', async () => {
+        about.together = true; holding.add('a');
+        app.act('both', [{ kind: 'note', ref: 'a', set: { mood: 'glad' } }, { kind: 'note', ref: 'b', set: { mood: 'glad' } }]);
+        await after(); app.undo(); await after(1000);
+        expect([server.notes.get('a')!.mood, server.notes.get('b')!.mood, app.status().waiting]).toEqual(['calm', 'calm', 0]);
+        expect(server.writes.map((w) => w.mood)).toEqual(['glad', 'calm']);
+        app.redo(); await after(1000);
+        expect([server.notes.get('a')!.mood, server.notes.get('b')!.mood]).toEqual(['glad', 'glad']);
+    });
+    it('many that failed together are tried again as soon as one would be', async () => {
+        about.together = true;
+        for (let n = 0; n < 40; n++) app.take('note', server.add({ id: `m${n}` }));
+        server.script = Array.from({ length: 40 }, () => ({ lost: 10, to: 50 }));
+        app.act('many', Array.from({ length: 40 }, (_, n) => ({ kind: 'note', ref: `m${n}`, set: { mood: 'glad' } })));
+        await after(2500); expect(app.status().waiting).toBe(0);
+    });
     it('but any number, where they go together', async () => {
         about.together = true;
         let most = 0, now = 0;
@@ -1123,8 +1160,8 @@ describe('quietly', () => {
         app.act('many', all); await vi.advanceTimersByTimeAsync(0);
         expect(most).toBe(20);
         await after(1000); expect(app.status().waiting).toBe(0);
-        // What has to look first still looks at six at a time; and the count comes out right.
-        app.undo(); await after(2000);
+        // Looking first, too.
+        most = 0; app.undo(); await after(2000); expect(most).toBe(20);
         expect([...server.notes.values()].filter((n) => n.mood === 'glad')).toHaveLength(0);
         about.together = false; most = 0;
         app.act('again', all); await after(2000);

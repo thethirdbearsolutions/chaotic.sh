@@ -51,6 +51,8 @@ export interface Kind<T = any> {
     hold?: number | ((to: Fields) => number | undefined);
     /** `send` gathers changes like this into fewer requests, so any number may be sent at once. */
     together?(change: Change): boolean;
+    /** Take back what `send` was given and is still holding. Answers whether it was. */
+    recall?(change: Change): boolean;
     /** Who has worked on it since it was made, if anyone: then undo won't delete it. `null`: nobody else could have. */
     touched: ((ref: string) => Promise<string | null>) | null;
     /** Who last changed this field, to say so by name. */
@@ -81,6 +83,8 @@ export interface Change {
     state: 'waiting' | 'sending' | 'refused';
     /** It may have reached the server already. */
     tried?: boolean;
+    /** The key it was last sent with, and the key the server has answered. */
+    asked?: string; heard?: string;
     /** It undoes or redoes: sent only where nobody else has been since. */
     undoes?: boolean;
     /** Left over from a page that has closed. */
@@ -392,7 +396,6 @@ export function createChanges(o: Options) {
         const busy = new Set<string>(), now = Date.now();
         let wake = Infinity;
         for (const c of [...log]) {
-            if (flying >= ABREAST) break;
             if (c.state === 'refused') continue;
             // In order along its line, and always in order with what else is done to the same thing.
             const thing = name(c.kind, c.ref), own = `${c.step} ${c.line}`, held = c.state === 'waiting' && c.due > now;
@@ -410,30 +413,35 @@ export function createChanges(o: Options) {
             if (wait) continue;
             if (c.state === 'sending' || waitsForName(c)) continue;
             if (c.next && c.next > now) { wake = Math.min(wake, c.next); continue; }
-            void send(c);
+            if (flying < ABREAST || o.kinds[c.kind].together?.(c)) void send(c);
         }
         if (wake < Infinity) waking = setTimeout(pump, Math.max(0, wake - now));
     }
+    /** Fifty answers in one breath are one reason to look for more to send. */
+    let soon = false;
+    function pumpSoon() { if (soon) return; soon = true; queueMicrotask(() => { soon = false; pump(); }); }
     async function send(c: Change) {
         c.state = 'sending';
-        flying++;
-        let one = 1;
+        // What goes together is one request, however many there are.
+        const one = o.kinds[c.kind].together?.(c) ? 0 : 1;
+        flying += one;
         try {
             // Most changes need no look first, and leave in the same tick as the key press.
             const fine = clear(c);
             if (fine !== true && !(await fine)) return;
             // The page closed while we looked: `leaving` has sent it, or left it.
             if (closed || inFlight.has(c) || !log.includes(c)) return;
-            if (o.kinds[c.kind].together?.(c)) { flying--; one = 0; }
-            const asked = ask(), again = c.tried, answer = await go(c);
-            all(() => settle(c, answer, asked, again));
+            const asked = ask(), again = c.tried, repeat = again && lastKey(c) === c.key, answer = await go(c);
             unreached = false; tries = 0;
+            // It may only have repeated its first answer, and that may be old by now. So look, as before asking.
+            if (repeat && c.does === 'set' && o.kinds[c.kind].read) { c.heard = c.key; keepSoon(); return; }
+            all(() => settle(c, answer, asked, again));
         } catch (e) {
             failed(c, e);
         } finally {
             flying -= one;
             if (c.state === 'sending' && !inFlight.has(c)) c.state = 'waiting';
-            pump();
+            pumpSoon();
         }
     }
     /**
@@ -452,8 +460,10 @@ export function createChanges(o: Options) {
         all(() => trouble(c, e instanceof Refusal ? e : new Refusal(e instanceof Error ? e.message : String(e), 500)));
     }
     const named = (v: unknown) => (Array.isArray(v) ? v.map((x) => (isNew(x) ? real(x) : x)) : isNew(v) ? real(v) : v);
+    /** A page that went suddenly didn't write it down. */
+    const lastKey = (c: Change) => c.asked ?? c.key;
     /** Asked for, and not answered yet. */
-    const inFlight = new Set<Change>();
+    const inFlight = new Set<Change>(), /** For the first time. */ once = new Set<Change>();
     async function go(c: Change) {
         const body: Fields = { ...c.to };
         if (c.only) for (const f of Object.keys(body)) if (!c.only.includes(f)) delete body[f];
@@ -464,9 +474,10 @@ export function createChanges(o: Options) {
                 body[f] = { add: want.filter((x) => !had.includes(x)), drop: had.filter((x) => !want.includes(x)) } satisfies Moved;
             }
         }
-        c.tried = true;
-        inFlight.add(c);
-        try { return await o.kinds[c.kind].send(c, body); } finally { inFlight.delete(c); }
+        const first = !c.tried;
+        c.tried = true; c.asked = c.key;
+        inFlight.add(c); if (first) once.add(c);
+        try { return await o.kinds[c.kind].send(c, body); } finally { inFlight.delete(c); once.delete(c); }
     }
     /** May this be sent again when its answer was lost? Not where the server would do it twice and we couldn't see that it had. */
     const repeats = (c: Change) => o.kinds[c.kind].once || c.does === 'drop' || (c.does === 'set' && !!o.kinds[c.kind].read);
@@ -509,9 +520,14 @@ export function createChanges(o: Options) {
                 miss(lost, { reason: 'overtaken', fields: theirs });
                 lay(c.kind, c.ref);
             }
-            // It isn't so, though it may have been for a moment: a closing page's requests can land out of order.
-            // Asked with the old key, the server would only repeat its old answer.
-            if (todo.length) { if (c.tried) c.key = uid(); c.only = todo; return true; }
+            // It isn't so. If the server never answered, it may still be on its way there: with the same key, it's done once,
+            // whichever arrives first. If it did answer, something landed on top (a closing page's requests can come out of
+            // order), and with the old key it would only say the same again.
+            if (todo.length) {
+                if (!c.tried) c.only = todo;
+                else if (c.heard === c.key || lastKey(c) !== c.key || theirs.length || past.length || Date.now() - c.made > KEY_LASTS) { c.key = uid(); c.only = todo; }
+                return true;
+            }
             remove(c);
             if (!Object.keys(c.to).length) unstack(c);
             return false;
@@ -644,17 +660,19 @@ export function createChanges(o: Options) {
     }
     const wait = (n: number) => Math.min(30_000, 500 * 2 ** n);
     let trying: ReturnType<typeof setTimeout> | undefined;
-    function again() { clearTimeout(trying); if (closed) return; trying = setTimeout(wake, wait(++tries)); }
+    function rest() { clearTimeout(trying); trying = undefined; }
+    /** Fifty changes that failed in one request are one failure. */
+    function again() { if (trying) return; if (closed) return; trying = setTimeout(wake, wait(++tries)); }
     /** The line is back, or might be; or somebody has signed in again. */
     function resume() {
-        clearTimeout(trying);
+        rest();
         // Brought back whole by the Back button, after it had said goodbye.
         if (closed) { closed = false; keep(); }
         signedOut = false;
         wake();
     }
     function wake() {
-        clearTimeout(trying);
+        rest();
         unreached = false;
         pump();
         o.changed();
@@ -700,6 +718,12 @@ export function createChanges(o: Options) {
     }
 
     // ---- undo and redo --------------------------------------------------------------------
+    /** On its way, but it hadn't left. */
+    function recalled(c: Change) {
+        if (!once.has(c) || !o.kinds[c.kind].recall?.(c)) return false;
+        inFlight.delete(c); once.delete(c);
+        return true;
+    }
     /** The opposite of a step, wherever nobody else has been since. */
     function turn(from: Step, way: 'undid' | 'redid'): Step {
         const step = begin(from.label, way), send: Change[] = [], quiet: Left[] = [];
@@ -709,7 +733,7 @@ export function createChanges(o: Options) {
                 c.ref = real(c.ref);
                 const back = blank(step, c.kind, c.ref, c.does === 'set' ? 'set' : c.does === 'make' ? 'drop' : 'make', c.does === 'set' ? { ...c.was } : c.to, c.does === 'set' ? { ...c.to } : {}, c.line);
                 back.undoes = true;
-                if (live && c.state === 'waiting' && !c.tried && !c.mine) {
+                if (live && !c.mine && ((c.state === 'waiting' && !c.tried) || recalled(c))) {
                     // It hasn't gone anywhere yet, so there's nothing to take back.
                     rebase(c); remove(c); neverSent.add(back); step.changes.push(back);
                     // What was done to it goes too, but not what was written on it.
@@ -845,7 +869,7 @@ export function createChanges(o: Options) {
                 go(c).then((answer) => { if (!unordered(c)) all(() => settle(c, answer, asked, again)); }, (e) => { if (!unordered(c)) failed(c, e); }).finally(pump);
             }
         });
-        clearTimeout(waking); clearTimeout(trying);
+        clearTimeout(waking); rest();
         closed = true;
         keep();
     }

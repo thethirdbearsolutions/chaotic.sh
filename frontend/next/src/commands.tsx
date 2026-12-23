@@ -3,9 +3,9 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
+import { activeSprint, archive, asksFor, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo } from './desk.ts';
-import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, swapped, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, searchedFrom, swapped, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Approval, Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
@@ -70,21 +70,23 @@ export const pickEpic = picker('epic', 'Set epic…', (s) => [
 ]);
 
 const issueItem = (i: Issue, run: () => void, section?: string): Item => ({ id: i.id, label: i.title, note: i.identifier, icon: <StatusIcon is={i.status} />, section, run });
-export function find(q: string, most = 50) {
+/** `strict`: only what has every word. */
+export function find(q: string, most = 50, strict = false) {
     const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const list = [...data.issues.values()];
     if (!words.length) return list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12);
     const best = (test: (i: Issue) => number) => list.map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).slice(0, most).map((x) => x.i);
     const exact = best((i) => match(i, words));
     // Half remembered means one of the words may be wrong.
-    return exact.length || words.length < 2 ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
+    return exact.length || words.length < 2 || strict ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
 }
 /** What was found, as a list like any other. `from`: with this one and the next selected. */
 const found: MenuSpec['list'] = {
-    count: (q) => find(q, Infinity).length,
+    // Dots alone can't be an address: they mean the folder above.
+    count: (q) => (/^[\s.]*$/.test(q) ? 0 : find(q, Infinity).length),
     open(q, from) {
-        const words = q.trim().replace(/\s+/g, ' '), ids = find(q, Infinity).map((i) => i.id), n = Math.max(0, ids.indexOf(from ?? ''));
-        Object.assign(place(`search//${words}`), { ids, focus: ids[from === undefined ? n : Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(from === undefined ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
+        const words = q.trim().replace(/\s+/g, ' '), ids = find(q, Infinity).map((i) => i.id), n = ids.indexOf(from ?? ''), origin = searchedFrom();
+        Object.assign(place(`search//${words}`), { ids, origin, focus: ids[Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(n < 0 ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
         show(null);
         go(`/next/search/${encodeURIComponent(words)}`);
     },
@@ -109,7 +111,10 @@ const nothing = () => {};
 const filter = (): MenuSpec => ({ hint: 'Filter by… or words in the title', at: document.querySelector('[data-part=filter]')?.getBoundingClientRect(), ranked: true, items: (q) => {
     const fields = filters(), words = q.trim().replace(/\s+/g, ' ');
     if (!words) return fields;
-    return [...rank([...fields, ...fields.flatMap((f) => f.values)], q).slice(0, 8), { id: 'title', label: `Title has “${words}”`, icon: <Icon is="search" />, run: () => { at().filters = at().filters.filter((f) => f.field !== 'title'); toggle('title', 'Title', { id: words, label: words }); } }];
+    const fit = rank([...fields, ...fields.flatMap((f) => f.values)], q).slice(0, 8);
+    // A value you're naming comes first. One that only has the letters in it somewhere doesn't, nor an epic, which can have any words.
+    const names = (i: Item) => !i.id.startsWith('parent_id:') && i.label.replace(/^[^:]*: /, '').toLowerCase().startsWith(words.toLowerCase());
+    return [...fit.filter(names), { id: 'title', label: `Title has “${words}”`, icon: <Icon is="search" />, run: () => { at().filters = at().filters.filter((f) => f.field !== 'title'); toggle('title', 'Title', { id: words, label: words }); } }, ...fit.filter((i) => !names(i))];
 } });
 const filters = () => [
     addFilter('status', 'Status', STATUS.map(([id, label]) => ({ id, label, icon: <StatusIcon is={id} />, run: nothing }))),
@@ -145,10 +150,9 @@ export function decision(): Decision | null {
     const i = only();
     return i && !current.draft ? decisionOn(i) : null;
 }
-const asked = (a?: Approval) => a && [a.ritual_id, a.requested_at, a.attestation_note];
 const line = () => (where().view === 'desk' ? data.desk.find((l) => l.id === at().focus) : undefined), stopped = () => line()?.kind === 'stopped';
 /** All that a key would now decide about, down to the words of whoever asks. The app tells `inFront` after each change. */
-export const matter = () => JSON.stringify([line()?.id, targets().map((id) => { const i = data.issues.get(id); return [id, i?.status, i?.priority, i?.assignee_id, asked(data.approvals.get(id)?.[0])]; })]);
+export const matter = () => JSON.stringify([line()?.id, targets().map((id) => { const i = data.issues.get(id); return [id, i?.status, i?.priority, i?.assignee_id, asksFor(data.approvals.get(id)?.[0])]; })]);
 /** Not a new ticket any more: somebody has started on it, say. */
 const placed = (ids: string[]) => { const on = ids.some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
 const stale = () => { toast('This changed just now', { detail: 'Nothing was decided. Look again, then press it once more.' }); };
@@ -164,9 +168,11 @@ const startled = () => {
 /** `on`: the decision a button was drawn for. A key is about what's in front of you. */
 const deciding = (on?: Decision) => {
     const d = on ?? decision(), ids = on ? [on.issue.id] : targets();
-    if (on?.approval && JSON.stringify(asked(on.approval)) !== JSON.stringify(asked(data.approvals.get(on.issue.id)?.[0]))) return void stale();
+    if (on?.approval && !sameAsk(on.approval, data.approvals.get(on.issue.id)?.[0])) return void stale();
     if (d?.kind !== 'approval' && placed(ids)) return;
     at().hold = null;
+    // Placed, they leave triage, and take the selection with them.
+    if (!on && where().view === 'triage') at().picked = new Set();
     return { d, ids };
 };
 export const first = (on?: Decision) => {
@@ -182,7 +188,7 @@ export const second = (on?: Decision) => {
     if (startled()) return;
     const what = deciding(on), d = what?.d, a = d?.approval;
     if (!what) return;
-    if (d && a) return askNow({ slot: `back:${d.issue.id}/${a.ritual_id}`, issue: d.issue.id, title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) });
+    if (d && a) return askNow({ slot: `back:${d.issue.id}/${a.ritual_id}`, issue: d.issue.id, title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, over: () => (sameAsk(a, data.approvals.get(d.issue.id)?.find((x) => x.ritual_id === a.ritual_id)) ? null : `What ${d.issue.identifier} asks of you has changed`), done: (t) => decide(d.issue.id, a, false, t) });
     decided = Date.now();
     change(what.ids, { status: 'canceled' }, 'canceled', true);
 };
@@ -284,7 +290,7 @@ export const COMMANDS: Command[] = [
         else if (onIssue()) return leaveIssue();
         else if (at().picked.size) at().picked = new Set();
         // Where you searched from.
-        else if (where().view === 'search') { if (history.state?.depth) history.back(); else go('/next'); return; }
+        else if (where().view === 'search') { const from = at().origin ?? { path: '/next', list: null }; screen.list = from.list; go(from.path); return; }
         else return;
         changed();
     } },
@@ -309,9 +315,9 @@ const wording = (c: Command) => {
 export function box(): MenuSpec {
     const s = some() ? subject() : null;
     // What it was opened on. If that changes under it, what you choose was meant for something else.
-    const was = matter();
+    const is = () => `${matter()} ${activeSprint(project()?.id ?? '')?.id}`, was = is();
     const usable = COMMANDS.filter((c) => !c.hide && (!c.when || c.when()));
-    const first: Item[] = usable.map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: () => (['Decide', 'Issue', 'Desk', 'Sprint'].includes(c.section) && matter() !== was ? stale() : c.run()) }));
+    const first: Item[] = usable.map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: () => (['Decide', 'Issue', 'Desk', 'Sprint'].includes(c.section) && is() !== was ? stale() : c.run()) }));
     const deep: Item[] = s ? ([[pickStatus, 'Status'], [pickPriority, 'Priority'], [pickAssignee, 'Assign to'], [pickLabels, 'Label'], [pickEstimate, 'Estimate'], [pickKind, 'Type'], [pickSprint, 'Sprint'], [pickEpic, 'Epic']] as [Picker, string][])
         .flatMap(([make, word]) => make(s).items('').map((i) => ({ ...i, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
     return { hint: 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, items: (q) => {

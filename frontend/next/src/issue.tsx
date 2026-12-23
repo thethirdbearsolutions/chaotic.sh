@@ -1,7 +1,7 @@
 /** One issue: on its own page, on the desk, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { nameOf, openBlockers, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply } from './data.ts';
-import { current, decisionOn, first, second, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus, type Decision } from './commands.tsx';
+import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus, type Decision } from './commands.tsx';
 import { byName, type Line } from './desk.ts';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
@@ -76,11 +76,13 @@ function Title({ issue: i }: { issue: Issue }) {
 
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
 /** `on`: what its buttons decide about, whatever else is selected. */
-export const Choice = ({ yes, no, on, children }: { yes: string; no?: string; on?: Decision; children?: React.ReactNode }) => (
-    <section className="decide" aria-label="Your decision">{children}
-        <footer><button className="main" onClick={once(() => first(on))}>{yes} <Keys k="1" /></button>{no && <button onClick={once(() => second(on))}>{no} <Keys k="2" /></button>}</footer>
-    </section>
-);
+export const Choice = ({ yes, no, on, children }: { yes: string; no?: string; on?: Decision; children?: React.ReactNode }) => {
+    // With others selected, the keys are about those.
+    const now = targets(), keys = !on || (now.length === 1 && now[0] === on.issue.id);
+    return <section className="decide" aria-label="Your decision">{children}
+        <footer><button className="main" onClick={once(() => first(on))}>{yes} {keys && <Keys k="1" />}</button>{no && <button onClick={once(() => second(on))}>{no} {keys && <Keys k="2" />}</button>}</footer>
+    </section>;
+};
 function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
     return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p></Choice>;

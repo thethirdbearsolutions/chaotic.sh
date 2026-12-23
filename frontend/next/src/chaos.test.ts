@@ -38,7 +38,14 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
     const line = () => { if (dead || (!calm && d.chance(0.12))) throw new Refusal('no line'); };
     for (const id of ['a', 'b']) notes.set(id, { id, mood: 'm0', text: '', tags: [], updated_at: stamp() });
 
+    /** Now and then the line goes first, and the server does it all the same, some time later. */
     async function send(c: Change, body: Fields) {
+        const done = work({ ...c }, body);
+        if (calm || !d.chance(0.06)) return done;
+        done.catch(() => {});
+        return Promise.race([done, sleep(d.under(100)).then(() => { throw new Refusal('no line'); })]);
+    }
+    async function work(c: Change, body: Fields) {
         line(); await pause();
         if (!answers.has(c.key)) {
             // As the server does: the first to arrive has the key, and another waits for its answer.
