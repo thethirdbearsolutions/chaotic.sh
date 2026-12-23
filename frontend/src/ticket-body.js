@@ -240,11 +240,12 @@ export function foldRuns(items) {
  * @param {Object|null} data.ritualStatus - `GET /rituals/issue/{id}/pending`
  * @param {string|null} [data.gateRitualName] - the ritual whose attestation the gate shows
  * @param {boolean} [data.activitiesTruncated] - older activity was left out
+ * @param {boolean} [data.moreComments] - `comments` is the newest page only
  * @param {boolean} [data.commentsLoadFailed]
  * @param {string} data.issueId
  * @param {{formatText: Function, formatActor: Function}} fmt
  */
-export function renderTimeline({ comments = [], activities = [], ritualStatus = null, gateRitualName = null, activitiesTruncated = false, commentsLoadFailed = false, issueId }, fmt) {
+export function renderTimeline({ comments = [], activities = [], ritualStatus = null, gateRitualName = null, activitiesTruncated = false, moreComments = false, commentsLoadFailed = false, issueId }, fmt) {
     const awaiting = new Set(((ritualStatus && ritualStatus.pending_rituals) || [])
         .filter(r => r.attestation && !r.attestation.approved_at)
         .map(r => r.name));
@@ -258,6 +259,9 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
         if (!prev || new Date(a.created_at) > new Date(prev.created_at)) latest.set(a.field_name, a);
     }
 
+    // With older comments left out, start at the first one shown: events from
+    // before it would read as if nothing had been said in between.
+    const from = moreComments && comments.length ? Date.parse(comments[0].created_at) : -Infinity;
     const items = [
         ...(comments || []).map(c => ({ at: c.created_at, html: renderComment(c), fold: false })),
         // A comment is already in the stream; its "Added a comment" line would repeat it.
@@ -272,18 +276,20 @@ export function renderTimeline({ comments = [], activities = [], ritualStatus = 
                 fold: !current && a.activity_type !== 'ritual_rejected' && !approvalNote(a),
             };
         }),
-    ].sort((a, b) => new Date(a.at) - new Date(b.at));
+    ].filter(i => !(Date.parse(i.at) < from)).sort((a, b) => new Date(a.at) - new Date(b.at));
 
     const commentCount = (comments || []).length;
     return `
         <section class="issue-detail-section ticket-timeline" id="comments-section" aria-label="Comments and activity">
-            <h3>Activity${commentCount ? ` <span class="section-count">· ${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}</span>` : ''}</h3>
+            <h3>Activity${commentCount ? ` <span class="section-count">· ${moreComments ? 'newest ' : ''}${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}</span>` : ''}</h3>
             ${commentsLoadFailed ? `
                 <div class="comments-error">
                     Comments failed to load.
                     <button type="button" class="btn btn-secondary btn-sm" data-action="retry-issue-comments" data-issue-id="${escapeAttr(issueId)}">Retry</button>
                 </div>` : ''}
-            ${activitiesTruncated ? '<div class="timeline-truncated">Older activity is not shown.</div>' : ''}
+            ${moreComments
+                ? `<button type="button" class="ticket-gate-text-btn accent timeline-earlier" data-action="show-earlier-comments" data-issue-id="${escapeAttr(issueId)}">Show earlier comments</button>`
+                : activitiesTruncated ? '<div class="timeline-truncated">Older activity is not shown.</div>' : ''}
             ${items.length
                 ? `<ol class="timeline comments-list">${foldRuns(items)}</ol>`
                 : (commentsLoadFailed ? '' : '<div class="comments-empty">No comments yet</div>')}

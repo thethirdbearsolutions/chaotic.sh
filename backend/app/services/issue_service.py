@@ -3251,9 +3251,10 @@ class IssueService:
 
     async def list_comments(
         self, issue_id: str, skip: int = 0, limit: int = 100,
-        *, after=None, since: datetime | None = None,
+        *, after=None, since: datetime | None = None, newest: bool = False,
     ) -> list[OxydeIssueComment]:
-        """List comments for an issue, oldest first.
+        """List comments for an issue, oldest first. ``newest`` takes the
+        page from the newest end instead, in the same order (CHT-2388).
 
         ``id`` breaks ties on ``created_at`` so that paging with ``skip``
         is stable: without it, two comments sharing a timestamp could swap
@@ -3267,7 +3268,9 @@ class IssueService:
         """
         query = OxydeIssueComment.objects.filter(issue_id=issue_id)
         if after is None and since is None:
-            return await query.join("author").order_by("created_at", "id").offset(skip).limit(limit).all()
+            order = ("-created_at", "-id") if newest else ("created_at", "id")
+            page = await query.join("author").order_by(*order).offset(skip).limit(limit).all()
+            return page[::-1] if newest else page
         # Raw for the (created_at, id) row comparison, which the ORM has
         # no lookup for on a text id.
         where, params = "issue_id = ?", [issue_id]
@@ -3284,8 +3287,9 @@ class IssueService:
         if since is not None:
             where += " AND created_at >= ?"
             params.append(since)
+        order = "created_at DESC, id DESC" if newest else "created_at, id"
         rows = await execute_raw(
-            f"SELECT id FROM issue_comments WHERE {where} ORDER BY created_at, id LIMIT ? OFFSET ?",
+            f"SELECT id FROM issue_comments WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
             [*params, limit, skip],
         )
         if not rows:
