@@ -50,6 +50,7 @@ from app.schemas.ritual import RitualAttestationCreate
 from app.services import claim_review
 from app.services import label_service
 from app.services import issue_relations
+from app.services import issue_lists
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
@@ -862,7 +863,7 @@ async def list_issues(
         await issue_service.release_expired_leases(project_id=project_id)
 
         # Use unified list_issues with project scope
-        issues = await issue_service.list_issues(
+        issues = await issue_lists.list_issues(
             project_id=project_id,
             skip=skip,
             limit=limit,
@@ -890,7 +891,7 @@ async def list_issues(
         await issue_service.release_expired_leases(team_id=team_id)
 
         # Use unified list_issues with team scope
-        issues = await issue_service.list_issues(
+        issues = await issue_lists.list_issues(
             team_id=team_id,
             skip=skip,
             limit=limit,
@@ -918,7 +919,7 @@ async def list_issues(
         # UI's sprint board queries by sprint_id alone, so without this a
         # stale claim could sit on the board indefinitely.
         await issue_service.release_expired_leases(project_id=sprint.project_id)
-        issues = await issue_service.list_by_sprint(
+        issues = await issue_lists.list_by_sprint(
             sprint_id, skip, limit, issue_type=issue_type, sort_by=sort_by, order=order
         )
     elif assignee_id:
@@ -945,7 +946,7 @@ async def list_issues(
             else:
                 for tid in team_ids:
                     await issue_service.release_expired_leases(team_id=tid)
-            issues = await issue_service.list_by_assignee(
+            issues = await issue_lists.list_by_assignee(
                 assignee_id, skip, limit,
                 statuses=statuses, priorities=priorities, issue_type=issue_type, team_ids=team_ids,
                 sort_by=sort_by, order=order, project_id=confine_to,
@@ -995,8 +996,6 @@ async def search_issues(
     If project_id is provided, only search within that project.
     Otherwise, search across all projects in the team.
     """
-    issue_service = IssueService()
-
     # With project_id this is a project search, which project access
     # covers (a project-scoped agent's own, CHT-1780), pinned to the URL's
     # team (CHT-1807); without one it is team-wide.
@@ -1008,7 +1007,7 @@ async def search_issues(
         raise await team_data_refused(current_user, team_id)
 
     wanted = statuses or ([issue_status] if issue_status else None)
-    issues = await issue_service.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
+    issues = await issue_lists.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
     return await issues_to_responses(issues)
 
 
@@ -2013,11 +2012,9 @@ async def list_sub_issues(
     limit: LimitParam = 100,
 ) -> list[IssueResponse]:
     """List sub-issues for an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    sub_issues = await issue_service.list_sub_issues(issue_id, skip, limit)
+    sub_issues = await issue_lists.list_sub_issues(issue_id, skip, limit)
     return await issues_to_responses(sub_issues)
 
 
