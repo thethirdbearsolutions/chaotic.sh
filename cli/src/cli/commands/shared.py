@@ -9,6 +9,7 @@ import re
 import sys
 
 import click
+from chaotic_mcp_tools import lookup
 from chaotic_mcp_tools.estimates import off_scale_warning
 from ..markup import LineConsole, esc
 
@@ -322,17 +323,21 @@ def print_sprint_panel(result: dict, title: str = "Sprint"):
 
 # ── Resolvers (parameter-explicit, no config lookups) ────────────────────────
 
+def _found(find, rows, value):
+    """``find(rows, value)``, its refusal as a CLI error."""
+    try:
+        return find(rows, value)
+    except lookup.LookupFailed as e:
+        raise click.ClickException(str(e)) from e
+
+
 def resolve_sprint_id(sprint_value: str, project_id: str) -> str:
     """Resolve a sprint value to a sprint ID.
 
     Resolution order (first match wins):
     1. "current" → active sprint ID
     2. "next" → planned sprint ID
-    3. Full UUID → passed through
-    4. Sprint number → bare number matches sprint name containing that number
-    5. Sprint name → exact match, case-insensitive
-    6. Sprint name → substring match, case-insensitive
-    7. UUID prefix → matched against project sprints
+    3. Whatever ``lookup.find_sprint`` makes of it
 
     Raises ClickException on ambiguity or not found.
     """
@@ -351,54 +356,7 @@ def resolve_sprint_id(sprint_value: str, project_id: str) -> str:
 
     # Fetch all sprints for resolution
     sprints = _client().get_sprints(project_id)
-    if not sprints:
-        raise click.ClickException("No sprints exist for this project. Use 'chaotic sprint current' to create the initial sprint.")
-
-    # Try exact ID match first
-    exact = [s for s in sprints if s["id"] == sprint_value]
-    if exact:
-        return exact[0]["id"]
-
-    # Try sprint number match — bare "44" matches "Sprint 44" etc. (CHT-892)
-    if sprint_value.isdigit():
-        pattern = r'\b' + re.escape(sprint_value) + r'\b'
-        num_matches = [
-            s for s in sprints
-            if re.search(pattern, s.get("name") or "")
-        ]
-        if len(num_matches) == 1:
-            return num_matches[0]["id"]
-        if len(num_matches) > 1:
-            names = "\n".join(f"  {s['id']}  ({s['name']})" for s in num_matches)
-            raise click.ClickException(f"Ambiguous sprint number '{sprint_value}'. Matches:\n{names}")
-
-    # Try matching by name (case-insensitive, with null-safety)
-    # Note: (s.get("name") or "") handles both missing keys AND None values
-    name_matches = [s for s in sprints if (s.get("name") or "").lower() == sprint_value.lower()]
-    if len(name_matches) == 1:
-        return name_matches[0]["id"]
-    if len(name_matches) > 1:
-        names = "\n".join(f"  {s['id']}  ({s['name']})" for s in name_matches)
-        raise click.ClickException(f"Ambiguous sprint name '{sprint_value}'. Matches:\n{names}")
-
-    # Try substring match on name (case-insensitive)
-    substr_matches = [s for s in sprints if sprint_value.lower() in (s.get("name") or "").lower()]
-    if len(substr_matches) == 1:
-        return substr_matches[0]["id"]
-    if len(substr_matches) > 1:
-        names = "\n".join(f"  {s['id']}  ({s['name']})" for s in substr_matches)
-        raise click.ClickException(f"Ambiguous sprint name substring '{sprint_value}'. Matches:\n{names}")
-
-    # Try UUID prefix match
-    prefix_matches = [s for s in sprints if s["id"].startswith(sprint_value)]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]["id"]
-    if len(prefix_matches) > 1:
-        names = "\n".join(f"  {s['id']}  ({s['name']})" for s in prefix_matches)
-        raise click.ClickException(f"Ambiguous sprint ID prefix '{sprint_value}'. Matches:\n{names}")
-
-    # No match found
-    raise click.ClickException(f"Sprint '{sprint_value}' not found. Use 'chaotic sprint list' to see available sprints.")
+    return _found(lookup.find_sprint, sprints, sprint_value)["id"]
 
 
 def team_wide_or_agent_project(team_id: str, fetch):
@@ -455,12 +413,10 @@ def list_documents_or_own_project(team_id: str, **filters) -> list:
 def resolve_document_id(doc_value: str, team_id: str) -> str:
     """Resolve a document value to a document ID.
 
-    Resolution order (first match wins), against every document the
-    caller can see in the team (``list_documents_or_own_project``; high
-    limit to avoid pagination cutoff):
-    1. Exact id
-    2. Document title → matched case-insensitively
-    3. UUID prefix
+    ``lookup.find_document`` says what a value means; the candidates are
+    every document the caller can see in the team
+    (``list_documents_or_own_project``; high limit to avoid pagination
+    cutoff).
 
     Raises ClickException on ambiguity or not found.
     """
@@ -473,29 +429,7 @@ def resolve_document_id(doc_value: str, team_id: str) -> str:
             "Create one with 'chaotic doc create'."
         )
 
-    # Try exact ID match first
-    exact = [d for d in documents if d["id"] == doc_value]
-    if exact:
-        return exact[0]["id"]
-
-    # Try matching by title (case-insensitive, with null-safety)
-    title_matches = [d for d in documents if (d.get("title") or "").lower() == doc_value.lower()]
-    if len(title_matches) == 1:
-        return title_matches[0]["id"]
-    if len(title_matches) > 1:
-        titles = "\n".join(f"  {d['id']}  ({d['title']})" for d in title_matches)
-        raise click.ClickException(f"Ambiguous document title '{doc_value}'. Matches:\n{titles}")
-
-    # Try UUID prefix match
-    prefix_matches = [d for d in documents if d["id"].startswith(doc_value)]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]["id"]
-    if len(prefix_matches) > 1:
-        titles = "\n".join(f"  {d['id']}  ({d.get('title', 'Untitled')})" for d in prefix_matches)
-        raise click.ClickException(f"Ambiguous document ID prefix '{doc_value}'. Matches:\n{titles}")
-
-    # No match found
-    raise click.ClickException(f"Document '{doc_value}' not found. Use 'chaotic doc list' to see available documents.")
+    return _found(lookup.find_document, documents, doc_value)["id"]
 
 
 # The labels route takes any `limit` (no server cap), so a page shorter

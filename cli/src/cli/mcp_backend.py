@@ -39,7 +39,7 @@ import anyio
 import click
 import httpx
 
-from chaotic_mcp_tools import BackendError, Capabilities, ToolInputError, TransportError
+from chaotic_mcp_tools import BackendError, Capabilities, ToolInputError, TransportError, lookup
 from chaotic_mcp_tools.attachments import binary_type, read_local_file
 
 from .client import APIError
@@ -130,6 +130,18 @@ def _as_configured() -> bool:
     from . import session_identity
 
     return session_identity.proxied_ref() is None
+
+
+def _without_body(detail):
+    """A 422's locations without the leading "body", which says where in an
+    HTTP request a field was; the HTTP /mcp has none (CHT-2486)."""
+    if not isinstance(detail, list):
+        return detail
+    return [
+        {**row, "loc": row["loc"][1:]} if isinstance(row, dict) and list(row.get("loc") or [])[:1] == ["body"] else row
+        for row in detail
+    ]
+
 
 class RestBackend:
     capabilities = Capabilities(team_param=False)
@@ -228,7 +240,7 @@ class RestBackend:
         try:
             return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
         except APIError as e:
-            raise BackendError(str(e), e.status_code, getattr(e, "detail", None)) from e
+            raise BackendError(str(e), e.status_code, _without_body(getattr(e, "detail", None))) from e
         except click.ClickException as e:
             # A ClickException with its own code keeps it (CHT-1986).
             raise ToolInputError(e.format_message(), getattr(e, "error_code", None)) from e
@@ -289,7 +301,7 @@ class RestBackend:
     async def resolve_project(self, project: str | None, team: str | None) -> tuple[str, str]:
         team_id = await self._require_team()
         if project:
-            return await self._call(_main().resolve_project_id, project), team_id
+            return await self._named_project(project), team_id
         project_id = await self._current_project()
         if project_id:
             return project_id, team_id
@@ -298,15 +310,27 @@ class RestBackend:
         key_project = await self._key_project()
         if key_project:
             return key_project["id"], key_project["team_id"]
-        raise ToolInputError(
-            "No project selected. Pass `project` explicitly, or run "
-            "'chaotic project use <project_id>' in the CLI first."
-        )
+        # Else the team's only project, or the choice, as the HTTP /mcp
+        # has it (CHT-2486).
+        projects = await self._call(self._client().get_projects, team_id) or []
+        try:
+            return lookup.default_project(projects)["id"], team_id
+        except lookup.LookupFailed as e:
+            raise ToolInputError(str(e)) from e
+
+    async def _named_project(self, project: str) -> str:
+        """``project``'s id. A key confined to one project is told so."""
+        try:
+            return await self._call(_main().resolve_project_id, project)
+        except ToolInputError as e:
+            if e.error_code != "scoped_project_gone" and (own := await self._key_project_or_none()):
+                raise ToolInputError(lookup.outside_the_key(own, project)) from e
+            raise
 
     async def optional_project(self, project: str | None, team: str | None) -> tuple[str | None, str]:
         team_id = await self._require_team()
         if project:
-            return await self._call(_main().resolve_project_id, project), team_id
+            return await self._named_project(project), team_id
         project_id = await self._current_project()
         if project_id:
             return project_id, team_id

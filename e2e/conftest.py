@@ -205,11 +205,8 @@ def reset_process_limits():
     yield
 
 
-@pytest.fixture(autouse=True)
-def reset_db_between_tests():
-    """Delete all data between tests for isolation."""
-    yield
-
+def clear_db():
+    """Delete every row, leaving the schema."""
     async def _clear_data():
         from oxyde import execute_raw
         rows = await execute_raw(
@@ -224,6 +221,13 @@ def reset_db_between_tests():
             await execute_raw("PRAGMA foreign_keys = ON")
 
     _run_async(_clear_data())
+
+
+@pytest.fixture(autouse=True)
+def reset_db_between_tests():
+    """Delete all data between tests for isolation."""
+    yield
+    clear_db()
 
 
 # --- User creation ---

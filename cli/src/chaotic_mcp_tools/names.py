@@ -62,6 +62,11 @@ def fold_name(name: str | None) -> str:
     return " ".join((name or "").split()).casefold()
 
 
+def folded_handle(name: str | None) -> str:
+    """"Bob Example" as a handle: "bob-example"."""
+    return "-".join(re.findall(r"[a-z0-9]+", fold_name(name)))
+
+
 def _hex(teammate_id: str) -> str:
     return teammate_id.replace("-", "").lower()
 
@@ -129,7 +134,13 @@ def _named(pools: list[list[Teammate]], value: str, claimants) -> list[Teammate]
     def by_handle(pool: list[Teammate]) -> list[Teammate]:
         if named_by is not None:
             return [t for t in pool if t.id in named_by]
-        return [t for t in pool if t.handle and t.handle.casefold() == token.casefold()]
+        # The handle they show, or their whole name run together with
+        # hyphens, which `claimants` accepts too (CHT-2486).
+        wanted = token.casefold()
+        if not wanted:
+            return []
+        return [t for t in pool if (t.handle or "").casefold() == wanted] \
+            or [t for t in pool if folded_handle(t.name) == wanted]
 
     if value.startswith("@"):
         # Typed as a handle: whoever has that handle, here or away, before
