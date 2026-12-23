@@ -192,6 +192,8 @@ async def db(tmp_path, schema_template):
     signup_claim_service.signup_mails_by_ip.clear()
     signup_claim_service._last_logged.clear()
     signup_claim_service.signups_by_ip.clear()
+    from app.services import sign_in_limits
+    sign_in_limits.reset()
     for name in _PUSH_LOGGERS:
         logging.getLogger(name).addHandler(_push_error_handler)
 
