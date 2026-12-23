@@ -15,6 +15,7 @@ import { getCurrentProject } from './state.js';
 import { registerActions } from './event-delegation.js';
 
 let paces = [];
+let endTimer = null;
 
 const when = (iso) => new Date(iso).toLocaleString(undefined, {
     weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
@@ -34,6 +35,14 @@ export async function loadPace() {
 }
 
 function renderPace() {
+    clearTimeout(endTimer);
+    paces = paces.filter(p => new Date(p.until) > new Date());
+    if (paces.length) {
+        // One that ends can bring back another, so ask again. A timer
+        // cannot wait longer than 24 days; then it just asks early.
+        const next = Math.min(...paces.map(p => new Date(p.until))) - Date.now();
+        endTimer = setTimeout(loadPace, Math.min(next, 2 ** 31 - 1));
+    }
     const container = document.getElementById('dashboard-pace');
     if (!container) return;
     container.innerHTML = paces.filter(p => !p.covered).map(p => `
@@ -52,7 +61,7 @@ function renderSaid() {
                 <div>
                     <strong>${escapeHtml(scopeName(p))}</strong> “${escapeHtml(p.words)}”
                     <span class="form-hint">Until ${escapeHtml(when(p.until))}${
-                        p.passed_on_by_name ? `, passed on by ${escapeHtml(p.passed_on_by_name)}` : ''}${
+                        p.passed_on ? `, passed on by ${escapeHtml(p.passed_on_by_name || 'an agent')}` : ''}${
                         p.covered ? '. Waiting: the pace for everything was said later' : ''}</span>
                 </div>
                 <button type="button" class="btn btn-secondary btn-sm" data-action="clear-pace"
@@ -82,7 +91,6 @@ export async function showPaceModal(projectId = getCurrentProject() || '') {
         showApiError('load the pace', e);
         return;
     }
-    renderPace();
     const resets = quota?.resets_at && new Date(quota.resets_at) > new Date() ? quota.resets_at : null;
     document.getElementById('modal-title').textContent = 'Pace';
     document.getElementById('modal-content').innerHTML = `
@@ -98,7 +106,7 @@ export async function showPaceModal(projectId = getCurrentProject() || '') {
                 <label for="pace-project">For</label>
                 <select id="pace-project">
                     <option value="">Everything</option>
-                    ${getProjects().map(p => `<option value="${escapeAttr(p.id)}"${p.id === projectId ? ' selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+                    ${projectOptions(projectId)}
                 </select>
             </div>
             <div class="form-group">
@@ -115,7 +123,24 @@ export async function showPaceModal(projectId = getCurrentProject() || '') {
             ${quotaSentence(quota)}
             <button type="submit" class="btn btn-primary">Set pace</button>
         </form>`;
+    // Focus returns here on closing; a pace's own row may be gone by then.
+    document.getElementById('pace-btn')?.focus();
     showModal();
+}
+
+/**
+ * The projects to choose from. The list is only this team's, and may not
+ * have loaded; without its option the select would mean everything.
+ */
+function projectOptions(projectId) {
+    const projects = getProjects().map(p => ({ id: p.id, name: p.name }));
+    if (projectId && !projects.some(p => p.id === projectId)) {
+        const said = paces.find(p => p.project_id === projectId);
+        projects.push({ id: projectId, name: said?.project_key || 'The current project' });
+    }
+    return projects.map(p =>
+        `<option value="${escapeAttr(p.id)}"${p.id === projectId ? ' selected' : ''}>${escapeHtml(p.name)}</option>`
+    ).join('');
 }
 
 /** When the chosen end is, as ISO 8601; null leaves it to the server (the reset). */

@@ -23,7 +23,9 @@ class OxydePace(Model):
     words: str = Field()
     until: DateTimeUTC = Field()
     said_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
-    # The agent that passed the words on; None when the person said them here.
+    # Whether an agent passed the words on, and which. The flag stays when
+    # the agent is deleted.
+    passed_on: bool = Field(default=False)
     passed_on_by: OxydeUser | None = Field(default=None, db_on_delete="SET NULL")
 
     class Meta:

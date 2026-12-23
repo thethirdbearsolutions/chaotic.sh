@@ -13,18 +13,18 @@ vi.mock('./state.js', () => ({ getCurrentProject: vi.fn(() => 'p1') }));
 vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn() }));
 
 import { api } from './api.js';
-import { closeModal, showApiError, showToast } from './ui.js';
+import { closeModal, showApiError, showModal, showToast } from './ui.js';
 import { registerActions } from './event-delegation.js';
 import { clearPace, loadPace, showPaceModal } from './pace.js';
 
 const actions = registerActions.mock.calls[0][0];
 const GENERAL = {
     project_id: null, project_key: null, words: 'full <i>steam</i>', until: '2027-03-14T23:00:00Z',
-    passed_on_by_name: null, covered: false,
+    passed_on: false, passed_on_by_name: null, covered: false,
 };
 const ENG = {
     project_id: 'p1', project_key: 'ENG', words: '30% a day', until: '2027-03-14T23:00:00Z',
-    passed_on_by_name: 'Quill', covered: true,
+    passed_on: true, passed_on_by_name: 'Quill', covered: true,
 };
 const $ = (id) => document.getElementById(id);
 
@@ -63,7 +63,34 @@ describe('on Home', () => {
     });
 });
 
+describe('when one ends', () => {
+    it('goes from Home and asks what counts now', async () => {
+        await loadPace();
+        api.getPace.mockResolvedValue({ paces: [] });
+        await vi.advanceTimersByTimeAsync(new Date(GENERAL.until) - Date.now());
+        expect(api.getPace).toHaveBeenCalledTimes(2);
+        expect($('dashboard-pace').children).toHaveLength(0);
+    });
+});
+
 describe('the dialog', () => {
+    it("keeps a project that is not in this team's list", async () => {
+        api.getPace.mockResolvedValue({ paces: [{ ...ENG, project_id: 'p9', project_key: 'OTH' }] });
+        await showPaceModal('p9');
+        expect($('pace-project').value).toBe('p9');
+        expect($('pace-project').selectedOptions[0].textContent).toBe('OTH');
+        await showPaceModal('p8');
+        expect($('pace-project').value).toBe('p8');
+    });
+
+    it('returns the focus to the Pace button', async () => {
+        document.body.insertAdjacentHTML('beforeend', '<button id="pace-btn"></button>');
+        let focused;
+        showModal.mockImplementationOnce(() => { focused = document.activeElement.id; });
+        await showPaceModal();
+        expect(focused).toBe('pace-btn');
+    });
+
     it('lists what is set, picks the current project and offers the reset', async () => {
         await showPaceModal();
         const text = $('modal-content').textContent;

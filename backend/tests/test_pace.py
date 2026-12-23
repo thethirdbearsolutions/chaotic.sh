@@ -14,7 +14,8 @@ from app.services.agent_service import AgentService
 from app.services.pace_service import PaceService
 from app.services.quota_service import QuotaService, describe
 from .mcp_principal import acting_as
-from .test_quota import RAN_OUT, TestAWeekThatRunsOut, _at, _rows
+from . import test_quota
+from .test_quota import RAN_OUT, _at, _rows
 from .test_ready_and_leases import _make_issue
 
 pytestmark = pytest.mark.asyncio
@@ -84,7 +85,7 @@ class TestWhatASessionReads:
         assert "steam" in await _line(test_user, other_project)
         # Asked about no project in particular: both, each saying where.
         line = await _line(test_user)
-        assert line.index("for everything") < line.index(f"for {test_project.key}")
+        assert f"wish for everything except {test_project.key}," in line and f"wish for {test_project.key}," in line
 
     async def test_saying_it_again_replaces_it(self, test_user, test_project):
         await _say(test_user, "steady", test_project)
@@ -116,7 +117,7 @@ class TestBesideTheQuota:
         assert '"30% a day". Elsewhere, go by the quota. Week\'s quota' in await _line(test_user)
 
     async def test_running_out_is_still_said_without_telling_anyone_to_stop(self):
-        rows = _rows(RAN_OUT, *TestAWeekThatRunsOut.readings[:3])
+        rows = _rows(RAN_OUT, *test_quota.TestAWeekThatRunsOut.readings[:3])
         line = describe(rows, rows[-1].read_at, wished=True).line
         assert "it runs out about Sun 7 Mar 09:03 UTC" in line and "push work as you go" in line
         assert "finish what's in hand" not in line
@@ -166,7 +167,28 @@ class TestWhose:
         await _say(test_user, "secret plans", other_project)
         said = await _say(scoped, "full steam ahead", at=1)
         assert "OTH" not in str(said) and "secret" not in str(said)
+        assert "projects this agent cannot see" in said.note
         assert "secret" not in await _line(scoped)
+
+    async def test_only_the_person_is_told_which_agent(self, test_user, test_team, test_project):
+        from app.oxyde_models.user import OxydeUser
+
+        agent, other = await _agent(test_user, test_team), await _agent(test_user, test_team, name="Scout")
+        await _say(agent, "steady", test_project)
+        for reader, name in ((test_user, "Quill"), (agent, "Quill"), (other, None)):
+            (pace,) = await PaceService().current(reader, NOW)
+            assert (pace.passed_on, pace.passed_on_by_name) == (True, name)
+        assert "(passed on by an agent; a wish, not measured)" in await _line(other, test_project)
+        await OxydeUser.objects.filter(id=agent.id).delete()
+        (pace,) = await PaceService().current(test_user, NOW)
+        assert (pace.passed_on, pace.passed_on_by_name) == (True, None)
+
+    async def test_it_goes_with_its_project(self, test_user, other_project):
+        from app.oxyde_models.project import OxydeProject
+
+        await _say(test_user, "steady", other_project)
+        await OxydeProject.objects.filter(id=other_project.id).delete()
+        assert await OxydePace.objects.count() == 0
 
 
 class TestTheRoutes:
@@ -186,6 +208,10 @@ class TestTheRoutes:
         assert [p["project_key"] for p in left] == [test_project.key]
         left = await client.delete(URL, headers=auth_headers, params={"project_id": test_project.id})
         assert left.json()["paces"] == []
+
+    async def test_an_end_it_cannot_read_says_what_it_can(self, client, auth_headers):
+        r = await client.put(URL, headers=auth_headers, json={"words": "go", "until": "soon"})
+        assert r.status_code == 422 and "8h, 3d or 1w" in r.text
 
     async def test_it_ends_at_the_reset_unless_told_otherwise(self, client, auth_headers):
         r = await client.put(URL, headers=auth_headers, json={"words": "go"})

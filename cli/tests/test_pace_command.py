@@ -6,9 +6,9 @@ import pytest
 
 SAID = {"note": "ENG goes by this instead.", "paces": [
     {"project_id": None, "project_key": None, "words": "full steam ahead", "until": "2027-03-14T23:00:00Z",
-     "said_at": "2027-03-10T12:00:00Z", "passed_on_by_name": None, "covered": False},
+     "said_at": "2027-03-10T12:00:00Z", "passed_on": False, "passed_on_by_name": None, "covered": False},
     {"project_id": "p1", "project_key": "ENG", "words": "30% a day [bold]", "until": "2027-03-14T23:00:00Z",
-     "said_at": "2027-03-10T11:00:00Z", "passed_on_by_name": "Quill", "covered": True},
+     "said_at": "2027-03-10T11:00:00Z", "passed_on": True, "passed_on_by_name": "Quill", "covered": True},
 ]}
 
 

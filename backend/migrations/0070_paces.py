@@ -69,6 +69,19 @@ def upgrade(ctx):
                 'decimal_places': None
             },
             {
+                'name': 'passed_on',
+                'python_type': 'bool',
+                'db_type': None,
+                'nullable': False,
+                'primary_key': False,
+                'unique': False,
+                'default': '0',
+                'auto_increment': False,
+                'max_length': None,
+                'max_digits': None,
+                'decimal_places': None
+            },
+            {
                 'name': 'user_id',
                 'python_type': 'str',
                 'db_type': None,

@@ -16451,6 +16451,11 @@
             "format": "date-time",
             "title": "Said At"
           },
+          "passed_on": {
+            "type": "boolean",
+            "title": "Passed On",
+            "default": false
+          },
           "passed_on_by_name": {
             "anyOf": [
               {

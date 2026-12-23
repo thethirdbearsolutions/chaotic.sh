@@ -26,11 +26,11 @@ def register(cli):
     @click.option("--project", "project", metavar="KEY", help="The project it is for (ID, key, or name).")
     @click.option("--all-projects", is_flag=True, help="It is for everything you have work in.")
     @click.option("--until", default=None, metavar="WHEN",
-                  help="When it ends: 8h, 3d, 1w, or ISO 8601 (UTC if it names no zone; a bare date: its first "
+                  help="When it ends: 30m, 8h, 3d, 1w, or ISO 8601 (UTC if it names no zone; a bare date: its first "
                        "moment). Default: when the week's quota resets, if a reading has said when.")
     @click.option("--clear", is_flag=True, help="Take back the one for --project, or for everything.")
     @_main().json_option
-    @_main().require_team
+    @_main().require_auth
     @_main().handle_error
     def pace(words, project, all_projects, until, clear):
         """Say how fast you want work to go, in your own words. Without
@@ -59,7 +59,7 @@ def register(cli):
             raise click.UsageError("--until goes with WORDS, not with --clear.")
         if bool(project) == all_projects:
             raise click.UsageError("Say what it is for: --project KEY or --all-projects.")
-        project_id = m.resolve_project_id(project) if project else None
+        project_id = m.require_team(m.resolve_project_id)(project) if project else None
         _show(m.client.clear_pace(project_id) if clear else m.client.set_pace(words, project_id, until))
 
     def _show(said):
@@ -70,7 +70,7 @@ def register(cli):
         if not said["paces"]:
             console.print('No pace is set. Say one with: chaotic pace "30% of my usage per day" --project ENG')
         for pace in said["paces"]:
-            by = f", passed on by {pace['passed_on_by_name']}" if pace.get("passed_on_by_name") else ""
+            by = f", passed on by {pace['passed_on_by_name'] or 'an agent'}" if pace["passed_on"] else ""
             waits = "; the pace for everything was said later and counts until it ends" if pace["covered"] else ""
             console.print(esc(
                 f'{pace["project_key"] or "Everything"}: "{pace["words"]}" until {_local(pace["until"])}{by}{waits}'

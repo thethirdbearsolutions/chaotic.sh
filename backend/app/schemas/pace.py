@@ -2,12 +2,12 @@
 import re
 from datetime import datetime, timedelta, timezone
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.utils.datetimes import DateTimeUTC, ensure_utc
 
-_LENGTH = re.compile(r"(\d{1,4})\s*([hdw])", re.IGNORECASE)
-_UNIT = {"h": timedelta(hours=1), "d": timedelta(days=1), "w": timedelta(weeks=1)}
+_LENGTH = re.compile(r"(\d{1,4})\s*([mhdw])", re.IGNORECASE)
+_UNIT = {"m": timedelta(minutes=1), "h": timedelta(hours=1), "d": timedelta(days=1), "w": timedelta(weeks=1)}
 
 
 class PaceSet(BaseModel):
@@ -33,12 +33,15 @@ class PaceSet(BaseModel):
             raise ValueError("say the pace in a few words")
         return v
 
-    @field_validator("until", mode="before")
+    @field_validator("until", mode="wrap")
     @classmethod
-    def _length_from_now(cls, v):
+    def _length_from_now(cls, v, parse):
         if isinstance(v, str) and (length := _LENGTH.fullmatch(v.strip())):
             return datetime.now(timezone.utc) + int(length[1]) * _UNIT[length[2].lower()]
-        return v
+        try:
+            return parse(v)
+        except ValidationError:
+            raise ValueError("say when it ends as a length such as 8h, 3d or 1w, or as an ISO 8601 time") from None
 
     @field_validator("until")
     @classmethod
@@ -55,7 +58,9 @@ class PaceResponse(BaseModel):
     words: str
     until: DateTimeUTC
     said_at: DateTimeUTC
-    # The agent that passed it on; null when the person said it themselves.
+    # An agent passed it on; false when the person said it themselves.
+    passed_on: bool = False
+    # Which agent. Only the person, and that agent, are told; null once it is deleted.
     passed_on_by_name: str | None = None
     # A pace for everything was said later and counts here until it ends.
     covered: bool = False

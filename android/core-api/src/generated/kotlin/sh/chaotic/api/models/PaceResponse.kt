@@ -41,6 +41,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param saidAt 
  * @param projectId 
  * @param projectKey 
+ * @param passedOn 
  * @param passedOnByName 
  * @param covered 
  */
@@ -62,6 +63,9 @@ data class PaceResponse (
 
     @SerialName(value = "project_key")
     val projectKey: kotlin.String? = null,
+
+    @SerialName(value = "passed_on")
+    val passedOn: kotlin.Boolean? = false,
 
     @SerialName(value = "passed_on_by_name")
     val passedOnByName: kotlin.String? = null,

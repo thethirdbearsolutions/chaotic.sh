@@ -26,6 +26,7 @@ class OxydePace(Model):
     words: str
     until: datetime
     said_at: datetime
+    passed_on: bool
     passed_on_by: OxydeUser | None
     user_id: str | None
     project_id: str | None
@@ -51,6 +52,9 @@ class OxydePaceQuery(Query[OxydePace]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        passed_on: bool | None = None,
+        passed_on__in: list[bool] | None = None,
+        passed_on__isnull: bool | None = None,
         passed_on_by: OxydeUser | None = None,
         passed_on_by__in: list[OxydeUser] | None = None,
         passed_on_by__isnull: bool | None = None,
@@ -141,6 +145,9 @@ class OxydePaceQuery(Query[OxydePace]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        passed_on: bool | None = None,
+        passed_on__in: list[bool] | None = None,
+        passed_on__isnull: bool | None = None,
         passed_on_by: OxydeUser | None = None,
         passed_on_by__in: list[OxydeUser] | None = None,
         passed_on_by__isnull: bool | None = None,
@@ -218,7 +225,7 @@ class OxydePaceQuery(Query[OxydePace]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["id", "-id", "passed_on_by", "-passed_on_by", "passed_on_by_id", "-passed_on_by_id", "project", "-project", "project_id", "-project_id", "said_at", "-said_at", "until", "-until", "user", "-user", "user_id", "-user_id", "words", "-words"]) -> "OxydePaceQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["id", "-id", "passed_on", "-passed_on", "passed_on_by", "-passed_on_by", "passed_on_by_id", "-passed_on_by_id", "project", "-project", "project_id", "-project_id", "said_at", "-said_at", "until", "-until", "user", "-user", "user_id", "-user_id", "words", "-words"]) -> "OxydePaceQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -234,7 +241,7 @@ class OxydePaceQuery(Query[OxydePace]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["id", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> "OxydePaceQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["id", "passed_on", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> "OxydePaceQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -258,7 +265,7 @@ class OxydePaceQuery(Query[OxydePace]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["id", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> "OxydePaceQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["id", "passed_on", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> "OxydePaceQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -266,11 +273,11 @@ class OxydePaceQuery(Query[OxydePace]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["id", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> "OxydePaceQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["id", "passed_on", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> "OxydePaceQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["id", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"], flat: bool = False) -> "OxydePaceQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["id", "passed_on", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"], flat: bool = False) -> "OxydePaceQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -404,6 +411,9 @@ class OxydePaceManager(QueryManager[OxydePace]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        passed_on: bool | None = None,
+        passed_on__in: list[bool] | None = None,
+        passed_on__isnull: bool | None = None,
         passed_on_by: OxydeUser | None = None,
         passed_on_by__in: list[OxydeUser] | None = None,
         passed_on_by__isnull: bool | None = None,
@@ -494,6 +504,9 @@ class OxydePaceManager(QueryManager[OxydePace]):
         id__iexact: str | None = None,
         id__in: list[str] | None = None,
         id__isnull: bool | None = None,
+        passed_on: bool | None = None,
+        passed_on__in: list[bool] | None = None,
+        passed_on__isnull: bool | None = None,
         passed_on_by: OxydeUser | None = None,
         passed_on_by__in: list[OxydeUser] | None = None,
         passed_on_by__isnull: bool | None = None,
@@ -571,11 +584,11 @@ class OxydePaceManager(QueryManager[OxydePace]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["id", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> OxydePaceQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["id", "passed_on", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"]) -> OxydePaceQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["id", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"], flat: bool = False) -> OxydePaceQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["id", "passed_on", "passed_on_by", "passed_on_by_id", "project", "project_id", "said_at", "until", "user", "user_id", "words"], flat: bool = False) -> OxydePaceQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -727,6 +740,7 @@ class OxydePaceManager(QueryManager[OxydePace]):
         client: Any | None = None,
         using: str | None = None,
         id: str | None = None,
+        passed_on: bool | None = None,
         passed_on_by: OxydeUser | None = None,
         passed_on_by_id: str | None = None,
         project: OxydeProject | None = None,
