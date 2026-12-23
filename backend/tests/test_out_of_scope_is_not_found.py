@@ -1239,6 +1239,8 @@ MCP_NOT_ROW_KEYED = {
     **{("profile_update", a): _MCP_VALUE for a in ("name", "avatar_url", "pronouns", "tagline", "bio")},
     **{("profile_update", a): "the caller's own picture the tool uploads or removes (CHT-2045), names no row"
        for a in ("photo_path", "photo_base64", "remove_photo")},
+    **{("quota_report", a): "a number about the caller's own owner's account (CHT-2371), names no row"
+       for a in ("used_percent", "resets_at", "free_reset_until")},
 }
 
 # MCP_PROBES entries, keyed (tool, placeholder, argument), that succeed

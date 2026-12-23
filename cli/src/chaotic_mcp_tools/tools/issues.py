@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Annotated
 
@@ -37,6 +38,7 @@ from ..errors import (
     backend_error_payload,
 )
 from ..estimates import off_scale_warning
+from ..quota import ASK_AGENT, quota_line
 from ..ready import count_wheres, nothing_ready_message, todo_only
 from ..shapes import (
     COMPACT_ISSUE_FIELDS,
@@ -759,6 +761,12 @@ async def issue_attach(
     return {**attachment, "markdown": attachment_markdown(attachment)}
 
 
+ALREADY_ASSIGNED = (
+    "The ticket was already assigned to them, so the assignment did not notify them. "
+    "If they need to see this comment, @mention them."
+)
+
+
 async def issue_comment(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
@@ -790,6 +798,14 @@ async def issue_comment(
     posted: if the assignment is refused, nothing is posted (and any
     files are removed again), so the call can be retried without a
     duplicate comment.
+
+    This is also how to ask a person to decide something. When it gives
+    them the ticket, the web app shows them this comment at the top of
+    it until they reply, with a button that answers and hands the ticket
+    back. So make it stand alone: what you need, what you recommend, and
+    what happens if they agree. Keep the background in the description.
+    A ticket that was theirs already shows no question and notifies
+    nobody: `warnings` says so, and an @mention reaches them.
     """
     iss = await backend.get_issue(identifier)
     # Resolve the assignee before posting, so a name that resolves to
@@ -871,6 +887,10 @@ async def issue_comment(
         comment = {k: v for k, v in comment.items() if k != "warnings"}
     if uploaded:
         comment = {**comment, "attachments": uploaded}
+    # Assigning it to whoever holds it changes nothing, so nobody is told
+    # (CHT-2146). Not worth saying about yourself.
+    if assign_to and iss.get("assignee_id") == assignee_id != comment.get("author_id"):
+        comment = {**comment, "warnings": [*(comment.get("warnings") or []), ALREADY_ASSIGNED]}
     return comment
 
 
@@ -899,6 +919,10 @@ async def issue_start(
 
     Equivalent to `chaotic issue start` (itself an alias for `issue
     claim`). Re-claiming a ticket you already hold extends the lease.
+
+    `quota`, when present, says how your owner's weekly AI quota stands.
+    It never blocks: carry on with this ticket and let it decide what you
+    start after it.
     """
     iss = await backend.get_issue(identifier)
 
@@ -908,7 +932,22 @@ async def issue_start(
     fields = {"assignee_id": await backend.me_id(), "status": "in_progress"}
     if lease_seconds is not None:
         fields["lease_seconds"] = int(lease_seconds)
-    return await backend.update_issue(iss["id"], **fields)
+    started = await backend.update_issue(iss["id"], **fields)
+    return {**started, **await _quota(backend)}
+
+
+async def _quota(backend: Backend) -> dict:
+    """The ``quota`` key issue_start and issue_ready add (CHT-2371).
+    Nothing when no reading is known or it cannot be had: it only informs,
+    so it must not fail the call it rides on."""
+    try:
+        line = quota_line(await backend.get_quota(), ASK_AGENT)
+    except (BackendError, TransportError):  # an older server, or a lost answer
+        return {}
+    except Exception:  # noqa: BLE001 - the ticket is already claimed, or the list already made
+        logging.getLogger(__name__).exception("The weekly quota could not be read")
+        return {}
+    return {"quota": line} if line else {}
 
 
 async def issue_ready(
@@ -954,6 +993,10 @@ async def issue_ready(
     Scope is never widened silently: with no `project` and no current
     project this refuses and says so, rather than answering with the
     whole team's work. Pass `all_projects=true` to ask for that.
+
+    `quota`, when present, says how your owner's weekly AI quota stands:
+    weigh it before you pick up more. When it asks for a fresh reading,
+    see quota_report.
     """
     if mine and include_assigned:
         raise ToolInputError("Pass either `mine` or `include_assigned`, not both.")
@@ -981,6 +1024,7 @@ async def issue_ready(
         result.update(await _nothing_ready(
             backend, project_id, team_id, mine=mine, include_assigned=include_assigned,
         ))
+    result.update(await _quota(backend))
     return result
 
 
