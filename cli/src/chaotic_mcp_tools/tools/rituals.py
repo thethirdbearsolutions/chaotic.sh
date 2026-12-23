@@ -172,10 +172,12 @@ async def ritual_list(
 
     `conditions` limit a ticket ritual to the tickets that match, e.g.
     {"estimate__gte": 3}. Keys are field__operator (fields estimate,
-    priority, issue_type, status, labels; operators eq, in, gte, lte,
-    contains, isnull) and all must hold. A ticket with no estimate fails
-    estimate__gte and estimate__lte. No tool creates or edits a ritual: use
-    the CLI, `chaotic ritual create` / `ritual update`.
+    priority, issue_type, status, labels; operators eq, in (a list),
+    gte/lte (estimate only), contains (labels), isnull) and all must hold. A
+    ticket with no estimate fails estimate__gte/lte, so "big or unestimated"
+    takes a second ritual on {"estimate__isnull": true}. No tool creates or
+    edits a ritual: use the CLI, `chaotic ritual create` / `ritual update
+    --conditions`.
     """
     project_id, _ = await backend.resolve_project(project, team)
     rituals = await backend.list_rituals(project_id, include_inactive=include_inactive)
@@ -218,7 +220,7 @@ async def ritual_attest(
     """Attest a ritual: confirm you did the thing it asks about.
 
     Pass `identifier` for a ticket's close or claim ritual; omit it for a
-    sprint ritual. By approval_mode (see ritual_pending):
+    sprint ritual. By approval_mode (see ritual_list):
 
     - `auto`: attesting clears it.
     - `review`: attesting asks a human to approve it, so don't wait for a

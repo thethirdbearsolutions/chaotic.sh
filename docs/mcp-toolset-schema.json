@@ -554,7 +554,7 @@
               }
             ],
             "default": null,
-            "description": "An image or PDF on the machine a local `chaotic mcp` server runs on, not hidden or in a hidden directory. The hosted server can't read files: send content_base64.",
+            "description": "An image or PDF on the machine a local `chaotic mcp` server runs on, not hidden or in a hidden directory other than .claude/worktrees/. The hosted server can't read files: send content_base64.",
             "title": "Path"
           }
         },
@@ -643,7 +643,7 @@
                   }
                 ],
                 "default": null,
-                "description": "An image or PDF on the machine a local `chaotic mcp` server runs on, not hidden or in a hidden directory. The hosted server can't read files: send content_base64.",
+                "description": "An image or PDF on the machine a local `chaotic mcp` server runs on, not hidden or in a hidden directory other than .claude/worktrees/. The hosted server can't read files: send content_base64.",
                 "title": "Path"
               }
             },
@@ -1091,7 +1091,7 @@
       }
     },
     "issue_ready": {
-      "description": "List issues that are open, unblocked, and unclaimed: what you can start now.\nUse this, not issue_list, to choose work.\n\nBacklog and todo, or only todo where the project's `ready_statuses` is\n`todo`. There an empty list comes with a `message` and `backlog_count`:\nreport that rather than picking from the backlog yourself. Leaves out\nissues with a `never_ready_labels` label (see project_list): don't take\nthe label off yourself. Urgent first, then oldest.\n\nUnassigned by default. `mine` is your own assigned, not-started work.\n`include_assigned` adds everyone's, which may be assigned on purpose.\n`lapsed` lists only those whose holder let the claim run out. They may\ncome back, so prefer unassigned work, and read the comments before you\ntake one over.\n\nWith no `project` and no current project this refuses rather than answer\nfor the whole team; all_projects=true asks for that.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands: weigh it before you\npick up more, the wish before the numbers. quota_report gives a fresh\nreading; pace_set passes on a new wish.",
+      "description": "List issues that are open, unblocked, and unclaimed: what you can start now.\nUse this, not issue_list, to choose work.\n\nBacklog and todo, or only todo where the project's `ready_statuses` is\n`todo`. There an empty list comes with a `message` and `backlog_count`:\nreport that rather than picking from the backlog yourself. Leaves out\nissues with a `never_ready_labels` label (see project_list): don't take\nthe label off yourself. Urgent first, then oldest.\n\nUnassigned by default. `mine` is your own assigned, not-started work.\n`include_assigned` adds everyone's, which may be assigned on purpose.\n`lapsed` lists only those whose holder let the claim run out. They may\ncome back, so prefer unassigned work, and read the comments before you\ntake one over.\n\nWith no `project` and no current project this refuses rather than answer\nfor the whole team; all_projects=true asks for that.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands: weigh it before you\npick up more, the wish before the numbers. If it asks for a fresh\nreading, report one with quota_report; pace_set passes on a new wish.",
       "inputSchema": {
         "properties": {
           "all_projects": {
@@ -1151,7 +1151,7 @@
       }
     },
     "issue_relations": {
-      "description": "Show an issue's relations: what it blocks, what blocks it, duplicates, and related work.\n\nWorth calling before issue_start: issue_view does not report blockers.\nEach relation_type reads from this issue's side (`blocked_by`), and each\nrow's `id` is what issue_unblock takes.",
+      "description": "Show an issue's relations: what it blocks, what blocks it, duplicates, and related work.\n\nWorth calling before issue_start: issue_view does not report blockers.\n`blocked_by` rows block this issue. A `duplicates` row with `direction`\n\"incoming\" means the other issue is the duplicate of this one. Each\nrow's `id` is what issue_unblock takes.",
       "inputSchema": {
         "properties": {
           "identifier": {
@@ -1217,7 +1217,7 @@
       }
     },
     "issue_start": {
-      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nRefused while the issue has one of its project's `never_ready_labels`\n(see project_list): don't take the label off yourself to get past this.\nRefused too, where the project's `ready_statuses` is `todo`, while the\nissue is in the backlog: nobody has chosen it. Moving it to todo chooses\nit, so do that only for a ticket you were asked to work on. Claiming a ticket you already hold extends the lease.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands. Carry on with this\nticket; let it decide what you start next, the wish before the numbers.\nNothing measures whether it is kept, so don't report that it is.",
+      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nRefused while the issue has one of its project's `never_ready_labels`\n(see project_list): don't take the label off yourself to get past this.\nRefused too, where the project's `ready_statuses` is `todo`, while the\nissue is in the backlog: nobody has chosen it. Moving it to todo chooses\nit, so do that only for a ticket you were asked to work on.\n\nClaiming a ticket you already hold extends the lease.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands. Carry on with this\nticket; let it decide what you start next, the wish before the numbers.\nNothing measures whether it is kept, so don't report that it is.",
       "inputSchema": {
         "properties": {
           "attest": {
@@ -1871,7 +1871,7 @@
       }
     },
     "ritual_attest": {
-      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_pending):\n\n- `auto`: attesting clears it.\n- `review`: attesting asks a human to approve it, so don't wait for a\n  sign-off first; write an honest note.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.",
+      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_list):\n\n- `auto`: attesting clears it.\n- `review`: attesting asks a human to approve it, so don't wait for a\n  sign-off first; write an honest note.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.",
       "inputSchema": {
         "properties": {
           "document": {
@@ -2035,7 +2035,7 @@
       }
     },
     "ritual_list": {
-      "description": "List a project's rituals: name, trigger, prompt, approval mode and conditions.\n\n`ticket_close` and `ticket_claim` rituals gate a ticket; the others gate\nthe sprint.\n\n`conditions` limit a ticket ritual to the tickets that match, e.g.\n{\"estimate__gte\": 3}. Keys are field__operator (fields estimate,\npriority, issue_type, status, labels; operators eq, in, gte, lte,\ncontains, isnull) and all must hold. A ticket with no estimate fails\nestimate__gte and estimate__lte. No tool creates or edits a ritual: use\nthe CLI, `chaotic ritual create` / `ritual update`.",
+      "description": "List a project's rituals: name, trigger, prompt, approval mode and conditions.\n\n`ticket_close` and `ticket_claim` rituals gate a ticket; the others gate\nthe sprint.\n\n`conditions` limit a ticket ritual to the tickets that match, e.g.\n{\"estimate__gte\": 3}. Keys are field__operator (fields estimate,\npriority, issue_type, status, labels; operators eq, in (a list),\ngte/lte (estimate only), contains (labels), isnull) and all must hold. A\nticket with no estimate fails estimate__gte/lte, so \"big or unestimated\"\ntakes a second ritual on {\"estimate__isnull\": true}. No tool creates or\nedits a ritual: use the CLI, `chaotic ritual create` / `ritual update\n--conditions`.",
       "inputSchema": {
         "properties": {
           "include_inactive": {
@@ -2140,7 +2140,7 @@
       }
     },
     "server_info": {
-      "description": "Which server this is, and whether your tools match it.\n\nCall it when a field looks stale or a tool is missing. Compare\n`mcp_tool_count` with `client_tool_count` and with the number of Chaotic\ntools you were given: a mismatch means a client cached an older toolset\nand must reconnect. The fingerprint changes when any tool's shape does.\n`git_sha` is what is deployed; `git_dirty` true means with uncommitted\nedits. A null field: the server predates it or could not compute it.\n\nWhen `web_base_url_is_local` is true, links to issues and documents open\nonly on the server's own machine: don't send them to people elsewhere.\n\n`last_auto_upgrade` is how the server's own last upgrade went, with a\n`reason` unless all went well.",
+      "description": "Which server this is, and whether your tools match it.\n\nCall it when a field looks stale or a tool is missing. Compare\n`mcp_tool_count` with `client_tool_count` and with the number of Chaotic\ntools you were given: a mismatch means a client cached an older toolset\nand must reconnect. The fingerprint changes when any tool's shape does.\n`git_sha` is what is deployed; `git_dirty` true means with uncommitted\nedits. A null field: the server predates it or could not compute it.\n\nWhen `web_base_url_is_local` is true, links to issues and documents open\nonly on the server's own machine: don't send them to people elsewhere.\n\n`last_auto_upgrade` is where the server's own latest upgrade stands\n(null: it has made none): `outcome` is waiting, running, upgraded,\nnothing_new, held, skipped or failed, with a `reason` unless all is well.",
       "inputSchema": {
         "properties": {},
         "title": "server_infoArguments",

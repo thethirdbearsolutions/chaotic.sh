@@ -44,8 +44,9 @@ async def server_info(backend: Backend) -> dict:
     When `web_base_url_is_local` is true, links to issues and documents open
     only on the server's own machine: don't send them to people elsewhere.
 
-    `last_auto_upgrade` is how the server's own last upgrade went, with a
-    `reason` unless all went well.
+    `last_auto_upgrade` is where the server's own latest upgrade stands
+    (null: it has made none): `outcome` is waiting, running, upgraded,
+    nothing_new, held, skipped or failed, with a `reason` unless all is well.
     """
     from importlib.metadata import PackageNotFoundError, version
 

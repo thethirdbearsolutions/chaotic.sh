@@ -108,8 +108,8 @@ async def lean_wire(ctx, call_next):
     less what an agent learns nothing from (CHT-2492): indentation, schema
     titles, empty fields of a principal."""
     result = await call_next(ctx)
-    if ctx.method not in ("tools/list", "tools/call"):
-        return result
+    if result is None or ctx.method not in ("tools/list", "tools/call"):
+        return result  # None: a notification, which has no answer
     if isinstance(result, dict):
         sent = dict(result)
     else:

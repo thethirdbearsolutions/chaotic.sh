@@ -53,3 +53,7 @@ def test_a_schema_loses_titles_and_null_defaults_but_no_argument():
             "limit": {"type": "integer", "default": 50},
         },
     }
+
+
+def test_a_notification_has_no_answer():
+    assert send("tools/call", None) is None

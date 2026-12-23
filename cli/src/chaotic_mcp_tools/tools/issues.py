@@ -636,7 +636,7 @@ async def _resolve_new_assignee(backend: Backend, iss: dict, value: str) -> str 
 
 _PATH_DESC = (
     "An image or PDF on the machine a local `chaotic mcp` server runs on, not hidden or in "
-    "a hidden directory. The hosted server can't read files: send content_base64."
+    "a hidden directory other than .claude/worktrees/. The hosted server can't read files: send content_base64."
 )
 _BASE64_DESC = (
     "The file's bytes, base64-encoded, instead of path. The hosted server takes about 3 MiB "
@@ -886,7 +886,9 @@ async def issue_start(
     (see project_list): don't take the label off yourself to get past this.
     Refused too, where the project's `ready_statuses` is `todo`, while the
     issue is in the backlog: nobody has chosen it. Moving it to todo chooses
-    it, so do that only for a ticket you were asked to work on. Claiming a ticket you already hold extends the lease.
+    it, so do that only for a ticket you were asked to work on.
+
+    Claiming a ticket you already hold extends the lease.
 
     `quota`, when present, is how fast your owner wants work here to go, in
     their words, and how their weekly AI quota stands. Carry on with this
@@ -964,8 +966,8 @@ async def issue_ready(
 
     `quota`, when present, is how fast your owner wants work here to go, in
     their words, and how their weekly AI quota stands: weigh it before you
-    pick up more, the wish before the numbers. quota_report gives a fresh
-    reading; pace_set passes on a new wish.
+    pick up more, the wish before the numbers. If it asks for a fresh
+    reading, report one with quota_report; pace_set passes on a new wish.
     """
     if mine + include_assigned + lapsed > 1:
         raise ToolInputError("Pass only one of `mine`, `include_assigned` and `lapsed`.")
@@ -1072,7 +1074,8 @@ async def issue_relations(
     """Show an issue's relations: what it blocks, what blocks it, duplicates, and related work.
 
     Worth calling before issue_start: issue_view does not report blockers.
-    Each relation_type reads from this issue's side (`blocked_by`), and each
+    `blocked_by` rows block this issue. A `duplicates` row with `direction`
+    "incoming" means the other issue is the duplicate of this one. Each
     row's `id` is what issue_unblock takes.
     """
     iss = await backend.get_issue(identifier)
