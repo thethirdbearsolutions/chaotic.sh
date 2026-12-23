@@ -51,3 +51,8 @@ def test_a_whole_name_as_a_handle():
     assert find([bob], "@") == []
     other = Teammate(id="2", name="Someone", handle="bob-example")
     assert find([bob, other], "@bob-example") == [other]  # the handle shown wins
+
+
+def test_a_handle_is_the_one_the_server_makes():
+    from chaotic_mcp_tools.names import folded_handle
+    assert folded_handle("José  Díaz (Mac)") == "jose-diaz-mac"

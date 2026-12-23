@@ -341,6 +341,7 @@ def resolve_sprint_id(sprint_value: str, project_id: str) -> str:
 
     Raises ClickException on ambiguity or not found.
     """
+    sprint_value = sprint_value.strip()
     if sprint_value.lower() == "current":
         current = _client().get_current_sprint(project_id)
         return current["id"]
@@ -355,7 +356,7 @@ def resolve_sprint_id(sprint_value: str, project_id: str) -> str:
         return min(sprints, key=lambda s: s.get("created_at") or "")["id"]
 
     # Fetch all sprints for resolution
-    sprints = _client().get_sprints(project_id)
+    sprints = _client().get_sprints(project_id, limit=1000)
     return _found(lookup.find_sprint, sprints, sprint_value)["id"]
 
 

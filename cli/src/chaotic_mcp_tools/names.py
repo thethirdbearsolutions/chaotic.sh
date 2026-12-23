@@ -15,6 +15,7 @@ tells them apart.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -63,8 +64,10 @@ def fold_name(name: str | None) -> str:
 
 
 def folded_handle(name: str | None) -> str:
-    """"Bob Example" as a handle: "bob-example"."""
-    return "-".join(re.findall(r"[a-z0-9]+", fold_name(name)))
+    """"José Example" as a handle: "jose-example", as the server's
+    ``slugify`` makes it."""
+    plain = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    return "-".join(re.findall(r"[a-z0-9]+", plain.lower()))
 
 
 def _hex(teammate_id: str) -> str:

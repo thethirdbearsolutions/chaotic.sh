@@ -722,7 +722,7 @@ def resolve_project(identifier: str) -> dict:
     """
     identifier = identifier.strip()
     team_id = get_current_team()
-    projects = client.get_projects(team_id)
+    projects = client.get_projects(team_id, limit=1000)
 
     if not projects:
         raise click.ClickException(
@@ -1262,7 +1262,7 @@ def _run_quickstart_wizard():
     project_key = None
 
     try:
-        projects = client.get_projects(team_id)
+        projects = client.get_projects(team_id, limit=1000)
     except Exception:
         projects = []
 

@@ -312,7 +312,7 @@ class RestBackend:
             return key_project["id"], key_project["team_id"]
         # Else the team's only project, or the choice, as the HTTP /mcp
         # has it (CHT-2486).
-        projects = await self._call(self._client().get_projects, team_id) or []
+        projects = await self._call(self._client().get_projects, team_id, limit=1000) or []
         try:
             return lookup.default_project(projects)["id"], team_id
         except lookup.LookupFailed as e:
