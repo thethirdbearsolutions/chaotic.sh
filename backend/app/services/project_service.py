@@ -11,8 +11,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.services.sprint_service import SprintService
-from app.services.handle_changes import take_writer_lock
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.document import (
     OxydeDocument, OxydeDocumentComment, OxydeDocumentActivity,
     OxydeDocumentIssue, OxydeDocumentLabel,

@@ -40,7 +40,7 @@ from urllib.parse import urlencode, urlsplit
 
 from fastapi import status
 from oxyde import IntegrityError, execute_raw
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 
 from app.config import get_settings
 from app.enums import AgentKind, HolderVia, OAuthClientRegistration, TokenKind
@@ -62,7 +62,6 @@ from app.schemas.oauth import (
 )
 from app.services.agent_service import AgentService
 from app.services.oauth_client_service import OAuthClientService
-from app.services.handle_changes import take_writer_lock
 from app.services.registration_service import member_named, name_matches_member_detail
 from app.services.team_service import TeamService
 from app.services.token_service import TokenService, issuer, mcp_resource

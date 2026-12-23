@@ -306,6 +306,19 @@ def active() -> bool:
     return _current() is not None
 
 
+async def take_writer_lock() -> None:
+    """Say that what is read next must not change before it is written:
+    a check that a write depends on, two of which may not both pass.
+
+    It costs nothing. ``atomic()`` has held SQLite's writer lock since
+    before its first statement (CHT-1411), so every other writer has
+    either committed, and is seen here, or waits. Outside a transaction
+    there is no such lock, whatever the caller believes, so there it
+    raises (CHT-2479)."""
+    if not active():
+        raise RuntimeError("the writer lock is held only inside app.db.transactions.atomic() (CHT-2479)")
+
+
 async def on_commit(callback: Callback) -> None:
     """Run ``callback()`` after the current transaction commits, or now
     if there is none (module docstring)."""

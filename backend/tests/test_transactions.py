@@ -344,3 +344,15 @@ def test_app_never_opens_an_oxyde_transaction_directly():
             continue
         offenders += [f"{path.relative_to(app_dir)}: {use}" for use in _oxyde_transaction_uses(path.read_text())]
     assert not offenders, f"use app.db.transactions.atomic: {offenders}"
+
+
+async def test_the_writer_lock_can_only_be_claimed_inside_a_transaction(db):
+    """Outside one nothing holds it, and the caller would never know (CHT-2479)."""
+    from app.db.transactions import take_writer_lock
+
+    with pytest.raises(RuntimeError, match="only inside"):
+        await take_writer_lock()
+    async with atomic():
+        await take_writer_lock()
+        async with atomic():
+            await take_writer_lock()

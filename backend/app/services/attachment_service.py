@@ -64,7 +64,7 @@ from pathlib import Path
 from oxyde import execute_raw
 
 from app.config import get_settings
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.issue import OxydeIssue
 
@@ -602,7 +602,7 @@ class AttachmentService:
             async with atomic():
                 # The writer lock first, so the quota read and the insert
                 # are one step: two uploads at once cannot both fit.
-                await execute_raw("UPDATE attachments SET size = size WHERE 0", [])
+                await take_writer_lock()
                 await self.check_quota(project_id, staged.size)
                 # Into place before the row: a row whose blob failed to
                 # land would answer 410, a blob whose row rolled back is
@@ -687,7 +687,7 @@ class AttachmentService:
                 # The writer lock, as an upload takes it: no row can be
                 # added for these blobs, nor any of them re-dated by an
                 # upload's commit, until this transaction ends.
-                await execute_raw("UPDATE attachments SET size = size WHERE 0", [])
+                await take_writer_lock()
                 named = await self._referenced([sha for sha, _ in orphans])
                 for sha, path in orphans:
                     if sha in named:

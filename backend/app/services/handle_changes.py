@@ -61,19 +61,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from oxyde import execute_raw
-
+from app.db.transactions import take_writer_lock  # noqa: F401 -- app.api imports it from here
 from app.services.mention_handles import MentionDirectory, team_agents_ever, team_principals
 
 logger = logging.getLogger(__name__)
-
-
-async def take_writer_lock() -> None:
-    """SQLite's writer lock, as the first statement of the transaction a
-    watched write runs in: a concurrent rename waits rather than landing
-    between our snapshots. ``atomic()`` itself takes it since CHT-1411;
-    this says at the call that the reads below depend on it."""
-    await execute_raw("UPDATE inbox_entries SET title = title WHERE 0")
 
 
 @dataclass(frozen=True)

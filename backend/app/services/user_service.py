@@ -5,6 +5,7 @@ Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 import logging
 from datetime import datetime, timezone
 from oxyde import IntegrityError, execute_raw
+from app.db.transactions import take_writer_lock
 from app.oxyde_models.user import OxydeUser
 from app.schemas.user import UserCreate, UserUpdate
 from app.utils.email_address import fold_email
@@ -628,7 +629,7 @@ class UserService:
             # First statement: the writer lock, so nothing read below can
             # change before the writes (CHT-1411), and a second call sees
             # the first one's result.
-            await execute_raw("UPDATE team_members SET role = role WHERE 0")
+            await take_writer_lock()
             current = await OxydeUser.objects.get_or_none(id=user.id)
             if current is None or not current.is_active:
                 if current is not None:
@@ -692,7 +693,7 @@ class UserService:
             # waits, and then finds this account gone and is refused as the
             # last owner (CHT-1865). Taken before any read: a transaction
             # that has read cannot wait for the lock (CHT-1411).
-            await execute_raw("UPDATE team_members SET role = role WHERE 0")
+            await take_writer_lock()
             sole = await TeamService().sole_owned_team_ids(user.id)
             if sole:
                 teams = {t.id: t for t in await OxydeTeam.objects.filter(id__in=sole).all()}
