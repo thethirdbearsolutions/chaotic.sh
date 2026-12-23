@@ -501,9 +501,11 @@ class InboxService:
             return
         users = UserService()
         attester = await users.get_by_id(attester_id)
+        if attester is None:
+            return  # deleted since
         decider = await users.get_by_id(decider_id) if decider_id else None
         recipients = [attester_id]
-        if attester is not None and attester.is_agent and attester.parent_user_id:
+        if attester.is_agent and attester.parent_user_id:
             recipients.append(attester.parent_user_id)
 
         who = decider.name if decider else "Someone"
