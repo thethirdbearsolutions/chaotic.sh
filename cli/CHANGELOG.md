@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic system install` and `chaotic system upgrade` also build the new web app, at `/next`. The server isn't down any longer for it. If it can't be built, they say so and give the command to try again; today's web app works as before. The upgrade that brings this change may leave `/next` missing, because the older CLI that does it can't build it yet. Then run the same `chaotic system upgrade` command once more: the server isn't stopped for it (CHT-2559).
 - Every `chaotic` command now takes `--json`, before or after its name, and always prints exactly one JSON value, whether it worked or not. About 50 commands that change things, such as `label create`, `project use` and `ritual attest`, refused `--json` after the name and printed nothing with it before. An error always has an `error_code` to check, and often a `hint` with the command to run next (CHT-2470, CHT-2315).
 - `chaotic issue update` takes `--assignee`, as `issue create` does: `me`, a name, an email or an id, or `unassigned` to clear it (CHT-2228).
 - Every command that asks "are you sure?" takes `--yes` after its name: `chaotic issue delete ENG-12 --yes`. Before, most needed `chaotic --yes issue delete ENG-12` (CHT-2281).
@@ -74,6 +75,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `chaotic ritual force-clear --ticket` works again. It crashed on an import before asking anything (CHT-2578).
 - Every error from the MCP tools has an `error_code` now, as the command line's do. Both use the names the server's own API uses, such as `not_authenticated` and `label_not_found` (CHT-2536).
 - A label name that fits two labels, such as `Bug` and `bug`, is refused by every command, with both ids to choose from. Before, `issue create` took the first and `issue update` the last (CHT-2231).
 - Assigning by name (`issue create`, `issue update`, `issue assign`, `issue comment --assign-to`) picks the agent who can have the work when another of the same name is confined to a different project, and looks in the issue's own team, not the current one (CHT-2495).

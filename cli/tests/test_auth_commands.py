@@ -176,6 +176,7 @@ class TestAuthSignup:
         """Run quickstart's account step only: signing in (set_token)
         stops the wizard, so no later step runs or writes config."""
         import cli.main as m
+        from cli.commands import quickstart_cmd
 
         class SignedIn(BaseException):
             pass
@@ -190,9 +191,9 @@ class TestAuthSignup:
              patch.object(m.click, 'confirm', return_value=False), \
              patch.object(m, 'sanitized_prompt', side_effect=['Ada', 'ada@test.com']), \
              patch.object(m.click, 'prompt', side_effect=prompts), \
-             patch.object(m, 'console') as console:
+             patch.object(quickstart_cmd, 'console') as console:
             try:
-                m._run_quickstart_wizard()
+                quickstart_cmd._run_quickstart_wizard()
             except SystemExit as stop:
                 return m, console, stop
             except SignedIn:
