@@ -1,0 +1,841 @@
+"""Who hears about what, by what route, and whether it wakes them.
+
+A service says once what happened, and this module does the rest::
+
+    await tell(TicketAssigned(issue=issue, to=assignee_id, by=user))
+
+**To add something people should hear about:** add its ``InboxEntryKind``
+and its line in ``RULES``, write an ``Event`` that says who hears and in
+what words, and ``tell`` it where it happens. The inbox, the live event,
+the push and the email follow from the rule; no caller names them.
+
+What holds for every notice:
+
+- **Saved together, or not at all.** ``tell`` belongs in the transaction
+  that saves what happened, and lets its errors out, so nobody gets a
+  success for something the person it was for was not told (CHT-2427).
+  What leaves the server (live event, push, email) waits for that commit
+  and is best effort: the entry is already there for the next sync.
+  ``try_to_tell`` is for what follows a commit and must not fail it.
+- **Every notice is an inbox entry.** That is the record; the routes only
+  announce it.
+- **Nobody is woken by what they did themselves** (``push_sender``). A
+  sender who knows that it can wait says so, ``tell(..., wake=False)``:
+  the entry and the live event only.
+- **Nobody is asked twice at once.** ``Again`` says what happens when the
+  same thing happens while an earlier entry about it still stands.
+- **A question that is answered is settled** for everyone it was put to:
+  ``Event.settles`` names the entries that no longer ask anything, and
+  their notifications are withdrawn.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass, fields
+from datetime import datetime, timezone
+from enum import Enum
+
+from oxyde import IntegrityError
+
+from app.db.transactions import atomic, on_commit
+from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueType, TeamRole
+from app.oxyde_models.inbox import OxydeInboxEntry
+from app.services.email_service import EmailService, fire_and_forget
+
+logger = logging.getLogger(__name__)
+
+
+# --- the rules ---------------------------------------------------------------
+
+
+class Wakes(Enum):
+    """Whether a notice is pushed to its recipient's devices. People turn
+    a kind on or off for themselves (``PushService.preferences``)."""
+
+    NOW = "now"            # work is stopped until they answer: pushed as urgent
+    YES = "yes"            # pushed
+    IF_ASKED = "if asked"  # only to people who turned it on
+    ALWAYS = "always"      # pushed, and cannot be turned off
+
+
+class Again(Enum):
+    """The same thing happens while an open entry about it (same person,
+    kind, ritual and ticket) still stands."""
+
+    TELL = "tell"        # a new entry: each one is its own news
+    ASK_ANEW = "ask"     # the entry is brought up to date, and asks again if they had read or archived it
+    SKIP = "skip"        # they have been told
+
+
+@dataclass(frozen=True)
+class Rule:
+    who: str
+    wakes: Wakes
+    again: Again = Again.TELL
+    email: bool = False
+
+
+RULES: dict[InboxEntryKind, Rule] = {
+    # Someone has to decide before work goes on.
+    InboxEntryKind.GATE_PENDING: Rule("every team admin", Wakes.NOW, Again.ASK_ANEW, email=True),
+    InboxEntryKind.REVIEW_REQUESTED: Rule("every team admin", Wakes.NOW, Again.ASK_ANEW),
+    InboxEntryKind.SPRINT_RITUAL: Rule("every team admin", Wakes.NOW, Again.SKIP),
+    # The answer to what they asked.
+    InboxEntryKind.GATE_REJECTED: Rule("whoever asked, an agent's owner, and whoever lost their claim by it", Wakes.YES),
+    InboxEntryKind.REVIEW_APPROVED: Rule("whoever asked, and an agent's owner, when the approver left a note", Wakes.YES),
+    # Someone turned to them.
+    InboxEntryKind.MENTION: Rule("everyone the text @mentions, up to a limit, never its author", Wakes.YES),
+    InboxEntryKind.ASSIGNMENT: Rule("the new assignee, unless they took it themselves", Wakes.YES),
+    # Something of theirs changed.
+    # (Of an @handle, InboxService.write_handle_notice keeps one open notice.)
+    InboxEntryKind.CHILDREN_CLOSED: Rule(
+        "the parent's assignee, else its creator, and that agent's owner", Wakes.YES, Again.SKIP,
+    ),
+    InboxEntryKind.AGENT_STATUS: Rule(
+        "whoever answers for the agent, connection or @handle", Wakes.IF_ASKED,
+    ),
+    InboxEntryKind.PUSH_DEVICE_ADDED: Rule("the person whose device it is said to be", Wakes.ALWAYS),
+}
+
+
+# --- telling -----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Email:
+    """What a kind whose rule has ``email`` also sends. The issue's history
+    says so when one could not be delivered (CHT-1251)."""
+
+    subject: str
+    body: str
+    issue_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Notice:
+    """One piece of news for some people, before it is an entry each."""
+
+    kind: InboxEntryKind
+    to: Sequence[str]
+    title: str
+    body: str | None
+    team_id: str
+    project_id: str | None = None
+    issue_id: str | None = None
+    document_id: str | None = None
+    ritual_id: str | None = None
+    #: Whom the entry shows as its sender.
+    source_id: str | None = None
+    #: Who caused it, when the entry does not show them: not woken by it.
+    by_id: str | None = None
+    email: Email | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class TeamEvent:
+    """The live event every member's open page gets, whoever is told."""
+
+    type: str
+    data: dict
+    team_id: str
+    project_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Event:
+    """Something that happened. A subclass says who hears, and what no
+    longer asks anything of anybody."""
+
+    async def notices(self) -> Sequence[Notice]:
+        return ()
+
+    async def settles(self) -> Sequence[dict]:
+        """Filters for the open entries this answers, or leaves pointing
+        at nothing."""
+        return ()
+
+    def live(self) -> TeamEvent | None:
+        return None
+
+
+class NotToldError(RuntimeError):
+    """A notice could not be made, so what it is about was not saved."""
+
+
+async def tell(event: Event, *, wake: bool = True) -> None:
+    """Tell whoever should hear of ``event``. In the transaction that
+    saves it; all of it or none (module docstring)."""
+    from app.services.inbox_service import InboxService
+
+    inbox = InboxService()
+    try:
+        async with atomic():
+            for filters in await event.settles():
+                await inbox.settle(filters)
+            for notice in await event.notices():
+                await _deliver(notice, inbox, wake=wake)
+            if (live := event.live()) is not None:
+                await on_commit(lambda: _broadcast(live))
+    except ValueError as e:
+        # The routes answer a service's ValueError with a 400 and its words,
+        # and a keyed request keeps that answer. This is a fault of ours.
+        raise NotToldError(f"Could not tell anyone of {type(event).__name__}") from e
+
+
+async def try_to_tell(event: Event, *, wake: bool = True) -> None:
+    """``tell`` for what follows a commit: a failure is logged, and
+    leaves none of it."""
+    try:
+        await tell(event, wake=wake)
+    except Exception:
+        logger.exception("Failed to tell anyone of %s (%s)", type(event).__name__, _ids(event))
+
+
+def _ids(event: Event) -> str:
+    """What ``event`` is about, for the log: ids only, never a row, which
+    may hold a password hash, or what somebody wrote."""
+    about = {f.name: getattr(event, f.name) for f in fields(event)}
+    ids = {name: v if name.endswith("_id") else getattr(v, "id", None) for name, v in about.items()}
+    return ", ".join(f"{name}={i}" for name, i in ids.items() if i is not None)
+
+
+async def _broadcast(event: TeamEvent) -> None:
+    from app.websocket import broadcast_attestation_event
+
+    try:
+        await broadcast_attestation_event(event.team_id, event.type, event.data, project_id=event.project_id)
+    except Exception:
+        logger.exception("Failed to broadcast %s %s", event.type, event.data)
+
+
+async def _deliver(notice: Notice, inbox, *, wake: bool) -> None:
+    rule = RULES[notice.kind]
+    told = []
+    for user_id in dict.fromkeys(notice.to):
+        entry = await _entry_for(user_id, notice, rule.again)
+        if entry is not None:
+            told.append(entry)
+            await inbox.announce(entry)
+    if wake:
+        await inbox.push(told, notice.by_id or notice.source_id)
+        if rule.email and notice.email is not None:
+            await _email(notice.email, [entry.recipient_user_id for entry in told])
+
+
+async def _entry_for(user_id: str, notice: Notice, again: Again) -> OxydeInboxEntry | None:
+    """The entry that tells ``user_id``, or None when one already does."""
+    if again is not Again.TELL:
+        standing = await OxydeInboxEntry.objects.filter(
+            recipient_user_id=user_id, kind=notice.kind, ritual_id=notice.ritual_id,
+            issue_id=notice.issue_id, resolved_at=None,
+        ).first()
+        # Settled, not read, is what ends one (CHT-1623): an admin who read
+        # a gate entry without deciding it must not get a second.
+        if standing is not None:
+            return await _ask_anew(standing, notice) if again is Again.ASK_ANEW else None
+    fields = dict(
+        recipient_user_id=user_id, kind=notice.kind, team_id=notice.team_id,
+        project_id=notice.project_id, issue_id=notice.issue_id, document_id=notice.document_id,
+        ritual_id=notice.ritual_id, source_user_id=notice.source_id, title=notice.title, body=notice.body,
+    )
+    if again is Again.TELL:
+        return await OxydeInboxEntry.objects.create(**fields)
+    try:
+        # A savepoint, so a duplicate rolls back only itself.
+        async with atomic():
+            return await OxydeInboxEntry.objects.create(**fields)
+    except IntegrityError as e:
+        # A partial unique index keeps one (CHT-1928). Any other
+        # constraint (a recipient deleted meanwhile) still raises.
+        if "UNIQUE" not in str(e):
+            raise
+        return None
+
+
+async def _ask_anew(entry: OxydeInboxEntry, notice: Notice) -> OxydeInboxEntry | None:
+    """Asked again while ``entry`` still covers it. It takes the new words
+    (a review's note and attester) either way, so it shows what is being
+    decided now. If its recipient had read or archived it, it asks again:
+    unread, back in the inbox, and returned, to be announced as a new one
+    is. One still unread already asks: None, and nothing is sent.
+
+    Guarded on resolved_at: a decision that settled the entry since it was
+    read wins, and nothing is reopened or sent (PR #608 re-review)."""
+    fields = {
+        name: value for name, value in (
+            ("source_user_id", notice.source_id), ("title", notice.title), ("body", notice.body),
+        )
+        if getattr(entry, name) != value
+    }
+    asks_already = entry.read_at is None and entry.archived_at is None
+    if not asks_already:
+        fields.update(read_at=None, archived_at=None)
+    if not fields:
+        return None
+    updated = await OxydeInboxEntry.objects.filter(id=entry.id, resolved_at=None).update(
+        updated_at=datetime.now(timezone.utc), **fields,
+    )
+    if not updated or asks_already:
+        return None
+    return await OxydeInboxEntry.objects.get(id=entry.id)
+
+
+async def _email(email: Email, user_ids: list[str]) -> None:
+    from app.oxyde_models.user import OxydeUser
+
+    for user in await OxydeUser.objects.filter(id__in=user_ids).all() if user_ids else ():
+        if user.email:
+            fire_and_forget(_send(email, user.email))
+
+
+async def _send(email: Email, to: str) -> None:
+    service = EmailService()
+    if await service.send(to, email.subject, email.body) or not service.is_configured():
+        return
+    try:
+        from app.oxyde_models.issue import OxydeIssueActivity
+
+        await OxydeIssueActivity.objects.create(
+            issue_id=email.issue_id, activity_type=ActivityType.EMAIL_DELIVERY_FAILED,
+            field_name="gate_pending_email", new_value=f"Failed to deliver gate-pending email to {to}",
+        )
+    except Exception:
+        logger.exception("Failed to write email-delivery-failed activity for issue=%s", email.issue_id)
+
+
+# --- tickets and documents ---------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class TicketAssigned(Event):
+    """``issue`` was given to ``to`` by ``by`` (None: nobody in particular)."""
+
+    issue: object
+    team_id: str
+    to: str
+    by: object | None
+
+    async def notices(self) -> Sequence[Notice]:
+        by_id = self.by.id if self.by else None
+        if self.to == by_id:
+            return ()
+        return [Notice(
+            kind=InboxEntryKind.ASSIGNMENT, to=[self.to],
+            title=f"{self.by.name if self.by else 'Someone'} assigned you {self.issue.identifier}",
+            body=self.issue.title,
+            team_id=self.team_id, project_id=self.issue.project_id, issue_id=self.issue.id, source_id=by_id,
+        )]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Mentioned(Event):
+    """``by`` wrote ``text`` on a ticket or document, which reached ``to``
+    (``InboxService.resolve_mentions``)."""
+
+    text: str
+    to: Sequence[str]
+    by: object
+    team_id: str
+    issue: object | None = None
+    document: object | None = None
+
+    async def notices(self) -> Sequence[Notice]:
+        from app.services import inbox_service
+
+        # One comment pasting a long `agent list` must not write hundreds
+        # of entries, events and pushes (CHT-1731 review).
+        to = [i for i in self.to if i != self.by.id][:inbox_service.MAX_MENTION_RECIPIENTS]
+        if not to:
+            return ()
+        where = self.issue.identifier if self.issue is not None else self.document.title
+        return [Notice(
+            kind=InboxEntryKind.MENTION, to=to,
+            title=f"{self.by.name} mentioned you in {where}", body=inbox_service.mention_body(self.text),
+            team_id=self.team_id, project_id=(self.issue or self.document).project_id,
+            issue_id=self.issue.id if self.issue is not None else None,
+            document_id=self.document.id if self.document is not None else None,
+            source_id=self.by.id,
+        )]
+
+
+@dataclass(frozen=True, kw_only=True)
+class SubIssuesDone(Event):
+    """``parent`` is open and has no open sub-issues left, and the change
+    that did it (``how``) had nobody to ask "close it, or add more?"
+    (CHT-1909). Whoever made the change is told too, since none of these
+    paths asked them (a gate approver is the usual case); the push skips
+    them."""
+
+    parent: object
+    team_id: str
+    by_id: str | None
+    how: str
+
+    async def notices(self) -> Sequence[Notice]:
+        parent = self.parent
+        noun = "epic" if parent.issue_type == IssueType.EPIC else "issue"
+        return [Notice(
+            kind=InboxEntryKind.CHILDREN_CLOSED, to=await self._whose(),
+            title=f"Nothing is left open under {parent.identifier}",
+            body=(
+                f"The last open sub-issue of {parent.identifier} ({parent.title}) {self.how}. "
+                f"Close the {noun}, or add more."
+            ),
+            team_id=self.team_id, project_id=parent.project_id, issue_id=parent.id, source_id=self.by_id,
+        )]
+
+    async def _whose(self) -> list[str]:
+        """The first of the parent's assignee and creator who yields
+        anyone eligible: that person, and their owner when it is an
+        agent, each only if they may still work in the project (active,
+        still in the team: ``eligible_on_project_work``)."""
+        from app.services.team_service import TeamService, eligible_on_project_work
+        from app.services.user_service import UserService
+
+        users, teams, parent = UserService(), TeamService(), self.parent
+
+        async def eligible(user) -> bool:
+            is_member = (
+                user is not None and not user.is_agent
+                and await teams.get_member(self.team_id, user.id) is not None
+            )
+            return eligible_on_project_work(user, self.team_id, parent.project_id, is_member=is_member)
+
+        for candidate_id in dict.fromkeys(i for i in (parent.assignee_id, parent.creator_id) if i):
+            candidate = await users.get_by_id(candidate_id)
+            if candidate is None:
+                continue
+            found = [candidate.id] if await eligible(candidate) else []
+            if candidate.is_agent and candidate.parent_user_id:
+                owner = await users.get_by_id(candidate.parent_user_id)
+                if owner is not None and owner.id not in found and await eligible(owner):
+                    found.append(owner.id)
+            if found:
+                return found
+        return []
+
+
+@dataclass(frozen=True, kw_only=True)
+class SubIssuesAnswered(Event):
+    """``issue_id`` was closed, or has an open sub-issue again: nobody
+    need decide about its sub-issues any more (CHT-1909)."""
+
+    issue_id: str
+
+    async def settles(self) -> Sequence[dict]:
+        return [{"issue_id": self.issue_id, "kind": InboxEntryKind.CHILDREN_CLOSED}]
+
+
+@dataclass(frozen=True, kw_only=True)
+class NothingToDecide(Event):
+    """No ritual waits on ``issue_id`` now: it was canceled or moved, or
+    its rituals were cleared by hand. Without this a synced device would
+    keep an approve button whose call 404s (CHT-1607 review, finding 4)."""
+
+    issue_id: str
+
+    async def settles(self) -> Sequence[dict]:
+        return [{"issue_id": self.issue_id, "kind__in": list(DECISIONS)}]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Deleted(Event):
+    """A ticket or a document is gone, and entries about it point at
+    nothing."""
+
+    issue_id: str | None = None
+    document_id: str | None = None
+
+    async def settles(self) -> Sequence[dict]:
+        # Never by a missing id: that would settle every entry without one.
+        if self.issue_id:
+            return [{"issue_id": self.issue_id}]
+        return [{"document_id": self.document_id}] if self.document_id else ()
+
+
+# --- rituals -----------------------------------------------------------------
+
+# The kinds that ask a human to decide a ritual, and the answer to such a
+# decision: what goes stale when the ritual or the gate goes away.
+DECISIONS = (
+    InboxEntryKind.GATE_PENDING, InboxEntryKind.REVIEW_REQUESTED, InboxEntryKind.GATE_REJECTED,
+    InboxEntryKind.SPRINT_RITUAL,
+)
+# Those that are waiting for the decision.
+ASKS = (InboxEntryKind.GATE_PENDING, InboxEntryKind.REVIEW_REQUESTED)
+
+
+async def _admins(team_id: str) -> list[str]:
+    """Rituals ask no one in particular: any team admin may decide one
+    (``TeamService.is_team_admin``), so all of them are asked."""
+    from app.services.team_service import TeamService
+
+    members = await TeamService().get_members(team_id)
+    return [m.user_id for m in members if m.role in (TeamRole.OWNER, TeamRole.ADMIN)]
+
+
+@dataclass(frozen=True, kw_only=True)
+class GateRequested(Event):
+    """``by`` wants to claim or close ``issue``, and the GATE ``ritual``
+    stands in the way. The requester, when an admin, gets the entry but is
+    not woken. ``carried``: nobody asked anew, the request moved here from
+    REVIEW mode (CHT-1626), so no email."""
+
+    ritual: object
+    issue: object
+    team_id: str
+    by: object | None = None
+    carried: bool = False
+
+    async def notices(self) -> Sequence[Notice]:
+        ritual, issue = self.ritual, self.issue
+        return [Notice(
+            kind=InboxEntryKind.GATE_PENDING, to=await _admins(self.team_id),
+            title=f"Gate pending: {ritual.name} on {issue.identifier}", body=ritual.prompt,
+            team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
+            by_id=self.by.id if self.by else None, email=None if self.carried else self._email(),
+        )]
+
+    def _email(self) -> Email:
+        from app.config import get_settings
+
+        # The email's entire job is the clickthrough (PR #218 review
+        # finding 1): /issue/<identifier> is the frontend's canonical
+        # deep-link route (router.js's navigateToIssueByIdentifier).
+        subject, body = EmailService().render_gate_pending(
+            requested_by_name=self.by.name if self.by else "Someone",
+            issue_identifier=self.issue.identifier,
+            issue_title=self.issue.title,
+            ritual_name=self.ritual.name,
+            ritual_prompt=self.ritual.prompt,
+            issue_url=f"{get_settings().app_base_url.rstrip('/')}/issue/{self.issue.identifier}",
+        )
+        return Email(subject, body, self.issue.id)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReviewRequested(Event):
+    """An attestation of a REVIEW ``ritual`` on ``issue`` waits for an
+    admin. The body is what was attested, not what the ritual asks: the
+    admin already knows the ritual, and the note is what they are deciding
+    on (CHT-2031). The attester, when an admin, is not woken."""
+
+    ritual: object
+    issue: object
+    team_id: str
+    attestation: object
+
+    async def notices(self) -> Sequence[Notice]:
+        ritual, issue = self.ritual, self.issue
+        return [Notice(
+            kind=InboxEntryKind.REVIEW_REQUESTED, to=await _admins(self.team_id),
+            title=f"Review requested: {ritual.name} on {issue.identifier}",
+            body=(self.attestation.note or "").strip() or None,
+            team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
+            source_id=self.attestation.attested_by,
+        )]
+
+
+@dataclass(frozen=True, kw_only=True)
+class RitualAttested(ReviewRequested):
+    """``ritual`` was attested on ``issue``: the team sees it live, and in
+    REVIEW mode it waits for an admin."""
+
+    async def notices(self) -> Sequence[Notice]:
+        return await super().notices() if self.ritual.approval_mode == ApprovalMode.REVIEW else ()
+
+    def live(self) -> TeamEvent:
+        return _on_ticket("ritual_attested", self.ritual, self.issue, self.team_id, attestation_id=self.attestation.id)
+
+
+def _on_ticket(type: str, ritual, issue, team_id: str, **data) -> TeamEvent:
+    return TeamEvent(
+        type=type, team_id=team_id, project_id=issue.project_id,
+        data={"ritual_id": ritual.id, "ritual_name": ritual.name, "issue_id": issue.id, **data},
+    )
+
+
+def _asked(ritual_id: str, issue_id: str) -> dict:
+    """The open entries that ask for a decision on this ritual here."""
+    return {"ritual_id": ritual_id, "issue_id": issue_id, "kind__in": list(ASKS)}
+
+
+@dataclass(frozen=True, kw_only=True)
+class GateCompleted(Event):
+    """A person did what the GATE ``ritual_id`` asks: nobody else need."""
+
+    ritual_id: str
+    issue_id: str
+
+    async def settles(self) -> Sequence[dict]:
+        return [_asked(self.ritual_id, self.issue_id)]
+
+
+@dataclass(frozen=True, kw_only=True)
+class RitualApproved(Event):
+    """A review of ``ritual`` was approved on ``issue``. A plain approval
+    tells nobody; a note goes to whoever attested, and that agent's owner
+    (CHT-2359)."""
+
+    ritual: object
+    issue: object
+    team_id: str
+    attestation: object
+
+    async def settles(self) -> Sequence[dict]:
+        return [_asked(self.ritual.id, self.issue.id)]
+
+    async def notices(self) -> Sequence[Notice]:
+        return await _approval_note(
+            self.ritual, self.attestation, f"on {self.issue.identifier}", team_id=self.team_id, issue=self.issue,
+        )
+
+    def live(self) -> TeamEvent:
+        return _on_ticket("ritual_approved", self.ritual, self.issue, self.team_id, attestation_id=self.attestation.id)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SprintRitualApproved(Event):
+    """The same for a sprint's ritual. What waited on it is settled by
+    ``SprintRitualsDecided``."""
+
+    ritual: object
+    attestation: object
+
+    async def notices(self) -> Sequence[Notice]:
+        from app.oxyde_models.project import OxydeProject
+        from app.oxyde_models.sprint import OxydeSprint
+
+        sprint = await OxydeSprint.objects.get_or_none(id=self.attestation.sprint_id)
+        project = await OxydeProject.objects.get_or_none(id=self.ritual.project_id)
+        if sprint is None or project is None:
+            return ()
+        return await _approval_note(self.ritual, self.attestation, f"for {sprint.name}", team_id=project.team_id)
+
+
+async def _approval_note(ritual, attestation, where: str, *, team_id: str, issue=None) -> Sequence[Notice]:
+    if not attestation.approval_note:
+        return ()
+    return await _answer(
+        InboxEntryKind.REVIEW_APPROVED, "approved", "review", f"{ritual.name} {where}",
+        ritual=ritual, issue=issue, team_id=team_id, asked_by_id=attestation.attested_by,
+        decided_by_id=attestation.approved_by, note=attestation.approval_note,
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class RitualRejected(Event):
+    """A gate request or review attestation was sent back, with a reason
+    (CHT-1606). ``undone`` is the claim the reject undid, if any
+    (CHT-1379): the entry says so, and whoever held the ticket is told
+    when that was not them.
+
+    A review's attestation is gone, so nothing is left to review. A gate is
+    still pending and any admin can still complete it: only the rejecter's
+    own entry is settled (PR #353 review finding 4)."""
+
+    ritual: object
+    issue: object
+    team_id: str
+    rejection: object
+    undone: object | None = None
+
+    async def settles(self) -> Sequence[dict]:
+        asked = _asked(self.ritual.id, self.issue.id)
+        if self.ritual.approval_mode != ApprovalMode.REVIEW:
+            asked["recipient_user_id"] = self.rejection.rejected_by_id
+        return [asked]
+
+    async def notices(self) -> Sequence[Notice]:
+        rejection, undone = self.rejection, self.undone
+        about = f"{self.ritual.name} on {self.issue.identifier}"
+        if undone is not None:
+            about += (
+                f" ({self.issue.identifier} is {'' if undone.issue.assignee_id else 'unassigned and '}back in "
+                f"{undone.issue.status.value})"
+            )
+        said = dict(
+            ritual=self.ritual, issue=self.issue, team_id=self.team_id,
+            decided_by_id=rejection.rejected_by_id, note=rejection.note,
+        )
+        what = "review" if self.ritual.approval_mode == ApprovalMode.REVIEW else "gate request"
+        notices = await _answer(
+            InboxEntryKind.GATE_REJECTED, "rejected", what, about, asked_by_id=rejection.attested_by_id, **said,
+        )
+        if undone is not None and undone.holder_id != rejection.attested_by_id:
+            notices += await _answer(
+                InboxEntryKind.GATE_REJECTED, "undid", "claim", about, asked_by_id=undone.holder_id, **said,
+            )
+        return notices
+
+    def live(self) -> TeamEvent:
+        return _on_ticket("ritual_rejected", self.ritual, self.issue, self.team_id, rejection_id=self.rejection.id)
+
+
+async def _answer(
+    kind: InboxEntryKind, verb: str, what: str, about: str, *, ritual, issue, team_id: str,
+    asked_by_id: str | None, decided_by_id: str | None, note: str,
+) -> list[Notice]:
+    """What a human decided, and why, for whoever asked and, for an agent,
+    its owner; never for whoever decided it."""
+    from app.services.user_service import UserService
+
+    users = UserService()
+    asker = await users.get_by_id(asked_by_id) if asked_by_id else None
+    if asker is None:
+        return []  # nobody, or deleted since
+    decider = await users.get_by_id(decided_by_id) if decided_by_id else None
+    owner_id = asker.parent_user_id if asker.is_agent else None
+    return [
+        Notice(
+            kind=kind, to=[user_id],
+            title=f"{decider.name if decider else 'Someone'} {verb} {whose} {what}: {about}", body=note,
+            team_id=team_id, project_id=(issue or ritual).project_id, issue_id=issue.id if issue is not None else None,
+            ritual_id=ritual.id, source_id=decided_by_id,
+        )
+        for user_id, whose in ((asker.id, "your"), (owner_id, f"{asker.name}'s"))
+        if user_id and user_id != decided_by_id
+    ]
+
+
+@dataclass(frozen=True, kw_only=True)
+class RejectionAnswered(Event):
+    """``by_ids`` attested or asked again, or a human completed the gate
+    anyway. The owner's copy stays, as a record of what happened."""
+
+    ritual_id: str
+    issue_id: str
+    by_ids: Sequence[str]
+
+    async def settles(self) -> Sequence[dict]:
+        return [{
+            "ritual_id": self.ritual_id, "issue_id": self.issue_id, "kind": InboxEntryKind.GATE_REJECTED,
+            "recipient_user_id__in": list(self.by_ids),
+        }] if self.by_ids else ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class RitualGone(Event):
+    """``ritual_id`` was deleted or deactivated: nothing waits on it."""
+
+    ritual_id: str
+
+    async def settles(self) -> Sequence[dict]:
+        return [{"ritual_id": self.ritual_id, "kind__in": list(DECISIONS)}]
+
+
+async def tickets_asked_about(ritual_id: str) -> set[str]:
+    """The issues with an open entry asking for a decision on this ritual."""
+    rows = await OxydeInboxEntry.objects.filter(
+        ritual_id=ritual_id, kind__in=list(ASKS), resolved_at=None,
+    ).values("issue_id").all()
+    return {row["issue_id"] for row in rows if row["issue_id"]}
+
+
+@dataclass(frozen=True, kw_only=True)
+class RitualModeChanged(Event):
+    """``ritual`` has another approval mode, and ``waiting`` (issue,
+    attestation or None) still wait on a human under it (CHT-1626). Each
+    is asked for in the new mode; every other open ask is settled, since
+    its buttons no longer fit the ritual. A rejection still stands and is
+    left alone."""
+
+    ritual: object
+    team_id: str
+    waiting: Sequence[tuple[object, object | None]]
+
+    async def settles(self) -> Sequence[dict]:
+        now = {
+            ApprovalMode.GATE: InboxEntryKind.GATE_PENDING, ApprovalMode.REVIEW: InboxEntryKind.REVIEW_REQUESTED,
+        }.get(self.ritual.approval_mode)
+        still = {issue.id for issue, _ in self.waiting}
+        asked = await tickets_asked_about(self.ritual.id)
+        return [
+            {"ritual_id": self.ritual.id, "issue_id__in": chunk, "kind__in": kinds}
+            for issue_ids, kinds in ((asked - still, list(ASKS)), (asked & still, [k for k in ASKS if k is not now]))
+            for chunk in in_chunks(issue_ids)
+        ]
+
+    async def notices(self) -> Sequence[Notice]:
+        notices: list[Notice] = []
+        for issue, attestation in self.waiting:
+            about = dict(ritual=self.ritual, issue=issue, team_id=self.team_id)
+            if self.ritual.approval_mode == ApprovalMode.GATE:
+                notices += await GateRequested(**about, carried=True).notices()
+            else:
+                notices += await ReviewRequested(**about, attestation=attestation).notices()
+        return notices
+
+
+# Ids per IN (...) list: well under SQLite's bound-variable limit.
+CHUNK = 500
+
+
+def in_chunks(ids) -> list[list[str]]:
+    ordered = sorted(ids)
+    return [ordered[start:start + CHUNK] for start in range(0, len(ordered), CHUNK)]
+
+
+@dataclass(frozen=True, kw_only=True)
+class SprintWaitsOn(Event):
+    """``sprint`` is in limbo and an admin has to decide ``ritual``
+    (CHT-2032): a GATE to sign off, or a REVIEW ``attestation`` to approve.
+
+    One open entry per admin and ritual: a project has at most one sprint
+    in limbo, and leaving it settles them (``SprintRitualsDecided``)."""
+
+    ritual: object
+    sprint: object
+    team_id: str
+    attestation: object | None = None
+
+    async def notices(self) -> Sequence[Notice]:
+        ritual, attestation = self.ritual, self.attestation
+        attester_id = attestation.attested_by if attestation is not None else None
+        asks = "Sign-off needed" if attestation is None else "Review requested"
+        return [Notice(
+            kind=InboxEntryKind.SPRINT_RITUAL, to=await _admins(self.team_id),
+            title=f"{asks}: {ritual.name} for {self.sprint.name}",
+            body=ritual.prompt if attestation is None else (attestation.note or "").strip() or None,
+            team_id=self.team_id, project_id=self.sprint.project_id, ritual_id=ritual.id,
+            source_id=attester_id,
+        )]
+
+
+@dataclass(frozen=True, kw_only=True)
+class SprintRitualsDecided(Event):
+    """One sprint ritual of a project was approved or signed off, or all
+    of them: the sprint left limbo."""
+
+    project_id: str
+    ritual_id: str | None = None
+
+    async def settles(self) -> Sequence[dict]:
+        filters = {"project_id": self.project_id, "kind": InboxEntryKind.SPRINT_RITUAL}
+        return [filters if self.ritual_id is None else {**filters, "ritual_id": self.ritual_id}]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProjectDeleted(Event):
+    """The issues and documents of a project go with it by the database's
+    cascade, without passing ``IssueService.delete``, and entries hold no
+    foreign key, so theirs would stay open with buttons that 404
+    (CHT-1626). Tell it before the rows go."""
+
+    project_id: str
+
+    async def settles(self) -> Sequence[dict]:
+        from app.oxyde_models.document import OxydeDocument
+        from app.oxyde_models.issue import OxydeIssue
+
+        found: list[dict] = []
+        for model, column in ((OxydeIssue, "issue_id"), (OxydeDocument, "document_id")):
+            rows = await model.objects.filter(project_id=self.project_id).values("id").all()
+            found += [{f"{column}__in": chunk} for chunk in in_chunks(row["id"] for row in rows)]
+        # What a sprint's rituals ask and answer names the project, not an
+        # issue (CHT-2032, CHT-2359).
+        return [*found, *(
+            {"project_id": self.project_id, "issue_id": None, "kind": kind}
+            for kind in (InboxEntryKind.SPRINT_RITUAL, InboxEntryKind.REVIEW_APPROVED)
+        )]

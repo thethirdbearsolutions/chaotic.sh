@@ -17,6 +17,7 @@ from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
 from app.services.document_service import DocumentService
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService, TicketRitualsError
+from app.services.notices import Mentioned, NotToldError, try_to_tell
 from app.services.ritual_service import RitualService
 from app.services.sprint_service import SprintService
 
@@ -256,6 +257,40 @@ async def test_a_keyed_comment_can_be_sent_again(client, auth_headers, test_issu
     assert await _told(user.id, InboxEntryKind.MENTION) == 1
 
 
+@pytest.mark.parametrize("verb", ["attest", "approve", "reject"])
+async def test_a_notice_that_cannot_be_made_is_not_the_callers_mistake(
+    client, auth_headers, test_issue, agent, owner, review_close_ritual, verb, monkeypatch,  # noqa: F811
+):
+    """The ritual routes answer a ValueError with a 400, which a keyed
+    request would get for ever."""
+    if verb != "attest":
+        await RitualService().attest_for_issue(
+            ritual=review_close_ritual, issue_id=test_issue.id, user_id=agent.id, note="done",
+        )
+
+    async def invalid(**kwargs):
+        raise ValueError("1 validation error for OxydeInboxEntry")
+
+    monkeypatch.setattr(OxydeInboxEntry.objects, "create", invalid)
+    with pytest.raises(NotToldError):
+        await client.post(
+            f"/api/rituals/{review_close_ritual.id}/{verb}-issue/{test_issue.id}", json={"note": "why"},
+            headers={**auth_headers, "Idempotency-Key": "k-2"},
+        )
+
+
+async def test_nor_is_one_about_a_sprint(client, auth_headers, test_project, owner, monkeypatch):  # noqa: F811
+    ritual, _ = await _sprint_in_limbo(test_project)
+    await OxydeInboxEntry.objects.filter(ritual_id=ritual.id).delete()
+
+    async def invalid(**kwargs):
+        raise ValueError("1 validation error for OxydeInboxEntry")
+
+    monkeypatch.setattr(OxydeInboxEntry.objects, "create", invalid)
+    with pytest.raises(NotToldError):
+        await client.post(f"/api/rituals/{ritual.id}/attest", json={"note": "why"}, headers=auth_headers)
+
+
 async def test_an_edit_that_landed_meanwhile_is_not_told_twice(test_issue, test_user, zara, monkeypatch):
     """The earlier descriptions are read ahead of the transaction; one
     saved between the two counts as well."""
@@ -316,3 +351,15 @@ async def _team(issue) -> str:
     from app.oxyde_models.project import OxydeProject
 
     return (await OxydeProject.objects.get(id=issue.project_id)).team_id
+
+
+async def test_the_log_says_whom_a_lost_notice_was_about(test_issue, test_project, test_user, zara, inbox_down, caplog):
+    """In ids: a user row holds a password hash, and a text may be private."""
+    user, handle = zara
+    with inbox_down:
+        await try_to_tell(Mentioned(
+            text="hunter2", to=[user.id], by=test_user, team_id=test_project.team_id, issue=test_issue,
+        ))
+    [line] = [r.getMessage() for r in caplog.records if r.name == "app.services.notices"]
+    assert test_issue.id in line and test_user.id in line and test_project.team_id in line
+    assert "hunter2" not in line and test_user.hashed_password not in line

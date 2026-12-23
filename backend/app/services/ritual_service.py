@@ -8,7 +8,6 @@ from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic
 
 from app.enums import (
-    InboxEntryKind,
     RitualArtifact,
     ApprovalMode,
     RitualTrigger,
@@ -18,6 +17,10 @@ from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
 from app.services import claim_review, sprint_rotation
+from app.services.notices import (
+    GateCompleted, RejectionAnswered, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
+    RitualRejected, SprintRitualApproved, tell, tickets_asked_about, try_to_tell,
+)
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
 from app.oxyde_models.sprint import OxydeSprint
 from urllib.parse import urlsplit
@@ -603,7 +606,7 @@ class RitualService:
 
         await self._announce_let_go(let_go)
         if deactivating:
-            await self._resolve_inbox_for_ritual(ritual.id)
+            await try_to_tell(RitualGone(ritual_id=ritual.id))
         elif sprint_moved:
             await self._resync_sprint_ritual_entries(ritual)
             if was_sprint and not is_sprint:
@@ -611,16 +614,6 @@ class RitualService:
 
         # Reload to get fresh data
         return await self.get_by_id(ritual.id, include_inactive=True)
-
-    async def _resolve_inbox_for_ritual(self, ritual_id: str) -> None:
-        """A deleted or deactivated ritual waits on nobody: settle its
-        gate/review inbox entries so a syncing client drops them
-        (CHT-1607). Best-effort, after commit."""
-        try:
-            from app.services.inbox_service import InboxService
-            await InboxService().resolve_for_ritual(ritual_id)
-        except Exception:
-            logger.exception("Failed to resolve inbox entries of inactive ritual=%s", ritual_id)
 
     async def _carry_decisions_to_mode(self, ritual: OxydeRitual) -> None:
         """After ``ritual`` changed approval mode, make its inbox ask for
@@ -641,10 +634,7 @@ class RitualService:
         land between the change and the carry (PR #358 re-review, N3);
         a failure here fails the change. A fixed number of queries
         whatever the number of issues, plus the writes."""
-        from app.services.inbox_service import InboxService
-
-        inbox = InboxService()
-        issue_ids = set(await inbox.open_decision_issue_ids(ritual.id))
+        issue_ids = await tickets_asked_about(ritual.id)
         blockers = await OxydeTicketLimboBlocker.objects.filter(
             ritual_id=ritual.id, resolved_at=None,
         ).all()
@@ -661,38 +651,18 @@ class RitualService:
                 ritual_id=ritual.id, issue_id__in=ordered,
             ).all()
         }
-        waiting: dict[str, InboxEntryKind] = {}
-        for issue_id in ordered:
-            attestation = attestations.get(issue_id)
+        waiting = []
+        for issue in await OxydeIssue.objects.filter(id__in=ordered).order_by("id").all():
+            attestation = attestations.get(issue.id)
             unapproved = attestation is not None and attestation.approved_at is None
-            if ritual.approval_mode == ApprovalMode.GATE and (attestation is None or unapproved):
-                waiting[issue_id] = InboxEntryKind.GATE_PENDING
-            elif ritual.approval_mode == ApprovalMode.REVIEW and unapproved:
-                waiting[issue_id] = InboxEntryKind.REVIEW_REQUESTED
-        await inbox.settle_decisions_except(ritual.id, waiting)
-        if not waiting:
-            return
+            if (
+                (ritual.approval_mode == ApprovalMode.GATE and (attestation is None or unapproved))
+                or (ritual.approval_mode == ApprovalMode.REVIEW and unapproved)
+            ):
+                waiting.append((issue, attestation))
         project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-        if project is None:
-            return
-        issues = {i.id: i for i in await OxydeIssue.objects.filter(id__in=sorted(waiting)).all()}
-        for issue_id, kind in waiting.items():
-            issue = issues.get(issue_id)
-            if issue is None:
-                continue
-            if kind is InboxEntryKind.GATE_PENDING:
-                # No email: nobody asked again; the request moved.
-                await inbox.notify_gate_pending(
-                    ritual=ritual, issue=issue, project=project,
-                    requested_by_name="Someone", email=False,
-                )
-            else:
-                # Not pushed to the attester, as at attest time (N2).
-                await inbox.notify_review_requested(
-                    ritual=ritual, issue=issue, project=project, attested_by_name="Someone",
-                    attested_by_id=attestations[issue_id].attested_by,
-                    attestation_note=attestations[issue_id].note,
-                )
+        if project is not None:
+            await tell(RitualModeChanged(ritual=ritual, team_id=project.team_id, waiting=waiting))
 
     @staticmethod
     async def _check_lets_nothing_go(ritual: OxydeRitual, by_person: bool) -> None:
@@ -795,7 +765,7 @@ class RitualService:
                 )
 
         await self._announce_let_go(let_go)
-        await self._resolve_inbox_for_ritual(ritual.id)
+        await try_to_tell(RitualGone(ritual_id=ritual.id))
 
     async def list_by_project(self, project_id: str, include_inactive: bool = False) -> list[OxydeRitual]:
         """List all rituals for a project."""
@@ -1439,32 +1409,11 @@ class RitualService:
             # A REVIEW attestation waits on an admin, who is asked here:
             # attesting again returns the row there is and asks nobody, so
             # one saved without this would wait for ever (CHT-2427).
-            if ritual.approval_mode == ApprovalMode.REVIEW:
-                await self._notify_review_requested(ritual, issue, user_id, attestation.note)
-
-        # Broadcast issue-level attest. Emitted here (not just at the API
-        # layer) so internal callers are observable too — same doctrine as
-        # the other intent-lifecycle events.
-        try:
-            from app.websocket import broadcast_attestation_event
-            from app.oxyde_models.project import OxydeProject as _OP
-            project = await _OP.objects.get_or_none(id=issue.project_id)
+            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
             if project is not None:
-                await broadcast_attestation_event(
-                    project.team_id,
-                    "ritual_attested",
-                    {
-                        "ritual_id": ritual_id,
-                        "ritual_name": ritual_name,
-                        "issue_id": issue_id,
-                        "attestation_id": attestation.id,
-                    },
-                    project_id=project.id,
-                )
-        except Exception:
-            logger.exception(
-                "Failed to broadcast ritual_attested for issue=%s", issue_id,
-            )
+                await tell(RitualAttested(
+                    ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation,
+                ))
 
         # If that was the last block on someone's claim or close, the
         # ticket moves now. A step of its own, after the block above (which
@@ -1473,27 +1422,6 @@ class RitualService:
         await self._fire_cleared_intents(issue_id, cleared, user_id, warnings)
 
         return attestation
-
-    async def _notify_review_requested(
-        self, ritual: "OxydeRitual", issue: "OxydeIssue", attested_by_id: str, note: str | None,
-    ) -> None:
-        """CHT-1250: fan a review_requested inbox entry out to every team
-        admin now that `ritual` has been attested on `issue`.
-        """
-        from app.oxyde_models.project import OxydeProject as _OP
-        from app.services.inbox_service import InboxService
-        from app.services.user_service import UserService
-
-        project = await _OP.objects.get_or_none(id=issue.project_id)
-        if project is None:
-            return
-        attester = await UserService().get_by_id(attested_by_id) if attested_by_id else None
-        await InboxService().notify_review_requested(
-            ritual=ritual, issue=issue, project=project,
-            attested_by_name=attester.name if attester else "Someone",
-            attested_by_id=attested_by_id,
-            attestation_note=note,
-        )
 
     async def _clear_limbo_for_auto_attest(
         self, ritual: OxydeRitual, issue_id: str, user_id: str,
@@ -1606,21 +1534,12 @@ class RitualService:
             attestation, cleared = await self._write_gate_completion(
                 ritual, issue_id, user_id, note, artifact_ref,
             )
+            if cleared is not None:
+                await tell(GateCompleted(ritual_id=ritual_id, issue_id=issue_id))
         if cleared is None:
             return attestation  # someone had completed or approved it already
 
         await self._fire_cleared_intents(issue_id, cleared, user_id, warnings)
-
-        # CHT-1250: the gate just got completed -- no one is "awaiting" it
-        # anymore, so resolve every admin's gate_pending inbox entry for it.
-        try:
-            from app.services.inbox_service import InboxService
-            await InboxService().resolve_gate_or_review(ritual_id=ritual_id, issue_id=issue_id)
-        except Exception:
-            logger.exception(
-                "Failed to resolve gate-pending inbox entries for ritual=%s issue=%s",
-                ritual_id, issue_id,
-            )
 
         await self._claim_review_answered(attestation)
         return attestation
@@ -1754,29 +1673,6 @@ class RitualService:
         attestation.approved_at = now
         attestation.approval_note = note
 
-    async def _tell_attester_of_note(
-        self, ritual: OxydeRitual, attestation: OxydeRitualAttestation,
-    ) -> None:
-        """Put an approval's note in the attester's inbox (CHT-2359):
-        nothing without a note, since a plain approval tells nobody."""
-        if not attestation.approval_note:
-            return
-        from app.services.inbox_service import InboxService
-
-        project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-        if project is None:
-            return
-        issue = sprint = None
-        if attestation.issue_id:
-            issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
-        elif attestation.sprint_id:
-            sprint = await OxydeSprint.objects.get_or_none(id=attestation.sprint_id)
-        if issue is None and sprint is None:
-            return
-        await InboxService().notify_review_approved(
-            ritual=ritual, project=project, attestation=attestation, issue=issue, sprint=sprint,
-        )
-
     async def approve(
         self, attestation: OxydeRitualAttestation, approver_id: str, *, note: str | None = None,
         warnings: list[str] | None = None,
@@ -1801,10 +1697,8 @@ class RitualService:
              "attestation_id": attestation.id},
         )
 
-        try:
-            await self._tell_attester_of_note(ritual, attestation)
-        except Exception:
-            logger.exception("Failed to tell the attester of an approval note, attestation=%s", attestation.id)
+        if note:
+            await try_to_tell(SprintRitualApproved(ritual=ritual, attestation=attestation))
 
         return attestation
 
@@ -1826,7 +1720,6 @@ class RitualService:
                 "ticket-level approve requires TICKET_CLOSE or TICKET_CLAIM."
             )
 
-        ritual_id = attestation.ritual_id
         issue_id = attestation.issue_id
 
         # One fact, saved whole or not at all, as in attest_for_issue.
@@ -1846,44 +1739,14 @@ class RitualService:
                 new_value=ritual.name,
             )
             cleared = await self._clear_ticket_limbo(ritual, issue_id, approver_id)
-            await self._tell_attester_of_note(ritual, attestation)
-
-        try:
-            from app.websocket import broadcast_attestation_event
             issue = await OxydeIssue.objects.get_or_none(id=issue_id)
-            project = None
-            if issue is not None:
-                from app.oxyde_models.project import OxydeProject as _OP
-                project = await _OP.objects.get_or_none(id=issue.project_id)
+            project = await OxydeProject.objects.get_or_none(id=issue.project_id) if issue else None
             if project is not None:
-                await broadcast_attestation_event(
-                    project.team_id,
-                    "ritual_approved",
-                    {
-                        "ritual_id": ritual_id,
-                        "ritual_name": ritual.name,
-                        "issue_id": issue_id,
-                        "attestation_id": attestation.id,
-                    },
-                    project_id=project.id,
-                )
-        except Exception:
-            logger.exception(
-                "Failed to broadcast ritual_approved for issue=%s", issue_id,
-            )
+                await tell(RitualApproved(
+                    ritual=ritual, attestation=attestation, team_id=project.team_id, issue=issue,
+                ))
 
         await self._fire_cleared_intents(issue_id, cleared, approver_id, warnings)
-
-        # CHT-1250: the review just got approved -- resolve every admin's
-        # review_requested inbox entry for it.
-        try:
-            from app.services.inbox_service import InboxService
-            await InboxService().resolve_gate_or_review(ritual_id=ritual_id, issue_id=issue_id)
-        except Exception:
-            logger.exception(
-                "Failed to resolve review-requested inbox entries for ritual=%s issue=%s",
-                ritual_id, issue_id,
-            )
 
         await self._claim_review_answered(attestation)
 
@@ -1913,8 +1776,7 @@ class RitualService:
     async def supersede_rejections(self, ritual_id: str, issue_id: str) -> int:
         """Mark every outstanding rejection of this (ritual, issue) as
         answered: the attester tried again or a human completed the gate.
-        The attester's GATE_REJECTED inbox entry is settled with it (best
-        effort); the owner's copy stays, as a record of what happened."""
+        The attester's notice of it is settled with it."""
         outstanding = await OxydeRitualRejection.objects.filter(
             ritual_id=ritual_id, issue_id=issue_id, superseded_at=None,
         ).all()
@@ -1923,16 +1785,9 @@ class RitualService:
         count = await OxydeRitualRejection.objects.filter(
             ritual_id=ritual_id, issue_id=issue_id, superseded_at=None,
         ).update(superseded_at=datetime.now(timezone.utc))
-        try:
-            from app.services.inbox_service import InboxService
-            await InboxService().resolve_rejected(
-                ritual_id=ritual_id, issue_id=issue_id,
-                recipient_user_ids=[r.attested_by_id for r in outstanding if r.attested_by_id],
-            )
-        except Exception:
-            logger.exception(
-                "Failed to resolve rejected inbox entries ritual=%s issue=%s", ritual_id, issue_id,
-            )
+        await tell(RejectionAnswered(
+            ritual_id=ritual_id, issue_id=issue_id, by_ids=[r.attested_by_id for r in outstanding if r.attested_by_id],
+        ))
         return count
 
     async def _open_gate_request(self, ritual_id: str, issue_id: str):
@@ -2122,7 +1977,12 @@ class RitualService:
                 )
                 if attestation is not None and attestation.claimed_unapproved_at is not None:
                     undone = await IssueService().undo_claim(issue_id, rejecter_id)
-                await self._answer_reject(ritual, issue_id, rejection, undone)
+                issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+                project = await OxydeProject.objects.get_or_none(id=issue.project_id) if issue else None
+                if project is not None:
+                    await tell(RitualRejected(
+                        ritual=ritual, issue=issue, team_id=project.team_id, rejection=rejection, undone=undone,
+                    ))
         except IntegrityError:
             # uq_ritual_rejection_outstanding: a concurrent reject of the
             # same (ritual, issue) committed first (PR #353 review finding
@@ -2138,66 +1998,7 @@ class RitualService:
 
         if undone is not None:
             await IssueService().after_claim_undone(undone, rejecter_id)
-        await self._broadcast_reject(ritual, issue_id, rejection)
         return rejection
-
-    async def _answer_reject(
-        self, ritual: OxydeRitual, issue_id: str, rejection: "OxydeRitualRejection", undone=None,
-    ) -> None:
-        """What a reject changes in the inboxes, in its own transaction:
-        the approvers' entries are settled (a review's all of them, a
-        gate's only the rejecter's), and the attester (and its owner, for
-        an agent) is told why. A rejection saved without that would leave
-        them waiting on an approval (CHT-2427), and a completion cannot
-        land in between and find no entry to settle (CHT-1617).
-        ``undone`` is the claim the reject undid, if any: whoever held it
-        is told too."""
-        from app.services.inbox_service import InboxService
-
-        inbox = InboxService()
-        # A review's attestation is gone, so nothing is left to review. A
-        # gate is still pending and any approver can still complete it:
-        # only the rejecter's own prompt is settled (PR #353 review finding
-        # 4). Asking again re-notifies the rejecter with a new entry; the
-        # others' open entries are reopened if they had read or archived
-        # them, else left as they are (InboxService._reopen, CHT-1623).
-        await inbox.resolve_gate_or_review(
-            ritual_id=ritual.id, issue_id=issue_id,
-            recipient_user_id=None if ritual.approval_mode == ApprovalMode.REVIEW else rejection.rejected_by_id,
-        )
-        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
-        project = await OxydeProject.objects.get_or_none(id=issue.project_id) if issue else None
-        if project is not None:
-            await inbox.notify_gate_rejected(
-                ritual=ritual, issue=issue, project=project, rejection=rejection, undone=undone,
-            )
-
-    async def _broadcast_reject(
-        self, ritual: OxydeRitual, issue_id: str, rejection: "OxydeRitualRejection",
-    ) -> None:
-        """The team's ritual_rejected event, best-effort."""
-        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
-        project = await OxydeProject.objects.get_or_none(id=issue.project_id) if issue else None
-        if project is None:
-            return
-
-        try:
-            from app.websocket import broadcast_attestation_event
-            await broadcast_attestation_event(
-                project.team_id,
-                "ritual_rejected",
-                {
-                    "ritual_id": ritual.id,
-                    "ritual_name": ritual.name,
-                    "issue_id": issue_id,
-                    "rejection_id": rejection.id,
-                },
-                project_id=project.id,
-            )
-        except Exception:
-            logger.exception(
-                "Failed to broadcast ritual_rejected for issue=%s", issue_id,
-            )
 
     async def _clear_ticket_limbo(
         self, ritual: "OxydeRitual", issue_id: str, cleared_by_id: str,
