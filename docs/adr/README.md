@@ -38,4 +38,5 @@ What we rejected and why. The most useful section for future readers.
 * [ADR-0006](0006-mcp-error-envelope.md): One MCP error envelope on both transports (CHT-1350)
 * [ADR-0007](0007-one-mcp-tool-body-two-backends.md): One MCP tool body, two backends (CHT-1374)
 * [ADR-0008](0008-api-key-principal-and-holder.md): An API key names its principal and its holder (CHT-1537)
-* [ADR-0009](0009-rest-error-envelope.md): Every API error carries the MCP envelope, beside `detail` (CHT-2475)
+* [ADR-0009](0009-one-module-rotates-sprints.md): One module closes, holds and rotates sprints (CHT-1409)
+* [ADR-0010](0010-rest-error-envelope.md): Every API error carries the MCP envelope, beside `detail` (CHT-2475)

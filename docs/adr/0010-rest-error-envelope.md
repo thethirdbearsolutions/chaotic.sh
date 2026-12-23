@@ -1,4 +1,4 @@
-# ADR-0009: Every API error carries the MCP envelope, beside `detail` (CHT-2475)
+# ADR-0010: Every API error carries the MCP envelope, beside `detail` (CHT-2475)
 
 * **Status**: Accepted
 * **Date**: 2026-12-23

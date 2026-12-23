@@ -13,6 +13,7 @@ from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.enums import IssueStatus, RitualTrigger, ApprovalMode, SprintStatus, LimboType
 from app.services.ritual_service import RitualService
 from app.schemas.ritual import RitualCreate, RitualUpdate
+from app.services import sprint_rotation
 
 
 @pytest.mark.asyncio
@@ -415,8 +416,7 @@ class TestRitualGroupSelectionLogic:
             trigger=RitualTrigger.EVERY_SPRINT,
         )
 
-        service = RitualService()
-        selected = (await service._select([ritual1, ritual2], "test-sprint")).chosen
+        selected = (await sprint_rotation._offer([ritual1, ritual2], "test-sprint")).chosen
         assert len(selected) == 2
 
     async def test_random_one_selection_deterministic_with_seed(self, db, test_project):
@@ -442,16 +442,15 @@ class TestRitualGroupSelectionLogic:
             )
             rituals.append(r)
 
-        service = RitualService()
         # Same seed should give same result
-        result1 = (await service._select(rituals, "fixed-seed")).chosen
-        result2 = (await service._select(rituals, "fixed-seed")).chosen
+        result1 = (await sprint_rotation._offer(rituals, "fixed-seed")).chosen
+        result2 = (await sprint_rotation._offer(rituals, "fixed-seed")).chosen
         assert len(result1) == 1
         assert len(result2) == 1
         assert result1[0].id == result2[0].id
 
         # Different seed may give different result (probabilistic)
-        result3 = (await service._select(rituals, "different-seed")).chosen
+        result3 = (await sprint_rotation._offer(rituals, "different-seed")).chosen
         assert len(result3) == 1
 
     async def test_random_one_selection_respects_weights(self, db, test_project):
@@ -483,18 +482,17 @@ class TestRitualGroupSelectionLogic:
             weight=1,
         )
 
-        service = RitualService()
         # Run multiple times - high weight should be selected more often
         high_count = 0
         for i in range(50):
-            result = (await service._select([high_weight, low_weight], f"seed-{i}")).chosen
+            result = (await sprint_rotation._offer([high_weight, low_weight], f"seed-{i}")).chosen
             if result[0].name == "high-weight":
                 high_count += 1
         # With 100:1 ratio, high weight should be selected ~99% of the time
         assert high_count > 40  # Allow some variance
 
     async def test_round_robin_advances_only_when_a_rotation_is_recorded(self, db, test_project):
-        """select() reports the advance; record_sprint_rotation is the one
+        """select() reports the advance; apply_advances is the one
         place that writes it (CHT-1280/CHT-1408). Listing in between does
         not move the pointer."""
         from app.oxyde_models.ritual import OxydeRitualGroup
@@ -518,21 +516,19 @@ class TestRitualGroupSelectionLogic:
             )
             rituals.append(r)
 
-        service = RitualService()
-
         # Listing reports what a rotation would record, and writes nothing.
-        offered = await service._select(rituals, "s1")
+        offered = await sprint_rotation._offer(rituals, "s1")
         assert len(offered.chosen) == 1
         first_selected = offered.chosen[0].id
         assert offered.round_robin_advances == {group.id: first_selected}
         assert (await OxydeRitualGroup.objects.get(id=group.id)).last_selected_ritual_id is None
 
         # The rotation is the write.
-        await service.record_sprint_rotation(test_project.id, "s1")
+        await sprint_rotation.apply_advances(await sprint_rotation._gating(test_project.id, "s1"))
         assert (await OxydeRitualGroup.objects.get(id=group.id)).last_selected_ritual_id == first_selected
 
         # The next sprint is offered the next sibling.
-        result2 = (await service._select(rituals, "s2")).chosen
+        result2 = (await sprint_rotation._offer(rituals, "s2")).chosen
         assert len(result2) == 1
         assert result2[0].id != first_selected
 
@@ -556,10 +552,9 @@ class TestRitualGroupSelectionLogic:
             percentage=50,
         )
 
-        service = RitualService()
         # Same seed should give same result
-        result1 = (await service._select([ritual], "fixed-seed")).chosen
-        result2 = (await service._select([ritual], "fixed-seed")).chosen
+        result1 = (await sprint_rotation._offer([ritual], "fixed-seed")).chosen
+        result2 = (await sprint_rotation._offer([ritual], "fixed-seed")).chosen
         assert result1 == result2
 
     async def test_percentage_selection_respects_percentage(self, db, test_project):
@@ -583,9 +578,8 @@ class TestRitualGroupSelectionLogic:
             percentage=100,
         )
 
-        service = RitualService()
         for i in range(10):
-            result = (await service._select([always_ritual], f"seed-{i}")).chosen
+            result = (await sprint_rotation._offer([always_ritual], f"seed-{i}")).chosen
             assert len(result) == 1
 
     async def test_group_selection_skips_inactive_rituals(self, db, test_project):
@@ -618,8 +612,7 @@ class TestRitualGroupSelectionLogic:
             is_active=False,
         )
 
-        service = RitualService()
-        result = (await service._select([active, inactive], "test")).chosen
+        result = (await sprint_rotation._offer([active, inactive], "test")).chosen
         assert len(result) == 1
         assert result[0].name == "active"
 
@@ -654,9 +647,8 @@ class TestRitualGroupSelectionLogic:
         # Delete the group - rituals still have the group_id but group no longer exists
         await group.delete()
 
-        service = RitualService()
         # Should include all rituals from deleted group
-        result = (await service._select([ritual1, ritual2], "test")).chosen
+        result = (await sprint_rotation._offer([ritual1, ritual2], "test")).chosen
         assert len(result) == 2
 
     async def test_select_random_one_empty_list(self, db, test_project):
@@ -963,8 +955,8 @@ class TestLimboFlow:
         assert len(pending) == 1
         assert pending[0].name == "pending"
 
-    async def test_maybe_clear_limbo_clears_when_complete(self, db, test_project, test_user):
-        """Test that _maybe_clear_limbo clears limbo when all rituals complete."""
+    async def test_attesting_the_last_ritual_clears_limbo(self, db, test_project, test_user):
+        """Attesting the last ritual clears limbo when all rituals complete."""
         # Create limbo sprint + next sprint
         sprint = await OxydeSprint.objects.create(
             project_id=test_project.id,
@@ -1659,7 +1651,7 @@ class TestRitualServiceMisc:
         async def boom(sprint_id):
             raise RuntimeError("simulated heal failure")
 
-        monkeypatch.setattr(service, "_maybe_clear_limbo", boom)
+        monkeypatch.setattr(sprint_rotation, "finish_limbo_if_done", boom)
 
         in_limbo, limbo_sprint, pending = await service.check_limbo(test_project.id)
 
@@ -3785,9 +3777,8 @@ class TestLimboStatusAPI:
         """CHT-2196 review I1: if clearing the limbo fails, the refusal
         says so and points to retry / force-clear, instead of asking to
         complete rituals that don't exist."""
-        from app.services.ritual_service import RitualService
 
-        async def boom(self, sprint_id):
+        async def boom(sprint_id):
             raise RuntimeError("database is locked")
 
         await OxydeSprint.objects.create(
@@ -3796,7 +3787,7 @@ class TestLimboStatusAPI:
         created = await client.post(
             f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={"title": "work"},
         )
-        monkeypatch.setattr(RitualService, "_maybe_clear_limbo", boom)
+        monkeypatch.setattr(sprint_rotation, "finish_limbo_if_done", boom)
         r = await client.patch(
             f"/api/issues/{created.json()['id']}", headers=auth_headers, json={"status": "in_progress"},
         )
@@ -3815,12 +3806,11 @@ class TestLimboStatusAPI:
         """CHT-2196 review I2: another request rotated the sprint, and this
         request's own heal then failed. The limbo is gone, so the claim
         goes through rather than being refused on a stale read."""
-        from app.services.ritual_service import RitualService
 
-        real = RitualService._maybe_clear_limbo
+        real = sprint_rotation.finish_limbo_if_done
 
-        async def rotated_then_failed(self, sprint_id):
-            await real(self, sprint_id)
+        async def rotated_then_failed(sprint_id):
+            await real(sprint_id)
             raise RuntimeError("database is locked")
 
         await OxydeSprint.objects.create(
@@ -3832,7 +3822,7 @@ class TestLimboStatusAPI:
         created = await client.post(
             f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={"title": "work"},
         )
-        monkeypatch.setattr(RitualService, "_maybe_clear_limbo", rotated_then_failed)
+        monkeypatch.setattr(sprint_rotation, "finish_limbo_if_done", rotated_then_failed)
         r = await client.patch(
             f"/api/issues/{created.json()['id']}", headers=auth_headers, json={"status": "in_progress"},
         )

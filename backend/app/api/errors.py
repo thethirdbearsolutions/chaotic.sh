@@ -1,4 +1,4 @@
-"""What every error under ``/api`` says (CHT-2475, ADR-0009).
+"""What every error under ``/api`` says (CHT-2475, ADR-0010).
 
 ``{"detail": <as it always was>, "error": {"message": str, "error_code": str}}``
 

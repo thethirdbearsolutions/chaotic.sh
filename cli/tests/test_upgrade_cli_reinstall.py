@@ -182,6 +182,31 @@ class TestReinstallCommand:
         assert cmd[-1] == str(system.PROJECT_DIR / "cli")
         verify.assert_called_once_with(system.PROJECT_DIR / "cli")
 
+    @pytest.fixture
+    def on_a_tool(self, tmp_path, monkeypatch):
+        """This process is the installed tool, on a Python uv would not pick."""
+        (tmp_path / "uv-receipt.toml").touch()
+        monkeypatch.setattr(sys, "prefix", str(tmp_path))
+        monkeypatch.setattr(sys, "_base_executable", "/usr/bin/python3.12", raising=False)
+        monkeypatch.setattr(system, "verify_installed_cli", lambda cli_dir: (True, "ok"))
+
+    def test_the_tool_stays_on_the_python_it_runs_on(self, on_a_tool):
+        """CHT-2422: on another one, uv deletes the running process's modules."""
+        with patch.object(system, "run_command") as run:
+            assert system.reinstall_cli() == (True, "ok")
+        cmd = run.call_args.args[0]
+        assert cmd[cmd.index("--python") + 1] == "/usr/bin/python3.12"
+
+    def test_unless_the_new_cli_cannot_use_it(self, on_a_tool):
+        error = subprocess.CalledProcessError(1, ["uv"], stderr="does not satisfy Python>=3.13")
+        with patch.object(system, "run_command", side_effect=[error, None]) as run:
+            assert system.reinstall_cli() == (True, "ok")
+        assert ["--python" in call.args[0] for call in run.call_args_list] == [True, False]
+
+    def test_run_from_a_checkout_uv_chooses(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sys, "prefix", str(tmp_path))
+        assert system._python_running_the_tool() is None
+
     def test_a_failed_install_reports_its_output(self):
         error = subprocess.CalledProcessError(2, ["uv"], output="", stderr="error: no hatchling")
         with patch.object(system, "run_command", side_effect=error), \

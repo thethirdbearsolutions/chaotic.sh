@@ -1,5 +1,5 @@
 """Every error under ``/api`` says the same two things beside ``detail``
-(CHT-2475, ADR-0009; app/api/errors.py)."""
+(CHT-2475, ADR-0010; app/api/errors.py)."""
 import re
 from pathlib import Path
 from unittest.mock import patch
@@ -66,7 +66,7 @@ class TestOverHttp:
         assert response.status_code == status, response.text
         body = response.json()
         # Nothing at the top level: a released phone app reads an
-        # `error_code` there as "not about the team" (ADR-0009).
+        # `error_code` there as "not about the team" (ADR-0010).
         assert set(body) == {"detail", "error"}
         assert set(body["error"]) == {"message", "error_code"}
         return body["error"]
