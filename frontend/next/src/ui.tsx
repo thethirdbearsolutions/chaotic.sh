@@ -91,6 +91,21 @@ function rank(items: Item[], q: string) {
         return { item, n, s: label === w ? 9 : label.startsWith(w) ? 7 : ` ${label}`.includes(` ${w}`) ? 5 : words.every((x) => ` ${text}`.includes(` ${x}`)) ? 3 : 1 };
     }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).map((x) => x.item);
 }
+/**
+ * A button you clicked keeps the browser's focus, and Enter or Space would press
+ * it again. Once something else is in front of you (`what`), it lets go: nothing
+ * is done to a ticket you haven't seen.
+ */
+export function useLetGo(ref: React.RefObject<HTMLElement | null>, what: string) {
+    const was = useRef(what);
+    useLayoutEffect(() => {
+        const el = document.activeElement as HTMLElement | null;
+        if (was.current !== what && el && ref.current?.contains(el) && !el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el.blur();
+        was.current = what;
+    }, [what]);
+}
+/** The second click of a double one: by then it may be about the next thing. */
+export const once = (run: () => void) => (e: React.MouseEvent<HTMLElement>) => { if (e.detail < 2) run(); else e.currentTarget.blur(); };
 /** Tab goes round inside a dialog, and not to what lies behind it. */
 export function within(e: React.KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Tab' || e.defaultPrevented) return;
@@ -103,7 +118,10 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
     const items = useMemo(() => { const all = spec.items(q); return spec.ranked ? all : rank(all, q); }, [spec, q, version]);
     // Focus goes back to where it was, so the next key lands where you expect.
-    useLayoutEffect(() => { const was = document.activeElement as HTMLElement | null; return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body) was.focus(); }); }, []);
+    useLayoutEffect(() => {
+        const was = document.activeElement as HTMLElement | null, on = () => was?.closest('.issue')?.getAttribute('aria-label'), then = on();
+        return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body && on() === then) was.focus(); });
+    }, []);
     useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
     useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, items]);
     const pick = (item?: Item) => {

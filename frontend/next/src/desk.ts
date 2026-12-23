@@ -99,6 +99,8 @@ export function life(w: World) {
         const id = i.assignee_id, known = w.activity.get(i.id), moved = known?.findLast((a) => a.activity_type === 'status_changed');
         if (!id) continue;
         if (moved) sign(id, moved.created_at);
+        // Theirs from the start, which its history doesn't say.
+        if (known && !known.some((a) => a.activity_type === 'assigned')) sign(id, i.created_at);
         // Changed again since we asked, or never asked.
         if (known && !(i.updated_at > (known.at(-1)?.created_at ?? '') && Date.parse(i.updated_at) - Date.parse(known.at(-1)?.created_at ?? i.created_at) > 60_000)) continue;
         sign(id, i.updated_at);

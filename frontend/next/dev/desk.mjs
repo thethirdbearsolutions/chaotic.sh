@@ -14,8 +14,9 @@ const want = async (what, f) => { let got; for (let n = 0; n < 25; n++) { got = 
 const is = (a, b) => JSON.stringify(a) === JSON.stringify(b) || { got: a, not: b };
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const hours = (n) => new Date(Date.now() - n * 3600e3).toISOString();
-async function open(path = '/next') {
-    const p = await ctx.newPage(); p.setDefaultTimeout(4000);
+async function open(path = '/next', c = ctx, behind = 0) {
+    const p = await c.newPage(); if (behind) await p.addInitScript((ms) => { const now = Date.now, D = Date; window.Date = class extends D { constructor(...a) { super(...(a.length ? a : [now() - ms])); } static now() { return now() - ms; } }; }, behind);
+    p.on('request', (r) => { const m = /issues\/([^/]+)\/activities/.exec(r.url()); if (m) p.asked = [...(p.asked ?? []), m[1]]; }); p.setDefaultTimeout(4000);
     p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
     await p.goto(`${base}/health`); await p.evaluate(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok.ada, seed.team]);
     await p.goto(base + path); await p.waitForSelector('.app'); await wait(1500);
@@ -30,6 +31,7 @@ const late = setTimeout(() => { console.log('BAD  took over 4 minutes'); process
 
 try {
     const p = await open();
+    await want('it asks for each history once', async () => is(p.asked.filter((x, n) => p.asked.indexOf(x) !== n), []));
     await want('it opens on whoever is stopped by you', async () => is(await on(p), 'Stream large CSV exports instead of building them in memory'));
     await want('with what was asked beside what was done', async () => (/A 200 MB export/.test(await text(p, '.beside')) && /did not test/.test(await text(p, '.theirs'))) || await text(p, '.beside'));
     await press(p, 'Backspace');
@@ -38,6 +40,21 @@ try {
     await want('approved: the next one takes its place', async () => is(await on(p), 'Rotate signing keys without signing everyone out'));
     await press(p, 'Control+z');
     await want('undone: it is back', async () => (await lines(p, 'needs')).some((t) => t.startsWith('Stream large')) || await lines(p, 'needs'));
+
+    // A button you clicked is about something else by now.
+    const waits = () => lines(p, 'needs').then((all) => all.filter((t) => /^(Stream large|Rotate signing)/.test(t)).length);
+    const top = async () => { for (let n = 0; n < 20 && (await on(p)) !== (await lines(p, 'needs'))[0]; n++) await press(p, 'k'); };
+    for (const key of ['Enter', 'Space']) {
+        await top(); await to(p, 'Stream large'); await p.getByRole('button', { name: 'Approve' }).click(); await wait(200);
+        await want('approved with the mouse: the next one is up', async () => is(await on(p), 'Rotate signing keys without signing everyone out'));
+        await press(p, key); await wait(200);
+        await want(`and ${key} doesn’t approve that too`, async () => is(await waits(), 1));
+        if (key === 'Enter') { await want('but opens it', async () => /\/issue\//.test(p.url()) || p.url()); await press(p, 'Escape'); }
+        await press(p, 'Control+z'); await want('undone', async () => is(await waits(), 2));
+    }
+    await top(); await to(p, 'Stream large'); await p.getByRole('button', { name: 'Approve' }).dblclick(); await wait(200);
+    await want('nor does a double click', async () => is(await waits(), 1)); await press(p, 'Escape', 'Control+z'); await wait(200);
+    await top();
 
     await to(p, 'Keep failed webhook'); await press(p, 'r'); await p.keyboard.type('Seven days.'); await press(p, 'Control+Enter');
     await want('answered: it goes down to what is in your hands', async () => (await lines(p, 'yours')).some((t) => t.startsWith('Keep failed')) || await lines(p, 'yours'));
@@ -137,6 +154,16 @@ try {
     await to(p, 'urgent tickets'); await p.evaluate(() => { const now = Date.now; Date.now = () => now() + 61_000; }); await press(p, 'Backspace'); await wait(300);
     await want('the first key after a break lands on the line you saw', async () => is((await lines(p, 'look')).some((t) => /urgent/.test(t)), false));
     await want('news is what happened since you were last here', async () => { const h = await p.evaluate(() => (Date.now() - Date.parse(window.chaotic.data.since)) / 3600e3); return Math.abs(h - 3) < 0.1 || h; });
+
+    // This computer's clock is ten minutes slow.
+    const mine = await call('ada', 'POST', `/projects/${seed.project}/issues`, { title: 'Clocks disagree', assignee_id: seed.id?.ada ?? (await call('ada', 'GET', '/auth/me')).id, status: 'in_progress' });
+    await call('bob', 'POST', `/issues/${mine.id}/comments`, { content: 'Looks right to me.' });
+    const elsewhere = await browser.newContext({ viewport: { width: 1440, height: 900 } }), slow = await open('/next', elsewhere, 600_000), away = async () => is((await lines(slow, 'yours')).includes('Clocks disagree'), false);
+    await to(slow, 'Clocks disagree'); await wait(900); await press(slow, 'Backspace');
+    await want('a slow clock doesn’t stop you putting a line away', away);
+    await call('bob', 'POST', `/issues/${mine.id}/comments`, { content: 'One more thing.' });
+    await want('and it comes back with something new', async () => (await lines(slow, 'yours')).includes('Clocks disagree'));
+    await elsewhere.close();
 
     // What's kept in the browser is broken, or there's no room.
     for (const broken of [{}, 5, { since: 'x', last: 'y' }, { since: hours(-900), last: hours(-900) }]) {

@@ -171,7 +171,7 @@ export function putAway() {
     if (l.kind === 'approve') return void toast('This one stays', { detail: `It waits for an answer. ${keyOf('first')} approves it, ${keyOf('second')} sends it back.` });
     if (l.kind === 'stopped') return void toast('This one stays', { detail: 'Nothing in the project can finish until the sprint is closed.' });
     p.hold = null;
-    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.asides);
+    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.asides, l.news);
 }
 /** A line about several tickets opens on the first, and J goes on through them. */
 function openLine() {
