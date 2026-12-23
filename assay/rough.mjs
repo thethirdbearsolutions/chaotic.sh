@@ -29,7 +29,7 @@ const priority = async (p, word) => { await p.keyboard.press('p'); await p.waitF
 await p.keyboard.type(word, { delay: 20 }); await p.waitForTimeout(150); await p.keyboard.press('Enter'); };
 const shows = async (p, re, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (re.test(await text(p))) return Date.now() - t0; await p.waitForTimeout(40); } return -1; };
 const K = T.banner;
-const blow = async (n, f) => { try { await f(); } catch (e) { say(n, `harness error: ${e.message.split('\n')[0]}`); } };
+const only = process.env.ONLY?.split(','); const blow = async (n, f) => { if (only && !only.includes(n)) return; try { await f(); } catch (e) { say(n, `harness error: ${e.message.split('\n')[0]}`); } };
 
 await blow('slow', async () => { // every call takes two seconds more
   const p = await open(A.issue(K));
@@ -49,6 +49,15 @@ await blow('refused', async () => {
   await p.route('**/api/**', (r) => (['PATCH', 'PUT', 'POST'].includes(r.request().method()) ? r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'This sprint has spent its budget. Close it first.' }) }) : r.continue()));
   await priority(p, 'urgent'); await p.waitForTimeout(1200); await shot(p, 'refused'); const t = await text(p);
   say('refused', `says why: ${/spent its budget/.test(t)}; server ${was}; screen still claims Urgent in the ticket: see shot`); await p.context().close();
+});
+await blow('words', async () => { // a reply the server refuses: does what you wrote survive?
+  const said = 'The ladder is in the back room behind the boxes', p = await open(A.issue(K));
+  await p.route('**/comments**', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Something broke"}' }) : r.continue()));
+  if (app === 'main') { await p.keyboard.press('Escape').catch(() => {}); if (!/issue/.test(p.url())) await p.goto(root + A.issue(K)); await p.waitForTimeout(1500); await p.locator('textarea:visible, [contenteditable=true]:visible').last().click(); } else await p.keyboard.press('r');
+  await p.waitForTimeout(400); await p.keyboard.type(said, { delay: 5 }); await p.keyboard.press('Control+Enter');
+  await p.waitForTimeout(12000); await shot(p, 'words'); const now = (await text(p)).includes(said);
+  await p.goto(root + A.list); await p.waitForTimeout(1000); await p.goto(root + A.issue(K)); await p.waitForTimeout(2000); if (app !== 'main') { await p.keyboard.press('r'); await p.waitForTimeout(400); }
+  say('words', `after the refusal what Ada wrote is ${now ? 'still there' : 'GONE'}; after leaving and coming back it is ${(await text(p)).includes(said) ? 'still there' : 'gone'}`); await p.context().close();
 });
 await blow('two', async () => {
   const p = await open(A.issue(K)); const i = await get(K);
