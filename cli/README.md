@@ -533,6 +533,46 @@ want to wake on intents regardless of ritual name.
                     keeps polling. See "--until contract" below.
 ```
 
+### Until unblocked
+
+`chaotic await issue ID --until-unblocked` waits for a state instead of an
+event: that no open ticket blocks this one (the same rule as `issue
+ready`). It looks at the blockers about every 15 seconds and exits 0 once
+each is done, canceled, unlinked or deleted, or at once if none is open.
+Because it reads the state, a blocker that closed before the command
+started counts, and a wait that was killed can simply be run again.
+
+It answers on exit 0 **and** on 124, with one JSON object under `--json`:
+
+```json
+{
+  "unblocked": true,
+  "issue_id": "iss_9f...",
+  "issue_identifier": "CHT-1334",
+  "issue_title": "Polling await command",
+  "issue_status": "todo",
+  "done": [{"id": "iss_1c...", "identifier": "CHT-1300", "title": "Activity feed", "status": "done", "while_waiting": true}],
+  "canceled": [],
+  "removed": [],
+  "still_open": [],
+  "one_project_only": false
+}
+```
+
+- `done` and `canceled` list every closed blocker; `while_waiting` is
+  false for one that was already closed at the first look.
+- `removed` lists blockers this wait saw open that no longer block the
+  ticket, with the status last seen.
+- `still_open` is what is in the way: empty on exit 0.
+- `one_project_only` is true for a key confined to one project, which
+  cannot see a blocker in another.
+
+On 124 without having reached the server once, stdout is empty. If the
+ticket itself is done or canceled, it exits 1 and stdout is empty.
+`--type`, `--until` and `--for-me` choose events, so they are refused
+with it (exit 2), and `--include-self` changes nothing: a blocker you
+closed yourself counts.
+
 ### Exit codes
 
 | Code | Meaning                                                           |
@@ -671,6 +711,12 @@ gating ritual is attested.
 chaotic await ritual code-review --ticket CHT-1334 --timeout 24h --json
 # Event JSON payload includes the attestation note; harness reads it to
 # decide next step (merge, address feedback, etc).
+```
+
+**Agent waits for another ticket to land.** See "Until unblocked" above.
+
+```bash
+chaotic await issue CHT-1334 --until-unblocked --timeout 25m --json
 ```
 
 **On-call agent watching a project.** Each wake is the trigger for one

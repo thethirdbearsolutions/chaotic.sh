@@ -29,6 +29,17 @@ class Client:
             ]
         return [_issue(1, "Search epic", kind="epic"), _issue(2, "Fix ranking")]
 
+    def query_issues(self, **params):
+        assert params.get("team_id") or params.get("project_id")
+        assert "blocked_by!=" in params["where"]
+        return {"issues": [_issue(2, "Fix ranking"), _issue(6, "Tune cache")]}
+
+    def get_relations(self, issue_id):
+        def by(n, status):
+            return {"related_issue_id": f"i{n}", "related_issue_identifier": f"ENG-{n}", "related_issue_title": "Index",
+                    "related_issue_status": status, "relation_type": "blocked_by"}
+        return [by(7, "done"), by(8, "canceled")] if issue_id == "i2" else [by(9, "in_progress")]
+
     def get_inbox(self, team_id, unread):
         if self.inbox_fails:
             raise APIError("busy", status_code=503)
@@ -125,3 +136,12 @@ def test_same_name_lists_the_other_agents_who_are_here():
 
     assert owner_life.same_name(Team(), ME) == [{"id": "a", "handle": "search.2"}]
     assert owner_life.same_name(Busy(), ME) == [] == owner_life.same_name(Team(), {"id": "me", "name": "Search"})
+
+
+def test_waking_says_which_tickets_can_go_on_and_which_still_wait():
+    """The wait a sleeping session could not finish (CHT-1249)."""
+    life = owner_life.read(Client(), None)
+    text = "\n".join(owner_life.lines(life))
+    assert 'ENG-2  done: ENG-7 "Index"; canceled, not done: ENG-8 "Index"' in text
+    assert 'ENG-6  waits on ENG-9 "Index" [in_progress]' in text
+    assert [b["unblocked"] for b in owner_life.summary(life)["blockers"]] == [True, False]

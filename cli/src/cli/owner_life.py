@@ -10,6 +10,7 @@ import unicodedata
 
 import httpx
 
+from .blockers import Blockers, name_blockers
 from .client import APIError
 from .session_identity import _parse_time
 
@@ -27,6 +28,9 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     - `epics` and `tickets`: what it has open, assigned to it;
     - `filed`: tickets filed under those epics since `asleep_since`,
       by anyone else (empty when that is not known);
+    - `blockers`: its open tickets that something blocks or blocked, as
+      `await issue ID --until-unblocked` answers (CHT-1249), so a wait
+      that the owner slept through is answered here;
     - `documents`: what it wrote, last changed first;
     - `unread_parts`: what could not be read, and why. It is awake either
       way, so a failed read never undoes that.
@@ -34,7 +38,7 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     try:
         me = client.get_me()
     except APIError as exc:
-        nothing = {part: [] for part in ("inbox", "epics", "tickets", "filed", "documents")}
+        nothing = {part: [] for part in ("inbox", "epics", "tickets", "filed", "blockers", "documents")}
         return {"me": {"name": name}, "asleep_since": asleep_since, **nothing, "unread_parts": {"profile": str(exc)}}
     scope = (
         {"project_id": me["agent_project_id"]} if me.get("agent_project_id") else {"team_id": me.get("agent_team_id")}
@@ -63,6 +67,16 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
             ]
         return found
 
+    def blockers():
+        found = client.query_issues(
+            **scope, where="assignee=me blocked_by!= status!=done,canceled type!=epic", limit=SHOWN)["issues"]
+        answers = []
+        for issue in found:
+            state = Blockers(issue)
+            state.look(issue, client.get_relations(issue["id"]))
+            answers.append(state.answer())
+        return answers
+
     documents = part("documents", lambda: client.get_documents(
         team_id, project_id=me.get("agent_project_id"), limit=200))
     return {
@@ -72,6 +86,7 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
         "epics": epics,
         "tickets": [i for i in mine if i.get("issue_type") != "epic"],
         "filed": part("filed", filed),
+        "blockers": part("blockers", blockers),
         "documents": sorted(
             (d for d in documents if d.get("author_id") == me["id"]), key=lambda d: d["updated_at"], reverse=True),
         "unread_parts": failed,
@@ -143,6 +158,17 @@ def lines(life: dict) -> list[str]:
         lambda i: f"{i['identifier']}  {i['title']}  (under {i['parent_identifier']})", "chaotic issue list --parent <epic>",
     )
     section("Your open tickets", life["tickets"], ticket, "chaotic issue mine")
+    section(
+        "Nothing is in the way of these any more", [b for b in life["blockers"] if b["unblocked"]],
+        lambda b: f"{b['issue_identifier']}  " + "; ".join(
+            f"{said}: {name_blockers(b[status])}"
+            for status, said in (("done", "done"), ("canceled", "canceled, not done")) if b[status]
+        ), "chaotic issue mine",
+    )
+    section(
+        "Waiting on other tickets", [b for b in life["blockers"] if not b["unblocked"]],
+        lambda b: f"{b['issue_identifier']}  waits on {name_blockers(b['still_open'], status=True)}", "chaotic issue mine",
+    )
     section("Documents you wrote", life["documents"], lambda d: f"{d['title']}  {d['id']}", "chaotic doc list")
     for part, why in life["unread_parts"].items():
         out += ["", f"Could not read your {part}: {why}"]
