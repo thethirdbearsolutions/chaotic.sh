@@ -16,78 +16,6 @@ def _main():
 
 
 # CLI self-upgrade command (CHT-811)
-@click.command("upgrade")
-@click.option("--version", "target_version", default=None, help="Target version (e.g. 0.1.0a9). Defaults to latest.")
-@click.option("--git", is_flag=True, help="Install from git main branch instead of PyPI.")
-@click.option("--dry-run", is_flag=True, help="Show what would be done without executing.")
-def upgrade(target_version, git, dry_run):
-    """Upgrade the Chaotic CLI to the latest version."""
-    m = _main()
-    import re
-
-    pkg = "chaotic-cli"
-    GIT_URL = "git+https://github.com/thethirdbearsolutions/chaotic.sh.git#subdirectory=cli"
-
-    if git and target_version:
-        raise m.Fail("Cannot use --git and --version together.", "usage_error")
-
-    # Validate version string if provided
-    if target_version and not re.match(r'^[0-9a-zA-Z._-]+$', target_version):
-        raise m.Fail(f"Invalid version string: {target_version}", "usage_error")
-
-    # Get current version
-    current = __version__  # the same answer `chaotic --version` gives (CHT-1968)
-    console.print(f"Current version: [bold]{esc(current)}[/bold]")
-
-    # Detect install method
-    installer = _detect_installer()
-    if installer is None:
-        raise m.Fail("Could not detect how chaotic-cli was installed.", "installer_unknown",
-                   hint="Try upgrading manually:\n"
-                        "  uv tool install chaotic-cli --prerelease allow\n"
-                        "  pip install --pre --upgrade chaotic-cli")
-
-    console.print(f"Install method: [bold]{esc(installer)}[/bold]")
-    if git:
-        console.print("Source: [bold]git main[/bold]")
-
-    # Build the upgrade command
-    cmd = _build_upgrade_cmd(installer, pkg, target_version, git_url=GIT_URL if git else None)
-    console.print(f"Command: [dim]{esc(' '.join(cmd))}[/dim]")
-
-    if dry_run:
-        console.print("[yellow]Dry run — nothing executed.[/yellow]")
-        return
-
-    # Run the upgrade
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        raise m.Fail("Upgrade timed out after 120 seconds.", "timeout") from None
-
-    if result.returncode != 0:
-        raise m.Fail(f"Upgrade failed (exit {result.returncode}):\n{(result.stderr or '').strip()}", "upgrade_failed")
-
-    if result.stdout:
-        console.print(esc(result.stdout.strip()))
-
-    # Report new version using the installer's own listing
-    try:
-        new_ver = _get_installed_version(installer, pkg)
-        if git:
-            # Git installs may not bump the version string, so always report success
-            if new_ver:
-                console.print(f"[green]Installed from git main (version {esc(new_ver)}).[/green]")
-            else:
-                console.print("[green]Installed from git main.[/green]")
-        elif new_ver and new_ver != current:
-            console.print(f"[green]Upgraded: {esc(current)} -> {esc(new_ver)}[/green]")
-        elif new_ver == current:
-            console.print(f"[yellow]Already at latest version ({esc(current)}).[/yellow]")
-        else:
-            console.print("[green]Upgrade complete.[/green]")
-    except Exception:
-        console.print("[green]Upgrade complete.[/green]")
 
 
 def _detect_installer() -> str | None:
@@ -192,4 +120,77 @@ def _get_installed_version(installer: str, pkg: str) -> str | None:
 
 
 def register(cli):
-    cli.add_command(upgrade)
+    """Register the command."""
+
+    @cli.command("upgrade")
+    @click.option("--version", "target_version", default=None, help="Target version (e.g. 0.1.0a9). Defaults to latest.")
+    @click.option("--git", is_flag=True, help="Install from git main branch instead of PyPI.")
+    @click.option("--dry-run", is_flag=True, help="Show what would be done without executing.")
+    def upgrade(target_version, git, dry_run):
+        """Upgrade the Chaotic CLI to the latest version."""
+        m = _main()
+        import re
+
+        pkg = "chaotic-cli"
+        GIT_URL = "git+https://github.com/thethirdbearsolutions/chaotic.sh.git#subdirectory=cli"
+
+        if git and target_version:
+            raise m.Fail("Cannot use --git and --version together.", "usage_error")
+
+        # Validate version string if provided
+        if target_version and not re.match(r'^[0-9a-zA-Z._-]+$', target_version):
+            raise m.Fail(f"Invalid version string: {target_version}", "usage_error")
+
+        # Get current version
+        current = __version__  # the same answer `chaotic --version` gives (CHT-1968)
+        console.print(f"Current version: [bold]{esc(current)}[/bold]")
+
+        # Detect install method
+        installer = _detect_installer()
+        if installer is None:
+            raise m.Fail("Could not detect how chaotic-cli was installed.", "installer_unknown",
+                       hint="Try upgrading manually:\n"
+                            "  uv tool install chaotic-cli --prerelease allow\n"
+                            "  pip install --pre --upgrade chaotic-cli")
+
+        console.print(f"Install method: [bold]{esc(installer)}[/bold]")
+        if git:
+            console.print("Source: [bold]git main[/bold]")
+
+        # Build the upgrade command
+        cmd = _build_upgrade_cmd(installer, pkg, target_version, git_url=GIT_URL if git else None)
+        console.print(f"Command: [dim]{esc(' '.join(cmd))}[/dim]")
+
+        if dry_run:
+            console.print("[yellow]Dry run — nothing executed.[/yellow]")
+            return
+
+        # Run the upgrade
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise m.Fail("Upgrade timed out after 120 seconds.", "timeout") from None
+
+        if result.returncode != 0:
+            raise m.Fail(f"Upgrade failed (exit {result.returncode}):\n{(result.stderr or '').strip()}", "upgrade_failed")
+
+        if result.stdout:
+            console.print(esc(result.stdout.strip()))
+
+        # Report new version using the installer's own listing
+        try:
+            new_ver = _get_installed_version(installer, pkg)
+            if git:
+                # Git installs may not bump the version string, so always report success
+                if new_ver:
+                    console.print(f"[green]Installed from git main (version {esc(new_ver)}).[/green]")
+                else:
+                    console.print("[green]Installed from git main.[/green]")
+            elif new_ver and new_ver != current:
+                console.print(f"[green]Upgraded: {esc(current)} -> {esc(new_ver)}[/green]")
+            elif new_ver == current:
+                console.print(f"[yellow]Already at latest version ({esc(current)}).[/yellow]")
+            else:
+                console.print("[green]Upgrade complete.[/green]")
+        except Exception:
+            console.print("[green]Upgrade complete.[/green]")

@@ -14,41 +14,6 @@ def _main():
     return sys.modules['cli.main']
 
 
-@click.command("quickstart")
-@click.option("--url", default=None, help=f"Chaotic server URL (default: http://localhost:{DEFAULT_PORT})")
-@_main().handle_error
-def quickstart(url):
-    """Interactive setup wizard for new users."""
-    m = _main()
-    if not sys.stdin.isatty():
-        raise m.Fail("quickstart requires an interactive terminal.", "not_a_terminal",
-                   hint="Use `chaotic init` for browser-based setup instead, or `chaotic auth set-key`.")
-
-    console.print()
-    console.print(Panel(
-        "[bold]Welcome to Chaotic![/bold]\n\n"
-        "Chaotic is a lightweight issue tracker\n"
-        "built for teams that use the CLI.\n\n"
-        "Let's get you set up.",
-        title="Chaotic",
-        border_style="blue",
-    ))
-    console.print()
-
-    # Resolve server URL
-    api_url = url or m.get_api_url() or f"http://localhost:{DEFAULT_PORT}"
-    if not api_url.endswith("/api"):
-        api_url = api_url.rstrip("/") + "/api"
-    m.set_api_url(api_url)
-
-    try:
-        _run_quickstart_wizard()
-    except (KeyboardInterrupt, click.Abort):
-        console.print("\n[yellow]Setup cancelled.[/yellow]")
-        console.print("Run [bold]chaotic quickstart[/bold] to resume, or [bold]chaotic init[/bold] for browser setup.")
-        raise SystemExit(130)
-
-
 def _run_quickstart_wizard():
     """Interactive wizard steps. Separated for KeyboardInterrupt handling."""
     m = _main()
@@ -234,4 +199,38 @@ def _run_quickstart_wizard():
 
 
 def register(cli):
-    cli.add_command(quickstart)
+    """Register the command."""
+
+    @cli.command("quickstart")
+    @click.option("--url", default=None, help=f"Chaotic server URL (default: http://localhost:{DEFAULT_PORT})")
+    @_main().handle_error
+    def quickstart(url):
+        """Interactive setup wizard for new users."""
+        m = _main()
+        if not sys.stdin.isatty():
+            raise m.Fail("quickstart requires an interactive terminal.", "not_a_terminal",
+                       hint="Use `chaotic init` for browser-based setup instead, or `chaotic auth set-key`.")
+
+        console.print()
+        console.print(Panel(
+            "[bold]Welcome to Chaotic![/bold]\n\n"
+            "Chaotic is a lightweight issue tracker\n"
+            "built for teams that use the CLI.\n\n"
+            "Let's get you set up.",
+            title="Chaotic",
+            border_style="blue",
+        ))
+        console.print()
+
+        # Resolve server URL
+        api_url = url or m.get_api_url() or f"http://localhost:{DEFAULT_PORT}"
+        if not api_url.endswith("/api"):
+            api_url = api_url.rstrip("/") + "/api"
+        m.set_api_url(api_url)
+
+        try:
+            _run_quickstart_wizard()
+        except (KeyboardInterrupt, click.Abort):
+            console.print("\n[yellow]Setup cancelled.[/yellow]")
+            console.print("Run [bold]chaotic quickstart[/bold] to resume, or [bold]chaotic init[/bold] for browser setup.")
+            raise SystemExit(130)

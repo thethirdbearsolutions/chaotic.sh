@@ -195,209 +195,210 @@ def _missing_scope_markup(kind: str, scope: dict) -> str:
 
 
 # Shortcut: 'status' to show current context
-@click.command("status")
-@_main().handle_error
-def status():
-    """Show current context (team, project, user): the team and project
-    commands would use, and where each came from."""
-    m = _main()
-    # Who this is, asked once and shared with the scope lookups (CHT-1954).
-    user = user_error = None
-    # Quietly: an unreadable profile is reported by the auth line below,
-    # after the header.
-    if m._quiet(m.has_credential):
-        try:
-            user = m.client.get_me()
-            slot = _scope._process_team_slot()
-            if slot and isinstance(user, dict) and _me_is_the_keys():
-                _scope._known_me[slot] = user
-        except Exception as e:
-            user_error = e
-    # The defaults commands apply (CHT-1950), not only the config files
-    # (CHT-1954); not asked again of a server that did not answer.
-    scope = effective_scope(user_error if isinstance(user_error, httpx.HTTPError) else None)
-
-    def fetch(kind: str, row_id: str):
-        """The team or project row: one already fetched, else asked for,
-        unless the server could not be reached."""
-        known = (_scope._known_row(_scope._only_teams, row_id) if kind == "team"
-                 else _scope.known_project_row(row_id))
-        if known or scope["unreachable"]:
-            return known
-        return (m.client.get_team if kind == "team" else m.client.get_project)(row_id)
-
-    # JSON output mode (CHT-170)
-    if m.is_json_output():
-        local_cfg = m.find_local_config()
-        result = {
-            "profile": m.get_effective_profile(),
-            "config_path": str(local_cfg) if local_cfg else None,
-            # The global directory, absolute (CHT-1196): credentials come
-            # from it even when a local config names the team/project.
-            "global_config_dir": str(m.get_global_config_file().parent.absolute()),
-            # Which server, and what named it (CHT-2237).
-            "api_url": m.server_in_use()[0],
-            "api_url_source": m.server_in_use()[1],
-            # Not a credential the server refuses (CHT-2284).
-            "authenticated": m.has_credential() and getattr(user_error, "status_code", None) != 401,
-            "user": user,
-            "team_id": scope["team_id"],
-            # What supplied each (CHT-1954), see effective_scope: "env",
-            # "config" (<kind>_config_file is the file), "only_team" /
-            # "key_project", or null when nothing did.
-            "team_source": scope["team_source"],
-            "team_config_file": scope["team_config_file"],
-            "team": None,
-            "project_id": scope["project_id"],
-            "project_source": scope["project_source"],
-            "project_config_file": scope["project_config_file"],
-            "project": None,
-            # The same, when it is the key's own that was chosen.
-            "key_project_id": scope["key_project_id"],
-        }
-        if user_error is not None:
-            result["user_error"] = str(user_error)
-            result["user_error_code"] = m.error_fields(user_error)["error_code"]
-        elif not m.has_credential() and (missing := m._quiet(m.missing_profile)):
-            result["user_error"], result["user_error_code"] = str(missing), missing.error_code
-        # Why the team or project could not be chosen (CHT-1954), with
-        # error_fields' code.
-        for kind in ("team", "project"):
-            if scope[f"{kind}_error"]:
-                result[f"{kind}_error"] = scope[f"{kind}_error"]
-                result[f"{kind}_error_code"] = scope[f"{kind}_error_code"]
-        if user and user.get("is_agent"):
-            try:
-                result["agent"] = m.client.get_agent(user["id"])
-            except Exception:
-                pass
-        for kind in ("team", "project"):
-            if result[f"{kind}_id"]:
-                try:
-                    result[kind] = fetch(kind, result[f"{kind}_id"])
-                except Exception as e:
-                    result[f"{kind}_error"] = str(e)
-        m.output_json(result)
-        return
-
-    local_config = m.find_local_config()
-    if local_config:
-        config_type_markup = f"[dim](local: {esc(local_config)})[/dim]"
-    else:
-        # The real global directory: CHAOTIC_HOME moves it (CHT-1196).
-        config_type_markup = f"[dim](global {esc(_display_path(m.get_global_config_file().parent))})[/dim]"
-
-    # Show profile if not default
-    current_profile = m.get_effective_profile()
-    if current_profile != "default":
-        config_type_markup = f"[cyan](profile: {esc(current_profile)})[/cyan] {config_type_markup}"
-
-    # soft_wrap: a long path stays on one line, copyable (CHT-1196).
-    console.print(f"[bold]Current Context[/bold] {config_type_markup}\n", soft_wrap=True)
-
-    console.print(f"  Server: {m.server_markup()}", soft_wrap=True)
-
-    # Auth status (CHT-478)
-    if m.has_credential():
-        if user_error is None and user is not None:
-            if user.get("is_agent"):
-                console.print(f"  [green]✓[/green] Acting as: [bold]{esc(user['name'])}[/bold] [dim](agent)[/dim]")
-                try:
-                    agent_info = m.client.get_agent(user["id"])
-                    parent_name = agent_info.get("parent_user_name", "unknown")
-                    console.print(f"    [dim]↳ Parent: {esc(parent_name)}[/dim]")
-                except Exception:
-                    pass
-            else:
-                console.print(f"  [green]✓[/green] Logged in as: [bold]{esc(user['name'])}[/bold] ({esc(user['email'])})")
-        else:
-            e = user_error
-            if getattr(e, "status_code", None) == 401:
-                console.print(f"  [red]✗[/red] The server refused your key or login: {esc(str(e))}")
-            else:
-                console.print("  [yellow]![/yellow] Auth token set but unable to verify")
-            # A wrong API URL is the likeliest cause, and `status` is where
-            # a person looks first: say so (CHT-1688). An unreachable
-            # server is said here, once (CHT-1954).
-            if isinstance(e, m.APIError) and isinstance(e.detail, dict) and e.detail.get("error_code") == "not_the_api":
-                console.print(f"    [dim]↳ {esc(str(e))}[/dim]")
-            elif isinstance(e, httpx.HTTPError):
-                console.print(f"    [dim]↳ {esc(m.error_fields(e)['error'])}[/dim]")
-    else:
-        missing = m._quiet(m.missing_profile)
-        console.print(f"  [red]✗[/red] {esc(missing or 'Not logged in')}")
-
-    # Team status
-    team_id = scope["team_id"]
-    team_from_markup = _source_markup("team", scope)
-    if team_id:
-        try:
-            team = fetch("team", team_id)
-            if not team:
-                raise LookupError(team_id)
-            console.print(f"  [green]✓[/green] Team: [bold]{esc(team['name'])}[/bold] ({esc(team['key'])}){team_from_markup}")
-        except Exception:
-            console.print(f"  [yellow]![/yellow] Team ID set: {esc(team_id[:8])}...{team_from_markup}")
-    else:
-        console.print(_missing_scope_markup("team", scope))
-
-    # Project status
-    project_id = scope["project_id"]
-    project_from_markup = _source_markup("project", scope)
-    if project_id:
-        try:
-            project = fetch("project", project_id)
-            if not project:
-                raise LookupError(project_id)
-            console.print(f"  [green]✓[/green] Project: [bold]{esc(project['name'])}[/bold] "
-                          f"({esc(project['key'])}){project_from_markup}")
-        except Exception:
-            console.print(f"  [yellow]![/yellow] Project ID set: {esc(project_id[:8])}...{project_from_markup}")
-    else:
-        console.print(_missing_scope_markup("project", scope))
-
-    # CHT-1221: bare `chaotic` already points a zero-state user at quickstart
-    # (main.py's no-subcommand branch) -- `status` gave the same information
-    # with no next step. Match it.
-    if not m.has_credential() and not team_id and not project_id:
-        console.print()
-        console.print("Run [bold cyan]chaotic quickstart[/bold cyan] to get set up.")
-
-    if scope["unreachable"]:
-        return  # Nothing more to ask of it.
-
-    # Pending approvals (GATE and REVIEW)
-    if project_id:
-        try:
-            pending = m.client.get_pending_approvals(project_id)
-            if pending:
-                gate_count = 0
-                review_count = 0
-                for item in pending:
-                    for appr in item.get("pending_approvals", []):
-                        if appr.get("approval_mode") == "gate":
-                            gate_count += 1
-                        else:
-                            review_count += 1
-                parts = []
-                if gate_count:
-                    parts.append(f"{gate_count} gate approval{'s' if gate_count != 1 else ''}")
-                if review_count:
-                    parts.append(f"{review_count} review{'s' if review_count != 1 else ''}")
-                count = len(pending)
-                suffix = f" ({', '.join(parts)})" if parts else ""
-                console.print(f"\n  [yellow]⚠[/yellow] [bold]{esc(count)}[/bold] issue{esc('s' if count != 1 else '')} awaiting approval{esc(suffix)}")
-                for item in pending[:5]:
-                    ident = item.get("identifier", "")
-                    title = item.get("title", "")
-                    approvals = item.get("pending_approvals", [])
-                    ritual_names = ", ".join(a.get("ritual_name", "") for a in approvals)
-                    console.print(f"    [dim]•[/dim] {esc(ident)}: {esc(title)} [dim]({esc(ritual_names)})[/dim]")
-                if count > 5:
-                    console.print(f"    [dim]... and {esc(count - 5)} more[/dim]")
-        except Exception:
-            pass  # Don't fail status if approval check fails
 
 
 def register(cli):
-    cli.add_command(status)
+    """Register the command."""
+
+    @cli.command("status")
+    @_main().handle_error
+    def status():
+        """Show current context (team, project, user): the team and project
+        commands would use, and where each came from."""
+        m = _main()
+        # Who this is, asked once and shared with the scope lookups (CHT-1954).
+        user = user_error = None
+        # Quietly: an unreadable profile is reported by the auth line below,
+        # after the header.
+        if m._quiet(m.has_credential):
+            try:
+                user = m.client.get_me()
+                slot = _scope._process_team_slot()
+                if slot and isinstance(user, dict) and _me_is_the_keys():
+                    _scope._known_me[slot] = user
+            except Exception as e:
+                user_error = e
+        # The defaults commands apply (CHT-1950), not only the config files
+        # (CHT-1954); not asked again of a server that did not answer.
+        scope = effective_scope(user_error if isinstance(user_error, httpx.HTTPError) else None)
+
+        def fetch(kind: str, row_id: str):
+            """The team or project row: one already fetched, else asked for,
+            unless the server could not be reached."""
+            known = (_scope._known_row(_scope._only_teams, row_id) if kind == "team"
+                     else _scope.known_project_row(row_id))
+            if known or scope["unreachable"]:
+                return known
+            return (m.client.get_team if kind == "team" else m.client.get_project)(row_id)
+
+        # JSON output mode (CHT-170)
+        if m.is_json_output():
+            local_cfg = m.find_local_config()
+            result = {
+                "profile": m.get_effective_profile(),
+                "config_path": str(local_cfg) if local_cfg else None,
+                # The global directory, absolute (CHT-1196): credentials come
+                # from it even when a local config names the team/project.
+                "global_config_dir": str(m.get_global_config_file().parent.absolute()),
+                # Which server, and what named it (CHT-2237).
+                "api_url": m.server_in_use()[0],
+                "api_url_source": m.server_in_use()[1],
+                # Not a credential the server refuses (CHT-2284).
+                "authenticated": m.has_credential() and getattr(user_error, "status_code", None) != 401,
+                "user": user,
+                "team_id": scope["team_id"],
+                # What supplied each (CHT-1954), see effective_scope: "env",
+                # "config" (<kind>_config_file is the file), "only_team" /
+                # "key_project", or null when nothing did.
+                "team_source": scope["team_source"],
+                "team_config_file": scope["team_config_file"],
+                "team": None,
+                "project_id": scope["project_id"],
+                "project_source": scope["project_source"],
+                "project_config_file": scope["project_config_file"],
+                "project": None,
+                # The same, when it is the key's own that was chosen.
+                "key_project_id": scope["key_project_id"],
+            }
+            if user_error is not None:
+                result["user_error"] = str(user_error)
+                result["user_error_code"] = m.error_fields(user_error)["error_code"]
+            elif not m.has_credential() and (missing := m._quiet(m.missing_profile)):
+                result["user_error"], result["user_error_code"] = str(missing), missing.error_code
+            # Why the team or project could not be chosen (CHT-1954), with
+            # error_fields' code.
+            for kind in ("team", "project"):
+                if scope[f"{kind}_error"]:
+                    result[f"{kind}_error"] = scope[f"{kind}_error"]
+                    result[f"{kind}_error_code"] = scope[f"{kind}_error_code"]
+            if user and user.get("is_agent"):
+                try:
+                    result["agent"] = m.client.get_agent(user["id"])
+                except Exception:
+                    pass
+            for kind in ("team", "project"):
+                if result[f"{kind}_id"]:
+                    try:
+                        result[kind] = fetch(kind, result[f"{kind}_id"])
+                    except Exception as e:
+                        result[f"{kind}_error"] = str(e)
+            m.output_json(result)
+            return
+
+        local_config = m.find_local_config()
+        if local_config:
+            config_type_markup = f"[dim](local: {esc(local_config)})[/dim]"
+        else:
+            # The real global directory: CHAOTIC_HOME moves it (CHT-1196).
+            config_type_markup = f"[dim](global {esc(_display_path(m.get_global_config_file().parent))})[/dim]"
+
+        # Show profile if not default
+        current_profile = m.get_effective_profile()
+        if current_profile != "default":
+            config_type_markup = f"[cyan](profile: {esc(current_profile)})[/cyan] {config_type_markup}"
+
+        # soft_wrap: a long path stays on one line, copyable (CHT-1196).
+        console.print(f"[bold]Current Context[/bold] {config_type_markup}\n", soft_wrap=True)
+
+        console.print(f"  Server: {m.server_markup()}", soft_wrap=True)
+
+        # Auth status (CHT-478)
+        if m.has_credential():
+            if user_error is None and user is not None:
+                if user.get("is_agent"):
+                    console.print(f"  [green]✓[/green] Acting as: [bold]{esc(user['name'])}[/bold] [dim](agent)[/dim]")
+                    try:
+                        agent_info = m.client.get_agent(user["id"])
+                        parent_name = agent_info.get("parent_user_name", "unknown")
+                        console.print(f"    [dim]↳ Parent: {esc(parent_name)}[/dim]")
+                    except Exception:
+                        pass
+                else:
+                    console.print(f"  [green]✓[/green] Logged in as: [bold]{esc(user['name'])}[/bold] ({esc(user['email'])})")
+            else:
+                e = user_error
+                if getattr(e, "status_code", None) == 401:
+                    console.print(f"  [red]✗[/red] The server refused your key or login: {esc(str(e))}")
+                else:
+                    console.print("  [yellow]![/yellow] Auth token set but unable to verify")
+                # A wrong API URL is the likeliest cause, and `status` is where
+                # a person looks first: say so (CHT-1688). An unreachable
+                # server is said here, once (CHT-1954).
+                if isinstance(e, m.APIError) and isinstance(e.detail, dict) and e.detail.get("error_code") == "not_the_api":
+                    console.print(f"    [dim]↳ {esc(str(e))}[/dim]")
+                elif isinstance(e, httpx.HTTPError):
+                    console.print(f"    [dim]↳ {esc(m.error_fields(e)['error'])}[/dim]")
+        else:
+            missing = m._quiet(m.missing_profile)
+            console.print(f"  [red]✗[/red] {esc(missing or 'Not logged in')}")
+
+        # Team status
+        team_id = scope["team_id"]
+        team_from_markup = _source_markup("team", scope)
+        if team_id:
+            try:
+                team = fetch("team", team_id)
+                if not team:
+                    raise LookupError(team_id)
+                console.print(f"  [green]✓[/green] Team: [bold]{esc(team['name'])}[/bold] ({esc(team['key'])}){team_from_markup}")
+            except Exception:
+                console.print(f"  [yellow]![/yellow] Team ID set: {esc(team_id[:8])}...{team_from_markup}")
+        else:
+            console.print(_missing_scope_markup("team", scope))
+
+        # Project status
+        project_id = scope["project_id"]
+        project_from_markup = _source_markup("project", scope)
+        if project_id:
+            try:
+                project = fetch("project", project_id)
+                if not project:
+                    raise LookupError(project_id)
+                console.print(f"  [green]✓[/green] Project: [bold]{esc(project['name'])}[/bold] "
+                              f"({esc(project['key'])}){project_from_markup}")
+            except Exception:
+                console.print(f"  [yellow]![/yellow] Project ID set: {esc(project_id[:8])}...{project_from_markup}")
+        else:
+            console.print(_missing_scope_markup("project", scope))
+
+        # CHT-1221: bare `chaotic` already points a zero-state user at quickstart
+        # (main.py's no-subcommand branch) -- `status` gave the same information
+        # with no next step. Match it.
+        if not m.has_credential() and not team_id and not project_id:
+            console.print()
+            console.print("Run [bold cyan]chaotic quickstart[/bold cyan] to get set up.")
+
+        if scope["unreachable"]:
+            return  # Nothing more to ask of it.
+
+        # Pending approvals (GATE and REVIEW)
+        if project_id:
+            try:
+                pending = m.client.get_pending_approvals(project_id)
+                if pending:
+                    gate_count = 0
+                    review_count = 0
+                    for item in pending:
+                        for appr in item.get("pending_approvals", []):
+                            if appr.get("approval_mode") == "gate":
+                                gate_count += 1
+                            else:
+                                review_count += 1
+                    parts = []
+                    if gate_count:
+                        parts.append(f"{gate_count} gate approval{'s' if gate_count != 1 else ''}")
+                    if review_count:
+                        parts.append(f"{review_count} review{'s' if review_count != 1 else ''}")
+                    count = len(pending)
+                    suffix = f" ({', '.join(parts)})" if parts else ""
+                    console.print(f"\n  [yellow]⚠[/yellow] [bold]{esc(count)}[/bold] issue{esc('s' if count != 1 else '')} awaiting approval{esc(suffix)}")
+                    for item in pending[:5]:
+                        ident = item.get("identifier", "")
+                        title = item.get("title", "")
+                        approvals = item.get("pending_approvals", [])
+                        ritual_names = ", ".join(a.get("ritual_name", "") for a in approvals)
+                        console.print(f"    [dim]•[/dim] {esc(ident)}: {esc(title)} [dim]({esc(ritual_names)})[/dim]")
+                    if count > 5:
+                        console.print(f"    [dim]... and {esc(count - 5)} more[/dim]")
+            except Exception:
+                pass  # Don't fail status if approval check fails
