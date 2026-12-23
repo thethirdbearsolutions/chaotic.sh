@@ -406,6 +406,27 @@ async def root(request: Request):
     return _render_index(request)
 
 
+@app.get("/next", response_class=HTMLResponse, include_in_schema=False)
+@app.get("/next/{rest:path}", response_class=HTMLResponse, include_in_schema=False)
+async def next_app(rest: str = ""):
+    """The next web app (CHT-2477), beside the current one. Its page is
+    built by ``frontend/next`` into ``frontend/static/next``; where nobody
+    has built it, this says how rather than serving the old app."""
+    headers = {
+        "Content-Security-Policy": f"{FRAME_HEADERS['Content-Security-Policy']}; form-action 'self'",
+        "Referrer-Policy": "same-origin",
+        "Cache-Control": REVALIDATE,
+    }
+    page = os.path.join(FRONTEND_DIR, "static", "next", "index.html")
+    if not os.path.exists(page):
+        return HTMLResponse(
+            "<p>/next is not built: run npm ci && npm run build in frontend/next.</p>",
+            status_code=404, headers={**FRAME_HEADERS, **headers},
+        )
+    with open(page, encoding="utf-8") as f:
+        return HTMLResponse(f.read(), headers={**FRAME_HEADERS, **headers})
+
+
 @app.get("/api/version")
 async def version_info():
     """Report what commit/build is live (CHT-1294): git sha, commit time,

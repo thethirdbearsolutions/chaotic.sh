@@ -1,0 +1,187 @@
+/** One issue: on its own page, beside the inbox, beside triage, and in a peek. */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/react';
+import { archive, change, childrenOf, comment, data, isOpen, loadThread, named } from './data.ts';
+import { COMMANDS, current, decision, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus } from './commands.tsx';
+import { Prose, Writing } from './editor.tsx';
+import { openIssue, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
+import type { Activity, Comment, Issue } from './types.ts';
+import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon } from './ui.tsx';
+import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
+
+const run = (id: string) => { const next = COMMANDS.find((c) => c.id === id)!.run(); if (next) show(next); };
+
+export function IssueView({ issue: i, quick }: { issue: Issue; quick?: boolean }) {
+    useEffect(() => { const t = setTimeout(() => loadThread(i.id).catch(() => {}), 60); return () => clearTimeout(t); }, [i.id]);
+    const scroller = useRef<HTMLDivElement>(null);
+    useEffect(() => { scroller.current!.scrollTop = 0; }, [i.id]);
+    const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
+    const over = kids.filter((k) => !isOpen(k)).length;
+    return (
+        <article className="issue" aria-label={i.identifier}>
+            <div className="scroll" ref={scroller}>
+                <div className="page">
+                    {i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
+                    <Title issue={i} />
+                    <Decide issue={i} />
+                    <Description key={i.id} issue={i} />
+                    {kids.length > 0 && <Kids kids={kids} over={over} />}
+                    {!quick && <Thread key={`t${i.id}`} issue={i} />}
+                </div>
+            </div>
+            {screen.details && !quick && <Details issue={i} />}
+        </article>
+    );
+}
+
+function Title({ issue: i }: { issue: Issue }) {
+    const el = useRef<HTMLTextAreaElement>(null);
+    const [text, setText] = useState(i.title);
+    useEffect(() => setText(i.title), [i.title, i.id]);
+    useEffect(() => { current.editTitle = () => { el.current?.focus(); el.current?.setSelectionRange(9999, 9999); }; }, []);
+    const save = () => { const t = text.trim(); if (t && t !== i.title) change([i.id], { title: t }, 'renamed'); else setText(i.title); };
+    return <textarea ref={el} className="name" rows={1} value={text} aria-label="Title" spellCheck={false} onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))} onBlur={save}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); el.current!.blur(); } else if (e.key === 'Escape') { setText(i.title); setTimeout(() => el.current!.blur()); } }} />;
+}
+
+/** The one place that asks you for a decision, with the same two keys whatever it is. */
+function Decide({ issue: i }: { issue: Issue }) {
+    const d = decision();
+    if (!d || d.issue.id !== i.id) return null;
+    const a = d.kind === 'approval' ? data.approvals.get(i.id)![0] : null;
+    return (
+        <section className="decide" aria-label="Your decision">
+            {a && <>
+                <header><b>{a.requested_by_name} asks you to approve this</b><span className="note" title={a.ritual_prompt}>{a.ritual_name}</span></header>
+                {a.attestation_note && <Prose md={a.attestation_note} />}
+            </>}
+            {!a && <p className="note">New, and nobody has picked it up. Set a priority or an owner first if you like.</p>}
+            <footer><button className="main" onClick={() => run('first')}>{a ? 'Approve' : 'Accept'} <Keys k="1" /></button><button onClick={() => run('second')}>{a ? 'Send back' : 'Decline'} <Keys k="2" /></button></footer>
+        </section>
+    );
+}
+
+function Description({ issue: i }: { issue: Issue }) {
+    const text = useRef<string | null>(null);
+    const timer = useRef(0);
+    const save = () => { clearTimeout(timer.current); if (text.current !== null && text.current.trim() !== (data.issues.get(i.id)?.description ?? '').trim()) change([i.id], { description: text.current }, 'description edited'); text.current = null; };
+    useEffect(() => save, []);
+    return <div className="description"><Writing value={i.description ?? ''} label="Description" hint="Add a description…" onChange={(md) => { text.current = md; clearTimeout(timer.current); timer.current = window.setTimeout(save, 2500); }} onLeave={save} /></div>;
+}
+
+function Kids({ kids, over }: { kids: Issue[]; over: number }) {
+    const [every, setEvery] = useState(false);
+    const list = every ? kids : kids.filter(isOpen).slice(0, 8);
+    return (
+        <section className="kids">
+            <h2>Sub-issues <span className="note">{over} of {kids.length} finished</span></h2>
+            {list.map((k) => <button key={k.id} className="kid" onClick={() => openIssue(k.id, { ids: kids.map((x) => x.id), title: 'Sub-issues' })}><PriorityIcon is={k.priority} /><span className="key">{k.identifier}</span><StatusIcon is={k.status} /><span className="title">{k.title}</span><span className="gap" /><Face id={k.assignee_id} /></button>)}
+            {list.length < kids.length && <button className="quiet" onClick={() => setEvery(true)}>Show all {kids.length}</button>}
+        </section>
+    );
+}
+
+const who = (id: string | null, name?: string | null) => (id && data.people.get(id)?.name) || name || 'Someone';
+function say(a: Activity): string | null {
+    const quoted = (v: string | null) => (v ? v.replace(/_/g, ' ') : '');
+    switch (a.activity_type) {
+        case 'created': return 'created the issue';
+        case 'status_changed': return `moved it from ${statusName[a.old_value as Issue['status']] ?? quoted(a.old_value)} to ${statusName[a.new_value as Issue['status']] ?? quoted(a.new_value)}`;
+        case 'priority_changed': return a.new_value === 'no_priority' ? 'removed the priority' : `set the priority to ${priorityName[a.new_value as Issue['priority']] ?? quoted(a.new_value)}`;
+        case 'assigned': return a.new_value === a.user_id ? 'took it on' : `assigned it to ${who(a.new_value)}`;
+        case 'unassigned': return `took it off ${who(a.old_value)}`;
+        case 'labeled': return `added the label ${a.new_value ?? ''}`;
+        case 'unlabeled': return `removed the label ${a.old_value ?? ''}`;
+        case 'moved_to_sprint': return `moved it to ${a.sprint_name ?? 'a sprint'}`;
+        case 'removed_from_sprint': return `took it out of ${a.sprint_name ?? 'the sprint'}`;
+        case 'ritual_attested': return `answered ${a.field_name ?? 'a ritual'}`;
+        case 'ritual_approved': return `approved ${a.field_name ?? 'a ritual'}`;
+        case 'ritual_rejected': return `sent it back${a.new_value ? `: ${a.new_value}` : ''}`;
+        case 'lease_expired': return 'let the claim run out';
+        case 'moved': return `moved it from ${a.old_value} to ${a.new_value}`;
+        case 'updated': return a.field_name ? `changed the ${a.field_name.replace(/_id$/, '').replace(/^issue_/, '').replace('parent', 'epic').replace(/_/g, ' ')}` : 'edited it';
+        default: return null;
+    }
+}
+type Bit = { at: string; c?: Comment; a?: Activity; text?: string };
+
+function Thread({ issue: i }: { issue: Issue }) {
+    const comments = data.comments.get(i.id), activity = data.activity.get(i.id);
+    const [every, setEvery] = useState(false);
+    const [text, setText] = useState(() => sessionStorage.getItem(`reply${i.id}`) ?? '');
+    const editor = useRef<Editor>(null);
+    const end = useRef<HTMLDivElement>(null);
+    useEffect(() => { current.reply = () => { editor.current?.commands.focus('end'); end.current?.scrollIntoView({ block: 'nearest' }); }; }, []);
+    const bits = useMemo(() => {
+        const all: Bit[] = [...(comments ?? []).map((c) => ({ at: c.created_at, c })), ...(activity ?? []).map((a) => ({ at: a.created_at, a, text: say(a) ?? undefined })).filter((b) => b.text)];
+        return all.sort((a, b) => a.at.localeCompare(b.at));
+    }, [comments, activity]);
+    // Long runs of small changes fold; what people said never does.
+    const folded = every ? bits : bits.filter((b, n) => b.c || n === 0 || !bits[n + 1]?.a || !bits[n - 1]?.a);
+    const giver = i.assignee_id === data.me ? [...(activity ?? [])].reverse().find((a) => a.activity_type === 'assigned' && a.new_value === data.me && a.user_id !== data.me)?.user_id : null;
+    const send = (how: 'send' | 'send+') => {
+        const say = text.trim();
+        if (!say) return;
+        setText(''); sessionStorage.removeItem(`reply${i.id}`);
+        editor.current?.commands.clearContent();
+        (document.activeElement as HTMLElement)?.blur();
+        const back = how === 'send+' && giver;
+        comment(i.id, say).then((ok) => {
+            if (!ok) { setText(say); return; }
+            if (back) change([i.id], { assignee_id: giver }, `handed back to ${who(giver)}`, true);
+            // Answered is dealt with: it leaves the inbox.
+            const asked = data.inbox.filter((e) => e.issue_id === i.id && ['mention', 'assignment'].includes(e.kind));
+            if (where().view === 'inbox' && asked.length) archive(asked, `${named([i.id])} put away`);
+        });
+    };
+    return (
+        <section className="thread">
+            <h2>Activity {bits.length > folded.length && <button className="quiet" onClick={() => setEvery(true)}>Show {bits.length - folded.length} more {bits.length - folded.length === 1 ? 'change' : 'changes'}</button>}</h2>
+            {folded.map((b) => b.c ? (
+                <div key={b.c.id} className="comment" data-unsent={b.c.unsent || undefined}><header><Face id={b.c.author_id} /><b>{who(b.c.author_id, b.c.author_name)}</b><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.c.content} /></div>
+            ) : (
+                <p key={b.a!.id} className="event"><Face id={b.a!.user_id} size={14} /><span><b>{who(b.a!.user_id, b.a!.user_name)}</b> {b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+            ))}
+            <div className="reply" ref={end}>
+                <Writing value={text} label="Reply" hint="Leave a comment…" into={(e) => { editor.current = e; }} onChange={(md) => { setText(md); sessionStorage.setItem(`reply${i.id}`, md); }} onSend={send} />
+                <footer>
+                    {!text.trim() && <span className="note"><Keys k="r" /> to reply</span>}
+                    {giver && <button disabled={!text.trim()} onClick={() => send('send+')}>Reply and hand back to {who(giver).split(' ')[0]} <Keys k="mod+shift+enter" /></button>}
+                    <button className="main" disabled={!text.trim()} onClick={() => send('send')}>Comment <Keys k="mod+enter" /></button>
+                </footer>
+            </div>
+        </section>
+    );
+}
+
+export function Properties({ issue: i, on }: { issue: Issue; on?: Subject }) {
+    const s: Subject = on ?? { issues: [i], apply: (p, label) => { change([i.id], p, label); } };
+    const sprint = data.sprints.find((x) => x.id === i.sprint_id), epic = i.parent_id ? data.issues.get(i.parent_id) : null;
+    const row = (part: string, name: string, make: (s: Subject) => MenuSpec, icon: React.ReactNode, value: React.ReactNode, empty = false) => (
+        <button className="prop" data-prop={part} data-empty={empty || undefined} title={name} onClick={(e) => show({ ...make(s), at: e.currentTarget.getBoundingClientRect(), about: undefined })}>{icon}<span>{value}</span></button>
+    );
+    return <>
+        {row('status', 'Status', pickStatus, <StatusIcon is={i.status} />, statusName[i.status])}
+        {row('priority', 'Priority', pickPriority, <PriorityIcon is={i.priority} />, i.priority === 'no_priority' ? 'Priority' : priorityName[i.priority], i.priority === 'no_priority')}
+        {row('assignee', 'Assignee', pickAssignee, <Face id={i.assignee_id} />, i.assignee_id ? who(i.assignee_id) : 'Assignee', !i.assignee_id)}
+        {row('kind', 'Type', pickKind, <Icon is="kind" />, kindName[i.issue_type], i.issue_type === 'task')}
+        {row('labels', 'Labels', pickLabels, i.labels.length ? <span className="dots">{i.labels.slice(0, 3).map((l) => <Dot key={l.id} c={l.color} />)}</span> : <Icon is="tag" />, i.labels.length ? i.labels.map((l) => l.name).join(', ') : 'Labels', !i.labels.length)}
+        {row('estimate', 'Estimate', pickEstimate, <Icon is="point" />, i.estimate === null ? 'Estimate' : points(i.estimate), i.estimate === null)}
+        {row('sprint', 'Sprint', pickSprint, <Icon is="sprint" />, sprint?.name ?? 'Sprint', !sprint)}
+        {i.issue_type !== 'epic' && row('epic', 'Epic', pickEpic, <Icon is="parent" />, epic?.title ?? 'Epic', !epic)}
+    </>;
+}
+
+function Details({ issue: i }: { issue: Issue }) {
+    const rel = data.relations.get(i.id) ?? [];
+    const others = (type: string) => rel.filter((r) => r.relation_type === type).map((r) => data.issues.get(r.issue_id === i.id ? r.related_issue_id : r.issue_id)).filter((x): x is Issue => !!x);
+    return (
+        <aside className="details">
+            <Properties issue={i} />
+            {([['blocked_by', 'Blocked by'], ['blocks', 'Blocks'], ['relates_to', 'Related']] as const).map(([type, name]) => others(type).length > 0 && (
+                <div key={type} className="related"><h3>{name}</h3>{others(type).map((o) => <button key={o.id} className="prop" onClick={() => openIssue(o.id)}><StatusIcon is={o.status} /><span>{o.title}</span></button>)}</div>
+            ))}
+            <p className="note">{who(i.creator_id, i.creator_name)} created this {day(i.created_at)}</p>
+        </aside>
+    );
+}
