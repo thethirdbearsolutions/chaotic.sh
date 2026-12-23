@@ -137,9 +137,24 @@ def _ambiguous_mention_warning(token: str, handles: list[str]) -> str:
 MENTION_BODY_LIMIT = 4000
 
 
-#: What a mention's entry says once its comment is deleted, or is no
-#: longer the recipient's to read.
+#: What a mention's entry says once its comment is deleted, or the
+#: description it was in is emptied, or is no longer the recipient's to read.
 COMMENT_GONE = "This comment is no longer available."
+DESCRIPTION_GONE = "This description is no longer available."
+
+
+def _ahead_of(body: str | None, description: str | None) -> str | None:
+    """The part of ``description`` ahead of the text that ``body`` carries
+    (``from_first_added_mention``), or None when that text is not in it."""
+    text = description or ""
+    for said in (body, (body or "").removesuffix("…")):
+        at = text.rfind(said) if said else -1
+        rest = text[at:].strip("\n")
+        if at < 0 or text[:at].rstrip(" \t")[-1:] not in ("", "\n"):
+            continue  # not there, or not from the start of a line
+        if body in (mention_body(text[at:]), mention_body(rest), rest[:280]):  # 280: before CHT-2300
+            return text[:at]
+    return None
 
 
 def mention_body(content: str | None) -> str:
@@ -377,18 +392,50 @@ class InboxService:
             entries = await self._unlinked_mentions(comment)
         if not entries:
             return
-        directory = await MentionDirectory.for_team(entries[0].team_id) if text is not None else None
         # Where it is now, not where the entry says: that stays behind when
         # a document moves.
         if hasattr(comment, "issue_id"):
             about = await OxydeIssue.objects.get(id=comment.issue_id)
         else:
             about = await OxydeDocument.objects.get(id=comment.document_id)
-        now = datetime.now(timezone.utc)
-        for entry in entries:
-            entry.body, entry.updated_at = COMMENT_GONE, now
-            if directory is not None and directory.can_reach(entry.recipient_user_id, about.project_id):
-                entry.body = mention_body(text)
+        await self._reword([(entry, text) for entry in entries], about.project_id, gone=COMMENT_GONE)
+
+    async def reword_description(self, issue: OxydeIssue, before: str | None) -> None:
+        """``issue``'s description was ``before`` and has changed: the same
+        for the entries of the people it mentions (CHT-2502). An entry
+        starts where they were first mentioned, and still does. Call it in
+        the transaction that saves the edit, ahead of telling whoever it
+        mentions now.
+
+        An entry names no description, so it is one without a comment and
+        with a text that stands in ``before``. A comment's from before 0074
+        with the very words the description ends in is taken for one."""
+        said = []
+        for entry in await OxydeInboxEntry.objects.filter(
+            kind=InboxEntryKind.MENTION, issue_id=issue.id, comment_id=None,
+        ).all():
+            ahead = _ahead_of(entry.body, before)
+            if ahead is not None:
+                text = issue.description or None
+                said.append((entry, from_first_added_mention(text, ahead) if text and ahead.strip() else text))
+        await self._reword(said, issue.project_id, gone=DESCRIPTION_GONE)
+
+    async def _reword(
+        self, said: list[tuple[OxydeInboxEntry, str | None]], project_id: str | None, *, gone: str,
+    ) -> None:
+        """Give each entry the text beside it, or ``gone`` for one without a
+        text and for a recipient who cannot read about ``project_id``."""
+        if not said:
+            return
+        directory = None
+        if any(text is not None for _, text in said):
+            directory = await MentionDirectory.for_team(said[0][0].team_id)
+        for entry, text in said:
+            readable = text is not None and directory.can_reach(entry.recipient_user_id, project_id)
+            body = mention_body(text) if readable else gone
+            if body == entry.body:
+                continue
+            entry.body, entry.updated_at = body, datetime.now(timezone.utc)
             await entry.save(update_fields={"body", "updated_at"})
             await self.announce(entry, "updated")
 
