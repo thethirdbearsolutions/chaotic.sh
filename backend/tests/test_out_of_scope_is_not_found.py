@@ -306,8 +306,10 @@ ROUTES = [
     ("POST", "/api/issues/{own_issue}/labels", {"label_id": "{label}"}, "label"),
     ("DELETE", "/api/issues/{own_issue}/labels/{label}", None, "label"),
     ("PATCH", "/api/issues/{own_issue}", {"assignee_id": "{user}"}, "user"),
+    ("PATCH", "/api/issues/{own_issue}", {"owner_id": "{user}"}, "user"),
     ("PATCH", "/api/issues/{own_issue}", {"label_ids": ["{label}"]}, "label"),
     ("POST", "/api/projects/{own_project}/issues", {"title": "x", "assignee_id": "{user}"}, "user"),
+    ("POST", "/api/projects/{own_project}/issues", {"title": "x", "owner_id": "{user}"}, "user"),
     ("POST", "/api/projects/{own_project}/issues", {"title": "x", "label_ids": ["{label}"]}, "label"),
     # Rows named as a filter on a list. Both answers may be the same 200
     # (SUCCEED_ALIKE): a filter for a row the caller cannot see matches nothing,
@@ -763,7 +765,7 @@ _EXPECTED = (
 
 NOT_ROW_KEYED = {
     **{("PATCH", "/api/issues/{issue_id}", f"expect.{field}"): _EXPECTED
-       for field in ("assignee_id", "sprint_id", "parent_id", "label_ids")},
+       for field in ("assignee_id", "owner_id", "sprint_id", "parent_id", "label_ids")},
     **{(method, "/mcp/{api_key}", "api_key"): _CREDENTIAL for method in ("GET", "HEAD", "POST", "DELETE")},
     ("GET", "/{full_path:path}", "full_path"): "the SPA catch-all serves index.html for any path; it looks nothing up",
     ("GET", "/next/{rest:path}", "rest"): "the next web app serves its page for any path; it looks nothing up (CHT-2477)",
@@ -1094,6 +1096,8 @@ MCP_PROBES = [
     ("pace_set", {"words": "steady", "until": "3d", "project": "{project}"}, "project"),
     ("pace_set", {"words": "steady", "until": "3d", "project": "{project_key}"}, "project_key"),
     ("pace_set", {"words": "steady", "until": "3d", "project": "NOPE", "team": "{team}"}, "team"),
+    ("issue_create", {"title": "x", "owner": "{user}", "project": "{own_project}"}, "user"),
+    ("issue_update", {"identifier": "{own_identifier}", "owner": "{user}"}, "user"),
     ("owner_tell", {"identifier": "{identifier}", "paths": ["a"]}, "identifier"),
     ("owner_list", {"project": "{project}"}, "project"),
     ("owner_list", {"project": "{project_key}"}, "project_key"),

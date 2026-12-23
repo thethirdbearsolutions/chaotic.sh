@@ -87,6 +87,7 @@ from app.services.issue_service import (
     AssigneeChangedError,
 )
 from app.services.principals import fill_principals
+from app.services.owner_service import OwnerService
 from app.services.project_service import ProjectService
 from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
 from app.services.sprint_service import SprintService
@@ -150,6 +151,19 @@ async def _validate_assignee(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Assignee not found",
+        )
+
+
+async def _validate_owner(owner_id: str | None, project, current_owner_id: str | None = None) -> None:
+    """The owner of a ticket is someone here who looks after part of its
+    project (CHT-2457): a queue of tickets for anybody else would be one
+    that nobody has said they keep. The one it has may be sent again."""
+    if owner_id is None or owner_id == current_owner_id:
+        return
+    if not await OwnerService().is_here(project, owner_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Owner not found: a ticket's owner must be someone who looks after part of its project.",
         )
 
 
@@ -496,6 +510,7 @@ async def create_issue(
 
     # Validate assignee, sprint, labels, and parent (CHT-293, CHT-294, CHT-296, CHT-295)
     await _validate_assignee(issue_in.assignee_id, project.team_id, project.id)
+    await _validate_owner(issue_in.owner_id, project)
     await _validate_sprint(current_user, issue_in.sprint_id, project_id)
     await _validate_labels(current_user, issue_in.label_ids, project.team_id)
     await _validate_parent(current_user, issue_in.parent_id, project_id)
@@ -1529,6 +1544,7 @@ async def _update_issue(
     old_status = issue.status
 
     # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
+    await _validate_owner(issue_in.owner_id, project, issue.owner_id)
     if issue_in.assignee_id is not None:
         await _validate_assignee(issue_in.assignee_id, project.team_id, project.id, issue.assignee_id)
     if issue_in.sprint_id is not None:

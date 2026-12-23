@@ -129,7 +129,7 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
     order_text = None
     if sort_by.lower() == "random":
         if ctx.get_parameter_source("sort_by") is not ParameterSource.DEFAULT:
-            raise click.UsageError("--sort random cannot be combined with --where")
+            raise click.UsageError("--sort random cannot be combined with --where or --owner")
     else:
         order_text = ("-" if order.lower() == "desc" else "") + sort_by.lower()
 
@@ -222,6 +222,7 @@ def register(issue):
     @click.option("--exclude-type", "exclude_issue_type", help="Exclude issues with these types. Comma-separated for multiple.")
     @click.option("--exclude-assignee", "exclude_assignee", help="Exclude issues assigned to this user ('me', a name, user ID, or 'unassigned'). Comma-separated for multiple.")
     @click.option("--assignee", help="Filter by assignee ('me', a name, or user ID)")
+    @click.option("--owner", help="Filter by whose part of the project it is ('me', a name, or 'nobody')")
     @click.option("--search", help="Search in title, description, and identifier.")
     @click.option("--where", "-w", "where", multiple=True, metavar="QUERY", help="Filter with a query (repeatable; all must match, and so must any other filter flag). Syntax above.")
     @click.option("--limit", "-n", type=int, default=50, help="Maximum number of issues to show (default: 50)")
@@ -231,7 +232,7 @@ def register(issue):
     @click.option("--all-projects", "all_projects", is_flag=True, help="List issues across all projects in the team (adds a Project column)")
     @_main().require_team
     @_main().handle_error
-    def issue_list(status, priority, sprint, no_sprint, epic, label, exclude_label, exclude_status, exclude_priority, exclude_issue_type, exclude_assignee, assignee, search, where, limit, skip, sort_by, order, all_projects):
+    def issue_list(status, priority, sprint, no_sprint, epic, label, exclude_label, exclude_status, exclude_priority, exclude_issue_type, exclude_assignee, assignee, owner, search, where, limit, skip, sort_by, order, all_projects):
         """List issues in current project (or team-wide with --all-projects).
 
         \b
@@ -246,7 +247,7 @@ def register(issue):
           f=   (no value) is empty; f!= is set  sprint=   assignee!=
           ..   range (estimate, dates)         estimate=3..8  created=-7d..
         \b
-        Fields: status priority type assignee creator project sprint
+        Fields: status priority type assignee owner creator project sprint
         label estimate parent identifier created updated completed due
         title text. People: me, a name, an email or an id. Sprints: a
         name, an id or current. Dates: YYYY-MM-DD, today, yesterday,
@@ -262,6 +263,14 @@ def register(issue):
         Reference: docs/issue-query.md.
         """
         m = _main()
+        if owner is not None:
+            import json
+
+            from chaotic_mcp_tools.owners import means_nobody
+
+            # Quoted, so that a name is one value whatever is in it.
+            who = "" if means_nobody(owner) else json.dumps(owner.strip(), ensure_ascii=False)
+            where = (*where, f"owner={who}")
         if where:
             return _issue_query(
                 m, where=where, status=status, priority=priority, sprint=sprint,

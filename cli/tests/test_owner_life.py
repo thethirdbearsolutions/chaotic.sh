@@ -34,6 +34,9 @@ class Client:
 
     def query_issues(self, **params):
         assert params.get("team_id") or params.get("project_id")
+        if "owner=me" in params["where"]:
+            assert "assignee!=me" in params["where"]  # its own tickets are listed as such
+            return {"issues": [{**_issue(10, "Slow search"), "assignee_name": "Bob"}, _issue(11, "No results")], "total": 2}
         assert "blocked_by!=" in params["where"]
         return {"issues": [_issue(2, "Fix ranking"), _issue(6, "Tune cache")]}
 
@@ -65,6 +68,7 @@ def test_it_reads_the_owners_whole_life():
     assert [i["identifier"] for i in life["epics"]] == ["ENG-1"]
     assert [i["identifier"] for i in life["tickets"]] == ["ENG-2"]
     assert [(i["identifier"], i["parent_identifier"]) for i in life["filed"]] == [("ENG-3", "ENG-1")]
+    assert [i["identifier"] for i in life["queue"]] == ["ENG-10", "ENG-11"]
     assert [d["title"] for d in life["documents"]] == ["Notes", "Old notes"]
     assert life["me"]["bio"] == ME["bio"] and life["unread_parts"] == {}
     assert client.asked[0]["team_id"] == "team-1"
@@ -73,7 +77,8 @@ def test_it_reads_the_owners_whole_life():
 def test_the_text_says_it_plainly():
     text = "\n".join(owner_life.lines(owner_life.read(Client(), "2026-01-10T00:00:00Z")))
     for expected in ("Finds things", "I look after search.", "Unread in your inbox (2):\n  Needs your review: Bob", "Your epics (1):",
-                     "ENG-3  New since  (under ENG-1)", "Your open tickets (1):", "Documents you wrote (2):"):
+                     "ENG-3  New since  (under ENG-1)", "Your open tickets (1):",
+                     "In your part of the project, not assigned to you (2):", "Bob has it", "Documents you wrote (2):"):
         assert expected in text
     assert "Before I slept" not in text
 
@@ -182,6 +187,8 @@ class Many(Client):
     """60 blocked tickets, of which one page is read."""
 
     def query_issues(self, **params):
+        if "owner=me" in params["where"]:
+            raise APIError("unknown field 'owner'", status_code=400)  # an older server
         return {"issues": [_issue(n, "T") for n in range(1, params["limit"] + 1)], "total": 60}
 
 
@@ -190,6 +197,7 @@ def test_a_long_list_of_blockers_says_it_was_cut():
     text = "\n".join(owner_life.lines(life))
     assert len(life["blockers"]) == owner_life.BLOCKERS_READ
     assert "Could not read all of your blockers: read 50 of 60 tickets" in text
+    assert life["queue"] == [] and "queue" not in text, "an older server has none"
     assert "and 29 more" in text  # 49 waiting, 20 shown
 
 

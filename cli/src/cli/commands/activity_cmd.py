@@ -41,6 +41,8 @@ def activity_details(a: dict) -> str:
         # field_name (CHT-2359).
         name = a.get("new_value") or ""
         return f"{name}: {a['field_name']}" if a.get("field_name") else ""
+    if a.get("field_name") == "owner_id":
+        return "whose part it is" if a.get("new_value") else "in nobody's part"
     if a.get("field_name"):
         old = a.get("old_value") or ""
         new = a.get("new_value") or ""
