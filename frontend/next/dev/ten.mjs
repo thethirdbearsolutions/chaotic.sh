@@ -43,7 +43,7 @@ const text = (sel) => p.locator(sel).first().innerText();
 const toFocus = async (title) => { for (let k = 0; k < 12; k++) { if ((await text('.issue .name').catch(() => '') || await p.locator('.issue textarea.name').inputValue()) === title) return; await press('j'); } };
 
 await p.goto(`${base}/next`); await p.waitForSelector('.letter'); await wait(1200);
-await thing('See what needs you, and why', async () => { await wait(slow ? 1500 : 0); }, async () => (await text('.letters .group')).includes('Waiting on you'));
+await thing('See what needs you, and why', async () => { await wait(slow ? 1500 : 0); }, async () => (await text('.letters .group')).includes('Needs you'));
 await thing('Approve one, turn another down', async () => {
     await toFocus('Stream large CSV exports instead of building them in memory');
     await press('2'); await type('Please test an interrupted download, then ask again.'); await press('Control+Enter');

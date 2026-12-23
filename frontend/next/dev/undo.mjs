@@ -18,7 +18,7 @@ const owner = async () => (await get(`/issues/${dead.id}`)).assignee?.name;
 const said = async () => (await get(`/issues/${dead.id}/comments`)).length;
 const waiting = async () => p.locator('.letter').filter({ hasText: 'Keep failed webhook' }).count();
 
-await p.goto(`${base}/next/inbox`); await p.waitForSelector('.letter'); await p.waitForTimeout(1200);
+await p.goto(`${base}/next`); await p.waitForSelector('.letter'); await p.waitForTimeout(1200);
 await p.locator('.letter').filter({ hasText: 'Keep failed webhook' }).click(); await p.waitForTimeout(500);
 await press('r'); await p.keyboard.type('Seven.'); await press('Control+Shift+Enter');
 await want('handed back', async () => (await owner()) === 'Juniper' && (await said()) === 2 && (await waiting()) === 0);

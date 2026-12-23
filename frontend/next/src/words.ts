@@ -22,6 +22,18 @@ export function ago(at: string) {
     if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
     return day(at);
 }
+export const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }), WEEKDAY = new Intl.DateTimeFormat('en', { weekday: 'long' });
+/** A moment in the last few days, the way you'd say it: “yesterday 14:02”. */
+export function when(at: string) {
+    const d = new Date(at), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+    return days < 1 ? TIME.format(d) : days === 1 ? `yesterday ${TIME.format(d)}` : days < 7 ? `${WEEKDAY.format(d)} ${TIME.format(d)}` : day(at);
+}
+/** How long, in words: “7 hours”. */
+export function lasting(at: string) {
+    const h = (Date.now() - +new Date(at)) / 36e5;
+    return h < 1 ? count(Math.max(1, Math.floor(h * 60)), 'minute') : h < 48 ? count(Math.floor(h), 'hour') : h < 24 * 14 ? count(Math.floor(h / 24), 'day') : count(Math.floor(h / 168), 'week');
+}
 export const points = (n: number) => `${n} ${n === 1 ? 'point' : 'points'}`;
 /** Markdown as one quiet line of text. */
 export const plain = (md: string) => md.replace(/```[\s\S]*?```/g, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*([-*>#]+|\d+\.)\s+/gm, '').replace(/[*`_]{1,3}/g, '').replace(/\s+/g, ' ').trim();
