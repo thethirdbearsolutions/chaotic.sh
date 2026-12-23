@@ -40,7 +40,7 @@ from ..errors import (
 )
 from ..estimates import off_scale_warning
 from ..quota import ASK_AGENT, quota_line
-from ..ready import count_wheres, nothing_ready_message, todo_only
+from ..ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
 from ..shapes import (
     COMPACT_ISSUE_FIELDS,
     DETAIL_ISSUE_DESC,
@@ -940,6 +940,10 @@ async def issue_start(
 ) -> dict:
     """Claim an issue: assign it to yourself and move it to in_progress.
 
+    Refused while the issue has one of its project's `never_ready_labels`
+    (see project_list). Leave the label to whoever decides: don't take it
+    off yourself to get past this.
+
     Equivalent to `chaotic issue start` (itself an alias for `issue
     claim`). Re-claiming a ticket you already hold extends the lease.
 
@@ -1006,8 +1010,10 @@ async def issue_ready(
     `message` says so with `backlog_count`. Report that rather than
     picking from the backlog yourself; a ticket you were asked for by name
     can still be started with issue_start. Excludes anything already
-    in_progress/in_review/done/canceled, and excludes issues with an
-    unresolved blocking relation. Priority-sorted (urgent first), then
+    in_progress/in_review/done/canceled, issues with an unresolved
+    blocking relation, and issues with one of their project's
+    `never_ready_labels`, which issue_start refuses too: leave those to
+    whoever takes the label off. Priority-sorted (urgent first), then
     oldest first. Unassigned by default -- `mine` restricts to your own
     assigned-but-not-started work, `include_assigned` widens to every
     not-started issue regardless of assignee.
@@ -1064,12 +1070,16 @@ async def _nothing_ready(
     try:
         ids = None
         if project_id:
-            if not todo_only(await backend.get_project(project_id)):
-                return {}
+            projects = [await backend.get_project(project_id)]
         else:
-            ids = [p["id"] for p in await backend.list_projects(team_id, 1000) if todo_only(p)]
-            if not ids:
-                return {}
+            projects = await backend.list_projects(team_id, 1000)
+        everywhere = projects
+        projects = [p for p in projects if todo_only(p)]
+        if not projects:
+            said = labels_message(everywhere)
+            return {"message": said} if said else {}
+        if not project_id:
+            ids = [p["id"] for p in projects]
         totals = {"todo": 0, "backlog": 0}
         for status in totals:
             for where in count_wheres(status, mine=mine, project_ids=ids):
@@ -1084,6 +1094,7 @@ async def _nothing_ready(
         "message": nothing_ready_message(
             totals["todo"], totals["backlog"], mine=mine,
             include_assigned=include_assigned, team_wide=not project_id,
+            labels=any(map(keeps_labels_out, projects)),
         ),
         "backlog_count": totals["backlog"],
     }

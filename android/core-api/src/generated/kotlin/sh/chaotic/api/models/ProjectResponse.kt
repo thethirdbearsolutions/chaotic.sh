@@ -59,6 +59,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param requireEpicOnClose 
  * @param defaultEpicId 
  * @param readyStatuses 
+ * @param neverReadyLabels 
  */
 @Serializable
 
@@ -122,7 +123,10 @@ data class ProjectResponse (
     val defaultEpicId: kotlin.String? = null,
 
     @Contextual @SerialName(value = "ready_statuses")
-    val readyStatuses: ReadyStatuses? = null
+    val readyStatuses: ReadyStatuses? = null,
+
+    @SerialName(value = "never_ready_labels")
+    val neverReadyLabels: kotlin.collections.List<kotlin.String>? = null
 
 ) {
 

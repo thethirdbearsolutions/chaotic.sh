@@ -225,6 +225,13 @@ class TestNothingChosen:
         output = " ".join(self._run(cli_runner).output.split())
         assert "Nothing chosen is free to start: 2 in todo, all assigned or blocked. 539 in the backlog." in output
 
+    def test_a_label_can_be_why(self, cli_runner, mock_dependencies):
+        """CHT-2150."""
+        client = self._client(todo=2)
+        client.get_project.return_value["never_ready_labels"] = ["ideas"]
+        assert "all assigned, blocked or kept out by a label." in " ".join(self._run(cli_runner).output.split())
+        assert "all blocked or kept out by a label." in " ".join(self._run(cli_runner, "--mine").output.split())
+
     def test_json_stays_a_list_and_the_sentence_goes_to_stderr(self, cli_runner, mock_dependencies):
         self._client()
         result = self._run(cli_runner, "--json")
@@ -246,6 +253,12 @@ class TestNothingChosen:
         client = self._client(ready_statuses=setting)
         assert self._run(cli_runner).output.strip() == "No ready issues."
         client.query_issues.assert_not_called()
+
+    def test_a_label_kept_out_is_named_where_the_backlog_counts(self, cli_runner, mock_dependencies):
+        """CHT-2150."""
+        client = self._client(ready_statuses=None)
+        client.get_project.return_value["never_ready_labels"] = ["ideas"]
+        assert "Tickets labelled 'ideas' are left out" in " ".join(self._run(cli_runner).output.split())
 
     def test_a_failed_count_is_not_an_error(self, cli_runner, mock_dependencies):
         from cli.main import APIError

@@ -6,7 +6,8 @@ prompt, trigger, approval mode, note_required, is_active) and its
 settings (estimate scale, unestimated handling, default sprint budget,
 human_rituals_required, require_estimate_on_claim,
 require_assignee_on_claim, require_epic_on_close, ready_statuses). A project's default
-epic is one of its own rows, so it is not portable and not snapshotted.
+epic is one of its own rows, so it is not portable and not snapshotted;
+nor are its never_ready_labels, which name the team's own labels (CHT-2150).
 
 Apply semantics (idempotent by design):
   * rituals missing from the project are created;

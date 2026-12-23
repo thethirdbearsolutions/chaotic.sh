@@ -1,4 +1,6 @@
 """Project schemas."""
+import json
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums import EstimateScale, ReadyStatuses, UnestimatedHandling
 from app.utils import DateTimeUTC
@@ -21,6 +23,7 @@ class ProjectCreate(BaseModel):
     require_assignee_on_claim: bool = False
     require_epic_on_close: bool = False
     ready_statuses: ReadyStatuses = ReadyStatuses.BACKLOG_AND_TODO
+    never_ready_labels: list[str] = Field(default=[], max_length=50)
 
 
 class ProjectUpdate(BaseModel):
@@ -42,6 +45,9 @@ class ProjectUpdate(BaseModel):
     default_epic_id: str | None = None
     # What `issue ready` lists: "todo" leaves the backlog out (CHT-2357).
     ready_statuses: ReadyStatuses | None = None
+    # Names of the team's labels whose tickets are never ready and cannot
+    # be started (CHT-2150). Replaces the whole list; [] or null clears it.
+    never_ready_labels: list[str] | None = Field(default=None, max_length=50)
 
 
 class ProjectResponse(BaseModel):
@@ -65,10 +71,18 @@ class ProjectResponse(BaseModel):
     require_epic_on_close: bool = False
     default_epic_id: str | None = None
     ready_statuses: ReadyStatuses = ReadyStatuses.BACKLOG_AND_TODO
+    # Tickets with one of these labels are never ready (CHT-2150).
+    never_ready_labels: list[str] = []
     created_at: DateTimeUTC
     updated_at: DateTimeUTC
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("never_ready_labels", mode="before")
+    @classmethod
+    def parse_never_ready_labels(cls, v):
+        # The column holds JSON text, NULL for none (CHT-2150).
+        return json.loads(v) if isinstance(v, str) else v or []
 
     @field_validator("estimate_scale", mode="before")
     @classmethod
