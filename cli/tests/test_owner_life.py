@@ -1,5 +1,6 @@
 """What an owner reads on waking (CHT-2358)."""
 import httpx
+import pytest
 
 from cli import owner_life
 from cli.client import APIError
@@ -42,9 +43,12 @@ class Client:
                     "related_issue_status": status, "relation_type": "blocked_by"}
         return [by(7, "done"), by(8, "canceled")] if issue_id == "i2" else [by(9, "in_progress")]
 
-    def get_inbox(self, team_id, unread):
+    def get_inbox(self, team_id, unread, kind=None):
         if self.inbox_fails:
             raise APIError("busy", status_code=503)
+        review = {"id": "e2", "title": "Needs your review: Bob changed files of yours in ENG-9", "kind": "part_review"}
+        if kind == ["part_review"]:  # further down than the page below
+            return [review]
         return [{"id": "e1", "title": "Ada mentioned you on ENG-2", "kind": "mention"}]
 
     def get_documents(self, team_id, **params):
@@ -68,7 +72,7 @@ def test_it_reads_the_owners_whole_life():
 
 def test_the_text_says_it_plainly():
     text = "\n".join(owner_life.lines(owner_life.read(Client(), "2026-01-10T00:00:00Z")))
-    for expected in ("Finds things", "I look after search.", "Unread in your inbox (1):", "Your epics (1):",
+    for expected in ("Finds things", "I look after search.", "Unread in your inbox (2):\n  Needs your review: Bob", "Your epics (1):",
                      "ENG-3  New since  (under ENG-1)", "Your open tickets (1):", "Documents you wrote (2):"):
         assert expected in text
     assert "Before I slept" not in text
@@ -92,6 +96,20 @@ def test_a_failed_part_is_said_and_the_rest_still_read():
     life = owner_life.read(Client(inbox_fails=True), None)
     text = "\n".join(owner_life.lines(life))
     assert "Could not read your inbox: busy" in text and "ENG-2" in text
+
+
+@pytest.mark.parametrize("status, said", [(503, True), (422, False)])
+def test_a_failed_look_for_reviews_is_said_unless_the_server_is_older(status, said):
+    """Those on the page that was read still come first."""
+    class NoKind(Client):
+        def get_inbox(self, team_id, unread, kind=None):
+            if kind:
+                raise APIError("busy", status_code=status)
+            return [*super().get_inbox(team_id, unread), *super().get_inbox(team_id, unread, ["part_review"])]
+
+    life = owner_life.read(NoKind(), None)
+    assert [e["id"] for e in life["inbox"]] == ["e2", "e1"]
+    assert ("Could not read your reviews: busy" in "\n".join(owner_life.lines(life))) is said
 
 
 def test_a_new_owner_is_told_to_write_a_bio_and_long_lists_are_cut():
