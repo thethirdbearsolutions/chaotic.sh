@@ -44,6 +44,8 @@ from app.services.inbox_service import InboxService
 from app.services.push_service import PushService
 from app.utils import vapid
 
+from .mentions import notify_mentions
+
 PUBLIC_IP = "93.184.216.34"
 ENDPOINT = "https://ntfy.example.net/upAbC123"
 
@@ -556,7 +558,7 @@ class TestResolved:
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
         phone = Phone()
         await _device(test_user, phone)
-        await InboxService().notify_mentions(
+        await notify_mentions(
             # "@test" is also Test User 2's first word, so it reaches nobody
             # (CHT-1731); the whole-name handle is test_user's alone.
             content="hey @test-user", team_id=test_team.id,
