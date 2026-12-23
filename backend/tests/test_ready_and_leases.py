@@ -941,6 +941,86 @@ async def test_release_unassigns_an_owner_who_can_no_longer_hold_it(db, test_tea
     assert expired.user_id == test_user2.id
 
 
+# --- CHT-2010: a lapsed claim is not a deliberate assignment ---
+
+
+async def _lapsed_ids(client, headers, path):
+    r = await client.get(f"/api{path}/issues/ready?lapsed=true", headers=headers)
+    assert r.status_code == 200, r.text
+    return [i["id"] for i in r.json()]
+
+
+@pytest.mark.asyncio
+async def test_lapsed_lists_only_claims_that_ran_out(client, auth_headers, test_project, test_team, test_user, db):
+    await _make_issue(test_project, test_user, status=IssueStatus.TODO, assignee_id=test_user.id)
+    await _make_issue(test_project, test_user, status=IssueStatus.TODO)
+    released = await _released(test_project, test_user)
+    # One whose lease this very read releases counts too.
+    expiring = await _make_issue(
+        test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
+        lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    for path in (f"/projects/{test_project.id}", f"/teams/{test_team.id}"):
+        assert set(await _lapsed_ids(client, auth_headers, path)) == {released.id, expiring.id}
+
+
+@pytest.mark.asyncio
+async def test_the_mcp_tool_lists_them_too(test_project, test_user, db):
+    from app.mcp_server import context, tools
+
+    from .mcp_principal import api_key_principal
+
+    await _make_issue(test_project, test_user, status=IssueStatus.TODO, assignee_id=test_user.id)
+    released = await _released(test_project, test_user)
+    token = context.current_mcp_principal.set(api_key_principal(test_user))
+    try:
+        rows = (await tools.issue_ready(lapsed=True, project=test_project.key))["issues"]
+        both = await tools.issue_ready(lapsed=True, mine=True, project=test_project.key)
+    finally:
+        context.current_mcp_principal.reset(token)
+    assert [r["identifier"] for r in rows] == [released.identifier]
+    assert "only one of" in both["error"]["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changes", [
+    [{"assignee": 2}],                          # handed to someone
+    [{"assignee": None}, {"assignee": 1}],      # and to the same one, on purpose
+    [{"status": "backlog"}, {"status": "todo"}],
+    [{"status": "in_progress", "assignee": 1}],  # reclaimed
+    [{"assignee": None}],
+])
+async def test_any_later_decision_ends_the_lapse(
+    client, auth_headers, test_project, test_user, test_user2, db, changes,
+):
+    await _add_team_member(test_project, test_user2)
+    released = await _released(test_project, test_user)
+    people = {1: test_user.id, 2: test_user2.id, None: None}
+    for change in changes:
+        body = {k: v for k, v in change.items() if k != "assignee"}
+        if "assignee" in change:
+            body["assignee_id"] = people[change["assignee"]]
+        r = await client.patch(f"/api/issues/{released.id}", headers=auth_headers, json=body)
+        assert r.status_code == 200, r.text
+    assert await _lapsed_ids(client, auth_headers, f"/projects/{test_project.id}") == []
+
+
+@pytest.mark.asyncio
+async def test_an_edit_or_comment_does_not_end_the_lapse(client, auth_headers, test_project, test_user, db):
+    released = await _released(test_project, test_user)
+    await client.patch(f"/api/issues/{released.id}", headers=auth_headers, json={"title": "Renamed"})
+    await client.post(f"/api/issues/{released.id}/comments", headers=auth_headers, json={"content": "Hm"})
+    assert await _lapsed_ids(client, auth_headers, f"/projects/{test_project.id}") == [released.id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other", ["mine", "include_assigned"])
+async def test_lapsed_goes_with_no_other_choice(client, auth_headers, test_project, db, other):
+    r = await client.get(
+        f"/api/projects/{test_project.id}/issues/ready?lapsed=true&{other}=true", headers=auth_headers)
+    assert r.status_code == 400
+
+
 # ============================================================================
 # CHT-2011: an agent's ticket moved into in_progress by someone else
 # ============================================================================

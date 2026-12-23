@@ -231,9 +231,12 @@ assigned to the same principal (CHT-2009). An agent that paused for a
 rate limit, a restart or the night comes back to find its tickets
 still assigned to it, in `issue ready --mine` and `issue list
 --assignee me`. Nothing protects the ticket any more, though: another
-principal's `issue start` takes it over (`issue ready
---include-assigned` lists it, along with every other assigned ticket
-not yet started). A crashed agent's work is never wedged in
+principal's `issue start` takes it over. `issue ready --lapsed` (MCP
+`lapsed`) lists exactly these: tickets whose claim ran out and whose
+status and assignee nobody has touched since (CHT-2010). A ticket
+assigned on purpose is not among them; `issue ready --include-assigned`
+lists both kinds together. Prefer unassigned work, since the owner may
+still come back. A crashed agent's work is never wedged in
 `in_progress`; it is still its owner's until someone takes it over. An
 owner that can no longer hold the ticket (deactivated, or out of the
 team or project) is unassigned on release instead, so its tickets

@@ -111,6 +111,28 @@ class TestIssueReadyFlags:
         assert kwargs["include_assigned"] is True
         assert kwargs["mine"] is False
 
+    def test_lapsed(self, cli_runner, ready_issues, mock_dependencies):
+        """CHT-2010."""
+        from cli.main import cli, client
+
+        client.get_ready_issues = MagicMock(return_value=[{**i, "assignee_id": "u1"} for i in ready_issues])
+        result = cli_runner.invoke(cli, ["issue", "ready", "--lapsed"])
+        assert result.exit_code == 0, result.output
+        kwargs = client.get_ready_issues.call_args[1]
+        assert (kwargs["lapsed"], kwargs["mine"], kwargs["include_assigned"]) == (True, False, False)
+
+        client.get_ready_issues.return_value = []
+        assert "No lapsed claims." in cli_runner.invoke(cli, ["issue", "ready", "--lapsed"]).output
+        assert cli_runner.invoke(cli, ["issue", "ready", "--lapsed", "--mine"]).exit_code == 2
+
+    def test_lapsed_on_an_older_server_is_an_error(self, cli_runner, ready_issues, mock_dependencies):
+        """It ignores the parameter and lists unassigned work."""
+        from cli.main import cli, client
+
+        client.get_ready_issues = MagicMock(return_value=[{**i, "assignee_id": None} for i in ready_issues])
+        result = cli_runner.invoke(cli, ["issue", "ready", "--lapsed"])
+        assert result.exit_code == 1 and "too old" in result.output
+
     def test_mine_and_include_assigned_are_mutually_exclusive(self, cli_runner, mock_dependencies):
         from cli.main import cli, client
 
@@ -119,7 +141,7 @@ class TestIssueReadyFlags:
         result = cli_runner.invoke(cli, ["issue", "ready", "--mine", "--include-assigned"])
 
         assert result.exit_code == 2
-        assert "Cannot use both" in result.output
+        assert "Cannot use more than one of" in result.output
         client.get_ready_issues.assert_not_called()
 
     def test_limit_passed_through(self, cli_runner, ready_issues, mock_dependencies):

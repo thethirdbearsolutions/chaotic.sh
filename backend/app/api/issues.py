@@ -661,6 +661,7 @@ async def list_ready_issues(
     team_id: str | None = None,
     mine: bool = False,
     include_assigned: bool = False,
+    lapsed: bool = False,
     limit: LimitParam = 50,
 ) -> list[IssueResponse]:
     """What can I start right now (CHT-1245) -- the agent's first
@@ -673,12 +674,13 @@ async def list_ready_issues(
 
     ``mine``/``include_assigned`` resolve to the service's
     ``assignee_id`` filter convention (None = unassigned only, a user id
-    = that principal only, "any" = no filter).
+    = that principal only, "any" = no filter). ``lapsed`` asks for
+    tickets whose holder's claim ran out, whoever the holder is (CHT-2010).
     """
-    if mine and include_assigned:
+    if mine + include_assigned + lapsed > 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot use both mine and include_assigned",
+            detail="Use only one of mine, include_assigned and lapsed",
         )
 
     issue_service = IssueService()
@@ -693,14 +695,14 @@ async def list_ready_issues(
 
     if mine:
         assignee_filter = current_user.id
-    elif include_assigned:
+    elif include_assigned or lapsed:
         assignee_filter = "any"
     else:
         assignee_filter = None
 
     issues = await issue_service.list_ready_issues(
         project_id=project_id, team_id=team_id,
-        assignee_id=assignee_filter, limit=limit,
+        assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
     )
     return await issues_to_responses(issues)
 

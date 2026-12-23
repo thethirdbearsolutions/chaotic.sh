@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic issue ready --lapsed` (and `lapsed` on the `issue_ready` tool) lists only tickets whose holder's claim ran out, so they can be picked up without touching work that was assigned to someone on purpose. Needs an up-to-date server (CHT-2010).
 - A project can keep a label's tickets out of ready work, for notes that someone should decide on before anyone picks them up: `chaotic project update --never-ready-label from-visitors`, or **Labels never ready** under Estimates & Rules in the web app's project settings. `issue ready` and the `issue_ready` tool leave those tickets out, and starting one is refused, for people too, until the label is taken off. Needs an up-to-date server (CHT-2150).
 - You can answer an @mention without leaving the web Inbox: open the row, type, and press **Reply** (or Ctrl/⌘+Enter). The reply is posted as a comment on the ticket or document, names whoever asked so they get it in their inbox, and clears the row. What you have typed is kept if you close the row or the send fails. A mention's full text is now shown there, up to 4,000 characters; before, it stopped at 280, often mid-sentence. Mentions written before this upgrade stay cut (CHT-2393, CHT-2300).
 - Inbox rows in the web app now say which ticket or document they are about and what was said, on phones too, where a row used to read only "Quill mentioned you in ENG-4". Approvals also name the ritual (CHT-2394).

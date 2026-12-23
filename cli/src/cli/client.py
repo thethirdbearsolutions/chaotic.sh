@@ -1117,7 +1117,7 @@ class Client:
 
     def get_ready_issues(
         self, project_id: str = None, team_id: str = None,
-        mine: bool = False, include_assigned: bool = False, limit: int = None,
+        mine: bool = False, include_assigned: bool = False, lapsed: bool = False, limit: int = None,
     ) -> list:
         """CHT-1245: 'what can I start right now'. Path-nested per the
         CHT-1223 convention -- new endpoint, no flat query-param route.
@@ -1133,6 +1133,8 @@ class Client:
             params["mine"] = "true"
         if include_assigned:
             params["include_assigned"] = "true"
+        if lapsed:
+            params["lapsed"] = "true"
         if limit is not None:
             params["limit"] = limit
         query = urlencode(params)

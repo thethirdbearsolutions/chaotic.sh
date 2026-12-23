@@ -2862,6 +2862,7 @@ class IssueService:
         team_id: str | None = None,
         assignee_id: str | None = None,
         limit: int = 50,
+        lapsed: bool = False,
     ) -> list[OxydeIssue]:
         """'What can I start right now' -- Beads' bd-ready equivalent (CHT-1245).
 
@@ -2874,6 +2875,13 @@ class IssueService:
         id to restrict to that principal's own assigned-but-not-started
         issues (``--mine``), or the sentinel ``"any"`` to widen to all
         issues regardless of assignee (``--include-assigned``).
+
+        ``lapsed`` narrows any of these to tickets somebody holds only
+        because their claim ran out (CHT-2010): still assigned, and
+        nothing has happened to the status or the assignee since the
+        release. That is read off the ticket's own history, which the
+        release writes, so a ticket assigned on purpose never matches,
+        and one that lapsed before this was asked does.
 
         Epics are excluded (PR #217 review finding 5): an epic is a
         container for work, not work -- a fleet agent should never
@@ -2925,6 +2933,13 @@ class IssueService:
             params.append(assignee_id)
         else:
             conditions.append("i.assignee_id IS NULL")
+        if lapsed:
+            conditions.append("""i.assignee_id IS NOT NULL AND (
+                SELECT a.activity_type FROM issue_activities a
+                WHERE a.issue_id = i.id
+                  AND a.activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED')
+                ORDER BY a.created_at DESC LIMIT 1
+            ) = 'LEASE_EXPIRED'""")
 
         conditions.append("""NOT EXISTS (
             SELECT 1 FROM issue_relations ir
