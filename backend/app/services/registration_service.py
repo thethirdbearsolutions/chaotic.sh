@@ -329,6 +329,12 @@ class RegistrationService:
                 raise RegistrationRefused(
                     403, "registrar_key_required", "A registrar registers with one of its own API keys.",
                 )
+            if not await APIKeyService().is_live(calling_key.id):
+                # Revoked since sign-in checked it, by a demotion that
+                # swept what its holder has (CHT-2352).
+                raise RegistrationRefused(
+                    403, "registrar_key_required", "The key this registrar called with has been revoked.",
+                )
             holder_id = calling_key.holder_user_id
             team_id = caller.agent_team_id
             if req.team_id is not None and req.team_id != team_id:

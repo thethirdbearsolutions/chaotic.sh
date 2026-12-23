@@ -300,7 +300,15 @@ class TeamService:
         write also requires the role the caller read, so the log's
         ``old_role`` is the one replaced. Raises LastOwnerError, or
         MembershipChanged when the role changed meanwhile.
+
+        Becoming a plain member ends, in the same transaction, what they
+        hold for agents they may no longer manage (CHT-2352); the agents
+        it changed are told to the team's admins.
         """
+        from app.services.agent_service import AgentService
+        from app.services.user_service import UserService
+
+        released, heir_id = [], None
         old_role = member.role
         if old_role == role:
             await member.refresh()
@@ -312,7 +320,7 @@ class TeamService:
             params += [member.team_id, TeamRole.OWNER.name, member.id]
         if role == TeamRole.OWNER:
             sql += f" AND {_ROW_IS_A_PERSON}"
-        async with atomic():
+        async with revoking():
             if not await execute_raw(sql + " RETURNING id", params):
                 current = await OxydeTeamMember.objects.filter(id=member.id).first()
                 if current is None:
@@ -326,7 +334,21 @@ class TeamService:
                 member.team_id, TeamActivityAction.ROLE_CHANGED, actor_id=actor_id,
                 target_user_id=member.user_id, role=role, old_role=old_role,
             )
+            if role == TeamRole.MEMBER:
+                heirs = await self.acting_owner_ids(member.team_id, excluding=member.user_id)
+                heir_id = heirs[0] if heirs else None
+                released = await AgentService().release_after_demotion(
+                    member.team_id, member.user_id, heir_id, actor_id=actor_id,
+                )
         await member.refresh()
+        if released:
+            users = UserService()
+            await AgentService().notify_member_agents_released(
+                team_id=member.team_id, released=released, removed=await users.get_by_id(member.user_id),
+                actor=await users.get_by_id(actor_id) if actor_id else None,
+                new_owner=await users.get_by_id(heir_id) if heir_id else None,
+                what="is no longer an admin of the team",
+            )
         return member
 
     async def transfer_ownership(

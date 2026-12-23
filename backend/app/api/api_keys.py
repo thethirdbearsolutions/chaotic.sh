@@ -8,6 +8,7 @@ from app.api.deps import CurrentUser, NotAppSession, agent_refusal, can_manage_a
 from app.schemas.api_key import APIKeyCreate, APIKeyResponse, APIKeyCreated
 from app.services.agent_service import AgentService
 from app.services.api_key_service import APIKeyService
+from app.services.handle_changes import take_writer_lock
 from app.services.team_service import TeamService
 from app.services.user_service import UserService
 
@@ -62,9 +63,12 @@ async def create_api_key(
         async with atomic():
             # Re-checked in the transaction that mints, as sign-in checks
             # it: a holder who left the team or was deactivated
-            # (CHT-1552) mints nothing.
+            # (CHT-1552) mints nothing, nor does a key revoked meanwhile
+            # (its holder made a plain member, CHT-2352).
+            await take_writer_lock()
             holder = await UserService().get_by_id(holder_id) if holder_id else None
-            if holder is None or not holder.is_active or await TeamService().get_member(
+            live = await api_key_service.is_live(calling_key.id)
+            if not live or holder is None or not holder.is_active or await TeamService().get_member(
                 current_user.agent_team_id, holder.id,
             ) is None:
                 raise HTTPException(

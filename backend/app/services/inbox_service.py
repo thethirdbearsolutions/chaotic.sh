@@ -709,12 +709,17 @@ class InboxService:
 
     async def notify_agent_keys_released(
         self, *, recipient_user_id: str, agent, actor, removed, revoked: int, new_owner,
+        what: str | None = None,
     ) -> None:
         """A member left the agent's team and took keys or ownership with
         them (CHT-1510): tell a team admin, so the bot that just started
-        failing auth has an explanation and someone mints it a new key."""
+        failing auth has an explanation and someone mints it a new key.
+        `what` replaces "left the team" when something else ended them; no
+        `actor` when that was their account's deletion."""
         who = removed.name if removed else "A member"
-        verb = "left the team" if removed is not None and removed.id == actor.id else "was removed from the team"
+        left = removed is not None and actor is not None and removed.id == actor.id
+        verb = what or ("left the team" if left else "was removed from the team")
+        actor_id = actor.id if actor else None
         parts = []
         if revoked:
             parts.append(
@@ -722,6 +727,9 @@ class InboxService:
                 f"{'were' if revoked != 1 else 'was'} revoked, so anything running on "
                 f"{'them' if revoked != 1 else 'it'} has stopped."
             )
+        elif new_owner is None:
+            parts.append("A connection they had approved to act as it was ended. "
+                         "Someone who manages the agent can connect the app again.")
         if new_owner is not None:
             parts.append(
                 # Inherited, so only while an owner or admin (CHT-2200).
@@ -729,18 +737,19 @@ class InboxService:
                 if new_owner.id == recipient_user_id
                 else f"{new_owner.name} now owns the agent, for as long as they are an owner or admin of this team."
             )
-        parts.append("Mint a replacement key with `chaotic agent keys create` if it is still in use.")
+        if revoked or new_owner is not None:
+            parts.append("Mint a replacement key with `chaotic agent keys create` if it is still in use.")
         entry = await OxydeInboxEntry.objects.create(
             recipient_user_id=recipient_user_id,
             kind=InboxEntryKind.AGENT_STATUS,
             team_id=agent.agent_team_id,
             project_id=agent.agent_project_id,
-            source_user_id=actor.id,
+            source_user_id=actor_id,
             title=f"{who} {verb}: agent {agent.name} needs attention",
             body=" ".join(parts),
         )
         await self._broadcast(agent.agent_team_id, "created", entry)
-        await self._push([entry], actor.id)
+        await self._push([entry], actor_id)
 
     async def notify_connection_revoked_for_reuse(self, *, session, principal) -> None:
         """A refresh token of a connection was presented a second time and

@@ -189,6 +189,36 @@ describe('attachRichComposer', () => {
     });
 });
 
+it('keeps the arrow keys of the formatting row from the page (CHT-2100)', async () => {
+    renderForm('hi');
+    attachRichComposer('new-comment', { signal: controller.signal });
+    await tick();
+    const page = vi.fn();
+    document.addEventListener('keydown', page);
+    const toggle = document.querySelector('.rich-mode-toggle');
+    toggle.focus();
+    toggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    document.removeEventListener('keydown', page);
+    expect(document.activeElement.dataset.tool).toBe('bold');
+    expect(page).not.toHaveBeenCalled();
+});
+
+describe('a restored draft (CHT-2100)', () => {
+    const isOpen = () => document.querySelector('form').classList.contains('composer-active');
+
+    it('opens the box, so pressing Send does not move the button', () => {
+        renderForm('Half a thought');
+        attachRichComposer('new-comment', { signal: controller.signal });
+        expect(isOpen()).toBe(true);
+    });
+
+    it('leaves an empty box closed', () => {
+        renderForm();
+        attachRichComposer('new-comment', { signal: controller.signal });
+        expect(isOpen()).toBe(false);
+    });
+});
+
 describe('focusComposer and isRichComposerBusy', () => {
     it('focuses the editor when it is up', async () => {
         renderForm();

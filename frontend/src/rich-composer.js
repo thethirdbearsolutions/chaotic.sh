@@ -168,7 +168,10 @@ export function attachRichComposer(textareaId, { signal, mentionContext = {}, pl
     form?.addEventListener('focusout', (e) => {
         if (!form.contains(e.relatedTarget) && !textarea.value) form.classList.remove('composer-active');
     }, { signal });
-    if (restore) form?.classList.add('composer-active');
+    // A restored draft opens the box, as leaving text in it keeps it open.
+    // Collapsed, pressing Send grew the box under the pointer and the click
+    // missed the button (CHT-2100).
+    if (restore || textarea.value) form?.classList.add('composer-active');
 
     // A write from outside (quote-reply, a restored draft) arrives as an
     // input event on the hidden textarea.
@@ -232,6 +235,8 @@ function buildToolbar(state, signal) {
         const i = buttons.indexOf(document.activeElement);
         if (i < 0 || !buttons.length) return;
         e.preventDefault();
+        // The page's own ←/→ would open the previous or next issue.
+        e.stopPropagation();
         const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1
             : (i + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
         buttons.forEach(b => { b.tabIndex = -1; });

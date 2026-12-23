@@ -709,6 +709,7 @@ export function updateCreateIssueLabelsLabel() {
     } else {
         label.textContent = `Labels (${createIssueLabelIds.length})`;
     }
+    label.closest('.toolbar-btn')?.classList.toggle('is-set', createIssueLabelIds.length > 0);
 }
 
 /**
@@ -744,6 +745,10 @@ export function renderCreateIssueLabelDropdown(dropdown, { failed = false } = {}
             `;
         }).join('')}
     `;
+    // A label added here makes the open menu taller: place it again, so it
+    // stays on screen and scrolls instead of running off it.
+    const chip = document.getElementById('create-issue-labels-btn');
+    if (dropdown.isConnected && chip) positionDropdown(dropdown, chip.getBoundingClientRect());
 }
 
 /**

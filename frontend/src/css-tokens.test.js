@@ -75,3 +75,55 @@ describe('CSS custom properties', () => {
         expect(offenders).toEqual([]);
     });
 });
+
+// The page is border-box, so a fixed height includes the padding. The
+// collapsed comment editor left its padding out and cut the words in half
+// (CHT-2100).
+describe('collapsed comment editor', () => {
+    const rules = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+        .map((m) => [m[1].replace(/\/\*[\s\S]*?\*\//g, '').trim(), m[2]]);
+    const verticalPadding = (selector) => {
+        const [, body] = rules.find(([sel, b]) => sel === selector && /padding:/.test(b));
+        const [top, , bottom = top] = body.match(/padding:\s*([^;]+);/)[1].split(/\s+/).map(parseFloat);
+        return top + bottom;
+    };
+
+    it.each([
+        ['.rich-editor-content', '.rich-editor-content'],
+        ['#issue-detail-view .comment-form:not(.composer-active) .rich-editor-content',
+            '#issue-detail-view .comment-box .rich-editor-content'],
+    ])('%s is one line tall plus its padding', (heightRule, paddingRule) => {
+        const [, body] = rules.find(([sel]) => sel === heightRule);
+        const height = `calc(1.6em + ${verticalPadding(paddingRule)}px)`;
+        expect(body).toContain(`min-height: ${height}`);
+        expect(body).toContain(`max-height: ${height}`);
+    });
+});
+
+// Which rule wins, not the text of one: a later `.toolbar` rule once beat
+// `.rich-composer-toolbar` and showed the tools at rest (CHT-2100). jsdom's
+// getComputedStyle ignores specificity, so it is worked out here.
+describe('comment box tools', () => {
+    const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, '');
+    const count = (sel, re) => (sel.match(re) || []).length;
+    const specificity = (sel) => count(sel, /#[\w-]+/g) * 10000
+        + count(sel, /\.[\w-]+|\[[^\]]*\]|:(?!not|is|has|where|:)[\w-]+/g) * 100 + count(sel, /(^|[\s>+~])[a-z]+/g);
+    const matches = (el, sel) => { try { return el.matches(sel); } catch { return false; } };
+
+    const display = (formClass) => {
+        document.body.innerHTML = `<div id="issue-detail-view"><form class="comment-form comment-form-sticky ${formClass}">
+            <div class="comment-box"><div class="comment-box-foot"><div class="toolbar rich-composer-toolbar"></div></div></div></form></div>`;
+        const el = document.querySelector('.rich-composer-toolbar');
+        const won = [...bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, sels, body]) => {
+            const value = body.match(/(?:^|[;\s])display:\s*([^;]+)/)?.[1].trim();
+            return value ? sels.split(',').map((x) => x.trim()).filter((x) => matches(el, x)).map((x) => [specificity(x), value]) : [];
+        }).reduce((best, rule) => (rule[0] >= best[0] ? rule : best), [-1, null]);
+        document.body.innerHTML = '';
+        return won[1];
+    };
+
+    it('show only while you are writing', () => {
+        expect(display('')).toBe('none');
+        expect(display('composer-active')).toBe('flex');
+    });
+});

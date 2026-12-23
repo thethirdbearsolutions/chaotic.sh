@@ -75,8 +75,8 @@ def co_owner(test_team, test_user2):
 
 
 class TestDeletingTheOwner:
-    """DELETE /users/me follows the agent-delete rule for the account and
-    every agent it owns (CHT-1467)."""
+    """DELETE /users/me, and what becomes of the agents the account owns
+    (CHT-1467, CHT-2353)."""
 
     def test_the_only_owner_of_a_team_is_refused(self, api_client, test_team):
         """CHT-1865: the team would be left with no owner."""
@@ -86,20 +86,22 @@ class TestDeletingTheOwner:
         assert "Transfer ownership" in str(refused.value)
         assert api_client.get_me()["id"]
 
-    def test_an_agent_with_authored_work_blocks_its_owners_deletion(
-        self, api_client, test_project, test_team, co_owner,
+    def test_an_agent_with_authored_work_passes_to_the_teams_other_owner(
+        self, api_client, test_project, test_team, co_owner, auth_token2,
     ):
+        """CHT-2353."""
         agent = api_client.create_team_agent(test_team["id"], "Worker")
         with _as_agent(agent["api_key"]) as agent_client:
             issue = agent_client.create_issue(test_project["id"], "written by the agent")
 
-        with pytest.raises(APIError) as refused:
-            api_client.delete_me()
+        api_client.delete_me()
 
-        assert refused.value.status_code == 409
-        assert f"'Worker' ({agent['id'][:8]}) authored 1 issue, 1 issue activity entry" in str(refused.value)
-        assert api_client.get_agent(agent["id"])["id"] == agent["id"]
-        assert api_client.get_issue(issue["id"])["creator_id"] == agent["id"]
+        with patch("cli.client.get_token", return_value=auth_token2):
+            assert api_client.get_agent(agent["id"])["parent_user_id"] == co_owner.id
+            assert api_client.get_issue(issue["id"])["creator_id"] == agent["id"]
+        with _as_agent(agent["api_key"]) as agent_client, pytest.raises(APIError) as revoked:
+            agent_client.get_me()
+        assert revoked.value.status_code == 401
 
     def test_an_idle_agent_is_deleted_with_its_owner(self, api_client, test_team, co_owner):
         agent = api_client.create_team_agent(test_team["id"], "Idle")
