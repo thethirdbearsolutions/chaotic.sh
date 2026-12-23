@@ -1288,6 +1288,14 @@ class TestDocs:
         assert kwargs["mine"] is False
         assert kwargs["include_assigned"] is False
 
+    async def test_issue_ready_lapsed_from_an_older_server_is_an_error(self, mcp_mod, mock_issue):
+        """It ignores the argument and lists unassigned work (CHT-2010)."""
+        from cli.main import client
+        client.get_ready_issues = MagicMock(return_value=[{**mock_issue, "assignee_id": None}])
+        assert "too old" in (await mcp_mod.issue_ready(lapsed=True))["error"]["message"]
+        client.get_ready_issues.return_value = [{**mock_issue, "assignee_id": "u1"}]
+        assert (await mcp_mod.issue_ready(lapsed=True))["count"] == 1
+
     async def test_issue_ready_all_projects_scopes_to_team(self, mcp_mod, mock_issue):
         from cli.main import client
         client.get_ready_issues = MagicMock(return_value=[mock_issue])

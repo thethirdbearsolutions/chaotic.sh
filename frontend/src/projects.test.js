@@ -56,6 +56,7 @@ vi.mock('./api.js', () => ({
     deleteProject: vi.fn(),
     getRituals: vi.fn(),
     getIssues: vi.fn(),
+    getLabels: vi.fn().mockResolvedValue([]),
     createRitual: vi.fn(),
     updateRitual: vi.fn(),
     deleteRitual: vi.fn(),
@@ -1525,6 +1526,7 @@ describe('project settings send only changed fields (CHT-1940)', () => {
         <input type="number" id="ps-default-sprint-budget">
         <select id="ps-unestimated-handling"><option value="default_one_point">d</option></select>
         <select id="ps-ready-statuses"><option value="backlog_and_todo">b</option><option value="todo">t</option></select>
+        <input type="hidden" id="ps-never-ready-labels" value="[]"><div id="ps-never-ready-labels-list"></div><select id="ps-never-ready-labels-add"></select>
         <input type="checkbox" id="ps-human-rituals-required">
         <input type="checkbox" id="ps-require-estimate-on-claim">
         <input type="checkbox" id="ps-require-assignee-on-claim">
@@ -1578,6 +1580,22 @@ describe('project settings send only changed fields (CHT-1940)', () => {
     await saveProjectSettingsRules();
     expect(api.updateProject).toHaveBeenCalledWith('proj-1', { ready_statuses: 'todo' });
     expect(document.getElementById('ps-ready-statuses').value).toBe('todo');
+  });
+
+  it('loads and saves the labels never ready as a list (CHT-2150)', async () => {
+    const chosen = { ...loadedProject, never_ready_labels: ['ideas'] };
+    await openSettings();
+    const field = document.getElementById('ps-never-ready-labels');
+    expect(field.value).toBe('[]');
+    api.updateProject.mockResolvedValue(chosen);
+    api.getProjects.mockResolvedValue([chosen]);
+    field.value = '["ideas"]';
+    await saveProjectSettingsRules();
+    expect(api.updateProject).toHaveBeenCalledWith('proj-1', { never_ready_labels: ['ideas'] });
+    expect(field.value).toBe('["ideas"]');
+    api.updateProject.mockClear();
+    await saveProjectSettingsRules();
+    expect(api.updateProject).not.toHaveBeenCalled();
   });
 
   it('an untouched general form sends nothing', async () => {

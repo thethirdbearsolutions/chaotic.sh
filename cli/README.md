@@ -283,17 +283,19 @@ unresolved `blocks` relation), unassigned by default, priority-sorted
 -- they're containers for work, not startable work; their sub-issues
 surface individually. A project can leave its backlog out with
 `chaotic project update --ready-statuses todo`; an empty answer then says
-how big the backlog is.
+how big the backlog is. `chaotic project update --never-ready-label NAME`
+keeps a label's tickets out until someone takes the label off.
 
 ```bash
 chaotic issue ready --json                 # unassigned, unblocked, open work
 chaotic issue ready --mine                 # your own assigned-but-not-started work
 chaotic issue ready --include-assigned     # widen: include everyone's claims too
+chaotic issue ready --lapsed               # assigned, but the holder's claim ran out
 chaotic issue ready --all-projects         # team-wide instead of current project
 chaotic issue ready --limit 5
 ```
 
-`--mine` and `--include-assigned` are mutually exclusive. See
+`--mine`, `--include-assigned` and `--lapsed` are mutually exclusive. See
 [docs/agents.md](../docs/agents.md) for the full agent operating loop
 (`ready` → `start` → work → `complete`) and how this interacts with
 claim leases below.
@@ -531,14 +533,61 @@ want to wake on intents regardless of ritual name.
                     keeps polling. See "--until contract" below.
 ```
 
+### Until unblocked
+
+`chaotic await issue ID --until-unblocked` waits for a state instead of an
+event: that no open ticket blocks this one (the same rule as `issue
+ready`). It looks at the blockers about every 15 seconds and exits 0 once
+each is done, canceled, unlinked or deleted, or at once if none is open.
+Because it reads the state, a blocker that closed before the command
+started counts, and a wait that was killed can simply be run again.
+
+It answers on exit 0 **and** on 124, with one JSON object under `--json`:
+
+```json
+{
+  "unblocked": true,
+  "issue_id": "iss_9f...",
+  "issue_identifier": "CHT-1334",
+  "issue_title": "Polling await command",
+  "issue_status": "todo",
+  "done": [{"id": "iss_1c...", "identifier": "CHT-1300", "title": "Activity feed", "status": "done", "while_waiting": true}],
+  "canceled": [],
+  "removed": [],
+  "still_open": [],
+  "one_project_only": false,
+  "as_of": "2026-01-02T03:04:05+00:00"
+}
+```
+
+- `done` and `canceled` list every closed blocker; `while_waiting` is
+  false for one that was already closed at the first look.
+- `removed` lists blockers this wait saw open that no longer block the
+  ticket, with the status last seen.
+- `still_open` is what is in the way: empty on exit 0.
+- `one_project_only` is true for a key confined to one project, which
+  cannot see a blocker in another, and null if that could not be read.
+- `as_of` is when the blockers were last read. On 124 it can be old: the
+  server may have been out of reach since.
+
+On 124 without having reached the server once, stdout is empty. If the
+ticket itself is done or canceled, it exits 1 and stdout is empty. It
+also exits 1 if a blocker goes where this key cannot read it (deleted, or
+moved out of the one project it sees), since it may still be in the way.
+If whatever reads the output goes away, it exits 124 unless nothing was in
+the way.
+`--type`, `--until` and `--for-me` choose events, so they are refused
+with it (exit 2), and `--include-self` changes nothing: a blocker you
+closed yourself counts.
+
 ### Exit codes
 
 | Code | Meaning                                                           |
 |------|-------------------------------------------------------------------|
-| 0    | Matching event received                                           |
+| 0    | Matching event received; with `--until-unblocked`, nothing is in the way |
 | 1    | Error (see "Error handling and retries")                          |
 | 2    | Usage error (invalid ID up front, missing required scope, etc.)   |
-| 124  | `--timeout` expired with no matching event                        |
+| 124  | `--timeout` expired with no matching event, or still blocked       |
 | 130  | Interrupted (SIGINT)                                              |
 | 143  | Terminated (SIGTERM) — clean exit with a stderr message, never a partial JSON object on stdout |
 
@@ -669,6 +718,12 @@ gating ritual is attested.
 chaotic await ritual code-review --ticket CHT-1334 --timeout 24h --json
 # Event JSON payload includes the attestation note; harness reads it to
 # decide next step (merge, address feedback, etc).
+```
+
+**Agent waits for another ticket to land.** See "Until unblocked" above.
+
+```bash
+chaotic await issue CHT-1334 --until-unblocked --timeout 25m --json
 ```
 
 **On-call agent watching a project.** Each wake is the trigger for one

@@ -292,13 +292,14 @@ class InProcessBackend:
         ))
 
     @_translated(issues_api.list_ready_issues)
-    async def list_ready_issues(self, *, project_id, team_id, mine, include_assigned, limit) -> list:
+    async def list_ready_issues(self, *, project_id, team_id, mine, include_assigned, lapsed, limit) -> list:
         rows = await issues_api.list_ready_issues(
             current_user=self._user,
             project_id=project_id,
             team_id=team_id,
             mine=mine,
             include_assigned=include_assigned,
+            lapsed=lapsed,
             limit=limit,
         )
         return _dump_list(rows)

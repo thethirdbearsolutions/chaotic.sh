@@ -1222,7 +1222,7 @@ MCP_NOT_ROW_KEYED = {
     **{("issue_attach", a): "the file the tool uploads (CHT-1996), names no row" for a in (
         "path", "content_base64", "filename")},
     ("issue_start", "lease_seconds"): _MCP_VALUE,
-    **{("issue_ready", a): _MCP_VALUE for a in ("mine", "include_assigned", "all_projects")},
+    **{("issue_ready", a): _MCP_VALUE for a in ("mine", "include_assigned", "lapsed", "all_projects")},
     **{("issue_ready", a): _MCP_PAGING for a in ("limit", "detail")},
     ("issue_block", "relation_type"): _MCP_VALUE,
     **{("issue_move", a): _MCP_VALUE for a in ("with_children", "dry_run")},

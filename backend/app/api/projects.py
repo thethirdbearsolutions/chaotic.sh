@@ -8,7 +8,7 @@ from app.api.deps import (
 )
 from app.api.visibility import team_hidden, visible_project, team_data_refused
 from app.schemas.project import ProjectCreate, ProjectUpdate, ProjectResponse
-from app.services.project_service import GATE_SETTINGS, ProjectChangedError, ProjectService
+from app.services.project_service import GATE_SETTINGS, ProjectChangedError, UnknownLabelError, ProjectService
 from app.services.team_service import TeamService
 from app.websocket import broadcast_project_event
 
@@ -93,7 +93,10 @@ async def create_project(
         )
     await _validate_lead(project_in.lead_id, team_id, None)
 
-    project = await project_service.create(project_in, team_id)
+    try:
+        project = await project_service.create(project_in, team_id)
+    except UnknownLabelError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     response = ProjectResponse.model_validate(project, from_attributes=True)
     await broadcast_project_event(team_id, "created", response.model_dump(mode="json"), project_id=project.id)
     return response
@@ -178,6 +181,8 @@ async def update_project(
     expect = _gate_expect(project, project_in)
     try:
         project = await project_service.update(project, project_in, expect=expect, validate=validate)
+    except UnknownLabelError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except ProjectChangedError as e:
         # A project deleted meanwhile answers like any missing one
         # (CHT-1785), not as a conflict.

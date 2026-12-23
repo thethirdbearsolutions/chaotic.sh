@@ -5,8 +5,10 @@ from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser, is_in_team_directory, can_read_team_data
 from app.api.visibility import team_hidden, visible_label, team_data_refused
 from app.schemas.issue import LabelCreate, LabelUpdate, LabelResponse
+from app.schemas.project import ProjectResponse
 from app.services.issue_service import IssueService
 from app.services.team_service import TeamService
+from app.websocket import broadcast_project_event
 
 router = APIRouter()
 
@@ -56,6 +58,14 @@ async def list_labels(
     return [LabelResponse.model_validate(label) for label in labels]
 
 
+async def _announce_projects(projects) -> None:
+    """A label's rename or deletion changed these projects' settings (CHT-2150)."""
+    for project in projects:
+        response = ProjectResponse.model_validate(project)
+        await broadcast_project_event(
+            project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
+
+
 @router.get("/{label_id}", response_model=LabelResponse)
 @reads
 async def get_label(label_id: str, current_user: CurrentUser) -> LabelResponse:
@@ -83,7 +93,8 @@ async def update_label(
     if not await can_read_team_data(current_user, label.team_id):
         raise await team_data_refused(current_user, label.team_id)
 
-    label = await issue_service.update_label(label, label_in)
+    label, projects = await issue_service.update_label(label, label_in)
+    await _announce_projects(projects)
     return LabelResponse.model_validate(label)
 
 
@@ -111,4 +122,4 @@ async def delete_label(label_id: str, current_user: CurrentUser) -> None:
             detail="Only admins can delete labels",
         )
 
-    await issue_service.delete_label(label)
+    await _announce_projects(await issue_service.delete_label(label))
