@@ -1826,3 +1826,12 @@ class TestForMe:
 
     def test_events_always_carry_comment_id(self):
         assert await_cmd._normalize_event({"id": "x"})["comment_id"] is None
+
+
+def test_a_canceled_request_says_why_on_its_line():
+    """CHT-2425: the close that is not coming, and the reason."""
+    line = await_cmd._render_event_line({
+        "activity_type": "intent_canceled", "issue_identifier": "ENG-1", "new_value": "close",
+        "field_name": "the sprint is over its budget", "user_name": "Ada",
+    })
+    assert "(close)" in line and "why: the sprint is over its budget" in line

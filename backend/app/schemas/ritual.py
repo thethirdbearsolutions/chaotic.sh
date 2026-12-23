@@ -409,6 +409,15 @@ class RitualAttestationResponse(HasPrincipals, BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class RitualAnsweredResponse(RitualAttestationResponse):
+    """An answered ritual (attested, approved or completed), for whoever
+    answered it: `warnings` says what the answer should have set going and
+    did not, such as closing the ticket or ending the sprint. The answer
+    itself is saved (CHT-2425, CHT-2426)."""
+
+    warnings: list[str] = Field(default_factory=list)
+
+
 class PendingRitualResponse(BaseModel):
     """Schema for a pending ritual (not yet attested for current sprint)."""
 
