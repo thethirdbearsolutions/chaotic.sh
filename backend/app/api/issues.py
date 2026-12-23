@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 from app.schemas.issue import (
     IssueCreate,
     IssueUpdate,
+    IssueCreateResponse,
     IssueResponse,
     IssueUpdateResponse,
     ParentPrompt,
@@ -549,8 +550,9 @@ async def create_issue(
     project_id: str,
     issue_in: IssueCreate,
     current_user: CurrentUser,
-) -> IssueResponse:
-    """Create a new issue.
+) -> IssueCreateResponse:
+    """Create a new issue. `warnings` names each @handle in the
+    description that reached nobody.
 
     Not directly routed here (CHT-1223): canonical route is the
     path-nested ``POST /projects/{project_id}/issues`` in nested.py.
@@ -588,8 +590,9 @@ async def create_issue(
 
     # Ritual and constraint checks are now enforced in create() when status
     # is DONE or IN_PROGRESS (CHT-536)
+    warnings: list[str] = []
     try:
-        issue = await issue_service.create(issue_in, project, current_user.id, is_human_request)
+        issue = await issue_service.create(issue_in, project, current_user.id, is_human_request, warnings=warnings)
     except ParentProjectChangedError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RequirementMissingError as e:
@@ -637,7 +640,8 @@ async def create_issue(
             },
         )
 
-    response = await issue_response(issue)
+    base = await issue_response(issue)
+    response = IssueCreateResponse(**base.model_dump(), warnings=warnings)
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
@@ -648,7 +652,7 @@ async def create_issue(
         logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
 
     # Broadcast real-time updates
-    await broadcast_issue_event(project.team_id, "created", response.model_dump(mode="json"), project_id=project.id)
+    await broadcast_issue_event(project.team_id, "created", base.model_dump(mode="json"), project_id=project.id)
     await broadcast_activity_event(project.team_id, "created", {"issue_id": issue.id}, project_id=project.id)
 
     return response
@@ -1388,8 +1392,11 @@ async def update_issue(
     # current_user also holds for an in-process caller (PR #619 review).
     is_human_request = actor_is_human_request() and not current_user.is_agent
 
+    warnings: list[str] = []
     try:
-        issue = await issue_service.update(issue, issue_in, current_user.id, is_human_request=is_human_request)
+        issue = await issue_service.update(
+            issue, issue_in, current_user.id, is_human_request=is_human_request, warnings=warnings,
+        )
     except RequirementMissingError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1459,7 +1466,10 @@ async def update_issue(
         )
 
     base = await issue_response(issue)
-    response = IssueUpdateResponse(**base.model_dump(), **await _close_followups(issue, old_status))
+    # The warnings are the editor's alone: the broadcast sends `base`.
+    response = IssueUpdateResponse(
+        **base.model_dump(), **await _close_followups(issue, old_status), warnings=warnings,
+    )
 
     # Auto-link cross-referenced issues when description changes (CHT-133)
     if issue_in.description is not None:
