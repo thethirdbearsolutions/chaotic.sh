@@ -2,7 +2,7 @@
  * The one list of things you can do and the keys that do them.
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
-import { activeSprint, archive, attest, change, changed, childrenOf, data, decide, failed, gate, issueOf, markRead, named, redo, toast, token, undo } from './data.ts';
+import { activeSprint, archive, attest, change, changed, childrenOf, closeSprint, data, decide, failed, gate, issueOf, markRead, named, redo, toast, token, undo } from './data.ts';
 import { go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
@@ -42,7 +42,7 @@ export const pickAssignee = picker('assignee', 'Assign to…', (s) => [
     { id: 'none', label: 'No assignee', icon: <Face id={null} />, checked: all(s, (i) => !i.assignee_id), run: () => s.apply({ assignee_id: null }, 'unassigned') },
     ...folk().map((p) => ({ id: p.user_id, label: p.name, words: p.mention_handle ?? '', note: p.user_id === data.me ? 'You' : p.is_agent ? 'Agent' : '', icon: <Face id={p.user_id} />, checked: all(s, (i) => i.assignee_id === p.user_id), run: () => s.apply({ assignee_id: p.user_id }, `assigned to ${p.name}`) })),
 ], { numbers: 0 });
-export const pickLabels = picker('labels', 'Change labels…', (s) => {
+export const pickLabels = picker('labels', 'Change labels…  ⇧↵ to pick several', (s) => {
     const live = () => s.issues.map((i) => (current.draft ? screen.draft! : data.issues.get(i.id) ?? i));
     return data.labels.map((l) => {
         const has = live().filter((i) => i.labels.some((x) => x.id === l.id)).length;
@@ -70,7 +70,10 @@ export function find(q: string, most = 50) {
     const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const list = [...data.issues.values()];
     if (!words.length) return list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12);
-    return list.map((i) => ({ i, s: match(i, words) })).filter((x) => x.s).sort((a, b) => b.s - a.s).slice(0, most).map((x) => x.i);
+    const best = (test: (i: Issue) => number) => list.map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).slice(0, most).map((x) => x.i);
+    const exact = best((i) => match(i, words));
+    // Half remembered means one of the words may be wrong.
+    return exact.length || words.length < 2 ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
 }
 const search = (): MenuSpec => ({ hint: 'Search issues…', wide: true, ranked: true, items: (q) => {
     const hits = find(q);
@@ -158,6 +161,7 @@ export const COMMANDS: Command[] = [
     prop('kind', 'Change type…', ['shift+t'], <Icon is="kind" />, pickKind),
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => !!only() && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { openIssue(targets()[0], { ids: current.ids, title: current.title }); setTimeout(() => current.reply(), 60); } } },
     { id: 'edit', title: 'Edit title', keys: ['e'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.issue h1, .issue .name'), run: () => current.editTitle() },
+    { id: 'describe', title: 'Edit description', keys: ['shift+d'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.description .prose'), run: () => (document.querySelector('.description .prose') as HTMLElement).focus() },
     { id: 'copyid', title: 'Copy issue ID', keys: ['mod+.'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => data.issues.get(t)!.identifier).join(', '), 'ID') },
     { id: 'copyurl', title: 'Copy issue link', keys: ['mod+shift+c'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => `${location.origin}/next/issue/${data.issues.get(t)!.identifier}`).join('\n'), 'Link') },
     { id: 'parent', title: 'Open its epic', keys: ['mod+shift+up'], section: 'Issue', icon: <Icon is="up" />, when: () => !!only()?.parent_id, run: () => openIssue(only()!.parent_id!) },
@@ -169,6 +173,7 @@ export const COMMANDS: Command[] = [
     { id: 'unfilter', title: 'Clear filters', keys: ['shift+f'], section: 'Issues', icon: <Icon is="x" />, when: () => inList() && !!at().filters.length, run: () => { at().filters = []; changed(); } },
     { id: 'display', title: 'Group and order…', keys: ['shift+v'], section: 'Issues', icon: <Icon is="sliders" />, when: () => inList() && where().view !== 'triage', run: display },
 
+    { id: 'close', title: 'Close this sprint', section: 'Sprint', icon: <Icon is="sprint" />, when: () => !!project() && !!activeSprint(project()!.id), run: () => closeSprint(activeSprint(project()!.id)!) },
     nav('inbox', 'Inbox', 'g i', () => '/next/inbox', <Icon is="inbox" />),
     nav('mine', 'My issues', 'g m', () => '/next/mine', <Icon is="person" />),
     nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />),
@@ -192,7 +197,7 @@ export const COMMANDS: Command[] = [
     { id: 'home', title: 'To the top', keys: ['home'], section: 'Moving', hide: true, run: () => scroll(-1e6) },
     { id: 'open', title: 'Open', keys: ['enter', 'o'], section: 'Moving', hide: true, when: () => !onIssue() && !!at().focus, run: () => openIssue(at().focus!, { ids: current.ids, title: current.title }) },
     { id: 'peek', title: 'Peek', keys: ['space'], section: 'Moving', hide: true, when: () => inList() && where().view !== 'triage' && !!at().focus, run: () => { screen.peek = !screen.peek; changed(); } },
-    { id: 'pick', title: 'Select', keys: ['x'], section: 'Moving', hide: true, when: () => inList() && !!at().focus, run: () => { const p = at(); if (!p.picked.delete(p.focus!)) p.picked.add(p.focus!); p.picked = new Set(p.picked); changed(); } },
+    { id: 'pick', title: 'Select', keys: ['x'], section: 'Moving', hide: true, when: inList, run: () => { if (!at().focus) current.move(1); const p = at(); if (!p.focus) return; if (!p.picked.delete(p.focus!)) p.picked.add(p.focus!); p.picked = new Set(p.picked); changed(); } },
     { id: 'grow', title: 'Select the next one too', keys: ['shift+down', 'shift+j'], section: 'Moving', hide: true, when: inList, run: () => current.move(1, true) },
     { id: 'shrink', title: 'Select the previous one too', keys: ['shift+up', 'shift+k'], section: 'Moving', hide: true, when: inList, run: () => current.move(-1, true) },
     { id: 'pickall', title: 'Select everything', keys: ['mod+a'], section: 'Moving', hide: true, when: inList, run: () => { at().picked = new Set(current.ids); changed(); } },

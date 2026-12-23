@@ -1,7 +1,7 @@
 /** One issue: on its own page, beside the inbox, beside triage, and in a peek. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
-import { archive, change, childrenOf, comment, data, isOpen, loadThread, named } from './data.ts';
+import { archive, asOne, change, childrenOf, comment, data, isOpen, loadThread, named, type Step } from './data.ts';
 import { COMMANDS, current, decision, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus } from './commands.tsx';
 import { Prose, Writing } from './editor.tsx';
 import { openIssue, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
@@ -41,7 +41,7 @@ function Title({ issue: i }: { issue: Issue }) {
     useEffect(() => { current.editTitle = () => { el.current?.focus(); el.current?.setSelectionRange(9999, 9999); }; }, []);
     const save = () => { const t = text.trim(); if (t && t !== i.title) change([i.id], { title: t }, 'renamed'); else setText(i.title); };
     return <textarea ref={el} className="name" rows={1} value={text} aria-label="Title" spellCheck={false} onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))} onBlur={save}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); el.current!.blur(); } else if (e.key === 'Escape') { setText(i.title); setTimeout(() => el.current!.blur()); } }} />;
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); el.current!.blur(); } else if (e.key === 'Escape') el.current!.blur(); }} />;
 }
 
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
@@ -126,12 +126,14 @@ function Thread({ issue: i }: { issue: Issue }) {
         editor.current?.commands.clearContent();
         (document.activeElement as HTMLElement)?.blur();
         const back = how === 'send+' && giver;
-        comment(i.id, say).then((ok) => {
+        const parts: Step[] = [];
+        const asked = where().view === 'inbox' ? data.inbox.filter((e) => e.issue_id === i.id && ['mention', 'assignment'].includes(e.kind)) : [];
+        comment(i.id, say, parts).then((ok) => {
             if (!ok) { setText(say); return; }
-            if (back) change([i.id], { assignee_id: giver }, `handed back to ${who(giver)}`, true);
+            if (back) change([i.id], { assignee_id: giver }, 'handed back', false, parts);
             // Answered is dealt with: it leaves the inbox.
-            const asked = data.inbox.filter((e) => e.issue_id === i.id && ['mention', 'assignment'].includes(e.kind));
-            if (where().view === 'inbox' && asked.length) archive(asked, `${named([i.id])} put away`);
+            if (asked.length) archive(asked, 'answered', parts);
+            asOne(`${named([i.id])} ${back ? `answered and handed back to ${who(giver)}` : asked.length ? 'answered' : 'commented on'}`, parts);
         });
     };
     return (

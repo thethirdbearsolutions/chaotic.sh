@@ -222,14 +222,26 @@ export function toast(text: string, more: Omit<Toast, 'id' | 'text'> = {}) {
     setTimeout(() => dismiss(t.id), more.bad ? 9000 : 5000);
 }
 export function dismiss(id: number) { const at = toasts.findIndex((t) => t.id === id); if (at >= 0) { toasts.splice(at, 1); changed(); } }
-const sorry = (e: unknown, what: string) => toast(what, { detail: e instanceof Error ? e.message : String(e), bad: true });
+const sorry = (e: unknown, what: string) => toast(what, { detail: (e instanceof Error ? e.message : String(e)).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.people.get(id)?.name ?? 'someone'), bad: true });
 
 // ---- undo -------------------------------------------------------------------
-interface Step { label: string; undo: () => boolean | void; redo?: () => void }
+export interface Step { label: string; undo: () => boolean | void; redo?: () => void }
 const done: Step[] = [];
 const undone: Step[] = [];
 let replaying = false;
-function remember(step: Step) { if (replaying) return; done.push(step); undone.length = 0; if (done.length > 200) done.shift(); }
+function remember(step: Step, into?: Step[]) {
+    if (replaying) return;
+    if (into) { into.push(step); return; }
+    // An Undo button only ever means the last thing you did.
+    for (const old of toasts.filter((x) => x.undo)) toasts.splice(toasts.indexOf(old), 1);
+    done.push(step); undone.length = 0; if (done.length > 200) done.shift();
+}
+/** Several changes made by one key are undone by one key. */
+export function asOne(label: string, parts: Step[]) {
+    if (!parts.length) return;
+    remember({ label, undo: () => parts.map((p) => p.undo()).every((x) => x === false) ? false : undefined, redo: () => parts.forEach((p) => p.redo?.()) });
+    toast(label, { undo: true });
+}
 function replay(run: () => boolean | void) { replaying = true; try { return run(); } finally { replaying = false; } }
 export function undo() {
     const step = done.pop();
@@ -279,16 +291,18 @@ export async function attest(issue: string, rite: Rite, note: string) {
 export const failed = sorry;
 
 /** Change one issue or many. `say` puts up a toast; many always do. */
-export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false) {
+export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false, into?: Step[]) {
     const steps = ids.map((id) => data.issues.get(id)).filter((i): i is Issue => !!i).map((i) => {
         const patch = typeof make === 'function' ? make(i) : make;
         return { id: i.id, patch, old: pickOld(i, patch) };
     }).filter((s) => JSON.stringify(s.patch) !== JSON.stringify(s.old));
     if (!steps.length) return;
-    const what = `${named(steps.map((s) => s.id))} ${label}`;
+    const what = `${named(steps.map((s) => s.id))} ${label}`, began = Date.now();
     const go = (side: 'patch' | 'old') => {
         let told = false;
-        const all = steps.map((s) => send(s.id, s[side]).catch((e) => {
+        const all = steps.map((s) => send(s.id, s[side]).catch(async (e) => {
+            // Taking back your own hand-over, moments later. Any later and the claim is theirs: say so instead.
+            if (side === 'old' && Date.now() - began < 60000 && e.code === 'already_claimed') return send(s.id, { assignee_id: null }).then(() => send(s.id, s.old)).catch((x) => sorry(x, `Could not change ${named([s.id])}`));
             if (!told && steps.length === 1 && side === 'patch' && e.code === 'ticket_rituals_pending' && gate.ask?.(s.id, e.detail.pending_rituals, () => { change([s.id], s.patch, label, true); })) return;
             if (!told) sorry(e, `Could not change ${named([s.id])}${steps.length > 1 ? ' and others' : ''}`);
             told = true;
@@ -297,9 +311,9 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
         return Promise.all(all);
     };
     const step = { label: what, undo: () => { go('old'); }, redo: () => { go('patch'); } };
-    remember(step);
+    remember(step, into);
     const p = go('patch');
-    if ((say || steps.length > 1) && !replaying) toast(what, { undo: true });
+    if (!into && (say || steps.length > 1) && !replaying) toast(what, { undo: true });
     return p;
 }
 
@@ -308,13 +322,13 @@ export async function create(project: string, fields: Patch & { title: string })
         const made = await api<Issue>('POST', `/projects/${project}/issues`, fields);
         take(made); changed();
         let id = made.id;
-        remember({ label: `${made.identifier} created`, undo: () => { server.delete(id); lay(id); changed(); api('DELETE', `/issues/${id}`).catch((e) => sorry(e, 'Could not delete it')); } });
+        remember({ label: `${made.identifier} created`, redo: () => { api<Issue>('POST', `/projects/${project}/issues`, fields).then((again) => { id = again.id; take(again); changed(); }, (e) => sorry(e, 'Could not create it again')); }, undo: () => { server.delete(id); lay(id); changed(); api('DELETE', `/issues/${id}`).catch((e) => sorry(e, 'Could not delete it')); } });
         toast(`${made.identifier} created`, { detail: made.title, undo: true });
         return made;
     } catch (e) { sorry(e, 'Could not create the issue'); return null; }
 }
 
-export async function comment(issue: string, content: string) {
+export async function comment(issue: string, content: string, into?: Step[]) {
     const mine: Comment = { id: `unsent${Date.now()}`, issue_id: issue, author_id: data.me, author_name: null, content, created_at: new Date().toISOString(), unsent: true };
     const list = () => data.comments.get(issue) ?? [];
     data.comments.set(issue, [...list(), mine]); changed();
@@ -323,10 +337,11 @@ export async function comment(issue: string, content: string) {
         const sent = await inLine(issue, () => api<Comment & { warnings: string[] }>('POST', `/issues/${issue}/comments`, { content }));
         swap(list().some((c) => c.id === sent.id) ? [] : [sent]);
         sent.warnings?.forEach((w) => toast(w));
-        remember({ label: `Comment on ${named([issue])}`, undo: () => {
-            data.comments.set(issue, list().filter((c) => c.id !== sent.id)); changed();
-            api('DELETE', `/issues/${issue}/comments/${sent.id}`).catch((e) => sorry(e, 'Could not take the comment back'));
-        } });
+        let id = sent.id;
+        remember({ label: `Comment on ${named([issue])}`, redo: () => { api<Comment>('POST', `/issues/${issue}/comments`, { content }).then((again) => { id = again.id; return loadThread(issue); }, (e) => sorry(e, 'Could not post it again')); }, undo: () => {
+            data.comments.set(issue, list().filter((c) => c.id !== id)); changed();
+            api('DELETE', `/issues/${issue}/comments/${id}`).catch((e) => sorry(e, 'Could not take the comment back'));
+        } }, into);
         return true;
     } catch (e) { swap([]); sorry(e, 'Could not post the comment'); return false; }
 }
@@ -336,16 +351,21 @@ export async function comment(issue: string, content: string) {
  * away). They show at once and go out a little later, so undo is honest.
  */
 const held = new Set<{ go: (closing?: boolean) => void }>();
-function hold(label: string, show: () => () => void, out: (closing: boolean) => Promise<unknown>, say = true) {
-    const back = show(); changed();
-    const item = { go: (closing = false) => {
-        if (!held.delete(item)) return;
-        clearTimeout(timer);
-        out(closing).then(changed, (e) => { back(); changed(); sorry(e, `Could not finish: ${label}`); });
-    } };
-    held.add(item);
-    const timer = setTimeout(() => item.go(), 10000);
-    remember({ label, undo: () => { if (!held.delete(item)) return false; clearTimeout(timer); back(); changed(); } });
+function hold(label: string, show: () => () => void, out: (closing: boolean) => Promise<unknown>, say = true, into?: Step[]) {
+    let cancel = () => false;
+    const begin = () => {
+        const back = show(); changed();
+        const item = { go: (closing = false) => {
+            if (!held.delete(item)) return;
+            clearTimeout(timer);
+            out(closing).then(changed, (e) => { back(); changed(); sorry(e, `Could not finish: ${label}`); });
+        } };
+        held.add(item);
+        const timer = window.setTimeout(() => item.go(), 10000);
+        cancel = () => { if (!held.delete(item)) return false; clearTimeout(timer); back(); changed(); return true; };
+    };
+    begin();
+    remember({ label, undo: () => (cancel() ? undefined : false), redo: begin }, into);
     if (say) toast(label, { undo: true });
 }
 addEventListener('pagehide', () => [...held].forEach((h) => h.go(true)));
@@ -372,14 +392,14 @@ export function decide(issue: string, a: Approval, yes: boolean, note: string) {
 }
 
 const putAway = new Set<string>();
-export function archive(entries: Entry[], label: string) {
+export function archive(entries: Entry[], label: string, into?: Step[]) {
     const ids = entries.map((e) => e.id);
     hold(label, () => {
         const was = data.inbox;
         ids.forEach((id) => putAway.add(id));
         data.inbox = data.inbox.filter((e) => !putAway.has(e.id));
         return () => { ids.forEach((id) => putAway.delete(id)); data.inbox = [...data.inbox.filter((e) => !ids.includes(e.id)), ...was.filter((e) => ids.includes(e.id))]; };
-    }, (closing) => Promise.all(ids.map((id) => api('POST', `/inbox/${id}/archive`, undefined, closing))), false);
+    }, (closing) => Promise.all(ids.map((id) => api('POST', `/inbox/${id}/archive`, undefined, closing))), false, into);
 }
 export function markRead(entries: Entry[]) {
     const fresh = entries.filter((e) => !e.read_at);
@@ -389,3 +409,9 @@ export function markRead(entries: Entry[]) {
     changed();
     fresh.forEach((e) => api('POST', `/inbox/${e.id}/read`).catch(() => {}));
 }
+
+/** Closing a sprint cannot be taken back once it is out, so it waits like a decision does. */
+export const closeSprint = (s: Sprint) => hold(`${s.name} closed`, () => () => {}, async (closing) => {
+    await api('POST', `/sprints/${s.id}/close`, undefined, closing);
+    await Promise.all([load.sprints(), load.issues()]);
+});
