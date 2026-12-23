@@ -44,11 +44,11 @@ export function useLines(w: Where, version: number) {
         const fits = belongs(w, p.stay), pass = passes(p.filters);
         const list = [...data.issues.values()].filter((i) => p.picked.has(i.id) || (fits(i) && pass(i)));
         list.sort((a, b) => (order === 'match' ? at!.get(a.id)! - at!.get(b.id)! : order === 'priority' ? priorityRank[a.priority] - priorityRank[b.priority] : order === 'updated' ? b.updated_at.localeCompare(a.updated_at) : 0) || b.created_at.localeCompare(a.created_at) || b.number - a.number);
-        const lines: Line[] = [];
+        const lines: Line[] = [], headOf = (i: Issue) => (group === 'status' ? i.status : group === 'priority' ? i.priority : group === 'assignee' ? i.assignee_id ?? '' : i.parent_id ?? '');
         if (group === 'none') lines.push(...list.map((issue) => ({ issue })));
         else {
             const by = new Map<string, Issue[]>();
-            for (const i of list) { const k = group === 'status' ? i.status : group === 'priority' ? i.priority : group === 'assignee' ? i.assignee_id ?? '' : i.parent_id ?? ''; (by.get(k) ?? by.set(k, []).get(k)!).push(i); }
+            for (const i of list) { const k = headOf(i); (by.get(k) ?? by.set(k, []).get(k)!).push(i); }
             const face = (k: string): [string, React.ReactNode, number] => group === 'status' ? [statusName[k as Issue['status']], <StatusIcon is={k as Issue['status']} />, statusRank[k as Issue['status']]]
                 : group === 'priority' ? [PRIORITY.find((x) => x[0] === k)![1], <PriorityIcon is={k as Issue['priority']} />, priorityRank[k as Issue['priority']]]
                 : group === 'assignee' ? [data.people.get(k)?.name ?? 'No assignee', <Face id={k || null} />, k === data.me ? -1 : k ? 0 : 9]
@@ -60,13 +60,16 @@ export function useLines(w: Where, version: number) {
                 lines.push(...by.get(k)!.filter((i) => !ends(k) || p.picked.has(i.id)).map((issue) => ({ issue })));
             }
         }
-        return { lines, ids: lines.flatMap((l) => ('issue' in l ? [l.issue.id] : [])), total: list.length };
+        const ids = lines.flatMap((l) => ('issue' in l ? [l.issue.id] : []));
+        return { lines, ids, fit: p.picked.size ? ids.filter((id) => { const i = data.issues.get(id)!; return fits(i) && pass(i) && !(group !== 'none' && p.shut.has(headOf(i)) && (w.view === 'all' || group !== 'status')); }) : ids, total: list.length };
     }, [version, screen.path, w.view === 'triage' ? 0 : [...p.shut].join(), p.filters, p.picked, group, order]);
 }
 
 export function List({ version }: { version: number }) {
     const w = where(), key = listKey(w), p = place(key), split = w.view === 'triage';
-    const { lines, ids, total } = useLines(w, version);
+    // Another filter, another selection: what it hides isn't selected.
+    if (p.under !== p.filters) { const pass = passes(p.filters); if (p.picked.size) p.picked = new Set([...p.picked].filter((id) => { const i = data.issues.get(id); return i && pass(i); })); p.under = p.filters; }
+    const { lines, ids, fit, total } = useLines(w, version), fine = new Set(fit), odd = p.picked.size && ids.filter((id) => p.picked.has(id) && !fine.has(id)).length;
     const { ref, from, to, onScroll } = useWindow(lines.length, TALL, p.scroll);
     const [byKey, setByKey] = useState(true);
     // An issue that left the list hands its place to the one that took its spot.
@@ -80,7 +83,7 @@ export function List({ version }: { version: number }) {
         if (there.length < p.picked.size) { p.picked = new Set(there); if (!there.length && !split) p.focus = null; }
     }
     const title = w.view === 'sprint' ? activeSprint(project()?.id ?? '')?.name ?? 'Sprint' : w.view === 'search' ? `“${w.key}”` : TITLES[w.view];
-    current.ids = ids; current.title = title;
+    current.ids = ids; current.fit = fit; current.title = title;
     current.move = (d, grow) => {
         if (!ids.length) return;
         const was = p.focus ? ids.indexOf(p.focus) : -1;
@@ -136,7 +139,7 @@ export function List({ version }: { version: number }) {
                 {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" k="mod+i" />}
             </Bar>
             <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue" />)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
-            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{p.picked.size < ids.length ? <button onClick={() => { p.picked = new Set(ids); changed(); }}>Select all {ids.length} <Keys k="mod+a" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
+            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{odd > 0 && <span className="note">{odd} no longer {odd === 1 ? 'fits' : 'fit'} this list</span>}{fit.some((id) => !p.picked.has(id)) ? <button onClick={() => { p.picked = new Set(fit); changed(); }}>Select all {fit.length} <Keys k="mod+a" /></button> : !odd && ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
             {screen.peek && focus && <div className="peek float"><IssueView issue={focus} /></div>}
         </main>
     );

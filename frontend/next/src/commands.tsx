@@ -3,16 +3,16 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, asksFor, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
+import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo } from './desk.ts';
-import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, searchedFrom, swapped, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Approval, Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
 
 // ---- the thing in front of you -----------------------------------------------
 /** What a list tells us about itself while it is on the screen. */
-export const current = { ids: [] as string[], title: '', move: (_d: number, _grow?: boolean) => {}, draft: null as Subject | null, reply: () => {}, describe: () => {}, editTitle: () => {} };
+export const current = { ids: [] as string[], /** Those that belong in it, not there only because they're selected. */ fit: [] as string[], title: '', move: (_d: number, _grow?: boolean) => {}, draft: null as Subject | null, reply: () => {}, describe: () => {}, editTitle: () => {} };
 const at = () => place(listKey(where()));
 
 export function targets(): string[] {
@@ -89,6 +89,7 @@ const found: MenuSpec['list'] = {
         Object.assign(place(`search//${words}`), { ids, origin, focus: ids[Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(n < 0 ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
         show(null);
         go(`/next/search/${encodeURIComponent(words)}`);
+        history.replaceState({ ...history.state, origin: origin.path }, '');
     },
 };
 const search = (): MenuSpec => ({ hint: 'Search issues…', wide: true, ranked: true, list: found, items: (q) => {
@@ -167,13 +168,16 @@ const startled = () => {
 };
 /** `on`: the decision a button was drawn for. A key is about what's in front of you. */
 const deciding = (on?: Decision) => {
-    const d = on ?? decision(), ids = on ? [on.issue.id] : targets();
+    const d = on ?? decision(), all = on ? [on.issue.id] : targets();
+    // Of many, those that somebody else has placed since are left as they are.
+    const free = all.filter((id) => data.issues.get(id)?.status === 'backlog'), ids = all.length > 1 && free.length ? free : all;
     if (on?.approval && !sameAsk(on.approval, data.approvals.get(on.issue.id)?.[0])) return void stale();
     if (d?.kind !== 'approval' && placed(ids)) return;
+    const left = all.length > ids.length ? `${named(all.filter((id) => !free.includes(id)))} had been placed already, and stay${all.length - ids.length === 1 ? 's' : ''} so.` : undefined;
     at().hold = null;
     // Placed, they leave triage, and take the selection with them.
     if (!on && where().view === 'triage') at().picked = new Set();
-    return { d, ids };
+    return { d, ids, left };
 };
 export const first = (on?: Decision) => {
     if (startled()) return;
@@ -182,7 +186,7 @@ export const first = (on?: Decision) => {
     if (!what) return;
     decided = Date.now();
     if (what.d?.approval) decide(what.d.issue.id, what.d.approval, true, '');
-    else change(what.ids, { status: 'todo' }, 'accepted', true);
+    else change(what.ids, { status: 'todo' }, 'accepted', true, undefined, what.left);
 };
 export const second = (on?: Decision) => {
     if (startled()) return;
@@ -190,7 +194,7 @@ export const second = (on?: Decision) => {
     if (!what) return;
     if (d && a) return askNow({ slot: `back:${d.issue.id}/${a.ritual_id}`, issue: d.issue.id, title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, over: () => (sameAsk(a, data.approvals.get(d.issue.id)?.find((x) => x.ritual_id === a.ritual_id)) ? null : `What ${d.issue.identifier} asks of you has changed`), done: (t) => decide(d.issue.id, a, false, t) });
     decided = Date.now();
-    change(what.ids, { status: 'canceled' }, 'canceled', true);
+    change(what.ids, { status: 'canceled' }, 'canceled', true, undefined, what.left);
 };
 /** A ticket that a ritual holds asks its question here, then carries on with what you were doing. */
 gate.ask = (issue, rites, answer) => {
@@ -283,14 +287,14 @@ export const COMMANDS: Command[] = [
     { id: 'pick', title: 'Select', keys: ['x'], section: 'Moving', hide: true, when: inList, run: () => { if (!at().focus) current.move(1); const p = at(); if (!p.focus) return; if (!p.picked.delete(p.focus!)) p.picked.add(p.focus!); p.picked = new Set(p.picked); changed(); } },
     { id: 'grow', title: 'Select the next one too', keys: ['shift+down', 'shift+j'], section: 'Moving', hide: true, when: inList, run: () => current.move(1, true) },
     { id: 'shrink', title: 'Select the previous one too', keys: ['shift+up', 'shift+k'], section: 'Moving', hide: true, when: inList, run: () => current.move(-1, true) },
-    { id: 'pickall', title: 'Select everything shown', keys: ['mod+a'], section: 'Issues', icon: <Icon is="check" />, when: inList, run: () => { at().picked = new Set(current.ids); changed(); } },
+    { id: 'pickall', title: 'Select everything shown', keys: ['mod+a'], section: 'Issues', icon: <Icon is="check" />, when: inList, run: () => { at().picked = new Set(current.fit.length ? current.fit : current.ids); changed(); } },
     { id: 'back', title: 'Back', keys: ['escape'], section: 'Moving', hide: true, run: () => {
         if (screen.help) screen.help = false;
         else if (screen.peek) screen.peek = false;
         else if (onIssue()) return leaveIssue();
         else if (at().picked.size) at().picked = new Set();
         // Where you searched from.
-        else if (where().view === 'search') { const from = at().origin ?? { path: '/next', list: null }; screen.list = from.list; go(from.path); return; }
+        else if (where().view === 'search') { const from = at().origin ?? toldFrom(); screen.list = from.list; go(from.path); return; }
         else return;
         changed();
     } },

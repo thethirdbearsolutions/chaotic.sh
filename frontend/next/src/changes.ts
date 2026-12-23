@@ -789,6 +789,9 @@ export function createChanges(o: Options) {
         return back;
     }
 
+    /** Done, and not undone since. */
+    const stands = (step: Step) => did.includes(step);
+
     // ---- what was refused ---------------------------------------------------------------------
     const group = (id: string) => log.filter((c) => c.state === 'refused' && c.with === id);
     /** What was written and refused, until somebody sends it again or throws it away. */
@@ -919,6 +922,6 @@ export function createChanges(o: Options) {
     /** Is any of it still on its way? */
     const pending = (kind: string, ref: string) => (byThing.get(name(kind, real(ref))) ?? []).some((c) => c.state !== 'refused');
 
-    return { of, ask, take, takeAll, lose, act, undo, redo, kept, group, retry, discard, resume, leaving, adopt, begin: begin_, hurry, status, pending, real };
+    return { of, ask, take, takeAll, lose, act, undo, redo, stands, kept, group, retry, discard, resume, leaving, adopt, begin: begin_, hurry, status, pending, real };
 }
 export type Changes = ReturnType<typeof createChanges>;

@@ -9,7 +9,7 @@ export type Ordering = 'match' | 'priority' | 'created' | 'updated';
 export interface Origin { path: string; list: { path: string; ids: string[]; title: string } | null }
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: where Escape goes. */ origin?: Origin; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
@@ -76,13 +76,15 @@ export function openIssue(id: string, from?: { ids: string[]; title: string }) {
     go(pathOf(i));
 }
 export const pathOf = (i: Issue) => `/next/issue/${isNew(i.id) ? i.id : i.identifier}`;
+/** After a reload, only the address is still known. */
+export const toldFrom = (): Origin => ({ path: history.state?.origin ?? '/next', list: null });
 /** Where Escape goes from a list of what you find now: out of searching, however many searches or found tickets came between. */
 export function searchedFrom(): Origin {
     let from: Origin = { path: screen.path, list: screen.list };
     for (let n = 0; n < 9; n++) {
         const w = where(from.path), list = w.view === 'search' ? from.path : w.view === 'issue' && from.list && where(from.list.path).view === 'search' ? from.list.path : null;
         if (!list) return from;
-        from = place(listKey(where(list))).origin ?? { path: '/next', list: null };
+        from = place(listKey(where(list))).origin ?? toldFrom();
     }
     return { path: '/next', list: null };
 }

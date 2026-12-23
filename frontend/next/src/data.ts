@@ -257,13 +257,17 @@ const load = {
     },
 };
 type Loads = keyof typeof load;
-const soon = new Map<string, number>();
+const soon = new Map<string, number>(), since = new Map<string, number>();
 /** Much is being said at once, so what it makes us ask again waits until it's over. */
 let pouring = false;
 function later(key: string, run: () => Promise<unknown>, ms = pouring ? 1000 : 150) {
     clearTimeout(soon.get(key));
+    // While it goes on being said, now and then all the same.
+    const first = since.get(key) ?? Date.now();
+    since.set(key, first);
+    if (ms <= 1000) ms = Math.max(0, Math.min(ms, first + 3000 - Date.now()));
     // Asked again until it's answered: nothing else would say that what's shown is old.
-    soon.set(key, window.setTimeout(() => run().then(learned, (e) => { unheard(e); if (!(e instanceof Refusal && e.status >= 400 && e.status < 500)) later(key, run, Math.min(30000, Math.max(1000, ms * 2))); }), ms));
+    soon.set(key, window.setTimeout(() => (since.delete(key), run()).then(learned, (e) => { unheard(e); if (!(e instanceof Refusal && e.status >= 400 && e.status < 500)) later(key, run, Math.min(30000, Math.max(1000, ms * 2))); }), ms));
 }
 /** Did a question go unanswered because we're signed out? */
 function unheard(e: unknown) { if (e instanceof Refusal && e.status === 401) { data.signedOut = true; changed(); } }
@@ -444,7 +448,7 @@ let listened = 0, listening = 0;
 function pushed(m: Word) {
     words.push(m);
     if (listening) return;
-    const listen = () => { listening = 0; listened = Date.now(); pouring = words.length > 5; words.splice(0).forEach(hear); pouring = false; };
+    const listen = () => { listening = 0; listened = Date.now(); pouring = words.length > 5; for (const w of words.splice(0)) try { hear(w); } catch (e) { console.error(e); } pouring = false; };
     const left = listened + 250 - Date.now();
     if (left <= 0) listen(); else listening = window.setTimeout(listen, Math.min(250, left));
 }
@@ -594,7 +598,7 @@ function news(step: Step) {
     const { left, turn, label } = step, detail = reasons(left, !step.changes.length).join('\n') || undefined;
     const held = turn !== 'undid' && left.length === 1 && left[0].code === 'ticket_rituals_pending' ? left[0] : undefined;
     // One of many: others may be held up too, and then one question isn't enough.
-    if (held && step.changes.length && !asksLater.has(step)) { asksLater.add(step); void step.settled.then(() => { if (step.left.length === 1) news(step); }); }
+    if (held && step.changes.length && !asksLater.has(step)) { asksLater.add(step); void step.settled.then(() => { if (step.left.length === 1 && changes.stands(step)) news(step); }); }
     else if (held) { dismiss(step.id); if (gate.ask?.(held.change.ref, (held.detail as any)?.pending_rituals ?? [], (rite, note) => {
         const issue_id = held.change.ref, on = `issue:${issue_id}`;
         act(ofOnly(label, [issue_id]), [{ kind: 'answer', make: { issue_id, ritual_id: rite.id, ritual: rite.name, mode: rite.approval_mode, note }, line: on }, { kind: 'issue', ref: issue_id, set: held.change.to }]);
@@ -638,7 +642,7 @@ export const gate = {
     ask: null as null | ((issue: string, rites: Rite[], answer: (rite: Rite, note: string) => void) => boolean) };
 
 /** Change one issue or many. `say` puts up a toast; many always do, and so does closing one, which takes it off the list. `was`: what somebody was looking at as they wrote. */
-export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false, was?: Patch) {
+export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false, was?: Patch, detail?: string) {
     const parts: Part[] = [];
     for (const id of ids) {
         const i = data.issues.get(changes.real(id));
@@ -647,7 +651,7 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
         else if (was && typeof make !== 'function') parts.push({ kind: 'issue', ref: changes.real(id), set: make, was });
     }
     const moves = parts.filter((p) => 'set' in p && data.issues.has(p.ref) && Object.entries(p.set).some(([f, v]) => JSON.stringify(v) !== JSON.stringify(issue.get!(data.issues.get(p.ref)!, f))));
-    return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1 || moves.some((p) => 'set' in p && ['done', 'canceled'].includes(p.set.status as string)));
+    return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1 || moves.some((p) => 'set' in p && ['done', 'canceled'].includes(p.set.status as string)), detail);
 }
 
 export function create(project: string, fields: Patch & { title: string }) {
