@@ -319,12 +319,7 @@ class TestResolveSprintIdResolutionOrder:
 class TestResolveSprintIdEdgeCases:
     """Tests for edge case inputs."""
 
-    def test_empty_string_matches_all_substrings(self, sample_sprints):
-        """Test that empty string input matches all sprints as substring.
-
-        Empty string is a substring of every name, so with multiple sprints
-        it raises an ambiguous substring error.
-        """
+    def test_an_empty_value_names_no_sprint(self, sample_sprints):
         from cli.main import resolve_sprint_id, client
 
         client.get_sprints = MagicMock(return_value=sample_sprints)
@@ -332,7 +327,7 @@ class TestResolveSprintIdEdgeCases:
         with pytest.raises(click.ClickException) as exc_info:
             resolve_sprint_id("", "project-123")
 
-        assert "Ambiguous sprint name substring" in str(exc_info.value)
+        assert "not found in this project" in str(exc_info.value)
 
     def test_whitespace_is_trimmed(self, sample_sprints):
         """As the hosted MCP server does (CHT-2486)."""
@@ -341,20 +336,6 @@ class TestResolveSprintIdEdgeCases:
         client.get_sprints = MagicMock(return_value=sample_sprints)
 
         assert resolve_sprint_id("  Sprint 3  ", "project-123") == resolve_sprint_id("Sprint 3", "project-123")
-
-    def test_empty_string_name_sprint(self):
-        """Test that sprint with empty string name doesn't match empty input."""
-        from cli.main import resolve_sprint_id, client
-
-        sprints_with_empty_name = [
-            {"id": "id-1", "name": "", "status": "completed"},
-            {"id": "id-2", "name": "Sprint 2", "status": "active"},
-        ]
-        client.get_sprints = MagicMock(return_value=sprints_with_empty_name)
-
-        # Empty string input matches empty name - this is edge case behavior
-        result = resolve_sprint_id("", "project-123")
-        assert result == "id-1"
 
 
 class TestResolveSprintIdNext:

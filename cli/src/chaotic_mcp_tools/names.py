@@ -137,20 +137,22 @@ def _named(pools: list[list[Teammate]], value: str, claimants) -> list[Teammate]
     def by_handle(pool: list[Teammate]) -> list[Teammate]:
         if named_by is not None:
             return [t for t in pool if t.id in named_by]
-        # The handle they show, or their whole name run together with
-        # hyphens, which `claimants` accepts too (CHT-2486).
-        wanted = token.casefold()
-        if not wanted:
+        return [t for t in pool if token and (t.handle or "").casefold() == token.casefold()]
+
+    def by_folded_name(pool: list[Teammate]) -> list[Teammate]:
+        # The whole name run together with hyphens, which `claimants`
+        # accepts too (CHT-2486).
+        if named_by is not None:
             return []
-        return [t for t in pool if (t.handle or "").casefold() == wanted] \
-            or [t for t in pool if folded_handle(t.name) == wanted]
+        return [t for t in pool if token and folded_handle(t.name) == token.casefold()]
 
     if value.startswith("@"):
         # Typed as a handle: whoever has that handle, here or away, before
         # anyone who is only called that.
-        steps = [(by_handle, pool) for pool in pools] + [(by_name, pool) for pool in pools]
+        steps = [(by_handle, pool) for pool in pools] \
+            + [(kind, pool) for pool in pools for kind in (by_folded_name, by_name)]
     else:
-        kinds = [by_email, by_name, by_handle] if "@" in value else [by_name, by_handle]
+        kinds = [by_email, by_name, by_handle] if "@" in value else [by_name, by_handle, by_folded_name]
         steps = [(kind, pool) for pool in pools for kind in kinds]
     return next((found for kind, pool in steps if (found := kind(pool))), [])
 
