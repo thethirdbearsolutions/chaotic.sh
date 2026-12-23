@@ -14,8 +14,9 @@ rows = db.execute(
     "select i.id, i.number, i.status from issues i join projects p on p.id = i.project_id "
     "where p.key = 'ENG' and i.number <= (select max(number) - 21 from issues where project_id = p.id)"
 ).fetchall()
+most = max(2000, len(rows))
 for id_, number, status in rows:
-    age = (2000 - number) / 2000 * 120 + random.random() * 2 + 1
+    age = (most - number) / most * 120 + random.random() * 2 + 1
     touched = age * random.random() * (0.25 if status in ("IN_PROGRESS", "IN_REVIEW", "TODO") else 1)
     db.execute(
         "update issues set created_at = datetime('now', ?), updated_at = datetime('now', ?), "

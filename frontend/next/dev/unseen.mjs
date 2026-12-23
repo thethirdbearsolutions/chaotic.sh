@@ -12,7 +12,7 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 let bad = 0;
 const want = async (what, f) => { let got; for (let n = 0; n < 15; n++) { got = await f(); if (got === true) break; await wait(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
 const is = (a, b) => JSON.stringify(a) === JSON.stringify(b) || { got: a, not: b };
-const late = setTimeout(() => { console.log('BAD  took over 4 minutes'); process.exit(1); }, 240_000);
+const late = setTimeout(() => { console.log('BAD  took over 6 minutes'); process.exit(1); }, 360_000);
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok.ada, seed.team]);
 const p = await ctx.newPage(); p.setDefaultTimeout(4000);
@@ -88,8 +88,10 @@ try {
     await press('Control+z'); await wait(900);
     await want('one is still selected', async () => is(await p.locator('.picked b').innerText(), '1 selected'));
     const reading = (await front()).split('/')[0];
-    const picked = p.waitForFunction(() => !document.querySelector('.picked')); await call('bob', 'PATCH', `/issues/${t[0]}`, { priority: 'low' }); await picked; await press('2');
-    await want('the selected one has gone: 2 doesn’t cancel the one you’re reading', async () => is(await status(reading), 'backlog'));
+    await want('its key says 2 on the bar, not on the ticket you’re reading', async () => is([await p.locator('.issue .decide kbd').count(), /Cancel\s*2/.test(await p.locator('.picked').innerText())], [0, true]));
+    const placed = p.waitForFunction((x) => window.chaotic.data.issues.get(x).priority === 'low', t[0]); await call('bob', 'PATCH', `/issues/${t[0]}`, { priority: 'low' }); await placed; await press('2');
+    await want('somebody else placed the selected one: 2 cancels neither that nor the one you’re reading', async () => is([await status(t[0]), await status(reading), await p.locator('.row[data-picked]').getAttribute('data-id')], ['backlog', 'backlog', t[0]]));
+    await press('Escape');
 
     // The command box, opened on a ticket that somebody else then places.
     t = await list(); await go(t[1]); await press('Control+k'); await p.keyboard.type('cancel ticket'); await wait(200);
@@ -111,6 +113,18 @@ try {
     await call('ada', 'POST', `/rituals/${review.id}/reject-issue/${reworded.id}`, { note: 'Say more.' }); await call('moss', 'POST', `/rituals/${review.id}/attest-issue/${reworded.id}`, { note: 'Something quite different.' });
     await words; if ((await front())?.startsWith(reworded.id)) await press('1');
     await want('words you haven’t read aren’t approved', async () => is((await waits(reworded.id)).length, 1));
+
+    // Asked again while your answer waits to be sent, or while you write it.
+    const anew = async (i, words) => { await call('ada', 'POST', `/rituals/${review.id}/reject-issue/${i.id}`, { note: 'Say more.' }); await call('moss', 'POST', `/rituals/${review.id}/attest-issue/${i.id}`, { note: words }); };
+    const server = async (i) => (await call('ada', 'GET', `/rituals/pending-approvals?project_id=${seed.project}`)).find((x) => x.issue_id === i.id)?.pending_approvals.map((a) => a.attestation_note);
+    const [held, back] = [await asking('Held a while'), await asking('To send back')];
+    await press('g', 'd'); await p.locator('.letter', { hasText: 'Held a while' }).click(); await wait(900); await press('1'); await want('approved, for now', async () => is((await waits(held.id)).length, 0));
+    await anew(held, 'Not tested at all.'); await wait(11_500);
+    await want('an approval isn’t given to words that came after it', async () => is([await server(held), (await waits(held.id)).length, /in other words/.test(await said())], [['Not tested at all.'], 1, true]));
+    if (new URL(p.url()).pathname !== '/next') await press('g', 'd');
+    await p.locator('.letter', { hasText: 'To send back' }).click(); await wait(900); await press('2'); await p.keyboard.type('Too thin.');
+    await anew(back, 'All rewritten.'); await wait(1500); await press('Control+Enter');
+    await want('nor is what you wrote sent as an answer to them', async () => is([await server(back), /has changed/.test(await said())], [['All rewritten.'], true])); await press('Escape');
 
     // ---- two approvals on one ticket, on the desk
     const two = await asking('Needs two', true), again = await asking('Needs two again', true), third = await asking('Needs two still', true);
@@ -136,6 +150,16 @@ try {
     if (/\/issue\//.test(p.url())) await press('Escape');
     await p.locator('.letter', { hasText: 'Lantern two' }).click(); await wait(900); await p.getByRole('button', { name: 'Send back' }).dblclick(); await wait(200);
     await want('a double click on Send back opens it and leaves it open', async () => is(await p.locator('.draft.ask').count(), 1));
+
+    // ---- a sprint, last: it can't be opened again
+    const sprints = () => call('ada', 'GET', `/projects/${seed.project}/sprints`), running = async () => (await sprints()).find((s) => s.status === 'active');
+    await open('/next'); await press('g', 'v'); await wait(300); const one = await running();
+    await press('Control+k'); await p.keyboard.type('close this sprint'); await wait(200);
+    await call('ada', 'POST', `/sprints/${one.id}/close`); const second = await running();
+    if (second) {
+        await p.waitForFunction((x) => window.chaotic.data.sprints.some((s) => s.id === x && s.status === 'active'), second.id, { timeout: 10_000 }); await wait(900);
+        await press('Enter'); await wait(11_000); await want('“Close this sprint” isn’t about the one after', async () => is((await running())?.id, second.id));
+    } else { bad++; console.log('BAD  no sprint after the first'); }
 } catch (e) { bad++; console.log('BAD ', e.message.slice(0, 500)); console.log('     ', p.url(), (await p.locator('body').innerText()).slice(0, 500)); }
 clearTimeout(late);
 await Promise.race([browser.close(), wait(5000)]);

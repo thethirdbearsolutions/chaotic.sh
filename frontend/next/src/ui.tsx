@@ -1,6 +1,6 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { changed, data, dismiss, toasts, undo } from './data.ts';
+import { changed, data, dismiss, gate, toasts, undo } from './data.ts';
 import { screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { day, priorityName, statusName } from './words.ts';
@@ -81,7 +81,7 @@ export const Row = memo(({ issue: i, focused, picked, parent, blocked, asks, on 
 });
 
 // ---- the menu: every picker, the command box, search, filters --------------------
-function rank(items: Item[], q: string) {
+export function rank(items: Item[], q: string) {
     const w = q.trim().toLowerCase();
     if (!w) return items;
     const words = w.split(/\s+/);
@@ -123,6 +123,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     }, []);
     useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
     useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, items]);
+    const found = spec.list && q.trim() ? spec.list.count(q) : 0;
     const pick = (item?: Item) => {
         if (!item) return;
         if (spec.many) { const next = item.run(); if (next) show(next); else changed(); return; }
@@ -134,7 +135,8 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         const move = (d: number) => { setAt((n) => (n + d + items.length) % Math.max(1, items.length)); e.preventDefault(); };
         e.stopPropagation(); e.nativeEvent.stopImmediatePropagation();
         if (e.nativeEvent.isComposing) return;
-        if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) move(1);
+        if (found && e.shiftKey && (e.key === 'Enter' || e.key === 'ArrowDown')) { e.preventDefault(); spec.list!.open(q, e.key === 'Enter' ? undefined : items[at]?.id); }
+        else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) move(1);
         else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) move(-1);
         else if (e.key === 'Enter') { e.preventDefault(); pick(items[at]); if (spec.many) { if (e.shiftKey) setQ(''); else show(null); } }
         else if (e.key === 'Escape') { e.preventDefault(); show(null); }
@@ -169,6 +171,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                     })}
                     {!items.length && <div className="none">Nothing matches</div>}
                 </div>
+                {found > 0 && <button className="found" tabIndex={-1} onClick={() => spec.list!.open(q)}>{found === 1 ? 'Open it as a list' : `Open all ${found} as a list, to change them together`}<span className="gap" /><Keys k="shift+enter" /></button>}
             </div>
         </div>
     );
@@ -178,6 +181,7 @@ export function Toasts() {
     return <div className="toasts" role="status">{toasts.map((t) => (
         <div key={t.id} className="toast float" data-bad={t.bad || undefined}>
             <div><b>{t.text}</b>{t.detail && <p>{t.detail}</p>}</div>
+            {t.these && gate.pick?.(t.these, true) && <button className="quiet" onClick={() => { dismiss(t.id); gate.pick!(t.these!); }}>Select them</button>}
             {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>Undo <Keys k="mod+z" /></button>}
             <button className="quiet" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon is="x" /></button>
         </div>

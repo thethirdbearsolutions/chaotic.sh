@@ -48,10 +48,16 @@ export async function api<T>(method: string, path: string, body?: unknown, more:
         if (res.ok) return res.status === 204 ? (null as T) : ((await res.json()) as T);
     } catch { throw new Refusal('The server can’t be reached.'); }
     const detail = (await res.json().catch(() => null))?.detail;
+    throw refusal(res.status, detail, Number(res.headers.get('Retry-After')) || undefined);
+}
+/** It isn't there: an answer, not a failure. */
+export const orNull = (e: unknown) => { if (e instanceof Refusal && e.status === 404) return null; throw e; };
+/** What the server said no with. */
+export function refusal(status: number, detail: any, after?: number) {
     const said = typeof detail === 'string' ? detail
         : Array.isArray(detail) ? detail.map((d) => d.msg).join('; ')
-        : detail?.message ?? `The server said ${res.status}.`;
-    throw new Refusal(said, res.status, detail?.error_code ?? '', detail, Number(res.headers.get('Retry-After')) || undefined);
+        : detail?.message ?? `The server said ${status}.`;
+    return new Refusal(said, status, detail?.error_code ?? '', detail, after);
 }
 /** Is whoever is signed in now the person this page belongs to? If so it may send again. */
 export async function stillMe(user: string): Promise<boolean> {

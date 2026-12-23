@@ -4,10 +4,12 @@ import type { Line } from './desk.ts';
 import type { Issue, Patch } from './types.ts';
 
 export type Grouping = 'status' | 'priority' | 'assignee' | 'epic' | 'none';
-export type Ordering = 'priority' | 'created' | 'updated';
+export type Ordering = 'match' | 'priority' | 'created' | 'updated';
+/** Where you searched from, and the list you had there. */
+export interface Origin { path: string; list: { path: string; ids: string[]; title: string } | null }
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
@@ -15,6 +17,8 @@ export interface Item {
 }
 export interface MenuSpec {
     hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean;
+    /** What it found is a list too: Shift+Enter opens it, and Shift+Down with the item you're on and the next one selected. `count`: how many there are. */
+    list?: { count: (q: string) => number; open: (q: string, from?: string) => void };
 }
 export interface Subject { issues: Issue[]; apply: (patch: Patch | ((i: Issue) => Patch), label: string) => void }
 export interface Prompt { /** Where its words are kept, until they're sent. */ slot: string; issue: string; /** Closed without an answer. */ left?: (text: string) => void; /** Why there's nothing to ask any more. */ over?: () => string | null; title: string; hint: string; action: string; need: boolean; done: (text: string) => void }
@@ -35,12 +39,14 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'issue'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue'; project?: string; key?: string }
 export function where(path = screen.path): Where {
-    const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map(decodeURIComponent);
+    // An address somebody typed may have a % in it that means nothing.
+    const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
     if (a === 'issue' && b) return { view: 'issue', key: b };
+    if (a === 'search' && b) return { view: 'search', key: b };
     if (a === 'mine') return { view: 'mine' };
-    if (!a || a === 'inbox') return { view: 'desk' };
+    if (!a || a === 'inbox' || a === 'search') return { view: 'desk' };
     return { view: (b as Where['view']) || 'active', project: a, key: c };
 }
 export function go(path: string, replace = false) {
@@ -60,7 +66,7 @@ export function arrive() {
     if (w.view === 'issue') { const i = issueOf(w.key!); if (i) screen.project = data.projects.find((p) => p.id === i.project_id)?.key ?? screen.project; }
     changed();
 }
-export const listKey = (w: Where) => `${w.view}/${w.project ?? ''}${w.view === 'epic' ? `/${w.key}` : ''}`;
+export const listKey = (w: Where) => `${w.view}/${w.project ?? ''}${w.key && w.view !== 'issue' ? `/${w.key}` : ''}`;
 export const project = () => data.projects.find((p) => p.key === screen.project) ?? data.projects[0];
 
 export function openIssue(id: string, from?: { ids: string[]; title: string }) {
@@ -70,6 +76,18 @@ export function openIssue(id: string, from?: { ids: string[]; title: string }) {
     go(pathOf(i));
 }
 export const pathOf = (i: Issue) => `/next/issue/${isNew(i.id) ? i.id : i.identifier}`;
+/** After a reload, only the address is still known. */
+export const toldFrom = (): Origin => ({ path: history.state?.origin ?? '/next', list: null });
+/** Where Escape goes from a list of what you find now: out of searching, however many searches or found tickets came between. */
+export function searchedFrom(): Origin {
+    let from: Origin = { path: screen.path, list: screen.list };
+    for (let n = 0; n < 9; n++) {
+        const w = where(from.path), list = w.view === 'search' ? from.path : w.view === 'issue' && from.list && where(from.list.path).view === 'search' ? from.list.path : null;
+        if (!list) return from;
+        from = place(listKey(where(list))).origin ?? toldFrom();
+    }
+    return { path: '/next', list: null };
+}
 /** Back to the list this issue was opened from, focused on the one you were reading. */
 export function leaveIssue() {
     if (screen.list) {
