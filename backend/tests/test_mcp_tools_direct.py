@@ -13,8 +13,7 @@ import re
 
 import pytest
 
-from app.services import issue_relations
-from app.services import label_service
+from app.services import issue_relations, label_service, waiting_move
 from app.mcp_server import context, tools
 from .mcp_principal import api_key_principal
 
@@ -1579,7 +1578,6 @@ class TestReviewRegressions:
     async def test_an_answer_says_the_ticket_did_not_move(self, test_project, monkeypatch):
         """`warnings` is at the top of the result, once (CHT-2425)."""
         from app.enums import RitualTrigger
-        from app.services.issue_service import IssueService
 
         async def fails(*args, **kwargs):
             raise RuntimeError("down")
@@ -1587,7 +1585,7 @@ class TestReviewRegressions:
         await self._ritual(test_project.id, "close-gate", trigger=RitualTrigger.TICKET_CLOSE)
         iss = await tools.issue_create(title="Held")
         assert "error" in await tools.issue_update(iss["identifier"], status="done")
-        monkeypatch.setattr(IssueService, "apply_intent_transition", fails)
+        monkeypatch.setattr(waiting_move, "apply", fails)
         result = await tools.ritual_attest(ritual="close-gate", note="Done.", identifier=iss["identifier"])
         assert f"{iss['identifier']} was not closed" in result["warnings"][0]
         assert "warnings" not in result["attestation"]

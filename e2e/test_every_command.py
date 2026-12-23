@@ -36,9 +36,9 @@ config set-session-identity off
 config set-registrar-key-via local
 config set-url {url}
 profile list
+profile current
 profile create other
 profile show other
-profile current
 profile delete other --yes
 profile update --bio Builder
 profile avatar {png}

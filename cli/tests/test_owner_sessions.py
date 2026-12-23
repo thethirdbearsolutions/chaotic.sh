@@ -289,8 +289,8 @@ def test_a_person_registrars_owner_stays_in_the_team_it_woke_in(monkeypatch, aut
     srv = _serve(monkeypatch, OwnerServer())
     srv.me = {"id": "u1", "name": "Ada", "is_agent": False}
     team = ["team-1"]
-    monkeypatch.setattr(si._config, "get_current_team", lambda: team[0])
-    monkeypatch.setattr(si._config, "configured_team", lambda: team[0])
+    monkeypatch.setattr(si._choices, "get_current_team", lambda: team[0])
+    monkeypatch.setattr(si._choices, "configured_team", lambda: team[0])
     si.wake(OWNER)
     held = _act()
     team[0] = "team-2"

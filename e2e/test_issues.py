@@ -679,7 +679,7 @@ class TestClaimLeases:
         assert final["assignee_id"] == me["id"]
         assert final["status"] == "in_progress"
 
-    def test_await_lease_expired_self_triggers(self, api_client, test_team, test_project):
+    def test_await_lease_expired_self_triggers(self, api_client, auth_token, test_team, test_project):
         """PR #217 review acceptance bar for finding 2: `chaotic await
         issue X --type lease_expired` must wake with NO third-party issue
         reads occurring during the wait. The only traffic between claim
@@ -702,7 +702,8 @@ class TestClaimLeases:
 
         # `await issue` resolves the issue once up-front (while the lease
         # is still valid), then polls only GET /issues/activities.
-        with patch("cli.main.get_current_team", return_value=test_team["id"]):
+        with patch("cli.main.get_current_team", return_value=test_team["id"]), \
+             patch("cli.main.get_token", return_value=auth_token):
             result = CliRunner().invoke(chaotic_cli, [
                 "await", "issue", issue["identifier"],
                 "--type", "lease_expired", "--timeout", "30", "--json",
@@ -767,7 +768,8 @@ class TestClaimLeases:
 
         thread = threading.Thread(target=post)
         thread.start()
-        with patch("cli.main.get_current_team", return_value=test_team["id"]):
+        with patch("cli.main.get_current_team", return_value=test_team["id"]), \
+             patch("cli.main.get_token", return_value=auth_token):
             result = CliRunner().invoke(chaotic_cli, [
                 "await", "issue", channel["identifier"], "--for-me", "--timeout", "30", "--json",
             ])

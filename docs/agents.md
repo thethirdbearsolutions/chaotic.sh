@@ -692,7 +692,11 @@ a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
 `scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
 a project that has been deleted gets `scoped_project_gone` from the tools
 that need a project (both MCP transports, CHT-1986) rather than
-`tool_input`; team-wide tools still run. An issue that does not exist or
+`tool_input`; team-wide tools still run. The CLI and the stdio MCP server
+say why they have no team or project to use with the same codes: `no_team`,
+`several_teams`, `team_env_unmatched`, `no_project`, `project_env_unmatched`,
+`project_not_found`, `ambiguous_project`, and `stale_current_project` (the
+project saved in a config file is in another team, or gone). An issue that does not exist or
 that your identity cannot see (the server will not say which) gets
 `issue_not_found` (CHT-1958). One needs care: **`write_outcome_unknown`** (the
 stdio MCP server and the CLI, CHT-1957) means a write went out and no
@@ -702,7 +706,7 @@ or you may do it twice. The CLI's `--json` errors are the flat
 `{"error": "...", "error_code": "..."}`, and add `connect_error`,
 `timeout`, `network_error`, `usage_error`, `command_error`,
 `confirmation_required`, `aborted`, `internal_error`,
-`not_authenticated`, `no_team`, `no_project`, `scoped_project_gone` (the
+`not_authenticated`, `scoped_project_gone` (the
 key's project was deleted), `issue_not_found` (missing, or out of your reach), `profile_not_found` and
 `write_not_sent` (the time ran out before the write was sent; safe to
 resend). Governance
@@ -900,7 +904,8 @@ a team-scoped key should land in one project, and every new machine or
 container starts there with no `use` step. `CHAOTIC_PROJECT` alone
 is enough when only one of the key's teams has a project by that id, key
 or name: it chooses the team too. The value is looked up the
-first time anything reads the team or project, once per process; one
+first time anything reads the team or project, and again after a minute
+in a long-running `chaotic mcp`; one
 that matches nothing fails with the teams the key can see (or the
 project's error), naming the variable. With `CHAOTIC_TEAM` alone naming
 another team than the configured one, the configured project (which
@@ -911,7 +916,8 @@ The lookups cost a request or two (`GET /teams`, `GET /auth/me`, and
 the scoped project) in every CLI process on a setup with no team in its
 config files, since each command is a new process. Run `chaotic team
 use` / `project use` once on a machine that keeps its config to skip
-them.
+them; a saved project costs one request (whose it is) in the commands
+that use it.
 
 From then on, inside a Claude Code session (which sets
 `CLAUDE_CODE_SESSION_ID`), the CLI and `chaotic mcp` both:
