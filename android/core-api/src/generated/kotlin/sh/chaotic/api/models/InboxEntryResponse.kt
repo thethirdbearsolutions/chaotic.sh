@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.ClaimedWork
 import sh.chaotic.api.models.InboxEntryAction
 import sh.chaotic.api.models.InboxEntryKind
 import sh.chaotic.api.models.InboxEntryState
@@ -65,6 +66,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param archivedAt 
  * @param resolvedAt 
  * @param state 
+ * @param claimedWork 
  * @param actions 
  */
 @Serializable
@@ -145,6 +147,9 @@ data class InboxEntryResponse (
 
     @Contextual @SerialName(value = "state")
     val state: InboxEntryState? = null,
+
+    @SerialName(value = "claimed_work")
+    val claimedWork: ClaimedWork? = null,
 
     @SerialName(value = "actions")
     val actions: kotlin.collections.List<InboxEntryAction>? = null

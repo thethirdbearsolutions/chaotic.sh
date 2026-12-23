@@ -41,6 +41,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
+from app.services.claim_review import held_issue_ids
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,13 @@ async def move_issue(
             f"{epic.identifier} is the default epic of {default_epic_of.key}. "
             "Set another default epic first."
         )
+
+    # Its review belongs to this project's ritual, and a rejection would
+    # have to undo the claim from there (CHT-1379).
+    held = await held_issue_ids(ids)
+    if held:
+        names = ", ".join(i.identifier for i in issues if i.id in held)
+        raise IssueMoveError(f"{names} was claimed before its review. A person has to approve or reject that first.")
 
     plan = MovePlan(target_project_key=target.key, dry_run=dry_run)
     old_parent_id = issue.parent_id if issue.parent_id and issue.parent_id not in ids else None

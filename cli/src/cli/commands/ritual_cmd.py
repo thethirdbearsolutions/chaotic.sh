@@ -305,6 +305,9 @@ def register(cli):
             "gate": "Gate (human only)",
         }.get(rit.get("approval_mode", "auto"), rit.get("approval_mode", "auto"))
         console.print(f"  Mode: {esc(mode_desc)}")
+        if rit.get("claim_before_approval"):
+            console.print("  Claim before approval: yes (attesting is enough to claim; the ticket "
+                          "cannot close until a human approves, and a rejection undoes the claim)")
 
         # Note required
         note_req = rit.get("note_required", True)
@@ -630,9 +633,12 @@ def register(cli):
     @click.option("--weight", type=float, help="Weight for random selection in group")
     @click.option("--percentage", type=float, help="Percentage chance (0-100) for PERCENTAGE mode groups")
     @click.option("--conditions", help=CONDITIONS_HELP + " Use '{}' to clear.")
+    @click.option("--no-claim-before-approval", "claims_wait", is_flag=True,
+                  help="Make claims wait for a human's approval again. Letting them go ahead of it "
+                       "is turned on only in the web app, by a person signed in there (CHT-1379)")
     @_main().require_project
     @_main().handle_error
-    def ritual_update(ritual_name, new_prompt, prompt_file, new_name, mode, note_required, artifact, group, weight, percentage, conditions):
+    def ritual_update(ritual_name, new_prompt, prompt_file, new_name, mode, note_required, artifact, group, weight, percentage, conditions, claims_wait):
         """Update a ritual's prompt, name, mode, group or conditions.
 
         RITUAL_NAME is the current name of the ritual to update.
@@ -677,6 +683,8 @@ def register(cli):
             kwargs["weight"] = weight
         if percentage is not None:
             kwargs["percentage"] = percentage
+        if claims_wait:
+            kwargs["claim_before_approval"] = False
         if conditions is not None:
             kwargs["conditions"] = _parse_conditions(conditions)
             if kwargs["conditions"] and rit.get("trigger") not in ("ticket_close", "ticket_claim"):

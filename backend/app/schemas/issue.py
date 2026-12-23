@@ -111,6 +111,10 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     # An epic's status was set by hand and no longer follows its
     # children (CHT-1901). Always false for other issue types.
     status_pinned: bool = False
+    # Claimed on an attestation nobody has approved yet (CHT-1379): it
+    # cannot close until a person approves, and a rejection undoes the
+    # claim. Filled in by app.api.issues.issues_to_responses.
+    claim_pending_review: bool = False
     created_at: DateTimeUTC
     updated_at: DateTimeUTC
     labels: list["LabelResponse"] = []
