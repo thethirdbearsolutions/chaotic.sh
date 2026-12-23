@@ -370,12 +370,9 @@ class InboxService:
         comment = await type(comment).objects.get_or_none(id=comment.id)
         if comment is None:
             return
-        # Its issue or document too: that is the index.
-        about = "issue_id" if hasattr(comment, "issue_id") else "document_id"
-        about = {about: getattr(comment, about)}
-        entries = await OxydeInboxEntry.objects.filter(comment_id=comment.id, **about).all()
+        entries = await OxydeInboxEntry.objects.filter(comment_id=comment.id).all()
         if not entries:
-            entries = await self._unlinked_mentions(comment, about)
+            entries = await self._unlinked_mentions(comment)
         if not entries:
             return
         directory = await MentionDirectory.for_team(entries[0].team_id) if text is not None else None
@@ -387,14 +384,15 @@ class InboxService:
             await entry.save(update_fields={"body", "updated_at"})
             await self.announce(entry, "updated")
 
-    async def _unlinked_mentions(self, comment, about: dict[str, str]) -> list[OxydeInboxEntry]:
+    async def _unlinked_mentions(self, comment) -> list[OxydeInboxEntry]:
         """The entries from before 0073 of the people ``comment`` mentions:
         those written in the same moment, just after it, with its text,
         whole or cut short (at 280 characters before CHT-2300). One whose
         comment was edited before CHT-2386 is not found."""
+        about = "issue_id" if hasattr(comment, "issue_id") else "document_id"
         entries = await OxydeInboxEntry.objects.filter(
             kind=InboxEntryKind.MENTION, comment_id=None, source_user_id=comment.author_id,
-            **about,
+            **{about: getattr(comment, about)},
             created_at__gte=comment.created_at, created_at__lt=comment.created_at + timedelta(seconds=2),
         ).all()
         said = comment.content or ""
