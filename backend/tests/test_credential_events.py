@@ -583,3 +583,17 @@ class TestStartupSweepWiring:
             async with stubbed_lifespan.lifespan(stubbed_lifespan.app):
                 pass
         assert "could not sweep push devices" in caplog.text
+
+    async def test_startup_finishes_the_moves_the_last_stop_interrupted(self, stubbed_lifespan, monkeypatch, caplog):
+        """CHT-2537, and a failure does not stop the server either."""
+        calls = []
+
+        async def finish():
+            calls.append(True)
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr("app.services.waiting_move.finish_interrupted", finish)
+        with caplog.at_level(logging.ERROR, logger="app.main"):
+            async with stubbed_lifespan.lifespan(stubbed_lifespan.app):
+                assert calls == [True]
+        assert "could not finish the starts and closes" in caplog.text

@@ -92,6 +92,8 @@ def why_not_moved(exc: Exception) -> tuple[str | None, str | None]:
         return ARREARS_REASON, str(exc)
     if isinstance(exc, SprintInLimboError):
         return LIMBO_REASON, str(exc)
+    if isinstance(exc, waiting_move.MoveNotDueError):
+        return CHANGED_REASON, waiting_move.as_sentence(CHANGED_REASON)
     if isinstance(exc, RequirementMissingError):
         said = str(exc).rstrip(".")
         return said, f"{said}."
@@ -729,6 +731,10 @@ class IssueService:
             setattr(issue, field_name, value)
 
         async with atomic():
+            if gate_intent_id:
+                await waiting_move.take_move(gate_intent_id)
+            if change.moves:
+                await waiting_move.none_due(issue.id)
             await self._refuse_if_overtaken(change)
             await self._write_assignee(change)
             await self._write(change)

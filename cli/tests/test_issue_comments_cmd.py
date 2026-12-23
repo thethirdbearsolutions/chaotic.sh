@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from cli.commands import issue_cmd
+from cli.commands import issue_comments
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +43,7 @@ def _invoke(cli_runner, monkeypatch, comments, args, **kw):
 
     client.get_issue_by_identifier = MagicMock(return_value={"id": "iss-1"})
     client.get_comments, calls = _server(comments, **kw)
-    monkeypatch.setattr(issue_cmd, "_COMMENT_PAGE", 2)
+    monkeypatch.setattr(issue_comments, "_COMMENT_PAGE", 2)
     monkeypatch.setattr(shared, "COMMENT_PAGE_SIZE", 2)
     return cli_runner.invoke(cli, ["issue", "comments", "CHT-1", *args]), calls
 
@@ -64,7 +64,7 @@ def test_after_reads_only_what_is_new(cli_runner, monkeypatch):
     assert result.exit_code == 0, result.output
     assert [c["id"] for c in json.loads(result.output)] == ["c002", "c003", "c004"]
     probe, first = calls[0], calls[1]
-    assert probe["after"] == issue_cmd._CURSOR_PROBE_ID
+    assert probe["after"] == issue_comments._CURSOR_PROBE_ID
     assert first == {"after": "c001", "limit": 2, "since": "2026-12-12T00:00:00Z", "skip": None}
 
 
