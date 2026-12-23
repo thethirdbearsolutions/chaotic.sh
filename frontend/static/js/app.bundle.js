@@ -582,9 +582,9 @@ Please report this to https://github.com/markedjs/marked.`,e){const i="<p>An err
           </div>
         `).join("")}</div>
         <form class="comment-form comment-form-sticky" data-action="add-document-comment" data-document-id="${f(e.id)}">
-          <textarea id="new-doc-comment" placeholder="Write a comment... (${t}+Enter to submit)" rows="1"></textarea>
+          <textarea id="new-doc-comment" placeholder="Write a comment…" aria-label="Write a comment" rows="1"></textarea>
           <div id="doc-mention-suggestions" class="mention-suggestions hidden"></div>
-          <button type="submit" class="btn btn-primary btn-sm comment-submit-btn">Comment</button>
+          <button type="submit" class="btn btn-primary btn-sm comment-submit-btn" title="Comment (${t}+Enter)">Comment</button>
         </form>
       </div>
     `}catch(n){return console.error("Failed to load comments:",n),`

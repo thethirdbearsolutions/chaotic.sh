@@ -75,3 +75,27 @@ describe('CSS custom properties', () => {
         expect(offenders).toEqual([]);
     });
 });
+
+// The page is border-box, so a fixed height includes the padding. The
+// collapsed comment editor left its padding out and cut the words in half
+// (CHT-2100).
+describe('collapsed comment editor', () => {
+    const rules = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+        .map((m) => [m[1].replace(/\/\*[\s\S]*?\*\//g, '').trim(), m[2]]);
+    const verticalPadding = (selector) => {
+        const [, body] = rules.find(([sel, b]) => sel === selector && /padding:/.test(b));
+        const [top, , bottom = top] = body.match(/padding:\s*([^;]+);/)[1].split(/\s+/).map(parseFloat);
+        return top + bottom;
+    };
+
+    it.each([
+        ['.rich-editor-content', '.rich-editor-content'],
+        ['#issue-detail-view .comment-form:not(.composer-active) .rich-editor-content',
+            '#issue-detail-view .comment-box .rich-editor-content'],
+    ])('%s is one line tall plus its padding', (heightRule, paddingRule) => {
+        const [, body] = rules.find(([sel]) => sel === heightRule);
+        const height = `calc(1.6em + ${verticalPadding(paddingRule)}px)`;
+        expect(body).toContain(`min-height: ${height}`);
+        expect(body).toContain(`max-height: ${height}`);
+    });
+});
