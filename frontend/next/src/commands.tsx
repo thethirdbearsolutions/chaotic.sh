@@ -131,7 +131,7 @@ const second = () => {
     const d = decision();
     const ids = targets();
     if (d?.kind === 'approval') { const a = data.approvals.get(d.issue.id)![0]; screen.prompt = { title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) }; changed(); }
-    else change(ids, { status: 'canceled' }, 'declined', true);
+    else change(ids, { status: 'canceled' }, 'canceled', true);
 };
 /** A ticket that a ritual holds asks its question here, then carries on with what you were doing. */
 gate.ask = (issue, rites, answer) => {
@@ -149,7 +149,7 @@ const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, 
 
 export const COMMANDS: Command[] = [
     { id: 'first', title: 'Approve or accept', keys: ['1'], section: 'Decide', icon: <Icon is="check" />, when: () => !!decision() || triaging(), run: first },
-    { id: 'second', title: 'Send back or decline', keys: ['2'], section: 'Decide', icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: second },
+    { id: 'second', title: 'Send back or cancel', keys: ['2'], section: 'Decide', icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: second },
     prop('status', 'Change status…', ['s'], <StatusIcon is="in_progress" />, pickStatus),
     prop('assign', 'Assign to…', ['a'], <Icon is="person" />, pickAssignee),
     prop('me', 'Assign to me', ['i'], <Icon is="person" />, () => { const s = subject(); if (all(s, (i) => i.assignee_id === data.me)) s.apply({ assignee_id: null }, 'unassigned'); else s.apply({ assignee_id: data.me }, 'assigned to you'); }),
@@ -228,8 +228,8 @@ export const COMMANDS: Command[] = [
 ];
 const wording = (c: Command) => {
     const d = c.section === 'Decide' ? decision() : null;
-    if (!d) return c.id === 'first' ? 'Accept' : c.id === 'second' ? 'Decline' : c.title;
-    return c.id === 'first' ? (d.kind === 'approval' ? 'Approve' : 'Accept') : d.kind === 'approval' ? 'Send back…' : 'Decline';
+    if (!d) return c.id === 'first' ? 'Accept' : c.id === 'second' ? 'Cancel ticket' : c.title;
+    return c.id === 'first' ? (d.kind === 'approval' ? 'Approve' : 'Accept') : d.kind === 'approval' ? 'Send back…' : 'Cancel ticket';
 };
 
 /** The command box. It starts with what you can do to the thing in front of you. */

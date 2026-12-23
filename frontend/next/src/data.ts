@@ -421,7 +421,8 @@ function news(step: Step) {
     if (turn === 'undid' || turn === 'redid') {
         const none = !step.changes.length;
         const part = left.length > 0;
-        toast(`${none ? (turn === 'undid' ? 'Could not undo' : 'Could not do again') : turn === 'undid' ? (part ? 'Only partly undone' : 'Undone') : part ? 'Only partly done again' : 'Done again'}: ${label}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
+        // What it was comes first: “Undone: moved to Canceled” reads as if it had just been canceled.
+        toast(`${label}: ${none ? (turn === 'undid' ? 'could not undo' : 'could not do again') : turn === 'undid' ? (part ? 'only partly undone' : 'undone') : part ? 'only partly done again' : 'done again'}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
         return;
     }
     // The list of what isn't saved says it already, and stays.
@@ -448,7 +449,7 @@ export function redo() { if (!changes.redo()) toast('Nothing to redo'); }
 export interface Rite { id: string; name: string; prompt: string; approval_mode: string; attestation: unknown }
 export const gate = { ask: null as null | ((issue: string, rites: Rite[], answer: (rite: Rite, note: string) => void) => boolean) };
 
-/** Change one issue or many. `say` puts up a toast; many always do. `was`: what somebody was looking at as they wrote. */
+/** Change one issue or many. `say` puts up a toast; many always do, and so does closing one, which takes it off the list. `was`: what somebody was looking at as they wrote. */
 export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false, was?: Patch) {
     const parts: Part[] = [];
     for (const id of ids) {
@@ -456,7 +457,7 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
         if (i) parts.push({ kind: 'issue', ref: i.id, set: typeof make === 'function' ? make(i) : make, was });
     }
     const moves = parts.filter((p) => 'set' in p && Object.entries(p.set).some(([f, v]) => JSON.stringify(v) !== JSON.stringify(issue.get!(data.issues.get(p.ref)!, f))));
-    return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1);
+    return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1 || moves.some((p) => 'set' in p && ['done', 'canceled'].includes(p.set.status as string)));
 }
 
 export function create(project: string, fields: Patch & { title: string }) {

@@ -70,6 +70,7 @@ export const Row = memo(({ issue: i, focused, picked, parent, blocked, asks, on 
             <span className="gap" />
             {asks && <span className="tag say">Waiting on you</span>}
             {blocked && <span className="tag"><Icon is="blocked" c="var(--urgent)" />Blocked</span>}
+            {i.issue_type === 'epic' && <span className="tag"><Icon is="parent" />Epic</span>}
             {i.issue_type === 'bug' && <span className="tag"><Dot c="var(--urgent)" />Bug</span>}
             {i.labels.map((l) => <span className="tag" key={l.id}><Dot c={l.color} />{l.name}</span>)}
             <span className="est">{i.estimate ?? ''}</span>

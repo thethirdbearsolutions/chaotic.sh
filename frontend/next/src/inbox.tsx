@@ -52,7 +52,7 @@ export function Inbox() {
     away.run = () => { const l = letters().find((x) => x.id === place('inbox/').focus); if (l) archive(l.entries, `${l.issue?.identifier ?? l.title} put away`); };
     return (
         <main className="panel">
-            <Bar title="Inbox"><span className="gap" /></Bar>
+            <Bar title="Inbox">{now?.issue && <span className="note">{data.projects.find((x) => x.id === now.issue!.project_id)?.name} › {now.issue.identifier}</span>}<span className="gap" /></Bar>
             <div className="body">
                 <div className="rows letters" ref={list} role="listbox" aria-label="Inbox" data-split>
                     {all.map((l, n) => <div key={l.id}>

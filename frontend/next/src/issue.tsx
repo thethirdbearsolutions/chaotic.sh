@@ -62,7 +62,7 @@ function Decide({ issue: i }: { issue: Issue }) {
                 {a.attestation_note && <Prose md={a.attestation_note} />}
             </>}
             {!a && <p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p>}
-            <footer><button className="main" onClick={() => run('first')}>{a ? 'Approve' : 'Accept'} <Keys k="1" /></button><button onClick={() => run('second')}>{a ? 'Send back' : 'Decline'} <Keys k="2" /></button></footer>
+            <footer><button className="main" onClick={() => run('first')}>{a ? 'Approve' : 'Accept'} <Keys k="1" /></button><button onClick={() => run('second')}>{a ? 'Send back' : 'Cancel ticket'} <Keys k="2" /></button></footer>
         </section>
     );
 }
