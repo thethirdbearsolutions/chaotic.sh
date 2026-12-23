@@ -55,7 +55,6 @@ in ``context.current_mcp_principal`` for the life of the request; the
 from __future__ import annotations
 
 import logging
-from collections import deque
 from urllib.parse import quote
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -316,15 +315,20 @@ async def _with_body(receive: Receive) -> Receive:
     again. Past the size the SDK refuses, it stops and leaves that to it."""
     from app.mcp_server.asgi import MCP_MAX_REQUEST_BODY_BYTES
 
-    messages, size, more = deque(), 0, True
-    while more and size <= MCP_MAX_REQUEST_BODY_BYTES:
+    body, more, then = bytearray(), True, None
+    while more and len(body) <= MCP_MAX_REQUEST_BODY_BYTES:
         message = await receive()
-        messages.append(message)
-        size += len(message.get("body", b""))
-        more = message["type"] == "http.request" and message.get("more_body", False)
+        if message["type"] != "http.request":  # the caller is gone
+            then = message
+            break
+        body += message.get("body", b"")
+        more = message.get("more_body", False)
+    # One message, however many it came in: the caller is not known yet, and
+    # a message costs far more memory than the byte it may hold.
+    messages = [m for m in (then, {"type": "http.request", "body": bytes(body), "more_body": more}) if m]
 
     async def replay() -> Message:
-        return messages.popleft() if messages else await receive()
+        return messages.pop() if messages else await receive()
     return replay
 
 

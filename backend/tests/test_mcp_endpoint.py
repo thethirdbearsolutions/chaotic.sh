@@ -144,6 +144,30 @@ async def test_a_key_revoked_while_the_call_arrives(client, bearer_headers, test
     assert await OxydeIssueComment.objects.filter(issue_id=test_issue.id).count() == 1
 
 
+async def test_a_body_read_ahead_is_received_again():
+    from app.mcp_server.asgi import MCP_MAX_REQUEST_BODY_BYTES
+    from app.mcp_server.auth import _with_body
+
+    def part(body, more):
+        return {"type": "http.request", "body": body, "more_body": more}
+
+    async def received(*messages):
+        left = list(messages)
+
+        async def receive():
+            return left.pop(0)
+        again = await _with_body(receive)
+        return [await again() for _ in range(len(left) + 1)], again
+    gone = {"type": "http.disconnect"}
+    (whole, end), _ = await received(part(b"a", True), part(b"b", True), part(b"", False), gone)
+    assert (whole, end) == (part(b"ab", False), gone)
+    [cut], again = await received(part(b"a", True), gone)
+    assert (cut, await again()) == (part(b"a", True), gone)
+    big = b"x" * (MCP_MAX_REQUEST_BODY_BYTES + 1)
+    (first, rest), _ = await received(part(big, True), part(b"y", False))
+    assert (first, rest) == (part(big, True), part(b"y", False))
+
+
 class TestTransportSecurity:
     """The two knobs asgi.py passes to streamable_http_app() actually take
     effect in the mounted app (CHT-1367 / PR #269 review): DNS-rebinding
