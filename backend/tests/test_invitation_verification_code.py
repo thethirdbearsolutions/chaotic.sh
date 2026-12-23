@@ -17,11 +17,12 @@ from app.enums import InvitationStatus, TeamRole
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
 from app.oxyde_models.team import OxydeTeam, OxydeTeamInvitation, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
-from app.services import email_verification_service as evs
+from app.services import email_verification_service as evs, invitations
 from app.utils.security import create_access_token
 
 from app.config import get_settings
 from app.services.email_service import EmailService
+from app.services.team_service import TeamService
 
 from .test_email_verification import (
     CONFIRM,
@@ -527,14 +528,14 @@ class TestRefusals:
         assert a.json()["detail"]["error_code"] == "email_verification_unavailable"
 
     @pytest.mark.parametrize(
-        "kind", ["passive", "verified", "deactivated", "asked_long_ago", "asked_before_the_invitation"],
+        "kind", ["passive", "verified", "deactivated", "an_agent", "asked_long_ago", "asked_before_the_invitation"],
     )
     async def test_every_ineligible_account_answers_like_no_account(
         self, client, test_team, test_user, auth_headers, outbox, kind, monkeypatch,
     ):
         """Self-review F1 and review 5, 6: no account, a passive one, a
-        verified one, a deactivated one and one that asked over a day ago
-        get one answer, after the same number of lookups."""
+        verified one, a deactivated one, an agent and one that asked over a day
+        ago get one answer, after the same number of lookups."""
         calls = []
         real = evs.EmailVerificationService.asked_recently
 
@@ -545,11 +546,13 @@ class TestRefusals:
         monkeypatch.setattr(evs.EmailVerificationService, "asked_recently", staticmethod(counting))
         nobody = await _invite(test_team.id, test_user.id, "nobody@example.com")
         token = await _invite(test_team.id, test_user.id, INVITEE)
-        user_id, _ = await _signup(client, name="The Invitee", asked=kind in ("verified", "deactivated"))
+        user_id, _ = await _signup(client, name="The Invitee", asked=kind in ("verified", "deactivated", "an_agent"))
         if kind == "verified":
             await OxydeUser.objects.filter(id=user_id).update(email_verified_at=datetime.now(timezone.utc))
         elif kind == "deactivated":
             await OxydeUser.objects.filter(id=user_id).update(is_active=False)
+        elif kind == "an_agent":
+            await OxydeUser.objects.filter(id=user_id).update(is_agent=True)
         elif kind == "asked_long_ago":
             await _asked(user_id, INVITEE, ago=evs.FAILURE_WINDOW + timedelta(minutes=1))
         elif kind == "asked_before_the_invitation":
@@ -563,8 +566,21 @@ class TestRefusals:
         assert a.json() == b.json()
         assert a.json()["detail"]["error_code"] == "no_verification_requested"
         assert "The Invitee" not in b.text
-        if kind != "deactivated":  # a deactivated account is dropped before the query
+        if kind not in ("deactivated", "an_agent"):  # dropped before the query
             assert len(calls) - n == n == 1
+        assert await OxydeEmailVerificationCode.objects.filter(armed=True).count() == 0
+
+    async def test_a_code_that_cannot_be_logged_is_not_made(
+        self, client, test_team, test_user, pending, outbox, monkeypatch,
+    ):
+        """They commit together (CHT-1845)."""
+        await _signup(client)
+
+        async def fails(*args, **kwargs):
+            raise RuntimeError("no room")
+        monkeypatch.setattr(TeamService, "record_activity", fails)
+        with pytest.raises(RuntimeError, match="no room"):
+            await invitations.issue_code(await OxydeTeamInvitation.objects.get(id=pending[1]), test_user.id)
         assert await OxydeEmailVerificationCode.objects.filter(armed=True).count() == 0
 
     async def test_two_accounts_differing_in_case_are_refused(self, client, test_team, auth_headers, pending, outbox):

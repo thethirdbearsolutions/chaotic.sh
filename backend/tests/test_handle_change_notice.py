@@ -67,7 +67,7 @@ async def _handle(team, user_id):
 async def _invite_and_accept(client, team, admin_headers, user):
     from app.utils.security import create_access_token
 
-    with patch("app.api.teams.EmailService.send_invitation_email") as send:
+    with patch("app.services.invitations.EmailService.send_invitation_email") as send:
         created = await client.post(
             f"/api/teams/{team.id}/invitations", json={"email": user.email, "role": "member"}, headers=admin_headers,
         )

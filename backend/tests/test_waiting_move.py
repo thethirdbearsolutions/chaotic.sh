@@ -1,9 +1,19 @@
 """One module opens, settles and ends a request to start or close a
 ticket (CHT-2540). What it does is tested where tickets and rituals are."""
+import asyncio
 import ast
+from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+from oxyde import AsyncDatabase, PoolSettings
+
 import app.services
+from app.config import get_settings
+from app.enums import ActivityType, LimboType
+from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssueActivity, OxydeTicketLimbo, OxydeTicketLimboBlocker
+from app.services import waiting_move
 
 SERVICES = Path(app.services.__file__).parent
 
@@ -31,3 +41,119 @@ def test_the_services_call_it_and_it_calls_neither():
     assert not _imports("ritual_service") & tickets
     for service in ("issue_service", "ritual_service"):
         assert "waiting_move" in _imports(service)
+
+
+CLEAR = "/api/rituals/force-clear-ticket-limbo"
+
+
+@pytest.fixture
+async def two_requests(client, auth_headers, test_issue, test_user2, gate_claim_ritual, gate_close_ritual):
+    """The caller waits to start the ticket, somebody else to close it."""
+    asked = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"})
+    assert asked.status_code == 409, asked.text
+    close = await OxydeTicketLimbo.objects.create(
+        issue_id=test_issue.id, limbo_type=LimboType.CLOSE, requested_by_id=test_user2.id)
+    await OxydeTicketLimboBlocker.objects.create(limbo_id=close.id, ritual_id=gate_close_ritual.id)
+    return test_issue
+
+
+async def _waiting(issue):
+    """How many requests, blockers and inbox entries are open on it."""
+    intents = await OxydeTicketLimbo.objects.filter(issue_id=issue.id).all()
+    blockers = await OxydeTicketLimboBlocker.objects.filter(limbo_id__in=[i.id for i in intents]).all()
+    entries = await OxydeInboxEntry.objects.filter(issue_id=issue.id).all()
+    return (sum(i.cleared_at is None for i in intents), sum(b.resolved_at is None for b in blockers),
+            sum(e.resolved_at is None for e in entries))
+
+
+async def _canceled(issue):
+    return [(a.user_id, a.new_value) for a in await OxydeIssueActivity.objects.filter(
+        issue_id=issue.id, activity_type=ActivityType.INTENT_CANCELED).all()]
+
+
+async def test_clearing_by_hand_ends_every_request_and_says_whose_each_was(
+    client, auth_headers, two_requests, test_user, test_user2, captured_broadcasts,
+):
+    assert await _waiting(two_requests) == (2, 2, 1)
+
+    r = await client.post(CLEAR, params={"issue_id": two_requests.id}, headers=auth_headers)
+
+    assert (r.status_code, r.json()) == (200, {"message": "Cleared 2 ticket limbo record(s)", "cleared_count": 2})
+    assert await _waiting(two_requests) == (0, 0, 0)
+    assert sorted(await _canceled(two_requests)) == [(test_user.id, "claim"), (test_user.id, "close")]
+    told = [m["data"] for _, m in captured_broadcasts if m["type"] == "intent_canceled"]
+    assert sorted((d["limbo_type"], d["user_id"], d["intent_initiator_id"]) for d in told) == [
+        ("claim", test_user.id, test_user.id), ("close", test_user.id, test_user2.id)]
+
+
+async def test_clearing_by_hand_is_all_or_nothing(two_requests, test_user, captured_broadcasts, monkeypatch):
+    real, written = OxydeIssueActivity.objects.create, []
+
+    async def second_fails(**row):
+        if row["activity_type"] == ActivityType.INTENT_CANCELED:
+            written.append(row)
+            if len(written) == 2:
+                raise RuntimeError("no room")
+        return await real(**row)
+    monkeypatch.setattr(OxydeIssueActivity.objects, "create", second_fails)
+
+    with pytest.raises(RuntimeError, match="no room"):
+        await waiting_move.force_clear(two_requests, test_user.id)
+
+    assert await _waiting(two_requests) == (2, 2, 1)
+    assert await _canceled(two_requests) == [] == [m for _, m in captured_broadcasts if m["type"] == "intent_canceled"]
+
+
+async def test_asking_again_right_after_a_clear_still_asks_somebody(
+    client, auth_headers, test_issue, gate_claim_ritual, monkeypatch,
+):
+    """The retry lands before the clear has finished saying so. Its own
+    inbox entry must stay (PR #874 review 1)."""
+    async def ask():
+        r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"})
+        assert r.status_code == 409, r.text
+    await ask()
+    real = waiting_move.announce
+
+    async def then_ask_again(*args, **kwargs):
+        monkeypatch.setattr(waiting_move, "announce", real)
+        await ask()
+        await real(*args, **kwargs)
+    monkeypatch.setattr(waiting_move, "announce", then_ask_again)
+
+    r = await client.post(CLEAR, params={"issue_id": test_issue.id}, headers=auth_headers)
+
+    assert r.status_code == 200, r.text
+    assert await _waiting(test_issue) == (1, 1, 1)
+
+
+async def test_an_answered_request_that_has_yet_to_move_is_not_cleared(client, auth_headers, two_requests):
+    await OxydeTicketLimbo.objects.filter(issue_id=two_requests.id).update(
+        cleared_at=datetime.now(timezone.utc), move_due=True)
+
+    r = await client.post(CLEAR, params={"issue_id": two_requests.id}, headers=auth_headers)
+
+    assert (r.status_code, r.json()["detail"]) == (400, "Issue has no pending ticket limbo")
+    assert all(i.move_due for i in await OxydeTicketLimbo.objects.filter(issue_id=two_requests.id).all())
+
+
+async def test_an_admin_clearing_a_ticket_twice_at_once_ends_each_request_once(
+    client, auth_headers, test_issue, test_user, gate_claim_ritual,
+):
+    """The second finds nothing left, and doesn't write over the first (CHT-2489)."""
+    asked = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"})
+    assert asked.status_code == 409, asked.text
+    # Several connections, as in production: on the harness's one the
+    # requests would queue for it, lock or no lock.
+    url = get_settings().database_url.replace("sqlite+aiosqlite:///", "sqlite:///")
+    await AsyncDatabase(url, overwrite=True, settings=PoolSettings(max_connections=4)).connect()
+
+    answers = await asyncio.gather(*[
+        client.post(CLEAR, params={"issue_id": test_issue.id}, headers=auth_headers) for _ in range(3)
+    ])
+
+    assert sorted(r.status_code for r in answers) == [200, 400, 400]
+    [intent] = await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id).all()
+    [blocker] = await OxydeTicketLimboBlocker.objects.filter(limbo_id=intent.id).all()
+    assert (intent.cleared_by_id, blocker.resolved_by_id) == (test_user.id, test_user.id)
+    assert await _canceled(test_issue) == [(test_user.id, "claim")]
