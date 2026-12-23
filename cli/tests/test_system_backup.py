@@ -334,7 +334,7 @@ class TestAttachmentsBackup:
         assert path.read_bytes() == b"evidence"
 
     @pytest.mark.parametrize("message", [
-        "checkout failed", "in use", "did not stop", "not put back", "rollback interrupted"])
+        "checkout failed", "in use", "did not stop", "restore failed", "not put back", "rollback interrupted"])
     def test_the_command_a_failed_upgrade_prints_works_as_printed(
             self, live_db, store, installed, monkeypatch, capsys, message):
         """Every message that names one, run exactly as it is (CHT-2445)."""
@@ -355,6 +355,8 @@ class TestAttachmentsBackup:
             m.setattr(system, "get_current_commit", lambda: "b" * 40)
             m.setattr(system, "checkout_version", lambda *a, **k: (message != "checkout failed", ""))
             m.setattr(system, "database_in_use", lambda *a: message == "in use")
+            if message == "restore failed":
+                m.setattr(system, "_database_lock_holder", lambda path: "another connection is still reading it")
             m.setattr(system, "_resync_for_rollback", lambda *a: True)
             m.setattr(system, "_print_service_state", lambda *a: True)
             if message == "not put back":

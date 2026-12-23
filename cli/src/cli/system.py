@@ -4467,6 +4467,10 @@ def _roll_back(
                 restored = False
             if not restored:
                 console.print(f"[red]Database restore failed. Backup is at {esc(backup_path)}[/red]")
+                console.print(
+                    "[red]Stop whatever still has the database open, then restore by hand: 'chaotic system stop', "
+                    f"'chaotic system backup --restore {esc(_backup_stamp(backup_path))}', "
+                    "then 'chaotic system start'.[/red]")
     if checked_out:
         whole = _resync_for_rollback(current_commit, cli, abandoned_commit) and whole
     complete = checked_out and restored and whole
