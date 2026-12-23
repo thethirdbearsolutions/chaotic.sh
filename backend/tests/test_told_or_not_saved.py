@@ -17,6 +17,7 @@ from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
 from app.services.document_service import DocumentService
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService, TicketRitualsError
+from app.services.inbox_service import InboxService
 from app.services.notices import Mentioned, NotToldError, try_to_tell
 from app.services.ritual_service import RitualService
 from app.services.sprint_service import SprintService
@@ -185,6 +186,27 @@ async def test_a_gate_asked_for_again(test_issue, agent, owner, gate_close_ritua
     with pytest.raises(TicketRitualsError):
         await _close(test_issue, agent.id)
     assert await _told(owner.id, InboxEntryKind.GATE_PENDING) == 2
+
+
+async def test_attesting_again_and_settling_the_rejection(
+    test_issue, agent, owner, review_close_ritual, monkeypatch,  # noqa: F811
+):
+    """The rejection's notice would still say it was turned down."""
+    rituals, about = RitualService(), dict(ritual=review_close_ritual, issue_id=test_issue.id, user_id=agent.id)
+    await rituals.attest_for_issue(**about, note="one")
+    await rituals.reject_for_issue(review_close_ritual, test_issue.id, owner.id, "no")
+
+    async def refuse(*args, **kwargs):
+        raise InboxDown
+
+    with monkeypatch.context() as patch, pytest.raises(InboxDown):
+        patch.setattr(InboxService, "settle", refuse)
+        await rituals.attest_for_issue(**about, note="two")
+    assert await OxydeRitualAttestation.objects.filter(note="two").count() == 0
+
+    await rituals.attest_for_issue(**about, note="two")
+    entry = await OxydeInboxEntry.objects.get(recipient_user_id=agent.id, kind=InboxEntryKind.GATE_REJECTED)
+    assert entry.resolved_at is not None
 
 
 async def test_a_rejection_that_undoes_a_claim(test_project, test_issue, agent, owner, inbox_down):  # noqa: F811
@@ -361,5 +383,5 @@ async def test_the_log_says_whom_a_lost_notice_was_about(test_issue, test_projec
             text="hunter2", to=[user.id], by=test_user, team_id=test_project.team_id, issue=test_issue,
         ))
     [line] = [r.getMessage() for r in caplog.records if r.name == "app.services.notices"]
-    assert test_issue.id in line and test_user.id in line and test_project.team_id in line
+    assert test_issue.id in line and test_user.id in line and user.id in line and test_project.team_id in line
     assert "hunter2" not in line and test_user.hashed_password not in line
