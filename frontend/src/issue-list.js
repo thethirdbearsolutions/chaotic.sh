@@ -15,6 +15,7 @@ import { showInlineDropdown } from './inline-dropdown.js';
 import { viewIssue } from './issue-detail-view.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { STATUS_ORDER, PRIORITY_ORDER, ISSUE_NAV_ROWS } from './constants.js';
+import { FIRST_PAINT_ROWS, CHUNK_ROWS } from './page-sizes.js';
 
 // Re-export for backward compatibility
 export { STATUS_ORDER, PRIORITY_ORDER };
@@ -38,12 +39,6 @@ function renderSummaryBar(issues) {
 // ========================================
 // Chunked paint (CHT-1897)
 // ========================================
-
-// Rows painted with the list itself; the rest follow in chunks, so the
-// first screen of a 1,000-row list appears without parsing every row
-// first. Enough to fill a tall screen at --row-height.
-export const FIRST_PAINT_ROWS = 60;
-const CHUNK_ROWS = 150;
 
 // Rows still to append, per group: [{ groupKey, ids }]. groupKey null is
 // the flat list. Ids, not rows: each row is read from the issues state
