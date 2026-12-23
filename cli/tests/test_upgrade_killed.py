@@ -675,6 +675,13 @@ class TestTheNightlyRun:
         return self._tonight(resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
                              is_ancestor=dict(side_effect=lambda older, newer: older == NEW), **overrides)
 
+    def test_undoing_the_second_remembers_what_failed_in_both(self, backup):
+        first = Unfinished(OLD, NEW, backup, STARTING, 0, failed=[NEW])
+        upgrade_journal._write(Unfinished(NEW, "newer", None, STARTING, 0, earlier=upgrade_journal._as_json(first),
+                                          failed=["newer"]))
+        upgrade_journal.end(undone=True)
+        assert (upgrade_journal.read().to_commit, upgrade_journal.read().failed) == (NEW, [NEW, "newer"])
+
     def test_one_that_was_only_down_is_started(self, database, backup):
         """And not kept down because the newer one is held."""
         def held(_):
