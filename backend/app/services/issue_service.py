@@ -201,8 +201,6 @@ def _without_status_conditions(ritual):
     return SimpleNamespace(conditions=json.dumps(kept))
 
 
-
-
 #: How many earlier versions of a description say who it told already.
 EARLIER_DESCRIPTIONS = 100
 

@@ -372,7 +372,6 @@ async def test_release_expired_leases_team_scoped(db, test_team, test_project, t
 
 @pytest.mark.asyncio
 async def test_non_expired_lease_is_untouched(db, test_project, test_user):
-    service = IssueService()
     issue = await _make_issue(
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
         lease_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
@@ -388,7 +387,6 @@ async def test_non_expired_lease_is_untouched(db, test_project, test_user):
 
 @pytest.mark.asyncio
 async def test_no_lease_issue_is_untouched(db, test_project, test_user):
-    service = IssueService()
     issue = await _make_issue(
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
     )
@@ -671,7 +669,6 @@ async def test_stale_read_release_emits_one_activity(db, test_project, test_user
     """Deterministic release race: two readers hold the same expired-lease
     row; both attempt the lazy release. The CAS lets exactly one perform
     it -- one LEASE_EXPIRED activity for one logical expiry event."""
-    service = IssueService()
     issue = await _make_issue(
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
