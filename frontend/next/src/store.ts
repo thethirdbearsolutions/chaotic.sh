@@ -34,8 +34,11 @@ export const use = <T,>(pick: (s: State) => T): T => useSyncExternalStore(subscr
 export function go(path: string, replace = false) {
   if (path === state.path) return;
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
+  if (!replace) trail++;
   set({ path });
 }
+let trail = 0; // how many steps back are still ours
+export const back = (or: string) => { if (trail > 0) { trail--; history.back(); } else go(or, true); };
 addEventListener('popstate', () => set({ path: location.pathname }));
 
 // ── When you last looked ──

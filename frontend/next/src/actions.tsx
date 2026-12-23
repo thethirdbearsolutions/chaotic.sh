@@ -127,6 +127,7 @@ export function answers(a: Ask): { verb: Verb; label: string; words?: string; se
     case 'quiet': return [{ verb: 'reply', label: "Ask what's up…", words: `Ask ${them} what's happening`, send: 'Ask' }, { verb: 'away', label: 'Leave it' }];
     case 'untouched': return [{ verb: 'away', label: 'Leave it' }];
     case 'going': return [{ verb: 'away', label: 'Got it' }];
+    case 'filed': return [{ verb: 'away', label: 'Leave them' }];
     case 'skip': return [{ verb: 'away', label: `Put all ${a.entries.length} away` }];
   }
 }
@@ -178,6 +179,7 @@ export const why = (a: Ask): string => {
     case 'quiet': return `${w} has gone quiet, ${ago(a.at)} since the last word`;
     case 'untouched': return `Urgent, and nobody has it after ${ago(a.at)}`;
     case 'going': return a.drifting ? `${a.report.unasked.length} of ${a.report.finished.length} finished weren't asked for` : `${count(a.report.finished.length, 'ticket')} finished, ${a.report.doing.length} under way`;
+    case 'filed': return `${count(new Set(a.issues.map((i) => i.creator_id)).size, 'agent')} found these while working`;
     case 'skip': return 'None of them asks you for anything';
   }
 };

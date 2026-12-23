@@ -6,7 +6,7 @@ import type { Issue, Project } from './api';
 import { desk, lastTouched, reportOn } from './desk';
 import { useKeys } from './keys';
 import { Face, Group, Icon, PriorityMark, Row, StatusMark, ago, count, nameOf, useList } from './parts';
-import { go, now, use } from './store';
+import { back, now, use } from './store';
 import { when } from './Desk';
 
 const kept = new Map<string, number>();
@@ -26,7 +26,7 @@ export function Going({ project, still }: { project: Project; still?: boolean })
   const setAt = (n: number) => { kept.set(project.id, n); setAt_(n); };
   const top = useRef<HTMLDivElement>(null);
   useList(rows.length, at, (n) => { setAt(n); if (n === 0) top.current?.scrollIntoView(); }, still);
-  useKeys({ open: () => cur && openIssue(cur.id), back: () => go('/next'), ...changeKeys(() => (cur ? [cur.id] : [])) }, { off: still });
+  useKeys({ open: () => cur && openIssue(cur.id), back: () => back('/next'), ...changeKeys(() => (cur ? [cur.id] : [])) }, { off: still });
   if (!still) setSubject(() => ({ ids: cur ? [cur.id] : [], label: cur ? `${cur.identifier} ${cur.title}` : '' }));
   let n = -1;
   const row = (i: Issue, more: Partial<Parameters<typeof Row>[0]>) => { const k = ++n; return <Row key={`${k}${i.id}`} id={i.identifier} mark={<StatusMark is={i.status} />} title={i.title} on={!still && k === at} onClick={() => (still ? openIssue(i.id) : (setAt(k), openIssue(i.id)))} {...more} />; };

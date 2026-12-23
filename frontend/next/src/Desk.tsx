@@ -12,7 +12,7 @@ import { mentions } from './Issue';
 
 let place = { key: '', at: 0 }; // kept while you are elsewhere
 export const useDesk = () => { const s = use((x) => x); return useMemo(() => desk(s), [s]); };
-const ICON: Record<Ask['kind'], IconName> = { approve: 'yes', question: 'words', todo: 'person', sprint: 'sprint', quiet: 'sprint', untouched: 'stop', going: 'going', skip: 'skip' };
+const ICON: Record<Ask['kind'], IconName> = { approve: 'yes', question: 'words', todo: 'person', sprint: 'sprint', quiet: 'sprint', untouched: 'stop', going: 'going', filed: 'plus', skip: 'skip' };
 const HEADS: [keyof DeskT, string][] = [['needs', 'Needs you'], ['look', 'Worth a look'], ['happened', 'While you were away']];
 
 export function Desk() {
@@ -25,7 +25,7 @@ export function Desk() {
   useList(all.length, at, move);
   const id = a && 'issue' in a ? a.issue.id : undefined;
   useEffect(() => { [a, all[at + 1], all[at + 2]].forEach((x) => x && 'issue' in x && wantThread(x.issue.id)); }, [a?.key]);
-  const open = () => { if (id) openIssue(id); else if (a?.kind === 'going' || a?.kind === 'sprint') go(`/next/${a.project.key.toLowerCase()}/going`); };
+  const open = () => { if (id) openIssue(id); else if (a?.kind === 'filed') go('/next/new'); else if (a?.kind === 'going' || a?.kind === 'sprint') go(`/next/${a.project.key.toLowerCase()}/going`); };
   useKeys({ open, ...(id ? changeKeys(() => [id]) : {}), ...answerKeys(a, setWriting) });
   setSubject(() => ({ ids: id ? [id] : [], label: a && 'issue' in a ? `${a.issue.identifier} ${a.issue.title}` : a && 'project' in a ? a.project.name : '',
     answers: a ? answers(a).map((x) => ({ key: x.verb, label: x.label, k: x.verb, icon: <Icon is={x.verb === 'away' ? 'away' : 'words'} />, run: () => (x.words ? setWriting(x.verb) : answer(a, x.verb)) })) : [] }));
@@ -39,8 +39,8 @@ export function Desk() {
           {HEADS.map(([k, name]) => d[k].length > 0 && [<Group key={k} n={k === 'happened' ? undefined : d[k].length}>{name}</Group>, ...d[k].map((x) => { const i = ++n; return (
             <Row key={x.key} on={i === at} onClick={() => move(i)}
               lead={'who' in x ? <Face id={x.who} /> : <span className={`tile ${x.kind === 'going' && x.drifting ? 'warn' : ''}`}><Icon is={ICON[x.kind]} /></span>}
-              title={'issue' in x ? x.issue.title : x.kind === 'skip' ? `${count(x.entries.length, 'notice')} you can skip` : x.kind === 'going' && x.drifting ? `${x.project.name} has drifted` : x.project.name}
-              sub={why(x)} end={x.kind === 'going' || x.kind === 'skip' ? undefined : ago(x.at)} />); })])}
+              title={'issue' in x ? x.issue.title : x.kind === 'filed' ? `${count(x.issues.length, 'new ticket')} to sort` : x.kind === 'skip' ? `${count(x.entries.length, 'notice')} you can skip` : x.kind === 'going' && x.drifting ? `${x.project.name} has drifted` : x.project.name}
+              sub={why(x)} end={x.kind === 'going' || x.kind === 'skip' || x.kind === 'filed' ? undefined : ago(x.at)} />); })])}
         </div>
       </section>
       <section className="pane">{a ? <Pane key={a.key} a={a} writing={writing} setWriting={setWriting} open={open} /> : <div className="blank">All clear.</div>}</section>
@@ -56,7 +56,7 @@ function Pane({ a, writing, setWriting, open }: { a: Ask; writing: Verb | null; 
   return (
     <>
       <div className="scroll"><div className={`read ${a.kind}`}>{<Matter a={a} />}</div></div>
-      <Answer a={a} writing={writing} setWriting={setWriting} more={a.kind === 'skip' ? undefined : <Button k="open" onClick={open}>{'issue' in a ? 'Whole ticket' : 'Go through it'}</Button>} />
+      <Answer a={a} writing={writing} setWriting={setWriting} more={a.kind === 'skip' ? undefined : <Button k="open" onClick={open}>{'issue' in a ? 'Whole ticket' : a.kind === 'filed' ? 'Sort them' : 'Go through it'}</Button>} />
     </>
   );
 }
@@ -65,6 +65,7 @@ function Matter({ a }: { a: Ask }) {
   const issue = use((s) => ('issue' in a ? s.issues.get(a.issue.id) : undefined)), epic = use((s) => (issue?.parent_id ? s.issues.get(issue.parent_id) : undefined));
   if (a.kind === 'going') return <Going project={a.project} still />;
   if (a.kind === 'sprint') return <><h2>{why(a)}</h2><Prose>{a.text}</Prose></>;
+  if (a.kind === 'filed') return <><h2>{count(a.issues.length, 'new ticket')} to sort</h2><p className="lede">Filed since you last looked. Choose what should happen, or leave them in the backlog.</p>{a.issues.map((i) => <Row key={i.id} id={i.identifier} title={i.title} end={<>{ago(i.created_at)}<Face id={i.creator_id} /></>} onClick={() => openIssue(i.id)} />)}</>;
   if (a.kind === 'skip') return (
     <><h2>{count(a.entries.length, 'notice')} you can skip</h2><p className="lede">You were mentioned or told, but nobody asked a question, and nothing waits on you.</p>
       {a.entries.map((e) => <Row key={e.id} lead={<Face id={e.source_user_id} />} id={e.issue_identifier ?? undefined} title={e.body ?? e.title} end={ago(e.created_at)} onClick={() => e.issue_id && now().issues.has(e.issue_id) && openIssue(e.issue_id)} />)}</>

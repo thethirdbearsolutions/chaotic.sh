@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef } from 'react';
 
 export const KEYS = {
   down: ['j', 'Next', 'Move'], up: ['k', 'Previous', 'Move'], open: ['Enter', 'Open', 'Move'], back: ['Escape', 'Back', 'Move'],
-  desk: ['g d', 'Go to your desk', 'Move'], issues: ['g i', 'Go to issues', 'Move'], going: ['g h', "See how it's going", 'Move'], project: ['g p', 'Switch project', 'Move'],
+  desk: ['g d', 'Go to your desk', 'Move'], issues: ['g i', 'Go to issues', 'Move'], fresh: ['g n', 'Go through what is newly filed', 'Move'], going: ['g h', "See how it's going", 'Move'], project: ['g p', 'Switch project', 'Move'],
   command: ['mod+k', 'Do or find anything', 'Move'], filter: ['/', 'Filter this list', 'Move'],
   yes: ['y', 'Yes', 'Answer'], yesAnd: ['Y', 'Yes, and…', 'Answer'], no: ['n', 'No, because…', 'Answer'], decide: ['d', 'You decide', 'Answer'],
   reply: ['r', 'Reply', 'Answer'], first: ['f', 'Stop, do this first', 'Answer'], away: ['e', 'Put away', 'Answer'],
@@ -25,6 +25,8 @@ interface Layer { keys: Map_; alone: boolean; any?: (e: KeyboardEvent) => boolea
 const layers: { current: Layer }[] = [];
 const byStroke = new Map<string, KeyId>(Object.entries(KEYS).map(([id, [k]]) => [k, id as KeyId]));
 const ALIAS: Record<string, string> = { ArrowDown: 'j', ArrowUp: 'k', o: 'Enter' };
+/** A field you are typing in hears its keys before anything around it. */
+export const fields = new Map<Element, (e: KeyboardEvent) => boolean>();
 let chord = '', chordTimer = 0;
 
 export function run(id: KeyId, e: KeyboardEvent): boolean {
@@ -38,8 +40,12 @@ export function run(id: KeyId, e: KeyboardEvent): boolean {
 
 addEventListener('keydown', (e) => {
   if (e.isComposing || ['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) return;
-  const top = layers[layers.length - 1]?.current;
-  if (top?.any?.(e)) { e.preventDefault(); return; }
+  if (fields.get(e.target as Element)?.(e)) { e.preventDefault(); return; }
+  for (let n = layers.length - 1; n >= 0; n--) {
+    const l = layers[n].current;
+    if (l.any?.(e)) { e.preventDefault(); return; }
+    if (l.alone) break;
+  }
   const typing = (e.target as HTMLElement).closest?.('input, textarea');
   const mod = e.metaKey || e.ctrlKey;
   if (e.altKey || (typing && !mod)) return;

@@ -11,6 +11,7 @@ export type Ask =
   | { kind: 'quiet'; key: string; issue: Issue; who: string; at: string; text: string }
   | { kind: 'untouched'; key: string; issue: Issue; at: string; text: string }
   | { kind: 'going'; key: string; project: Project; at: string; report: Report; drifting: boolean }
+  | { kind: 'filed'; key: string; issues: Issue[]; at: string }
   | { kind: 'skip'; key: string; entries: Entry[]; at: string };
 export type AskKind = Ask['kind'];
 
@@ -67,6 +68,10 @@ export function openQuestion(comments: Comment[] | undefined, me: string): Comme
 }
 const asksSomething = (text: string | null) => !!text && /\?(\s|$|[)"'*])/.test(text);
 
+/** Filed by someone else since you last looked, and not started or sorted yet. */
+export const isFresh = (s: State, i: Issue) => i.created_at >= s.since && i.creator_id !== s.me && i.issue_type !== 'epic' && !i.assignee_id && i.priority === 'no_priority' && i.status === 'backlog';
+export const freshOnes = (s: State) => [...s.issues.values()].filter((i) => isFresh(s, i)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+
 export interface Desk { needs: Ask[]; look: Ask[]; happened: Ask[] }
 export function desk(s: State): Desk {
   const needs: Ask[] = [], look: Ask[] = [], happened: Ask[] = [], skip: Entry[] = [], placed = new Set<string>();
@@ -110,6 +115,8 @@ export function desk(s: State): Desk {
     if (r.finished.length || r.doing.length) (drifting ? look : happened).push({ kind: 'going', key: `going:${p.id}:${s.since}`, project: p, at: r.finished[0]?.updated_at ?? s.since, report: r, drifting });
   }
   look.sort((a, b) => +(b.kind === 'going') - +(a.kind === 'going'));
+  const filed = freshOnes(s);
+  if (filed.length) happened.push({ kind: 'filed', key: `filed:${filed[0].id}`, issues: filed, at: filed[0].created_at });
   if (skip.length) happened.push({ kind: 'skip', key: 'skip', entries: skip, at: skip[0].created_at });
   const here = (a: Ask) => !s.gone.has(a.key) && !s.put[a.key];
   return { needs: needs.filter(here), look: look.filter(here), happened: happened.filter(here) };

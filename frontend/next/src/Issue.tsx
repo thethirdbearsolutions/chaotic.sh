@@ -5,8 +5,8 @@ import { type Activity, type Issue as IssueT } from './api';
 import { Answer, useDesk } from './Desk';
 import { useKeys } from './keys';
 import { Button, Face, Field, Group, Icon, KIND, Key, PRIORITY, PriorityMark, Prose, Row, STATUS, StatusMark, ago, count, nameOf, type Item, type Sign, score } from './parts';
-import { change, comment, go, hold, use, wantThread } from './store';
-import { around } from './List';
+import { back, change, comment, go, hold, use, wantThread } from './store';
+import { around, readTo } from './List';
 
 /** @ in anything you write: people and agents, and what each is doing. */
 export const mentions = (_: Sign, q: string): Item[] => people(() => {}, undefined, false).map((i) => [score(`${i.label} ${i.key}`, q), i] as const).filter(([n]) => n >= (q ? 3 : 1)).map(([, i]) => i);
@@ -45,10 +45,10 @@ function Open({ issue }: { issue: IssueT }) {
   const kids = useMemo(() => [...s.issues.values()].filter((i) => i.parent_id === id).sort((a, b) => ORDER[a.status] - ORDER[b.status]), [s.issues, id]);
   const ties = (s.relations.get(id) ?? []).flatMap((r) => { const other = s.issues.get(r.related_issue_id === id ? (r as unknown as { issue_id: string }).issue_id : r.related_issue_id); return other ? [{ r, other }] : []; });
   useEffect(() => { wantThread(id); [list[at + 1], list[at - 1]].forEach((x) => x && wantThread(x)); }, [id]);
-  const step = (n: number) => { const to = list[at + n]; if (to) go(`/next/issue/${s.issues.get(to)!.identifier}`, true); };
+  const step = (n: number) => { const to = list[at + n]; if (to) { readTo(to); go(`/next/issue/${s.issues.get(to)!.identifier}`, true); }; };
   const send = () => { const t = text.trim(); if (!t) return; setText(''); reply.current?.blur(); hold([], `Said on ${issue.identifier}`, (ka) => comment(id, t, ka)); };
   const p = s.projects.find((x) => x.id === issue.project_id)!;
-  useKeys({ down: () => step(1), up: () => step(-1), back: () => history.state === 'direct' ? go('/next') : history.back(), edit: () => setEditing(true), reply: () => { reply.current?.focus(); reply.current?.scrollIntoView({ block: 'center' }); }, ...changeKeys(() => [id]), ...answerKeys(ask, setWriting) }, { off: editing });
+  useKeys({ down: () => step(1), up: () => step(-1), back: () => back(`/next/${p.key.toLowerCase()}`), edit: () => setEditing(true), reply: () => { reply.current?.focus(); reply.current?.scrollIntoView({ block: 'center' }); }, ...changeKeys(() => [id]), ...answerKeys(ask, setWriting) }, { off: editing });
   setSubject(() => ({ ids: [id], label: `${issue.identifier} ${issue.title}`, answers: ask ? answers(ask).map((x) => ({ key: x.verb, label: x.label, k: x.verb, icon: <Icon is="words" />, run: () => (x.words ? setWriting(x.verb) : answer(ask, x.verb)) })) : [] }));
   const FACT: Record<Facet, [React.ReactNode, React.ReactNode]> = {
     status: [<StatusMark is={issue.status} />, STATUS[issue.status]], priority: [<PriorityMark is={issue.priority} />, PRIORITY[issue.priority]], owner: [<Face id={issue.assignee_id} />, issue.assignee_id ? nameOf(issue.assignee_id) : null],

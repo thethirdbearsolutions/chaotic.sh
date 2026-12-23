@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import type { Kind, Priority, Status } from './api';
-import { KEYS, shown, useKeys, type KeyId } from './keys';
+import { KEYS, fields, shown, useKeys, type KeyId } from './keys';
 import { go, now, use } from './store';
 
 // ── Words ──
@@ -154,7 +154,7 @@ export interface FieldProps {
   line?: boolean; className?: string; auto?: boolean; plain?: boolean; onNext?: () => void; box?: RefObject<HTMLTextAreaElement | null>;
 }
 export function Field({ value, onChange, onSend, onClose, placeholder, signs, only = ['@'], line, className = '', auto, plain, onNext, box }: FieldProps) {
-  const own = useRef<HTMLTextAreaElement>(null), ref = box ?? own, [at, setAt] = useState(0), [open, setOpen] = useState<{ sign: Sign; q: string; from: number } | null>(null), [focus, setFocus] = useState(false);
+  const own = useRef<HTMLTextAreaElement>(null), ref = box ?? own, [at, setAt] = useState(0), [open, setOpen] = useState<{ sign: Sign; q: string; from: number } | null>(null);
   const found = open && signs ? signs(open.sign, open.q).slice(0, 7) : [], on = Math.min(at, found.length - 1);
   useLayoutEffect(() => { const el = ref.current!; el.style.height = '0'; el.style.height = `${el.scrollHeight}px`; }, [value]);
   useLayoutEffect(() => { if (auto) { ref.current!.focus(); ref.current!.setSelectionRange(value.length, value.length); } }, []);
@@ -168,8 +168,8 @@ export function Field({ value, onChange, onSend, onClose, placeholder, signs, on
     onChange(value.slice(0, open!.from) + keep + rest); setOpen(null); i.run();
     const caret = open!.from + keep.length; requestAnimationFrame(() => el.setSelectionRange(caret, caret));
   };
-  useKeys({}, { off: !focus, any: (e) => {
-    if (e.target !== ref.current) return false;
+  useLayoutEffect(() => { const el = ref.current!; fields.set(el, heard); return () => { fields.delete(el); }; });
+  const heard = (e: KeyboardEvent) => {
     const send = (e.metaKey || e.ctrlKey) && e.key === 'Enter';
     if (found.length && !send) {
       const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
@@ -182,10 +182,10 @@ export function Field({ value, onChange, onSend, onClose, placeholder, signs, on
     else if (line && e.key === 'Enter') { (onNext ?? onSend)?.(e); }
     else return false;
     return true;
-  } });
+  };
   return (
     <div className={`field ${className}`}>
-      <textarea ref={ref} rows={1} value={value} placeholder={placeholder} aria-label={placeholder} onFocus={() => setFocus(true)} onBlur={() => { setFocus(false); setOpen(null); }}
+      <textarea ref={ref} rows={1} value={value} placeholder={placeholder} aria-label={placeholder} onBlur={() => setOpen(null)}
         onChange={(e) => { onChange(line ? e.target.value.replace(/\n/g, ' ') : e.target.value); requestAnimationFrame(look); }} onClick={look} spellCheck={!line} />
       {found.length > 0 && <div className="menu signs"><div className="items">{found.map((i, n) => (
         <div key={i.key} className={`item ${n === on ? 'on' : ''}`} onMouseDown={(e) => { e.preventDefault(); pick(i); }}><span className="icon">{i.icon}</span><span className="label">{i.label}</span>{i.hint && <span className="hint">{i.hint}</span>}</div>

@@ -3,25 +3,28 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { changeKeys, openIssue, setSubject, signItems, getSubject } from './actions';
 import type { Issue, Project, Status } from './api';
+import { isFresh } from './desk';
 import { useKeys } from './keys';
 import { Button, Face, Field, Icon, Key, PRIORITY, PriorityMark, Row, STATUS, StatusMark, ago, count, nameOf, type Sign, KIND } from './parts';
 import { go, now, use, wantThread, type Fields } from './store';
 
 const H = 32;
-export const VIEWS = [['open', 'Open'], ['new', 'New'], ['mine', 'You asked for'], ['all', 'Everything']] as const;
-type View = (typeof VIEWS)[number][0];
+export const VIEWS = [['open', 'Open'], ['mine', 'You asked for'], ['all', 'Everything']] as const;
+type View = (typeof VIEWS)[number][0] | 'new';
 interface Place { view: View; text: string; tags: Tag[]; order: string[]; heads: Map<string, string>; at: string; top: number; picked: Set<string>; stamp: string }
 interface Tag { name: string; test: Fields }
 const places = new Map<string, Place>();
 let lastList: string[] = [];
 /** The list a ticket was opened from, so j and k go on through it. */
+export const readTo = (id: string) => places.forEach((p) => { if (p.order === lastPlace) p.at = id; });
+let lastPlace: string[] = [];
 export const around = (id: string) => { const list = lastList.includes(id) ? lastList : []; return { list, at: list.indexOf(id) }; };
 
 const STATUS_ORDER: Status[] = ['in_review', 'in_progress', 'todo', 'backlog', 'done', 'canceled'], PRI = ['urgent', 'high', 'medium', 'low', 'no_priority'];
-function arrange(project: string, view: View, text: string, tags: Tag[]) {
+function arrange(project: string | null, view: View, text: string, tags: Tag[]) {
   const s = now(), words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const passes = (i: Issue) => i.project_id === project && i.issue_type !== 'epic'
-    && (view === 'all' || (i.status !== 'done' && i.status !== 'canceled')) && (view !== 'new' || (i.created_at >= s.since && (i.status === 'backlog' || i.status === 'todo') && i.creator_id !== s.me))
+  const passes = (i: Issue) => (!project || i.project_id === project) && i.issue_type !== 'epic'
+    && (view === 'all' || (i.status !== 'done' && i.status !== 'canceled')) && (view !== 'new' || isFresh(s, i))
     && (view !== 'mine' || i.creator_id === s.me)
     && tags.every(({ test: t }) => (t.labels ? i.labels.some((l) => l.id === t.labels![0].id) : Object.entries(t).every(([k, v]) => i[k as keyof Issue] === v)))
     && words.every((w) => i.title.toLowerCase().includes(w) || i.identifier.toLowerCase().includes(w) || STATUS[i.status].toLowerCase().startsWith(w) || nameOf(i.assignee_id).toLowerCase().startsWith(w));
@@ -34,24 +37,26 @@ function arrange(project: string, view: View, text: string, tags: Tag[]) {
   return { order: list.map((i) => i.id), heads };
 }
 
-export function List({ project }: { project: Project }) {
+export function List({ project }: { project: Project | null }) {
   const issues = use((s) => s.issues), loadedAll = use((s) => s.loadedAll), [, redraw] = useState(0);
-  let p = places.get(project.id);
-  if (!p) places.set(project.id, (p = { view: 'open', text: '', tags: [], order: [], heads: new Map(), at: '', top: 0, picked: new Set(), stamp: '' }));
+  const pid = project?.id ?? null, home = pid ?? 'new';
+  let p = places.get(home);
+  if (!p) places.set(home, (p = { view: project ? 'open' : 'new', text: '', tags: [], order: [], heads: new Map(), at: '', top: 0, picked: new Set(), stamp: '' }));
   const place = p, set = (x: Partial<Place>) => { Object.assign(place, x); redraw((n) => n + 1); };
   const stamp = `${place.view}|${place.text}|${place.tags.map((t) => t.name)}|${place.view === 'all' && loadedAll}`;
-  if (stamp !== place.stamp) Object.assign(place, arrange(project.id, place.view, place.text, place.tags), { stamp });
+  if (stamp !== place.stamp) Object.assign(place, arrange(pid, place.view, place.text, place.tags), { stamp });
   const order = place.order.filter((id) => issues.has(id));
-  const fresh = useMemo(() => { const now_ = arrange(project.id, place.view, place.text, place.tags).order; const same = now_.length === order.length && now_.every((x, i) => x === order[i]); return same ? 0 : Math.max(1, now_.filter((x, i) => x !== order[i] && !order.includes(x)).length); }, [issues, stamp, place.order]);
+  const fresh = useMemo(() => { const now_ = arrange(pid, place.view, place.text, place.tags).order; const same = now_.length === order.length && now_.every((x, i) => x === order[i]); return same ? 0 : Math.max(1, now_.filter((x, i) => x !== order[i] && !order.includes(x)).length); }, [issues, stamp, place.order]);
   const at = Math.max(0, order.indexOf(place.at)), curId = order[at], picked = [...place.picked].filter((i) => issues.has(i));
   const targets = () => (picked.length ? picked : curId ? [curId] : []);
-  lastList = order;
+  lastList = order; lastPlace = place.order;
 
   // Rows and headings are one height, so where things are is arithmetic.
   const lines = useMemo(() => { const out: { head?: string; id: string; n: number }[] = []; order.forEach((id, n) => { const h = place.heads.get(id); if (h) out.push({ head: h, id, n: -1 }); out.push({ id, n }); }); return out; }, [place.order, order.length]);
   const box = useRef<HTMLDivElement>(null), [top, setTop] = useState(place.top), [tall, setTall] = useState(innerHeight);
-  useLayoutEffect(() => { const el = box.current!; el.scrollTop = place.top; setTall(el.clientHeight); const r = new ResizeObserver(() => setTall(el.clientHeight)); r.observe(el); return () => r.disconnect(); }, [stamp]);
   const reveal = (n: number) => { const el = box.current!, y = lines.findIndex((l) => l.n === n) * H; const first = n === 0 ? 0 : y - H; if (first < el.scrollTop) el.scrollTop = first; else if (y + H * 2 > el.scrollTop + el.clientHeight) el.scrollTop = y + H * 2 - el.clientHeight; };
+  useLayoutEffect(() => { const el = box.current!; el.scrollTop = place.top; setTall(el.clientHeight); const r = new ResizeObserver(() => setTall(el.clientHeight)); r.observe(el); return () => r.disconnect(); }, [stamp]);
+  useLayoutEffect(() => { if (place.at) reveal(at); }, []);
   const move = (n: number, grow = false) => {
     const to = Math.max(0, Math.min(order.length - 1, n));
     if (grow) { const s = new Set(place.picked); if (s.has(order[to]) && s.has(curId) && to !== at) s.delete(curId); else { s.add(curId); s.add(order[to]); } place.picked = s; }
@@ -66,7 +71,7 @@ export function List({ project }: { project: Project }) {
     down: () => move(at + 1), up: () => move(at - 1), more: () => move(at + 1, true), less: () => move(at - 1, true), open: () => curId && open(curId), select: () => curId && toggle(curId),
     all: () => set({ picked: new Set(place.picked.size === order.length ? [] : order) }), filter: () => setFiltering(true), tidy: () => { place.stamp = ''; set({}); },
     back: () => (picked.length ? set({ picked: new Set() }) : filtered ? clear() : go('/next')), ...changeKeys(targets),
-  }, { any: (e) => { const v = VIEWS[+e.key - 1]; if (!v || e.metaKey || e.ctrlKey || (e.target as HTMLElement).matches('input, textarea')) return false; view(v[0]); return true; } });
+  }, { any: (e) => { const v = VIEWS[+e.key - 1]; if (!v || !project || e.metaKey || e.ctrlKey || (e.target as HTMLElement).matches('input, textarea')) return false; view(v[0]); return true; } });
   setSubject(() => ({ ids: targets(), label: picked.length > 1 ? count(picked.length, 'ticket') : curId ? `${issues.get(targets()[0])!.identifier} ${issues.get(targets()[0])!.title}` : '' }));
   const addTag = (test: Fields) => {
     const t = test.assignee_id ? nameOf(test.assignee_id) : test.priority ? PRIORITY[test.priority] : test.issue_type ? KIND[test.issue_type] : test.parent_id ? now().issues.get(test.parent_id)!.title : test.labels![0].name;
@@ -75,19 +80,19 @@ export function List({ project }: { project: Project }) {
   const from = Math.max(0, Math.floor(top / H) - 8), shown = lines.slice(from, from + Math.ceil(tall / H) + 16);
   return (
     <div className="list">
-      <header className="bar"><h1>{project.name}</h1>
-        <nav className="views">{VIEWS.map(([v, name], i) => <button key={v} className={v === place.view ? 'on' : ''} onClick={() => view(v)}>{name}<Key k={`${i + 1}`} /></button>)}</nav>
+      <header className="bar"><h1>{project?.name ?? 'Newly filed'}</h1>
+        {project ? <nav className="views">{VIEWS.map(([v, name], i) => <button key={v} className={v === place.view ? 'on' : ''} onClick={() => view(v)}>{name}<Key k={`${i + 1}`} /></button>)}</nav> : <span className="quiet">by agents and people, across every project</span>}
         <span className="gap" />
         {fresh > 0 && <button className="link quiet" onClick={() => { place.stamp = ''; set({}); }}>Things have moved <Key k="tidy" /></button>}
         <div className={`filter ${filtering || filtered ? 'on' : ''}`} onClick={() => setFiltering(true)}><Icon is="find" />
           {place.tags.map((t, i) => <button key={i} className="tag" onClick={() => set({ tags: place.tags.filter((_, n) => n !== i) })}>{t.name} ×</button>)}
-          {filtering ? <Field auto line only={['@', '!', '#', '^']} signs={(g: Sign, q) => signItems(addTag, project.id)(g, q)} value={place.text} onChange={(text) => { place.top = 0; set({ text, at: '' }); }} placeholder="Words, or @who !priority #type ^epic" onNext={() => setFiltering(false)} onClose={() => { if (place.text) set({ text: '' }); setFiltering(false); }} />
+          {filtering ? <Field auto line only={['@', '!', '#', '^']} signs={(g: Sign, q) => signItems(addTag, pid ?? undefined)(g, q)} value={place.text} onChange={(text) => { place.top = 0; set({ text, at: '' }); }} placeholder="Words, or @who !priority #type ^epic" onNext={() => setFiltering(false)} onClose={() => { if (place.text) set({ text: '' }); setFiltering(false); }} />
             : <span className="quiet">{place.text || (filtered ? '' : 'Filter')}</span>}
           {!filtering && (filtered ? <Key k="back" /> : <Key k="filter" />)}</div>
         <span className="n">{order.length.toLocaleString()}</span>
       </header>
-      <div className="scroll" ref={box} role="listbox" aria-multiselectable aria-label={project.name} onScroll={(e) => { place.top = e.currentTarget.scrollTop; setTop(e.currentTarget.scrollTop); }}>
-        {!order.length && <div className="clear"><b>{filtered ? 'Nothing matches' : place.view === 'new' ? 'Nothing new' : 'Nothing here'}</b><span>{filtered ? <Button k="back" onClick={clear}>Clear the filter</Button> : place.view === 'new' ? 'Nobody has filed anything since you last looked.' : ''}</span></div>}
+      <div className="scroll" ref={box} role="listbox" aria-multiselectable aria-label={project?.name ?? 'Newly filed'} onScroll={(e) => { place.top = e.currentTarget.scrollTop; setTop(e.currentTarget.scrollTop); }}>
+        {!order.length && <div className="clear"><b>{filtered ? 'Nothing matches' : place.view === 'new' ? 'Nothing new' : 'Nothing here'}</b><span>{filtered ? <Button k="back" onClick={clear}>Clear the filter</Button> : place.view === 'new' ? 'Everything filed since you last looked has been sorted.' : ''}</span></div>}
         <div style={{ height: lines.length * H, position: 'relative' }}>
           {shown.map((l, i) => { const style = { transform: `translateY(${(from + i) * H}px)` }; if (l.head) return <div className="group" key={`h${l.id}`} style={style}>{l.head}</div>;
             const t = issues.get(l.id)!, epic = t.parent_id ? issues.get(t.parent_id) : undefined;

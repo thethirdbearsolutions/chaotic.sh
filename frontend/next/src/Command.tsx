@@ -22,6 +22,7 @@ export function Command({ close }: { close: () => void }) {
     ];
     const p = currentProject(), places: Item[] = [
       place('desk', 'Desk', <Icon is="desk" />, '/next', 'desk', 'home inbox needs me'),
+      place('new', 'Newly filed', <Icon is="away" />, '/next/new', 'fresh', 'triage sort new'),
       ...s.projects.flatMap((x) => [place(x.key, x.name, <i className="dot" style={{ background: x.color }} />, `/next/${x.key.toLowerCase()}`, x === p ? 'issues' : undefined, 'issues project'), place(`${x.key}h`, `How ${x.name} is going`, <Icon is="going" />, `/next/${x.key.toLowerCase()}/going`, x === p ? 'going' : undefined, 'sprint report drift')]),
     ];
     const agents: Item[] = crew(s).map((a) => { const d = doing(s, a.user_id); return { key: a.user_id, label: a.name, also: a.tagline ?? '', icon: <Face id={a.user_id} />, hint: d ? `on ${d.identifier} ${d.title}` : 'free', group: 'Agents', run: () => d && openIssue(d.id) }; });

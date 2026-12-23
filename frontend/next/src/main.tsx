@@ -10,16 +10,17 @@ import { Issue } from './Issue';
 import { List } from './List';
 import { onOver, openIssue, over, first, type Over } from './actions';
 import { call, setToken, token } from './api';
-import { crew, doing, lastTouched } from './desk';
+import { crew, doing, freshOnes, lastTouched } from './desk';
 import { KEYS, useKeys } from './keys';
 import { Button, Face, Icon, Key, Menu } from './parts';
 import { boot, go, HOUR, now, undo, use } from './store';
 
 function Rail() {
-  const s = use((x) => x), d = useDesk(), at = s.path, waiting = new Set(d.needs.flatMap((a) => ('who' in a ? [a.who] : [])));
+  const s = use((x) => x), d = useDesk(), at = s.path, fresh = freshOnes(s).length, waiting = new Set(d.needs.flatMap((a) => ('who' in a ? [a.who] : [])));
   return (
     <nav className="rail">
       <button className={`place ${at === '/next' ? 'on' : ''}`} onClick={() => go('/next')}><Icon is="desk" /><span>Desk</span>{d.needs.length > 0 && <b className="badge">{d.needs.length}</b>}</button>
+      <button className={`place ${at === '/next/new' ? 'on' : ''}`} onClick={() => go('/next/new')}><Icon is="away" /><span>Newly filed</span>{fresh > 0 && <span className="doing">{fresh}</span>}</button>
       {s.projects.map((p) => { const base = `/next/${p.key.toLowerCase()}`; return <div key={p.id}>
         <button className={`place ${at === base || at.startsWith(`/next/issue/${p.key}-`) ? 'on' : ''}`} onClick={() => go(base)}><i className="dot" style={{ background: p.color }} /><span>{p.name}</span></button>
         <button className={`place under ${at === `${base}/going` ? 'on' : ''}`} onClick={() => go(`${base}/going`)}><span>How it's going</span></button></div>; })}
@@ -51,10 +52,10 @@ function App() {
   useEffect(() => { onOver((o) => setStack((st) => (o && 'menu' in o && st.some((x) => x && 'compose' in x) ? [...st, o] : [o]))); }, []);
   const m = /^\/next(?:\/(issue)\/([^/]+)|\/([^/]+)(?:\/(going))?)?/.exec(path) ?? [], project = projects.find((p) => p.key.toLowerCase() === m[3]?.toLowerCase());
   useEffect(() => { if (project) localStorage.setItem('chaotic_next_project', project.id); }, [project]);
-  useEffect(() => { const d = project?.name ?? m[2] ?? 'Desk'; document.title = `${d} · Chaotic`; }, [path]);
+  useEffect(() => { const d = project?.name ?? m[2] ?? (m[3] === 'new' ? 'Newly filed' : 'Desk'); document.title = `${d} · Chaotic`; }, [path]);
   const here = () => `/next/${currentProject().key.toLowerCase()}`;
   useKeys({
-    command: () => over({ command: true }), create: () => over({ compose: '' }), undo, undo2: undo, help: () => over({ help: true }), desk: () => go('/next'), issues: () => go(here()), going: () => go(`${here()}/going`),
+    command: () => over({ command: true }), create: () => over({ compose: '' }), undo, undo2: undo, help: () => over({ help: true }), desk: () => go('/next'), issues: () => go(here()), fresh: () => go('/next/new'), going: () => go(`${here()}/going`),
     project: () => { const ps = now().projects, n = ps[(ps.indexOf(currentProject()) + 1) % ps.length]; go(`/next/${n.key.toLowerCase()}${path.endsWith('/going') ? '/going' : ''}`); }, back: () => go('/next'),
   });
   if (!ready) return null;
@@ -62,7 +63,7 @@ function App() {
   return (
     <>
       <Rail />
-      <main>{m[2] ? <Issue name={m[2]} /> : project ? (m[4] ? <GoingPage key={project.id} /> : <List key={project.id} project={project} />) : <Desk />}</main>
+      <main>{m[2] ? <Issue name={m[2]} /> : project ? (m[4] ? <GoingPage key={project.id} /> : <List key={project.id} project={project} />) : m[3] === 'new' ? <List key="new" project={null} /> : <Desk />}</main>
       {stack.map((o, i) => o && ('menu' in o ? <Menu key={i} {...o.menu} close={close} /> : 'command' in o ? <Command key={i} close={close} /> : 'compose' in o ? <Compose key={i} title={o.compose} close={close} /> : <Help key={i} close={close} />))}
       <Toast />
     </>
