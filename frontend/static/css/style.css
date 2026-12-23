@@ -3248,19 +3248,6 @@ input[type="checkbox"] {
     :is(#issues-list, #my-issues-list) .issue-row .sprint-badge {
         max-width: 72px;
     }
-
-    /* "!" for "Needs approval", which a screen reader still reads. */
-    :is(#issues-list, #my-issues-list) .review-chip::before {
-        content: "!" / "";
-    }
-
-    :is(#issues-list, #my-issues-list) .review-chip-text {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-    }
 }
 
 /* Phones keep two-line rows, about 72-88px tall: estimate that, so the
@@ -12883,8 +12870,29 @@ a.logbook-run-head:hover .logbook-run-title {
 }
 
 .review-chip {
+    display: inline-flex;
+    gap: 6px;
+    overflow: hidden;
     background: rgba(210, 153, 34, 0.16);
     color: #e3b341;
+}
+
+.review-chip > span {
+    flex-shrink: 0;
+}
+
+/* Lists too narrow for the words keep the title's room and show only the
+   "!"; a screen reader still reads the words. */
+@media (min-width: 769px) and (max-width: 1100px) {
+    #issues-list .review-chip { width: 18px; box-sizing: border-box; }
+}
+
+@media (min-width: 769px) and (max-width: 1300px) {
+    #my-issues-list .review-chip { width: 18px; box-sizing: border-box; }
+}
+
+@media (min-width: 769px) {
+    .epic-page-issues .review-chip { width: 18px; box-sizing: border-box; }
 }
 
 body.theme-light .review-chip { color: #7d4e00; }

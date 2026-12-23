@@ -748,15 +748,16 @@ class RitualService:
     async def _announce_let_go(issue_ids: list[str]) -> None:
         """Tell open pages, whose tickets say they wait for approval
         (CHT-2429). After the commit, best effort."""
-        try:
-            from app.services.issue_service import IssueService
+        from app.services.issue_service import IssueService
 
-            for issue_id in issue_ids:
-                issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+        for issue_id in issue_ids:
+            try:
+                # With its labels: a list replaces its row with this.
+                issue = await IssueService().get_by_id(issue_id)
                 if issue is not None:
                     await IssueService()._broadcast_issue_updated(issue)
-        except Exception:
-            logger.exception("Failed to broadcast the tickets a ritual let go")
+            except Exception:
+                logger.exception("Failed to announce that issue=%s no longer waits for approval", issue_id)
 
     async def delete(
         self, ritual: OxydeRitual, deleted_by_id: str | None = None, *, by_person: bool = False,
