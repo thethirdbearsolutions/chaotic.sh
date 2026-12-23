@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.enums import ActivityType, ApprovalMode, IssueStatus, RitualTrigger, SelectionMode, SprintStatus
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
+from app.enums import ActivityType, ApprovalMode, IssueStatus, ReadyStatuses, RitualTrigger, SelectionMode, SprintStatus
+from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueLabel, OxydeTicketLimbo
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
@@ -63,6 +64,36 @@ async def test_a_missing_estimate_records_nothing(client, agent_headers, test_is
     r = await patch(client, test_issue, agent_headers, status="in_progress", attest={auto_claim_ritual.name: "ok"})
     assert r.status_code == 400
     assert await nothing_written(test_issue)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["never ready", "nobody chose it", "arrears", "no estimate"])
+async def test_a_start_no_answer_can_help_asks_nobody_to_approve_it(
+    client, agent_headers, test_issue, test_project, test_label, test_sprint, review_claim_ritual, why,
+):
+    """CHT-2481: the admins used to be asked to approve a start that was
+    then refused."""
+    if why == "never ready":
+        test_project.never_ready_labels = f'["{test_label.name}"]'
+        await OxydeIssueLabel.objects.create(issue_id=test_issue.id, label_id=test_label.id)
+    elif why == "nobody chose it":
+        test_project.ready_statuses = ReadyStatuses.TODO
+        assert test_issue.status == IssueStatus.BACKLOG
+    elif why == "no estimate":
+        test_project.require_estimate_on_claim = True
+        await OxydeIssue.objects.filter(id=test_issue.id).update(estimate=None)
+    else:
+        await OxydeSprint.objects.filter(id=test_sprint.id).update(
+            status=SprintStatus.ACTIVE, budget=1, points_spent=5)
+    await test_project.save()
+    me = (await client.get("/api/auth/me", headers=agent_headers)).json()["id"]
+
+    start = {"status": "in_progress", "assignee_id": me, "attest": {review_claim_ritual.name: "the plan"}}
+    r = await patch(client, test_issue, agent_headers, **start)
+    assert r.status_code in (400, 409), r.text
+    assert "pending" not in r.json()["detail"], r.text
+    assert await nothing_written(test_issue)
+    assert not await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count()
 
 
 async def activities(issue, *types):
