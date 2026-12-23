@@ -159,54 +159,25 @@ def parse_attest_specs(attest_specs):
     return parsed
 
 
-def apply_ritual_attestations(issue, attest_specs):
-    """Attest the named pending ticket rituals with per-ritual notes
-    before a status-changing update (CHT-1326).
+def attestations(attest_specs):
+    """``--attest`` values as the ``attest`` argument of
+    ``client.update_issue``, which sends them with the update as one write
+    (CHT-1472). A ritual named twice keeps its first note."""
+    notes = {}
+    for name, note in parse_attest_specs(attest_specs):
+        notes.setdefault(name, note)
+    return {"attest": notes} if notes else {}
 
-    This is the non-interactive close/claim path: supply every
-    note-required ritual up front (``--attest close-gate:"…" --attest
-    doc-refresh:"…"``) so the transition never opens a blocked intent
-    it cannot attest.
 
-    * AUTO / REVIEW rituals go through the standard attest endpoint.
-    * GATE rituals go through the gate-completion endpoint (the server
-      enforces that only humans may complete gates).
-    * A ritual that is already attested is skipped with a notice.
-
-    Attesting the last pending ritual may fire the one-step intent
-    auto-transition server-side, in which case the subsequent status
-    update is a no-op — either way the ticket ends up where the caller
-    asked.
-    """
-    parsed = parse_attest_specs(attest_specs)
-    if not parsed:
-        return
-    ritual_status = _client().get_pending_issue_rituals(issue["id"])
-    pending = {r["name"]: r for r in ritual_status.get("pending_rituals", [])}
-    completed = {r["name"] for r in ritual_status.get("completed_rituals", [])}
-    for name, note in parsed:
-        rit = pending.get(name)
-        if rit is None:
-            if name in completed:
-                console.print(f"[dim]Ritual '{esc(name)}' already attested; skipping.[/dim]")
-                continue
-            known = ", ".join(sorted(pending)) or "none"
-            raise click.ClickException(
-                f"Ritual '{name}' is not a pending ticket ritual for "
-                f"{issue.get('identifier', issue['id'])}. Pending: {known}."
-            )
-        if rit.get("attestation"):
-            console.print(f"[dim]Ritual '{esc(name)}' already attested; skipping.[/dim]")
-            continue
-        if rit.get("approval_mode") == "gate":
-            _client().complete_gate_ritual_for_issue(rit["id"], issue["id"], note)
-            console.print(f"  [green]✓[/green] {esc(name)} [dim](gate completed)[/dim]")
+def report_attested(updated):
+    """Name the rituals an update recorded, and which wait for a person."""
+    updated = updated or {}
+    awaiting = updated.get("awaiting_approval") or []
+    for name in updated.get("attested") or []:
+        if name in awaiting:
+            console.print(f"  [yellow]⏳[/yellow] {esc(name)} attested, pending approval")
         else:
-            result = _client().attest_ritual_for_issue(rit["id"], issue["id"], note)
-            if result and result.get("approved_at"):
-                console.print(f"  [green]✓[/green] {esc(name)}")
-            else:
-                console.print(f"  [yellow]⏳[/yellow] {esc(name)} attested, pending approval")
+            console.print(f"  [green]✓[/green] {esc(name)} attested")
 
 
 # ── Display helpers ──────────────────────────────────────────────────────────
