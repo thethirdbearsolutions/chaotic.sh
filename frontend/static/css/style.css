@@ -7547,6 +7547,9 @@ body.theme-light .segmented-btn.active {
     field-sizing: content;
     max-height: 40vh;
 }
+.inbox-reply-gone { margin: 4px 0 0; font-size: 12px; color: var(--text-secondary); }
+.inbox-reply-gone:empty { display: none; }
+
 .inbox-reply-text:focus {
     outline: none;
     border-color: var(--accent-color);

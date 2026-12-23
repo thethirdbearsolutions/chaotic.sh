@@ -33,7 +33,7 @@ import { getInboxEntries, setInboxEntries, setCurrentTeam, setCurrentView } from
 import { initEventDelegation } from './event-delegation.js';
 import {
     renderInbox, loadInbox, resetInboxLocalState, collapseInboxExpand, recordInboxEvent,
-    inboxRowHeadline, inboxRowExcerpt,
+    archiveInboxEntry, inboxRowHeadline, inboxRowExcerpt,
 } from './inbox.js';
 
 const MENTION = {
@@ -180,6 +180,61 @@ describe('replying from a mention', () => {
         expect(box()).not.toBeNull();
     });
 
+    it('a refresh held while typing runs once the reply is sent, without a focusout', async () => {
+        open();
+        type('Eastern');
+        await loadInbox({ background: true });
+        expect(api.getInbox).not.toHaveBeenCalled();
+        press(box(), 'Enter', { ctrlKey: true });
+        await settle();
+        expect(api.getInbox).toHaveBeenCalledTimes(1);
+    });
+
+    it('answered elsewhere while typing: says so and sends nothing', async () => {
+        open();
+        type('Eastern');
+        recordInboxEvent('archived', { id: 'm-1' });
+        expect(document.querySelector('.inbox-reply-gone').textContent).toContain('Already answered');
+        expect(box().value).toBe('Eastern');
+        type('Eastern!');
+        click(button());
+        await settle();
+        expect(api.replyInbox).not.toHaveBeenCalled();
+        expect(Object.keys(localStorage).filter(k => k.includes('m-1'))).toEqual([]);
+    });
+
+    it('does not say a reply failed when its answer is lost but the entry was archived', async () => {
+        let fail;
+        api.replyInbox.mockReturnValueOnce(new Promise((_, no) => { fail = no; }));
+        open();
+        type('Eastern');
+        click(button());
+        recordInboxEvent('archived', { id: 'm-1' });
+        fail(new Error('offline'));
+        await settle();
+        expect(showApiError).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining('most likely posted'), 'info');
+        expect(rows()).toEqual(['m-2']);
+    });
+
+    it('says so when the server refuses a second answer', async () => {
+        api.replyInbox.mockRejectedValueOnce(Object.assign(new Error('This was already answered'), { status: 409 }));
+        open();
+        type('Eastern');
+        click(button());
+        await settle();
+        expect(showApiError).toHaveBeenCalled();
+        expect(box().value).toBe('Eastern');
+    });
+
+    it('forgets what was typed once the entry is archived', async () => {
+        open();
+        type('Half');
+        expect(Object.keys(localStorage).some(k => k.includes('m-1'))).toBe(true);
+        await archiveInboxEntry('m-1');
+        expect(Object.keys(localStorage).some(k => k.includes('m-1'))).toBe(false);
+    });
+
     it('is not offered once the entry is settled, or without the action', () => {
         open();
         recordInboxEvent('resolved', { ids: ['m-1'] });
@@ -200,6 +255,10 @@ describe('what a row says', () => {
     it('a mention: the ticket, then who said what', () => {
         expect(line(MENTION)).toEqual(['Weekly report', 'Wren: which timezone should it use?']);
         expect(line({ ...MENTION, body: '@ada' })).toEqual(['Weekly report', 'Wren: @ada']);
+    });
+
+    it('cuts a long comment, which is part of the row button\'s name', () => {
+        expect(inboxRowExcerpt({ ...MENTION, body: 'word '.repeat(800) }).length).toBeLessThan(250);
     });
 
     it('a mention on a document: the document, once', () => {

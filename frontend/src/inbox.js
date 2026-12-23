@@ -314,6 +314,7 @@ export function recordInboxEvent(type, data) {
     if (type === 'archived') {
         if (!archivedLocally.has(data.id)) archivedLocally.set(data.id, null);
         confirmArchived(data.id);
+        noteArchivedElsewhere(data.id);
     } else if (type === 'read') {
         confirmRead(data.id);
     }
@@ -749,6 +750,7 @@ export async function archiveInboxEntry(entryId, { onServer = false } = {}) {
     try {
         await api.archiveInbox(entryId);
         confirmArchived(entryId);
+        setReplyDraft(entryId, null); // it never comes back to be answered
     } catch (e) {
         // Not archived after all: let the next fetch show it again.
         archivedLocally.delete(entryId);
@@ -1692,12 +1694,40 @@ function renderReplyBox(entry) {
     const where = entry.issue_identifier || entry.document_title || 'the ticket';
     const id = `inbox-reply-${entry.id}`;
     const busy = replyInFlight.has(entry.id);
+    const gone = !busy && archivedLocally.has(entry.id);
     return `
         <div class="inbox-reply">
             <label class="sr-only" for="${escapeAttr(id)}">Reply on ${escapeHtml(where)}</label>
             <textarea class="inbox-reply-text" id="${escapeAttr(id)}" rows="2" data-entry-id="${escapeAttr(entry.id)}"
                 placeholder="${escapeAttr(entry.source_user_name ? `Reply to ${entry.source_user_name}` : 'Reply')}"${busy ? ' readonly' : ''}>${escapeHtml(replyDraft(entry.id))}</textarea>
+            <p class="inbox-reply-gone" role="status">${gone ? REPLY_GONE : ''}</p>
         </div>`;
+}
+
+const REPLY_GONE = 'Already answered or archived on another device or tab. Open it to add more.';
+
+/**
+ * An `archived` event for an entry whose reply is being typed (CHT-2393):
+ * the row stays under the reader's hands, but says so and stops sending.
+ * While our own reply is on its way the event is most likely its echo.
+ */
+function noteArchivedElsewhere(entryId) {
+    if (replyInFlight.has(entryId)) return;
+    setReplyDraft(entryId, null);
+    replyKeys.delete(entryId);
+    const row = inboxRowById(entryId);
+    const note = row?.querySelector('.inbox-reply-gone');
+    if (!note) return;
+    note.textContent = REPLY_GONE;
+    row.querySelector('[data-action="reply-inbox-entry"]')?.setAttribute('aria-disabled', 'true');
+}
+
+/** Run the refresh that waited while a reply was typed, once nobody types. */
+function runHeldRefresh() {
+    if (!refreshHeldByReply || isTypingReply()) return;
+    refreshHeldByReply = false;
+    if (getCurrentView() === 'inbox') loadInbox({ background: true });
+    else surface.reload?.();
 }
 
 function setReplyBusy(entryId, busy) {
@@ -1721,7 +1751,7 @@ function setReplyBusy(entryId, busy) {
  * so the row leaves once it answers. On a failure the row and the text stay.
  */
 export async function replyToInboxEntry(entryId) {
-    if (replyInFlight.has(entryId)) return false;
+    if (replyInFlight.has(entryId) || archivedLocally.has(entryId)) return false;
     const entry = getInboxEntries().find(e => e.id === entryId);
     if (!entry || !canReply(entry)) return false;
     const box = inboxRowById(entryId)?.querySelector('.inbox-reply-text');
@@ -1745,6 +1775,17 @@ export async function replyToInboxEntry(entryId) {
         replyInFlight.delete(entryId);
         setReplyBusy(entryId, false);
         flushSettledAfterOwnActions();
+        if (!e?.status && archivedLocally.has(entryId)) {
+            // No answer, but the entry was archived meanwhile, as posting
+            // the reply does: do not say that it failed.
+            setReplyDraft(entryId, null);
+            replyKeys.delete(entryId);
+            showToast(`The connection dropped, but your reply on ${where} was most likely posted. Check there.`, 'info');
+            archiveInboxEntry(entryId, { onServer: true });
+            runHeldRefresh();
+            return false;
+        }
+        if (e?.status === 409 && archivedLocally.has(entryId)) noteArchivedElsewhere(entryId);
         showApiError(`reply on ${where}`, e);
         return false;
     }
@@ -1755,6 +1796,8 @@ export async function replyToInboxEntry(entryId) {
     showToast(`Replied on ${where}.`, 'success');
     showMentionWarnings(result);
     archiveInboxEntry(entryId, { onServer: true });
+    // Removing the box is no focusout in every browser.
+    runHeldRefresh();
     return true;
 }
 
@@ -1774,6 +1817,14 @@ export function inboxRowHeadline(entry) {
 
 /** The muted line beside or under the headline: who, and what they said. */
 export function inboxRowExcerpt(entry) {
+    const text = rowExcerpt(entry);
+    // It is part of the row button's name, so CSS alone must not cut it.
+    return text.length > EXCERPT_CHARS ? `${text.slice(0, EXCERPT_CHARS).trimEnd()}…` : text;
+}
+
+const EXCERPT_CHARS = 240;
+
+function rowExcerpt(entry) {
     const headline = inboxRowHeadline(entry);
     let text = entry.body ? stripMarkdown(entry.body) : '';
     // Headed by its stored title, which already names whoever did it.
@@ -2169,7 +2220,7 @@ if (typeof document !== 'undefined') {
     const replyBox = (e) => (e.target?.classList?.contains('inbox-reply-text') ? e.target : null);
     document.addEventListener('input', (e) => {
         const box = replyBox(e);
-        if (box) setReplyDraft(box.dataset.entryId, box.value);
+        if (box && !archivedLocally.has(box.dataset.entryId)) setReplyDraft(box.dataset.entryId, box.value);
     });
     document.addEventListener('keydown', (e) => {
         const box = replyBox(e);
@@ -2187,12 +2238,7 @@ if (typeof document !== 'undefined') {
     document.addEventListener('focusout', (e) => {
         if (!replyBox(e)) return;
         // After the click that took focus, so the redraw cannot swallow it.
-        setTimeout(() => {
-            if (!refreshHeldByReply || isTypingReply()) return;
-            refreshHeldByReply = false;
-            if (getCurrentView() === 'inbox') loadInbox({ background: true });
-            else surface.reload?.();
-        }, 300);
+        setTimeout(runHeldRefresh, 300);
     });
 }
 

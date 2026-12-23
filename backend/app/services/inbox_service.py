@@ -102,7 +102,10 @@ def _mention_body(content: str | None) -> str:
 
 
 # Markdown that means something only at the start of a line (reply_text).
-_BLOCK_START_RE = re.compile(r"(?:```|~~~|>|\||#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+# The last alternative is a rule: three or more of -, * or _ alone on a line.
+_BLOCK_START_RE = re.compile(
+    r"(?:```|~~~|>|<|\||#{1,6}\s|[-*+]\s|\d+[.)]\s|([-*_])(?:[ \t]*\1){2,}[ \t]*(?:\n|$))"
+)
 
 # How many settled ids a 'resolved' event names; ``count`` gives the total.
 _RESOLVED_IDS_CAP = 100
@@ -1203,7 +1206,7 @@ class InboxService:
         return entry.team_id in await self.current_team_ids(user_id)
 
     async def resolve_display_fields(
-        self, entries: list[OxydeInboxEntry],
+        self, entries: list[OxydeInboxEntry], *, confined_to: str | None = None,
     ) -> tuple[dict[str, "OxydeIssue"], dict[str, "OxydeDocument"]]:
         """The issues and documents a page of entries refers to, keyed by
         id, in two queries for the whole page (CHT-1399). The source user
@@ -1216,7 +1219,10 @@ class InboxService:
         ids are collected first and each set is fetched with one `id__in`
         filter; an empty set costs no query. This is the one place that
         decides what an inbox row may show about the things it points at,
-        so an access rule for those lookups belongs here, not in the route.
+        so an access rule for those lookups belongs here, not in the route:
+        a reader ``confined_to`` one project (a project-scoped agent) is
+        told nothing of an issue or document that is not in it, such as one
+        moved away since the entry was written (CHT-2394).
         """
         from app.oxyde_models.document import OxydeDocument
         from app.oxyde_models.issue import OxydeIssue
@@ -1229,6 +1235,9 @@ class InboxService:
             {d.id: d for d in await OxydeDocument.objects.filter(id__in=document_ids).all()}
             if document_ids else {}
         )
+        if confined_to is not None:
+            issues = {k: i for k, i in issues.items() if i.project_id == confined_to}
+            documents = {k: d for k, d in documents.items() if d.project_id == confined_to}
         return issues, documents
 
     async def rituals_by_id(self, entries: list[OxydeInboxEntry]) -> dict:
