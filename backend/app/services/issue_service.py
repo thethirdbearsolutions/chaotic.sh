@@ -395,16 +395,21 @@ class IssueService:
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if not project:
             return
-        if issue.estimate is not None:
-            points = issue.estimate
-        elif project.unestimated_handling == UnestimatedHandling.DEFAULT_ONE_POINT:
-            points = 1
-        else:
-            raise EstimateRequiredError(
-                f"Issue {issue.identifier} must be estimated before it can be completed. "
-                f"Project '{project.name}' requires estimates on completion."
-            )
+        points = self._points_to_close(issue, issue.estimate, project)
         await sprint_gate.charge(issue, project, points, user_id)
+
+    @staticmethod
+    def _points_to_close(issue, estimate: int | None, project: OxydeProject) -> int:
+        """What closing the ticket with `estimate` costs. Refused when it
+        has none and the project wants one."""
+        if estimate is not None:
+            return estimate
+        if project.unestimated_handling == UnestimatedHandling.DEFAULT_ONE_POINT:
+            return 1
+        raise EstimateRequiredError(
+            f"Issue {issue.identifier} must be estimated before it can be completed. "
+            f"Project '{project.name}' requires estimates on completion."
+        )
 
     @staticmethod
     async def _is_agent(user_id: str | None) -> bool:
@@ -887,6 +892,10 @@ class IssueService:
                 raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)
 
         await self._file_under_an_epic(change, project)
+        if project:
+            # The charge refuses this too, but by then people have been
+            # asked to approve a close that cannot happen (CHT-2545).
+            self._points_to_close(issue, change.final("estimate"), project)
 
         # Closing a ticket nobody ever claimed must pass its
         # claim rituals first, the same way issue_start would
