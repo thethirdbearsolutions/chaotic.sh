@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from oxyde import execute_raw, IntegrityError
+from oxyde import execute_raw, IntegrityError, Q
 from app.db.transactions import atomic, take_writer_lock
 from oxyde.db.transaction import get_active_transaction
 
@@ -40,6 +40,7 @@ from app.enums import SprintStatus, UnestimatedHandling
 from app.enums import LimboType
 from app.enums import ApprovalMode, RitualTrigger
 from app.services import claim_review
+from app.services.issue_numbers import take_number
 from app.services.ritual_service import RitualService
 from app.schemas.issue import (
     IssueCreate,
@@ -1195,6 +1196,7 @@ class IssueService:
         (a write that raced the lapse adds one), the first of them did."""
         under_way = {activity_value(IssueStatus.IN_PROGRESS), activity_value(IssueStatus.IN_REVIEW)}
         held_by = stopped_with = issue.assignee_id
+        # raw: rowid breaks ties between activities of the same instant
         for row in await execute_raw(
             "SELECT activity_type, user_id, old_value, new_value FROM issue_activities WHERE issue_id = ? "
             "AND activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED') "
@@ -1317,6 +1319,7 @@ class IssueService:
         # issue's status change rolls back with it. `points_spent <=
         # budget` mirrors the fast-path boundary (block only once *over*
         # budget, so the ticket that crosses the line is still allowed).
+        # raw: the guard compares two columns
         won = await execute_raw(
             "UPDATE sprints SET points_spent = points_spent + ? "
             "WHERE id = ? AND (budget IS NULL OR points_spent <= budget) "
@@ -1619,6 +1622,7 @@ class IssueService:
         ):
             return None
         async with atomic():
+            # raw: the new status is a subquery on the children, checked and written at once
             rows = await execute_raw(
                 "UPDATE issues SET status = " + _DERIVED_EPIC_STATUS_SQL + ", updated_at = ? "
                 "WHERE id = ? AND status = ? AND status_pinned = 0 "
@@ -1710,38 +1714,9 @@ class IssueService:
         except Exception:
             logger.exception("Failed to settle children-closed entries for issue=%s", issue_id)
 
-    async def _allocate_issue_number(self, project_id: str, project_key: str) -> int:
-        """Take the next issue number for a project, inside the create's
-        transaction.
-
-        Past every number the project has handed out: its counter
-        (projects.issue_count, a high-water mark that a delete never
-        lowers, so a deleted ticket's identifier is never reused,
-        CHT-2181), every issue with the key, every old identifier with it
-        (CHT-2106), and the counter of every other project with the same
-        key: identifiers are unique across teams, and two teams can each
-        have a project keyed ENG, so one team's deleted ENG-7 must not
-        come back in the other's. One UPDATE reads and bumps the counter, so it takes
-        SQLite's write lock and concurrent creates get distinct numbers
-        instead of racing on the identifier's unique index (CHT-2325).
-        A create that fails rolls the counter back with it.
-        """
-        like = f"{project_key}-%"
-        rows = await execute_raw(
-            "UPDATE projects SET issue_count = MAX("
-            "COALESCE(issue_count, 0), "
-            "(SELECT COALESCE(MAX(number), 0) FROM issues WHERE identifier LIKE ?), "
-            "(SELECT COALESCE(MAX(number), 0) FROM issue_aliases WHERE identifier LIKE ?), "
-            "(SELECT COALESCE(MAX(issue_count), 0) FROM projects WHERE key = ?)"
-            ") + 1 WHERE id = ? RETURNING issue_count",
-            [like, like, project_key, project_id],
-        )
-        return rows[0]["issue_count"]
-
     @staticmethod
     async def _label_ids_of(issue_id: str) -> list[str]:
-        rows = await execute_raw("SELECT label_id FROM issue_labels WHERE issue_id = ?", [issue_id])
-        return [r["label_id"] for r in rows]
+        return await OxydeIssueLabel.objects.filter(issue_id=issue_id).values_list("label_id", flat=True).all()
 
     @staticmethod
     async def _never_ready_among(project, label_ids: list[str]) -> list[str]:
@@ -1761,13 +1736,13 @@ class IssueService:
         ``claimed_at`` outlives the claim, so it would let anyone restart a
         ticket that was started once and put back."""
         if issue.status == IssueStatus.IN_REVIEW:
-            rows = await execute_raw(
-                "SELECT old_value FROM issue_activities WHERE issue_id = ? AND activity_type = 'STATUS_CHANGED' "
-                "ORDER BY created_at DESC LIMIT 1", [issue.id],
-            )
-            return bool(rows) and rows[0]["old_value"] == activity_value(IssueStatus.IN_PROGRESS)
+            last_move = await OxydeIssueActivity.objects.filter(
+                issue_id=issue.id, activity_type=ActivityType.STATUS_CHANGED,
+            ).order_by("-created_at").first()
+            return last_move is not None and last_move.old_value == activity_value(IssueStatus.IN_PROGRESS)
         if user_id is None or issue.assignee_id != user_id:
             return False
+        # raw: the lapsed-claim rule is a subquery on the ticket's history
         return bool(await execute_raw(
             f"SELECT 1 FROM issues i WHERE i.id = ? AND i.status = 'TODO' AND {_LEASE_LAPSED}", [issue.id],
         ))
@@ -1860,7 +1835,7 @@ class IssueService:
         for attempt in range(max_retries):
             try:
                 async with atomic():
-                    issue_number = await self._allocate_issue_number(project_id, project_key)
+                    issue_number = await take_number(project_id, project_key)
                     identifier = f"{project_key}-{issue_number}"
                     if issue_in.parent_id:
                         # The API checked the parent's project before this
@@ -1957,6 +1932,7 @@ class IssueService:
         would skip (CHT-1805). See ``identifier_lookup_sql`` for what the
         statement does inside."""
         ident = identifier.upper()
+        # raw: a UNION of tickets and their old identifiers, with joins
         rows = await execute_raw(
             identifier_lookup_sql(scope_clause), [*scope_params, ident, ident, *scope_params],
         )
@@ -2063,6 +2039,7 @@ class IssueService:
             # but it is a decision: the ticket is theirs on purpose now, and
             # the history has to say so (CHT-2010).
             kept = update_data.get("assignee_id")
+            # raw: the lapsed-claim rule is a subquery on the ticket's history
             if (
                 kept and kept == issue.assignee_id and issue.status == IssueStatus.TODO
                 and update_data.get("status", issue.status) == IssueStatus.TODO
@@ -2355,14 +2332,12 @@ class IssueService:
                     # the owner's re-claim writes A -> A and leaves the
                     # value a rival read in place; the assignee alone
                     # would let the rival's stale claim overwrite the
-                    # owner's fresh lease. Raw SQL, like
-                    # _release_expired_lease: the check and the write are
+                    # owner's fresh lease. The check and the write are
                     # one guarded UPDATE.
-                    claimed = await execute_raw(
-                        "UPDATE issues SET assignee_id = ? WHERE id = ? AND assignee_id IS ? "
-                        "AND (lease_expires_at IS NULL OR lease_expires_at < ?) RETURNING id",
-                        [user_id, issue.id, old_assignee_id, now],
-                    )
+                    claimed = await OxydeIssue.objects.filter(
+                        Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lt=now),
+                        id=issue.id, assignee_id=old_assignee_id,
+                    ).update(assignee_id=user_id)
                 if not claimed:
                     current = await OxydeIssue.objects.get_or_none(id=issue.id)
                     raise IssueAlreadyClaimedError(
@@ -2718,6 +2693,7 @@ class IssueService:
             )
             params.extend([ActivityType.COMMENTED.name, addressed_to])
         params.extend([limit, skip])
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             "SELECT ia.* FROM issue_activities ia "
             "JOIN issues i ON ia.issue_id = i.id "
@@ -2745,6 +2721,7 @@ class IssueService:
         Returns list of (comment, issue) tuples so the caller can
         access issue.identifier and issue.title.
         """
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             "SELECT ic.id, ic.issue_id FROM issue_comments ic "
             "JOIN issues i ON ic.issue_id = i.id "
@@ -3032,6 +3009,7 @@ class IssueService:
         sql = f"SELECT i.id {from_clause} WHERE {where_clause} {order_clause} LIMIT ? OFFSET ?"
         params.extend([limit, skip])
 
+        # raw: built from the caller's filters, with joins and a cursor
         rows = await execute_raw(sql, params)
         if not rows:
             return []
@@ -3090,29 +3068,27 @@ class IssueService:
 
         now = datetime.now(timezone.utc)
         if project_id:
-            rows = await execute_raw(
-                "SELECT id FROM issues WHERE project_id = ? AND status = 'IN_PROGRESS' "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? LIMIT ?",
-                [project_id, now, scan_limit],
-            )
+            expired = await OxydeIssue.objects.filter(
+                project_id=project_id, status=IssueStatus.IN_PROGRESS, lease_expires_at__lt=now,
+            ).limit(scan_limit).values_list("id", flat=True).all()
         else:
+            # raw: a join, and the ORM knows no relation between these tables
             rows = await execute_raw(
                 "SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
                 "WHERE p.team_id = ? AND i.status = 'IN_PROGRESS' "
                 "AND i.lease_expires_at IS NOT NULL AND i.lease_expires_at < ? LIMIT ?",
                 [team_id, now, scan_limit],
             )
-        if not rows:
-            return []
+            expired = [row["id"] for row in rows]
 
         released = []
-        for row in rows:
+        for issue_id in expired:
             # Re-fetch under a fresh read: a heartbeat or reassignment may
             # have landed between the scan above and here; the CAS inside
             # _release_expired_lease is the real serializer either way
             # (a CAS-lost row returns None and is simply not ours to
             # report -- whoever won already emitted the activity).
-            issue = await self.get_by_id(row["id"])
+            issue = await self.get_by_id(issue_id)
             if (
                 issue is None
                 or issue.status != IssueStatus.IN_PROGRESS
@@ -3177,24 +3153,17 @@ class IssueService:
         keep_owner = issue.assignee_id is None or await self._can_hold(issue.assignee_id, issue.project_id)
 
         async with atomic():
-            # Raw SQL rather than the ORM filter: the expiry comparison
-            # must live inside the guarded UPDATE itself. RETURNING gives us the row count (SQLite >= 3.35,
-            # already required by this codebase's Python floor). The
-            # datetime param serializes exactly like the scan query in
-            # release_expired_leases, which is proven against stored rows.
-            # Also conditional on the assignee read: the activity is
+            # The expiry comparison must live inside the guarded UPDATE
+            # itself. It is also conditional on the assignee read: the activity is
             # credited to the holder whose lease lapsed, and keep_owner was
             # decided for that holder. A reassignment in between makes this
             # match nothing, and the next read releases it afresh.
             old_assignee_id = issue.assignee_id
-            won = await execute_raw(
-                "UPDATE issues SET status = 'TODO', "
-                + ("" if keep_owner else "assignee_id = NULL, ")
-                + "lease_expires_at = NULL, updated_at = ? "
-                "WHERE id = ? AND status = 'IN_PROGRESS' AND assignee_id IS ? "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
-                "RETURNING id",
-                [now, issue.id, old_assignee_id, now],
+            won = await OxydeIssue.objects.filter(
+                id=issue.id, status=IssueStatus.IN_PROGRESS, assignee_id=old_assignee_id, lease_expires_at__lt=now,
+            ).update(
+                status=IssueStatus.TODO, lease_expires_at=None, updated_at=now,
+                assignee_id=old_assignee_id if keep_owner else None,
             )
             if not won:
                 return None
@@ -3317,6 +3286,7 @@ class IssueService:
         where_clause = " AND ".join(conditions)
         sql = f"SELECT i.id {from_clause} WHERE {where_clause}"
 
+        # raw: built from the project's rules, with NOT EXISTS on what blocks a ticket
         rows = await execute_raw(sql, params)
         if not rows:
             return []
@@ -3358,42 +3328,24 @@ class IssueService:
         sort_by: str | None = None, order: str | None = None,
     ) -> list[OxydeIssue]:
         """List issues for a sprint."""
-        conditions = ["i.sprint_id = ?"]
-        params = [sprint_id]
-
+        query = OxydeIssue.objects.filter(sprint_id=sprint_id)
         if issue_type:
-            type_val = issue_type.name
-            conditions.append("i.issue_type = ?")
-            params.append(type_val)
+            query = query.filter(issue_type=issue_type)
 
-        where_clause = " AND ".join(conditions)
         needs_shuffle = sort_by == "random"
         python_sort_key = _SORT_PYTHON_KEYS.get(sort_by)
         if needs_shuffle or python_sort_key:
-            order_clause = "ORDER BY i.created_at DESC"
+            order_by = "-created_at"
         else:
-            sort_field = _SORT_SQL_FIELDS.get(sort_by, "i.created_at")
-            direction = "ASC" if order == "asc" else "DESC"
-            order_clause = f"ORDER BY {sort_field} {direction}"
-
-        rows = await execute_raw(
-            f"SELECT i.id FROM issues i WHERE {where_clause} {order_clause} LIMIT ? OFFSET ?",
-            params + [limit, skip],
-        )
-        if not rows:
-            return []
-
-        issue_ids = [r["id"] for r in rows]
-        issues = await OxydeIssue.objects.filter(id__in=issue_ids).join("creator").prefetch("labels").all()
+            column = _SORT_SQL_FIELDS.get(sort_by, "i.created_at").removeprefix("i.")
+            order_by = column if order == "asc" else f"-{column}"
+        issues = await query.join("creator").prefetch("labels").order_by(order_by).offset(skip).limit(limit).all()
 
         if needs_shuffle:
             random.shuffle(issues)
         elif python_sort_key:
             reverse = order != "asc"
             issues.sort(key=python_sort_key, reverse=reverse)
-        else:
-            id_order = {iid: idx for idx, iid in enumerate(issue_ids)}
-            issues.sort(key=lambda i: id_order.get(i.id, 0))
 
         return issues
 
@@ -3446,6 +3398,7 @@ class IssueService:
             direction = "ASC" if order == "asc" else "DESC"
             order_clause = f"ORDER BY {sort_field} {direction}"
 
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             f"SELECT i.id {from_clause} WHERE {where_clause} {order_clause} LIMIT ? OFFSET ?",
             params + [limit, skip],
@@ -3511,6 +3464,7 @@ class IssueService:
             params.append(status.upper())
 
         where_clause = " AND ".join(conditions)
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             f"SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
             f"WHERE {where_clause} ORDER BY i.updated_at DESC LIMIT ? OFFSET ?",
@@ -3616,6 +3570,7 @@ class IssueService:
         for i in range(0, len(comment_ids), 500):
             chunk = comment_ids[i:i + 500]
             marks = ",".join("?" * len(chunk))
+            # raw: a join, and the ORM knows no relation between these tables
             rows = await execute_raw(
                 "SELECT r.comment_id, u.id, u.name FROM issue_comment_recipients r"
                 " JOIN users u ON u.id = r.user_id"
@@ -3711,6 +3666,7 @@ class IssueService:
             where += " AND created_at >= ?"
             params.append(since)
         order = "created_at DESC, id DESC" if newest else "created_at, id"
+        # raw: a cursor that compares two columns at once
         rows = await execute_raw(
             f"SELECT id FROM issue_comments WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
             [*params, limit, skip],
@@ -3815,13 +3771,12 @@ class IssueService:
         runs under the database-wide writer lock (every other writer
         waits behind it), so the walk must not cost a round trip per
         node."""
-        rows = await execute_raw(
-            "SELECT issue_id, related_issue_id FROM issue_relations WHERE relation_type = ?",
-            [IssueRelationType.BLOCKS.name],
-        )
+        edges = await OxydeIssueRelation.objects.filter(
+            relation_type=IssueRelationType.BLOCKS,
+        ).values_list("issue_id", "related_issue_id").all()
         blocks: dict[str, list[str]] = {}
-        for row in rows:
-            blocks.setdefault(row["issue_id"], []).append(row["related_issue_id"])
+        for blocker, blocked in edges:
+            blocks.setdefault(blocker, []).append(blocked)
         frontier = [related_issue_id]
         visited: set[str] = set()
         while frontier:
@@ -3983,17 +3938,12 @@ class IssueService:
             return []
 
         # Look up source issue's identifier and team
-        rows = await execute_raw(
-            "SELECT i.identifier, p.team_id FROM issues i "
-            "JOIN projects p ON i.project_id = p.id WHERE i.id = ?",
-            [issue_id],
-        )
-        if not rows:
+        source = await OxydeIssue.objects.get_or_none(id=issue_id)
+        source_project = source and await OxydeProject.objects.get_or_none(id=source.project_id)
+        if not source_project:
             return []
-        source_identifier = rows[0]["identifier"]
-        source_team_id = rows[0]["team_id"]
 
-        identifiers.discard(source_identifier)
+        identifiers.discard(source.identifier)
         if not identifiers:
             return []
         identifiers = set(list(identifiers)[:50])
@@ -4001,7 +3951,8 @@ class IssueService:
         # Batch lookup: resolve identifiers to issues in same team
         placeholders = ",".join("?" for _ in identifiers)
         confine = " AND i.project_id = ?" if project_id else ""
-        scope = [source_team_id] + ([project_id] if project_id else [])
+        scope = [source_project.team_id] + ([project_id] if project_id else [])
+        # raw: a UNION of tickets and their old identifiers, with joins
         target_rows = await execute_raw(
             f"SELECT i.id, i.identifier FROM issues i "
             f"JOIN projects p ON i.project_id = p.id "
@@ -4020,16 +3971,12 @@ class IssueService:
         target_ids = list(targets.values())
 
         # Batch check existing relations
-        placeholders_t = ",".join("?" for _ in target_ids)
-        existing_rows = await execute_raw(
-            f"SELECT issue_id, related_issue_id FROM issue_relations WHERE "
-            f"(issue_id = ? AND related_issue_id IN ({placeholders_t})) OR "
-            f"(related_issue_id = ? AND issue_id IN ({placeholders_t}))",
-            [issue_id] + target_ids + [issue_id] + target_ids,
-        )
-        existing_pairs = set()
-        for row in existing_rows:
-            existing_pairs.add(frozenset((row["issue_id"], row["related_issue_id"])))
+        existing_pairs = {
+            frozenset(pair) for pair in await OxydeIssueRelation.objects.filter(
+                Q(issue_id=issue_id, related_issue_id__in=target_ids)
+                | Q(related_issue_id=issue_id, issue_id__in=target_ids)
+            ).values_list("issue_id", "related_issue_id").all()
+        }
 
         created = []
         async with atomic():
@@ -4058,38 +4005,24 @@ class IssueService:
         ``project_id`` (with ``team_id``) keeps only relations whose other
         issue is in that project: the viewer's, when it is a project-scoped
         agent (CHT-1780)."""
-        # Outgoing relations
-        if team_id is not None:
-            confine = " AND i.project_id = ?" if project_id else ""
-            extra = [project_id] if project_id else []
-            outgoing_rows = await execute_raw(
+        async def with_other_issue(ours: str, other: str) -> list[dict]:
+            where, params = f"ir.{ours} = ?", [issue_id]
+            if team_id is not None:
+                where += " AND p.team_id = ?"
+                params.append(team_id)
+                if project_id:
+                    where += " AND i.project_id = ?"
+                    params.append(project_id)
+            # raw: a join, and the ORM knows no relation between these tables
+            return await execute_raw(
                 "SELECT ir.*, i.identifier as rel_identifier, i.title as rel_title, i.status as rel_status "
-                "FROM issue_relations ir JOIN issues i ON ir.related_issue_id = i.id "
-                "JOIN projects p ON i.project_id = p.id "
-                "WHERE ir.issue_id = ? AND p.team_id = ?" + confine,
-                [issue_id, team_id] + extra,
-            )
-            incoming_rows = await execute_raw(
-                "SELECT ir.*, i.identifier as rel_identifier, i.title as rel_title, i.status as rel_status "
-                "FROM issue_relations ir JOIN issues i ON ir.issue_id = i.id "
-                "JOIN projects p ON i.project_id = p.id "
-                "WHERE ir.related_issue_id = ? AND p.team_id = ?" + confine,
-                [issue_id, team_id] + extra,
-            )
-        else:
-            outgoing_rows = await execute_raw(
-                "SELECT ir.*, i.identifier as rel_identifier, i.title as rel_title, i.status as rel_status "
-                "FROM issue_relations ir JOIN issues i ON ir.related_issue_id = i.id "
-                "WHERE ir.issue_id = ?",
-                [issue_id],
-            )
-            incoming_rows = await execute_raw(
-                "SELECT ir.*, i.identifier as rel_identifier, i.title as rel_title, i.status as rel_status "
-                "FROM issue_relations ir JOIN issues i ON ir.issue_id = i.id "
-                "WHERE ir.related_issue_id = ?",
-                [issue_id],
+                f"FROM issue_relations ir JOIN issues i ON ir.{other} = i.id "
+                f"JOIN projects p ON i.project_id = p.id WHERE {where}",
+                params,
             )
 
+        outgoing_rows = await with_other_issue("issue_id", "related_issue_id")
+        incoming_rows = await with_other_issue("related_issue_id", "issue_id")
         relations = []
 
         for row in outgoing_rows:

@@ -888,6 +888,7 @@ class _Compiler:
         project_ids = [p.id for p in await self._team_projects()]
         if not idents or not project_ids:
             return {}
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             f"SELECT a.identifier AS identifier, a.issue_id AS issue_id FROM issue_aliases a "
             f"JOIN issues i ON a.issue_id = i.id "
@@ -979,6 +980,7 @@ class _Compiler:
         if not project_ids:
             return []
         marks = ",".join("?" for _ in project_ids)
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             "SELECT r.issue_id AS a, r.related_issue_id AS b FROM issue_relations r "
             "JOIN issues ia ON ia.id = r.issue_id JOIN issues ib ON ib.id = r.related_issue_id "

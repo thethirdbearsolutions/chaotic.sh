@@ -450,6 +450,7 @@ class AttachmentService:
     @staticmethod
     async def project_usage(project_id: str) -> int:
         """Bytes the project's attachments take, counted per row."""
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             "SELECT COALESCE(SUM(a.size), 0) AS used FROM attachments a "
             "JOIN issues i ON i.id = a.issue_id WHERE i.project_id = ?",
@@ -487,6 +488,7 @@ class AttachmentService:
     @staticmethod
     async def project_totals(project_id: str) -> tuple[int, int, int, int]:
         """(files, bytes, files on closed tickets, bytes on closed tickets)."""
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             f"SELECT COUNT(*) AS n, COALESCE(SUM(a.size), 0) AS used, COALESCE(SUM({_CLOSED}), 0) AS closed, "
             f"COALESCE(SUM(CASE WHEN {_CLOSED} THEN a.size ELSE 0 END), 0) AS closed_used "
@@ -505,6 +507,7 @@ class AttachmentService:
         (None) all."""
         only = "" if closed is None else f"AND {'' if closed else 'NOT '}{_CLOSED} "
         order = {"size": "a.size DESC, a.created_at", "oldest": "a.created_at"}[sort]
+        # raw: a join, and the ORM knows no relation between these tables
         page = await execute_raw(
             "SELECT a.id FROM attachments a JOIN issues i ON i.id = a.issue_id "
             f"WHERE i.project_id = ? {only}ORDER BY {order}, a.id LIMIT ? OFFSET ?",
@@ -551,6 +554,7 @@ class AttachmentService:
 
     @staticmethod
     async def _closed_files(project_id: str, cutoff: str) -> list[dict]:
+        # raw: a join, and the ORM knows no relation between these tables
         return await execute_raw(
             "SELECT a.id, a.issue_id, a.size, a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id "
             f"WHERE {_LONG_CLOSED}",
@@ -575,6 +579,7 @@ class AttachmentService:
                 params.append(since)
             last = 0
             while True:
+                # raw: a join, and the ORM knows no relation between these tables
                 rows = await execute_raw(
                     f"SELECT t.rowid AS at, {body} AS body FROM {source.table} t {join} "
                     f"WHERE t.rowid > ? AND ({body}) LIKE '%/attachments/%' {where} ORDER BY t.rowid LIMIT {_LINK_BATCH}",
@@ -650,6 +655,7 @@ class AttachmentService:
             "project": "i.project_id = ?",
             "team": "i.project_id IN (SELECT id FROM projects WHERE team_id = ?)",
         }[key]
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             f"SELECT DISTINCT a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id WHERE {where}",
             [value],
@@ -661,11 +667,7 @@ class AttachmentService:
     @staticmethod
     async def _referenced(shas: list[str]) -> set[str]:
         """Those of ``shas`` some attachment row names."""
-        if not shas:
-            return set()
-        marks = ",".join("?" for _ in shas)
-        rows = await execute_raw(f"SELECT DISTINCT sha256 FROM attachments WHERE sha256 IN ({marks})", list(shas))
-        return {row["sha256"] for row in rows}
+        return set(await OxydeAttachment.objects.filter(sha256__in=list(shas)).values_list("sha256", flat=True).all())
 
     async def sweep_orphans(self, *, now: float | None = None) -> SweepResult:
         """Delete stale ``tmp/*.part`` files, and the blobs no row names

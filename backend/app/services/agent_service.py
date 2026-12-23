@@ -351,6 +351,7 @@ class AgentService:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         for i in range(0, len(ids), 500):
             chunk = ids[i:i + 500]
+            # raw: several aggregates over CASE in one GROUP BY
             rows = await execute_raw(
                 # Stored datetimes are naive UTC text (0006), so MAX orders them.
                 "SELECT principal_user_id AS id, MAX(COALESCE(last_used_at, created_at)) AS used, "

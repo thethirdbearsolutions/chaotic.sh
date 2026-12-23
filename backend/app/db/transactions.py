@@ -133,6 +133,7 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
                 # A write that changes nothing: BEGIN IMMEDIATE, which
                 # Oxyde cannot say.
                 with write_queue.busy_as_writer_busy():
+                    # raw: a write that changes nothing, to take SQLite's writer lock
                     await execute_raw("UPDATE users SET id = id WHERE 0")
             except BaseException as exc:
                 await self._inner.__aexit__(type(exc), exc, exc.__traceback__)

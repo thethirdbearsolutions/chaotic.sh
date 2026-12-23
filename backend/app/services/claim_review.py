@@ -50,6 +50,7 @@ async def _attestations(issue_ids, state: str) -> list[OxydeRitualAttestation]:
     ids, found = sorted({i for i in issue_ids if i}), []
     for start in range(0, len(ids), _CHUNK):
         chunk = ids[start:start + _CHUNK]
+        # raw: a join, and the ORM knows no relation between these tables
         rows = await execute_raw(
             f"SELECT a.id FROM {_FROM} WHERE a.issue_id IN ({', '.join('?' for _ in chunk)}) AND {state}", chunk,
         )
@@ -74,6 +75,7 @@ async def held_issue_ids(issue_ids) -> set[str]:
 
 async def holds_any(ritual_id: str) -> bool:
     """Whether a ticket not yet done is held by this ritual."""
+    # raw: a join, and the ORM knows no relation between these tables
     return bool(await execute_raw(
         f"SELECT 1 AS held FROM {_FROM} WHERE r.id = ? AND {_HELD} AND i.status <> 'DONE' LIMIT 1", [ritual_id],
     ))

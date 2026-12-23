@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 
 from oxyde import execute_raw
 
+from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.sprint import OxydeSprint
 from app.enums import ApprovalMode, IssueStatus, IssueType, SprintStatus
 from app.schemas.epic import (
     AwaitingHuman,
@@ -124,17 +126,13 @@ async def epic_progress(
     if not project_ids:
         return EpicProgressResponse(epics=[], untracked=[], sprint_window=sprint_window)
 
-    projects = {
-        r["id"]: r["key"]
-        for r in await execute_raw(
-            f"SELECT id, key FROM projects WHERE id IN ({_placeholders(project_ids)})", list(project_ids),
-        )
-    }
+    projects = dict(await OxydeProject.objects.filter(id__in=list(project_ids)).values_list("id", "key").all())
     project_ids = [p for p in project_ids if p in projects]
     if not project_ids:
         return EpicProgressResponse(epics=[], untracked=[], sprint_window=sprint_window)
 
     scope = _placeholders(project_ids)
+    # raw: a join, and the ORM knows no relation between these tables
     epic_rows = await execute_raw(
         "SELECT e.id, e.identifier, e.title, e.status, e.priority, e.project_id, e.estimate, e.status_pinned, "
         "e.number, e.updated_at, e.completed_at, e.assignee_id, "
@@ -146,6 +144,7 @@ async def epic_progress(
 
     # Counts by nearest epic, computed in SQL so the rows that cross into
     # Python are one per (epic, status), not one per issue (CHT-1922).
+    # raw: a recursive CTE
     count_rows = await execute_raw(
         _owner_cte(scope, f"project_id IN ({scope})")
         + "SELECT o.epic_id, i.project_id, i.status, "
@@ -160,6 +159,7 @@ async def epic_progress(
 
     # Each epic's nearest epic ancestor, so the list can nest sub-epics
     # under the goal they serve and roll their counts up (CHT-2095).
+    # raw: a recursive CTE
     parent_epic = {
         r["issue_id"]: r["epic_id"]
         for r in await execute_raw(
@@ -170,29 +170,26 @@ async def epic_progress(
     }
 
     # Sprint windows: each project's most recent started sprints.
-    sprint_rows = await execute_raw(
-        "SELECT id, project_id, name, status, activated_at, closed_at, created_at FROM sprints "
-        f"WHERE project_id IN ({_placeholders(project_ids)}) AND status IN (?, ?) "
-        "ORDER BY activated_at DESC, created_at DESC",
-        [*project_ids, SprintStatus.ACTIVE.name, SprintStatus.COMPLETED.name],
-    )
-    window: dict[str, list[dict]] = defaultdict(list)
+    sprint_rows = await OxydeSprint.objects.filter(
+        project_id__in=project_ids, status__in=[SprintStatus.ACTIVE, SprintStatus.COMPLETED],
+    ).order_by("-activated_at", "-created_at").all()
+    window: dict[str, list[OxydeSprint]] = defaultdict(list)
     active: dict[str, str] = {}
     for s in sprint_rows:
-        is_active = s["status"] in (SprintStatus.ACTIVE.name, SprintStatus.ACTIVE.value)
+        is_active = s.status == SprintStatus.ACTIVE
         if is_active:
-            active[s["project_id"]] = s["id"]
-        if len(window[s["project_id"]]) < sprint_window or is_active:
-            window[s["project_id"]].append(s)
+            active[s.project_id] = s.id
+        if len(window[s.project_id]) < sprint_window or is_active:
+            window[s.project_id].append(s)
     for pid in window:
         # Oldest first; an active sprint is always last.
         # Migration 0016 nulled activated_at on sprints that ran before
         # it; those fall back to when they were made.
         window[pid].sort(key=lambda s: (
-            s["id"] == active.get(pid), _when(s["activated_at"] or s["created_at"]), _when(s["created_at"]),
+            s.id == active.get(pid), _when(s.activated_at or s.created_at), _when(s.created_at),
         ))
         window[pid] = window[pid][-sprint_window:]
-    sprint_ids = [s["id"] for ss in window.values() for s in ss]
+    sprint_ids = [s.id for ss in window.values() for s in ss]
 
     # bucket -> sprint_id -> {issue_id: points}; bucket is an epic id, or
     # ("untracked", project_id). Keyed by issue, so a ticket closed,
@@ -200,6 +197,7 @@ async def epic_progress(
     # charged twice; progress was made once).
     closes: dict = defaultdict(lambda: defaultdict(dict))
     if sprint_ids:
+        # raw: a recursive CTE
         txns = await execute_raw(
             _owner_cte(
                 scope,
@@ -229,9 +227,9 @@ async def epic_progress(
         cells = ticks.get(bucket, {})
         return [
             SprintTick(
-                sprint_id=s["id"], name=s["name"], status=s["status"],
-                activated_at=s["activated_at"], closed_at=s["closed_at"],
-                closed=cells.get(s["id"], [0, 0])[0], points=cells.get(s["id"], [0, 0])[1],
+                sprint_id=s.id, name=s.name, status=s.status,
+                activated_at=s.activated_at, closed_at=s.closed_at,
+                closed=cells.get(s.id, [0, 0])[0], points=cells.get(s.id, [0, 0])[1],
             )
             for s in window.get(project_id, [])
         ]
@@ -319,6 +317,7 @@ async def _epic_now(scope: str, project_ids: list[str]):
     assignee = (
         "u.id AS assignee_id, u.name AS assignee_name, u.is_agent AS assignee_is_agent "
     )
+    # raw: a recursive CTE
     flight_rows = await execute_raw(
         _owner_cte(scope, f"project_id IN ({scope}) AND status IN ({_placeholders(_IN_FLIGHT)})")
         + "SELECT o.epic_id, i.identifier, i.title, i.status, i.updated_at, " + assignee
@@ -338,6 +337,7 @@ async def _epic_now(scope: str, project_ids: list[str]):
                 assignee=_person(r), updated_at=r["updated_at"],
             ))
 
+    # raw: a recursive CTE
     shipped_rows = await execute_raw(
         _owner_cte(
             scope,
@@ -379,6 +379,7 @@ async def _epic_now(scope: str, project_ids: list[str]):
         "AND NOT EXISTS (SELECT 1 FROM ritual_attestations a2 WHERE a2.ritual_id = b.ritual_id "
         "AND a2.issue_id = l.issue_id AND a2.approved_at IS NOT NULL)"
     )
+    # raw: a recursive CTE
     awaiting_rows = await execute_raw(
         _owner_cte(scope, f"project_id IN ({scope}) AND status NOT IN ({_placeholders(_CLOSED)})")
         + "SELECT p.ritual_name, p.approval_mode, p.since, i.identifier, i.title, i.project_id, "
@@ -428,6 +429,7 @@ async def epic_overview_rows(epic_id: str, project_id: str) -> list[OverviewTick
     """Every issue under ``epic_id`` in its project, each with its nearest
     epic and the sprint its latest close charged (CHT-2097)."""
     params = _subtree_params(epic_id, project_id)
+    # raw: a recursive CTE
     rows = await execute_raw(
         _subtree_cte()
         + "SELECT i.id, i.identifier, i.title, i.status, i.issue_type, i.estimate, i.parent_id, "
@@ -437,6 +439,7 @@ async def epic_overview_rows(epic_id: str, project_id: str) -> list[OverviewTick
     )
     # One read for every close in the tree; the latest per issue wins.
     closes: dict[str, tuple] = {}
+    # raw: a recursive CTE
     for t in await execute_raw(
         _subtree_cte()
         + "SELECT t.issue_id, t.sprint_id, t.sprint_name, t.created_at, t.id FROM budget_transactions t "
@@ -473,6 +476,7 @@ async def epic_overview_links(epic_id: str, project_id: str) -> list[dict]:
     """``(document_id, issue_id)`` for every document link on the epic or
     an issue under it, the epic's own first (CHT-2097). One query, so a
     large tree binds no list of ids."""
+    # raw: a recursive CTE
     return await execute_raw(
         _subtree_cte()
         + "SELECT l.document_id, l.issue_id FROM document_issues l "
@@ -485,6 +489,7 @@ async def epic_overview_links(epic_id: str, project_id: str) -> list[dict]:
 async def epic_overview_activity_ids(epic_id: str, project_id: str, skip: int, limit: int) -> list[str]:
     """One page of activity ids across the epic's tree, newest first, the
     id breaking ties so pages neither repeat nor skip a row (CHT-2097)."""
+    # raw: a recursive CTE
     rows = await execute_raw(
         _subtree_cte()
         + "SELECT a.id FROM issue_activities a "

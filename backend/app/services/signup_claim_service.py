@@ -371,6 +371,7 @@ async def user_references() -> list[tuple[str, str]]:
     """Every (table, column) that refers to a user: the schema's foreign
     keys to ``users`` (less ``IGNORED_FK_REFERENCES``) and
     ``NON_FK_REFERENCES``."""
+    # raw: reads the schema
     rows = await execute_raw(
         "SELECT m.name AS tbl, p.\"from\" AS col FROM sqlite_master m "
         "JOIN pragma_foreign_key_list(m.name) p "
@@ -389,6 +390,7 @@ async def holds_anything(user_id: str) -> bool:
     schema or the constants above, never from a request."""
     found = False
     for table, column in await user_references():
+        # raw: the table and column come from the schema, not from a model
         rows = await execute_raw(f'SELECT 1 AS hit FROM "{table}" WHERE "{column}" = ? LIMIT 1', [user_id])
         found = found or bool(rows)
     return found
