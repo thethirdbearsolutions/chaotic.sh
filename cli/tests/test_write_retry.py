@@ -317,6 +317,31 @@ class TestGatewayAnswers:
         assert not isinstance(exc.value, WriteOutcomeUnknown)
         assert exc.value.status_code == 409
 
+    @pytest.mark.parametrize("write", [
+        lambda c: c.close_sprint("s1"),
+        lambda c: c.attest_ritual("r1", "p1", "done"),
+    ])
+    def test_a_refusal_that_the_lost_attempt_may_have_caused_does_not_settle_it(self, http, write):
+        """The sprint is closed, or out of limbo, perhaps by the attempt
+        whose answer was lost: a server that kept no key for it says 400
+        (CHT-2548)."""
+        refused = {"detail": "Can only close an active sprint"}
+        http(_timeout(), Response(400, refused))
+        with pytest.raises(WriteOutcomeUnknown):
+            write(Client())
+
+        # The first attempt's own refusal, replayed; and one with nothing lost.
+        for outcomes in ([_timeout(), Response(400, refused, {"Idempotent-Replayed": "true"})], [Response(400, refused)]):
+            http(*outcomes)
+            with pytest.raises(APIError) as exc:
+                write(Client())
+            assert not isinstance(exc.value, WriteOutcomeUnknown)
+
+    def test_a_close_whose_answer_was_lost_is_answered_on_the_resend(self, http):
+        fake = http(_timeout(), Response(200, {"id": "s1"}, {"Idempotent-Replayed": "true"}))
+        assert Client().close_sprint("s1") == {"id": "s1"}
+        assert len(set(fake.keys())) == 1
+
 
 class TestDeadline:
     def test_every_attempt_and_wait_fits_in_the_deadline(self, http):
@@ -505,6 +530,10 @@ class TestIdempotentRoutes:
         ("POST", "/inbox/e1/read"),
         ("POST", "/rituals/r1/complete-issue/i1"),
         ("POST", "/rituals/r1/reject-issue/i1?x=1"),
+        ("POST", "/rituals/r1/attest?project_id=p1"),
+        ("POST", "/rituals/r1/attest-issue/i1"),
+        ("POST", "/sprints/s1/close"),
+        ("POST", "/documents/d1/comments"),
     ])
     def test_honoured(self, method, path):
         assert honours_idempotency_key(method, path)
