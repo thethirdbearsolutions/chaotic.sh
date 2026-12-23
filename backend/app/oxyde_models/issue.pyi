@@ -4246,6 +4246,7 @@ class OxydeTicketLimbo(Model):
     cleared_at: datetime | None
     cleared_by_id: str | None
     move_due: bool
+    for_close: bool
     objects: ClassVar["OxydeTicketLimboManager"]
 
 
@@ -4270,6 +4271,9 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         cleared_by_id__iexact: str | None = None,
         cleared_by_id__in: list[str] | None = None,
         cleared_by_id__isnull: bool | None = None,
+        for_close: bool | None = None,
+        for_close__in: list[bool] | None = None,
+        for_close__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -4338,6 +4342,9 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         cleared_by_id__iexact: str | None = None,
         cleared_by_id__in: list[str] | None = None,
         cleared_by_id__isnull: bool | None = None,
+        for_close: bool | None = None,
+        for_close__in: list[bool] | None = None,
+        for_close__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -4390,7 +4397,7 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["cleared_at", "-cleared_at", "cleared_by_id", "-cleared_by_id", "id", "-id", "issue_id", "-issue_id", "limbo_type", "-limbo_type", "move_due", "-move_due", "requested_at", "-requested_at", "requested_by_id", "-requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["cleared_at", "-cleared_at", "cleared_by_id", "-cleared_by_id", "for_close", "-for_close", "id", "-id", "issue_id", "-issue_id", "limbo_type", "-limbo_type", "move_due", "-move_due", "requested_at", "-requested_at", "requested_by_id", "-requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -4406,7 +4413,7 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["cleared_at", "cleared_by_id", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -4430,7 +4437,7 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["cleared_at", "cleared_by_id", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -4438,11 +4445,11 @@ class OxydeTicketLimboQuery(Query[OxydeTicketLimbo]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> "OxydeTicketLimboQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> "OxydeTicketLimboQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -4579,6 +4586,9 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         cleared_by_id__iexact: str | None = None,
         cleared_by_id__in: list[str] | None = None,
         cleared_by_id__isnull: bool | None = None,
+        for_close: bool | None = None,
+        for_close__in: list[bool] | None = None,
+        for_close__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -4647,6 +4657,9 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         cleared_by_id__iexact: str | None = None,
         cleared_by_id__in: list[str] | None = None,
         cleared_by_id__isnull: bool | None = None,
+        for_close: bool | None = None,
+        for_close__in: list[bool] | None = None,
+        for_close__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -4699,11 +4712,11 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> OxydeTicketLimboQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"]) -> OxydeTicketLimboQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> OxydeTicketLimboQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["cleared_at", "cleared_by_id", "for_close", "id", "issue_id", "limbo_type", "move_due", "requested_at", "requested_by_id"], flat: bool = False) -> OxydeTicketLimboQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -4856,6 +4869,7 @@ class OxydeTicketLimboManager(QueryManager[OxydeTicketLimbo]):
         using: str | None = None,
         cleared_at: datetime | None = None,
         cleared_by_id: str | None = None,
+        for_close: bool | None = None,
         id: str | None = None,
         issue_id: str | None = None,
         limbo_type: LimboType | None = None,

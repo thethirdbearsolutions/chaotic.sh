@@ -348,7 +348,8 @@ export function formatActivityText(activity, context = {}) {
         case 'intent_opened':
             return `Tried to ${intentVerb(activity.new_value)} it; waiting on rituals`;
         case 'intent_cleared':
-            return `No longer waiting on rituals to ${intentVerb(activity.new_value)}`;
+            // CHT-2517: started where a close was asked for says so in field_name.
+            return `No longer waiting on rituals to ${intentVerb(activity.new_value)}${activity.field_name ? ` (${escapeHtml(activity.field_name)})` : ''}`;
         case 'intent_canceled': {
             // The reason, when one was recorded, is in field_name (CHT-2193);
             // rows from before kept it in new_value in place of the type.

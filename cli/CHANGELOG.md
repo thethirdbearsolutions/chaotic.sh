@@ -76,6 +76,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `chaotic ritual force-clear --ticket` works again. It crashed on an import before asking anything (CHT-2578).
 - Every error from the MCP tools has an `error_code` now, as the command line's do. Both use the names the server's own API uses, such as `not_authenticated` and `label_not_found` (CHT-2536).
 - A label name that fits two labels, such as `Bug` and `bug`, is refused by every command, with both ids to choose from. Before, `issue create` took the first and `issue update` the last (CHT-2231).
 - Assigning by name (`issue create`, `issue update`, `issue assign`, `issue comment --assign-to`) picks the agent who can have the work when another of the same name is confined to a different project, and looks in the issue's own team, not the current one (CHT-2495).

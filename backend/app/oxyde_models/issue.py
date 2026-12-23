@@ -213,6 +213,9 @@ class OxydeTicketLimbo(Model):
     # the answer, cleared with the move or with the reason there was none.
     # Still set at startup, the server stopped in between (CHT-2537).
     move_due: bool = Field(default=False)
+    # A CLAIM asked for by trying to close a ticket nobody had claimed. Its
+    # answers start the ticket; the close still has to be asked for (CHT-2517).
+    for_close: bool = Field(default=False)
 
     class Meta:
         is_table = True

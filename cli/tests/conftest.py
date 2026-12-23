@@ -27,13 +27,14 @@ from click.testing import CliRunner
 _temp = tempfile.mkdtemp(prefix="chaotic-cli-tests-")  # one in each xdist worker
 _pid = os.getpid()  # not a fork's to remove
 atexit.register(lambda: os.getpid() == _pid and shutil.rmtree(_temp, ignore_errors=True))
-os.environ["HOME"] = os.path.join(_temp, "home")
-os.mkdir(os.environ["HOME"])
+_HOME = Path(_temp, "home")
+_HOME.mkdir()
+os.environ["HOME"] = str(_HOME)
 for _name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
     del os.environ[_name]
 
 # And no test reaches a server it did not start, here or in a Python it
-# runs (CHT-2413).
+# runs (CHT-2413), or writes the checkout's own .chaotic (CHT-2370).
 _GUARD_DIR = str(Path(__file__).parent / "network_guard")
 sys.path.insert(0, _GUARD_DIR)
 import network_guard  # noqa: E402
@@ -42,14 +43,23 @@ network_guard.install(os.path.join(_temp, "refused"))
 os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [_GUARD_DIR, os.environ.get("PYTHONPATH")]))
 
 
-def _refused() -> str:
-    """What the guard refused since this was last asked, or ''."""
+def _refused(server_down=False) -> str:
+    """What the guard refused since this was last asked, and what to do
+    about it, or ''. A server that is down is no excuse to write the
+    checkout."""
+    refused = [r for r in network_guard.take() if r["checkout"] or not server_down]
+    if not refused:
+        return ""
+    advice = [text for text, wanted in (
+        ("mock the call (CHT-2413)", any(not r["checkout"] for r in refused)),
+        ("run it in a temporary folder (CHT-2370)", any(r["checkout"] for r in refused)),
+    ) if wanted]
     return ", ".join(dict.fromkeys(
         r["what"]
         + (" in another process" if r["pid"] != os.getpid() else "")
         + (f" in thread {r['thread']}, which an earlier test may have left" if r["thread"] else "")
-        for r in network_guard.take()
-    ))
+        for r in refused
+    )) + ": " + " and ".join(advice)
 
 
 @pytest.fixture(autouse=True)
@@ -60,11 +70,11 @@ def _no_forgotten_mock(request):
     before = _refused()
     if before:
         pytest.fail(f"before this test, in a wider fixture, an import or a thread left running, "
-                    f"something tried to {before}: mock the call (CHT-2413)", pytrace=False)
+                    f"something tried to {before}", pytrace=False)
     yield
-    tried = _refused()
-    if tried and not request.node.get_closest_marker("server_down"):
-        pytest.fail(f"this test tried to {tried}: mock the call (CHT-2413)", pytrace=False)
+    tried = _refused(server_down=request.node.get_closest_marker("server_down"))
+    if tried:
+        pytest.fail(f"this test tried to {tried}", pytrace=False)
 
 
 _late_in_workers = []
@@ -79,7 +89,7 @@ def pytest_sessionfinish(session):
     if hasattr(session.config, "workeroutput"):
         session.config.workeroutput["refused_late"] = late
         return
-    print(f"\nafter the last test, something tried to {late}: mock the call (CHT-2413)", file=sys.stderr)
+    print(f"\nafter the last test, something tried to {late}", file=sys.stderr)
     session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
@@ -98,6 +108,30 @@ def _empty_working_directory(tmp_path_factory):
     os.chdir(tmp_path_factory.mktemp("cwd"))
     yield
     os.chdir(before)
+
+
+# The real ones: a test may have its own in place still.
+_rmtree, _unlink = shutil.rmtree, os.unlink
+
+
+@pytest.fixture(autouse=True)
+def _signed_out(monkeypatch):
+    """Every test starts signed out, on the default profile (CHT-2370). The
+    paths under ~/.chaotic are worked out once, at import, so the home stays
+    the same folder and is emptied, after each test: what cannot be removed
+    then fails the test that left it. A login or a CHAOTIC_* variable from a
+    wider fixture lasts for one test."""
+    from cli import config
+    monkeypatch.setattr(config, "_current_profile", None)
+    yield
+    for name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
+        del os.environ[name]  # set past monkeypatch
+    _HOME.mkdir(exist_ok=True)
+    for left in _HOME.iterdir():  # ours, whatever $HOME says by now
+        if left.is_dir() and not left.is_symlink():
+            _rmtree(left)
+        else:
+            _unlink(left)
 
 
 @pytest.fixture(autouse=True)
@@ -269,9 +303,9 @@ def patched_client(mock_client_module, _client_as_it_was):
     if main:
         # Already imported, so bound to the client it was imported with:
         # mock every call of that one, or this fixture mocks nothing.
-        # _client_as_it_was takes them away again.
-        for name, member in vars(type(main.client)).items():
-            if callable(member) and not name.startswith("_"):
+        # _client_as_it_was takes them away again. dir(): most are Routes'.
+        for name in dir(type(main.client)):
+            if callable(getattr(type(main.client), name)) and not name.startswith("_"):
                 setattr(main.client, name, getattr(mock_client_module.client, name))
     with patch.dict('sys.modules', {'cli.client': mock_client_module}):
         before = set(sys.modules)
