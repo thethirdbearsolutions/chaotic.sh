@@ -696,6 +696,27 @@ class TestAmbiguityUnderJson:
         assert "Multiple profiles found" in body["error"] and "claude" in body["error"]
         assert "Multiple profiles found" in result.stderr
 
+    @pytest.mark.parametrize("args", [
+        ["auth", "change-password"], ["auth", "signup", "--name", "Ada", "--email", "a@example.com"],
+        ["issue", "create", "T", "--description", "-"],
+    ])
+    def test_nothing_is_asked_for_first(self, two_profiles, monkeypatch, args):
+        """Not a password, nor the text on stdin."""
+        import click
+        from click.testing import CliRunner
+        from cli.commands import auth
+        from cli.main import cli
+
+        def ask(*a, **kw):
+            raise AssertionError("asked")
+
+        monkeypatch.setattr(click, "prompt", ask)
+        monkeypatch.setattr("click.core.prompt", ask)
+        monkeypatch.setattr(auth, "_interactive", lambda: True)
+        result = CliRunner().invoke(cli, args, input="text")
+
+        assert result.exit_code == 1 and "Multiple profiles found" in result.stderr, result.output
+
     def test_in_process_callers_get_the_exception(self, two_profiles):
         """standalone_mode=False propagates it, with its code, rather
         than a bare SystemExit."""

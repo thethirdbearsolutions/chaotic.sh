@@ -158,7 +158,7 @@ class RestBackend:
         with session identity on, that is the registrar, and a person
         registrar needs the team before its session key can exist (an
         agent registrar's session identity is in its own team). The
-        answer is kept for this process only (config.set_process_team),
+        answer is kept for this process only (scope.set_process_team),
         so the CLI resolvers and session identity see it too."""
         self._require_auth()
         m = _main()

@@ -6,6 +6,7 @@ import httpx
 from rich.panel import Panel
 from ..markup import Table, esc
 
+from .agent import _UUID
 from .shared import _client, budget_source, console, print_sprint_panel, resolve_content_value
 
 
@@ -417,7 +418,7 @@ def register(cli):
                 "No project selected and no SPRINT_ID given. Run 'chaotic project use <key>' first."
             )
             sprint_id = m.resolve_sprint_id("current", project_id)
-        elif project_id := m.usable_project():
+        elif project_id := (m.usable_project() if _UUID.fullmatch(sprint_id) else m.get_current_project()):
             sprint_id = m.resolve_sprint_id(sprint_id, project_id)
         data = {}
         if name is not None:

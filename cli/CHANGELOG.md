@@ -73,7 +73,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- A project saved for one team is no longer read from or written to while another team is chosen, as could happen after `team use`, or with a hand-written `.chaotic`. The command stops, names the project, the file and both teams, and says what to type (error code `stale_current_project`). A saved project that has been deleted is told the same way (CHT-2278, CHT-2343, CHT-2287).
+- A project saved for one team is no longer read from or written to while another team is chosen, as could happen after `team use`, or with a hand-written `.chaotic`. The command stops, names the project, the file and both teams, and says what to type (error code `stale_current_project`). It stops too when the server can't say whose the project is. A saved project that has been deleted is told the same way (CHT-2278, CHT-2343, CHT-2287).
 - When no team or project can be chosen, `--json` and `chaotic mcp` give a code for why: `several_teams`, `team_env_unmatched`, `project_env_unmatched`, `project_not_found` and so on, instead of `command_error` (CHT-2277).
 - `--project` with a project of another of your teams says which team it is in (CHT-2218). A `CHAOTIC_PROJECT` your key can't use says so, and no longer stops commands that need no project (CHT-2285). Advice to switch team or project names the variable when one is set, since `team use` changes nothing then (CHT-2215). Teams with more than 100 projects show them all (CHT-2292).
 - A long-running `chaotic mcp` notices within a minute when the project `CHAOTIC_PROJECT` names was deleted or made again (CHT-2288).

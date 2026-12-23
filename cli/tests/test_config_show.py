@@ -24,7 +24,7 @@ class TestConfigShow:
              patch('cli.main.get_token', return_value=None), \
              patch('cli.main.get_api_key', return_value=None), \
              patch('cli.main.get_current_team', return_value=None), \
-             patch('cli.main.get_current_project', return_value=None):
+             patch('cli.main.chosen_project', return_value=None):
             result = runner.invoke(cli, ['config', 'show'])
 
         assert result.exit_code == 0
@@ -42,7 +42,7 @@ class TestConfigShow:
              patch('cli.main.get_token', return_value='tok123'), \
              patch('cli.main.get_api_key', return_value=None), \
              patch('cli.main.get_current_team', return_value='team-1'), \
-             patch('cli.main.get_current_project', return_value='proj-1'):
+             patch('cli.main.chosen_project', return_value='proj-1'):
             result = runner.invoke(cli, ['config', 'show'])
 
         assert result.exit_code == 0
@@ -62,7 +62,7 @@ class TestConfigShow:
              patch('cli.main.get_token', return_value=None), \
              patch('cli.main.get_api_key', return_value='key123'), \
              patch('cli.main.get_current_team', return_value='team-1'), \
-             patch('cli.main.get_current_project', return_value=None):
+             patch('cli.main.chosen_project', return_value=None):
             result = runner.invoke(cli, ['config', 'show', '--json'])
 
         assert result.exit_code == 0

@@ -11,6 +11,7 @@ import sys
 import click
 from chaotic_mcp_tools import lookup
 from chaotic_mcp_tools.estimates import off_scale_warning
+from ..config import require_profile_choice
 from ..markup import LineConsole, esc
 
 
@@ -237,6 +238,7 @@ def resolve_content_value(ctx, param, value):
     if value in (None, ""):
         return value
     if value == "-":
+        require_profile_choice()  # Not after the text is used up.
         return sys.stdin.read()
     if value.startswith("@@"):
         return "@" + value[2:]

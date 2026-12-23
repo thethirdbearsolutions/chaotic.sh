@@ -128,7 +128,7 @@ def register(cli):
             project_id = m.resolve_project_id(project)
         elif not is_global:
             # Default to current project if set
-            project_id = m.get_current_project()
+            project_id = m.current_or_keys_project()
 
         if sprint:
             proj = project_id or m.get_current_project()

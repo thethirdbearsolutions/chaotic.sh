@@ -1,6 +1,5 @@
 """need_project (CHT-1986): it says a project-scoped key's project
-is gone, and asks the server only when the caller may be such a key,
-within a short timeout."""
+is gone, and asks the server only when the caller may be such a key."""
 from unittest.mock import MagicMock
 
 import httpx
@@ -44,9 +43,6 @@ def test_a_scoped_key_whose_project_is_gone(api, monkeypatch):
     err = _refusal()
     assert isinstance(err, m.ScopedProjectGone)
     assert m.error_fields(err) == {"error": scope.PROJECT_SCOPE_GONE, "error_code": "scoped_project_gone"}
-    # Bounded: a local error does not wait out the 30 s read timeout.
-    assert me.call_args.kwargs["timeout"] == scope.SCOPE_PROBE_TIMEOUT
-    assert project.call_args.kwargs["timeout"] == scope.SCOPE_PROBE_TIMEOUT
 
 
 def test_a_person_login_asks_nothing(api, monkeypatch):
@@ -81,10 +77,12 @@ def test_a_known_scope_asks_nothing(api, monkeypatch):
     httpx.ReadTimeout("slow"),
     APIError("boom", status_code=503),
 ])
-def test_a_failed_lookup_gives_the_plain_message(api, monkeypatch, failure):
+def test_a_failed_lookup_is_the_error(api, monkeypatch, failure):
+    """Not "no project selected": the key may well have one. It is what
+    `await` retries, too."""
     me, _ = api
     _api_key(monkeypatch)
     me.side_effect = failure
-    err = _refusal()
-    _plain(err)
+    with pytest.raises(type(failure)):
+        m.need_project(MESSAGE)
     assert me.call_count == 1

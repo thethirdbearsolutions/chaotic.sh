@@ -239,7 +239,9 @@ The first of these that names one is used:
 
 `chaotic status` shows both and where each came from. A project is used only
 in its own team: one saved for another team, or since deleted, is refused
-(`stale_current_project`) with what to type, rather than read or written.
+(`stale_current_project`) with what to type, rather than read or written. To
+know, a command that uses a saved project asks the server whose it is first,
+and stops there if the server can't say.
 `await` and `chaotic mcp` choose the same way.
 
 ## Teams
