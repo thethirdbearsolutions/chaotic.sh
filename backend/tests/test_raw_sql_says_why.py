@@ -9,10 +9,10 @@ Raw SQL skips what the ORM does with a value on its way in and out: enums
 arrive as their stored names, timestamps as text, and a typo in a column is
 found when the line runs. So the ORM is the first choice. What it cannot say:
 a join along a plain id column (one the model declares as a relation it can:
-`filter(issue__project_id=...)`), an aggregate over any join (it answers None
-instead of failing), a comparison of two columns, a subquery, a
-CTE, a window, a row-value cursor, the order rows were inserted in, or a SET
-from anything but `F("column") + 1`.
+`filter(issue__project_id=...)`, though it then reads every column of the
+related row), a sum, min or max over any join (it answers None instead of
+failing), a filter that compares two columns, a subquery, a CTE, a window, a
+row-value cursor, or the order rows were inserted in.
 """
 import ast
 import io

@@ -16,6 +16,7 @@ from app.schemas.ritual import (
     RitualUpdate,
     RitualResponse,
     RitualAttestationCreate,
+    RitualAnsweredResponse,
     RitualAttestationResponse,
     RitualAttestationHistoryItem,
     LimboStatusResponse,
@@ -72,10 +73,13 @@ def _attestation_response(att) -> RitualAttestationResponse:
     )
 
 
-async def _build_attestation_response(att) -> RitualAttestationResponse:
-    """One attestation with its principals loaded (CHT-1500): two queries
-    for attester and approver together."""
-    return await fill_principals(_attestation_response(att))
+async def _answered_response(att, warnings: list[str]) -> RitualAnsweredResponse:
+    """The attestation an answer left, with its principals loaded
+    (CHT-1500; two queries for attester and approver together) and what
+    the answer should have set going and did not."""
+    return RitualAnsweredResponse(
+        **(await fill_principals(_attestation_response(att))).model_dump(), warnings=warnings,
+    )
 
 
 async def pending_ritual_responses(issue_id: str | None, rituals) -> list[PendingRitualResponse]:
@@ -519,14 +523,14 @@ async def get_pending_ticket_rituals(
     )
 
 
-@router.post("/{ritual_id}/attest-issue/{issue_id}", response_model=RitualAttestationResponse)
+@router.post("/{ritual_id}/attest-issue/{issue_id}", response_model=RitualAnsweredResponse)
 @writes("ritual.attest", "issue.update_status", "issue.close", "issue.assign", "issue.lease")
 async def attest_ritual_for_issue(
     ritual_id: str,
     issue_id: str,
     attestation_in: RitualAttestationCreate,
     current_user: CurrentUser,
-) -> RitualAttestationResponse:
+) -> RitualAnsweredResponse:
     """Attest to a ticket-close ritual for an issue."""
     ritual_service = RitualService()
 
@@ -570,6 +574,7 @@ async def attest_ritual_for_issue(
             detail=f"Attestation requires a note. This ritual asks: \"{ritual.prompt}\"",
         )
 
+    warnings: list[str] = []
     try:
         # CHT-1200: attest_for_issue() itself broadcasts 'ritual_attested'
         # (CHT-1187 moved this into the service layer so internal callers
@@ -582,6 +587,7 @@ async def attest_ritual_for_issue(
             note=attestation_in.note,
             document_id=attestation_in.document_id,
             url=attestation_in.url,
+            warnings=warnings,
         )
     except RitualNotApplicableError as e:
         raise HTTPException(
@@ -594,10 +600,10 @@ async def attest_ritual_for_issue(
             detail=str(e),
         )
 
-    return await _build_attestation_response(attestation)
+    return await _answered_response(attestation, warnings)
 
 
-@router.post("/{ritual_id}/complete-issue/{issue_id}", response_model=RitualAttestationResponse)
+@router.post("/{ritual_id}/complete-issue/{issue_id}", response_model=RitualAnsweredResponse)
 @writes("ritual.approve", "issue.update_status", "issue.close", "issue.assign", "issue.lease")
 @idempotent
 async def complete_gate_ritual_for_issue(
@@ -605,7 +611,7 @@ async def complete_gate_ritual_for_issue(
     issue_id: str,
     attestation_in: RitualAttestationCreate,
     current_user: CurrentUser,
-) -> RitualAttestationResponse:
+) -> RitualAnsweredResponse:
     """Complete a GATE mode ticket-close ritual (human-only)."""
     ritual_service = RitualService()
     team_service = TeamService()
@@ -646,6 +652,7 @@ async def complete_gate_ritual_for_issue(
             detail=f"Ritual '{ritual.name}' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.",
         )
 
+    warnings: list[str] = []
     try:
         attestation = await ritual_service.complete_gate_ritual_for_issue(
             ritual=ritual,
@@ -654,6 +661,7 @@ async def complete_gate_ritual_for_issue(
             note=attestation_in.note,
             document_id=attestation_in.document_id,
             url=attestation_in.url,
+            warnings=warnings,
         )
     except RitualNotApplicableError as e:
         raise HTTPException(
@@ -675,7 +683,7 @@ async def complete_gate_ritual_for_issue(
     except Exception:
         pass
 
-    return await _build_attestation_response(attestation)
+    return await _answered_response(attestation, warnings)
 
 
 async def _human_ritual_decider(ritual_id: str, issue_id: str, current_user, verb: str):
@@ -740,7 +748,7 @@ async def _already_resolved(resolution: str, resolved_by: str | None, resolved_a
     )
 
 
-@router.post("/{ritual_id}/approve-issue/{issue_id}", response_model=RitualAttestationResponse)
+@router.post("/{ritual_id}/approve-issue/{issue_id}", response_model=RitualAnsweredResponse)
 @writes("ritual.approve", "issue.update_status", "issue.close", "issue.assign", "issue.lease")
 @idempotent
 async def approve_issue_attestation(
@@ -748,7 +756,7 @@ async def approve_issue_attestation(
     issue_id: str,
     current_user: CurrentUser,
     approve_in: RitualApproveCreate | None = None,
-) -> RitualAttestationResponse:
+) -> RitualAnsweredResponse:
     """Approve a ticket-level ritual attestation (for REVIEW mode),
     optionally with a note (CHT-2359).
 
@@ -779,12 +787,14 @@ async def approve_issue_attestation(
     if attestation.approved_at:
         raise await _already_resolved("approved", attestation.approved_by, attestation.approved_at)
 
+    warnings: list[str] = []
     try:
         # Same duplicate-broadcast shape as CHT-1200 (attest): approve_for_issue()
         # already broadcasts 'ritual_approved' internally, so an API-layer
         # 'approved' broadcast here would double-fire for every HTTP approve.
         attestation = await ritual_service.approve_for_issue(
             attestation, current_user.id, note=approve_in.note if approve_in else None,
+            warnings=warnings,
         )
     except ValueError as e:
         raise HTTPException(
@@ -792,7 +802,7 @@ async def approve_issue_attestation(
             detail=str(e),
         )
 
-    return await _build_attestation_response(attestation)
+    return await _answered_response(attestation, warnings)
 
 
 async def _build_rejection_response(rejection, ritual) -> RitualRejectionResponse:
@@ -1067,14 +1077,14 @@ async def delete_ritual(
     await ritual_service.maybe_clear_limbo_for_project(project_id)
 
 
-@router.post("/{ritual_id}/attest", response_model=RitualAttestationResponse)
+@router.post("/{ritual_id}/attest", response_model=RitualAnsweredResponse)
 @writes("ritual.attest", "sprint.modify")
 async def attest_ritual(
     ritual_id: str,
     attestation_in: RitualAttestationCreate,
     current_user: CurrentUser,
     project_id: str | None = None,
-) -> RitualAttestationResponse:
+) -> RitualAnsweredResponse:
     """Attest to a ritual for the current limbo sprint.
 
     ``project_id`` is optional (CHT-1223): the ritual-scoped variants of
@@ -1132,6 +1142,7 @@ async def attest_ritual(
             detail=f"Attestation requires a note. This ritual asks: \"{ritual.prompt}\"",
         )
 
+    warnings: list[str] = []
     try:
         attestation = await ritual_service.attest(
             ritual=ritual,
@@ -1140,6 +1151,7 @@ async def attest_ritual(
             note=attestation_in.note,
             document_id=attestation_in.document_id,
             url=attestation_in.url,
+            warnings=warnings,
         )
     except ValueError as e:
         raise HTTPException(
@@ -1148,10 +1160,10 @@ async def attest_ritual(
         )
     # Outside the try: pydantic's ValidationError is a ValueError, and a
     # schema-construction failure is a server bug, not a 400.
-    return await _build_attestation_response(attestation)
+    return await _answered_response(attestation, warnings)
 
 
-@router.post("/{ritual_id}/approve", response_model=RitualAttestationResponse)
+@router.post("/{ritual_id}/approve", response_model=RitualAnsweredResponse)
 @writes("ritual.approve", "sprint.modify")
 @idempotent
 async def approve_attestation(
@@ -1159,7 +1171,7 @@ async def approve_attestation(
     current_user: CurrentUser,
     project_id: str | None = None,
     approve_in: RitualApproveCreate | None = None,
-) -> RitualAttestationResponse:
+) -> RitualAnsweredResponse:
     """Approve a sprint ritual's attestation (for REVIEW mode),
     optionally with a note (CHT-2359), which is kept with the attestation
     and reaches the attester (and an agent's owner) in the inbox.
@@ -1211,19 +1223,21 @@ async def approve_attestation(
             detail="Attestation already approved",
         )
 
+    warnings: list[str] = []
     try:
         attestation = await ritual_service.approve(
             attestation, current_user.id, note=approve_in.note if approve_in else None,
+            warnings=warnings,
         )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         )
-    return await _build_attestation_response(attestation)
+    return await _answered_response(attestation, warnings)
 
 
-@router.post("/{ritual_id}/complete", response_model=RitualAttestationResponse)
+@router.post("/{ritual_id}/complete", response_model=RitualAnsweredResponse)
 @writes("ritual.approve", "sprint.modify")
 @idempotent
 async def complete_gate_ritual(
@@ -1231,7 +1245,7 @@ async def complete_gate_ritual(
     attestation_in: RitualAttestationCreate,
     current_user: CurrentUser,
     project_id: str | None = None,
-) -> RitualAttestationResponse:
+) -> RitualAnsweredResponse:
     """Complete a GATE mode ritual (human-only).
 
     ``project_id`` is optional (CHT-1223) -- derived from the ritual when
@@ -1286,6 +1300,7 @@ async def complete_gate_ritual(
             detail=f"Ritual '{ritual.name}' is not a GATE mode ritual. Use attest instead.",
         )
 
+    warnings: list[str] = []
     try:
         attestation = await ritual_service.complete_gate_ritual(
             ritual=ritual,
@@ -1294,10 +1309,11 @@ async def complete_gate_ritual(
             note=attestation_in.note,
             document_id=attestation_in.document_id,
             url=attestation_in.url,
+            warnings=warnings,
         )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         )
-    return await _build_attestation_response(attestation)
+    return await _answered_response(attestation, warnings)

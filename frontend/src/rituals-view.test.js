@@ -14,6 +14,7 @@ vi.mock('./ui.js', () => ({
     showModal: vi.fn(),
     closeModal: vi.fn(),
     showToast: vi.fn(),
+    showMentionWarnings: vi.fn(),
 }));
 
 vi.mock('./projects.js', () => ({
@@ -66,7 +67,7 @@ import {
     renderOutstandingRejection,
 } from './rituals-view.js';
 
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { viewProjectSettings } from './projects.js';
 import { loadLimboStatus, getLimboStatus, showLimboDetailsModal } from './sprints.js';
 import { loadTicketRituals } from './issue-detail-view.js';
@@ -167,6 +168,27 @@ describe('rituals-view', () => {
             expect(showToast).toHaveBeenCalledWith('Ritual approved!', 'success');
             expect(loadLimboStatus).toHaveBeenCalled();
             expect(showLimboDetailsModal).toHaveBeenCalled();
+        });
+
+        it('says why the sprint did not move on, unless it has since (CHT-2426)', async () => {
+            const answered = { warnings: ['the sprint did not move on'] };
+            api.approveAttestation.mockResolvedValue(answered);
+            getLimboStatus.mockReturnValue({ in_limbo: true });
+            await approveRitual('ritual-1', 'proj-1');
+            expect(showMentionWarnings).toHaveBeenCalledWith(answered);
+
+            showMentionWarnings.mockClear();
+            getLimboStatus.mockReturnValue({ in_limbo: false });
+            const { setState } = await import('./state.js');
+            setState('currentProject', 'proj-1');
+            await approveRitual('ritual-1', 'proj-1');
+            expect(showMentionWarnings).not.toHaveBeenCalled();
+
+            // The status is the current project's, so it hides nothing about another.
+            setState('currentProject', 'proj-2');
+            await approveRitual('ritual-1', 'proj-1');
+            expect(showMentionWarnings).toHaveBeenCalledWith(answered);
+            setState('currentProject', null);
         });
 
         it('shows error toast on failure', async () => {
@@ -407,6 +429,15 @@ describe('rituals-view', () => {
             expect(api.attestTicketRitual).toHaveBeenCalledWith('r1', 'issue-1');
             expect(showToast).toHaveBeenCalledWith('Ritual attested!', 'success');
             expect(loadTicketRituals).toHaveBeenCalledWith('issue-1');
+        });
+
+        it('shows why the ticket did not move (CHT-2425)', async () => {
+            const answered = { warnings: ['ENG-1 was not closed.'] };
+            api.attestTicketRitual.mockResolvedValue(answered);
+            api.approveTicketRitual.mockResolvedValue(answered);
+            await attestTicketRitual('r1', 'issue-1');
+            await approveTicketRitual('r1', 'issue-1');
+            expect(showMentionWarnings.mock.calls).toEqual([[answered], [answered]]);
         });
 
         it('shows error on failure', async () => {

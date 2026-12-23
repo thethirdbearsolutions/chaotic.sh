@@ -13,10 +13,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.enums import ApprovalMode, IssueStatus, RitualTrigger
+from oxyde import execute_raw
+
 from app.oxyde_models.ritual import OxydeRitualAttestation
 
-# SQL, for the inbox's sort, over ``ritual_attestations a``, ``rituals r`` and ``issues i``. A
+# SQL over ``ritual_attestations a``, ``rituals r`` and ``issues i``. A
 # ritual that was deleted, or that nobody decides any more (AUTO), holds
 # nothing: there would be no way to answer it.
 #
@@ -26,11 +27,6 @@ _HELD = """
     a.claimed_unapproved_at IS NOT NULL AND a.approved_at IS NULL
     AND r.is_active = 1 AND r.trigger = 'TICKET_CLAIM' AND r.approval_mode IN ('REVIEW', 'GATE')
 """
-# The same for the ORM.
-_HELD_FILTER = dict(
-    claimed_unapproved_at__isnull=False, approved_at__isnull=True, ritual__is_active=True,
-    ritual__trigger=RitualTrigger.TICKET_CLAIM, ritual__approval_mode__in=[ApprovalMode.REVIEW, ApprovalMode.GATE],
-)
 # Waiting: held, and work may be going on. What people are shown.
 _WAITING = f"{_HELD} AND i.status NOT IN ('DONE', 'CANCELED')"
 _FROM = """
@@ -50,36 +46,41 @@ INBOX_RANK = f"""
 _CHUNK = 500
 
 
-async def _held(issue_ids, *, open_only: bool = False) -> list[OxydeRitualAttestation]:
-    ids, found = sorted({i for i in issue_ids if i}), []
+async def _find(column: str, issue_ids, state: str) -> set[str]:
+    ids, found = sorted({i for i in issue_ids if i}), set()
     for start in range(0, len(ids), _CHUNK):
-        held = OxydeRitualAttestation.objects.filter(issue_id__in=ids[start:start + _CHUNK], **_HELD_FILTER)
-        if open_only:
-            held = held.exclude(issue__status__in=[IssueStatus.DONE, IssueStatus.CANCELED])
-        found += await held.all()
+        chunk = ids[start:start + _CHUNK]
+        # raw: the rule is the one the inbox sorts by in SQL, and every issue list asks: ids only
+        rows = await execute_raw(
+            f"SELECT {column} AS id FROM {_FROM} WHERE a.issue_id IN ({', '.join('?' for _ in chunk)}) AND {state}",
+            chunk,
+        )
+        found.update(row["id"] for row in rows)
     return found
 
 
 async def waiting(issue_ids) -> list[OxydeRitualAttestation]:
     """The attestations that claims on these tickets wait on."""
-    return await _held(issue_ids, open_only=True)
+    ids = list(await _find("a.id", issue_ids, _WAITING))
+    return await OxydeRitualAttestation.objects.filter(id__in=ids).all() if ids else []
 
 
 async def waiting_issue_ids(issue_ids) -> set[str]:
-    return {a.issue_id for a in await waiting(issue_ids)}
+    return await _find("a.issue_id", issue_ids, _WAITING)
 
 
 async def held_issue_ids(issue_ids) -> set[str]:
     """The tickets that may not close or change project yet, canceled
     ones included."""
-    return {a.issue_id for a in await _held(issue_ids)}
+    return await _find("a.issue_id", issue_ids, _HELD)
 
 
 async def holds_any(ritual_id: str) -> bool:
     """Whether a ticket not yet done is held by this ritual."""
-    return await OxydeRitualAttestation.objects.filter(
-        ritual_id=ritual_id, **_HELD_FILTER,
-    ).exclude(issue__status=IssueStatus.DONE).exists()
+    # raw: the rule is the one the inbox sorts by in SQL
+    return bool(await execute_raw(
+        f"SELECT 1 AS held FROM {_FROM} WHERE r.id = ? AND {_HELD} AND i.status <> 'DONE' LIMIT 1", [ritual_id],
+    ))
 
 
 async def rituals_waiting_on(issue_id: str) -> list:
@@ -87,7 +88,7 @@ async def rituals_waiting_on(issue_id: str) -> list:
     ahead of them, can close. Canceled or not."""
     from app.oxyde_models.ritual import OxydeRitual
 
-    ids = [a.ritual_id for a in await _held([issue_id])]
+    ids = list(await _find("a.ritual_id", [issue_id], _HELD))
     return await OxydeRitual.objects.filter(id__in=ids).order_by("created_at").all() if ids else []
 
 
