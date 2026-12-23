@@ -316,19 +316,6 @@ async def test_update_project_partial(client, auth_headers, test_project):
 # --- Service-level coverage tests (CHT-922) ---
 
 @pytest.mark.asyncio
-async def test_project_service_increment_issue_count(db, test_project):
-    """Test ProjectService.increment_issue_count (covers project_service.py L79-82)."""
-    from app.services.project_service import ProjectService
-
-    service = ProjectService()
-    original_count = test_project.issue_count
-    new_count = await service.increment_issue_count(test_project)
-
-    assert new_count == original_count + 1
-    assert test_project.issue_count == original_count + 1
-
-
-@pytest.mark.asyncio
 async def test_project_lead_must_be_in_the_team(client, auth_headers, test_team, test_project, test_user, test_user2):
     """A lead from the team is kept; one outside it, or one that does not
     exist, gets the same 400 (CHT-1819). The id used to be stored

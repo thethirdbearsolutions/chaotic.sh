@@ -38,6 +38,7 @@ from pydantic import ValidationError
 
 from app.enums import IssueRelationType, IssueType, SprintStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueLabel
+from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
@@ -888,15 +889,10 @@ class _Compiler:
         project_ids = [p.id for p in await self._team_projects()]
         if not idents or not project_ids:
             return {}
-        # raw: a join, and the ORM knows no relation between these tables
-        rows = await execute_raw(
-            f"SELECT a.identifier AS identifier, a.issue_id AS issue_id FROM issue_aliases a "
-            f"JOIN issues i ON a.issue_id = i.id "
-            f"WHERE a.identifier IN ({','.join('?' for _ in idents)}) "
-            f"AND i.project_id IN ({','.join('?' for _ in project_ids)})",
-            [*idents, *project_ids],
-        )
-        return {r["identifier"]: r["issue_id"] for r in rows}
+        aliases = await OxydeIssueAlias.objects.filter(
+            identifier__in=idents, issue__project_id__in=project_ids,
+        ).all()
+        return {alias.identifier: alias.issue_id for alias in aliases}
 
     # -- labels -------------------------------------------------------------
     #
@@ -980,7 +976,7 @@ class _Compiler:
         if not project_ids:
             return []
         marks = ",".join("?" for _ in project_ids)
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             "SELECT r.issue_id AS a, r.related_issue_id AS b FROM issue_relations r "
             "JOIN issues ia ON ia.id = r.issue_id JOIN issues ib ON ib.id = r.related_issue_id "

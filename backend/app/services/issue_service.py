@@ -2745,7 +2745,7 @@ class IssueService:
             )
             params.extend([ActivityType.COMMENTED.name, addressed_to])
         params.extend([limit, skip])
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             "SELECT ia.* FROM issue_activities ia "
             "JOIN issues i ON ia.issue_id = i.id "
@@ -2773,7 +2773,7 @@ class IssueService:
         Returns list of (comment, issue) tuples so the caller can
         access issue.identifier and issue.title.
         """
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             "SELECT ic.id, ic.issue_id FROM issue_comments ic "
             "JOIN issues i ON ic.issue_id = i.id "
@@ -3124,7 +3124,7 @@ class IssueService:
                 project_id=project_id, status=IssueStatus.IN_PROGRESS, lease_expires_at__lt=now,
             ).limit(scan_limit).values_list("id", flat=True).all()
         else:
-            # raw: a join, and the ORM knows no relation between these tables
+            # raw: a join along a plain id column, which the ORM knows no relation for
             rows = await execute_raw(
                 "SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
                 "WHERE p.team_id = ? AND i.status = 'IN_PROGRESS' "
@@ -3391,7 +3391,7 @@ class IssueService:
         else:
             column = _SORT_SQL_FIELDS.get(sort_by, "i.created_at").removeprefix("i.")
             order_by = column if order == "asc" else f"-{column}"
-        issues = await query.join("creator").prefetch("labels").order_by(order_by).offset(skip).limit(limit).all()
+        issues = await query.join("creator").prefetch("labels").order_by(order_by, "id").offset(skip).limit(limit).all()
 
         if needs_shuffle:
             random.shuffle(issues)
@@ -3450,7 +3450,7 @@ class IssueService:
             direction = "ASC" if order == "asc" else "DESC"
             order_clause = f"ORDER BY {sort_field} {direction}"
 
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             f"SELECT i.id {from_clause} WHERE {where_clause} {order_clause} LIMIT ? OFFSET ?",
             params + [limit, skip],
@@ -3516,7 +3516,7 @@ class IssueService:
             params.append(status.upper())
 
         where_clause = " AND ".join(conditions)
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             f"SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
             f"WHERE {where_clause} ORDER BY i.updated_at DESC LIMIT ? OFFSET ?",
@@ -3621,16 +3621,11 @@ class IssueService:
         out: dict[str, list[tuple[str, str]]] = {}
         for i in range(0, len(comment_ids), 500):
             chunk = comment_ids[i:i + 500]
-            marks = ",".join("?" * len(chunk))
-            # raw: a join, and the ORM knows no relation between these tables
-            rows = await execute_raw(
-                "SELECT r.comment_id, u.id, u.name FROM issue_comment_recipients r"
-                " JOIN users u ON u.id = r.user_id"
-                f" WHERE r.comment_id IN ({marks}) ORDER BY u.name, u.id",
-                chunk,
-            )
-            for row in rows:
-                out.setdefault(row["comment_id"], []).append((row["id"], row["name"]))
+            reached = await OxydeIssueCommentRecipient.objects.filter(
+                comment_id__in=chunk, user_id__isnull=False,
+            ).join("user").all()
+            for row in sorted(reached, key=lambda r: (r.user.name, r.user.id)):
+                out.setdefault(row.comment_id, []).append((row.user.id, row.user.name))
         return out
 
     async def get_comment_activity(self, issue_id: str, comment_id: str) -> OxydeIssueActivity | None:
@@ -4066,7 +4061,7 @@ class IssueService:
                 if project_id:
                     where += " AND i.project_id = ?"
                     params.append(project_id)
-            # raw: a join, and the ORM knows no relation between these tables
+            # raw: a join along a plain id column, which the ORM knows no relation for
             return await execute_raw(
                 "SELECT ir.*, i.identifier as rel_identifier, i.title as rel_title, i.status as rel_status "
                 f"FROM issue_relations ir JOIN issues i ON ir.{other} = i.id "

@@ -462,7 +462,7 @@ class DocumentService:
         Returns list of (comment, document) tuples so the caller can
         access document.title and document.icon.
         """
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             "SELECT dc.id, dc.document_id FROM document_comments dc "
             "JOIN documents d ON dc.document_id = d.id "

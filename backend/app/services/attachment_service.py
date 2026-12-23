@@ -66,7 +66,9 @@ from oxyde import execute_raw
 from app.config import get_settings
 from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.attachment import OxydeAttachment
+from app.enums import IssueStatus
 from app.oxyde_models.issue import OxydeIssue
+from app.oxyde_models.project import OxydeProject
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +397,7 @@ def sqlite_path(url: str) -> str | None:
 
 # On a ticket that is done or canceled (enums are stored by name).
 _CLOSED = "(i.status IN ('DONE', 'CANCELED'))"
+_CLOSED_STATUSES = [IssueStatus.DONE, IssueStatus.CANCELED]
 # On a ticket of one project closed before a moment (two parameters). A
 # canceled ticket has no completed_at: count from its last change, which
 # is never earlier than the closing.
@@ -450,7 +453,7 @@ class AttachmentService:
     @staticmethod
     async def project_usage(project_id: str) -> int:
         """Bytes the project's attachments take, counted per row."""
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: a sum over a join, for which the ORM answers None instead of failing
         rows = await execute_raw(
             "SELECT COALESCE(SUM(a.size), 0) AS used FROM attachments a "
             "JOIN issues i ON i.id = a.issue_id WHERE i.project_id = ?",
@@ -488,7 +491,7 @@ class AttachmentService:
     @staticmethod
     async def project_totals(project_id: str) -> tuple[int, int, int, int]:
         """(files, bytes, files on closed tickets, bytes on closed tickets)."""
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: sums over CASE, across a join
         rows = await execute_raw(
             f"SELECT COUNT(*) AS n, COALESCE(SUM(a.size), 0) AS used, COALESCE(SUM({_CLOSED}), 0) AS closed, "
             f"COALESCE(SUM(CASE WHEN {_CLOSED} THEN a.size ELSE 0 END), 0) AS closed_used "
@@ -505,20 +508,15 @@ class AttachmentService:
         """A page of the project's files with their tickets: the largest
         or the oldest first, on closed tickets only, open ones only, or
         (None) all."""
-        only = "" if closed is None else f"AND {'' if closed else 'NOT '}{_CLOSED} "
-        order = {"size": "a.size DESC, a.created_at", "oldest": "a.created_at"}[sort]
-        # raw: a join, and the ORM knows no relation between these tables
-        page = await execute_raw(
-            "SELECT a.id FROM attachments a JOIN issues i ON i.id = a.issue_id "
-            f"WHERE i.project_id = ? {only}ORDER BY {order}, a.id LIMIT ? OFFSET ?",
-            [project_id, limit, skip],
-        )
-        ids = [row["id"] for row in page]
-        files = {a.id: a for a in await OxydeAttachment.objects.filter(id__in=ids).all()} if ids else {}
-        issue_ids = list({a.issue_id for a in files.values()})
+        files = OxydeAttachment.objects.filter(issue__project_id=project_id)
+        if closed is not None:
+            files = (files.filter if closed else files.exclude)(issue__status__in=_CLOSED_STATUSES)
+        order = {"size": ("-size", "created_at", "id"), "oldest": ("created_at", "id")}[sort]
+        page = await files.order_by(*order).offset(skip).limit(limit).all()
+        issue_ids = list({a.issue_id for a in page})
         issues = {i.id: i for i in await OxydeIssue.objects.filter(id__in=issue_ids).all()} if issue_ids else {}
-        # A file deleted between the reads is left out.
-        return [(files[i], issues[files[i].issue_id]) for i in ids if i in files and files[i].issue_id in issues]
+        # A file whose ticket was deleted between the reads is left out.
+        return [(a, issues[a.issue_id]) for a in page if a.issue_id in issues]
 
     async def clear_closed(self, project, closed_before: datetime, *, dry_run: bool) -> ClearResult:
         """Delete the files on the project's tickets closed before then,
@@ -554,7 +552,7 @@ class AttachmentService:
 
     @staticmethod
     async def _closed_files(project_id: str, cutoff: str) -> list[dict]:
-        # raw: a join, and the ORM knows no relation between these tables
+        # raw: compares when a ticket closed as text, falling back to another column
         return await execute_raw(
             "SELECT a.id, a.issue_id, a.size, a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id "
             f"WHERE {_LONG_CLOSED}",
@@ -579,7 +577,7 @@ class AttachmentService:
                 params.append(since)
             last = 0
             while True:
-                # raw: a join, and the ORM knows no relation between these tables
+                # raw: goes through each table by rowid, and one of them may have no ticket
                 rows = await execute_raw(
                     f"SELECT t.rowid AS at, {body} AS body FROM {source.table} t {join} "
                     f"WHERE t.rowid > ? AND ({body}) LIKE '%/attachments/%' {where} ORDER BY t.rowid LIMIT {_LINK_BATCH}",
@@ -649,18 +647,12 @@ class AttachmentService:
         if len(keys) != 1:
             raise ValueError("release takes exactly one of attachment_id, issue_id, project_id or team_id")
         (key, value), = keys
-        where = {
-            "attachment": "a.id = ?",
-            "issue": "a.issue_id = ?",
-            "project": "i.project_id = ?",
-            "team": "i.project_id IN (SELECT id FROM projects WHERE team_id = ?)",
-        }[key]
-        # raw: a join, and the ORM knows no relation between these tables
-        rows = await execute_raw(
-            f"SELECT DISTINCT a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id WHERE {where}",
-            [value],
-        )
-        shas = [row["sha256"] for row in rows]
+        if team_id is not None:
+            project_ids = await OxydeProject.objects.filter(team_id=team_id).values_list("id", flat=True).all()
+            where = {"issue__project_id__in": project_ids}
+        else:
+            where = {{"attachment": "id", "issue": "issue_id", "project": "issue__project_id"}[key]: value}
+        shas = set(await OxydeAttachment.objects.filter(**where).values_list("sha256", flat=True).all())
         if shas:
             await asyncio.to_thread(lambda: [self.store.touch(sha) for sha in shas])
 

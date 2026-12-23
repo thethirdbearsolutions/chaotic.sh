@@ -132,7 +132,7 @@ async def epic_progress(
         return EpicProgressResponse(epics=[], untracked=[], sprint_window=sprint_window)
 
     scope = _placeholders(project_ids)
-    # raw: a join, and the ORM knows no relation between these tables
+    # raw: a join along a plain id column, which the ORM knows no relation for
     epic_rows = await execute_raw(
         "SELECT e.id, e.identifier, e.title, e.status, e.priority, e.project_id, e.estimate, e.status_pinned, "
         "e.number, e.updated_at, e.completed_at, e.assignee_id, "

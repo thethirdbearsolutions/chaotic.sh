@@ -426,14 +426,12 @@ class TeamService:
         team membership, not by when they became owner),
         without ``excluding`` (CHT-1848). Who inherits the agents of a
         member who leaves (PR #455 review 3)."""
-        # raw: a join, and the ORM knows no relation between these tables
-        rows = await execute_raw(
-            "SELECT o.user_id FROM team_members o JOIN users u ON u.id = o.user_id "
-            "WHERE o.team_id = ? AND o.role = ? AND u.is_agent = 0 AND u.is_active = 1 "
-            "AND (? IS NULL OR o.user_id != ?) ORDER BY o.joined_at, o.id",
-            [team_id, TeamRole.OWNER.name, excluding, excluding],
+        owners = OxydeTeamMember.objects.filter(
+            team_id=team_id, role=TeamRole.OWNER, user__is_agent=False, user__is_active=True,
         )
-        return [row["user_id"] for row in rows]
+        if excluding is not None:
+            owners = owners.exclude(user_id=excluding)
+        return [owner.user_id for owner in await owners.order_by("joined_at", "id").all()]
 
     async def sole_owned_team_ids(self, user_id: str) -> list[str]:
         """The teams ``user_id`` is the only acting owner of: an OWNER row
