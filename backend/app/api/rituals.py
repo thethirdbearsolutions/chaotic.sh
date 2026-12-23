@@ -920,7 +920,7 @@ async def get_ritual_group(
 
 
 @router.patch("/groups/{group_id}", response_model=RitualGroupResponse)
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def update_ritual_group(
     group_id: str,
     group_in: RitualGroupUpdate,
@@ -944,7 +944,7 @@ async def update_ritual_group(
 
 
 @router.delete("/groups/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def delete_ritual_group(
     group_id: str,
     current_user: CurrentUser,

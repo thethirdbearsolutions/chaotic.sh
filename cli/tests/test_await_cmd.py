@@ -1848,3 +1848,12 @@ def test_a_canceled_request_says_why_on_its_line():
         "field_name": "the sprint is over its budget", "user_name": "Ada",
     })
     assert "(close)" in line and "why: the sprint is over its budget" in line
+
+
+def test_a_close_that_only_started_the_ticket_says_so_on_its_line():
+    """CHT-2517."""
+    line = await_cmd._render_event_line({
+        "activity_type": "intent_cleared", "issue_identifier": "ENG-1", "new_value": "claim",
+        "field_name": "started, not closed: the close can be asked for now", "user_name": "Ada",
+    })
+    assert "(claim)" in line and "why: started, not closed" in line

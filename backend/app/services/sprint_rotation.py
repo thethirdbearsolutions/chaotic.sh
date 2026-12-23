@@ -11,9 +11,9 @@ wins whatever the others had read:
 `_rotate` is what rotating means, the same for both, and the one place a
 round-robin sprint group moves on. `finish_limbo_if_done` is the one place
 that asks whether a waiting sprint still waits for anything. Answering a
-sprint ritual calls it, and so do deleting one and changing its trigger.
-Whatever doesn't call it (CHT-2503) is caught by `check_limbo`, on the next
-read.
+sprint ritual calls it, and so does changing or deleting one, or the group
+that chooses it (CHT-2503). Whatever doesn't call it, such as adding one to
+a group, is caught by `check_limbo`, on the next read.
 
 SprintService and RitualService both call this module. It imports neither,
 and neither imports the other.
