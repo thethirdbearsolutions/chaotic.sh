@@ -383,15 +383,15 @@ async def test_a_child_created_under_a_parent_moved_meanwhile_is_refused(
     """The create side of the race (private loop): the API checked the
     parent's project, then the parent moved before the insert. The create
     re-checks under the writer lock and refuses (CHT-2128)."""
-    from app.api import issues as issues_api
+    from app.services import issue_pointers
 
     epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
-    real = issues_api._validate_parent
+    real = issue_pointers.parent
 
     async def then_move(*args, **kwargs):
         await real(*args, **kwargs)
         await OxydeIssue.objects.filter(id=epic["id"]).update(project_id=target.id)
-    monkeypatch.setattr(issues_api, "_validate_parent", then_move)
+    monkeypatch.setattr(issue_pointers, "parent", then_move)
 
     r = await client.post(
         f"/api/projects/{test_project.id}/issues", headers=auth_headers,
@@ -422,22 +422,47 @@ async def test_reparenting_under_a_parent_moved_meanwhile_is_refused(
 ):
     """PATCH parent_id re-checks the parent's project under the writer
     lock (PR #676 review I2)."""
-    from app.api import issues as issues_api
+    from app.services import issue_pointers
 
     epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
     lone = await _mk(client, auth_headers, test_project, "Lone")
-    real = issues_api._validate_parent
+    real = issue_pointers.parent
 
     async def then_move(*args, **kwargs):
         await real(*args, **kwargs)
         await OxydeIssue.objects.filter(id=epic["id"]).update(project_id=target.id)
-    monkeypatch.setattr(issues_api, "_validate_parent", then_move)
+    monkeypatch.setattr(issue_pointers, "parent", then_move)
 
     r = await client.patch(f"/api/issues/{lone['id']}", headers=auth_headers, json={"parent_id": epic["id"]})
 
     assert r.status_code == 400, r.text
     assert "Parent issue does not belong to this project" in r.json()["detail"]
     assert (await OxydeIssue.objects.get(id=lone["id"])).parent_id is None
+
+
+async def test_two_tickets_put_under_each_other_at_once_close_no_loop(
+    client, auth_headers, test_project, monkeypatch,
+):
+    """Each passes the check alone; the second to write is refused (CHT-2490)."""
+    from app.services import issue_pointers
+
+    a, b = [await _mk(client, auth_headers, test_project, title) for title in ("A", "B")]
+    real = issue_pointers.parent
+
+    async def then_the_other(*args, **kwargs):
+        await real(*args, **kwargs)
+        monkeypatch.setattr(issue_pointers, "parent", real)
+        r = await client.patch(f"/api/issues/{b['id']}", headers=auth_headers, json={"parent_id": a["id"]})
+        assert r.status_code == 200, r.text
+    monkeypatch.setattr(issue_pointers, "parent", then_the_other)
+
+    r = await client.patch(
+        f"/api/issues/{a['id']}", headers=auth_headers, json={"parent_id": b["id"], "title": "Renamed"})
+
+    assert r.status_code == 400, r.text
+    assert "would create a cycle" in r.json()["detail"]
+    row = await OxydeIssue.objects.get(id=a["id"])
+    assert (row.parent_id, row.title) == (None, "A")
 
 
 async def test_a_root_given_a_parent_during_the_move_refuses_it(

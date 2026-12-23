@@ -36,10 +36,10 @@ from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
 from app.enums import UnestimatedHandling
 from app.enums import LimboType
 from app.enums import RitualTrigger
-from app.services import claim_review, epics, issue_history, issue_lookup, issue_responses, ready_rules, sprint_gate, waiting_move
+from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, issue_responses, ready_rules, sprint_gate, waiting_move
 from app.services.issue_errors import (
-    AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError, NotChosenError,
-    RequirementMissingError,
+    AssigneeRequiredError, CannotPointAtError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError,
+    NotChosenError, ParentProjectChangedError, RequirementMissingError,
 )
 from app.services.issue_history import activity_value
 from app.services.issue_numbers import take_number
@@ -108,15 +108,9 @@ def why_not_moved(exc: Exception) -> tuple[str | None, str | None]:
         reason = CLAIM_REJECTED_REASON
     elif isinstance(exc, IssueAlreadyClaimedError):
         reason = TAKEN_REASON
-    elif isinstance(exc, (AssigneeChangedError, ParentProjectChangedError)):
+    elif isinstance(exc, (AssigneeChangedError, CannotPointAtError)):
         reason = CHANGED_REASON
     return reason, as_sentence(reason) if reason else None
-
-
-class ParentProjectChangedError(Exception):
-    """The new issue's parent was moved to another project after the
-    request checked it (CHT-2128): creating it would leave a child in one
-    project under a parent in another."""
 
 
 class IssueAlreadyClaimedError(Exception):
@@ -222,6 +216,9 @@ class _Mentions:
     before: Sequence[str | None] = ()
     #: The newest revision among them.
     seen: int = 0
+
+
+_POINTERS = ("assignee_id", "owner_id", "sprint_id", "label_ids", "parent_id")
 
 
 @dataclass
@@ -559,6 +556,7 @@ class IssueService:
         should know about @handles in the description (CHT-2270)."""
         project_id = project.id
         project_key = project.key
+        await issue_pointers.check(issue_in, project, creator_id)
 
         # A new non-epic ticket with no parent goes under the project's
         # default epic, whoever files it (CHT-1900).
@@ -634,7 +632,7 @@ class IssueService:
                     issue_number = await take_number(project_id, project_key)
                     identifier = f"{project_key}-{issue_number}"
                     if issue_in.parent_id:
-                        # The API checked the parent's project before this
+                        # `check` read the parent's project before this
                         # transaction; an issue move can have taken the
                         # parent elsewhere since. Under the writer lock the
                         # move either committed (seen here) or waits for this
@@ -733,6 +731,9 @@ class IssueService:
         ROUND_ROBIN rotation lands on the ritual it was blocked on
         (CHT-1405).
         """
+        if any(getattr(issue_in, f) is not None for f in _POINTERS):
+            project = await OxydeProject.objects.get(id=issue.project_id)
+            await issue_pointers.check(issue_in, project, user_id, issue)
         change = _Change(
             issue=issue, asked=issue_in, user_id=user_id, is_human=is_human_request,
             gate_passed=skip_ritual_check, gate_intent_id=gate_intent_id,
@@ -1048,7 +1049,7 @@ class IssueService:
         and somebody else may have changed since."""
         issue = change.issue
         if change.fields.get("parent_id"):
-            # The API checked the new parent's project before this
+            # `check` read the new parent's project before this
             # transaction; a move may have taken it elsewhere since
             # (CHT-2128, PR #676 review I2). The writer lock first, then
             # the re-read: a move either committed (seen here) or waits.
@@ -1059,6 +1060,7 @@ class IssueService:
                     "Parent issue does not belong to this project (it was moved or deleted while "
                     "this issue was being updated)."
                 )
+            await issue_pointers.no_loop(issue.id, parent_now)
         if change.fields.get("owner_id"):
             # As for a parent: a move may have taken the ticket to where
             # its owner looks after nothing (CHT-2457).
@@ -1372,36 +1374,11 @@ class IssueService:
             # (CHT-1340); this path saves columns without snapshotting.
             raise ValueError("description cannot be batch-updated; use update per issue")
         issue_ids = [iss.id for iss in issues]
-        # A label named twice is the label once (CHT-1806).
-        if add_label_ids:
-            add_label_ids = list(dict.fromkeys(add_label_ids))
-        if label_ids is not None:
-            label_ids = list(dict.fromkeys(label_ids))
-
-        # Validate labels
-        labels_to_add = []
-        if add_label_ids:
-            labels_to_add = await OxydeLabel.objects.filter(id__in=add_label_ids).all()
-            if len(labels_to_add) != len(add_label_ids):
-                found = {l.id for l in labels_to_add}
-                missing = set(add_label_ids) - found
-                raise ValueError(f"Labels not found: {missing}")
-            if team_id:
-                for label in labels_to_add:
-                    if label.team_id != team_id:
-                        raise ValueError(f"Label {label.id} does not belong to this team")
-
-        replace_labels = []
-        if label_ids is not None:
-            replace_labels = await OxydeLabel.objects.filter(id__in=label_ids).all()
-            if len(replace_labels) != len(label_ids):
-                found = {l.id for l in replace_labels}
-                missing = set(label_ids) - found
-                raise ValueError(f"Labels not found: {missing}")
-            if team_id:
-                for label in replace_labels:
-                    if label.team_id != team_id:
-                        raise ValueError(f"Label {label.id} does not belong to this team")
+        labels_to_add, replace_labels = [], []
+        if label_ids or add_label_ids:
+            user = await OxydeUser.objects.get(id=user_id)
+            replace_labels = await issue_pointers.labels(user, label_ids or [], team_id)
+            labels_to_add = await issue_pointers.labels(user, add_label_ids or [], team_id)
 
         async with atomic():
             for issue in issues:

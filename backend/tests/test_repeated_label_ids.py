@@ -35,6 +35,7 @@ async def test_batch_update_service_dedupes_too(test_project, test_user, test_la
 
     [updated] = await IssueService().batch_update(
         [issue], {}, add_label_ids=[test_label.id, test_label.id], team_id=test_project.team_id,
+        user_id=test_user.id,
     )
 
     assert await OxydeIssueLabel.objects.filter(issue_id=updated.id).count() == 1

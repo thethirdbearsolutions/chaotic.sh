@@ -546,8 +546,8 @@ async def test_update_issue(client, auth_headers, test_issue):
 async def test_update_issue_explicit_null_assignee_unassigns(client, auth_headers, test_project, test_user, test_user2, test_issue):
     """CHT-1223: PATCH {"assignee_id": null} unassigns without a validation error.
 
-    _validate_assignee is only invoked when assignee_id is not None
-    (api/issues.py), so explicit-null must skip validation and clear the
+    issue_pointers.assignee is only invoked when assignee_id is not None,
+    so explicit-null must skip validation and clear the
     relationship -- this is the CHT-741-class case the taste-pass spec
     flagged as correct-but-untested at the API layer.
     """
@@ -1163,7 +1163,7 @@ async def test_update_issue_activity_logging(db, test_project, test_user, test_i
 
 
 @pytest.mark.asyncio
-async def test_update_issue_assignee_activity(db, test_project, test_user, test_user2, test_issue):
+async def test_update_issue_assignee_activity(db, test_project, test_user, user2_in_team, test_issue):
     """Test that assigning/unassigning creates activity logs."""
     from app.services.issue_service import IssueService
     from app.schemas.issue import IssueUpdate
@@ -1173,7 +1173,7 @@ async def test_update_issue_assignee_activity(db, test_project, test_user, test_
     service = IssueService()
 
     # Assign to user
-    update = IssueUpdate(assignee_id=test_user2.id)
+    update = IssueUpdate(assignee_id=user2_in_team.id)
     await service.update(test_issue, update, user_id=test_user.id)
 
     # Check activity was logged

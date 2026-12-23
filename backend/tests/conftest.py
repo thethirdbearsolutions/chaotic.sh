@@ -405,6 +405,15 @@ async def test_team(db, test_user):
 
 
 @pytest_asyncio.fixture
+async def user2_in_team(test_team, test_user2):
+    """The second user as a member of the team, so they can be given work."""
+    from app.oxyde_models.team import OxydeTeamMember
+
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    return test_user2
+
+
+@pytest_asyncio.fixture
 async def test_project(db, test_team):
     """Create test project."""
     from app.oxyde_models.project import OxydeProject
