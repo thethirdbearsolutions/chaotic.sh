@@ -39,6 +39,12 @@ hides. Then any key that changes one ticket changes them all, and one undo
 takes it back. What you've selected stays in the list until you let it go, even
 when it no longer fits the filter.
 
+In the command box (Ctrl+K) you can say what a ticket should be, or everything
+you've selected: "bob high", "assign it to me and mark done", "no api",
+"bug in webhooks". `src/say.ts` works out what the words mean, and the first line
+shows it before you press Enter. It's one step, with one undo. If it doesn't know
+one of the words, it does nothing and says which. An epic needs "in" before it.
+
 Those changes go out as one request for up to 50 (`src/batch.ts`), each with a
 key and an answer of its own, so nothing else in the app knows they went
 together. Looking again before an undo goes the same way, up to 100 tickets in

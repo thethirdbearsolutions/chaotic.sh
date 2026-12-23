@@ -6,7 +6,8 @@ import { flushSync } from 'react-dom';
 import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo } from './desk.ts';
 import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
-import type { Approval, Issue, Priority, Status } from './types.ts';
+import { say, type Part, type Said, type Word } from './say.ts';
+import type { Approval, Issue, Patch, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
 
@@ -315,6 +316,38 @@ const wording = (c: Command) => {
     return c.id === 'first' ? (d.kind === 'approval' ? 'Approve' : 'Accept') : d.kind === 'approval' ? 'Send back…' : 'Cancel ticket';
 };
 
+const PICKERS: [Part, Picker, string][] = [['status', pickStatus, 'Status'], ['priority', pickPriority, 'Priority'], ['assignee', pickAssignee, 'Assign to'], ['label', pickLabels, 'Label'], ['estimate', pickEstimate, 'Estimate'], ['kind', pickKind, 'Type'], ['sprint', pickSprint, 'Sprint'], ['epic', pickEpic, 'Epic']];
+/** A value from a picker: `raw` is its id there. */
+type Value = Item & { part: Part; value: string; raw: string };
+type Known = Word & { item: Value };
+/** What else it may be called. */
+function calls({ part, value, words = '', note = '', raw }: Value) {
+    const n = parseInt(value), more = part === 'assignee' ? [words, words && `@${words}`, note === 'You' ? 'me' : '', raw === 'none' ? 'nobody' : '', raw === 'none' ? 'unassigned' : '']
+        : part === 'epic' ? [note] : part === 'sprint' ? [note && `${note} sprint`, note === 'Current' ? 'this sprint' : '']
+        : part === 'estimate' ? (n ? [`${n}`, `${n}pt`, `${n} pts`] : []) : value === 'Canceled' ? ['cancel', 'cancelled'] : value === 'Todo' ? ['to do'] : [];
+    return [value, ...more].filter(Boolean).map((x) => x.toLowerCase());
+}
+/** While this is there, what a picker would do is only noted. */
+let noted: [Patch, string][] | null = null;
+/** Several values at once, as one line, one step and one undo. */
+function told(s: Subject, said: Said<Known>[]): Item {
+    const only = said.length === 1 && !said[0].off && said[0].word.item;
+    if (only && !only.checked) return { ...only, section: undefined };
+    const so = said.every(({ word, off }) => (off ? !word.item.checked : word.item.checked === true));
+    return {
+        id: `say ${said.map((x) => (x.off ? 'not ' : '') + x.word.item.id).join(' ')}`, icon: said[0].word.item.icon, checked: so, note: s.issues.length > 1 ? `${s.issues.length} issues` : undefined,
+        label: said.map((x) => (x.off ? x.word.item.label.replace(': ', ': not ') : x.word.item.label)).join(' · '),
+        run() {
+            if (so) return void toast('Nothing to change', { detail: 'It’s like that already.' });
+            const labels = said.filter((x) => x.word.part === 'label'), adds = labels.filter((x) => !x.off).map((x) => x.word.item.raw), drops = labels.filter((x) => x.off).map((x) => x.word.item.raw);
+            const does: [Patch, string][] = noted = [];
+            for (const { word } of said) if (word.part !== 'label') word.item.run();
+            noted = null;
+            const fields = Object.assign({}, ...does.map(([patch]) => patch)) as Patch, text = [...does.map(([, label]) => label), ...labels.map((x) => `${x.off ? 'no longer' : 'labelled'} ${x.word.item.value}`)];
+            s.apply((i) => ({ ...fields, ...(labels.length ? { label_ids: [...new Set([...i.labels.map((l) => l.id), ...adds])].filter((id) => !drops.includes(id)) } : {}) }), text.length > 1 ? `${text.slice(0, -1).join(', ')} and ${text.at(-1)}` : text[0]);
+        },
+    };
+}
 /** The command box. It starts with what you can do to the thing in front of you. */
 export function box(): MenuSpec {
     const s = some() ? subject() : null;
@@ -322,19 +355,24 @@ export function box(): MenuSpec {
     const is = () => `${matter()} ${activeSprint(project()?.id ?? '')?.id}`, was = is();
     const usable = COMMANDS.filter((c) => !c.hide && (!c.when || c.when()));
     const first: Item[] = usable.map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: () => (['Decide', 'Issue', 'Desk', 'Sprint'].includes(c.section) && is() !== was ? stale() : c.run()) }));
-    const deep: Item[] = s ? ([[pickStatus, 'Status'], [pickPriority, 'Priority'], [pickAssignee, 'Assign to'], [pickLabels, 'Label'], [pickEstimate, 'Estimate'], [pickKind, 'Type'], [pickSprint, 'Sprint'], [pickEpic, 'Epic']] as [Picker, string][])
-        .flatMap(([make, word]) => make(s).items('').map((i) => ({ ...i, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
-    return { hint: 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, items: (q) => {
-        const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
-        if (!words.length) return first;
+    // The pickers' own values, for this. `s` itself may be asked for its tickets at any time, so it's passed on whole.
+    const to: Subject | null = s && { get issues() { return s.issues; }, apply: (patch, label) => { if (noted && typeof patch !== 'function') noted.push([patch, label]); else s.apply(patch, label); } };
+    const deep: Value[] = to ? PICKERS.flatMap(([part, make, word]) => make(to).items('').map((i) => ({ ...i, part, value: i.label, raw: i.id, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
+    const words: Known[] = deep.map((item) => ({ item, part: item.part, names: calls(item) }));
+    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, none: (q) => { const { lost } = say(q, words), n = q.trim().split(/\s+/).length; return s && lost.length && lost.length < n ? `Nothing here is called “${lost.join(' ')}”` : undefined; }, items: (q) => {
+        const typed = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+        if (!typed.length) return first;
+        const said = s && typed.length > 1 ? say(q, words).readings.map((r) => told(s, r)) : [];
         const fit = [...first, ...deep].map((i, n) => {
             const label = i.label.toLowerCase(), text = ` ${label} ${(i.words ?? '').toLowerCase()} ${(i.section ?? '').toLowerCase()}`;
-            const hit = words.every((w) => text.includes(` ${w}`)), value = label.split(': ')[1];
-            const joined = words.join(' ');
+            const hit = typed.every((w) => text.includes(` ${w}`)), value = label.split(': ')[1];
+            const joined = typed.join(' ');
             return { i, n, s: !hit ? 0 : value?.startsWith(joined) ? 8 : label.startsWith(joined) ? 9 : ` ${label}`.includes(` ${joined}`) ? 6 : 2 };
-        }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 12).map((x) => ({ ...x.i, section: undefined }));
+        }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 12);
+        // A command you're typing the name of comes before what else the words may mean.
+        const named = fit.filter((x) => x.s === 9), rest = fit.filter((x) => x.s < 9 && !said.some((y) => y.id === x.i.id)), bare = (x: { i: Item }) => ({ ...x.i, section: undefined });
         const hits = find(q, 8);
-        return [...fit, ...hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), 'Issues'))];
+        return [...named.map(bare), ...said.filter((y) => !named.some((x) => x.i.id === y.id)), ...rest.map(bare), ...hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), 'Issues'))];
     } };
 }
 
