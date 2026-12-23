@@ -17,6 +17,8 @@ as sprint_rotation is for a sprint that waits.
                         rejected: still waiting. The asker sees why. For a
                         gate, `ask` again asks the admins again; for a review,
                         answering again does.
+                        `claimed_ahead`: ended (INTENT_CLEARED), the asker
+                        having started the ticket ahead of its review.
                         `is_stale`, and somebody else asks: called off, and
                         theirs is opened. One that waits on a person's
                         decision never goes stale.
@@ -39,6 +41,11 @@ as sprint_rotation is for a sprint that waits.
                         The server stops here: nothing finishes it (CHT-2537).
     ended               nothing. Asking again opens another.
 
+A ticket started ahead of its review is not a request: the mark is on the
+attestation (claim_review). When the review is rejected, `undo_claim` calls
+its requests off and puts work under way back in todo. A closed ticket only
+stops counting as claimed.
+
 Settled and ended look the same in the row: `cleared_at` is set. Only the
 activity tells them apart, and it has nothing to say of `settle_orphans` or
 of `answered_by_itself` where nobody had asked, which leaves a row that is
@@ -56,10 +63,11 @@ asks a ticket to move through `Tickets`, which IssueService hands it.
 import logging
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
-from oxyde import IntegrityError
+from oxyde import IntegrityError, execute_raw
 
 from app.config import get_settings
 from app.db.transactions import atomic
@@ -73,7 +81,9 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.services import claim_review
+from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, RejectionAnswered, tell
+from app.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +106,15 @@ def as_sentence(reason: str) -> str:
 held_intents: ContextVar[list | None] = ContextVar("held_intents", default=None)
 
 
+@dataclass(frozen=True)
+class UndoneClaim:
+    """A claim that rejecting its review undid (CHT-1379)."""
+
+    issue: OxydeIssue  # as it is now
+    holder_id: str | None  # who had it
+    intents: tuple = ()  # requests on the ticket that ended with it
+
+
 class Tickets(Protocol):
     """What this module asks of tickets."""
 
@@ -107,6 +126,12 @@ class Tickets(Protocol):
 
     def why_not_moved(self, exc: Exception) -> tuple[str | None, str | None]:
         """A refused `move` as a short reason and a sentence."""
+
+    async def rederive_parents(self, issue_ids: list, user_id: str | None = None) -> None:
+        """Work out these tickets' status from their children again."""
+
+    async def show(self, issue_id: str, instead: OxydeIssue | None = None) -> None:
+        """Tell open pages how the ticket reads now; `instead` if it is gone."""
 
 
 _mover: Tickets | None = None
@@ -503,7 +528,7 @@ async def ask(
                         ritual_id=ritual.id,
                     )
                     newly_blocked_rituals.append(ritual)
-                await record(
+                await _record(
                     issue, user_id, limbo_type, ActivityType.INTENT_OPENED,
                 )
                 broadcast_intent_opened = True
@@ -611,8 +636,6 @@ async def _rejected_gates_asked_again(
 async def _ask_admins(issue, requester_id: str, gate_rituals: list) -> None:
     """GATE rituals just became blocking on `issue`: ask for each, in
     the request's transaction."""
-    from app.services.user_service import UserService
-
     project = await OxydeProject.objects.get_or_none(id=issue.project_id)
     if project is None:
         return
@@ -635,7 +658,7 @@ async def end_held(issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, u
     )
 
 
-async def record(
+async def _record(
     issue, user_id: str, limbo_type: "LimboType",
     activity_type: "ActivityType", displaced_id: str | None = None,
 ) -> None:
@@ -712,9 +735,9 @@ async def _tell(
 ) -> None:
     """Convenience wrapper for callers NOT in a transaction.
     Writes activity + broadcasts. Inside-atomic call sites should
-    use `record` and call `announce` after the transaction commits.
+    use `_record` and call `announce` after the transaction commits.
     """
-    await record(issue, user_id, limbo_type, activity_type, displaced_id)
+    await _record(issue, user_id, limbo_type, activity_type, displaced_id)
     await announce(issue, user_id, limbo_type, activity_type)
 
 
@@ -1116,6 +1139,122 @@ async def settle_orphans(project_id: str) -> int:
         )
 
     return cleared_count
+
+
+async def claimed_ahead(issue, user_id: str | None) -> list[OxydeTicketLimbo]:
+    """End the claimer's own open requests to start a ticket they have now
+    started ahead of its review. Inside the claim's transaction, which
+    `hold` has cleared of anybody else's; the caller announces them."""
+    now = datetime.now(timezone.utc)
+    ended = []
+    for intent in await OxydeTicketLimbo.objects.filter(
+        issue_id=issue.id, limbo_type=LimboType.CLAIM, cleared_at=None,
+    ).all():
+        await OxydeTicketLimboBlocker.objects.filter(
+            limbo_id=intent.id, resolved_at=None,
+        ).update(resolved_at=now)
+        intent.cleared_at, intent.cleared_by_id = now, user_id
+        await intent.save(update_fields={"cleared_at", "cleared_by_id"})
+        await _record(issue, user_id, LimboType.CLAIM, ActivityType.INTENT_CLEARED)
+        ended.append(intent)
+    return ended
+
+
+async def _held_when_work_stopped(issue) -> str | None:
+    """Who had ``issue`` when it last left in_progress or in_review
+    (CHT-2432): its assignee now, taken back through each assignment
+    since. Not always who claimed it: a ticket can be handed over
+    while the work goes on. When several rows in a row say it stopped
+    (a write that raced the lapse adds one), the first of them did."""
+    under_way = {activity_value(IssueStatus.IN_PROGRESS), activity_value(IssueStatus.IN_REVIEW)}
+    held_by = stopped_with = issue.assignee_id
+    # raw: rowid breaks ties between activities of the same instant
+    for row in await execute_raw(
+        "SELECT activity_type, user_id, old_value, new_value FROM issue_activities WHERE issue_id = ? "
+        "AND activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED') "
+        "ORDER BY created_at DESC, rowid DESC",
+        [issue.id],
+    ):
+        if row["activity_type"] == "LEASE_EXPIRED":
+            stopped_with = row["user_id"]
+        elif row["activity_type"] != "STATUS_CHANGED":
+            held_by = row["old_value"]
+        elif row["new_value"] in under_way:
+            break
+        elif row["old_value"] in under_way:
+            stopped_with = held_by
+    return stopped_with
+
+
+async def undo_claim(issue_id: str, actor_id: str) -> UndoneClaim | None:
+    """Undo a claim whose review was rejected (CHT-1379): the ticket
+    goes back to todo, unassigned, as if never claimed, so its claim
+    rituals are asked again. One already back there (its lease ran
+    out, or it was put back by hand) is unassigned too, unless it was
+    given to someone else since. Inside the reject's transaction; the
+    caller runs ``after_claim_undone`` once it commits. None when the
+    ticket was closed: only its claim marker goes then."""
+    issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+    if issue is None:
+        return None
+    # Any other review the claim went ahead of still stands, but
+    # nothing is under way on it now.
+    await OxydeRitualAttestation.objects.filter(
+        issue_id=issue_id, approved_at=None,
+    ).update(claimed_unapproved_at=None)
+    now = datetime.now(timezone.utc)
+    status, holder_id = issue.status, issue.assignee_id
+    if status in (IssueStatus.DONE, IssueStatus.CANCELED):
+        await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
+        return None
+    intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
+    for intent in intents:
+        await call_off(intent, actor_id, reason=CLAIM_REJECTED_REASON)
+    under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
+    held_by = holder_id if under_way else await _held_when_work_stopped(issue)
+    if holder_id and held_by != holder_id:
+        await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
+        return UndoneClaim(
+            issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
+        )
+    await OxydeIssue.objects.filter(id=issue_id).update(
+        status=IssueStatus.TODO if under_way else status, assignee_id=None, lease_expires_at=None, status_pinned=False,
+        claimed_at=None, updated_at=now,
+    )
+    if under_way:
+        await OxydeIssueActivity.objects.create(
+            issue_id=issue_id, user_id=actor_id, activity_type=ActivityType.STATUS_CHANGED,
+            field_name="status", old_value=activity_value(status), new_value=activity_value(IssueStatus.TODO),
+        )
+    if holder_id:
+        await OxydeIssueActivity.objects.create(
+            issue_id=issue_id, user_id=actor_id, activity_type=ActivityType.UNASSIGNED,
+            field_name="assignee_id", old_value=holder_id,
+        )
+    return UndoneClaim(
+        issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
+    )
+
+
+async def after_claim_undone(undone: UndoneClaim, actor_id: str) -> None:
+    """What follows a committed ``undo_claim``, best effort."""
+    issue = undone.issue
+    try:
+        await _tickets().rederive_parents([issue.id, issue.parent_id], actor_id)
+    except Exception:
+        logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
+    await _tickets().show(issue.id, issue)
+    for intent in undone.intents:
+        await announce(
+            issue, actor_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
+            extra={"intent_initiator_id": intent.requested_by_id, "reason": CLAIM_REJECTED_REASON},
+        )
+
+
+async def show(issue_id: str) -> None:
+    """Tell open pages how the ticket reads now, when it stops waiting for
+    a review that nobody decides any more."""
+    await _tickets().show(issue_id)
 
 
 async def ritual_deleted(ritual: OxydeRitual, deleted_by_id: str | None) -> None:

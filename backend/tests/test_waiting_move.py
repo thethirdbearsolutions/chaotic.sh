@@ -8,13 +8,26 @@ import app.services
 SERVICES = Path(app.services.__file__).parent
 
 
-def test_it_imports_neither_service():
-    # Inside functions too, and the classes the package exports.
+def _imports(name: str) -> set[str]:
+    """Every module and name `name` imports, inside functions too."""
     found = set()
-    for node in ast.walk(ast.parse((SERVICES / "waiting_move.py").read_text())):
+    for node in ast.walk(ast.parse((SERVICES / f"{name}.py").read_text())):
         if isinstance(node, ast.ImportFrom):
-            found |= {node.module or "", *(alias.name for alias in node.names)}
+            names = {alias.name for alias in node.names}
+            # Through the package, `services.IssueService` would go unseen.
+            assert not names & {"services", "*"}
+            found |= {node.module or "", *names}
         elif isinstance(node, ast.Import):
-            found |= {alias.name for alias in node.names}
-    assert not {name for name in found if name.split(".")[-1] in {
-        "issue_service", "ritual_service", "IssueService", "RitualService"}}
+            names = {alias.name for alias in node.names}
+            assert "app.services" not in names
+            found |= names
+    return {name.split(".")[-1] for name in found}
+
+
+def test_the_services_call_it_and_it_calls_neither():
+    # The package exports the classes too: `from app.services import IssueService`.
+    tickets, rituals = {"issue_service", "IssueService"}, {"ritual_service", "RitualService"}
+    assert not _imports("waiting_move") & (tickets | rituals)
+    assert not _imports("ritual_service") & tickets
+    for service in ("issue_service", "ritual_service"):
+        assert "waiting_move" in _imports(service)
