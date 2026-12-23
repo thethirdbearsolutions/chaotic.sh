@@ -110,11 +110,14 @@ class TestMcpSetsTheActor:
         async def inner(scope, receive, send):
             recorded.append(get_current_actor())
 
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
         scope = {
             "type": "http", "method": "POST", "path": "/mcp",
             "headers": [(b"authorization", f"Bearer {full}".encode()), (b"x-chaotic-interactive", b"1")],
         }
-        await mcp_auth.BearerHeaderAuth(inner)(scope, None, None)
+        await mcp_auth.BearerHeaderAuth(inner)(scope, receive, None)
         (actor,) = recorded
         assert actor.effective.id == test_user.id and actor.credential_id == key.id
         assert not actor.interactive and not actor.is_human_request
