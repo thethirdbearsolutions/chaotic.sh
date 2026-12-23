@@ -21,6 +21,7 @@ import {
   saveProjectSettingsGeneral,
   clearProjectSettingsState,
   showCreateProjectRitualModal,
+  toggleRitualConditions,
   handleCreateProjectRitual,
   showEditProjectRitualModal,
   handleUpdateProjectRitual,
@@ -1242,7 +1243,7 @@ describe('showEditProjectRitualModal', () => {
     expect(content).toContain('Did you test?');
   });
 
-  it('sends "let work start before approval" only where it means something', async () => {
+  it('sends "let work start before a person approves" only where it means something', async () => {
     api.getProjects.mockResolvedValue([{ id: 'proj-1', name: 'Test', key: 'TEST' }]);
     api.getRituals.mockResolvedValue([
       { id: 'r-1', name: 'design', prompt: 'Written?', trigger: 'ticket_claim', approval_mode: 'review', claim_before_approval: true },
@@ -1252,7 +1253,7 @@ describe('showEditProjectRitualModal', () => {
 
     await viewProjectSettings('proj-1');
     await loadProjectSettingsRituals();
-    expect(document.getElementById('ps-claim-rituals-list').textContent).toContain('work can start before approval');
+    expect(document.getElementById('ps-claim-rituals-list').textContent).toContain('work can start before a person approves');
 
     const save = async () => {
       await handleUpdateProjectRitual({ preventDefault() {} }, 'r-1');
@@ -1267,6 +1268,46 @@ describe('showEditProjectRitualModal', () => {
     await showEditProjectRitualModal('r-1');
     document.getElementById('ritual-claim-before').checked = false;
     expect(await save()).toBe(false);
+  });
+
+  it('shows that option only on a claim ritual a person reviews (CHT-2437)', async () => {
+    api.getProjects.mockResolvedValue([{ id: 'proj-1', name: 'Test', key: 'TEST' }]);
+    api.getRituals.mockResolvedValue([
+      { id: 'r-1', name: 'design', prompt: 'Written?', trigger: 'ticket_claim', approval_mode: 'review' },
+      { id: 'r-2', name: 'tests', prompt: 'Run?', trigger: 'ticket_close', approval_mode: 'review' },
+    ]);
+    api.getRitualGroups = vi.fn().mockResolvedValue([]);
+    await viewProjectSettings('proj-1');
+    await loadProjectSettingsRituals();
+    const shown = () => !document.getElementById('ritual-claim-before-group').classList.contains('hidden');
+    const choose = (id, value) => {
+      const select = document.getElementById(id);
+      select.value = value;
+      expect(select.dataset.action).toBe('toggle-ritual-conditions');
+      toggleRitualConditions();
+    };
+
+    await showEditProjectRitualModal('r-2');
+    expect(shown()).toBe(false);
+    await showEditProjectRitualModal('r-1');
+    expect(shown()).toBe(true);
+    choose('ritual-mode', 'auto');
+    expect(shown()).toBe(false);
+    choose('ritual-mode', 'review');
+    expect(shown()).toBe(true);
+    choose('ritual-trigger', 'ticket_close');
+    expect(shown()).toBe(false);
+
+    await showCreateProjectRitualModal('ticket_claim');
+    expect(shown()).toBe(false);
+    choose('ritual-mode', 'review');
+    expect(shown()).toBe(true);
+    document.getElementById('ritual-claim-before').checked = true;
+    choose('ritual-trigger', 'ticket_close');
+    expect(shown()).toBe(false);
+    choose('ritual-trigger', 'ticket_claim');
+    expect(shown()).toBe(true);
+    expect(document.getElementById('ritual-claim-before').checked).toBe(true);
   });
 });
 
