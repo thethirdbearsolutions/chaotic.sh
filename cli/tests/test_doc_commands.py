@@ -121,7 +121,7 @@ class TestDocList:
             result = cli_runner.invoke(cli, ['doc', 'list', '--sprint', 'current', '--json'])
 
         assert result.exit_code == 1
-        assert json.loads(result.stdout) == {"error": "Sprint not found", "error_code": "not_found"}
+        assert json.loads(result.stdout) == {"error": "Sprint not found", "error_code": "sprint_not_found"}
         client.get_team.assert_not_called()
 
     def test_doc_list_explicit_project_keeps_server_message(self, cli_runner):
