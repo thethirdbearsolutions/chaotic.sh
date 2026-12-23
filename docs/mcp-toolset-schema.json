@@ -1088,7 +1088,7 @@
       }
     },
     "issue_ready": {
-      "description": "List issues that are open, unblocked, and unclaimed -- what you can start right now.\n\nOpen + not-started only: backlog and todo, or just todo in a project\nwhose `ready_statuses` is `todo` (see project_list). There the backlog\nis a memory, not a queue: with nothing chosen the list is empty and\n`message` says so with `backlog_count`. Report that rather than\npicking from the backlog yourself; a ticket you were asked for by name\ncan still be started with issue_start. Excludes anything already\nin_progress/in_review/done/canceled, issues with an unresolved\nblocking relation, and issues with one of their project's\n`never_ready_labels`, which issue_start refuses too: leave those to\nwhoever takes the label off. Priority-sorted (urgent first), then\noldest first. Unassigned by default -- `mine` restricts to your own\nassigned-but-not-started work, `include_assigned` widens to every\nnot-started issue regardless of assignee.\n\nPrefer this over issue_list when the question is \"what should I pick\nup\"; issue_list can filter by status and assignee but cannot express\n\"has no unresolved blocker\".\n\nScope is never widened silently: with no `project` and no current\nproject this refuses and says so, rather than answering with the\nwhole team's work. Pass `all_projects=true` to ask for that.\n\n`quota`, when present, says how fast your owner wants work here to go,\nin their words, and how their weekly AI quota stands: weigh it before\nyou pick up more, the wish before the numbers. When it asks for a\nfresh reading, see quota_report; to pass on a new wish, pace_set.",
+      "description": "List issues that are open, unblocked, and unclaimed -- what you can start right now.\n\nOpen + not-started only: backlog and todo, or just todo in a project\nwhose `ready_statuses` is `todo` (see project_list). There the backlog\nis a memory, not a queue: with nothing chosen the list is empty and\n`message` says so with `backlog_count`. Report that rather than\npicking from the backlog yourself; a ticket you were asked for by name\ncan still be started with issue_start. Excludes anything already\nin_progress/in_review/done/canceled, issues with an unresolved\nblocking relation, and issues with one of their project's\n`never_ready_labels`, which issue_start refuses too: leave those to\nwhoever takes the label off. Priority-sorted (urgent first), then\noldest first. Unassigned by default -- `mine` restricts to your own\nassigned-but-not-started work, `include_assigned` widens to every\nnot-started issue regardless of assignee. An assigned issue there may\nbe assigned on purpose; `lapsed` lists only those whose holder claimed\nthem and let the claim run out, with nothing decided since. The holder\nmay come back, so prefer unassigned work, and read the issue's\ncomments before you take one over.\n\nPrefer this over issue_list when the question is \"what should I pick\nup\"; issue_list can filter by status and assignee but cannot express\n\"has no unresolved blocker\".\n\nScope is never widened silently: with no `project` and no current\nproject this refuses and says so, rather than answering with the\nwhole team's work. Pass `all_projects=true` to ask for that.\n\n`quota`, when present, says how fast your owner wants work here to go,\nin their words, and how their weekly AI quota stands: weigh it before\nyou pick up more, the wish before the numbers. When it asks for a\nfresh reading, see quota_report; to pass on a new wish, pace_set.",
       "inputSchema": {
         "properties": {
           "all_projects": {
@@ -1107,6 +1107,12 @@
             "default": false,
             "description": "Widen beyond unassigned-only to include already-assigned (but not-started) issues.",
             "title": "Include Assigned",
+            "type": "boolean"
+          },
+          "lapsed": {
+            "default": false,
+            "description": "Only issues still assigned to someone whose claim ran out. issue_start takes one over.",
+            "title": "Lapsed",
             "type": "boolean"
           },
           "limit": {

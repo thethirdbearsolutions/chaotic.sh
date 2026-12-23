@@ -990,6 +990,10 @@ async def issue_ready(
         bool,
         Field(description="Widen beyond unassigned-only to include already-assigned (but not-started) issues.")
     ] = False,
+    lapsed: Annotated[
+        bool,
+        Field(description="Only issues still assigned to someone whose claim ran out. issue_start takes one over.")
+    ] = False,
     project: Annotated[
         str | None,
         Field(description="Project id, key, or name to scope to. Defaults to the current project.")
@@ -1016,7 +1020,11 @@ async def issue_ready(
     whoever takes the label off. Priority-sorted (urgent first), then
     oldest first. Unassigned by default -- `mine` restricts to your own
     assigned-but-not-started work, `include_assigned` widens to every
-    not-started issue regardless of assignee.
+    not-started issue regardless of assignee. An assigned issue there may
+    be assigned on purpose; `lapsed` lists only those whose holder claimed
+    them and let the claim run out, with nothing decided since. The holder
+    may come back, so prefer unassigned work, and read the issue's
+    comments before you take one over.
 
     Prefer this over issue_list when the question is "what should I pick
     up"; issue_list can filter by status and assignee but cannot express
@@ -1031,8 +1039,8 @@ async def issue_ready(
     you pick up more, the wish before the numbers. When it asks for a
     fresh reading, see quota_report; to pass on a new wish, pace_set.
     """
-    if mine and include_assigned:
-        raise ToolInputError("Pass either `mine` or `include_assigned`, not both.")
+    if mine + include_assigned + lapsed > 1:
+        raise ToolInputError("Pass only one of `mine`, `include_assigned` and `lapsed`.")
 
     if all_projects and not project:
         project_id = None
@@ -1050,10 +1058,14 @@ async def issue_ready(
         team_id=None if project_id else team_id,
         mine=mine,
         include_assigned=include_assigned,
+        lapsed=lapsed,
         limit=limit + 1,
     )
+    if lapsed and any(not i.get("assignee_id") for i in issues):
+        # An older server ignores it and lists unassigned work instead.
+        raise ToolInputError("This server is too old for `lapsed`.")
     result = listing("issues", issues, limit, COMPACT_ISSUE_FIELDS, detail)
-    if not issues:
+    if not issues and not lapsed:
         result.update(await _nothing_ready(
             backend, project_id, team_id, mine=mine, include_assigned=include_assigned,
         ))

@@ -381,11 +381,11 @@ class RestBackend:
             filter_json=filter_json, order=order, skip=skip, limit=limit,
         )
 
-    async def list_ready_issues(self, *, project_id, team_id, mine, include_assigned, limit) -> list:
+    async def list_ready_issues(self, *, project_id, team_id, mine, include_assigned, lapsed, limit) -> list:
         return await self._call(
             self._client().get_ready_issues,
             project_id=project_id, team_id=team_id, mine=mine,
-            include_assigned=include_assigned, limit=limit,
+            include_assigned=include_assigned, lapsed=lapsed, limit=limit,
         )
 
     async def create_issue(

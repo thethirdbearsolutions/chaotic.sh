@@ -665,11 +665,12 @@ def register(cli):
     @click.option("--mine", is_flag=True, help="Restrict to issues assigned to you (default: unassigned only).")
     @click.option("--all-projects", "all_projects", is_flag=True, help="Query across all projects in the team.")
     @click.option("--include-assigned", "include_assigned", is_flag=True, help="Widen beyond unassigned-only to include already-assigned (but not-started) issues too.")
+    @click.option("--lapsed", is_flag=True, help="Only issues still assigned to someone whose claim ran out; 'issue start' takes one over.")
     @click.option("--limit", "-n", type=int, default=20, help="Maximum number of issues to show (default: 20)")
     @_main().json_option
     @_main().require_team
     @_main().handle_error
-    def issue_ready(mine, all_projects, include_assigned, limit):
+    def issue_ready(mine, all_projects, include_assigned, lapsed, limit):
         """List issues that are open, unblocked, and unclaimed -- ready to
         start right now (CHT-1245). Beads' bd-ready equivalent; the
         agent's first shell-out. Priority-sorted (urgent first), then
@@ -690,11 +691,13 @@ def register(cli):
         A lease that just expired (CHT-1246) is auto-released before this
         query runs, so it can show up as ready in this same call: under
         --mine for its owner, who keeps it (CHT-2009), and under
-        --include-assigned for anyone taking it over.
+        --include-assigned for anyone taking it over. --include-assigned
+        also lists work assigned on purpose; --lapsed lists only what its
+        holder claimed and let lapse, with nothing decided since (CHT-2010).
         """
         m = _main()
-        if mine and include_assigned:
-            raise click.UsageError("Cannot use both --mine and --include-assigned")
+        if mine + include_assigned + lapsed > 1:
+            raise click.UsageError("Cannot use more than one of --mine, --include-assigned and --lapsed")
         if not all_projects and not m.get_current_project():
             raise m.no_project_error(
                 "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
@@ -707,17 +710,22 @@ def register(cli):
                 nonlocal scope
                 scope = {"project_id": confined_to} if confined_to else {"team_id": m.get_current_team()}
                 return _client().get_ready_issues(
-                    **scope, mine=mine, include_assigned=include_assigned, limit=limit,
+                    **scope, mine=mine, include_assigned=include_assigned, lapsed=lapsed, limit=limit,
                 )
 
             issues = team_wide_or_agent_project(m.get_current_team(), ready)
         else:
             issues = _client().get_ready_issues(
-                **scope, mine=mine, include_assigned=include_assigned, limit=limit,
+                **scope, mine=mine, include_assigned=include_assigned, lapsed=lapsed, limit=limit,
             )
 
+        if lapsed and any(not i.get("assignee_id") for i in issues):
+            # An older server ignores the parameter and answers with
+            # unassigned work, which is not what was asked.
+            raise click.ClickException("This server is too old for --lapsed; upgrade it first.")
+
         # An empty page asked for (--limit 0) says nothing about the queue.
-        nothing_chosen = None if issues or limit < 1 else _nothing_ready(scope, mine, include_assigned)
+        nothing_chosen = None if issues or lapsed or limit < 1 else _nothing_ready(scope, mine, include_assigned)
         if m.is_json_output():
             if nothing_chosen:
                 console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json
@@ -726,7 +734,7 @@ def register(cli):
             return
 
         if not issues:
-            console.print(f"[yellow]{esc(nothing_chosen or 'No ready issues.')}[/yellow]")
+            console.print(f"[yellow]{esc(nothing_chosen or ('No lapsed claims.' if lapsed else 'No ready issues.'))}[/yellow]")
             print_quota_line(_client(), scope.get("project_id"))
             return
 

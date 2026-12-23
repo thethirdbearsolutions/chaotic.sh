@@ -9579,7 +9579,7 @@
           "nested-aliases"
         ],
         "summary": "List Project Ready Issues",
-        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357), and nothing\nwith one of its `never_ready_labels` (CHT-2150). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
+        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357), and nothing\nwith one of its `never_ready_labels` (CHT-2150). `lapsed` lists only\ntickets still assigned to someone whose claim ran out (CHT-2010). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
         "operationId": "list_project_ready_issues_api_projects__project_id__issues_ready_get",
         "security": [
           {
@@ -9614,6 +9614,16 @@
               "type": "boolean",
               "default": false,
               "title": "Include Assigned"
+            }
+          },
+          {
+            "name": "lapsed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Lapsed"
             }
           },
           {
@@ -9665,7 +9675,7 @@
           "nested-aliases"
         ],
         "summary": "List Team Ready Issues",
-        "description": "What can I start right now, team-wide -- ``--all-projects``\n(CHT-1245). Each project's own `ready_statuses` and\n`never_ready_labels` apply.",
+        "description": "What can I start right now, team-wide -- ``--all-projects``\n(CHT-1245). Each project's own `ready_statuses` and\n`never_ready_labels` apply. `lapsed` as in the project's list.",
         "operationId": "list_team_ready_issues_api_teams__team_id__issues_ready_get",
         "security": [
           {
@@ -9700,6 +9710,16 @@
               "type": "boolean",
               "default": false,
               "title": "Include Assigned"
+            }
+          },
+          {
+            "name": "lapsed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Lapsed"
             }
           },
           {

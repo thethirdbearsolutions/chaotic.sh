@@ -322,6 +322,16 @@ _LEASE_LAPSED = """(
     ORDER BY a.created_at DESC LIMIT 1
 ) = 'LEASE_EXPIRED'"""
 
+# SQL, of a lapsed ticket ``i``: its holder had claimed it. What put it in
+# progress and in their hands was their own doing; someone else assigning
+# and starting it for them (CHT-2011) is an assignment, whatever its lease did.
+_HOLDER_CLAIMED = """i.assignee_id = (
+    SELECT b.user_id FROM issue_activities b
+    WHERE b.issue_id = i.id
+      AND b.activity_type IN ('CREATED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED')
+    ORDER BY b.created_at DESC LIMIT 1
+)"""
+
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 
 
@@ -1867,6 +1877,20 @@ class IssueService:
                         "new_value": activity_value(new_value),
                     })
 
+            # Naming the holder of a lapsed claim again changes no field,
+            # but it is a decision: the ticket is theirs on purpose now, and
+            # the history has to say so (CHT-2010).
+            kept = update_data.get("assignee_id")
+            if (
+                kept and kept == issue.assignee_id and issue.status == IssueStatus.TODO
+                and update_data.get("status", issue.status) == IssueStatus.TODO
+                and await execute_raw(f"SELECT 1 FROM issues i WHERE i.id = ? AND {_LEASE_LAPSED}", [issue.id])
+            ):
+                activities.append({
+                    "issue_id": issue.id, "user_id": user_id, "activity_type": ActivityType.ASSIGNED,
+                    "field_name": "assignee_id", "old_value": kept, "new_value": kept,
+                })
+
         # Check if status change requires limbo/arrears/ticket ritual checks
         needs_budget_deduction = False
         # The ticket-scoped ROUND_ROBIN rotation this transition commits
@@ -2971,6 +2995,7 @@ class IssueService:
         team_id: str | None = None,
         assignee_id: str | None = None,
         limit: int = 50,
+        lapsed: bool = False,
     ) -> list[OxydeIssue]:
         """'What can I start right now' -- Beads' bd-ready equivalent (CHT-1245).
 
@@ -2983,6 +3008,13 @@ class IssueService:
         id to restrict to that principal's own assigned-but-not-started
         issues (``--mine``), or the sentinel ``"any"`` to widen to all
         issues regardless of assignee (``--include-assigned``).
+
+        ``lapsed`` narrows any of these to tickets somebody holds only
+        because their claim ran out (CHT-2010): still assigned, and
+        nothing has happened to the status or the assignee since the
+        release; and claimed by them, not started for them. That is read off the ticket's own history, which the
+        release writes, so a ticket assigned on purpose never matches,
+        and one that lapsed before this was asked does.
 
         Epics are excluded (PR #217 review finding 5): an epic is a
         container for work, not work -- a fleet agent should never
@@ -3042,6 +3074,8 @@ class IssueService:
             params.append(assignee_id)
         else:
             conditions.append("i.assignee_id IS NULL")
+        if lapsed:
+            conditions.append(f"i.assignee_id IS NOT NULL AND {_LEASE_LAPSED} AND {_HOLDER_CLAIMED}")
 
         conditions.append("""NOT EXISTS (
             SELECT 1 FROM issue_relations ir

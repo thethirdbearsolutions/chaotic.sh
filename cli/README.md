@@ -290,11 +290,12 @@ keeps a label's tickets out until someone takes the label off.
 chaotic issue ready --json                 # unassigned, unblocked, open work
 chaotic issue ready --mine                 # your own assigned-but-not-started work
 chaotic issue ready --include-assigned     # widen: include everyone's claims too
+chaotic issue ready --lapsed               # assigned, but the holder's claim ran out
 chaotic issue ready --all-projects         # team-wide instead of current project
 chaotic issue ready --limit 5
 ```
 
-`--mine` and `--include-assigned` are mutually exclusive. See
+`--mine`, `--include-assigned` and `--lapsed` are mutually exclusive. See
 [docs/agents.md](../docs/agents.md) for the full agent operating loop
 (`ready` → `start` → work → `complete`) and how this interacts with
 claim leases below.
