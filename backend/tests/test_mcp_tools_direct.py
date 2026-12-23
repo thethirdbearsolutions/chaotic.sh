@@ -13,6 +13,7 @@ import re
 
 import pytest
 
+from app.services import issue_relations
 from app.services import label_service
 from app.mcp_server import context, tools
 from .mcp_principal import api_key_principal
@@ -387,7 +388,7 @@ class TestIssueReady:
         blocker_row = await OxydeIssue.objects.get(identifier=blocker["identifier"])
         # Direction matters: a BLOCKS relation runs blocker -> blocked,
         # and list_ready_issues filters on the *incoming* edge.
-        await svc.create_relation(
+        await issue_relations.create_relation(
             blocker_row.id,
             IssueRelationCreate(
                 issue_id=blocker_row.id,

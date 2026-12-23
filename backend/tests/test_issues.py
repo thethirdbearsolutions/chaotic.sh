@@ -1,6 +1,7 @@
 """Tests for issue endpoints."""
 import pytest
 import pytest_asyncio
+from app.services import issue_relations
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.enums import IssueStatus, IssuePriority, TeamRole
@@ -4379,7 +4380,7 @@ class TestBlockingCycleCheckIsAtomic:
         from app.enums import IssueRelationType
         from app.oxyde_models.issue import OxydeIssueRelation
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService, RelationCycleError
+        from app.services.issue_relations import RelationCycleError
 
         x = await self._issue(test_project, test_user, "x")
         y = await self._issue(test_project, test_user, "y")
@@ -4396,7 +4397,7 @@ class TestBlockingCycleCheckIsAtomic:
                 [str(uuid.uuid4()), y.id, x.id, IssueRelationType.BLOCKS.name, datetime.now(timezone.utc).isoformat()],
                 client=tx,
             )
-            ours = asyncio.create_task(IssueService().create_relation(
+            ours = asyncio.create_task(issue_relations.create_relation(
                 x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
             ))
             await asyncio.sleep(0.5)
@@ -4419,10 +4420,10 @@ class TestBlockingCycleCheckIsAtomic:
         x = await self._issue(test_project, test_user, "x")
         y = await self._issue(test_project, test_user, "y")
         service = IssueService()
-        first = await service.create_relation(
+        first = await issue_relations.create_relation(
             x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
         )
-        again = await service.create_relation(
+        again = await issue_relations.create_relation(
             x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
         )
         assert again.id == first.id
@@ -4435,13 +4436,12 @@ class TestBlockingCycleCheckIsAtomic:
         from oxyde import atomic
         from app.enums import IssueRelationType
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService
 
         x = await self._issue(test_project, test_user, "x")
         y = await self._issue(test_project, test_user, "y")
         with pytest.raises(RuntimeError, match="own transaction"):
             async with atomic():
-                await IssueService().create_relation(
+                await issue_relations.create_relation(
                     x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
                 )
 

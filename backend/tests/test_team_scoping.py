@@ -7,6 +7,7 @@ Verifies that:
 """
 import pytest
 import pytest_asyncio
+from app.services import issue_relations
 from app.services.issue_service import IssueService
 from app.services.document_service import DocumentService
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment, OxydeIssueRelation
@@ -70,7 +71,7 @@ class TestFindByIdentifierTeamScoping:
 
 
 class TestListRelationsTeamScoping:
-    """Tests for IssueService.list_relations() with team_id filter."""
+    """Tests for issue_relations.list_relations() with team_id filter."""
 
     @pytest.mark.asyncio
     async def test_list_relations_filters_cross_team(
@@ -87,11 +88,11 @@ class TestListRelationsTeamScoping:
         service = IssueService()
 
         # Without team filter, the relation is visible
-        all_relations = await service.list_relations(test_issue.id)
+        all_relations = await issue_relations.list_relations(test_issue.id)
         assert len(all_relations) == 1
 
         # With team filter, the cross-team relation is hidden
-        filtered = await service.list_relations(
+        filtered = await issue_relations.list_relations(
             test_issue.id, team_id=test_team.id
         )
         assert len(filtered) == 0

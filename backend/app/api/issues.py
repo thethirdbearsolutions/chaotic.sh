@@ -49,6 +49,7 @@ from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
 from app.services import claim_review
 from app.services import label_service
+from app.services import issue_relations
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
@@ -62,10 +63,9 @@ from app.services.ritual_service import held_intents
 from app.services.document_service import DocumentService
 from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
+from app.services.issue_relations import RelationConflictError, RelationCycleError
 from app.services.issue_service import (
     IssueService,
-    RelationConflictError,
-    RelationCycleError,
     TicketRitualsError,
     ClaimRitualsError,
     ClaimUnreviewedError,
@@ -659,7 +659,7 @@ async def create_issue(
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
-        await issue_service.create_cross_references(
+        await issue_relations.create_cross_references(
             issue.id, issue_in.description, project_id=confined_project_id(current_user),
         )
     except Exception:
@@ -1656,7 +1656,7 @@ async def _update_issue(
     # Auto-link cross-referenced issues when description changes (CHT-133)
     if issue_in.description is not None:
         try:
-            await issue_service.create_cross_references(
+            await issue_relations.create_cross_references(
                 issue.id, issue_in.description, project_id=confined_project_id(current_user),
             )
         except Exception:
@@ -2045,7 +2045,7 @@ async def create_comment(
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
-        await issue_service.create_cross_references(
+        await issue_relations.create_cross_references(
             issue_id, comment_in.content, project_id=confined_project_id(current_user),
         )
     except Exception:
@@ -2192,7 +2192,7 @@ async def update_comment(
     # creation and description updates -- editing a comment to add a
     # "CHT-123" reference should auto-link it too. Idempotent: existing
     # relations are a no-op (see create_cross_references).
-    await issue_service.create_cross_references(
+    await issue_relations.create_cross_references(
         issue_id, comment.content, project_id=confined_project_id(current_user),
     )
     response = IssueCommentResponse(
@@ -2262,8 +2262,6 @@ async def create_relation(
     current_user: CurrentUser,
 ) -> IssueRelationResponse:
     """Create a relation between two issues."""
-    issue_service = IssueService()
-
     # Both issues must exist and be visible to the caller; one it cannot
     # see answers like a missing one (CHT-1785).
     issue, project = await visible_issue(current_user, issue_id)
@@ -2290,7 +2288,7 @@ async def create_relation(
     # behind the writer lock, so two concurrent inverse edges cannot both
     # pass it (CHT-1311).
     try:
-        relation = await issue_service.create_relation(issue_id, relation_in)
+        relation = await issue_relations.create_relation(issue_id, relation_in)
     except RelationCycleError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RelationConflictError as e:
@@ -2340,11 +2338,9 @@ async def list_relations(
     limit: LimitParam = 1000,
 ) -> list[IssueRelationResponse]:
     """List all relations for an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    relations = await issue_service.list_relations(
+    relations = await issue_relations.list_relations(
         issue_id, team_id=project.team_id, project_id=confined_project_id(current_user),
     )
     return [IssueRelationResponse.model_validate(r) for r in relations[skip:skip + limit]]
@@ -2364,7 +2360,7 @@ async def delete_relation(
 
     issue, project = await visible_issue(current_user, issue_id)
 
-    relation = await issue_service.get_relation_by_id(relation_id)
+    relation = await issue_relations.get_relation_by_id(relation_id)
     if not relation:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2385,7 +2381,7 @@ async def delete_relation(
     other_id = relation.related_issue_id if relation.issue_id == issue_id else relation.issue_id
     other = await issue_service.get_by_id(other_id)
     projects = {issue_id: project.id, other_id: other.project_id if other else None}
-    await issue_service.delete_relation(relation)
+    await issue_relations.delete_relation(relation)
     await broadcast_relation_event(
         project.team_id, "deleted", relation_data,
         project_ids=[projects[relation.issue_id], projects[relation.related_issue_id]],  # source, target
