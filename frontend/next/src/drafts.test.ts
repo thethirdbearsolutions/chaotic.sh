@@ -40,6 +40,21 @@ describe('words you are still writing', () => {
         one.closing(true);
         expect(two.get('reply:1')).toBe('from one');
     });
+    it('belong to one page only, from the moment it shows them', () => {
+        wrote('reply:1', 'half a');
+        const one = page(), two = page();
+        expect(one.get('reply:1')).toBe('half a');
+        expect(two.get('reply:1')).toBeNull();
+        one.closing(true);
+        expect(two.get('reply:1')).toBe('half a');
+    });
+    it('are safe in a page left open for long, where there are no locks', () => {
+        vi.useFakeTimers();
+        const one = page(), two = page();
+        one.set('new', { title: 'slow' });
+        for (let n = 0; n < 10; n++) { vi.advanceTimersByTime(60_000); expect(two.get('new')).toBeNull(); }
+        vi.useRealTimers();
+    });
     it('are back with a page that the Back button brings back', () => {
         const one = wrote('reply:1', 'mine'); one.closing(false);
         expect(page().get('reply:1')).toBeNull();
@@ -47,7 +62,8 @@ describe('words you are still writing', () => {
     });
     it('stay if they changed since another page started from them', () => {
         const one = wrote('reply:1', 'first'), two = page();
-        two.get('reply:1');
+        expect(two.get('reply:1')).toBe('first');
+        // The Back button brought it back meanwhile.
         one.set('reply:1', 'first, and more'); one.closing(true);
         two.set('reply:1', '');
         expect(page().get('reply:1')).toBe('first, and more');
@@ -93,6 +109,7 @@ describe('words you are still writing', () => {
         // The page itself still knows, and counts it as unsent.
         expect(two.get('reply:1')).toMatch(/^much longer/);
         expect(two.all()[0].value).toMatch(/^much longer/);
+        two.closing(true);
         expect(page().get('reply:1')).toBe('short');
     });
     it('leaves nothing behind when you sign out', () => {

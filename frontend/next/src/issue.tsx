@@ -79,21 +79,22 @@ function Decide({ issue: i }: { issue: Issue }) {
 
 function Description({ issue: i }: { issue: Issue }) {
     /** What's been typed since the last save, and the text it was typed over. */
-    const text = useRef<string | null>(null), over = useRef<string | null>(null), timer = useRef(0), sent = useRef<string | undefined>(undefined);
+    const text = useRef<string | null>(null), over = useRef<string | null>(null), timer = useRef(0), sent = useRef<{ id?: string; base: string } | null>(null), base = useRef('');
     const save = () => {
         clearTimeout(timer.current);
         const t = text.current;
         text.current = null;
         if (t === null || t.trim() === over.current!.trim()) return;
         // An earlier part of these words that was refused: this has it all, so it takes its place.
-        if (sent.current && changes.group(sent.current).length) changes.discard(sent.current);
-        sent.current = change([i.id], { description: t }, 'description edited', false, { description: over.current })?.changes[0]?.id;
+        const was = sent.current;
+        if (was?.id && was.base === base.current && changes.group(was.id).length) changes.discard(was.id);
+        sent.current = { id: change([i.id], { description: t }, 'description edited', false, { description: over.current })?.changes[0]?.id, base: base.current };
         over.current = t;
     };
-    const leave = () => { save(); over.current = null; sent.current = undefined; };
+    const leave = () => { save(); over.current = null; sent.current = null; };
     useEffect(() => { flush.add(save); return () => { flush.delete(save); leave(); }; }, []);
     return <div className="description"><Writing value={i.description ?? ''} label="Description" hint="Add a description…" onLeave={leave} into={(h) => { current.describe = h.focus; }}
-        onChange={(md, before) => { over.current ??= before; text.current = md; clearTimeout(timer.current); timer.current = window.setTimeout(save, 2500); }} /></div>;
+        onChange={(md, before) => { base.current = before; over.current ??= before; text.current = md; clearTimeout(timer.current); timer.current = window.setTimeout(save, 2500); }} /></div>;
 }
 
 function Kids({ kids, over }: { kids: Issue[]; over: number }) {

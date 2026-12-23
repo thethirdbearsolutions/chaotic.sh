@@ -19,8 +19,8 @@ export interface Draft { slot: string; at: number; value: unknown; about?: About
 
 const empty = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && !v.trim());
 
-/** Without locks (over plain http) a page is taken for gone when it has written nothing for this long. */
-const GONE = 5 * 60_000;
+/** Without locks (over plain http) an open page says it's there this often, and is taken for gone after this long. */
+const BEAT = 60_000, GONE = 5 * BEAT;
 
 export function createDrafts(user: string, o: { full(): void }) {
     const page = uid(), head = `${HEAD}:${user}:`, locks: LockManager | undefined = globalThis.navigator?.locks, LOCK = `${HEAD}-page:`;
@@ -28,9 +28,7 @@ export function createDrafts(user: string, o: { full(): void }) {
     const mine = (slot: string) => `${head}${slot}|${page}`;
     /** What the browser had no room for. It lives as long as this page. */
     const loose = new Map<string, Draft>();
-    /** The words this page started from, which a page that has gone wrote. Ours take their place, unless they've changed since. */
-    const from = new Map<string, { key: string; raw: string }>();
-    type Written = Draft & { /** Its page said goodbye. */ closed?: boolean };
+    type Written = Draft & { /** Without locks: when its page last said it's there. */ seen?: number; /** Its page said goodbye. */ closed?: boolean };
     const read = (key: string): Written | null => { try { const d = JSON.parse(localStorage.getItem(key)!); return typeof d?.at === 'number' ? { ...d, slot: key.slice(head.length, key.lastIndexOf('|')) } : null; } catch { return null; } };
     const keys = (slot = '') => Object.keys(localStorage).filter((k) => k.startsWith(slot ? `${head}${slot}|` : head));
     const pageOf = (key: string) => key.slice(key.lastIndexOf('|') + 1).replace(/\++$/, '');
@@ -40,23 +38,29 @@ export function createDrafts(user: string, o: { full(): void }) {
     void locks?.request(LOCK + page, () => new Promise(() => {}));
     /** Look again which pages are open. Do it when this page is about to be used. */
     const look = async () => { if (locks) open = new Set((await locks.query()).held?.flatMap((l) => (l.name?.startsWith(LOCK) ? [l.name.slice(LOCK.length)] : []))); };
-    const busy = (key: string, d: Written) => pageOf(key) !== page && !d.closed && (locks ? open.has(pageOf(key)) : Date.now() - d.at < GONE);
+    const busy = (key: string, d: Written) => pageOf(key) !== page && !d.closed && (locks ? open.has(pageOf(key)) : Date.now() - (d.seen ?? d.at) < GONE);
+    const again = (more: { closed?: boolean; seen?: number }) => {
+        for (const k of keys()) if (pageOf(k) === page) { const d = read(k); if (d) try { localStorage.setItem(k, JSON.stringify({ at: d.at, value: d.value, about: d.about, ...more })); } catch { /* What was there stays. */ } }
+    };
     /** This page is going, or was brought back by the Back button. */
-    function closing(closed: boolean) {
-        for (const k of keys()) if (pageOf(k) === page) { const d = read(k); if (d) try { localStorage.setItem(k, JSON.stringify({ at: d.at, value: d.value, about: d.about, ...(closed && { closed }) })); } catch { /* Its lock says the same, a moment later. */ } }
-    }
+    const closing = (closed: boolean) => again(closed ? { closed } : { seen: Date.now() });
+    if (!locks) setInterval(() => again({ seen: Date.now() }), BEAT);
 
+    /** What's written in a slot. Words of a page that has gone are this page's from now on, so no other page starts from them too. */
     function get(name: string): unknown {
         const slot = real(name), own = loose.get(slot) ?? read(mine(slot));
         if (own) return own.value;
         const [key, d] = keys(slot).map((k) => [k, read(k)] as const).filter(([k, x]) => x && !busy(k, x)).sort((a, b) => b[1]!.at - a[1]!.at)[0] ?? [];
         if (!key) return null;
-        from.set(slot, { key, raw: localStorage.getItem(key)! });
+        // Out of the old place first: there may not be room for both. Nothing else can run in between.
+        const raw = localStorage.getItem(key)!;
+        localStorage.removeItem(key);
+        try { localStorage.setItem(mine(slot), JSON.stringify({ at: d!.at, value: d!.value, about: d!.about })); } catch { localStorage.setItem(key, raw); }
         return d!.value;
     }
     /** Answers whether it's written down where closing the page doesn't lose it. */
     function set(name: string, value: unknown, about?: About): boolean {
-        const slot = real(name), was = from.get(slot);
+        const slot = real(name);
         if (empty(value)) localStorage.removeItem(mine(slot));
         else try { localStorage.setItem(mine(slot), JSON.stringify({ at: Date.now(), value, about })); } catch {
             // No room. What was written down before stays, and this page remembers the rest.
@@ -65,8 +69,6 @@ export function createDrafts(user: string, o: { full(): void }) {
             return false;
         }
         loose.delete(slot);
-        if (was && localStorage.getItem(was.key) === was.raw) localStorage.removeItem(was.key);
-        from.delete(slot);
         return true;
     }
     /** Every slot with words in it, the newest first. */
@@ -89,11 +91,10 @@ export function createDrafts(user: string, o: { full(): void }) {
             localStorage.removeItem(k);
             try { localStorage.setItem(at, raw); } catch { localStorage.setItem(k, raw); }
         }
-        from.delete(slot);
     }
     /** Throw away what is in a slot, whoever wrote it. */
-    const drop = (slot: string) => { loose.delete(slot); keys(slot).forEach((k) => localStorage.removeItem(k)); from.delete(slot); };
-    const clear = () => { loose.clear(); keys().forEach((k) => localStorage.removeItem(k)); from.clear(); };
+    const drop = (slot: string) => { loose.delete(slot); keys(slot).forEach((k) => localStorage.removeItem(k)); };
+    const clear = () => { loose.clear(); keys().forEach((k) => localStorage.removeItem(k)); };
     return { get, set, all, move, drop, clear, look, closing };
 }
 export type Drafts = ReturnType<typeof createDrafts>;

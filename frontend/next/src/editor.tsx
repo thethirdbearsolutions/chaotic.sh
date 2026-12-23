@@ -99,9 +99,12 @@ function Rich(props: Props) {
     useEffect(() => { if (!editor) return; props.into?.({ focus, clear: () => editor.commands.clearContent() }); if (props.focus) focus(); }, [editor]);
     // While somebody is writing, what arrives waits until they leave.
     useEffect(() => {
-        if (!editor || (editor.isFocused && editor.getMarkdown().trim() !== props.value.trim())) return;
+        if (!editor) return;
+        const shown = editor.getMarkdown().trim() === props.value.trim();
+        // Not `isFocused`: that says no when only the window lost focus, and the words here would go.
+        if (!shown && (away(editor.view.dom) || !editable(props.value))) return;
         given.current = props.value;
-        if (editor.getMarkdown().trim() === props.value.trim()) return;
+        if (shown) return;
         editor.commands.setContent(props.value, { contentType: 'markdown', emitUpdate: false });
         // Undo is for what you wrote here. It must not take out what somebody else did.
         editor.view.updateState(EditorState.create({ doc: editor.state.doc, plugins: editor.state.plugins }));

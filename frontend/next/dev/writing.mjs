@@ -21,6 +21,7 @@ async function open(path, { ctx, who = 'ada', before } = {}) {
     await p.goto(base + path); await p.waitForSelector('.app'); await wait(1200);
     return p;
 }
+const chosen = (p) => p.evaluate((id) => localStorage.setItem('chaotic_next_team', id), seed.team);
 const press = async (p, ...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
 const type = (p, words) => p.keyboard.type(words);
 const text = (p, where) => p.locator(where).first().innerText({ timeout: 300 }).catch(() => null);
@@ -128,6 +129,32 @@ const checks = {
         await press(q, 'Shift+d'); await type(q, ' One.'); await q.evaluate(() => { const el = document.activeElement; el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); }); await wait(100); await type(q, ' is it');
         await want('a Markdown field stays when the window loses focus', async () => is(await q.locator('textarea.plain').inputValue().catch(() => null), '| a |\n|---|\n| 1 |\n\nEnd. One. is it'));
     },
+    async elsewhere() {
+        // Two windows side by side: this one loses focus, the field doesn't.
+        const blur = (p) => p.evaluate(() => { const el = document.activeElement; el.dispatchEvent(new FocusEvent('blur')); el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+        const back = (p) => p.evaluate(() => { const el = document.activeElement; el.dispatchEvent(new FocusEvent('focus')); el.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+        const i = await make('Side by side', { description: 'Plan.' }), p = await open(`/next/issue/${i.identifier}`), field = () => text(p, '.description .prose');
+        await press(p, 'Shift+d'); await type(p, ' My first long thought.'); await blur(p);
+        await call('bob', 'PATCH', `/issues/${i.id}`, { description: 'Plan. Bob.' }); await wait(700); await back(p); await type(p, ' And more.');
+        await want('a field keeps its words when others write while you look elsewhere', async () => is((await field())?.trim(), 'Plan. My first long thought. And more.'));
+        await wait(3000); await press(p, 'Escape');
+        await want('what couldn’t be saved is kept whole', async () => /My first long thought. And more/.test(await text(p, '.kept')) || await text(p, 'body'));
+        await want('and theirs stays', async () => is((await get(`/issues/${i.id}`)).description, 'Plan. Bob.'));
+        const j = await make('Cursor in it', { description: 'Plan.' }), md = 'Plan.\n\n| a |\n| --- |\n| 1 |\n\n![chart](/chart.png)\n\nEnd.', q = await open(`/next/issue/${j.identifier}`);
+        await press(q, 'Shift+d'); await blur(q); await call('bob', 'PATCH', `/issues/${j.id}`, { description: md }); await wait(700); await back(q); await type(q, 'Hi'); await press(q, 'Escape'); await wait(1000);
+        await want('a table somebody adds under your cursor survives', async () => is((await get(`/issues/${j.id}`)).description, md));
+    },
+    async reloaded() {
+        const i = await make('Reloaded'), p = await open(`/next/issue/${i.identifier}`); await press(p, 'r'); await type(p, 'A long answer'); await p.reload(); await p.waitForSelector('.reply .prose'); await wait(800);
+        const q = await open(`/next/issue/${i.identifier}`, { ctx: p.context() });
+        await want('a second tab doesn’t take a reply after a reload either', async () => is((await text(q, '.reply .prose'))?.trim(), ''));
+    },
+    async teams() {
+        const other = await call('ada', 'POST', '/teams', { name: 'Second', key: 'SEC' });
+        const p = await open(`/next/issue/${seed.csv}`, { before: chosen }); await press(p, 'r'); await type(p, 'Half a');
+        await p.evaluate((id) => localStorage.setItem('chaotic_next_team', id), other.id); await p.evaluate(() => { window.stayed = true; const W = WebSocket; window.WebSocket = class extends EventTarget { static OPEN = 1; static CONNECTING = 0; readyState = 3; constructor() { super(); setTimeout(() => this.onclose?.({ code: 1006 }), 20); } close() {} }; window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); window.chaotic.data.live = false; dispatchEvent(new Event('online')); });
+        await wait(3000); await want('choosing another team in one tab doesn’t move the others', async () => (await p.evaluate(() => window.stayed)) === true && /Half a/.test(await text(p, '.reply .prose')));
+    },
     async undo() {
         const i = await make('Whose undo', { description: 'Mine.' }), p = await open(`/next/issue/${i.identifier}`);
         for (const words of ['Mine. Bob’s.', 'Mine. Bob’s. More.']) { await call('bob', 'PATCH', `/issues/${i.id}`, { description: words }); await wait(500); }
@@ -224,11 +251,13 @@ const checks = {
         const r = await fetch(`${base}/static/next/index.html`); await want('the built page can’t be framed either', async () => /frame-ancestors/.test(r.headers.get('content-security-policy') ?? ''));
     },
     async removed() {
-        const p = await open('/next/ENG/active', { who: 'alice' }); await wait(2500);
-        const me = await p.evaluate(() => window.chaotic.data.me);
-        await call('ada', 'DELETE', `/teams/${seed.team}/members/${me}`);
-        // The page is told, and loads itself again.
-        await wait(2500); await want('somebody removed from the team is told, and shown none of its tickets', async () => /not in a team/.test(await text(p, 'body')) || (await text(p, 'body')).slice(0, 200));
+        const out = async (p) => call('ada', 'DELETE', `/teams/${seed.team}/members/${await p.evaluate(() => window.chaotic.data.me)}`);
+        await call('alice', 'POST', '/teams', { name: 'Her own', key: 'OWN' });
+        const p = await open(`/next/issue/${seed.csv}`, { who: 'alice', before: chosen }); await press(p, 'r'); await type(p, 'Half an answer'); await wait(1500); await out(p);
+        await want('somebody removed from a team, with another of their own, is told', async () => /no longer in Lumen Labs/.test(await text(p, '.toasts')) || (await text(p, 'body')).slice(0, 200));
+        await want('and finds what they were writing', async () => /Half an answer/.test(await text(p, '.kept')) || await text(p, 'body'));
+        const q = await open('/next/ENG/active', { who: 'bob' }); await wait(1500); await out(q);
+        await want('with no other team, they are shown none of its tickets', async () => /no longer in Lumen Labs/.test(await text(q, 'body')) || (await text(q, 'body')).slice(0, 200));
     },
 };
 for (const [name, check] of Object.entries(checks)) {

@@ -15,7 +15,7 @@ export function Unsaved() {
     const s = changes.status(), kept = changes.kept(), out = s.signedOut || data.signedOut;
     const [, tick] = useState(0);
     useEffect(() => { if (!s.waiting) return; const t = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(t); }, [!s.waiting]);
-    const lone = strays();
+    const lone = strays(screen.prompt?.slot);
     const n = `${s.waiting} ${s.waiting === 1 ? 'change' : 'changes'}`;
     const line = out ? null
         : s.unreached ? <><b>Can’t reach the server</b><span className="note">{s.waiting ? `${n} kept here until it’s back` : 'Trying again'}</span><button className="quiet" onClick={reconnect}>Try now</button></>
@@ -49,7 +49,7 @@ function Kept({ change: c }: { change: Change }) {
             down = draft({ ...fields, labels: data.labels.filter((l) => label_ids?.includes(l.id)) }, `new:again:${c.id}`);
         } else if (issue) {
             const begun = reply.get(changes.real(issue));
-            down = reply.set(changes.real(issue), begun ? `${text}\n\n${begun}` : text);
+            down = reply.set(changes.real(issue), !begun ? text : begun.includes(text) ? begun : `${text}\n\n${begun}`);
             screen.redraw++;
             openIssue(changes.real(issue)); changed();
         }
@@ -77,7 +77,7 @@ function Kept({ change: c }: { change: Change }) {
 export function SignIn({ said, over }: { said: string; over?: boolean }) {
     const [error, setError] = useState(''), email = useRef<HTMLInputElement>(null);
     // Not in the middle of a sentence: the rest of it would go in here.
-    useEffect(() => { const go = () => { if (midSentence()) return; clearInterval(t); email.current!.focus(); }, t = setInterval(go, 200); go(); return () => clearInterval(t); }, []);
+    useEffect(() => { const go = () => { const inside = email.current!.form!.contains(document.activeElement); if (!inside && midSentence()) return; clearInterval(t); if (!inside) email.current!.focus(); }, t = setInterval(go, 200); go(); return () => clearInterval(t); }, []);
     const form = (
         <form className={over ? 'signin float' : 'signin'} onSubmit={async (e) => {
             e.preventDefault();

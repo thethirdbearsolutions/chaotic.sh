@@ -277,19 +277,21 @@ export async function start() {
     if (!data.caught) await catchUp();
     await outbox.take(changes.adopt); changes.begin();
     data.ready = true; learned();
+    const was = left();
+    if (was) toast(`You are no longer in ${was}`, { detail: `This is ${data.team.name}.`, bad: true });
 }
 /** Wait for something on this page to come true, but not for ever. */
 export const until = (yes: () => boolean, ms: number) => new Promise<boolean>((ok) => {
     const over = (is: boolean) => { listeners.delete(look); clearTimeout(t); ok(is); }, look = () => { if (yes()) over(true); }, t = setTimeout(() => over(yes()), ms);
     listeners.add(look); look();
 });
+const askTeams = async () => { data.teams = await api<{ id: string; name: string }[]>('GET', '/teams'); };
+/** Which team to show: the one you chose, or the first. */
 async function findTeam() {
-    data.teams = await api<{ id: string; name: string }[]>('GET', '/teams');
+    await askTeams();
     const team = data.teams.find((t) => t.id === (localStorage.getItem('chaotic_next_team') ?? data.team.id)) ?? data.teams[0];
-    if (!team) throw new Refusal('You are not in a team yet. Make one in the current app first.', 404);
-    const moved = data.team.id !== team.id;
+    if (!team) { const was = left(); throw new Refusal(was ? `You are no longer in ${was}, and you are not in a team besides it.` : 'You are not in a team yet. Make one in the current app first.', 404); }
     data.team = { id: team.id, name: team.name };
-    return moved;
 }
 async function catchUp() {
     data.projects = await api<Project[]>('GET', `/teams/${data.team.id}/projects`);
@@ -332,7 +334,8 @@ function connect() {
         const mine = () => ws === line && !data.signedOut, open = ws.readyState === WebSocket.OPEN;
         try {
             // Not in that team any more: what this browser kept of it goes too.
-            if (!open || !data.teams.length) if (await findTeam().catch((e) => { if (e instanceof Refusal && e.status === 404) return true; throw e; })) return void leaveTeam();
+            if (!open || !data.teams.length) await askTeams();
+            if (!data.teams.some((t) => t.id === data.team.id)) return void leaveTeam();
             if (!mine()) return;
             await catchUp();
             if (!mine()) return;
@@ -346,7 +349,10 @@ function connect() {
     let opened = false;
     ws.onopen = () => { opened = true; void catching(); };
     ws.onmessage = (m) => hear(JSON.parse(m.data));
+    // Neither open nor refused: some proxies just say nothing.
+    const slow = setTimeout(() => { if (ws.readyState === WebSocket.CONNECTING) ws.close(); }, 5000);
     ws.onclose = (e) => {
+        clearTimeout(slow);
         if (ws !== line) return;
         clearTimeout(calling);
         data.live = false; changed();
@@ -354,9 +360,13 @@ function connect() {
         if (opened && e.code !== 4001 && e.code !== 4003) calling = window.setTimeout(connect, wait()); else void catching();
     };
 }
+/** The team this page was in until a moment ago, told once it has loaded again. */
+const LEFT = 'chaotic_next_left', left = () => { const was = sessionStorage.getItem(LEFT); sessionStorage.removeItem(LEFT); return was; };
 async function leaveTeam() {
     flush.forEach((f) => f());
-    localStorage.removeItem('chaotic_next_team');
+    // What another tab has chosen meanwhile stays chosen.
+    if (localStorage.getItem('chaotic_next_team') === data.team.id) localStorage.removeItem('chaotic_next_team');
+    sessionStorage.setItem(LEFT, data.team.name);
     await shelf.write(data.me, null);
     location.reload();
 }
@@ -426,20 +436,23 @@ export const write = (slot: string, id: string, text: string) => drafts.set(slot
 export const reply = { get: (id: string) => (drafts.get(`reply:${id}`) as string | null) ?? '', set: (id: string, text: string) => write(`reply:${id}`, id, text) };
 /** A ticket got its number, and what was being written on it goes along. */
 export function renamed(from: string, to: string) { for (const d of drafts.all()) if (d.slot.endsWith(`:${from}`)) drafts.move(d.slot, d.slot.replace(from, to)); }
-/** Words for tickets that aren't here any more. Nothing else on the page would show them. */
-export function strays() {
+/** Words that nothing else on the page would show: their ticket has gone, say. `open` is the slot being written in now. */
+export function strays(open?: string) {
     if (!data.caught) return [];
     return drafts.all().flatMap((d) => {
         const at = d.slot.indexOf(':'), what = d.slot.slice(0, at), id = d.slot.slice(at + 1).split('/')[0];
-        if (!['reply', 'back', 'ask'].includes(what) || d.about?.team !== data.team.id) return [];
+        if (!['reply', 'back', 'ask'].includes(what) || !d.about || d.slot === open) return [];
+        const title = `${what === 'reply' ? 'Your reply on' : 'What you wrote about'} ${d.about.name}`;
+        const lone = (why: string) => [{ slot: d.slot, what: title, why, text: String(d.value), at: d.at }];
+        if (d.about.team !== data.team.id) return !data.teams.length || data.teams.some((t) => t.id === d.about!.team) ? [] : lone('You are not in that team any more.');
         const now = changes.real(id);
         if (now !== id) renamed(id, now);
         const i = data.issues.get(now), rite = d.slot.split('/')[1];
         // Still something you can go back to, or are writing in now.
         const useful = !!i && (what === 'reply' || (what === 'back' ? !!data.approvals.get(now)?.some((a) => a.ritual_id === rite) : isOpen(i)));
-        if (useful) return [];
-        const why = !i ? 'The ticket isn’t here any more.' : what === 'back' ? 'It has been decided since.' : 'The ticket has been closed since.';
-        return [{ slot: d.slot, why, text: String(d.value), what: `${what === 'reply' ? 'Your reply on' : 'What you wrote about'} ${d.about.name}`, at: d.at }];
+        // What you did a moment ago isn't settled yet.
+        if (useful || changes.pending('issue', now) || (rite && changes.pending('decision', `${now}/${rite}`))) return [];
+        return lone(!i ? 'The ticket isn’t here any more.' : what === 'back' ? 'It has been decided since.' : 'The ticket has been closed since.');
     });
 }
 
