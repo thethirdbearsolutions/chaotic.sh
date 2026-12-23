@@ -133,7 +133,10 @@ STALE_CLAIM = timedelta(minutes=10)
 SWEEP_EVERY_SECONDS = 600.0
 MAX_KEY_LENGTH = 255
 RETRY_AFTER_SECONDS = 1
-# A write whose claim used up the wait still gets this long for its own turn.
+# A keyed write stands in line twice, for its claim and for itself, within
+# the one wait: under a steady line it is refused sooner than a write with
+# no key, and is the one the CLI sends again. A write whose claim used up
+# the wait still gets this long for its own turn.
 MIN_WAIT_SECONDS = 1.0
 
 # Refusals that describe the moment, not the request: not stored.

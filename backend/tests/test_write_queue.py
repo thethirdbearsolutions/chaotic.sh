@@ -5,6 +5,7 @@ connection serialises writers by itself, which is how the failure stayed
 out of the suite.
 """
 import asyncio
+import contextlib
 import gc
 import subprocess
 import sys
@@ -283,6 +284,38 @@ class TestATurnIsNeverStranded:
             await waiter
         assert write_queue.idle()
         await self._still_works(test_project)
+
+    async def test_when_a_waiter_gives_up_just_before_the_turn_comes(self, pool_of_four, test_project):
+        """Cancelled first, then released, before the waiter has run."""
+        async def wait():
+            async with write_queue.turn():
+                raise AssertionError("cancelled before it ran")
+
+        for line in (contextlib.nullcontext, write_queue.ahead):
+            async with write_queue.turn():
+                with line():
+                    waiter = asyncio.create_task(wait())
+                await asyncio.sleep(0)
+                waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+            assert write_queue.idle()
+        await self._still_works(test_project)
+
+    async def test_those_ahead_of_the_line_keep_their_order(self, pool_of_four):
+        served = []
+
+        async def stand(name):
+            async with write_queue.turn():
+                served.append(name)
+
+        async with write_queue.turn():
+            tasks = [asyncio.create_task(stand("last"))]
+            with write_queue.ahead():
+                tasks += [asyncio.create_task(stand(n)) for n in ("a", "b", "c")]
+            await asyncio.sleep(0)
+        await asyncio.gather(*tasks)
+        assert served == ["a", "b", "c", "last"]
 
     async def test_when_the_task_that_holds_it_is_cancelled(self, pool_of_four, test_project):
         began = asyncio.Event()

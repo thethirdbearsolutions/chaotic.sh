@@ -85,25 +85,27 @@ class _Line:
     def __init__(self) -> None:
         self.held = False
         self.waiting: deque[asyncio.Future] = deque()
+        self.first: deque[asyncio.Future] = deque()  # served before `waiting`
 
     async def acquire(self, ahead: bool) -> None:
         if not self.held:  # then nobody waits either: release() hands it on
             self.held = True
             return
         place = asyncio.get_running_loop().create_future()
-        (self.waiting.appendleft if ahead else self.waiting.append)(place)
+        line = self.first if ahead else self.waiting
+        line.append(place)
         try:
             await place
         except BaseException:
             if place.done() and not place.cancelled():
                 self.release()  # it was just handed to us
-            else:
-                self.waiting.remove(place)
+            elif place in line:  # release() may have dropped it already
+                line.remove(place)
             raise
 
     def release(self) -> None:
-        while self.waiting:
-            place = self.waiting.popleft()
+        while line := self.first or self.waiting:
+            place = line.popleft()
             if not place.done():
                 place.set_result(None)
                 return
