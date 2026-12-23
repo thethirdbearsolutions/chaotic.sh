@@ -34,6 +34,13 @@ class OxydeAPIKey(Model):
     last_used_at: DateTimeUTC | None = Field(default=None)
     expires_at: DateTimeUTC | None = Field(default=None)
     is_active: bool = Field(default=True)
+    # Which session a lasting owner's key was minted for (CHT-2358,
+    # migration 0068): the client's opaque tag for itself, and a few words
+    # for people (its branch). The identity's keys are the history of who
+    # has been awake as it; the newest live one says who is now. NULL for
+    # every other key.
+    session: str | None = Field(default=None)
+    session_label: str | None = Field(default=None)
 
     class Meta:
         is_table = True

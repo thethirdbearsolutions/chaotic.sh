@@ -234,6 +234,39 @@ class TestAutomaticSessionIdentity:
         # names a new identity only: the name and its handle stay put.
         assert again["name"] == me["name"]
 
+    def test_sessions_wake_as_one_lasting_owner_one_at_a_time(
+            self, api_client, test_team, test_project, tmp_path, monkeypatch):
+        """`chaotic wake` and `chaotic sleep` (CHT-2358)."""
+        from cli import session_identity
+        from cli.main import cli
+        from click.testing import CliRunner
+
+        registrar = api_client.create_team_agent(test_team["id"], "Claude Code", can_register=True)
+
+        def run(session_id, *args):
+            self._profile(monkeypatch, tmp_path, registrar["api_key"], session_id)
+            result = CliRunner().invoke(cli, [*args, "--json"])
+            return result.exit_code, json.loads(result.output)
+
+        code, first = run("one", "wake", "app:search")
+        assert code == 0 and first["created"] and first["me"]["name"] == "Search"
+        epic = Client().create_issue(
+            project_id=test_project["id"], title="Search epic", issue_type="epic", assignee_id=first["me"]["id"])
+
+        code, refused = run("two", "wake", "app:search")
+        assert code == 1 and refused["error_code"] == "identity_awake"
+        assert Client().get_me()["id"] != first["me"]["id"]  # still itself
+
+        assert run("one", "sleep")[1]["asleep"] is True
+        with session_identity.suspended():
+            api_client.create_issue(project_id=test_project["id"], title="Overnight", parent_id=epic["id"])
+            assert api_client.get_agent(first["me"]["id"])["asleep"] is True
+
+        code, second = run("two", "wake", "app:search")
+        assert code == 0 and not second["created"] and second["me"]["id"] == first["me"]["id"]
+        assert [i["identifier"] for i in second["epics"]] == [epic["identifier"]]
+        assert [i["title"] for i in second["filed"]] == ["Overnight"]
+
     def test_a_non_registrar_key_fails_loudly(self, api_client, test_team, test_project, tmp_path, monkeypatch):
         from cli import session_identity
 

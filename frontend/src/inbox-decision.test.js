@@ -47,6 +47,8 @@ vi.mock('./rituals-view.js', () => ({
 }));
 vi.mock('./projects.js', () => ({ getProjects: vi.fn(() => []) }));
 vi.mock('./sprints.js', () => ({ loadLimboStatus: vi.fn() }));
+vi.mock('./inline-dropdown.js', () => ({ updateDetailViewField: vi.fn() }));
+vi.mock('./rich-composer.js', () => ({ clearComposer: vi.fn() }));
 vi.mock('./state.js', () => {
     let entries = [];
     let unread = 0;

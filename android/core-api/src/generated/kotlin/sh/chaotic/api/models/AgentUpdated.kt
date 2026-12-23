@@ -58,6 +58,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param deactivatedIdentities 
  * @param lastUsedAt 
  * @param idle 
+ * @param asleep 
  * @param mentionHandle 
  * @param warnings 
  */
@@ -127,6 +128,9 @@ data class AgentUpdated (
 
     @SerialName(value = "idle")
     val idle: kotlin.Boolean? = false,
+
+    @SerialName(value = "asleep")
+    val asleep: kotlin.Boolean? = false,
 
     @SerialName(value = "mention_handle")
     val mentionHandle: kotlin.String? = null,

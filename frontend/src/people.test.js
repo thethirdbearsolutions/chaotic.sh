@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { setCurrentTeam, setCurrentUser, getCurrentUser } from './state.js';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { setCurrentTeam, setCurrentUser, getCurrentUser, setCurrentProject, setCurrentView } from './state.js';
 import {
   loadPeople,
   renderPeople,
@@ -20,6 +20,7 @@ import { api } from './api.js';
 import { showToast, showApiError, closeModal, showMentionWarnings } from './ui.js';
 import { navigateTo, runNavigationCleanup } from './router.js';
 import { updateUserInfo } from './auth.js';
+import { loadTeamMembers } from './teams.js';
 
 vi.mock('./api.js', () => ({
   api: {
@@ -27,6 +28,7 @@ vi.mock('./api.js', () => ({
     updateMe: vi.fn(),
     updateAgent: vi.fn(),
     getTeamIssues: vi.fn(),
+    getIssues: vi.fn(),
     getAgentKeys: vi.fn(),
     getConnections: vi.fn(),
     revokeApiKey: vi.fn(),
@@ -45,7 +47,11 @@ vi.mock('./ui.js', () => ({
   showMentionWarnings: vi.fn(),
 }));
 
-vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn() }));
+const actions = vi.hoisted(() => ({}));
+vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn((a) => Object.assign(actions, a)) }));
+
+const live = vi.hoisted(() => ({}));
+vi.mock('./ws.js', () => ({ subscribe: (pattern, fn) => { live[pattern] = fn; } }));
 
 vi.mock('./router.js', () => ({
   navigateTo: vi.fn(),
@@ -71,7 +77,7 @@ vi.mock('./teams.js', () => ({
 }));
 const mockAgents = vi.fn(() => []);
 vi.mock('./agents.js', () => ({ getAgents: (...a) => mockAgents(...a), loadAgents: (...a) => mockLoadAgents(...a) }));
-vi.mock('./projects.js', () => ({ getProjects: vi.fn(() => [{ id: 'p-1', key: 'CHT' }]) }));
+vi.mock('./projects.js', () => ({ getProjects: vi.fn(() => [{ id: 'p-1', key: 'CHT' }, { id: 'p-2', key: 'OPS' }]) }));
 vi.mock('./connected-apps.js', () => ({ revokeConnection: vi.fn(() => Promise.resolve()) }));
 
 const ADA = {
@@ -1235,5 +1241,180 @@ describe('review fixes (CHT-2044)', () => {
     mockIsAdmin.mockReturnValue(false);
     renderPeople();
     expect(list.textContent).not.toContain('Not on the roster');
+  });
+});
+
+describe('filtering the roster (CHT-2151)', () => {
+  const click = async (action, data = {}) => {
+    actions[action]({ type: 'click' }, data);
+    await flush();
+  };
+  const flush = () => new Promise(r => setTimeout(r));
+  const shown = () => [...document.querySelectorAll('.person-row')].map(r => r.dataset.userId);
+  const text = () => document.getElementById('people-list').textContent;
+  const pressed = () => [...document.querySelectorAll('.segmented-btn[aria-pressed="true"]')].map(b => b.textContent);
+  const WREN = { ...PIPER, user_id: 'a-wren', name: 'Wren', project_id: 'p-1' };
+
+  beforeEach(() => {
+    document.getElementById('people-list').insertAdjacentHTML('beforebegin', `
+      <div id="people-scope">
+        <button class="segmented-btn" data-scope="team">Whole team</button>
+        <button class="segmented-btn" data-scope="project">One project</button>
+      </div>
+      <div id="people-activity">
+        <button class="segmented-btn" data-activity="all">Everyone</button>
+        <button class="segmented-btn" data-activity="working">Working now</button>
+      </div>`);
+    setCurrentView('people');
+    setCurrentProject('p-1');
+    api.getTeamRoster.mockResolvedValue([ADA, SAM, PIPER, WREN]);
+    api.getIssues.mockResolvedValue([{ assignee_id: 'u-sam' }]);
+    api.getTeamIssues.mockResolvedValue([
+      { identifier: 'OPS-1', title: 'Elsewhere', assignee_id: 'u-sam', project_id: 'p-2' },
+      { identifier: 'CHT-1', title: 'Here', assignee_id: 'u-sam', project_id: 'p-1' },
+      { identifier: 'OPS-2', title: 'Other', assignee_id: 'a-piper', project_id: 'p-2' },
+    ]);
+  });
+  afterEach(() => setCurrentProject(null));
+
+  it('shows everyone until a filter is chosen, and names the switcher\'s project', async () => {
+    await loadPeople();
+    expect(shown()).toEqual(['u-ada', 'u-sam', 'a-piper', 'a-wren']);
+    expect(api.getIssues).not.toHaveBeenCalled();
+    expect(pressed()).toEqual(['Whole team', 'Everyone']);
+    expect(document.querySelector('[data-scope="project"]').textContent).toBe('On CHT');
+  });
+
+  it('narrows to who holds an open ticket in the project, and its own agents', async () => {
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    expect(shown()).toEqual(['u-sam', 'a-wren']);
+    expect(api.getIssues).toHaveBeenCalledWith(expect.objectContaining({
+      project_id: 'p-1', status: ['backlog', 'todo', 'in_progress', 'in_review'], exclude_assignee_id: 'unassigned',
+    }));
+    // The project's own ticket leads the line, not the newer one elsewhere.
+    expect(text()).toContain('Working on CHT-1 Here and 1 more');
+  });
+
+  it('narrows to who is working now, at once, then checks again', async () => {
+    await loadPeople();
+    await click('set-people-activity', { activity: 'working' });
+    expect(shown()).toEqual(['u-sam', 'a-piper']);
+    api.getTeamIssues.mockResolvedValue([]);
+    await click('set-people-activity', { activity: 'all' });
+    await click('set-people-activity', { activity: 'working' });
+    expect(text()).toContain('No one is working');
+  });
+
+  it('with both, shows who has a ticket in progress in that project', async () => {
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    await click('set-people-activity', { activity: 'working' });
+    expect(shown()).toEqual(['u-sam']);
+  });
+
+  it('follows the project switcher', async () => {
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    api.getIssues.mockResolvedValue([{ assignee_id: 'a-piper' }]);
+    setCurrentProject('p-2');
+    await flush();
+    expect(shown()).toEqual(['a-piper']);
+    expect(document.querySelector('[data-scope="project"]').textContent).toBe('On OPS');
+  });
+
+  it('asks for a project when the switcher is on all of them', async () => {
+    setCurrentProject(null);
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    expect(text()).toContain('Which project?');
+    expect(api.getIssues).not.toHaveBeenCalled();
+  });
+
+  it('says so when nobody matches, and one click shows everyone', async () => {
+    api.getTeamIssues.mockResolvedValue([]);
+    await loadPeople();
+    await click('set-people-activity', { activity: 'working' });
+    expect(text()).toContain('No one is working on anything right now');
+    await click('clear-people-filters');
+    expect(shown()).toHaveLength(4);
+    expect(document.activeElement.textContent).toBe('Whole team');
+  });
+
+  it('never reports a failed request as an empty project or an idle team', async () => {
+    api.getIssues.mockRejectedValue(new Error('down'));
+    api.getTeamIssues.mockRejectedValue(new Error('down'));
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    expect(text()).toContain("Couldn't load who is on CHT");
+    await click('set-people-activity', { activity: 'working' });
+    expect(text()).toContain("Couldn't load who is working");
+  });
+
+  it('shows the skeleton, not the old error, while Retry runs', async () => {
+    let members;
+    loadTeamMembers.mockImplementation(() => new Promise(r => { members = r; }));
+    api.getIssues.mockRejectedValue(new Error('down'));
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    expect(text()).toContain("Couldn't load who is on CHT");
+    api.getIssues.mockImplementation(() => new Promise(() => {}));
+    await click('retry-load-people');
+    members();
+    await flush();
+    expect(text()).not.toContain("Couldn't");
+    expect(document.querySelectorAll('.person-row-skeleton').length).toBeGreaterThan(0);
+    expect(document.activeElement.dataset.scope).toBe('project');
+    loadTeamMembers.mockImplementation(() => Promise.resolve());
+  });
+
+  it('says an idle session holds the tickets instead of "no one", and shows it on request', async () => {
+    const IDLE = { ...PIPER, user_id: 'a-idle', name: 'Idle', idle: true };
+    api.getTeamRoster.mockImplementation(async (_t, { includeIdle }) => (includeIdle ? [ADA, IDLE] : [ADA]));
+    api.getIssues.mockResolvedValue([{ assignee_id: 'a-idle' }]);
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    expect(text()).toContain('No one active is on CHT');
+    expect(text()).toContain('1 idle or deactivated account holds an open ticket in it');
+    await click('show-idle-people');
+    expect(shown()).toEqual(['a-idle']);
+  });
+
+  it('reads every page, and leaves epics out of who is working', async () => {
+    const page = Array(1000).fill({ identifier: 'CHT-9', title: 'x', assignee_id: 'a-piper', project_id: 'p-2' });
+    api.getTeamIssues.mockImplementation(async (_t, { skip }) => (skip ? [{ identifier: 'CHT-1', title: 'Late', assignee_id: 'u-ada', project_id: 'p-1' }] : page));
+    await loadPeople();
+    expect(api.getTeamIssues).toHaveBeenCalledWith('team-1', expect.objectContaining({ exclude_issue_type: 'epic' }));
+    await click('set-people-activity', { activity: 'working' });
+    expect(shown()).toEqual(['u-ada', 'a-piper']);
+    api.getTeamIssues.mockReset();
+  });
+
+  it('refreshes itself when tickets change, keeping what it had if that fails', async () => {
+    await loadPeople();
+    await click('set-people-activity', { activity: 'working' });
+    vi.useFakeTimers();
+    api.getTeamIssues.mockRejectedValue(new Error('down'));
+    live['issue:updated']();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(shown()).toEqual(['u-sam', 'a-piper']);
+    api.getTeamIssues.mockResolvedValue([{ identifier: 'CHT-1', title: 'x', assignee_id: 'u-ada', project_id: 'p-1' }]);
+    live['issue:updated']();
+    live['issue:updated']();
+    await vi.advanceTimersByTimeAsync(2000);
+    vi.useRealTimers();
+    expect(shown()).toEqual(['u-ada']);
+  });
+
+  it('keeps the skeleton while the project is loading, not an error', async () => {
+    await loadPeople();
+    let resolve;
+    api.getIssues.mockImplementation(() => new Promise(r => { resolve = r; }));
+    await click('set-people-scope', { scope: 'project' });
+    expect(document.querySelectorAll('.person-row-skeleton').length).toBeGreaterThan(0);
+    expect(text()).not.toContain("Couldn't");
+    resolve([{ assignee_id: 'u-sam' }]);
+    await flush();
+    expect(shown()).toEqual(['u-sam', 'a-wren']);
   });
 });

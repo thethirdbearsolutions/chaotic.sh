@@ -107,6 +107,12 @@ class TestNewRoutes:
         assert _call(sent)[:2] == ("GET", "/users/u1")
         c.update_me(name="N")
         assert _call(sent) == ("PATCH", "/users/me", {"name": "N"})
+        c.get_quota()
+        assert _call(sent)[:2] == ("GET", "/users/me/quota")
+        c.report_quota(36, 1798412400)
+        assert _call(sent) == ("POST", "/users/me/quota", {"used_percent": 36, "resets_at": 1798412400})
+        c.report_quota(36, None, "2027-03-12")
+        assert _call(sent) == ("POST", "/users/me/quota", {"used_percent": 36, "free_reset_until": "2027-03-12"})
         c.delete_me()
         assert _call(sent)[:2] == ("DELETE", "/users/me")
 

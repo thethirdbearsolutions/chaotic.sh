@@ -23,6 +23,7 @@ from chaotic_mcp_tools.attachments import (
 from chaotic_mcp_tools.ready import count_wheres, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
+from .quota_cmd import print_quota_line
 from .ritual_cmd import print_approval_note
 from .shared import (
     _warn_off_scale_estimate,
@@ -721,10 +722,12 @@ def register(cli):
             if nothing_chosen:
                 console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json
             m.output_json(issues)
+            print_quota_line(_client())
             return
 
         if not issues:
             console.print(f"[yellow]{esc(nothing_chosen or 'No ready issues.')}[/yellow]")
+            print_quota_line(_client())
             return
 
         project_keys = {}
@@ -759,6 +762,7 @@ def register(cli):
             table.add_row(*row)
 
         console.print(table)
+        print_quota_line(_client())
 
     @issue.command("search")
     @click.argument("query")
@@ -2203,6 +2207,7 @@ def register(cli):
             kwargs["lease_seconds"] = int(lease_seconds)
         _client().update_issue(iss["id"], **kwargs)
         console.print(f"[green]Issue {esc(identifier)} claimed and moved to In Progress.[/green]")
+        print_quota_line(_client())
 
     @issue.command("start")
     @click.argument("identifier")

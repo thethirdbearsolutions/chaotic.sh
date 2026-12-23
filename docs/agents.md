@@ -78,6 +78,44 @@ follow the same setting, and `--all-projects` applies each project's own.
 - **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
   in the MCP `project_list` rows and in `GET /api/projects/{id}`.
 
+## The week's quota
+
+A weekly AI usage limit can run out in the middle of work, or expire with
+work waiting. Once someone has reported a reading, `issue ready` and
+`issue start` say how it stands (CHT-2371):
+
+```bash
+chaotic quota report 36 --resets 2027-03-14T23:00   # the first reading of a week
+chaotic quota report 41                             # later ones
+chaotic quota report 41 --free-reset 2027-03-12     # you have a free reset to use by then
+chaotic quota                                       # how it stands
+```
+
+- **Runs out early**: "it runs out about ...: finish what's in hand before
+  starting more". Finish the ticket you hold; don't pick up the next.
+- **About to expire**: on the last day, "at least 26% goes unused: if chosen
+  work is waiting, go faster".
+- **A free reset in hand**: a session can't see one, so whoever has it says
+  so once, with `--free-reset` or by telling an agent (`free_reset_until`).
+  Then the line says "no need to slow down", counts to the free reset's
+  expiry if that comes before the ordinary reset, and says when to use it.
+  It is forgotten when it expires, or once the reported share has dropped
+  by 20 points or more. If it was used and the line still counts on it,
+  report again with a time already past.
+- Otherwise it says how much is used and what is left per day.
+
+It never blocks. The MCP tools return it as `quota`, the CLI prints it
+last (on stderr with `--json`). When the reading is over half an hour old
+it asks for a fresh one: report it with `quota_report`, whose description
+says where a Claude Code session can read the number. Report only a number
+you read. If you can't see one, carry on without it.
+
+A reading belongs to the reporting agent's owner, and all of that
+person's agents share it, so whoever can use one of those agents' keys
+can see and report it. A session running on someone else's AI account
+should not report. Readings cover the whole account, so they can't say
+how much of the week one project used.
+
 ## Claim leases
 
 `issue start` (alias: `issue claim`) doesn't just set status and
@@ -431,7 +469,8 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   where an agent describes its persona, CHT-1979)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
-  tells you which projects exist), `server_info` (which commit, version
+  tells you which projects exist), `quota_report` (how much of your
+  owner's weekly AI limit is used, CHT-2371), `server_info` (which commit, version
   and toolset the server is running -- the check to make when a field
   looks stale or a tool is missing, CHT-1401)
 
@@ -762,7 +801,8 @@ should pass `--all`; the API flag is
 carries `last_used_at` and `idle`). The rest are listed under the
 registrar that registered them. Hiding is only a display filter: an idle
 identity still resolves by id or name for `--assignee`, `agent
-deactivate` and the rest, and using its key makes it active again.
+deactivate` and the rest, and using its key makes it active again. A
+[lasting owner](#wake-as-a-lasting-owner) is never idle, only asleep.
 
 Notes:
 
@@ -807,6 +847,51 @@ Notes:
 - A person's own login works as the registrar too (the identity is
   registered in the current team), but the profile then acts as a
   session identity for everything inside Claude Code.
+
+### Wake as a lasting owner
+
+A session can be a lasting *owner* instead of someone new: the same name,
+bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
+(any ref you like; the first waking creates the owner, named Search
+unless you add `--name`). From then on this
+session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
+bio, unread inbox, open epics and tickets, and what was filed under them
+while it slept. Run `chaotic sleep` when you stop: the owner is asleep,
+not gone. It stays on the roster and can be @mentioned and assigned. An
+owner has one session at a time: a second one is told who is awake and
+should stop there, or take over with `--take-over` if the first is gone.
+
+- It needs what per-session identities need (a registrar's key, held
+  locally or as a network secret, and a `CLAUDE_CODE_SESSION_ID`), but
+  not `session_identity`: waking turns it on for that session, unless
+  `CHAOTIC_SESSION_IDENTITY=off` is set there. A session that never runs
+  `chaotic wake` registers as described above.
+- An owner whose session ended without `chaotic sleep` can be woken once
+  nothing has been heard from it for two hours (`DEFAULT_LEASE_MINUTES`,
+  after which its default claims lapse too; one made with a longer
+  `--lease` is still the owner's when it wakes).
+- A session that was replaced stops: its next request fails with 409
+  `identity_replaced`, saying who has the owner now, and it never
+  registers again by itself. After `chaotic sleep` a session acts as it
+  did before it woke: as itself with `session_identity` set to `auto`,
+  otherwise with the configured key.
+- Subagents and `chaotic mcp` share the session, so they act as the owner
+  too, and a subagent that runs `chaotic wake` or `chaotic sleep` changes
+  who the whole session is.
+- A session is an owner on one server, with one registrar, in one team. A
+  command aimed at another server or registrar is refused until
+  `chaotic sleep`, rather than making a second owner there.
+- The owner belongs to the registrar that first registered it, so wake it
+  through the same one everywhere.
+- With a server that predates this, `chaotic wake` still gives the
+  session the owner's identity, but the last to wake always wins: nobody
+  is told that it was awake. The replaced session still stops, and one
+  whose key expires (after a week) has to run `chaotic wake` again.
+- Over the API, `POST /agents/register` takes `session` (any opaque name
+  for the session; never its id, which is a capability), `session_label`
+  (shown to whoever is refused) and `wake`: `if_asleep` (the default),
+  `renew` (the same session wants a new key) or `take_over`. The answer
+  carries `session` and `asleep_since`, and every agent carries `asleep`.
 
 ### In a cloud environment: the registrar key as a network secret
 

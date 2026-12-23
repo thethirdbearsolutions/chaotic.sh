@@ -8,6 +8,8 @@ from collections.abc import Sequence
 
 from oxyde import execute_raw
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
+from app.config import get_settings
 from app.db.transactions import atomic
 from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.api_key import OxydeAPIKey
@@ -41,12 +43,33 @@ logger = logging.getLogger(__name__)
 IDLE_SESSION_AFTER = timedelta(days=7)
 
 
-def is_idle(last_used: datetime | None, now: datetime | None = None) -> bool:
-    """`last_used` from ``AgentService.session_last_used``; None (not a
-    session identity) is never idle."""
-    if last_used is None:
+class SessionUse(NamedTuple):
+    """How a kind=session identity is used, from ``AgentService.session_use``."""
+
+    last_used_at: datetime
+    #: A session has woken as it (CHT-2358): a lasting owner, not one
+    #: session's own identity.
+    owner: bool = False
+    #: When a live key was last heard from; None when none is left.
+    awake_at: datetime | None = None
+
+
+def is_idle(use: SessionUse | None, now: datetime | None = None) -> bool:
+    """None (not a session identity) is never idle. Nor is a lasting
+    owner, however long ago it was awake: it is asleep (CHT-2358)."""
+    if use is None or use.owner:
         return False
-    return (now or datetime.now(timezone.utc)) - last_used >= IDLE_SESSION_AFTER
+    return (now or datetime.now(timezone.utc)) - use.last_used_at >= IDLE_SESSION_AFTER
+
+
+def is_asleep(use: SessionUse | None, now: datetime | None = None) -> bool:
+    """A lasting owner nobody is awake as: the rule a new session's
+    waking goes by (``RegistrationService._check_awake``)."""
+    if use is None or not use.owner:
+        return False
+    return use.awake_at is None or (
+        (now or datetime.now(timezone.utc)) - use.awake_at >= timedelta(minutes=get_settings().default_lease_minutes)
+    )
 
 
 def _count_phrase(n: int, kind: str) -> str:
@@ -311,31 +334,38 @@ class AgentService:
         ).order_by("-created_at").all()
 
     @staticmethod
-    async def session_last_used(agents: list[OxydeUser]) -> dict[str, datetime]:
+    async def session_use(agents: list[OxydeUser]) -> dict[str, SessionUse]:
         """When each kind=session identity among `agents` last used a key
         (CHT-1501): the newest of its keys' `last_used_at`, a never-used
         key counting from its `created_at` (registration mints one, so a
         fresh or renewed identity is in use), any key, rotated out or not.
         An identity with no key at all counts from its own `created_at`.
         `last_used_at` is written at most every LAST_USED_WRITE_INTERVAL,
-        far finer than IDLE_SESSION_AFTER.
+        far finer than IDLE_SESSION_AFTER. And whether it is a lasting
+        owner, and awake (CHT-2358): see ``SessionUse``.
 
         One grouped query per 500 identities (the bound-parameter limit),
         however many keys renewals have left behind (CHT-1689)."""
-        last = {a.id: ensure_utc(a.created_at) for a in agents if a.kind == AgentKind.SESSION}
-        ids = list(last)
+        uses = {a.id: SessionUse(ensure_utc(a.created_at)) for a in agents if a.kind == AgentKind.SESSION}
+        ids = list(uses)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         for i in range(0, len(ids), 500):
             chunk = ids[i:i + 500]
             rows = await execute_raw(
                 # Stored datetimes are naive UTC text (0006), so MAX orders them.
-                "SELECT principal_user_id AS id, MAX(COALESCE(last_used_at, created_at)) AS used "
+                "SELECT principal_user_id AS id, MAX(COALESCE(last_used_at, created_at)) AS used, "
+                "MAX(session IS NOT NULL) AS owner, "
+                "MAX(CASE WHEN is_active AND (expires_at IS NULL OR expires_at > ?) "
+                "THEN COALESCE(last_used_at, created_at) END) AS awake "
                 f"FROM api_keys WHERE principal_user_id IN ({', '.join('?' * len(chunk))}) "
                 "GROUP BY principal_user_id",
-                chunk,
+                [now, *chunk],
             )
             for row in rows:
-                last[row["id"]] = ensure_utc(row["used"])
-        return last
+                uses[row["id"]] = SessionUse(
+                    ensure_utc(row["used"]), bool(row["owner"]), ensure_utc(row["awake"]) if row["awake"] else None,
+                )
+        return uses
 
     async def list_by_project(self, project_id: str) -> list[OxydeUser]:
         """List agents scoped to a specific project."""
@@ -695,7 +725,6 @@ class AgentService:
                 # session by minting, not make it permanent.
                 from datetime import datetime, timedelta, timezone
 
-                from app.config import get_settings
 
                 api_key_create.expires_at = datetime.now(timezone.utc) + timedelta(
                     seconds=get_settings().agent_session_key_ttl_seconds,

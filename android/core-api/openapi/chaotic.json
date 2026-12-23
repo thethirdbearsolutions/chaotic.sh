@@ -54,7 +54,7 @@
           "auth"
         ],
         "summary": "Login",
-        "description": "Login and get access token.\n\n401 \"Incorrect email or password\" for a wrong address or password.\nAn agent's address (``agent-<uuid>@agent.local`` or\n``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``\ninstead, decided on the address's shape alone: agents sign in with an\nAPI key, never a password (CHT-2195).\n\n429 ``sign_in_rate_limited`` (Retry-After) after too many failures in\nan hour, even with the right password: past\n``SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`` (default 30) from one source\naddress, or ``SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`` (default 50)\nat one account from anywhere it has not signed in from lately. It says\nnothing about whether the account exists (CHT-2349).",
+        "description": "Login and get access token.\n\n401 \"Incorrect email or password\" for a wrong address or password.\nAn agent's address (``agent-<uuid>@agent.local`` or\n``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``\ninstead, decided on the address's shape alone: agents sign in with an\nAPI key, never a password (CHT-2195).\n\n429 ``sign_in_rate_limited`` (Retry-After) after too many failures in\nan hour, even with the right password: past\n``SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`` (default 30) from one source\naddress, or ``SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`` (default 50)\nat one account from anywhere. It says nothing about whether the\naccount exists. A successful sign-in sets a cookie for that account;\na sign-in that brings it back is held to a cap of its own instead, so\nstrangers cannot keep a browser out that has signed in (CHT-2349).",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -376,6 +376,78 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProfileUpdated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/users/me/quota": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Get My Quota",
+        "description": "How your weekly AI quota stands, from the readings you and your\nagents reported (CHT-2371). An agent gets its owner's: the quota is\nthe person's account's. `line` is null when nobody has reported a\nreading in the last two weeks.",
+        "operationId": "get_my_quota_api_users_me_quota_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Report My Quota",
+        "description": "Report how much of the week's quota is used now, and get how it\nstands. An agent reports for its owner.",
+        "operationId": "report_my_quota_api_users_me_quota_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaStatus"
                 }
               }
             }
@@ -10591,6 +10663,42 @@
             ],
             "title": "Default Name"
           },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[!-~]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "session_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Label"
+          },
+          "wake": {
+            "type": "string",
+            "enum": [
+              "if_asleep",
+              "renew",
+              "take_over"
+            ],
+            "title": "Wake",
+            "default": "if_asleep"
+          },
           "kind": {
             "type": "string",
             "const": "session",
@@ -10648,6 +10756,29 @@
             "type": "string",
             "format": "date-time",
             "title": "Expires At"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "asleep_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asleep Since"
           }
         },
         "type": "object",
@@ -10834,6 +10965,11 @@
           "idle": {
             "type": "boolean",
             "title": "Idle",
+            "default": false
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep",
             "default": false
           },
           "mention_handle": {
@@ -11115,6 +11251,11 @@
           "idle": {
             "type": "boolean",
             "title": "Idle",
+            "default": false
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep",
             "default": false
           },
           "mention_handle": {
@@ -17811,6 +17952,118 @@
         "title": "QueryRow",
         "description": "One filter row: ``field op values``."
       },
+      "QuotaReport": {
+        "properties": {
+          "used_percent": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Used Percent",
+            "description": "Share of the week used, as a percentage: 36, not 0.36. Over 100 counts as 100."
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At",
+            "description": "When the week resets: ISO 8601 (UTC if it names no zone) or Unix seconds. May be left out while the last reported reset is still ahead."
+          },
+          "free_reset_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Reset Until",
+            "description": "Until when a free reset of the week can still be used, if you have one. A bare date means its first moment, UTC. Remembered until it is used or expires; a time already past takes it back."
+          }
+        },
+        "type": "object",
+        "required": [
+          "used_percent"
+        ],
+        "title": "QuotaReport",
+        "description": "How much of the week is used right now."
+      },
+      "QuotaStatus": {
+        "properties": {
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "used_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Percent"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "free_reset_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Reset Until"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "QuotaStatus",
+        "description": "How the week stands. Everything but `stale` is null when nobody\nhas reported a reading in the last two weeks."
+      },
       "ReadyStatuses": {
         "type": "string",
         "enum": [
@@ -19036,6 +19289,11 @@
           "idle": {
             "type": "boolean",
             "title": "Idle",
+            "default": false
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep",
             "default": false
           },
           "joined_at": {

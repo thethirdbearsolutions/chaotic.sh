@@ -18,6 +18,7 @@ vi.mock('./api.js', () => ({
 }));
 
 vi.mock('./state.js', () => ({
+    getCurrentUser: vi.fn(() => ({ id: 'u-me' })),
     getIssues: vi.fn(() => []),
     setIssues: vi.fn(),
     getLabels: vi.fn(() => []),
@@ -918,6 +919,17 @@ describe('inline-dropdown', () => {
                     </div>
                 </div>
             `;
+        });
+
+        it('hides Reassign back once it is not yours or is closed, and shows it on a rollback (CHT-2145)', () => {
+            document.getElementById('issue-detail-view').insertAdjacentHTML('beforeend', '<button class="reassign-back-btn"></button>');
+            const hidden = () => document.querySelector('.reassign-back-btn').classList.contains('hidden');
+            updateDetailViewField('assignee_id', { assignee_id: 'u-bob', status: 'todo' });
+            expect(hidden()).toBe(true);
+            updateDetailViewField('assignee_id', { assignee_id: 'u-me', status: 'todo' });
+            expect(hidden()).toBe(false);
+            updateDetailViewField('status', { assignee_id: 'u-me', status: 'done' });
+            expect(hidden()).toBe(true);
         });
 
         it('updates a row under the title, outside the sidebar (CHT-2093)', () => {
