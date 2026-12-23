@@ -62,3 +62,6 @@ Thumbs.db
 
 # Vercel
 .vercel
+
+# The /next app (built by frontend/next)
+frontend/static/next/

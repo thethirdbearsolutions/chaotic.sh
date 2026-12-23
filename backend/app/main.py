@@ -8,7 +8,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.templating import Jinja2Templates
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi import Request
 import os
 
@@ -404,6 +404,23 @@ def _render_index(request: Request):
 async def root(request: Request):
     """Serve the main page."""
     return _render_index(request)
+
+
+@app.get("/next", response_class=HTMLResponse)
+@app.get("/next/{_path:path}", response_class=HTMLResponse)
+async def next_app(request: Request, _path: str = ""):
+    """The new web app, beside the current one (CHT-2482). Built by
+    ``frontend/next`` into ``frontend/static/next``; its assets carry their
+    content hash in their names, so only this page needs revalidating."""
+    page = os.path.join(FRONTEND_DIR, "static", "next", "index.html")
+    if not os.path.exists(page):
+        return HTMLResponse("Not built yet: run npm ci && npm run build in frontend/next", status_code=404)
+    return FileResponse(page, media_type="text/html", headers={
+        **FRAME_HEADERS,
+        "Content-Security-Policy": f"{FRAME_HEADERS['Content-Security-Policy']}; form-action 'self'",
+        "Referrer-Policy": "same-origin",
+        "Cache-Control": REVALIDATE,
+    })
 
 
 @app.get("/api/version")
