@@ -1,7 +1,8 @@
 /**
  * Random days: quick changes, undo, slow and lost answers, refusals, late
  * pushes and page loads, somebody else on the same things, decisions that wait,
- * replies that bring a change along, pages closing and the next one in a hurry.
+ * replies that bring a change along, pages closing and the next one in a hurry,
+ * two pages' changes for the next to put in order, and pages brought back with Back.
  * Whatever happened, once it's quiet:
  *
  *   1  the screen shows what the server has
@@ -29,12 +30,12 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
     const k = dice(seed + 0.5);
     vi.spyOn(crypto, 'getRandomValues').mockImplementation((into: any) => { for (let i = 0; i < into.length; i++) into[i] = k.under(256); return into; });
     const d = dice(seed), notes = new Map<string, Note>(), answers = new Map<string, Note | null>(), claimed = new Set<string>(), said = new Map<string, string>();
-    let clock = 0, made = 0, calm = false, page = 0, disk = '[]', app!: Changes;
+    let clock = 0, made = 0, calm = false, dead = false, back = false, page = 0, disk = '[]', app!: Changes;
     const stamp = () => `2026-01-01T00:00:00.${String(++clock).padStart(6, '0')}Z`;
     const copy = <T,>(x: T): T => structuredClone(x);
     const push = (n: Note) => { const c = copy(n), at = page; void sleep(d.under(calm ? 20 : 900)).then(() => { if (at === page) app.take('note', c); }); };
     const pause = () => sleep(d.under(calm ? 10 : 400));
-    const line = () => { if (!calm && d.chance(0.12)) throw new Refusal('no line'); };
+    const line = () => { if (dead || (!calm && d.chance(0.12))) throw new Refusal('no line'); };
     for (const id of ['a', 'b']) notes.set(id, { id, mood: 'm0', text: '', tags: [], updated_at: stamp() });
 
     async function send(c: Change, body: Fields) {
@@ -103,7 +104,7 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
         } else if (what < 7 && (about.others || about.refusals)) {
             history.push(what === 5 ? 'undo' : 'redo');
             if (what === 5) app.undo(); else app.redo();
-        } else if (what < 7) {
+        } else if (what < 7 && !back) {
             const s = what === 5 ? stack : again, t = what === 5 ? again : stack, x = s.pop();
             history.push(what === 5 ? 'undo' : 'redo');
             if (x) { t.push({ id: x.id, was: last[x.id] }); last[x.id] = x.was; }
@@ -119,14 +120,32 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
         } else if (what === 9) { history.push('load'); void load(); }
         else if (what === 10) { const tag = `t${d.under(3)}`, had = view().get(id)!.tags; history.push(`${id} ${tag}`); app.act('tag', [{ kind: 'note', ref: id, set: { tags: had.includes(tag) ? had.filter((x) => x !== tag) : [...had, tag] } }], { forget: true }); }
         else if (what === 11 && about.pages && d.chance(0.5)) {
-            history.push('close'); app.leaving(); await vi.advanceTimersByTimeAsync(d.under(300));
-            const left = JSON.parse(disk) as Change[];
+            // A closing page's requests may all die, or arrive.
+            dead = d.chance(0.4);
+            history.push(dead ? 'close, dead' : 'close'); app.leaving(); await vi.advanceTimersByTimeAsync(d.under(300));
+            const left = [JSON.parse(disk) as Change[]];
+            if (d.chance(0.3)) {
+                // What it had waiting for the same field went as one, so undo has less to go back to.
+                history.push('back'); dead = false; app.resume(); back = !about.others && !about.refusals;
+                continue;
+            }
+            if (d.chance(0.3)) {
+                // Another page, which closed before it had sent a thing.
+                open(true); app.takeAll('note', [...notes.values()].map(copy), app.ask(), () => true);
+                const to = d.one(MOODS), text = `other ${n}`;
+                wrote.add(text); app.act('write', [{ kind: 'note', make: { text } }]);
+                if (app.act(to, [{ kind: 'note', ref: id, set: { mood: to } }])) { last[id] = to; history.push(`other page ${id}=${to}`); }
+                app.leaving(); left.push(JSON.parse(disk));
+                if (d.chance(0.5)) left.reverse();
+                await vi.advanceTimersByTimeAsync(d.under(300));
+            }
+            dead = back = false;
             open(true); stack.length = again.length = 0;
             app.takeAll('note', [...notes.values()].map(copy), app.ask(), () => true);
             // The new page is up, and somebody is quicker than it is.
             if (d.chance(0.5)) { const to = d.one(MOODS); if (app.act(to, [{ kind: 'note', ref: id, set: { mood: to } }], { forget: true })) { last[id] = to; history.push(`hurry ${id}=${to}`); } }
             const first = JSON.parse(JSON.stringify(view().get(id)!.mood));
-            app.adopt(left);
+            for (const l of left) app.adopt(l);
             if (history.at(-1)!.startsWith('hurry')) expect(view().get(id)!.mood, 'what an older page did doesn’t cover it').toBe(first);
             app.begin();
         } else if (what === 12) {

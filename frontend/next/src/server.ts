@@ -4,15 +4,15 @@ import { Refusal } from './changes.ts';
 const KEY = 'chaotic_token';
 /**
  * Whose page this is. Every tab shares one token, today's app included, so
- * somebody else may sign in beside a page that still has your words waiting.
- * This page then sends nothing until `accept()`: whoever calls that has asked
- * the server that it's still you.
+ * somebody else may sign in beside a page that still has your words waiting,
+ * or on that very page once you've been signed out. It then sends nothing
+ * until `stillMe` has asked the server that it's still you.
  */
 let ours: string | undefined;
 export const token = {
     get: () => localStorage.getItem(KEY) ?? '',
-    set: (t: string) => { localStorage.setItem(KEY, t); ours = t; },
-    accept: () => { ours = token.get(); },
+    /** Signing in makes a page yours only if it was nobody's. */
+    set: (t: string) => { localStorage.setItem(KEY, t); ours ||= t; },
     changed: () => ours !== undefined && ours !== token.get(),
 };
 
@@ -52,4 +52,13 @@ export async function api<T>(method: string, path: string, body?: unknown, more:
         : Array.isArray(detail) ? detail.map((d) => d.msg).join('; ')
         : detail?.message ?? `The server said ${res.status}.`;
     throw new Refusal(said, res.status, detail?.error_code ?? '', detail, Number(res.headers.get('Retry-After')) || undefined);
+}
+/** Is whoever is signed in now the person this page belongs to? If so it may send again. */
+export async function stillMe(user: string): Promise<boolean> {
+    const t = token.get();
+    const who = await api<{ id: string }>('GET', '/auth/me', undefined, { whoever: true });
+    // Somebody may have signed in while we asked.
+    if (who.id !== user || t !== token.get()) return false;
+    ours = t;
+    return true;
 }

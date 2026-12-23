@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Change } from './changes.ts';
-import { clearOutbox, createOutbox } from './outbox.ts';
+import { createOutbox } from './outbox.ts';
 
 const change = (id: string) => ({ id, made: 1 }) as Change;
 const full = vi.fn();
@@ -86,9 +86,21 @@ describe('the outbox', () => {
         expect(await found(createOutbox('ada', { full }))).toEqual([]);
         expect(localStorage.getItem('chaotic_next_unsent:ada:later')).toBe(kept);
     });
-    it('can be emptied for one person', () => {
-        createOutbox('ada', { full }).save([change('x')]); createOutbox('bob', { full }).save([change('y')]);
-        clearOutbox('ada');
-        expect(Object.keys(localStorage)).toEqual([expect.stringContaining(':bob:')]);
+    it('can be emptied for one person, though not what a page of theirs still shows', async () => {
+        createOutbox('ada', { full }).save([change('x')], true); createOutbox('ada', { full }).save([change('open')]);
+        createOutbox('bob', { full }).save([change('y')], true);
+        const box = createOutbox('ada', { full }); box.save([change('z')]);
+        await box.clear();
+        expect(Object.keys(localStorage).map((k) => JSON.parse(localStorage.getItem(k)!).log[0].id).sort()).toEqual(['open', 'y']);
+    });
+    it('says once what another page has taken, and then starts a new list', async () => {
+        const box = createOutbox('ada', { full }), next = createOutbox('ada', { full });
+        box.save([change('x')], true);
+        expect(box.taken()).toBeNull();
+        await next.take((log) => { next.save(log); });
+        expect(box.save([change('x'), change('y')])).toBe(false);
+        expect([box.taken(), box.taken()]).toEqual([['x'], null]);
+        expect(box.save([change('y')], true)).toBe(true);
+        expect(await found(createOutbox('ada', { full }))).toEqual(['y']);
     });
 });

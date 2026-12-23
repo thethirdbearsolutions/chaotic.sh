@@ -91,7 +91,8 @@ export interface Change {
 /** Part of a step that didn't happen, and why. */
 export interface Left {
     change: Change;
-    reason: 'refused' | 'overtaken' | 'final' | 'gone';
+    /** elsewhere: this page slept so long that another took it over, and sees to it now. */
+    reason: 'refused' | 'overtaken' | 'final' | 'gone' | 'elsewhere';
     why?: string; code?: string; detail?: unknown;
     /** overtaken: the fields somebody else has changed since, and who. */
     fields?: string[]; by?: string | null;
@@ -122,12 +123,15 @@ interface Options {
     news(step: Step): void;
     /** Keep the log where a closed page can't lose it. `closing`: this page won't write again. */
     save(log: Change[], closing: boolean): void;
-    /** Whether what was saved is still this page's. A page that slept may have been taken for gone, and another has its changes. */
-    owns?(): boolean;
+    /** The ids of what was saved here and another page has taken over since, told once. A page that slept may have been taken for gone. */
+    taken?(): string[] | null;
     /** Send nothing before `begin()`: what older pages left behind goes first. */
     wait?: boolean;
-    /** Whether somebody else's changes are reaching us as they happen. If not, a closing page can't tell whether it would go over them. */
-    live?(): boolean;
+    /**
+     * Whether somebody else's changes to this kind of thing are reaching us as they happen. If not, a closing page
+     * can't tell whether it would go over them. Say so only for kinds the server does push, on a line heard from lately.
+     */
+    live?(kind: string): boolean;
 }
 
 /** So many at once: a browser queues more than this anyway. */
@@ -195,11 +199,17 @@ export function createChanges(o: Options) {
         }
     }
     let keeping: ReturnType<typeof setTimeout> | undefined;
-    function keep() { clearTimeout(keeping); keeping = undefined; o.save(log, closed); }
-    /** Another page has this one's changes: they're not ours to send or show any more. */
+    function keep() { clearTimeout(keeping); keeping = undefined; disown(); o.save(log, closed); }
+    /** Another page has some of this one's changes: they're not ours to send or show any more. What was done since still is. */
     function disown() {
-        if (!log.length || (o.owns?.() ?? true)) return;
-        all(() => { for (const c of [...log]) remove(c); did.length = undid.length = 0; });
+        const taken = o.taken?.();
+        if (!taken) return;
+        all(() => {
+            const lost = log.filter((c) => taken.includes(c.id));
+            for (const c of lost) { remove(c); unstack(c); }
+            for (const c of lost) miss(c, { reason: 'elsewhere' });
+            unsaved = true;
+        });
     }
     /** An answer needn't be written down at once: sent again, it's answered the same. */
     function keepSoon() { keeping ??= setTimeout(keep, 200); }
@@ -270,7 +280,7 @@ export function createChanges(o: Options) {
         });
     }
     function lose(kind: string, ref: string) {
-        all(() => { for (const like of aside.values()) like.delete(ref); truth[kind].delete(ref); gone.set(name(kind, ref), ++count); lay(kind, ref); });
+        all(() => { truth[kind].delete(ref); gone.set(name(kind, ref), ++count); lay(kind, ref); });
     }
     const looking = new Set<string>();
     async function look(kind: string, ref: string, times = 0) {
@@ -365,7 +375,7 @@ export function createChanges(o: Options) {
 
     // ---- sending ----------------------------------------------------------------------
     let waking: ReturnType<typeof setTimeout> | undefined;
-    const waitsForName = (c: Change) => (isNew(c.ref) && c.does !== 'make') || Object.values(c.to).some((v) => ids(v).some((x) => isNew(x) && log.some((m) => m.does === 'make' && m.ref === x)));
+    const waitsForName = (c: Change) => (isNew(c.ref) && c.does !== 'make') || Object.values(c.to).some((v) => ids(v).some((x) => isNew(x) && log.some((m) => m.does === 'make' && m.state !== 'refused' && m.ref === real(x))));
     function pump() {
         clearTimeout(waking);
         disown();
@@ -402,17 +412,33 @@ export function createChanges(o: Options) {
             // Most changes need no look first, and leave in the same tick as the key press.
             const fine = clear(c);
             if (fine !== true && !(await fine)) return;
-            // The page closed while we looked: `leaving` has sent it.
-            if (closed) return;
+            // The page closed while we looked: `leaving` has sent it, or left it.
+            if (closed || inFlight.has(c) || !log.includes(c)) return;
             const asked = ask(), again = c.tried, answer = await go(c);
             all(() => settle(c, answer, asked, again));
             unreached = false; tries = 0;
         } catch (e) {
-            all(() => trouble(c, e instanceof Refusal ? e : new Refusal(e instanceof Error ? e.message : String(e), 500)));
+            failed(c, e);
         } finally {
             flying--;
+            if (c.state === 'sending' && !inFlight.has(c)) c.state = 'waiting';
             pump();
         }
+    }
+    /**
+     * What a closing page sends goes side by side, and may land in any order: an
+     * older change on top of a newer one. So its answers aren't the last word on
+     * a change to something we can look at. It stays, and is looked at again.
+     */
+    function unordered(c: Change) {
+        if (c.does !== 'set' || !o.kinds[c.kind].read || c.state !== 'sending') return false;
+        c.state = 'waiting'; c.adopted = true; c.next = Date.now() + LANDING;
+        return true;
+    }
+    function failed(c: Change, e: unknown) {
+        // There's nobody here to tell. The next page asks again, and hears the same.
+        if (closed) { if (!unordered(c) && c.state === 'sending') c.state = 'waiting'; return; }
+        all(() => trouble(c, e instanceof Refusal ? e : new Refusal(e instanceof Error ? e.message : String(e), 500)));
     }
     const named = (v: unknown) => (Array.isArray(v) ? v.map((x) => (isNew(x) ? real(x) : x)) : isNew(v) ? real(v) : v);
     /** Asked for, and not answered yet. */
@@ -431,28 +457,34 @@ export function createChanges(o: Options) {
         inFlight.add(c);
         try { return await o.kinds[c.kind].send(c, body); } finally { inFlight.delete(c); }
     }
+    /** May this be sent again when its answer was lost? Not where the server would do it twice and we couldn't see that it had. */
+    const repeats = (c: Change) => o.kinds[c.kind].once || c.does === 'drop' || (c.does === 'set' && !!o.kinds[c.kind].read);
     /** Is it still right to send this? Anything that could go over somebody else's work looks first. */
     function clear(c: Change): true | Promise<boolean> {
         const kind = o.kinds[c.kind];
-        if (c.does === 'make' ? !(c.adopted || (c.tried && !kind.once)) : c.does === 'drop' ? !(c.undoes && kind.touched)
+        if (c.tried && !repeats(c)) return check(c);
+        if (c.does === 'make' ? !c.adopted : c.does === 'drop' ? !(c.undoes && kind.touched)
             : !kind.read || !(c.undoes || c.tried || c.adopted || words(c) || Date.now() - Math.max(c.made, c.due) > STALE)) return true;
         return check(c);
     }
     async function check(c: Change): Promise<boolean> {
         const kind = o.kinds[c.kind];
+        if (c.tried && !repeats(c)) { all(() => refuse(c, unsure())); return false; }
         if (c.does === 'make') {
-            if (!kind.once && c.tried) { all(() => refuse(c, unsure())); return false; }
             if (Date.now() - c.made < KEY_LASTS) return true;
             all(() => refuse(c, new Refusal(`This is from ${new Date(c.made).toLocaleString()}, and may not have been sent.`, 409, 'old')));
             return false;
         }
         if (c.does === 'drop') {
             const who = await kind.touched!(c.ref);
+            if (closed || !log.includes(c)) return false;
             if (!who) return true;
             all(() => { remove(c); unstack(c); miss(c, { reason: 'overtaken', by: who }); });
             return false;
         }
         const asked = ask(), thing = await kind.read!(c.ref);
+        // The page closed meanwhile, and may have sent it as it did.
+        if (closed || !log.includes(c)) return false;
         return all(() => {
             if (!thing) { lose(c.kind, c.ref); refuse(c, new Refusal('It isn’t there any more.', 404, 'gone')); return false; }
             take(c.kind, thing, asked);
@@ -535,17 +567,20 @@ export function createChanges(o: Options) {
             for (const d of byThing.get(key) ?? []) if (d.does === 'set' && f in d.was && exact(d.was[f], c.to[f])) d.was[f] = now;
             c.to[f] = now;
         }
-        if (held && !o.kinds[c.kind].read && judge(answer, held, true, asked > learned.get(key)!) === 'unclear') {
+        const later = asked > learned.get(key)!, stale = !!(held && answer.updated_at && held.updated_at && older(answer.updated_at, held.updated_at));
+        if (held && !o.kinds[c.kind].read && judge(answer, held, true, later) === 'unclear') {
+            // What we've heard since is newer, and has this in it.
+            if (stale) return;
             // There's no way to look, and this is what the server said to me.
             truth[c.kind].set(c.ref, answer); learned.set(key, ++count);
             return lay(c.kind, c.ref);
         }
-        if (held && judge(answer, held, true, asked > learned.get(key)!) === 'unclear') {
-            // What we've heard since is newer and has this in it, unless its time says nothing.
-            if (!(answer.updated_at && held.updated_at && older(answer.updated_at, held.updated_at))) done();
+        if (held && judge(answer, held, true, later) === 'unclear') {
+            // As above, unless its time says nothing.
+            if (!stale) done();
             return void look(c.kind, c.ref);
         }
-        take(c.kind, answer, asked);
+        take(c.kind, answer, again ? undefined : asked);
     }
     function rename(c: Change, to: string) {
         const from = c.ref;
@@ -566,10 +601,16 @@ export function createChanges(o: Options) {
     function trouble(c: Change, e: Refusal) {
         if (!log.includes(c)) return;
         if (e.code === 'idempotency_key_expired' && e.detail?.original_refused === false) {
-            // Done long ago, though we never heard. What it made comes with the next load.
-            settle(c, null, ask());
-            if (c.does !== 'make') void look(c.kind, c.ref);
-        } else if (c.does === 'make' && UNSURE.includes(e.status) && !o.kinds[c.kind].once) {
+            // Done long ago, though we never heard.
+            if (c.does !== 'make') { settle(c, null, ask()); return void look(c.kind, c.ref); }
+            // If we've come across one thing just like it, that's the one.
+            const like = [...aside.get(c)?.values() ?? []];
+            if (like.length === 1) return settle(c, like[0], ask(), true);
+            // If not, it comes with the next load, but nothing here can say which it is.
+            for (const d of log.filter((x) => x !== c && needs(x, c.ref))) if (log.includes(d) && d.state !== 'refused') refuse(d, new Refusal('What this belongs to was saved long ago, and has to be found again first.', 409, 'strayed'));
+            settle(c, null, ask()); unstack(c);
+            miss(c, { reason: 'refused', why: 'It was saved, but long ago. Load the page again to see it.', code: 'late' });
+        } else if (!repeats(c) && UNSURE.includes(e.status)) {
             refuse(c, unsure());
             if (!e.status) { unreached = true; again(); }
         } else if (e.status === 0 || e.status === 401) {
@@ -579,6 +620,8 @@ export function createChanges(o: Options) {
             if (!e.status) again();
         } else if (AGAIN.includes(e.status) || e.code === 'idempotency_in_flight') {
             c.state = 'waiting';
+            // It said it hasn't done it.
+            if (!repeats(c)) c.tried = false;
             c.tries = (c.tries ?? 0) + 1;
             c.next = Date.now() + (e.after ? e.after * 1000 : wait(c.tries));
             dirty = true;
@@ -592,7 +635,7 @@ export function createChanges(o: Options) {
     function resume() {
         clearTimeout(trying);
         // Brought back whole by the Back button, after it had said goodbye.
-        if (closed) { closed = false; disown(); if (log.length) keep(); }
+        if (closed) { closed = false; keep(); }
         signedOut = false;
         wake();
     }
@@ -655,7 +698,10 @@ export function createChanges(o: Options) {
                 if (live && c.state === 'waiting' && !c.tried && !c.mine) {
                     // It hasn't gone anywhere yet, so there's nothing to take back.
                     rebase(c); remove(c); neverSent.add(back); step.changes.push(back);
-                    if (c.does === 'make') for (const d of log.filter((x) => x.state !== 'refused' && needs(x, c.ref))) remove(d);
+                    // What was done to it goes too, but not what was written on it.
+                    if (c.does === 'make') for (const d of log.filter((x) => needs(x, c.ref))) if (log.includes(d) && d.state !== 'refused') {
+                        if (wrote(d)) refuse(d, new Refusal('What this was written on was undone.', 409, 'undone')); else remove(d);
+                    }
                     continue;
                 }
                 if (hold !== undefined && !never) { quiet.push({ change: c, reason: 'final' }); continue; }
@@ -718,7 +764,7 @@ export function createChanges(o: Options) {
         all(() => {
             was.forEach(remove);
             for (const c of was) {
-                const now = view[c.kind].get(c.ref), again = blank(step, c.kind, c.ref, c.does, c.to, { ...c.was }, c.line);
+                const now = view[c.kind].get(real(c.ref)), again = blank(step, c.kind, c.does === 'make' ? c.ref : real(c.ref), c.does, c.to, { ...c.was }, c.line);
                 if (now && c.does === 'set') for (const f of Object.keys(c.to)) if (!Array.isArray(c.to[f])) again.was[f] = get(c.kind, now, f);
                 // The server may still know the old key, and say it was done.
                 if (c.code === 'old') { again.key = c.key; again.tried = true; }
@@ -766,17 +812,20 @@ export function createChanges(o: Options) {
                     }
                     if (!Object.keys(c.to).length) remove(c);
                 }
+            // What goes together goes one at a time, in case the first is refused. The next page sends the rest.
+            const first = new Map<string, Change>();
+            for (const c of log) { const own = `${c.step} ${c.line}`; if (c.state !== 'refused' && !first.has(own)) first.set(own, c); }
             if (!unreached && !signedOut && begun) for (const c of log.filter(waits)) {
-                if (waitsForName(c)) continue;
+                if (waitsForName(c) || first.get(`${c.step} ${c.line}`) !== c) continue;
                 const now = truth[c.kind].get(c.ref);
                 // No time to look first. If what we hold says somebody else has been there, the next page asks.
                 if (c.does === 'set' && now && o.kinds[c.kind].read && compare(c, now).theirs.length) continue;
-                if (c.does === 'set' && (c.undoes || words(c)) && o.kinds[c.kind].read && !o.live?.()) continue;
+                if (c.does === 'set' && (c.undoes || words(c)) && o.kinds[c.kind].read && !o.live?.(c.kind)) continue;
                 if (c.does === 'drop' && c.undoes && o.kinds[c.kind].touched) continue;
-                if (c.does === 'make' && c.tried && !o.kinds[c.kind].once) continue;
+                if (c.tried && !repeats(c)) continue;
                 c.state = 'sending';
-                const asked = ask();
-                go(c).then((answer) => all(() => settle(c, answer, asked)), () => {});
+                const asked = ask(), again = c.tried;
+                go(c).then((answer) => { if (!unordered(c)) all(() => settle(c, answer, asked, again)); }, (e) => { if (!unordered(c)) failed(c, e); }).finally(pump);
             }
         });
         clearTimeout(waking); clearTimeout(trying);
@@ -784,16 +833,22 @@ export function createChanges(o: Options) {
         keep();
     }
     /**
-     * What a page that has gone left behind, put before anything done here.
+     * What a page that has gone left behind, put before anything done here. With
+     * more than one such page, their changes go in the order they were made.
      * Answers with what this page doesn't know how to do (it's from a newer
      * version, say), for somebody else to find.
      */
     function adopt(left: Change[]): Change[] {
-        const strange = left.filter((c) => !o.kinds[c.kind]), mine = log.splice(0);
+        const strange = left.filter((c) => !o.kinds[c.kind]), before = log.filter((c) => c.adopted), mine = log.filter((c) => !c.adopted);
+        const back = (c: Change) => { log.push(c); const key = name(c.kind, c.ref); (byThing.get(key) ?? byThing.set(key, []).get(key)!).push(c); lay(c.kind, c.ref); };
+        const known = new Set(log.map((c) => c.id));
+        log.length = 0;
         byThing.clear();
         all(() => {
             for (const c of left) {
-                if (strange.includes(c) || mine.some((x) => x.id === c.id) || log.some((x) => x.id === c.id)) continue;
+                while (before.length && before[0].made <= c.made) back(before.shift()!);
+                if (strange.includes(c) || known.has(c.id)) continue;
+                known.add(c.id);
                 if (!steps.has(c.step)) begin('', 'left over', c.step);
                 // It may have been sent, whatever is written here: a page that crashed didn't get to say.
                 const { next: _n, ...rest } = c, refused = c.state === 'refused';
@@ -802,7 +857,7 @@ export function createChanges(o: Options) {
                 add({ ...rest, next, adopted: true, tried: true, due: 0, state: refused ? 'refused' : 'waiting' });
                 if (refused) close(c);
             }
-            for (const c of mine) { log.push(c); const key = name(c.kind, c.ref); (byThing.get(key) ?? byThing.set(key, []).get(key)!).push(c); lay(c.kind, c.ref); }
+            for (const c of [...before, ...mine]) back(c);
         });
         pump();
         return strange;
