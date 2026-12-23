@@ -31,6 +31,7 @@ What holds for every notice:
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
@@ -447,8 +448,9 @@ class TouchedFiles:
 @dataclass(frozen=True, kw_only=True)
 class PartsChanged(Event):
     """A change for ``issue`` touches files that people look after
-    (CHT-2455). One open line for each of them about the ticket: telling
-    them again brings it up to date, and says nothing if it is already.
+    (CHT-2455). One open line for each of them about the ticket. Telling
+    them again brings it up to date; one they have read or archived comes
+    back only for a file it did not name, or when a review is asked for.
 
     A line that needs their review takes the place of a quiet one, and
     stays asked for: the merge check that runs after the author does not
@@ -458,9 +460,11 @@ class PartsChanged(Event):
     team_id: str
     by: object
     touched: Sequence[TouchedFiles]
+    #: ``by`` asks for a review now; ``TouchedFiles.review`` may be a standing one.
+    asks: bool = False
 
-    #: Files a line names; the rest are counted.
-    NAMED = 20
+    #: Files a line names, in order; the rest are counted.
+    NAMED = 100
     KINDS = (InboxEntryKind.PART_CHANGED, InboxEntryKind.PART_REVIEW)
 
     async def settles(self) -> Sequence[dict]:
@@ -479,7 +483,8 @@ class PartsChanged(Event):
             line = standing.get(touched.owner_id)
             review = touched.review or (line is not None and line.kind == InboxEntryKind.PART_REVIEW)
             body = self._files(touched.files)
-            if line is not None and line.body == body and (line.kind == InboxEntryKind.PART_REVIEW) == review:
+            seen = line is not None and (line.read_at is not None or line.archived_at is not None)
+            if seen and not self.asks and (line.kind == InboxEntryKind.PART_REVIEW) == review and not self._adds(body, line.body):
                 continue
             # A line goes on naming whoever told them first: the author,
             # not the check that ran after.
@@ -493,6 +498,17 @@ class PartsChanged(Event):
                 source_id=by.id, by_id=self.by.id,
             ))
         return found
+
+    @staticmethod
+    def _adds(body: str, before: str | None) -> bool:
+        """Whether ``body`` names, or counts, a file ``before`` did not."""
+        def read(text):
+            *names, last = (text or "").split("\n")
+            more = re.fullmatch(r"and (\d+) more", last)
+            return {*names, *(() if more else (last,))}, int(more[1]) if more else 0
+
+        (names, more), (names_before, more_before) = read(body), read(before)
+        return bool(names - names_before) or more > more_before
 
     def _files(self, files: Sequence[str]) -> str:
         more = len(files) - self.NAMED

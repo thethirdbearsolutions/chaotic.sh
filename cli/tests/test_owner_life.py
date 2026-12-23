@@ -42,9 +42,12 @@ class Client:
                     "related_issue_status": status, "relation_type": "blocked_by"}
         return [by(7, "done"), by(8, "canceled")] if issue_id == "i2" else [by(9, "in_progress")]
 
-    def get_inbox(self, team_id, unread):
+    def get_inbox(self, team_id, unread, kind=None):
         if self.inbox_fails:
             raise APIError("busy", status_code=503)
+        review = {"id": "e2", "title": "Needs your review: Bob changed files of yours in ENG-9", "kind": "part_review"}
+        if kind == ["part_review"]:  # further down than the page below
+            return [review]
         return [{"id": "e1", "title": "Ada mentioned you on ENG-2", "kind": "mention"}]
 
     def get_documents(self, team_id, **params):
@@ -68,7 +71,7 @@ def test_it_reads_the_owners_whole_life():
 
 def test_the_text_says_it_plainly():
     text = "\n".join(owner_life.lines(owner_life.read(Client(), "2026-01-10T00:00:00Z")))
-    for expected in ("Finds things", "I look after search.", "Unread in your inbox (1):", "Your epics (1):",
+    for expected in ("Finds things", "I look after search.", "Unread in your inbox (2):\n  Needs your review: Bob", "Your epics (1):",
                      "ENG-3  New since  (under ENG-1)", "Your open tickets (1):", "Documents you wrote (2):"):
         assert expected in text
     assert "Before I slept" not in text

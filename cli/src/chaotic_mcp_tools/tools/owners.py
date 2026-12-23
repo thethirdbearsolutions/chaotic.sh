@@ -9,7 +9,8 @@ from pydantic import Field
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
 from ..errors import BackendError, ToolInputError
-from ..owners import MAX_FILES, FileName, file_names, find_owner, for_paths, overlaps, shortened
+from ..names import is_ambiguous
+from ..owners import MAX_FILES, MAX_STEPS, FileName, TooMuch, file_names, find_owner, for_paths, overlaps, shortened
 
 PROJECT = "Project id, key, or name. Defaults to the configured current project."
 PATHS = (
@@ -29,7 +30,7 @@ async def owner_list(
 
     An owner is a person or an agent. They have the last word on their
     part, but nobody is locked out of changing it. `here` false: they have
-    left, so nobody looks after that part now. `overlaps` lists paths
+    left or gone idle, so nobody looks after that part now. `overlaps` lists paths
     inside another builder's: `name` has it, unless `shared`, when both
     claim it equally and one should let go. Two patterns can also meet in
     a file without being listed; owner_for finds those.
@@ -65,7 +66,10 @@ async def owner_for(
 
 def _who_has(owners: list[dict], paths: list[str]) -> dict:
     files = file_names(paths)
-    return shortened(for_paths(owners, files), files)
+    try:
+        return shortened(for_paths(owners, files, MAX_STEPS), files)
+    except TooMuch as e:
+        raise ToolInputError(str(e)) from None
 
 
 async def owner_tell(
@@ -129,8 +133,10 @@ async def owner_set(
         return {"cleared": user_id}
     try:
         user_id = await backend.resolve_assignee(who, team_id, project_id)
-    except (ToolInputError, BackendError):
+    except (ToolInputError, BackendError) as e:
         # Nobody here has that name; someone who left may still have a part.
+        if is_ambiguous(e):
+            raise
         found = find_owner(await backend.list_owners(project_id), who)
         if found is None:
             raise

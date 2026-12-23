@@ -15,7 +15,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
-from chaotic_mcp_tools.owners import file_names, for_paths, shortened
+from chaotic_mcp_tools.owners import MAX_STEPS, TooMuch, file_names, for_paths, shortened
 from fastapi import HTTPException
 
 from app.db.transactions import atomic
@@ -75,20 +75,11 @@ class OwnerService:
         the ticket, for whom a merge check may be asking."""
         owners = [o.model_dump(mode="json") for o in await self.in_project(project)]
         # In a thread: 5,000 files take a while, and other requests wait.
-        files, found = await asyncio.to_thread(_whose, owners, change.files)
-        rows: dict[str, dict] = {}
-        for kind in ("builds", "reviews", "always_review"):
-            for row in found[kind]:
-                mine = rows.setdefault(row["user_id"], {**row, "paths": [], "review": change.review})
-                mine["paths"] = list(dict.fromkeys(mine["paths"] + row["paths"]))
-                mine["review"] = mine["review"] or kind == "always_review"
-        own = {actor.id, issue.assignee_id}
-        for row in rows.values():
-            row["told"] = row["user_id"] not in own
-        await tell(PartsChanged(issue=issue, team_id=project.team_id, by=actor, touched=[
-            TouchedFiles(owner_id=r["user_id"], files=r["paths"], review=r["review"]) for r in rows.values() if r["told"]
-        ]))
-        short = shortened({**found, "owners": sorted(rows.values(), key=lambda r: (-len(r["paths"]), r["name"]))}, files)
+        try:
+            short, touched = await asyncio.to_thread(_touched, owners, change, {actor.id, issue.assignee_id})
+        except TooMuch as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        await tell(PartsChanged(issue=issue, team_id=project.team_id, by=actor, asks=change.review, touched=touched))
         return OwnersTold(**short, require_owners=project.require_owners)
 
     async def has_part(self, project_id: str, user_id: str) -> bool:
@@ -138,6 +129,20 @@ class OwnerService:
         return sorted(found, key=lambda o: ((o.user.name if o.user else "").casefold(), o.user_id))
 
 
-def _whose(owners: list[dict], paths: list[str]) -> tuple[list[str], dict]:
-    files = file_names(paths)
-    return files, for_paths(owners, files)
+def _touched(owners: list[dict], change: ChangedFiles, own: set) -> tuple[dict, list[TouchedFiles]]:
+    """The answer to ``tell``, and what to tell whom. ``own``: whose change it is."""
+    files = file_names(change.files)
+    found = for_paths(owners, files, MAX_STEPS)
+    rows: dict[str, dict] = {}
+    for kind in ("builds", "reviews", "always_review"):
+        for row in found[kind]:
+            mine = rows.setdefault(row["user_id"], {
+                **row, "paths": {}, "review": change.review, "told": row["user_id"] not in own})
+            mine["paths"].update(dict.fromkeys(row["paths"]))
+            mine["review"] = mine["review"] or kind == "always_review"
+    for row in rows.values():
+        row["paths"] = sorted(row["paths"])
+    in_order = sorted(rows.values(), key=lambda r: (-len(r["paths"]), r["name"]))
+    return shortened({**found, "owners": in_order}, files), [
+        TouchedFiles(owner_id=r["user_id"], files=r["paths"], review=r["review"]) for r in in_order if r["told"]
+    ]

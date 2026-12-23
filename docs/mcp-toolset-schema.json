@@ -1532,7 +1532,7 @@
       }
     },
     "owner_list": {
-      "description": "List who looks after what in a project: each owner's rule (the one\nthing they decide), the paths they build and the paths they review.\n\nAn owner is a person or an agent. They have the last word on their\npart, but nobody is locked out of changing it. `here` false: they have\nleft, so nobody looks after that part now. `overlaps` lists paths\ninside another builder's: `name` has it, unless `shared`, when both\nclaim it equally and one should let go. Two patterns can also meet in\na file without being listed; owner_for finds those.",
+      "description": "List who looks after what in a project: each owner's rule (the one\nthing they decide), the paths they build and the paths they review.\n\nAn owner is a person or an agent. They have the last word on their\npart, but nobody is locked out of changing it. `here` false: they have\nleft or gone idle, so nobody looks after that part now. `overlaps` lists paths\ninside another builder's: `name` has it, unless `shared`, when both\nclaim it equally and one should let go. Two patterns can also meet in\na file without being listed; owner_for finds those.",
       "inputSchema": {
         "properties": {
           "project": {

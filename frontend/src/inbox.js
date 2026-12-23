@@ -2040,6 +2040,8 @@ const EXCERPT_CHARS = 240;
 
 function rowExcerpt(entry) {
     const headline = inboxRowHeadline(entry);
+    // A list of files is not markdown: __init__.py keeps its underscores.
+    if (entry.kind === 'part_changed' || entry.kind === 'part_review') return entry.body || '';
     let text = entry.body ? stripMarkdown(entry.body) : '';
     // Headed by its stored title, which already names whoever did it.
     if (headline === entry.title || !ABOUT_KINDS.has(entry.kind)) return text;

@@ -340,6 +340,17 @@ cd frontend && npm test
 
 Using SQLite with Oxyde ORM and Oxyde migrations.
 
+### Reads and writes
+
+- Use the ORM. Raw SQL is for what it cannot say (a join along a plain id
+  column, comparing two columns, a subquery, a CTE, a cursor over two
+  columns), and each `execute_raw` says which in a `# raw: ...` comment;
+  `tests/test_raw_sql_says_why.py` fails without one (CHT-2480).
+- Open transactions with `app.db.transactions.atomic()`. It holds SQLite's
+  writer lock from before your first statement, so what you check there
+  still holds when you write. `take_writer_lock()` marks a check that
+  relies on it, and raises outside a transaction (CHT-2479).
+
 ### Schema Changes Workflow
 
 1. **Modify the Oxyde model** in `backend/app/oxyde_models/`
@@ -406,9 +417,8 @@ Rules that keep it closed, enforced by `tests/test_migration_state.py`:
   composite primary key (Oxyde cannot express one). Not compared:
   CHECK constraint names. In
   practice most tables with foreign keys are refused today, because
-  0017 left most foreign keys out of the record: a no-op alter is
-  refused on 27 of the 44 tables a chain-built database has (the sweep
-  test in `tests/test_oxyde_fixes_sqlite_rebuild.py`).
+  0017 left most foreign keys out of the record (the sweep
+  test in `tests/test_oxyde_fixes_sqlite_rebuild.py` tries every table).
   `makemigrations` does not warn about any of this: the refusal comes
   only when the migration is applied, so apply a generated alter to a
   copy of a real database before you merge it. Hand-write what is

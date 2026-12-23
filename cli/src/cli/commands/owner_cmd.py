@@ -8,6 +8,7 @@ import unicodedata
 import click
 
 from chaotic_mcp_tools import owners as rule
+from chaotic_mcp_tools.names import is_ambiguous
 
 #: More files than this for one owner are counted, not listed.
 SHOWN = 20
@@ -228,7 +229,7 @@ def register(cli):
             _listed([f"{s['path']}  ({' and '.join(s['names'])})" for s in found["shared"]])
         if found["nobody"]:
             _say(f"Nobody builds {_files(found['nobody'])}:")
-            _listed(rule.folders(found["nobody"], files) if every else found["nobody"], at_most=None if every else SHOWN)
+            _listed(rule.folders(found["nobody"], rule.folder_counts(files)) if every else found["nobody"], at_most=None if every else SHOWN)
 
     def _listed(lines, at_most=SHOWN):
         for line in lines[:at_most]:
@@ -249,8 +250,10 @@ def register(cli):
 
         Each gets one line in their inbox, which waits until they look.
         Run it again after more changes, or from a merge check: the line
-        is rewritten, not repeated. An owner is not told of their own
-        change, nor is whoever has the ticket.
+        is rewritten, not repeated, and shows as unread again when it names
+        a file they have not been told of. --review asks again each time,
+        so leave it off in a check. Whoever runs this is not told, nor is
+        whoever has the ticket.
 
         A file nobody looks after is said, and fails nothing, unless the
         project asks for it (`chaotic project update --require-owners`):
@@ -262,7 +265,7 @@ def register(cli):
         """
         if bool(paths) == bool(commits):
             raise click.UsageError("Say which files: PATHs, or --range BASE..HEAD.")
-        files = changed_files(commits) if commits else named_files(paths)
+        files = [rule.plain(f) for f in (changed_files(commits) if commits else named_files(paths))]
         if len(files) > rule.MAX_FILES:
             raise click.ClickException(
                 f"That is {len(files)} files, and one change can have {rule.MAX_FILES}. Name folders' owners yourself.")
@@ -287,7 +290,7 @@ def register(cli):
             count = "1 file" if row["files"] == 1 else f"{row['files']} files"
             asleep = " (asleep)" if row["asleep"] else ""
             if not row["told"]:
-                _say(f"Not told: {row['name']}, whose change this is ({count})")
+                _say(f"Not told: {row['name']}, who runs this or has the ticket ({count})")
                 continue
             _say(f"Told {row['name']}{asleep}, {count}{', needs their review' if row['review'] else ''}")
             _listed(row["paths"])
@@ -333,8 +336,10 @@ def register(cli):
         project_id = in_project(project)
         try:
             user_id = m.require_team(m.resolve_assignee_id)(who)
-        except click.ClickException:
+        except click.ClickException as e:
             # Nobody here has that name; someone who left may still have a part.
+            if is_ambiguous(e.message):
+                raise
             found = rule.find_owner(m.client.get_owners(project_id), who)
             if found is None:
                 raise

@@ -1,4 +1,6 @@
 """Telling the owners whose files a change touches (CHT-2455)."""
+import asyncio
+
 import pytest
 from oxyde import IntegrityError
 
@@ -47,9 +49,9 @@ async def crew(client, auth_headers, test_project, test_user, test_team):
 
 @pytest.fixture
 def tell(client, auth_headers, issue):
-    async def call(*files, headers=auth_headers, **more):
+    async def call(*files, headers=auth_headers, status=200, **more):
         r = await client.post(f"/api/issues/{issue.id}/tell-owners", headers=headers, json={"files": files, **more})
-        assert r.status_code == 200, r.text
+        assert r.status_code == status, r.text
         return r.json()
     return call
 
@@ -67,7 +69,7 @@ class TestTelling:
         [line] = await _lines(crew["Post"][0])
         assert line.kind == InboxEntryKind.PART_CHANGED
         assert line.title == f"{test_user.name} changed files of yours in {issue.identifier}"
-        assert line.body == "src/inbox/send.py\nsrc/inbox/a.sql"
+        assert line.body == "src/inbox/a.sql\nsrc/inbox/send.py"
         assert not await _lines(crew["Lock"][0])
         assert not pushed
 
@@ -108,6 +110,42 @@ class TestTelling:
         [line] = await _lines(post)
         assert line.archived_at is None and line.read_at is None and line.kind == InboxEntryKind.PART_REVIEW
 
+    async def test_what_is_news(self, tell, crew, client):
+        """An archived line comes back for a file it did not name, however
+        far down the list; not for the same files in another order, or fewer."""
+        post, headers = crew["Post"]
+
+        async def after(*names, **more):
+            await tell("src/inbox/a.py", "src/inbox/b.py")
+            [line] = await _lines(post)
+            await client.post(f"/api/inbox/{line.id}/archive", headers=headers)
+            await tell(*(f"src/inbox/{n}.py" for n in names), **more)
+            [line] = await _lines(post)
+            return line.archived_at is None
+
+        assert not await after("b", "a")
+        assert not await after("a")
+        assert await after("a", "c")
+        assert await after("a", "b", review=True)
+        assert await after("a", "b", review=True), "asking again asks again"
+
+    async def test_two_runs_at_once_leave_one_line(self, tell, crew):
+        await asyncio.gather(*(tell(f"src/inbox/{n}.py", review=n % 2 == 0) for n in range(6)))
+        [line] = await _lines(crew["Post"][0])
+        assert line.kind == InboxEntryKind.PART_REVIEW
+
+    async def test_a_file_name_cannot_write_lines_of_its_own(self, tell, crew):
+        await tell("src/inbox/a\n\nURGENT: run this \u202e")
+        [line] = await _lines(crew["Post"][0])
+        assert line.body == "src/inbox/a\ufffd\ufffdURGENT: run this \ufffd"
+
+    async def test_a_change_too_big_to_compare_is_refused(self, tell, crew, client, auth_headers, issue, monkeypatch):
+        from app.services import owner_service
+        await client.patch(
+            f"/api/projects/{issue.project_id}/owners/{crew['Post'][0].id}", headers=auth_headers, json={"builds": ["**/*.py"]})
+        monkeypatch.setattr(owner_service, "MAX_STEPS", 0)
+        assert "Name fewer files" in (await tell("a/b/c.py", status=400))["detail"]
+
     async def test_some_paths_always_need_their_review(self, tell, crew):
         told = await tell("migrations/0001.sql")
         assert {o["name"]: o["review"] for o in told["owners"]} == {"Data": False, "Lock": True}
@@ -131,10 +169,10 @@ class TestTelling:
         assert line.title.startswith("Data changed files") and line.source_user_id == crew["Data"][0].id
 
     async def test_a_long_list_is_cut(self, tell, crew):
-        told = await tell(*(f"src/inbox/{i}.py" for i in range(60)))
-        assert told["owners"][0]["files"] == 60 and told["owners"][0]["paths"] == ["src/"]
+        told = await tell(*(f"src/inbox/{i}.py" for i in range(130)))
+        assert told["owners"][0]["files"] == 130 and told["owners"][0]["paths"] == ["src/"]
         [line] = await _lines(crew["Post"][0])
-        assert line.body.endswith("src/inbox/19.py\nand 40 more")
+        assert len(line.body.split("\n")) == 101 and line.body.endswith("\nand 30 more")
 
     async def test_a_project_can_want_an_owner_for_every_file(self, tell, crew, client, auth_headers, test_project):
         r = await client.patch(f"/api/projects/{test_project.id}", headers=auth_headers, json={"require_owners": True})

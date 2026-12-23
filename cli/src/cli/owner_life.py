@@ -96,14 +96,21 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
             failed["blockers"] = f"{why}. The whole list: `chaotic issue list --where '{where}'`"
         return answers
 
+    # Asked for apart, so that a long inbox cannot hide one. An older
+    # server does not know the kind, and has none.
+    try:
+        reviews = client.get_inbox(team_id, unread=True, kind=["part_review"])
+    except (APIError, httpx.HTTPError):
+        reviews = []
+    asked = {e["id"] for e in reviews}
+
     documents = part("documents", lambda: client.get_documents(
         team_id, project_id=me.get("agent_project_id"), limit=200))
     return {
         "me": {k: me.get(k) for k in ("id", "name", "pronouns", "tagline", "bio", "agent_team_id")},
         "asleep_since": asleep_since,
         # What needs their review comes first (CHT-2455); the rest stay newest first.
-        "inbox": sorted(
-            part("inbox", lambda: client.get_inbox(team_id, unread=True)), key=lambda e: e.get("kind") != "part_review"),
+        "inbox": reviews + [e for e in part("inbox", lambda: client.get_inbox(team_id, unread=True)) if e["id"] not in asked],
         "epics": epics,
         "tickets": [i for i in mine if i.get("issue_type") != "epic"],
         "filed": part("filed", filed),

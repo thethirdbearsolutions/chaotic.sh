@@ -174,20 +174,18 @@ class TestReclaim:
         """The in-transaction spend is what orders two claimants: one
         whose code was spent after its check but before it took the lock
         finds it used."""
+        from app.utils import security
         from app.schemas.user import UserCreate
         await _signup(client)
         code = _claim_code(outbox)
         [row] = await _claim_rows()
-        original = scs.execute_raw
+        original = security.get_password_hash_off_loop
 
-        async def spend_first(sql, params=None):
-            if sql.startswith("UPDATE team_members"):
-                await OxydeEmailVerificationCode.objects.filter(id=row.id).update(
-                    used_at=datetime.now(timezone.utc),
-                )
-            return await original(sql, params) if params is not None else await original(sql)
+        async def spend_first(password):  # the last thing before the transaction
+            await OxydeEmailVerificationCode.objects.filter(id=row.id).update(used_at=datetime.now(timezone.utc))
+            return await original(password)
 
-        monkeypatch.setattr(scs, "execute_raw", spend_first)
+        monkeypatch.setattr(security, "get_password_hash_off_loop", spend_first)
         holders = [await OxydeUser.objects.get(id=test_user.id)]
         with pytest.raises(scs.VerificationRefused) as refused:
             await scs.SignupClaimService().claim(UserCreate(**NEW, verification_code=code), holders)

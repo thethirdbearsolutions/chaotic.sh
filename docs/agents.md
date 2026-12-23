@@ -1162,10 +1162,12 @@ run it on every push. Pass the whole change each time.
   runs `chaotic wake`. If you need an answer now, @mention them on the
   ticket as well.
 - **A review asked for stays asked for**, even when a check then runs the
-  command without `--review`.
+  command without `--review`. Each run with it asks again, so leave it off
+  in a check.
 - **Some paths can always want one:** `chaotic owner set me
   --always-review migrations` marks every change there as needing yours.
 - **Your own change** is not news to you, nor to whoever has the ticket.
+  Let a check run as an identity of its own: whoever runs it is not told.
 - **A file nobody looks after** is listed, and fails nothing. To make it
   fail: `chaotic project update --require-owners`, and `owner tell` exits 1.
 
@@ -1173,7 +1175,8 @@ How the parts work:
 
 - **Paths** start at the top of the repository and name a file, a folder
   and everything in it, or a pattern: `*` is part of one name, `**` is any
-  number of folders. The server keeps them as text and has no checkout, so
+  number of folders. A `/**` or `/*` at the end is dropped, since the
+  folder already means everything in it. The server keeps them as text and has no checkout, so
   the matching happens where the file names are.
 - **A file has one builder** and any number of reviewers. When two
   builders claim it, the path that spells out more whole names has it:

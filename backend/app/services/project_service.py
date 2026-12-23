@@ -5,14 +5,13 @@ Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 import json
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from oxyde import F, IntegrityError
+from oxyde import IntegrityError
 from app.services.credential_events import revoking
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.services.sprint_service import SprintService
-from app.services.handle_changes import take_writer_lock
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.document import (
     OxydeDocument, OxydeDocumentComment, OxydeDocumentActivity,
     OxydeDocumentIssue, OxydeDocumentLabel,
@@ -269,11 +268,3 @@ class ProjectService:
             team_id=team_id
         ).offset(skip).limit(limit).all()
         return projects
-
-    async def increment_issue_count(self, project: OxydeProject) -> int:
-        """Increment and return issue count for a project."""
-        await OxydeProject.objects.filter(id=project.id).update(
-            issue_count=F("issue_count") + 1
-        )
-        await project.refresh()
-        return project.issue_count
