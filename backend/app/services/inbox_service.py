@@ -912,27 +912,10 @@ class InboxService:
         await self._broadcast(entry.team_id, "created", entry)
         await self._push([entry])
 
-    async def notify_mentions(
-        self, *, content: str, team_id: str, author, issue=None, document=None,
-    ) -> list[str]:
-        """Parse @handles out of `content`; write a MENTION entry for each
-        principal they resolve to (excluding the author). Exactly one of
-        issue/document should be given. Returns the author's warnings
-        (see resolve_mentions).
-        """
-        project_id = issue.project_id if issue is not None else document.project_id
-        recipient_ids, warnings = await self.resolve_mentions(
-            content=content, team_id=team_id, author=author, project_id=project_id,
-        )
-        await self.write_mention_entries(
-            recipient_ids=recipient_ids, content=content, team_id=team_id, author=author,
-            issue=issue, document=document,
-        )
-        return warnings
-
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
         before: Sequence[str | None] = (), what: str = "comment",
+        directory: MentionDirectory | None = None,
     ) -> tuple[list[str], list[str]]:
         """Who the @handles in `content` reach, and the author's warnings.
         Reads only: an issue comment records the result with itself
@@ -966,6 +949,9 @@ class InboxService:
         someone it never reached (they joined later, say), so the author is
         told when an added handle is skipped. Handles the newest of them has
         are not warned about again. `what` names the text in the warnings.
+
+        With `directory`, read by a caller about to open a transaction,
+        this queries nothing.
         """
         # In order of appearance, so the cap below keeps the first ones;
         # "@ada" and "@Ada." are one token.
@@ -974,7 +960,8 @@ class InboxService:
         if not tokens:
             return [], []
 
-        directory = await MentionDirectory.for_team(team_id)
+        if directory is None:
+            directory = await MentionDirectory.for_team(team_id)
         told = {
             ids[0] for token in dict.fromkeys(t for text in before for t in _mention_tokens(text))
             if len(ids := list(directory.claimants(token))) == 1
