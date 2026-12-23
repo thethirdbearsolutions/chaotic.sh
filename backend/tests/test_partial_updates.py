@@ -1,7 +1,8 @@
 """What a null in a PATCH body does (CHT-2474; app/schemas/partial.py).
 
 One answer on every PATCH route: null clears a field that can be empty,
-and leaves one that can't. A new PATCH route, or a new field on one,
+and leaves one that can't. The exception is an owner's last field, which
+is refused. A new PATCH route, or a new field on one,
 fails here until it answers the same way.
 """
 import typing
@@ -121,8 +122,19 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
         else:
             assert after == CLEARED.get(field), field
         if path == OWNER:
-            assert (await patch({field: something.get(field, "text")})).status_code == 200, field
+            restored = await patch({field: something.get(field, "text")})
+            assert restored.status_code == 200, (field, restored.text)
+            assert restored.json()[field] == something.get(field, "text"), field
 
+
+@pytest.mark.parametrize("field, value", [("rule", "text"), ("builds", ["src"]), ("reviews", ["docs"])])
+async def test_an_owner_s_last_field_is_not_cleared(field, value, client, auth_headers, test_user, test_project):
+    """The one null that is refused: an owner of nothing is deleted instead."""
+    owners = f"/api/projects/{test_project.id}/owners"
+    made = await client.patch(f"{owners}/{test_user.id}", json={field: value}, headers=auth_headers)
+    refused = await client.patch(f"{owners}/{test_user.id}", json={field: None}, headers=auth_headers)
+    assert refused.status_code == 422, refused.text
+    assert (await client.get(owners, headers=auth_headers)).json() == [made.json()]
 
 
 async def test_a_document_moved_out_of_its_sprint_s_project(
