@@ -60,6 +60,7 @@ MIGRATIONS = "backend/migrations"
 # compared against; the rest are only words.
 LOCK = "starting"
 CLI = "reinstalling the chaotic command"
+NEXT_APP = "putting the new web app in place"
 
 
 class UnattendedRun:
@@ -156,6 +157,11 @@ def rolled_back(complete: bool) -> None:
 def frontend(ok: bool, message: str) -> None:
     if _run is not None and (not ok or message.startswith("skipped")):
         _run.notes.append("The web app could not be rebuilt, so it may be older than the server.")
+
+
+def next_app_missing() -> None:
+    if _run is not None:
+        _run.notes.append("The new web app at /next could not be updated.")
 
 
 def fetch(ops: ServerOps, target_version: str | None) -> bool:
@@ -495,7 +501,7 @@ def runs_unattended(func):
 def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
     """Write the outcome; the exit code systemd should see."""
     outcome, reason, failed = run.outcome, run.reason, run.failed
-    if outcome is None and code == 0:
+    if outcome is None and (code == 0 or run.phase == NEXT_APP):  # that one is in the notes
         outcome, reason = "upgraded", " ".join(run.notes) or None
     elif outcome == "nothing_new" and code != 0:
         reason = "The server is up to date, but the chaotic command on it could not be. The next run tries that again."
@@ -664,6 +670,8 @@ def server_upgraded(from_commit: str | None, to_commit: str) -> None:
         _run.failed, _run.down = {}, False
         if not _run.answering:
             _run.notes.append("The server was not answering before, so it was started.")
+        # What follows can take minutes: a kill then is not its fault.
+        write_record("running", from_commit=_run.from_commit, to_commit=_run.to_commit)
     elif read_record().get("outcome", "off") != "off":
         # What the last run said (held, failed) is no longer so.
         write_record("upgraded", from_commit=from_commit, to_commit=to_commit, reason="It was upgraded by hand.")

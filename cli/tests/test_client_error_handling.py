@@ -870,7 +870,7 @@ class TestIssueNotFoundHint:
     def test_matches_backend_text(self):
         """The text the identifier route answers with (review I3)."""
         import re
-        from cli.client import ISSUE_NOT_FOUND_DETAIL
+        from chaotic_mcp_tools.errors import ISSUE_NOT_FOUND_DETAIL
         backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
         body = backend.read_text().split("async def visible_issue_by_identifier", 1)[1]
         body = re.split(r"\n(?:async )?def ", body, maxsplit=1)[0]
