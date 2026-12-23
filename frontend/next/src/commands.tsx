@@ -2,7 +2,7 @@
  * The one list of things you can do and the keys that do them.
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
-import { activeSprint, archive, change, changed, childrenOf, closeSprint, data, decide, gate, issueOf, markRead, named, redo, toast, token, undo } from './data.ts';
+import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, gate, issueOf, markRead, named, redo, signOut, toast, undo } from './data.ts';
 import { go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
@@ -218,7 +218,13 @@ export const COMMANDS: Command[] = [
     { id: 'theme', title: 'Switch between light and dark', section: 'App', icon: <Icon is="theme" />, run: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('chaotic_next_theme', t); } },
     { id: 'help', title: 'Keyboard shortcuts', keys: ['?'], section: 'App', icon: <Icon is="keys" />, run: () => { screen.help = !screen.help; changed(); } },
     { id: 'old', title: 'Open the current app', section: 'App', icon: <Icon is="right" />, run: () => location.assign('/') },
-    { id: 'out', title: 'Sign out', section: 'App', icon: <Icon is="right" />, run: () => { token.set(''); location.assign('/next'); } },
+    { id: 'out', title: 'Sign out', section: 'App', icon: <Icon is="right" />, run: () => {
+        const s = changes.status(), n = s.waiting + s.kept;
+        if (!n) return void signOut();
+        return { hint: `${n} ${n === 1 ? 'change is' : 'changes are'} not saved`, items: () => [
+            { id: 'stay', label: 'Stay signed in', icon: <Icon is="check" />, run: () => {} },
+            { id: 'go', label: 'Sign out and lose them', icon: <Icon is="x" />, run: () => { void signOut(); } }] };
+    } },
 ];
 const wording = (c: Command) => {
     const d = c.section === 'Decide' ? decision() : null;

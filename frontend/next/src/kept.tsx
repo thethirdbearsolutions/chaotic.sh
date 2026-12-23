@@ -68,9 +68,9 @@ export function SignIn({ said, over }: { said: string; over?: boolean }) {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
             try {
-                token.set((await api<{ access_token: string }>('POST', '/auth/login', { email: f.get('email'), password: f.get('password') })).access_token);
+                token.set((await api<{ access_token: string }>('POST', '/auth/login', { email: f.get('email'), password: f.get('password') }, { whoever: true })).access_token);
                 // Somebody else's page must not be left showing, nor their changes sent as yours.
-                if (!over || (await api<{ id: string }>('GET', '/auth/me')).id !== data.me) return location.reload();
+                if (!over || (await api<{ id: string }>('GET', '/auth/me', undefined, { whoever: true })).id !== data.me) return location.reload();
                 reconnect();
             } catch (x) { setError((x as Error).message); }
         }}>

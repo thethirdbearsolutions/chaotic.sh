@@ -26,7 +26,6 @@ def register(cli):
     @click.option("--take-over", is_flag=True,
                   help="Wake as it even if another session is awake as it. That session stops.")
     @click.option("--name", help="What to call an owner woken for the first time (from REF by default).")
-    @m.json_option
     @m.handle_error
     def wake(ref, take_over, name):
         """Make this Claude Code session the lasting owner REF, such as app:search.
@@ -62,7 +61,6 @@ def register(cli):
         click.echo("\nRun `chaotic sleep` when you stop, so the next session can wake at once.")
 
     @cli.command("sleep")
-    @m.json_option
     @m.handle_error
     def sleep():
         """Stop being the owner this session woke as.

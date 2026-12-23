@@ -8,7 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
-import { createOutbox } from './outbox.ts';
+import { clearOutbox, createOutbox } from './outbox.ts';
 import { api, token } from './server.ts';
 import type { Activity, Approval, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
 
@@ -47,6 +47,7 @@ const newest = <T extends { created_at: string }>(all: T[]) => all.sort((a, b) =
 const history = async (ref: string) => newest(await api<Activity[]>('GET', `/issues/${ref}/activities?limit=200`));
 
 const issue: Kind<Issue> = {
+    once: true,
     words: ['title', 'description'],
     get: (i, f) => (f === 'label_ids' ? i.labels.map((l) => l.id) : (i as any)[f]),
     put(i, { label_ids, ...rest }) {
@@ -94,7 +95,8 @@ const issue: Kind<Issue> = {
     },
 };
 const comment: Kind<Comment> = {
-    words: ['content'],
+    // The server has no way to ask for one comment, and nobody else can work on yours.
+    once: true, read: null, touched: null, words: ['content'],
     draft: (ref, body) => ({ id: ref, issue_id: '', content: '', ...body, author_id: data.me, author_name: null, created_at: now(), unsent: true }),
     twin: (c, body) => c.author_id === data.me && c.issue_id === body.issue_id && c.content.trim() === (body.content as string).trim(),
     async send(c, { issue_id, content }) {
@@ -107,7 +109,7 @@ const comment: Kind<Comment> = {
 };
 /** Somebody's answer to work that waits for approval. */
 const decision: Kind<Decision> = {
-    words: ['note'], hold: HOLD,
+    once: true, read: null, touched: null, words: ['note'], hold: HOLD,
     async send(c, { verdict, note }) {
         const [on, ritual] = c.ref.split('/');
         await api('POST', `/rituals/${ritual}/${verdict}/${on}`, note ? { note } : {}, { key: c.key });
@@ -117,7 +119,8 @@ const decision: Kind<Decision> = {
 };
 /** What a ritual wants to hear before a ticket may move. */
 const answer: Kind = {
-    words: ['note'], hold: 0,
+    // `attest-issue` doesn't know about keys.
+    once: false, read: null, touched: null, words: ['note'], hold: 0,
     async send(_c, { ritual_id, issue_id, mode, note }) {
         await api('POST', `/rituals/${ritual_id}/${mode === 'gate' ? 'complete-issue' : 'attest-issue'}/${issue_id}`, { note });
         refresh('needs');
@@ -125,12 +128,12 @@ const answer: Kind = {
     },
 };
 const entry: Kind<Entry> = {
-    hold: (to) => ('archived_at' in to ? HOLD : 0),
+    once: true, read: null, touched: null, hold: (to) => ('archived_at' in to ? HOLD : 0),
     send: (c, body) => api('POST', `/inbox/${c.ref}/${body.archived_at ? 'archive' : 'read'}`, undefined, { key: c.key }),
 };
 const over = (s: Sprint) => !!s.closing || s.limbo || s.status === 'completed';
 const sprint: Kind<Sprint> = {
-    hold: HOLD,
+    once: false, touched: null, hold: HOLD,
     get: (s, f) => (f === 'closing' ? over(s) : (s as any)[f]),
     read: (ref) => api<Sprint>('GET', `/sprints/${ref}`).catch(orNull),
     async send(c) { const s = await api<Sprint>('POST', `/sprints/${c.ref}/close`); refresh('sprints', 'issues'); return s; },
@@ -141,7 +144,8 @@ let outbox: ReturnType<typeof createOutbox> | undefined;
 export const changes = createChanges({
     kinds: { issue, comment, decision, answer, entry, sprint },
     changed: learned, news,
-    save: (log, closing) => outbox?.save(log, closing),
+    save: (log, closing) => void outbox?.save(log, closing), owns: () => outbox?.owns() ?? true,
+    wait: true, live: () => data.live,
 });
 const views = {
     issue: changes.of<Issue>('issue'), comment: changes.of<Comment>('comment'), decision: changes.of<Decision>('decision'),
@@ -177,7 +181,7 @@ export const isNew = (id: string) => id.startsWith('new:');
 const load = {
     async issues() {
         const asked = changes.ask();
-        changes.takeAll('issue', await api<Issue[]>('GET', `/issues?team_id=${data.team.id}&limit=20000`), asked);
+        changes.takeAll('issue', await api<Issue[]>('GET', `/issues?team_id=${data.team.id}&limit=20000`), asked, () => true);
     },
     async people() { data.people = new Map((await api<Person[]>('GET', `/teams/${data.team.id}/roster`)).map((p) => [p.user_id, p])); },
     async labels() { data.labels = (await api<Label[]>('GET', `/teams/${data.team.id}/labels?limit=1000`)).sort((a, b) => a.name.localeCompare(b.name)); },
@@ -188,12 +192,12 @@ const load = {
             api<Entry[]>('GET', `/inbox?team_id=${data.team.id}&limit=200`),
             Promise.all(data.projects.map((p) => api<{ issue_id: string; pending_approvals: Approval[] }[]>('GET', `/rituals/pending-approvals?project_id=${p.id}`))),
         ]);
-        changes.takeAll('entry', entries, asked);
-        changes.takeAll('decision', waiting.flat().flatMap((w) => w.pending_approvals.map((a) => ({ ...a, id: `${w.issue_id}/${a.ritual_id}`, issue_id: w.issue_id, verdict: null, note: null }))), asked);
+        changes.takeAll('entry', entries, asked, () => true);
+        changes.takeAll('decision', waiting.flat().flatMap((w) => w.pending_approvals.map((a) => ({ ...a, id: `${w.issue_id}/${a.ritual_id}`, issue_id: w.issue_id, verdict: null, note: null }))), asked, () => true);
     },
     async sprints() {
         const asked = changes.ask();
-        changes.takeAll('sprint', (await Promise.all(data.projects.map((p) => api<Sprint[]>('GET', `/projects/${p.id}/sprints`)))).flat(), asked);
+        changes.takeAll('sprint', (await Promise.all(data.projects.map((p) => api<Sprint[]>('GET', `/projects/${p.id}/sprints`)))).flat(), asked, () => true);
     },
     async blockers() {
         const q = await api<{ issues: Issue[] }>('GET', `/teams/${data.team.id}/issues/query?limit=500&where=${encodeURIComponent('status!=done,canceled blocked_by!=')}`);
@@ -244,7 +248,7 @@ export async function start() {
     if (kept) {
         Object.assign(data, kept.data);
         for (const [kind, things] of Object.entries(kept.things)) for (const t of things as unknown[]) changes.take(kind, t);
-        await outbox.take(changes.adopt);
+        await outbox.take(changes.adopt); changes.begin();
         data.ready = true; learned();
     }
     try {
@@ -253,7 +257,7 @@ export async function start() {
         if (!team) throw new Refusal('You are not in a team yet. Make one in the current app first.', 404);
         data.team = { id: team.id, name: team.name };
         await catchUp();
-        if (!kept) await outbox.take(changes.adopt);
+        if (!kept) { await outbox.take(changes.adopt); changes.begin(); }
         data.ready = true; learned();
     } catch (e) { if (!data.ready || !(e instanceof Refusal) || e.status) throw e; tries = 1; }
     listen();
@@ -331,8 +335,22 @@ function hear(m: { type: string; entity: string; data: any }) {
 export const flush = new Set<() => void>();
 addEventListener('visibilitychange', () => { if (document.hidden) flush.forEach((f) => f()); });
 addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); });
-// Brought back whole by the Back button. It has already said goodbye, so start afresh.
-addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+// Brought back whole by the Back button.
+addEventListener('pageshow', (e) => { if (e.persisted) reconnect(); });
+// Somebody signed in or out in another tab, or in today's app. Is it still you?
+addEventListener('storage', async (e) => {
+    if (e.key !== 'chaotic_token' || !data.me || !token.changed()) return;
+    const who = token.get() ? await api<{ id: string }>('GET', '/auth/me', undefined, { whoever: true }).catch(() => null) : null;
+    if (who && who.id !== data.me) return location.reload();
+    if (who) { token.accept(); reconnect(); } else { data.signedOut = true; changed(); }
+});
+/** Leave nothing of yours in this browser. */
+export async function signOut() {
+    clearOutbox(data.me);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(`chaotic_next_reply:${data.me}:`) || k === LAST || k === 'chaotic_next_draft') localStorage.removeItem(k);
+    await shelf.write(data.me, null);
+    token.set(''); location.assign('/next');
+}
 addEventListener('online', reconnect);
 
 /** A reply that isn't sent yet, kept until it is. */

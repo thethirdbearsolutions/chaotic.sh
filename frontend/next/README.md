@@ -34,12 +34,32 @@ What follows from that, each with its tests:
   before it's sent. If someone has been there since, it stops and says who.
   Between that look and the change arriving there's still a moment in which
   they can slip in; closing it takes the server.
-- **A closed tab loses nothing.** Everything still waiting is sent as the page
-  goes, and is written down (`src/outbox.ts`) in case it didn't arrive. The
-  next page asks again. Each change has an `Idempotency-Key`, so asking twice
-  does it once.
+- **A closed tab loses nothing.** What's waiting is sent as the page goes, and
+  is written down (`src/outbox.ts`) in case it didn't arrive; the next page
+  sees to the rest. A closing page can't look first, so undo and edited text go
+  then only if the page was hearing of other people's changes (`live`).
+  Otherwise they wait for the next page.
+- **Done once.** Each change has an `Idempotency-Key`. Not every route on the
+  server knows about those, so each kind says whether its own do (`once`).
+  Where they don't, something new whose answer was lost is kept and you're
+  asked, never sent twice.
 - **What the server can't take back waits** a few seconds before it goes, so
   undo works until then. After that undo says no, and touches nothing else.
+- **Your words go out under your name.** If somebody else signs in beside the
+  page, it sends nothing more until it's told it's still you.
 
 A new kind of thing is one entry in `kinds`: how to send it, how to read it,
-which of its fields are somebody's words.
+which of its fields are somebody's words. A `null` for `read` or `touched` gives
+up a safeguard, so it has to be written out.
+
+## Wiring a page
+
+1. `createOutbox(user)`, then `createChanges({ save: outbox.save, owns: outbox.owns, wait: true, live, … })`.
+2. Load what's needed: `const asked = changes.ask()` before each question, and
+   `takeAll` (a whole list) or `take` (one thing, or a page of a list) with it after.
+3. `await outbox.take(changes.adopt)`, then `changes.begin()`. Nothing is sent before that.
+4. `pagehide`: `changes.leaving()`. `pageshow` with `persisted`, `online`, and
+   signing in again: `changes.resume()`.
+5. `storage` on the token: ask who it is (`whoever`). The same person: `token.accept()`
+   and `resume()`. Somebody else: reload.
+6. Signing out: `clearOutbox(user)`, after asking about anything still waiting.

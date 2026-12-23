@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Change } from './changes.ts';
-import { createOutbox } from './outbox.ts';
+import { clearOutbox, createOutbox } from './outbox.ts';
 
 const change = (id: string) => ({ id, made: 1 }) as Change;
 const full = vi.fn();
@@ -23,7 +23,7 @@ beforeEach(() => {
     vi.stubGlobal('navigator', { locks });
     full.mockClear();
 });
-const found = async (box: ReturnType<typeof createOutbox>) => { const all: string[] = []; await box.take((log) => all.push(...log.map((c) => c.id))); return all; };
+const found = async (box: ReturnType<typeof createOutbox>) => { const all: string[] = []; await box.take((log) => { all.push(...log.map((c) => c.id)); box.save(log); }); return all; };
 
 describe('the outbox', () => {
     it('hands a closed page’s changes to the next one, once', async () => {
@@ -38,12 +38,12 @@ describe('the outbox', () => {
         held.clear();
         expect(await found(next)).toEqual(['x']);
     });
-    it('without locks, takes a crashed page’s after a day', async () => {
+    it('without locks, takes a crashed page’s once it has been silent a while', async () => {
         vi.stubGlobal('navigator', {});
         createOutbox('ada', { full }).save([change('x')]);
         const next = createOutbox('ada', { full });
         expect(await found(next)).toEqual([]);
-        vi.useFakeTimers({ now: Date.now() + 25 * 3600_000 });
+        vi.useFakeTimers({ now: Date.now() + 6 * 60_000 });
         expect(await found(next)).toEqual(['x']);
         vi.useRealTimers();
     });
@@ -65,5 +65,30 @@ describe('the outbox', () => {
         const box = createOutbox('ada', { full });
         box.save([change('x')]); box.save([]);
         expect(Object.keys(localStorage)).toEqual([]);
+    });
+    it('without locks, leaves an open page alone however long it’s idle', async () => {
+        vi.stubGlobal('navigator', {});
+        vi.useFakeTimers();
+        createOutbox('ada', { full }).save([change('x')]);
+        await vi.advanceTimersByTimeAsync(3600_000);
+        expect(await found(createOutbox('ada', { full }))).toEqual([]);
+        vi.useRealTimers();
+    });
+    it('puts back what the new page can’t use', async () => {
+        createOutbox('ada', { full }).save([change('x'), change('y')], true);
+        const next = createOutbox('ada', { full });
+        await next.take((log) => { next.save([log[0]]); return [log[1]]; });
+        expect(await found(createOutbox('ada', { full }))).toEqual(['y']);
+    });
+    it('leaves another version’s list alone', async () => {
+        const kept = JSON.stringify({ shape: 2, at: 0, closed: true, log: [change('x')] });
+        localStorage.setItem('chaotic_next_unsent:ada:later', kept);
+        expect(await found(createOutbox('ada', { full }))).toEqual([]);
+        expect(localStorage.getItem('chaotic_next_unsent:ada:later')).toBe(kept);
+    });
+    it('can be emptied for one person', () => {
+        createOutbox('ada', { full }).save([change('x')]); createOutbox('bob', { full }).save([change('y')]);
+        clearOutbox('ada');
+        expect(Object.keys(localStorage)).toEqual([expect.stringContaining(':bob:')]);
     });
 });

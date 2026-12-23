@@ -1,5 +1,7 @@
 /** Each promise the module makes, against a server that's slow, that refuses and that drops the line. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createOutbox } from './outbox.ts';
+import { api, token } from './server.ts';
 import { Refusal, createChanges, same, type Change, type Changes, type Fields, type Moved, type Step } from './changes.ts';
 
 interface Note { id: string; title: string; mood: string; text: string; tags: string[]; author: string; updated_at: string }
@@ -57,7 +59,9 @@ const moved = (n: Note, body: Fields) => ({ ...body, ...(body.tags ? { tags: [..
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const no = (why = 'The budget is spent.', status = 409, code = '') => new Refusal(why, status, code);
 
-let server: Server, app: Changes, news: Step[], disk: string, commented: string | null;
+let server: Server, app: Changes, news: Step[], disk: string, commented: string | null, about: { once: boolean; wait: boolean; live: boolean };
+/** Taken before the clock is faked, which stops this one too. */
+const clock = performance.now.bind(performance);
 /** A page. Give it what an earlier one left on disk and it carries on from there. */
 function page() {
     news = [];
@@ -67,13 +71,14 @@ function page() {
                 send: (c, body) => server.write(c, body), read: (id) => server.read(id), words: ['title', 'text'],
                 draft: (id, body) => ({ id, title: '', mood: 'calm', text: '', tags: [], author: 'ada', updated_at: '', ...body }),
                 twin: (n: Note, body) => n.author === 'ada' && n.text === body.text,
-                touched: async () => commented, by: async () => 'Bo',
+                touched: async () => commented, by: async () => 'Bo', once: about.once,
             },
-            verdict: { send: async (c, body) => { await server.write({ ...c, does: 'set', ref: 'a' }, { mood: String(body.say) }); return null; }, hold: 7000, words: ['why'] },
+            verdict: { send: async (c, body) => { await server.write({ ...c, does: 'set', ref: 'a' }, { mood: String(body.say) }); return null; }, hold: 7000, words: ['why'], read: null, once: true, touched: null },
         },
-        changed() {}, news(s) { if (!news.includes(s)) news.push(s); }, save(log) { disk = JSON.stringify(log); },
+        changed() {}, news(s) { if (!news.includes(s)) news.push(s); }, save(log) { disk = JSON.stringify(log); }, wait: about.wait, live: () => about.live,
     });
 }
+const whole = () => true;
 const after = (ms = 100) => vi.advanceTimersByTimeAsync(ms);
 const shown = (id = 'a') => app.of<Note>('note').view.get(id);
 const mood = (to: string, id = 'a') => app.act(`${id} is ${to}`, [{ kind: 'note', ref: id, set: { mood: to } }])!;
@@ -81,7 +86,7 @@ const left = () => news.flatMap((s) => s.left);
 
 beforeEach(() => {
     vi.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') });
-    server = new Server(); commented = null; disk = '[]';
+    server = new Server(); commented = null; disk = '[]'; about = { once: true, wait: false, live: false };
     app = page();
     app.take('note', server.add({ id: 'a', title: 'Bread', text: 'Flour' }));
     app.take('note', server.add({ id: 'b', title: 'Soup' }));
@@ -155,7 +160,7 @@ describe('a slow page load', () => {
         const asked = app.ask(), old = [...server.notes.values()].map((n) => structuredClone(n));
         mood('glad');
         await after();
-        app.takeAll('note', old, asked);
+        app.takeAll('note', old, asked, whole);
         expect(shown()!.mood).toBe('glad');
         await after();
         expect(shown()!.mood).toBe('glad');
@@ -166,7 +171,7 @@ describe('a slow page load', () => {
         const all = [...server.notes.values()].map((n) => structuredClone(n));
         mood('glad');
         await after();
-        app.takeAll('note', all, asked);
+        app.takeAll('note', all, asked, whole);
         expect(shown('b')!.mood).toBe('theirs');
     });
     it('neither hides what was made since, nor brings back what was deleted', async () => {
@@ -174,11 +179,11 @@ describe('a slow page load', () => {
         app.act('new', [{ kind: 'note', make: { text: 'Hello' } }]);
         app.act('gone', [{ kind: 'note', ref: 'b', drop: {} }]);
         await after();
-        app.takeAll('note', old, asked);
+        app.takeAll('note', old, asked, whole);
         expect([...app.of<Note>('note').view.values()].map((n) => n.text)).toEqual(['Flour', 'Hello']);
     });
     it('that says a thing has gone is believed when it was asked for afterwards', () => {
-        app.takeAll('note', [server.notes.get('a')], app.ask());
+        app.takeAll('note', [server.notes.get('a')], app.ask(), whole);
         expect(shown('b')).toBeUndefined();
     });
     it('looks again when it can’t tell which is newer', async () => {
@@ -446,7 +451,7 @@ describe('when the line drops', () => {
 
 describe('a page that closes', () => {
     /** The page is gone: nothing it was waiting for comes back to it. */
-    const reopen = async () => { const was = JSON.parse(disk); app = page(); app.takeAll('note', [...server.notes.values()].map((n) => structuredClone(n)), app.ask()); app.adopt(was); await after(4000); };
+    const reopen = async () => { const was = JSON.parse(disk); app = page(); app.takeAll('note', [...server.notes.values()].map((n) => structuredClone(n)), app.ask(), whole); app.adopt(was); await after(4000); };
 
     it('sends what it was holding back', async () => {
         app.take('verdict', { id: 'v' });
@@ -554,9 +559,10 @@ it('changes two thousand things in one step without stalling the page', async ()
     const ids = Array.from({ length: 2000 }, (_, n) => `m${n}`);
     const asked = app.ask(), notes = ids.map((id) => server.add({ id }));
     app.takeAll('note', notes, asked, () => false);
-    const t = performance.now();
+    const t = clock();
     app.act('many', ids.map((id) => ({ kind: 'note', ref: id, set: { mood: 'glad' } })));
-    expect(performance.now() - t).toBeLessThan(200);
+    // About 50 on a quiet machine. This is for the day it's a thousand times that.
+    expect(clock() - t).toBeLessThan(1000);
     await after(20_000);
     expect(server.writes).toHaveLength(2000);
     expect(app.status().waiting).toBe(0);
@@ -567,4 +573,374 @@ it('sees no change between what was sent and what a server tidies', () => {
     expect(same('Hello\n', 'Hello')).toBe(true);
     expect(same(['b', 'a'], ['a', 'b'])).toBe(true);
     expect(same(0, null)).toBe(false);
+});
+
+const all = () => [...server.notes.values()].map((n) => structuredClone(n));
+/** A kind that says as little as it may. */
+const full = (kinds: any) => Object.fromEntries(Object.entries<any>(kinds).map(([k, v]) => [k, { read: null, once: false, touched: null, ...v }]));
+const mk = (kinds: any, sv = (_: Change[], _closing: boolean) => {}) => createChanges({ kinds: full(kinds), changed() {}, news(s) { if (!news.includes(s)) news.push(s); }, save: sv });
+
+/** Each of these got through once. */
+describe('found in review', () => {
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it('two quick changes end on the second, whatever lines they are in', async () => {
+        server.script = [{}, { to: 500 }, {}];
+        app.act('reply+hand back', [{ kind: 'note', make: { text: 'Yes' }, line: 'a' }, { kind: 'note', ref: 'a', set: { mood: 'glad' }, line: 'a' }]);
+        await after(50); mood('cross'); await after(5000);
+        expect([server.notes.get('a')!.mood, shown()!.mood]).toEqual(['cross', 'cross']);
+    });
+    it('keeps words written on something that vanished meanwhile', async () => {
+        app.lose('note', 'a');
+        const s = app.act('text', [{ kind: 'note', ref: 'a', set: { text: 'an hour of work' }, was: { text: 'Flour' } }]);
+        await after();
+        expect(s === null && app.kept().length === 0 && news.length === 0).toBe(false);
+    });
+    it('keeps the words of something deleted, when bringing it back is refused', async () => {
+        app.act('del', [{ kind: 'note', ref: 'a', drop: { text: 'Flour, long' } }]); await after();
+        server.script = [{ refuse: no('broke', 500) }];
+        app.undo(); await after();
+        expect(app.kept()).toHaveLength(1);
+    });
+    it('an undo as the page closes never wipes what somebody else did and we hadn’t heard', async () => {
+        mood('glad'); await after(); server.other('a', { mood: 'theirs' });
+        app.undo(); app.leaving(); await after();
+        expect(server.notes.get('a')!.mood).toBe('theirs');
+    });
+    it('nor do words', async () => {
+        server.other('a', { text: 'Bo wrote' });
+        app.act('t', [{ kind: 'note', ref: 'a', set: { text: 'mine' } }]); app.leaving(); await after();
+        const was = JSON.parse(disk); app = page(); app.takeAll('note', all(), app.ask(), whole); app.adopt(was); await after(5000);
+        expect(server.notes.get('a')!.text === 'Bo wrote' || left().length > 0).toBe(true);
+    });
+    it('an answer repeated later doesn’t cover what has happened since', async () => {
+        server.script = [{ drop: 'after' }];
+        app.act('reply', [{ kind: 'note', make: { text: 'Once' } }]); await after(50);
+        const id = [...server.notes.keys()][2];
+        app.take('note', server.other(id, { mood: 'theirs' }));
+        await after(60_000);
+        expect(shown(id)!.mood).toBe('theirs');
+    });
+    it('nor bring back what has been deleted', async () => {
+        server.script = [{ drop: 'after' }];
+        app.act('reply', [{ kind: 'note', make: { text: 'Once' } }]); await after(50);
+        const id = [...server.notes.keys()][2];
+        server.notes.delete(id); app.lose('note', id);
+        await after(60_000);
+        expect(shown(id)).toBeUndefined();
+    });
+    it('something done long ago isn’t reported refused, or done twice', async () => {
+        server.script = [{ drop: 'after' }];
+        app.act('reply', [{ kind: 'note', make: { text: 'Once' } }]); await after(50);
+        const w = server.write.bind(server); const t0 = Date.now();
+        server.write = async (c, b) => { if (server.answers.has(c.key) && Date.now() - t0 > 86400_000) throw new Refusal('This write was already done, more than 24 hours ago', 409, 'idempotency_key_expired', { original_refused: false }); return w(c, b); };
+        vi.setSystemTime(Date.now() + 2 * 86400_000); app.resume(); await after(60_000);
+        const k = app.kept(); if (k.length) app.retry(k[0].id); await after();
+        expect([k.length, [...server.notes.values()].filter((n) => n.text === 'Once').length]).toEqual([0, 1]);
+    });
+    it('something that only looks like what’s being made is shown in the end', async () => {
+        const old = server.add({ id: 'old', text: '+1' });
+        server.script = [{ back: 300 }];
+        app.act('reply', [{ kind: 'note', make: { text: '+1' } }]); await after(5);
+        const asked = app.ask(); app.takeAll('note', [...all().filter((n) => ['a', 'b', 'old'].includes(n.id))], asked, whole);
+        await after(5000);
+        expect(shown('old')).toEqual(old);
+    });
+    it('a change made before the last page’s arrive still ends last', async () => {
+        server.script = [{ to: 1500 }];
+        mood('glad'); app.leaving(); const was = JSON.parse(disk); await after(100);
+        about.wait = true;
+        app = page(); app.takeAll('note', all(), app.ask(), whole);
+        mood('cross'); app.adopt(was); app.begin();
+        const first = shown()!.mood; await after(8000);
+        expect([first, shown()!.mood, server.notes.get('a')!.mood, left().map((l) => l.reason)]).toEqual(['cross', 'cross', 'cross', []]);
+    });
+    it('what goes with a decision waits for it', async () => {
+        app.take('verdict', { id: 'v' });
+        server.script = [{ refuse: no('Someone has decided') }];
+        app.act('send back', [{ kind: 'verdict', ref: 'v', set: { say: 'no', why: 'x' }, line: 'q' }, { kind: 'note', ref: 'b', set: { mood: 'theirs now' }, line: 'q' }]);
+        await after(9000);
+        expect(app.kept()).toHaveLength(1);
+        expect(server.notes.get('b')!.mood).toBe('calm');
+    });
+    it('a page brought back by the Back button goes on sending', async () => {
+        app.leaving(); await after(); mood('glad'); app.resume(); await after(60_000);
+        expect(server.notes.get('a')!.mood).toBe('glad');
+    });
+    it('believes an answer it has no way to check', async () => {
+        let v = 'x';
+        const p = mk({ setting: { send: async (_c: Change, b: any) => { await sleep(100); v = b.v; await sleep(100); return { id: 's', v }; } } });
+        p.take('setting', { id: 's', v: 'x' });
+        p.act('s', [{ kind: 'setting', ref: 's', set: { v: 'y' } }]); await after(50);
+        p.take('setting', { id: 's', v: 'x' }); await after(1000);
+        expect([v, (p.of<any>('setting').view.get('s') as any).v]).toEqual(['y', 'y']);
+    });
+    it('asks nothing more after a plain change', async () => {
+        const p = mk({ note: { send: async (c: Change, b: Fields) => { const n = await server.write(c, b); p.take('note', structuredClone(n)); return { ...n, warnings: [], parent_prompt: null }; }, read: (id: string) => server.read(id) } });
+        p.takeAll('note', all(), p.ask(), whole); server.reads = 0;
+        for (const m of ['x', 'y', 'z']) { p.act(m, [{ kind: 'note', ref: 'a', set: { mood: m } }]); await after(500); }
+        expect(server.reads).toBe(0);
+    });
+    it('a new thing’s id is put right inside a list too', async () => {
+        const bodies: any[] = [];
+        const p = mk({ label: { send: async (_c: Change, b: Fields) => { await sleep(50); return { id: 'L1', ...b }; }, draft: (id: string, b: Fields) => ({ id, ...b }) }, note: { send: async (_c: Change, b: Fields) => { bodies.push(structuredClone(b)); return null; } } });
+        p.takeAll('note', all(), p.ask(), whole);
+        const ref = p.act('l', [{ kind: 'label', make: { name: 'bug' } }])!.changes[0].ref;
+        p.act('t', [{ kind: 'note', ref: 'a', set: { tags: [ref] } }]); await after(1000);
+        expect(bodies[0].tags.add).toEqual(['L1']);
+    });
+    it('undoing something new takes along what was done to it', async () => {
+        server.down = true; mood('x', 'b'); await after(50);
+        const ref = app.act('new', [{ kind: 'note', make: { text: 'Hi' } }])!.changes[0].ref;
+        app.act('tag', [{ kind: 'note', ref, set: { mood: 'glad' } }], { forget: true });
+        app.undo(); server.down = false; app.resume(); await after(100_000);
+        expect(app.status().waiting).toBe(0);
+    });
+    it('my own second edit isn’t somebody else’s, though the server tidied the first', async () => {
+        const o = server.other.bind(server); server.other = (id, to) => o(id, to.title ? { ...to, title: to.title + '.' } : to);
+        server.script = [{ back: 200 }];
+        app.act('t', [{ kind: 'note', ref: 'a', set: { title: 'One' } }]); await after(30);
+        app.act('t', [{ kind: 'note', ref: 'a', set: { title: 'Two' } }]); await after(3000);
+        expect([server.notes.get('a')!.title, left().map((l) => l.reason)]).toEqual(['Two.', []]);
+    });
+    it('sees four spaces before a line, and no order in a list', async () => {
+        app.take('note', server.add({ id: 'c', tags: ['x', 'y'], text: 'code' }));
+        expect(app.act('order', [{ kind: 'note', ref: 'c', set: { tags: ['y', 'x'] } }])).toBeNull();
+        app.act('indent', [{ kind: 'note', ref: 'c', set: { text: '    code' } }]); await after();
+        expect(server.notes.get('c')!.text).toBe('    code');
+    });
+    it('a clock put back doesn’t hold a decision for an hour', async () => {
+        app.take('verdict', { id: 'v' });
+        app.act('ok', [{ kind: 'verdict', ref: 'v', set: { say: 'yes' } }]);
+        vi.setSystemTime(Date.now() - 3600_000); await after(60_000);
+        expect([server.writes.length, app.status().waiting]).toEqual([1, 0]);
+    });
+    it('leaves on disk what it doesn’t know how to do', () => {
+        const strange = { id: 'z', key: 'k', kind: 'doc', ref: 'new:1', does: 'make', to: { text: 'words' }, was: {}, line: 'l', step: 's', made: 1, due: 0, state: 'refused', with: 'z' } as Change;
+        expect(app.adopt([strange])).toEqual([strange]);
+    });
+    it('a page that crashed as it sent leaves no wrong value behind', async () => {
+        mood('glad'); const was = JSON.parse(disk); await after(100);
+        server.other('a', { mood: 'calm' });
+        app = page(); app.takeAll('note', all(), app.ask(), whole); app.adopt(was); await after(8000);
+        expect(shown()!.mood).toBe(server.notes.get('a')!.mood);
+    });
+    it('isn’t sent twice where the server doesn’t know keys: it asks', async () => {
+        const w = server.write.bind(server); server.write = (c, b) => w({ ...c, key: String(Math.random()) }, b);
+        about.once = false; app = page();
+        app.act('reply', [{ kind: 'note', make: { text: 'Once' } }]); app.leaving(); await after();
+        const was = JSON.parse(disk); app = page(); app.takeAll('note', all(), app.ask(), whole); app.adopt(was); await after(5000);
+        expect([...server.notes.values()].filter((n) => n.text === 'Once')).toHaveLength(1);
+        expect(app.kept()).toMatchObject([{ to: { text: 'Once' }, code: 'unsure' }]);
+    });
+    function store(cap = 1e9) {
+        const m = new Map<string, string>();
+        const size = () => [...m.values()].reduce((a, v) => a + v.length, 0);
+        vi.stubGlobal('localStorage', new Proxy({ getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => m.delete(k),
+            setItem: (k: string, v: string) => { if (size() - (m.get(k)?.length ?? 0) + v.length > cap) throw new Error('Quota'); m.set(k, v); } },
+            { ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) }));
+        return m;
+    }
+    it('hands over in a browser with no room for two copies', async () => {
+        const m = store(3000); vi.stubGlobal('navigator', {});
+        let full = 0;
+        const A = createOutbox('ada', { full() { full++; } }); server.down = true;
+        const pa = mk({ note: { send: (c: Change, b: Fields) => server.write(c, b), words: ['text'] } }, (l, c) => void A.save(l, c));
+        pa.act('w', [{ kind: 'note', make: { text: 'w'.repeat(1500) } }]); pa.leaving(); expect(full).toBe(0); expect(m.size).toBe(1);
+        const B = createOutbox('ada', { full() { full++; } });
+        const pb = mk({ note: { send: (c: Change, b: Fields) => server.write(c, b), words: ['text'] } }, (l) => void B.save(l));
+        await B.take((l) => pb.adopt(l));
+        await after();
+        expect([m.size, full]).toEqual([1, 0]);
+    });
+    it('over plain http, a page taken for gone gives up what another has', async () => {
+        store(); vi.stubGlobal('navigator', {});
+        const A = createOutbox('ada', { full() {} }), B = createOutbox('ada', { full() {} });
+        const ks = { note: { send: (c: Change, b: Fields) => server.write(c, b), words: ['text'] } };
+        const own = (box: ReturnType<typeof createOutbox>) => createChanges({ kinds: full(ks), changed() {}, news() {}, save: (l, c) => void box.save(l, c), owns: box.owns }); const pa = own(A); server.script = [{ refuse: no() }];
+        pa.act('w', [{ kind: 'note', make: { text: 'Reply' } }]); await after(500);
+        vi.setSystemTime(Date.now() + 25 * 3600_000);
+        const pb = own(B); await B.take((l) => pb.adopt(l));
+        for (const p of [pa, pb]) for (const c of p.kept()) p.retry(c.id);
+        await after(1000);
+        expect([...server.notes.values()].filter((n) => n.text === 'Reply')).toHaveLength(1);
+    });
+    it('one person’s words never go out under another’s name', async () => {
+        const m = store(); token.set('ADA'); let up = false; const seen: string[] = [];
+        vi.stubGlobal('fetch', async (_: string, i: any) => { if (!up) throw new TypeError('x'); seen.push(i.headers.Authorization + ' ' + i.body); return new Response('{"id":"n9"}', { status: 201 }); });
+        const p = mk({ note: { send: (c: Change, b: Fields) => api('POST', '/issues/x/comments', b, { key: c.key }), words: ['text'] } });
+        p.act('w', [{ kind: 'note', make: { text: 'Ada says' } }]); await after(100);
+        m.set('chaotic_token', 'BOB'); up = true; await after(60_000);
+        expect(seen.filter((s) => s.includes('BOB') && s.includes('Ada says'))).toEqual([]);
+    });
+    it('a list that can’t be read doesn’t stop the others', async () => {
+        const m = store(); vi.stubGlobal('navigator', {});
+        m.set('chaotic_next_unsent:ada:0', '{bad'); m.set('chaotic_next_unsent:ada:1', JSON.stringify({ shape: 1, at: Date.now(), closed: true, log: [{ id: 'x' }] }));
+        const got: any[] = []; await createOutbox('ada', { full() {} }).take((l) => { got.push(...l); }).catch(() => {});
+        expect(got).toHaveLength(1);
+    });
+    it('keeps the order things were done in, whatever the clock said', async () => {
+        server.down = true; mood('glad'); vi.setSystemTime(Date.now() - 3600_000); mood('cross');
+        // a crash: `leaving` never ran
+        const was = JSON.parse(disk); server.down = false; app = page(); app.takeAll('note', all(), app.ask(), whole); app.adopt(was); await after(9000);
+        expect(server.notes.get('a')!.mood).toBe('cross');
+    });
+    it('a page brought back doesn’t bring back what another has dealt with', async () => {
+        const m = store(); vi.stubGlobal('navigator', {}); void m;
+        const ks = { note: { send: (c: Change, b: Fields) => server.write(c, b), read: (i: string) => server.read(i), words: ['text'] } };
+        const pg = () => { const box = createOutbox('ada', { full() {} }); const p = createChanges({ kinds: full(ks), changed() {}, news() {}, save: (l, c) => void box.save(l, c), owns: box.owns }); return { box, p }; };
+        const A = pg(); A.p.takeAll('note', all(), A.p.ask(), whole);
+        server.script = [{ refuse: no() }, { back: 500 }];
+        A.p.act('w', [{ kind: 'note', make: { text: 'Reply' } }]); await after(50);
+        A.p.act('m', [{ kind: 'note', ref: 'a', set: { mood: 'glad' } }]); await after(20);
+        A.p.leaving();
+        const B = pg(); B.p.takeAll('note', all(), B.p.ask(), whole); await B.box.take((l) => B.p.adopt(l)); B.p.retry(B.p.kept()[0].id);
+        await after(5000);
+        const C = pg(); C.p.takeAll('note', all(), C.p.ask(), whole); await C.box.take((l) => C.p.adopt(l));
+        expect(C.p.kept()).toEqual([]);
+    });
+});
+
+/** What the promises rest on, each of which could be taken out without the rest noticing. */
+describe('quietly', () => {
+    const reopen = async (ms = 4000) => { const was = JSON.parse(disk); app = page(); app.takeAll('note', all(), app.ask(), whole); app.adopt(was); await after(ms); };
+    it('looks when a push says less than we know', async () => {
+        const early = structuredClone(server.notes.get('a')!);
+        app.take('note', server.other('a', { mood: 'new' })); server.reads = 0;
+        app.take('note', early);
+        expect(shown()!.mood).toBe('new');
+        expect(server.reads).toBe(1);
+    });
+    it('asks for no more than six things at once', async () => {
+        let most = 0, now = 0;
+        const write = server.write.bind(server);
+        server.write = async (c, b) => { most = Math.max(most, ++now); try { return await write(c, b); } finally { now--; } };
+        app.act('many', Array.from({ length: 20 }, (_, n) => ({ kind: 'note', make: { text: `${n}` } }))); await after(1000);
+        expect([most, server.writes.length]).toEqual([6, 20]);
+    });
+    it('looks before sending what has waited a while', async () => {
+        server.script = [{ back: 12_000 }];
+        app.act('x', [{ kind: 'note', make: { text: 'x' }, line: 'q' }]);
+        app.act('y', [{ kind: 'note', ref: 'a', set: { mood: 'glad' }, line: 'q' }]);
+        await after(1000); server.other('a', { mood: 'theirs' }); await after(20_000);
+        expect(server.notes.get('a')!.mood).toBe('theirs');
+    });
+    it('as it closes, leaves alone what it knows somebody else has changed', async () => {
+        server.script = [{ to: 500 }];
+        app.act('x', [{ kind: 'note', make: { text: 'x' }, line: 'q' }]);
+        app.act('y', [{ kind: 'note', ref: 'a', set: { mood: 'glad' }, line: 'q' }]);
+        app.take('note', server.other('a', { mood: 'theirs' }));
+        app.leaving(); await after(1000);
+        expect(server.notes.get('a')!.mood).toBe('theirs');
+    });
+    it('as it closes, sends words and undo when it would have heard', async () => {
+        about.live = true;
+        mood('glad'); await after(); app.undo();
+        app.act('t', [{ kind: 'note', ref: 'b', set: { text: 'Water' } }]);
+        app.leaving(); await after();
+        expect([server.notes.get('a')!.mood, server.notes.get('b')!.text]).toEqual(['calm', 'Water']);
+    });
+    it('as it closes, doesn’t delete what somebody may have worked on', async () => {
+        app.act('new', [{ kind: 'note', make: { text: 'Hello' } }]); await after();
+        commented = 'Bo'; app.undo(); app.leaving(); await after(1000);
+        expect(server.notes.size).toBe(3);
+    });
+    it('sends what an old page was holding back, without holding it again', async () => {
+        app.take('verdict', { id: 'v' });
+        app.act('ok', [{ kind: 'verdict', ref: 'v', set: { say: 'yes' } }]);
+        await reopen(3500);
+        expect(server.writes).toEqual([{ mood: 'yes' }]);
+    });
+    it('takes each change over once', async () => {
+        server.down = true; mood('glad'); await after(10);
+        app.adopt(JSON.parse(disk));
+        expect(app.status().waiting).toBe(1);
+    });
+    it('tells the outbox when it’s closing', async () => {
+        const said: boolean[] = [];
+        const p = createChanges({ kinds: full({ note: { send: async () => null } }), changed() {}, news() {}, save(_l, c) { said.push(c); } });
+        p.take('note', { id: 'a', mood: 'calm' }); p.act('x', [{ kind: 'note', ref: 'a', set: { mood: 'glad' } }]); p.leaving();
+        expect(said).toEqual([false, true]);
+    });
+    it('is content to delete what has gone already', async () => {
+        server.notes.delete('b');
+        app.act('gone', [{ kind: 'note', ref: 'b', drop: {} }]); await after();
+        expect([left(), app.status().waiting, shown('b')]).toEqual([[], 0, undefined]);
+    });
+    it('sends nothing twice when the page closes while it looks', async () => {
+        about.live = true;
+        app.act('t', [{ kind: 'note', ref: 'a', set: { text: 'Water' } }]); await after(5);
+        const sent = vi.spyOn(server, 'write');
+        app.leaving(); await after();
+        expect(sent).toHaveBeenCalledTimes(1);
+    });
+    it('doesn’t lay an old answer over newer news, though it can’t look', async () => {
+        server.script = [{ back: 500 }];
+        mood('glad'); await after(100);
+        app.take('note', server.other('a', { mood: 'theirs' }));
+        const read = vi.spyOn(server, 'read').mockRejectedValue(new Refusal('no line'));
+        await after(1000);
+        expect(shown()!.mood).toBe('theirs');
+        read.mockRestore();
+    });
+    it('goes on looking until it has seen', async () => {
+        const read = vi.spyOn(server, 'read').mockRejectedValueOnce(new Refusal('no line'));
+        const early = structuredClone(server.notes.get('a')!);
+        app.take('note', { ...early, mood: 'wrong', updated_at: '2026-01-01T00:00:59Z' }); app.take('note', early);
+        await after(100); expect(shown()!.mood).toBe('wrong');
+        await after(3000); expect([shown()!.mood, read.mock.calls.length]).toEqual(['calm', 2]);
+    });
+    it('keeps the order of two changes to one thing in lines of their own', async () => {
+        server.script = [{ to: 500 }, {}];
+        mood('glad'); app.act('low', [{ kind: 'note', ref: 'a', set: { mood: 'low' }, line: 'x' }]);
+        await after(2000);
+        expect(server.notes.get('a')!.mood).toBe('low');
+    });
+    /** The last page asked for High. This one asks for Low, which has to wait behind something slow. */
+    const lowAfterHigh = async (arrived: boolean) => {
+        server.down = !arrived; server.script = [{ to: 1500 }, { to: 9000 }];
+        mood('high'); app.leaving();
+        await after(); server.down = false;
+        await reopen(0);
+        app.act('slow', [{ kind: 'note', make: { text: 'x' }, line: 'q' }]);
+        app.act('low', [{ kind: 'note', ref: 'a', set: { mood: 'low' }, line: 'q' }]);
+    };
+    it('knows its own hand from two pages ago', async () => {
+        await lowAfterHigh(true); mood('medium');
+        await after(4000);
+        app.leaving(); await after(); await reopen(8000);
+        expect([server.notes.get('a')!.mood, left()]).toEqual(['medium', []]);
+    });
+    it('undoes back to what the last page asked for, though that never arrived', async () => {
+        await lowAfterHigh(false);
+        await after(4000);
+        app.undo(); await after(12_000);
+        expect([server.notes.get('a')!.mood, shown()!.mood]).toEqual(['high', 'high']);
+    });
+    it('undoes against what the server kept, not what was sent', async () => {
+        const other = server.other.bind(server);
+        server.other = (id, to) => other(id, to.title ? { ...to, title: `${to.title}.` } : to);
+        app.act('t', [{ kind: 'note', ref: 'a', set: { title: 'Rye' } }]); await after();
+        app.undo(); await after();
+        expect([server.notes.get('a')!.title, left()]).toEqual(['Bread.', []]);
+    });
+    it('waits as long as the server asks', async () => {
+        server.script = [{ refuse: new Refusal('busy', 503, '', null, 20) }];
+        mood('glad'); await after(15_000); expect(server.writes).toEqual([]);
+        await after(6000); expect(server.writes).toHaveLength(1);
+    });
+    it('names what it could not do to something that has gone', () => {
+        app.lose('note', 'b');
+        const step = app.act('both', [{ kind: 'note', ref: 'a', set: { mood: 'glad' } }, { kind: 'note', ref: 'b', set: { mood: 'glad' } }])!;
+        expect([step.changes.length, step.left.map((l) => [l.reason, l.change.ref])]).toEqual([1, [['gone', 'b']]]);
+    });
+    it('knows a stranger’s token for what it is, and its own again', async () => {
+        let kept = '';
+        vi.stubGlobal('localStorage', { getItem: () => kept, setItem: (_: string, v: string) => { kept = v; } });
+        vi.stubGlobal('fetch', async () => new Response('{}'));
+        token.set('ADA'); localStorage.setItem('chaotic_token', 'NEW');
+        await expect(api('GET', '/x')).rejects.toMatchObject({ status: 401, code: 'someone_else' });
+        await expect(api('GET', '/auth/me', undefined, { whoever: true })).resolves.toEqual({});
+        token.accept(); await expect(api('GET', '/x')).resolves.toEqual({});
+    });
 });

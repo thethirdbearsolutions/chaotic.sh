@@ -405,6 +405,9 @@ def _render_event_line(event: dict) -> str:
             parts.append(click.style(f"note: {_summarize_value(event['field_name'])}", fg="cyan"))
     elif new_val:
         parts.append(click.style(f"({_summarize_value(new_val)})", dim=True))
+        if activity == "intent_canceled" and event.get("field_name"):
+            # Why the claim or close is not coming (CHT-2193, CHT-2425).
+            parts.append(click.style(f"why: {_summarize_value(event['field_name'])}", fg="cyan"))
 
     return " ".join(parts)
 

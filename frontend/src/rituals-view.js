@@ -8,7 +8,7 @@
 
 import { api } from './api.js';
 import { escapeHtml, escapeAttr } from './utils.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { registerActions } from './event-delegation.js';
 import { viewProjectSettings } from './projects.js';
 import { loadLimboStatus, getLimboStatus, showLimboDetailsModal } from './sprints.js';
@@ -59,11 +59,22 @@ export async function loadRitualsView() {
 // Sprint ritual approval (limbo)
 // ========================================
 
+/**
+ * Say why a sprint did not move on when its last ritual was answered
+ * (CHT-2426), unless loading its status just now has moved it on. That
+ * status is the current project's: another's says nothing about it.
+ */
+export function warnIfStillInLimbo(answered, projectId) {
+    if (projectId === getCurrentProject() && getLimboStatus()?.in_limbo === false) return;
+    showMentionWarnings(answered);
+}
+
 export async function approveRitual(ritualId, projectId, note = null) {
     try {
-        await api.approveAttestation(ritualId, projectId, note);
+        const answered = await api.approveAttestation(ritualId, projectId, note);
         showToast('Ritual approved!', 'success');
         await loadLimboStatus();
+        warnIfStillInLimbo(answered, projectId);
         showLimboDetailsModal();
     } catch (e) {
         showApiError('approve ritual', e);
@@ -208,8 +219,9 @@ async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '
     const submit = event.target?.querySelector?.('button[type="submit"]');
     if (submit?.disabled) return false;
     if (submit) submit.disabled = true;
+    let answered;
     try {
-        await api.completeGateRitual(ritualId, projectId, note || null, bound);
+        answered = await api.completeGateRitual(ritualId, projectId, note || null, bound);
     } catch (e) {
         if (submit) submit.disabled = false;
         showApiError('complete gate ritual', e);
@@ -221,6 +233,7 @@ async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '
     try {
         showToast(ritualName ? `Signed off on ${ritualName}.` : 'Signed off.', 'success');
         await loadLimboStatus();
+        warnIfStillInLimbo(answered, projectId);
         if (onCompleted) {
             closeModal();
             await onCompleted();
@@ -314,8 +327,9 @@ async function handleAttestTicketRitual(event, ritualId, issueId, artifact = '',
     const bound = readArtifactField(artifact);
     if (bound === undefined) return false;
     try {
-        await api.attestTicketRitual(ritualId, issueId, note || null, bound);
+        const answered = await api.attestTicketRitual(ritualId, issueId, note || null, bound);
         showToast('Ritual attested!', 'success');
+        showMentionWarnings(answered);
         closeModal();
         await loadTicketRituals(issueId);
     } catch (e) {
@@ -326,8 +340,9 @@ async function handleAttestTicketRitual(event, ritualId, issueId, artifact = '',
 
 export async function attestTicketRitual(ritualId, issueId) {
     try {
-        await api.attestTicketRitual(ritualId, issueId);
+        const answered = await api.attestTicketRitual(ritualId, issueId);
         showToast('Ritual attested!', 'success');
+        showMentionWarnings(answered);
         await loadTicketRituals(issueId);
     } catch (e) {
         showApiError('attest ticket ritual', e);
@@ -337,8 +352,9 @@ export async function attestTicketRitual(ritualId, issueId) {
 /** `withNote` is the "Approve with a note…" dialog, which closes once approved. */
 export async function approveTicketRitual(ritualId, issueId, note = null, { withNote = false } = {}) {
     try {
-        await api.approveTicketRitual(ritualId, issueId, note);
+        const answered = await api.approveTicketRitual(ritualId, issueId, note);
         showToast('Ritual approved!', 'success');
+        showMentionWarnings(answered);
         if (withNote) closeModal();
         await loadTicketRituals(issueId);
     } catch (e) {
@@ -446,8 +462,9 @@ async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '
     const submit = event.target?.querySelector?.('button[type="submit"]');
     if (submit?.disabled) return false;
     if (submit) submit.disabled = true;
+    let answered;
     try {
-        await api.completeTicketGateRitual(ritualId, issueId, note || null, bound);
+        answered = await api.completeTicketGateRitual(ritualId, issueId, note || null, bound);
     } catch (e) {
         if (submit) submit.disabled = false;
         showApiError('complete ticket ritual', e);
@@ -456,6 +473,7 @@ async function handleCompleteTicketRitual(event, ritualId, issueId, artifact = '
     }
     // Signed off: a failed refresh below is not a failed sign-off (M2).
     showToast('Signed off.', 'success');
+    showMentionWarnings(answered);
     closeModal();
     try {
         if (onCompleted) await onCompleted();

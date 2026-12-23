@@ -15,6 +15,7 @@ tells them apart.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -60,6 +61,13 @@ def is_here(teammate: Teammate) -> bool:
 def fold_name(name: str | None) -> str:
     """The form two names are compared in: any case, any run of spaces."""
     return " ".join((name or "").split()).casefold()
+
+
+def folded_handle(name: str | None) -> str:
+    """"José Example" as a handle: "jose-example", as the server's
+    ``slugify`` makes it."""
+    plain = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    return "-".join(re.findall(r"[a-z0-9]+", plain.lower()))
 
 
 def _hex(teammate_id: str) -> str:
@@ -129,14 +137,22 @@ def _named(pools: list[list[Teammate]], value: str, claimants) -> list[Teammate]
     def by_handle(pool: list[Teammate]) -> list[Teammate]:
         if named_by is not None:
             return [t for t in pool if t.id in named_by]
-        return [t for t in pool if t.handle and t.handle.casefold() == token.casefold()]
+        return [t for t in pool if token and (t.handle or "").casefold() == token.casefold()]
+
+    def by_folded_name(pool: list[Teammate]) -> list[Teammate]:
+        # The whole name run together with hyphens, which `claimants`
+        # accepts too (CHT-2486).
+        if named_by is not None:
+            return []
+        return [t for t in pool if token and folded_handle(t.name) == token.casefold()]
 
     if value.startswith("@"):
         # Typed as a handle: whoever has that handle, here or away, before
         # anyone who is only called that.
-        steps = [(by_handle, pool) for pool in pools] + [(by_name, pool) for pool in pools]
+        steps = [(by_handle, pool) for pool in pools] \
+            + [(kind, pool) for pool in pools for kind in (by_folded_name, by_name)]
     else:
-        kinds = [by_email, by_name, by_handle] if "@" in value else [by_name, by_handle]
+        kinds = [by_email, by_name, by_handle] if "@" in value else [by_name, by_handle, by_folded_name]
         steps = [(kind, pool) for pool in pools for kind in kinds]
     return next((found for kind, pool in steps if (found := kind(pool))), [])
 

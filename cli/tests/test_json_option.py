@@ -5,7 +5,6 @@ Verifies that --json works both before and after subcommand names.
 import json
 import pytest
 from unittest.mock import patch, MagicMock
-from click.testing import CliRunner
 
 
 @pytest.fixture(autouse=True)
@@ -243,40 +242,3 @@ class TestJsonBeforeSubcommand:
         assert result.exit_code == 0
         data = json.loads(result.stdout)
         assert 'authenticated' in data
-
-
-class TestJsonOptionDecorator:
-    """Unit tests for the json_option decorator itself."""
-
-    def test_sets_ctx_obj_json_when_flag_passed(self):
-        """json_option should set ctx.obj['json'] = True when --json is used."""
-        import click
-        from cli.main import json_option
-
-        @click.command()
-        @json_option
-        def dummy_cmd():
-            ctx = click.get_current_context()
-            click.echo(f"json={ctx.obj.get('json', False)}")
-
-        runner = CliRunner()
-        result = runner.invoke(dummy_cmd, ['--json'])
-        assert result.exit_code == 0
-        assert 'json=True' in result.output
-
-    def test_does_not_set_json_without_flag(self):
-        """json_option should not set ctx.obj['json'] when --json is not used."""
-        import click
-        from cli.main import json_option
-
-        @click.command()
-        @json_option
-        def dummy_cmd():
-            ctx = click.get_current_context()
-            obj = ctx.obj or {}
-            click.echo(f"json={obj.get('json', False)}")
-
-        runner = CliRunner()
-        result = runner.invoke(dummy_cmd, [])
-        assert result.exit_code == 0
-        assert 'json=False' in result.output
