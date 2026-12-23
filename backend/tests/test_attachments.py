@@ -902,12 +902,11 @@ class TestMcpTools:
 
     @pytest.fixture(autouse=True)
     def _as(self, test_user):
-        from app.mcp_server import context
-        from .mcp_principal import api_key_principal
+        from .mcp_principal import api_key_principal, bind, unbind
 
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         yield
-        context.current_mcp_principal.reset(token)
+        unbind(token)
 
     async def test_issue_attach_takes_base64(self, test_issue):
         from app.mcp_server import tools

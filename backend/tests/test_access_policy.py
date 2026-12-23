@@ -10,6 +10,8 @@ import pytest
 
 from app.auth.policy import (
     ACTIONS,
+    CONSTRAINTS,
+    JUDGED,
     BUILTIN_POLICIES,
     BUILTIN_RULES,
     EffectivePolicy,
@@ -115,7 +117,7 @@ def test_status_may_be_given_as_member_value_or_stored_name():
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"labels": "bug"}, {"labels": 3}, {"actions_last_hour": "3"}, {"actions_last_hour": True}, {"is_own": 1},
+    {"labels": "bug"}, {"labels": 3}, {"is_own": 1},
 ])
 def test_a_badly_typed_context_is_refused(kwargs):
     with pytest.raises(TypeError):
@@ -126,9 +128,11 @@ def test_labels_may_be_any_collection():
     assert PolicyContext(labels=["a", "b"]).labels == frozenset({"a", "b"})
 
 
-def test_a_projects_in_refusal_names_the_project():
-    p = Policy.from_rules("p", {"allow": {"*": {"projects_in": ["p1"]}}})
-    assert "p2" in p.allows("doc.read", PolicyContext(project_id="p2")).reason
+def test_a_projects_in_refusal_does_not_say_which_project():
+    """The caller may not be able to see it."""
+    p = Policy.from_rules("p", {"allow": {"doc.update": {"projects_in": ["p1"]}}})
+    reason = p.allows("doc.update", PolicyContext(project_id="p2")).reason
+    assert "not one of the policy's projects" in reason and "p2" not in reason
 
 
 def test_triage_creates_only_in_triage():
@@ -167,18 +171,15 @@ def _policy(rules):
 
 
 def test_constraints_fail_closed_on_missing_context():
-    p = _policy({"allow": {"issue.create": {
-        "status_in": ["todo"], "own_only": True, "labels_in": ["bug"],
-        "projects_in": ["p1"], "max_per_hour": 3,
-    }}})
-    full = PolicyContext(status="todo", is_own=True, labels=frozenset({"bug"}), project_id="p1", actions_last_hour=0)
-    assert p.allows("issue.create", full)
-    # Constraints are checked in CONSTRAINTS order; drop each field in turn.
-    for field, constraint in [("status", "status_in"), ("is_own", "own_only"), ("labels", "labels_in"),
-                              ("project_id", "projects_in"), ("actions_last_hour", "max_per_hour")]:
-        ctx = PolicyContext(**{**full.__dict__, field: None})
-        decision = p.allows("issue.create", ctx)
-        assert not decision and decision.constraint == constraint, field
+    full = {"status": "done", "is_own": True, "labels": frozenset({"bug"}), "project_id": "p1"}
+    for field, action, rule in [
+        ("status", "issue.close", {"status_in": ["done"]}), ("is_own", "issue.close", {"own_only": True}),
+        ("labels", "label.apply", {"labels_in": ["bug"]}), ("project_id", "issue.close", {"projects_in": ["p1"]}),
+    ]:
+        p = _policy({"allow": {action: rule}})
+        assert p.allows(action, PolicyContext(**full))
+        decision = p.allows(action, PolicyContext(**{**full, field: None}))
+        assert not decision and [decision.constraint] == list(rule), field
         assert "not known" in decision.reason
 
 
@@ -191,16 +192,9 @@ def test_labels_in_allows_a_subset_and_refuses_others():
 
 
 def test_projects_in():
-    p = _policy({"allow": {"*": {"projects_in": ["p1"]}}})
-    assert p.allows("doc.read", PolicyContext(project_id="p1"))
-    assert not p.allows("doc.read", PolicyContext(project_id="p2"))
-
-
-def test_max_per_hour_counts_before_this_action():
-    p = _policy({"allow": {"comment.create": {"max_per_hour": 2}}})
-    assert p.allows("comment.create", PolicyContext(actions_last_hour=1))
-    decision = p.allows("comment.create", PolicyContext(actions_last_hour=2))
-    assert not decision and decision.constraint == "max_per_hour"
+    p = _policy({"allow": {"doc.update": {"projects_in": ["p1"]}}})
+    assert p.allows("doc.update", PolicyContext(project_id="p1"))
+    assert not p.allows("doc.update", PolicyContext(project_id="p2"))
 
 
 def test_deny_beats_a_wide_allow():
@@ -213,7 +207,7 @@ def test_deny_beats_a_wide_allow():
 def test_an_exact_entry_cannot_lift_a_wider_patterns_constraints():
     """PR #603 review: exact-wins let `"issue.delete": {}` escape `*`'s
     project limit. Every matching entry is conjoined."""
-    p = _policy({"allow": {"*": {"projects_in": ["p1"]}, "issue.delete": {}}})
+    p = _policy({"allow": {"issue.*e": {"projects_in": ["p1"]}, "issue.delete": {}}})
     assert p.constraints_for("issue.delete") == {"projects_in": frozenset({"p1"})}
     assert not p.allows("issue.delete", PolicyContext(project_id="p2"))
     assert p.allows("issue.delete", PolicyContext(project_id="p1"))
@@ -262,26 +256,19 @@ def test_builtins_cannot_be_mutated():
         BUILTIN_POLICIES["worker"].allow["issue.close"]["own_only"] = False
 
 
-def test_a_negative_hourly_count_is_refused():
-    with pytest.raises(TypeError):
-        PolicyContext(actions_last_hour=-1)
-
-
 def test_matching_patterns_are_conjoined():
     p = _policy({"allow": {
-        "*": {"projects_in": ["p1", "p2"], "max_per_hour": 10},
-        "*.read": {"projects_in": ["p2", "p3"], "max_per_hour": 5, "own_only": True},
+        "doc.*e": {"projects_in": ["p1", "p2"]},
+        "doc.*date": {"projects_in": ["p2", "p3"], "own_only": True},
     }})
-    assert p.constraints_for("doc.read") == {
-        "projects_in": frozenset({"p2"}), "max_per_hour": 5, "own_only": True,
-    }
-    assert p.constraints_for("doc.create") == {"projects_in": frozenset({"p1", "p2"}), "max_per_hour": 10}
+    assert p.constraints_for("doc.update") == {"projects_in": frozenset({"p2"}), "own_only": True}
+    assert p.constraints_for("doc.create") == {"projects_in": frozenset({"p1", "p2"})}
 
 
 def test_constraints_for_returns_a_copy():
-    p = _policy({"allow": {"issue.read": {"own_only": True}}})
-    p.constraints_for("issue.read")["own_only"] = False
-    assert p.constraints_for("issue.read") == {"own_only": True}
+    p = _policy({"allow": {"issue.close": {"own_only": True}}})
+    p.constraints_for("issue.close")["own_only"] = False
+    assert p.constraints_for("issue.close") == {"own_only": True}
 
 
 # --- intersection ------------------------------------------------------------
@@ -302,14 +289,14 @@ def test_intersection_with_read_is_read():
 
 
 def test_intersection_conjoins_constraints():
-    a = _policy({"allow": {"issue.create": {"status_in": ["triage", "backlog"]}}})
-    b = _policy({"allow": {"issue.create": {"status_in": ["backlog", "todo"], "max_per_hour": 4}}})
+    a = _policy({"allow": {"issue.close": {"status_in": ["done", "canceled"]}}})
+    b = _policy({"allow": {"issue.close": {"status_in": ["canceled", "todo"], "own_only": True}}})
     eff = EffectivePolicy.of(a, b)
-    assert eff.constraints_for("issue.create") == {"status_in": frozenset({"backlog"}), "max_per_hour": 4}
-    assert eff.allows("issue.create", PolicyContext(status="backlog", actions_last_hour=0))
-    assert not eff.allows("issue.create", PolicyContext(status="triage", actions_last_hour=0))
-    assert not eff.allows("issue.create", PolicyContext(status="todo", actions_last_hour=0))
-    assert not eff.allows("issue.create", PolicyContext(status="backlog", actions_last_hour=4))
+    assert eff.constraints_for("issue.close") == {"status_in": frozenset({"canceled"}), "own_only": True}
+    assert eff.allows("issue.close", PolicyContext(status="canceled", is_own=True))
+    assert not eff.allows("issue.close", PolicyContext(status="done", is_own=True))
+    assert not eff.allows("issue.close", PolicyContext(status="todo", is_own=True))
+    assert not eff.allows("issue.close", PolicyContext(status="canceled", is_own=False))
 
 
 def test_intersection_reports_the_first_refusal_in_chain_order():
@@ -348,8 +335,18 @@ def test_empty_intersection_is_refused():
     ({"allow": {"issue.create": {"labels_in": []}}}, "is empty"),
     ({"allow": {"issue.read": {"labels_in": [1]}}}, "list of strings"),
     ({"allow": {"issue.read": {"own_only": False}}}, "own_only must be true"),
-    ({"allow": {"issue.read": {"max_per_hour": 0}}}, "positive integer"),
-    ({"allow": {"issue.read": {"max_per_hour": True}}}, "positive integer"),
+    ({"allow": {"comment.create": {"max_per_hour": 5}}}, "max_per_hour can't be used yet"),
+    # A limit that could never pass, or that nothing asks (CHT-2462).
+    ({"allow": {"issue.read": {"own_only": True}}}, "own_only on issue.read: a read can't be limited"),
+    ({"allow": {"*": {"projects_in": ["p1"]}}}, "projects_in on issue.read, label.read, doc.read: a read"),
+    ({"allow": {"issue.create": {"own_only": True}}}, "own_only on issue.create could never pass"),
+    ({"allow": {"issue.assign": {"status_in": ["todo"]}}}, "status_in on issue.assign could never pass"),
+    ({"allow": {"issue.create": {"labels_in": ["bug"]}}}, "labels_in on issue.create could never pass"),
+    ({"allow": {"issue.update_status": {"status_in": ["done"]}}}, "status_in on issue.update_status could never pass"),
+    ({"allow": {"issue.close": {"status_in": ["todo", "triage"]}}}, "status_in on issue.close could never pass"),
+    ({"allow": {"issue.create": {"status_in": ["todo"]}, "issue.crea*": {"status_in": ["done"]}}},
+     "have no status_in in common"),
+    ({"allow": {"team.*": {"projects_in": ["p1"]}}}, "projects_in on team.create, team.configure"),
     ({"allow": {"issue.read": []}}, "constraints must be an object"),
     ({"allow": ["issue.read"]}, "allow must be an object"),
     ({"deny": "issue.read"}, "deny must be a list"),
@@ -377,3 +374,13 @@ def test_rules_parse_from_json_text():
 def test_empty_rules_allow_nothing():
     policy = Policy.from_rules("nothing", {})
     assert not any(policy.allows(a) for a in ACTIONS)
+
+
+def test_a_pattern_is_not_held_to_the_actions_deny_takes_away():
+    p = _policy({"allow": {"issue.*": {"projects_in": ["p1"]}}, "deny": ["issue.read"]})
+    assert p.allows("issue.create", PolicyContext(project_id="p1"))
+
+
+def test_every_constraint_says_what_it_is_judged_on():
+    assert set(JUDGED) == set(CONSTRAINTS)
+    assert set().union(*JUDGED.values()) <= set(ACTIONS)
