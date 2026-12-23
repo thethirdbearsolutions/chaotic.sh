@@ -4,7 +4,7 @@
  * Extracted from app.js to decouple issue creation logic from the main application module.
  */
 
-import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabelsLabel, renderCreateIssueLabelDropdown, positionDropdown } from './inline-dropdown.js';
+import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabelsLabel, renderCreateIssueLabelDropdown, positionDropdown, renderAssigneeOptions, setupDropdownKeys } from './inline-dropdown.js';
 import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from './storage.js';
 import { api } from './api.js';
 import { getProjects, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
@@ -14,8 +14,8 @@ import { viewIssue } from './issue-detail-view.js';
 import { loadIssues } from './issues-view.js';
 import { loadMyIssues } from './dashboard.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
-import { formatStatus, formatPriority, formatIssueType, renderAvatar, escapeHtml, escapeAttr } from './utils.js';
-import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList } from './assignees.js';
+import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr } from './utils.js';
+import { getAssigneeOptionList } from './assignees.js';
 import { registerActions } from './event-delegation.js';
 import { BOARD_STATUSES, PRIORITY_OPTIONS } from './constants.js';
 import { enhanceSelect } from './select-picker.js';
@@ -402,20 +402,7 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
         const assigneeOptions = getAssigneeOptionList({ keepId: currentAssignee });
         dropdown.innerHTML = `
             <div class="dropdown-header">Assignee</div>
-            <button class="dropdown-option ${!currentAssignee ? 'selected' : ''}" data-action="set-create-field" data-field="assignee" data-value="" data-label="Assignee">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>
-                <span>Unassigned</span>
-            </button>
-            ${assigneeOptions.length === 0 ? `
-                <div class="dropdown-empty">No team members or agents found</div>
-            ` : assigneeOptions.map(({ assignee, indent }) => {
-                const name = formatAssigneeName(assignee) || 'User';
-                return `
-                <button class="dropdown-option ${assignee.id === currentAssignee ? 'selected' : ''}" data-action="set-create-field" data-field="assignee" data-value="${escapeAttr(assignee.id)}" data-label="${escapeAttr(name)}">
-                    ${renderAvatar(assignee, 'avatar-small')}
-                    <span>${formatAssigneeOptionLabel(assignee, indent)}</span>
-                </button>
-            `}).join('')}
+            ${renderAssigneeOptions(assigneeOptions, (id, name) => `data-action="set-create-field" data-field="assignee" data-value="${escapeAttr(id || '')}" data-label="${escapeAttr(id ? name : 'Assignee')}"`, currentAssignee)}
         `;
     } else if (type === 'estimate') {
         const currentEstimate = document.getElementById('create-issue-estimate').value;
@@ -466,7 +453,18 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
             dropdown.classList.remove('dropdown-positioning');
         });
     });
-    registerDropdownClickOutside(dropdown);
+    // Same keys as the menus on the issue page (CHT-2373). Escape and Tab
+    // are caught here, before the dialog's own handling of them: focus goes
+    // back to the chip, and Tab goes on from there.
+    dropdown.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key !== 'Escape' && e.key !== 'Tab') return;
+        closeAllDropdowns();
+        btn.focus();
+        if (e.key === 'Escape') e.stopPropagation();
+    });
+    setupDropdownKeys(dropdown);
+    registerDropdownClickOutside(dropdown, { ignore: dropdown.querySelector('[data-dropdown-search]') });
 }
 
 export function updateCreateIssueProject() {
@@ -614,6 +612,9 @@ registerActions({
         toggleCreateIssueDropdown(data.dropdownType, event, target);
     },
     'set-create-field': (event, data) => {
+        // No second, native click on the chip that just got the focus
+        // (CHT-1993): it would open the menu again.
+        if (event.type === 'keydown') event.preventDefault();
         setCreateIssueField(data.field, data.value, data.label);
     },
     'create-issue-submit': () => {
