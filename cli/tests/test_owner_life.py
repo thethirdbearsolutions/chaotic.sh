@@ -20,6 +20,7 @@ class Client:
 
     def get_issues(self, **params):
         self.asked.append(params)
+        assert params.get("team_id") or params.get("project_id")  # the server insists
         if "parent_id" in params:
             return [
                 _issue(3, "New since", created="2026-01-10T00:00:00.500000Z"),

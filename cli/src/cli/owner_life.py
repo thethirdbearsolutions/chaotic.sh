@@ -48,7 +48,7 @@ def read(client, asleep_since: str | None) -> dict:
         found, since = [], _parse_time(asleep_since)
         for epic in epics if since else ():
             children = client.get_issues(
-                parent_id=epic["id"], sort_by="created", order="desc", limit=FILED_UNDER_AT_MOST)
+                **scope, parent_id=epic["id"], sort_by="created", order="desc", limit=FILED_UNDER_AT_MOST)
             found += [
                 {**c, "parent_identifier": epic["identifier"]} for c in children
                 if _parse_time(c["created_at"]) > since and c.get("creator_id") != me["id"]
