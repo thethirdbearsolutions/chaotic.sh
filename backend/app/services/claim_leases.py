@@ -12,6 +12,7 @@ from oxyde import execute_raw
 from app.db.transactions import atomic
 from app.enums import ActivityType, IssueStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
+from app.services import issue_lookup, issue_responses
 from app.services import epics
 from app.services.issue_history import activity_value
 from app.services.issue_service import IssueService
@@ -75,7 +76,7 @@ async def release_expired_leases(
         # _release_expired_lease is the real serializer either way
         # (a CAS-lost row returns None and is simply not ours to
         # report -- whoever won already emitted the activity).
-        issue = await IssueService().get_by_id(issue_id)
+        issue = await issue_lookup.get_by_id(issue_id)
         if (
             issue is None
             or issue.status != IssueStatus.IN_PROGRESS
@@ -115,7 +116,7 @@ async def release_lease_if_expired(issue: OxydeIssue | None) -> OxydeIssue | Non
             return released
         # CAS-lost: another releaser (or a heartbeat) got there first.
         # Return the current row so the caller's read reflects it.
-        return await IssueService().get_by_id(issue.id)
+        return await issue_lookup.get_by_id(issue.id)
     except Exception:
         logger.exception("Failed to release expired lease for issue=%s", issue.id)
         return issue
@@ -167,11 +168,11 @@ async def _release_expired_lease(issue, now: datetime) -> OxydeIssue | None:
 
     # Its epic may have had this as its only active child (CHT-1901).
     await epics.rederive_parents([issue.parent_id], old_assignee_id)
-    updated = await IssueService().get_by_id(issue.id)
+    updated = await issue_lookup.get_by_id(issue.id)
     logger.info(
         "Released expired lease for issue=%s (identifier=%s, held by %s, %s)",
         issue.id, updated.identifier if updated else issue.id, old_assignee_id,
         "still assigned" if keep_owner else "unassigned: it can no longer hold the ticket",
     )
-    await IssueService()._broadcast_issue_updated(updated)
+    await issue_responses.broadcast_issue_updated(updated)
     return updated

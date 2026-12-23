@@ -1,5 +1,6 @@
 """Tests for service layer."""
 import pytest
+from app.services import issue_comments
 from app.services import label_service
 from app.services.user_service import UserService
 from app.services.team_service import TeamService
@@ -200,11 +201,10 @@ async def test_issue_service_update_to_done(db, test_issue):
 
 
 @pytest.mark.asyncio
-async def test_issue_service_create_comment(db, test_issue, test_user):
+async def test_create_comment(db, test_issue, test_user):
     """Test creating a comment."""
-    service = IssueService()
     comment_in = IssueCommentCreate(content="Service comment")
-    comment = await service.create_comment(test_issue.id, comment_in, test_user.id)
+    comment = await issue_comments.create_comment(test_issue.id, comment_in, test_user.id)
     assert comment.content == "Service comment"
 
 

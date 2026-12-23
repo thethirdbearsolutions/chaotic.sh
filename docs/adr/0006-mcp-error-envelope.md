@@ -33,7 +33,7 @@ structure additive).
 ## Decision
 
 **Every MCP tool failure, on both transports, is
-`{"error": {"message": <str>, "error_code"?: <str>, ...}}`.**
+`{"error": {"message": <str>, "error_code": <str>, ...}}`.**
 
 * `message` is always present and always a sentence. It is the server's
   own `message` when the detail carries one (every governance error does,
@@ -42,7 +42,8 @@ structure additive).
   the CLI's rendering (stdio) or a generic "Request failed (...)"
   sentence (HTTP) for a structured detail with no `message` -- a path no
   server error takes today.
-* `error_code` is present whenever the failure has a stable name. Server
+* `error_code` is always present (since CHT-2536; a refusal the server
+  gave none has the one REST gives it, ADR-0010). Server
   codes pass through unchanged (`sprint_in_arrears`, `ticket_rituals_pending`,
   `claim_rituals_pending`, `intent_in_flight`, ...). The boundaries add
   their own for local failures: `tool_input` (bad arguments or missing

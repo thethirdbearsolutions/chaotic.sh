@@ -198,8 +198,8 @@ class TestIssueCreateParentImpliesProject:
         assert "error" not in add_label("only-elsewhere")
         refused = add_label("only-here")
         message = refused["error"]["message"]
-        assert message.startswith("No label matching 'only-here'. Team labels: "), refused
-        team_labels = message.split("Team labels: ", 1)[1].rstrip(".").split(", ")
+        assert message.startswith("Label 'only-here' not found in this team. Available: "), refused
+        team_labels = message.split("Available: ", 1)[1].rstrip(".").split(", ")
         assert "only-elsewhere" in team_labels and "only-here" not in team_labels, refused
         assert label["id"] in [l["id"] for l in api_client.get_issue(created["id"])["labels"]]
 

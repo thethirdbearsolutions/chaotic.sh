@@ -914,8 +914,8 @@ class TestIssueCreateParentLabelsTeam:
         assert result.exit_code != 0
         import json
         error = json.loads(result.output)["error"]
-        assert error.startswith("Label 'only-here' not found. Available labels: "), error
-        available = error.split("Available labels: ", 1)[1].split(", ")
+        assert error.startswith("Label 'only-here' not found in this team. Available: "), error
+        available = error.split("Available: ", 1)[1].rstrip(".").split(", ")
         assert "only-elsewhere" in available and "only-here" not in available, result.output
         assert [i["id"] for i in api_client.get_issues(project_id=elsewhere["project"]["id"])] == [
             elsewhere["parent"]["id"]

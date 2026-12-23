@@ -857,7 +857,7 @@ class TestIssueNotFoundHint:
         from cli.main import error_fields
         assert error_fields(self._get(404, "Issue not found"))["error_code"] == "issue_not_found"
         # Always a code to switch on, the server's own or the status's (CHT-2470).
-        assert error_fields(self._get(404, "Project not found"))["error_code"] == "not_found"
+        assert error_fields(self._get(404, "Project not found"))["error_code"] == "project_not_found"
 
     def test_real_request_path(self, mock_client_request):
         """Through _request itself, not a mocked lookup (review m4)."""
@@ -870,7 +870,7 @@ class TestIssueNotFoundHint:
     def test_matches_backend_text(self):
         """The text the identifier route answers with (review I3)."""
         import re
-        from cli.client import ISSUE_NOT_FOUND_DETAIL
+        from chaotic_mcp_tools.errors import ISSUE_NOT_FOUND_DETAIL
         backend = Path(__file__).resolve().parents[2] / "backend" / "app" / "api" / "visibility.py"
         body = backend.read_text().split("async def visible_issue_by_identifier", 1)[1]
         body = re.split(r"\n(?:async )?def ", body, maxsplit=1)[0]

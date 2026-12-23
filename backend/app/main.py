@@ -20,7 +20,7 @@ from app.oxyde_db import init_oxyde, close_oxyde, bootstrap_if_empty, verify_mig
 from app.api import api_router
 from app.api.errors import error_response, http_exception_handler, is_api_path, no_such_route
 from app.websocket import SocketOwner, manager
-from app.services import credential_events, email_service, push_sender
+from app.services import credential_events, email_service, push_sender, waiting_move
 from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
 from app.schemas.web_link import web_base_url, web_base_url_is_local
 from app.services.email_verification_service import log_invitation_gate, warn_if_app_base_url_is_local
@@ -123,6 +123,12 @@ async def lifespan(app: FastAPI):
     # startup, and a failed sweep only logs.
     # CHT-2369: from here on people may write to this database.
     first_served.say_so()
+    # CHT-2537: a ticket whose last ritual was answered as the server
+    # stopped is moved now, which may notify people. Fail-soft.
+    try:
+        await waiting_move.finish_interrupted()
+    except Exception:
+        logger.exception("could not finish the starts and closes the last stop interrupted")
     sweeper = asyncio.create_task(run_attachment_sweeper(), name="attachment-sweeper")
     try:
         async with mcp_lifespan():
