@@ -201,7 +201,6 @@ def register(cli):
                   help="Project (key, name, or ID) to snapshot")
     @click.option("--description", default="", callback=resolve_content_value,
                   help="What this template is for")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_create(name, from_project, description):
@@ -230,7 +229,6 @@ def register(cli):
         )
 
     @template.command("list")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_list():
@@ -257,7 +255,6 @@ def register(cli):
 
     @template.command("show")
     @click.argument("name")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_show(name):
@@ -312,7 +309,6 @@ def register(cli):
                   help="Target project (key, name, or ID); defaults to the current project")
     @click.option("--yes", "-y", is_flag=True,
                   help="Update all conflicting rituals without prompting")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_apply(name, project_identifier, yes):
@@ -367,12 +363,12 @@ def register(cli):
                 return
         _client().delete_template(template["id"])
         console.print(f"[green]Template '{esc(name)}' deleted.[/green]")
+        return {"deleted": True, "id": template["id"]}
 
     @template.command("export")
     @click.argument("name")
     @click.option("-o", "--output", "output_path", type=click.Path(dir_okay=False),
                   help="Write to a file instead of stdout")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_export(name, output_path):
@@ -400,7 +396,6 @@ def register(cli):
     @click.argument("file", type=click.Path(exists=True, dir_okay=False))
     @click.option("--name", "name_override",
                   help="Save under this name instead of the file's own")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_import(file, name_override):
@@ -454,7 +449,6 @@ def register(cli):
     @click.argument("pack", required=False)
     @click.option("--name", "name_override",
                   help="Save under this name instead of the pack's own")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def template_install(pack, name_override):
