@@ -6,7 +6,7 @@ the design; this page is how to run it and what it still wants.
 ## Run it
 
     cd backend
-    DATABASE_URL=sqlite+aiosqlite:////tmp/stride.db BCRYPT_ROUNDS=4 uv run uvicorn app.main:app --port 24310 &
+    DATABASE_URL=sqlite+aiosqlite:////tmp/stride.db SECRET_KEY=local-not-a-secret BCRYPT_ROUNDS=4 uv run uvicorn app.main:app --port 24310 &
     uv run python ../frontend/next/dev/seed.py http://127.0.0.1:24310     # 2,000 made-up issues
 
 Open <http://127.0.0.1:24310/next> and sign in as `ada@example.com` / `demo-password-1`. The build is
