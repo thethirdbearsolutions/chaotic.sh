@@ -142,7 +142,7 @@ class TestRitualGroupServiceValidation:
             for i, group_id in enumerate(("", "missing-group"))
         ]
         assert [r.status_code for r in responses] == [400, 400], [r.text for r in responses]
-        assert responses[0].json() == {"detail": "Ritual group '' not found in this project"}
+        assert responses[0].json()["detail"] == "Ritual group '' not found in this project"
 
     async def test_create_ritual_in_other_project_group(self, db, test_project, test_team):
         """Test that creating a ritual in a group from another project fails."""

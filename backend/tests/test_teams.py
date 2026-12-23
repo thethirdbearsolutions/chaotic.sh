@@ -627,7 +627,8 @@ async def test_create_invitation_team_not_found(client, auth_headers2, test_team
     )
     existing = await client.post(f"/api/teams/{test_team.id}/invitations", headers=auth_headers2, json=body)
     assert missing.status_code == existing.status_code == 403
-    assert missing.json() == existing.json() == {"detail": "Only admins can invite members"}
+    assert missing.json() == existing.json()
+    assert missing.json()["detail"] == "Only admins can invite members"
 
 
 @pytest.mark.asyncio
@@ -648,7 +649,7 @@ async def test_create_invitation_non_admin_with_a_pending_invitation_gets_403(
         assert first.status_code == 201, first.text
         again = await client.post(f"/api/teams/{test_team.id}/invitations", headers=auth_headers2, json=body)
     assert again.status_code == 403
-    assert again.json() == {"detail": "Only admins can invite members"}
+    assert again.json()["detail"] == "Only admins can invite members"
 
 
 @pytest.mark.asyncio

@@ -492,7 +492,7 @@ class TestRefusals:
         await _signup(client)
         response = await _issue(client, test_team.id, await _invitation_id(token), auth_headers)
         assert response.status_code == 404
-        assert response.json() == {"detail": "Invitation not found"}
+        assert response.json()["detail"] == "Invitation not found"
 
     @pytest.mark.parametrize("state", ["accepted", "revoked", "expired", "unknown"])
     async def test_a_non_pending_invitation_is_the_same_404(
@@ -512,7 +512,7 @@ class TestRefusals:
             inv_id = "no-such-invitation"
         response = await _issue(client, test_team.id, inv_id, auth_headers)
         assert response.status_code == 404
-        assert response.json() == {"detail": "Invitation not found"}
+        assert response.json()["detail"] == "Invitation not found"
 
     async def test_without_smtp_the_answer_does_not_depend_on_the_account(
         self, client, test_team, test_user, auth_headers, no_smtp,

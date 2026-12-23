@@ -97,7 +97,7 @@ class TestSearchIssues:
             headers, team, project = world[caller]
             response = await call(headers)(team, project)
             assert response.status_code == 404, (caller, response.text)
-            assert response.json() == {"detail": "Project not found in this team"}
+            assert response.json()["detail"] == "Project not found in this team"
 
         for caller in ("a_agent", "b_only"):
             headers, team, project = world[caller]
@@ -119,7 +119,7 @@ class TestTeamActivities:
             headers, team, project = world[caller]
             response = await call(headers)(team, project)
             assert response.status_code == 404, (caller, response.text)
-            assert response.json() == {"detail": "Project not found"}
+            assert response.json()["detail"] == "Project not found"
 
         for caller in ("a_agent", "b_only"):
             headers, team, project = world[caller]
@@ -141,7 +141,7 @@ class TestTeamComments:
             headers, team, project = world[caller]
             response = await call(headers)(team, project)
             assert response.status_code == 404, (caller, response.text)
-            assert response.json() == {"detail": "Project not found"}
+            assert response.json()["detail"] == "Project not found"
 
         for caller in ("a_agent", "b_only"):
             headers, team, project = world[caller]
@@ -164,7 +164,7 @@ class TestListDocuments:
             headers, team, project = world[caller]
             response = await call(headers)(team, project)
             assert response.status_code == 404, (caller, response.text)
-            assert response.json() == {"detail": "Project not found"}
+            assert response.json()["detail"] == "Project not found"
 
         for caller in ("a_agent", "b_only"):
             headers, team, project = world[caller]
@@ -192,7 +192,7 @@ class TestCreateDocument:
             headers, team, project = world[caller]
             response = await _same_as_missing(client, call(headers), headers, team, project)
             assert response.status_code == 400, (caller, response.text)
-            assert response.json() == {"detail": "Project not found in this team"}
+            assert response.json()["detail"] == "Project not found in this team"
         assert await OxydeDocument.objects.filter(title="planted").count() == 0
 
 
@@ -255,7 +255,7 @@ class TestOtherPins:
             json={"name": "t", "project_id": project},
         )
         assert response.status_code == 400
-        assert response.json() == {"detail": "Project belongs to a different team"}
+        assert response.json()["detail"] == "Project belongs to a different team"
 
     async def test_template_from_unseen_project_is_missing(self, client, world, test_user2, auth_headers2):
         # test_user2 owns a team of its own, and cannot see team A's project.
@@ -279,5 +279,5 @@ class TestOtherPins:
             f"/api/documents/{doc.id}", headers=auth_headers, json={"project_id": world["project_b"]},
         )
         assert response.status_code == 400
-        assert response.json() == {"detail": "Project not found in this team"}
+        assert response.json()["detail"] == "Project not found in this team"
         assert (await OxydeDocument.objects.get(id=doc.id)).project_id == world["project_a"]

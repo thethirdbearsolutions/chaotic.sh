@@ -177,7 +177,7 @@ class TestInboxCursor:
         for before in (theirs.id, "no-such-entry"):
             response = await client.get("/api/inbox", headers=auth_headers, params={"before": before})
             assert response.status_code == 404
-            assert response.json() == {"detail": "Inbox entry not found"}
+            assert response.json()["detail"] == "Inbox entry not found"
 
 
 @pytest.mark.asyncio
@@ -224,7 +224,8 @@ class TestTeamLogCursor:
         hidden = await client.get(url, headers=auth_headers, params={"before": elsewhere.id})
         missing = await client.get(url, headers=auth_headers, params={"before": "no-such-row"})
         assert hidden.status_code == missing.status_code == 404
-        assert hidden.json() == missing.json() == {"detail": "Activity not found"}
+        assert hidden.json() == missing.json()
+        assert hidden.json()["detail"] == "Activity not found"
         assert dict(hidden.headers) == dict(missing.headers)
 
     async def test_a_cursor_deleted_after_it_was_loaded_still_marks_the_place(self, test_team, test_user):

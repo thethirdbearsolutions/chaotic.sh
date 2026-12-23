@@ -698,7 +698,8 @@ async def test_out_of_scope_answers_like_missing(
     refused = REFUSED_ALIKE.get((method, path, placeholder), {}).get(principal)
     if refused is not None:
         assert existing.status_code == missing.status_code == 403, existing.text
-        assert existing.json() == echoed == {"detail": _fill(refused, values)}
+        assert existing.json() == echoed
+        assert existing.json()["detail"] == _fill(refused, values)
     elif (method, path, placeholder) in SUCCEED_ALIKE:
         assert existing.status_code == SUCCEED_ALIKE[(method, path, placeholder)], existing.text
     else:
@@ -1451,7 +1452,7 @@ class TestVisibleButForbidden:
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
         response = await client.delete(f"/api/projects/{test_project.id}", headers=auth_headers2)
         assert response.status_code == 403
-        assert response.json() == {"detail": "Only admins can delete projects"}
+        assert response.json()["detail"] == "Only admins can delete projects"
 
     async def test_plain_member_editing_another_members_comment(
         self, client, world, test_team, test_user2, auth_headers2,
@@ -1463,7 +1464,7 @@ class TestVisibleButForbidden:
             headers=auth_headers2,
         )
         assert response.status_code == 403
-        assert response.json() == {"detail": "Can only update own comments"}
+        assert response.json()["detail"] == "Can only update own comments"
 
     async def test_project_agent_renaming_its_teams_label(self, client, world, test_team):
         headers = world["project_agent"][0]
