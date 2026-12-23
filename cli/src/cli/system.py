@@ -5511,7 +5511,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
 
 @system.command("backup")
 @click.option("--list", "list_mode", is_flag=True, help="List available backups")
-@click.option("--restore", "restore_timestamp", default=None, help="Restore from backup (timestamp or 'latest')")
+@click.option("--restore", "restore_timestamp", default=None, help="Restore from backup (timestamp, file name or 'latest')")
 @_releases_upgrade_lock
 def system_backup(list_mode, restore_timestamp):
     """Manage database backups.
@@ -5559,7 +5559,8 @@ def system_backup(list_mode, restore_timestamp):
         if restore_timestamp == "latest":
             backup_path = backups[0]
         else:
-            backup_path = get_backup_path(restore_timestamp)
+            # The messages of a failed upgrade name the file (CHT-2445).
+            backup_path = get_backup_path(restore_timestamp.removeprefix("chaotic.db.backup-"))
             if not backup_path.exists():
                 console.print(f"[red]Backup not found: {esc(restore_timestamp)}[/red]")
                 console.print("Run 'chaotic system backup --list' to see available backups.")
