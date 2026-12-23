@@ -1163,7 +1163,12 @@ class IssueService:
                 await OxydeIssueActivity.objects.create(**act_data)
 
             if description_changed:
+                from app.services.inbox_service import InboxService
                 revision = await issue_history.snapshot_description_revision(issue, user_id)
+                last = await OxydeIssueDescriptionRevision.objects.get_or_none(
+                    issue_id=issue.id, version=revision.version - 1,
+                )
+                await InboxService().reword_description(issue, last.description if last else description_before)
                 if mentions is not None:
                     # Those saved since the others were read, so of several
                     # edits at once that add the same person, one tells them.

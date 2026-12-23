@@ -187,6 +187,7 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
       assignee is sent; either is ``issue.lease``.
     * attest ``ritual.attest``. Completing a gate that way is
       ``ritual.approve``, which only the ritual's row can say.
+    * expect needs nothing: it only refuses.
     * Every other field ``issue.update_fields``.
     """
     sent = update.model_fields_set
