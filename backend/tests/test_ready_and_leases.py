@@ -228,7 +228,7 @@ async def test_ready_requires_team_access(client, auth_headers2, test_team, db):
 @pytest.mark.asyncio
 async def test_list_ready_issues_service_requires_scope(db):
     with pytest.raises(ValueError):
-        await ready_rules.list_ready_issues()
+        await ready_rules.list_ready_issues(viewer_id=None)
 
 
 # ============================================================================

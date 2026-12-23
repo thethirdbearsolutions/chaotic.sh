@@ -143,7 +143,8 @@ async def list_ready_issues(
     assignee_id: str | None = None,
     limit: int = 50,
     lapsed: bool = False,
-    viewer_id: str | None = None,
+    *,
+    viewer_id: str | None,
 ) -> list[OxydeIssue]:
     """'What can I start right now' -- Beads' bd-ready equivalent (CHT-1245).
 

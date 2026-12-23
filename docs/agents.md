@@ -100,7 +100,8 @@ chaotic project update --no-never-ready-labels             # none, the default
 
 A ticket with such a label is in no ready list, `--mine` and
 `--include-assigned` included, and `issue start`, or any other move to in
-progress, is refused for everyone, people too. Taking the label off makes
+progress, is refused for everyone, people too, except whoever held it until
+their claim ran out. Taking the label off makes
 it an ordinary ticket. That is the decision, so leave it to whoever makes
 it. Closing or canceling one still works. Work already under way goes on:
 the ticket's holder can take it up again after a lapsed claim, so the

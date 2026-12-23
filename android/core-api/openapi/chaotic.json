@@ -9812,7 +9812,7 @@
           "nested-aliases"
         ],
         "summary": "List Project Ready Issues",
-        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357), and nothing\nwith one of its `never_ready_labels` (CHT-2150). `lapsed` lists only\ntickets still assigned to someone whose claim ran out (CHT-2010). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
+        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357), and nothing\nwith one of its `never_ready_labels` (CHT-2150), unless the caller\nheld it until their claim ran out (CHT-2547). `lapsed` lists only\ntickets still assigned to someone whose claim ran out (CHT-2010). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
         "operationId": "list_project_ready_issues_api_projects__project_id__issues_ready_get",
         "security": [
           {
