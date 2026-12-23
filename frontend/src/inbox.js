@@ -1035,8 +1035,16 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
                 issueId, ref, userId, back, text, since,
                 // It can change hands while you write.
                 check: async (posted) => {
-                    const go = await stillWaitingOnMe({ issueId, ref, userId, me: getCurrentUser()?.id }, posted);
+                    const go = await stillWaitingOnMe(
+                        { issueId, ref, userId, me: getCurrentUser()?.id }, posted, ' What you wrote is in its comment box.',
+                    );
                     gone = !go;
+                    if (gone && !posted) {
+                        // It grew from the box's text: in its place, then.
+                        if (draft && getCommentDraft(issueId) === draft) setCommentDraft(issueId, null);
+                        addToCommentDraft(issueId, text);
+                        if (onScreen()) showCommentDraft(issueId);
+                    }
                     return go;
                 },
                 // The draft is on the ticket now: left in the box, it would
@@ -1879,6 +1887,15 @@ function keepAsComment(entryId) {
 /** Put text in the comment box of a ticket or document, after anything there. */
 function addToCommentDraft(where, text) {
     setCommentDraft(where, [getCommentDraft(where), text].filter(Boolean).join('\n\n'));
+}
+
+/** Show the saved draft in the comment box of the ticket on screen. */
+function showCommentDraft(issueId) {
+    const box = document.getElementById('new-comment');
+    if (!box) return;
+    box.value = getCommentDraft(issueId) || '';
+    // The rich editor over the box takes a write from outside this way.
+    box.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /** Run the refresh that waited while a reply was typed, once nobody types. */

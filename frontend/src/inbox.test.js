@@ -910,6 +910,88 @@ describe('reassigning back from the issue page (CHT-2145)', () => {
         expect(closeModal).toHaveBeenCalled();
     });
 
+    describe('keeps what you wrote when the ticket changed hands (CHT-2410)', () => {
+        const box = () => document.getElementById('new-comment');
+        const taken = () => api.getIssue.mockResolvedValue({ id: 'issue-9', assignee_id: 'u-bob', status: 'in_progress' });
+
+        it('in the comment box on the page and its saved draft, and says so', async () => {
+            const heard = vi.fn();
+            box().addEventListener('input', heard);
+            open();
+            taken();
+            await send('Go with option B');
+            expect(api.createComment).not.toHaveBeenCalled();
+            expect(showToast).toHaveBeenCalledWith('ENG-9 is no longer waiting on you, so nothing was sent. What you wrote is in its comment box.', 'warning');
+            expect(getCommentDraft('issue-9')).toBe('Go with option B');
+            expect(box().value).toBe('Go with option B');
+            // How the rich editor over the box learns of it.
+            expect(heard).toHaveBeenCalledTimes(1);
+        });
+
+        it('when it was closed, too', async () => {
+            open();
+            api.getIssue.mockResolvedValue({ id: 'issue-9', assignee_id: 'u-me', status: 'done' });
+            await send('Go with option B');
+            expect(box().value).toBe('Go with option B');
+        });
+
+        it('in place of the draft it grew from, not after it', async () => {
+            setCommentDraft('issue-9', 'Half an answer');
+            box().value = 'Half an answer';
+            open();
+            taken();
+            await send('Half an answer, and the rest');
+            expect(getCommentDraft('issue-9')).toBe('Half an answer, and the rest');
+            expect(box().value).toBe('Half an answer, and the rest');
+        });
+
+        it('after anything newer in the box', async () => {
+            open();
+            setCommentDraft('issue-9', 'Something else');
+            box().value = 'Something else';
+            taken();
+            await send('Go with option B');
+            expect(box().value).toBe('Something else\n\nGo with option B');
+        });
+
+        it('as a draft only, when you have moved on to another ticket', async () => {
+            open();
+            getCurrentDetailIssue.mockReturnValue({ id: 'issue-3' });
+            box().value = 'About issue 3';
+            taken();
+            await send('Go with option B');
+            expect(box().value).toBe('About issue 3');
+            expect(getCommentDraft('issue-9')).toBe('Go with option B');
+        });
+
+        it('but not a comment an earlier try already posted', async () => {
+            api.updateIssue.mockRejectedValueOnce(new Error('nope'));
+            open();
+            await send('Go with option B');
+            taken();
+            await send();
+            expect(api.createComment).toHaveBeenCalledTimes(1);
+            expect(showToast).toHaveBeenCalledWith('ENG-9 is no longer waiting on you, so it was not reassigned. Your comment is on it.', 'warning');
+            expect(getCommentDraft('issue-9')).toBeFalsy();
+            expect(box().value).toBe('');
+        });
+    });
+
+    it('a retry after a reassign that worked but whose answer was lost sends nothing twice', async () => {
+        api.updateIssue.mockRejectedValueOnce(new Error('connection lost'));
+        open();
+        await send('Go with option B');
+        expect(closeModal).not.toHaveBeenCalled();
+        api.getIssue.mockResolvedValue({ id: 'issue-9', assignee_id: 'a-wren', status: 'in_progress' });
+        await send();
+        expect(api.createComment).toHaveBeenCalledTimes(1);
+        expect(api.updateIssue).toHaveBeenCalledTimes(1);
+        expect(showToast).toHaveBeenCalledWith('ENG-9 is back with Wren', 'success');
+        expect(api.archiveInbox.mock.calls).toEqual([['e-1']]);
+        expect(closeModal).toHaveBeenCalled();
+        expect(getCommentDraft('issue-9')).toBeFalsy();
+    });
+
     it('sends once when dismissed and submitted again meanwhile', async () => {
         let posted;
         api.createComment.mockImplementationOnce(() => new Promise(r => { posted = r; }));
