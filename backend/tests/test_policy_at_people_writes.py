@@ -76,6 +76,20 @@ async def test_an_idempotency_key_carries_nothing_between_policies(send, client,
     assert len(await OxydeIssueComment.objects.filter(issue_id=test_issue.id).all()) == 1
 
 
+async def test_nor_does_the_key_of_one_change_among_many(send, client, auth_headers, test_issue):  # noqa: F811
+    body = {"changes": [{"issue_id": test_issue.id, "key": "one", "update": {"title": "New"}}]}
+
+    async def narrow():
+        [result] = (await send(_without("issue.update_fields"), "POST", "/issues/batch", body)).json()["results"]
+        return result
+    refused = await narrow()
+    assert refused["detail"]["action"] == "issue.update_fields", refused
+    [done] = (await client.post("/api/issues/batch", json=body, headers=auth_headers)).json()["results"]
+    assert (done["saved"], done["replayed"]) == (True, False), done
+    again = await narrow()
+    assert not again["saved"] and again["issue"] is None, again
+
+
 async def test_joining_with_a_mailed_code_verifies_the_account_too(send, monkeypatch, test_team, test_user, test_user2):  # noqa: F811
     monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
     get_settings.cache_clear()
