@@ -158,7 +158,7 @@ const views = {
 
 // ---- the data ---------------------------------------------------------------
 export const data = {
-    ready: false, live: false, signedOut: false,
+    ready: false, live: false, signedOut: false, /** How many changes the server has turned down. */ refused: 0,
     /** Goes up each time everything has been asked for again. */
     caught: 0, /** Threads that could not be loaded. */ unread: new Set<string>(), me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
     projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
@@ -259,6 +259,7 @@ export async function start() {
     const full = () => toast('This browser has no room left', { detail: 'What you do now is lost if you close this tab before it’s saved.', bad: true, id: 'full' });
     outbox = createOutbox(data.me, { full });
     drafts = createDrafts(data.me, { full });
+    await drafts.look();
     const kept = await shelf.read(data.me);
     const chosen = localStorage.getItem('chaotic_next_team');
     if (kept && (!chosen || kept.data.team.id === chosen)) {
@@ -320,31 +321,44 @@ const wait = () => Math.min(30000, 500 * 2 ** ++tries) * (0.5 + Math.random() / 
 /**
  * Open the line, then ask for everything: in that order, nothing that happens
  * meanwhile is missed. `live` means both have worked. If the asking fails, the
- * line stays open and we ask again.
+ * line stays open and we ask again. If the line can't be opened, we ask all
+ * the same, each time we try it: what's shown is then a little old, not
+ * yesterday's.
  */
 function connect() {
     clearTimeout(calling);
     const ws = line = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?team_id=${data.team.id}`, ['chaotic', `chaotic.bearer.${token.get()}`]);
-    const mine = () => ws === line && ws.readyState === WebSocket.OPEN;
     const catching = async () => {
-        if (!mine()) return;
+        const mine = () => ws === line && !data.signedOut, open = ws.readyState === WebSocket.OPEN;
         try {
-            // No longer in that team: what this browser kept of it goes too.
-            if (!data.teams.length && await findTeam()) { await shelf.write(data.me, null); return void location.reload(); }
+            // Not in that team any more: what this browser kept of it goes too.
+            if (!open || !data.teams.length) if (await findTeam().catch((e) => { if (e instanceof Refusal && e.status === 404) return true; throw e; })) return void leaveTeam();
+            if (!mine()) return;
             await catchUp();
             if (!mine()) return;
-            tries = 0; data.live = true; changed(); changes.resume();
-        } catch (e) { unheard(e); if (mine() && !data.signedOut) calling = window.setTimeout(catching, wait()); }
+            changes.resume();
+            if (ws.readyState === WebSocket.OPEN) { tries = 0; data.live = true; changed(); return; }
+        } catch (e) { unheard(e); }
+        // If the line has closed meanwhile, its closing has already seen to the next try.
+        if (mine() && open && ws.readyState === WebSocket.OPEN) calling = window.setTimeout(catching, wait());
+        else if (mine() && !open) calling = window.setTimeout(connect, wait());
     };
-    ws.onopen = () => void catching();
+    let opened = false;
+    ws.onopen = () => { opened = true; void catching(); };
     ws.onmessage = (m) => hear(JSON.parse(m.data));
     ws.onclose = (e) => {
         if (ws !== line) return;
         clearTimeout(calling);
         data.live = false; changed();
-        if (e.code === 4001 || e.code === 4003) return void api('GET', '/auth/me').catch(unheard);
-        calling = window.setTimeout(connect, wait());
+        // It worked and broke off: open it again. Refused, or told to go: ask why, and for what's new.
+        if (opened && e.code !== 4001 && e.code !== 4003) calling = window.setTimeout(connect, wait()); else void catching();
     };
+}
+async function leaveTeam() {
+    flush.forEach((f) => f());
+    localStorage.removeItem('chaotic_next_team');
+    await shelf.write(data.me, null);
+    location.reload();
 }
 /** The line may be back, or somebody has signed in again: don't wait for the next try. */
 export function reconnect() {
@@ -378,9 +392,11 @@ function hear(m: { type: string; entity: string; data: any }) {
 /** Whoever has words that aren't a change yet puts how to save them here. */
 export const flush = new Set<() => void>();
 addEventListener('visibilitychange', () => { if (document.hidden) flush.forEach((f) => f()); });
-addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); });
+addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); drafts?.closing(true); });
+// About to be used: whose words may it go on with?
+addEventListener('focus', () => void drafts?.look());
 // Brought back whole by the Back button.
-addEventListener('pageshow', (e) => { if (e.persisted) reconnect(); });
+addEventListener('pageshow', (e) => { if (!e.persisted) return; drafts?.closing(false); reconnect(); });
 // Somebody signed in or out in another tab, or in today's app. Is it still you?
 addEventListener('storage', async (e) => {
     if (e.key !== 'chaotic_token' || !data.me || !token.changed()) return;
@@ -418,8 +434,12 @@ export function strays() {
         if (!['reply', 'back', 'ask'].includes(what) || d.about?.team !== data.team.id) return [];
         const now = changes.real(id);
         if (now !== id) renamed(id, now);
-        if (data.issues.has(now)) return [];
-        return [{ slot: d.slot, text: String(d.value), what: `${what === 'reply' ? 'Your reply on' : 'What you wrote about'} ${d.about.name}`, at: d.at }];
+        const i = data.issues.get(now), rite = d.slot.split('/')[1];
+        // Still something you can go back to, or are writing in now.
+        const useful = !!i && (what === 'reply' || (what === 'back' ? !!data.approvals.get(now)?.some((a) => a.ritual_id === rite) : isOpen(i)));
+        if (useful) return [];
+        const why = !i ? 'The ticket isn’t here any more.' : what === 'back' ? 'It has been decided since.' : 'The ticket has been closed since.';
+        return [{ slot: d.slot, why, text: String(d.value), what: `${what === 'reply' ? 'Your reply on' : 'What you wrote about'} ${d.about.name}`, at: d.at }];
     });
 }
 
@@ -471,6 +491,7 @@ function whyNot(l: Left): string {
 }
 /** Told by `changes` when a step was undone, or when part of one didn't happen. */
 function news(step: Step) {
+    if (step.turn !== 'undid') data.refused += step.left.filter((l) => l.reason === 'refused').length;
     if (step.left.length && step.left.every((l) => l.reason === 'elsewhere')) return void toast('This page was away for a while, so another open one is saving what was waiting here', { id: 'elsewhere' });
     const { left, turn, label } = step, more = [...new Set(left.map(whyNot))];
     const detail = [...more.slice(0, 2), ...(more.length > 2 ? [`And ${more.length - 2} more.`] : [])].join(' ') || undefined;

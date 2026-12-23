@@ -54,6 +54,7 @@ button.main { height: 28px; padding: 0 12px; border-radius: 6px; font-weight: 55
 .slim { padding: 0 16px; } .slim .key { min-width: 0; }
 /* Markdown as it's written, where the rich editor would lose part of it. */
 .plain { width: 100%; min-height: 8em; field-sizing: content; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); font: 13px/1.6 ui-monospace, monospace; }
+.loading { animation: late 0s 0.4s both; } @keyframes late { from { visibility: hidden; } }
 /* Every number takes the width of the longest, so titles line up. */
 .row:not(.slim) .key::before { content: var(--longest, ''); display: block; height: 0; overflow: hidden; visibility: hidden; }
 .letter { display: flex; gap: 12px; width: 100%; padding: 9px 16px; text-align: left; align-items: center; height: 56px; } .letter .text { flex: 1; min-width: 0; display: grid; } .letter .title, .letter .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .letter .title { color: var(--soft); font-weight: 500; } .letter .line { color: var(--quiet); font-size: var(--s); } .letter[data-fresh] .title { color: var(--ink); font-weight: 600; } .letter .end { display: grid; justify-items: end; gap: 3px; } .letter[data-fresh] time { color: var(--accent); }

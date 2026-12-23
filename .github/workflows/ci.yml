@@ -176,6 +176,9 @@ jobs:
       - name: Speed budget
         run: frontend/speed/run.sh
 
+      - name: What /next promises, in a real browser
+        run: frontend/next/dev/check.sh
+
   scripts:
     runs-on: ubuntu-latest
 

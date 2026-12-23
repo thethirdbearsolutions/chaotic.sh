@@ -50,7 +50,7 @@ export function Inbox() {
     useEffect(() => { if (!now?.fresh) return; const t = setTimeout(() => markRead(now.entries), 700); return () => clearTimeout(t); }, [p.focus, now?.fresh]);
     const away = COMMANDS.find((c) => c.id === 'archive')!;
     away.when = () => location.pathname.startsWith('/next/inbox') || location.pathname === '/next';
-    away.run = () => { p.hold = null; const l = letters().find((x) => x.id === place('inbox/').focus); if (l) archive(l.entries, `${l.issue?.identifier ?? l.title} put away`); };
+    away.run = () => { p.hold = null; const l = letters().find((x) => x.id === place('inbox/').focus); if (l) archive(l.entries, `${l.issue?.identifier ?? l.title} put away`); else changed(); };
     return (
         <main className="panel">
             <Bar title="Inbox">{shown && <span className="note">{data.projects.find((x) => x.id === shown.project_id)?.name} › {shown.identifier}</span>}<span className="gap" /></Bar>

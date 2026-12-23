@@ -64,7 +64,7 @@ export function List({ version }: { version: number }) {
     const { ref, from, to, onScroll } = useWindow(lines.length, TALL, p.scroll);
     const [byKey, setByKey] = useState(true);
     // An issue that left the list hands its place to the one that took its spot.
-    const held = split && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
+    const held = (split || screen.peek) && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
     if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
     if (split && !p.focus) p.focus = ids[0] ?? null;
     if (p.focus && !held) p.at = ids.indexOf(p.focus);

@@ -2,7 +2,7 @@ import '@fontsource-variable/inter/wght.css';
 import './style.css';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, token, useData, write } from './data.ts';
+import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, toast, token, useData, write } from './data.ts';
 import { COMMANDS, current, draft, keepDraft, onKey, onPointer, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Inbox, letters } from './inbox.tsx';
@@ -95,7 +95,7 @@ function Create() {
     const send = (more: boolean) => {
         const x = screen.draft!;
         if (!x.title.trim()) { title.current!.focus(); return; }
-        const fields = { title: x.title.trim(), description: x.description || null, status: x.status, priority: x.priority, issue_type: x.issue_type, estimate: x.estimate, assignee_id: x.assignee_id, parent_id: x.parent_id, sprint_id: x.sprint_id, label_ids: x.labels.map((l) => l.id) };
+        const fields = { title: x.title.trim(), description: x.description || null, status: x.status, priority: x.priority, issue_type: x.issue_type, estimate: x.estimate, assignee_id: x.assignee_id, parent_id: x.parent_id && changes.real(x.parent_id), sprint_id: x.sprint_id, label_ids: x.labels.map((l) => l.id) };
         drafts.set(x.slot, null);
         // The next one is another ticket, kept apart from any you had begun before.
         if (more) { screen.draft = { ...x, slot: `new:${Date.now()}`, title: '', description: '' }; changed(); setAgain((n) => n + 1); } else { screen.draft = null; changed(); nextAsk(); }
@@ -111,7 +111,7 @@ function Create() {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented) { e.preventDefault(); send(e.shiftKey); }
             }}>
                 <header><span className="chip">{p?.name}</span><span className="note">›</span> New issue<span className="gap" /><button className="quiet" aria-label="Close" onClick={shut}><Icon is="x" /></button></header>
-                <textarea ref={title} className="name" rows={1} placeholder="Issue title" aria-label="Title" value={d.title} onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); (document.querySelector('.draft .prose') as HTMLElement)?.focus(); } }} />
+                <textarea ref={title} className="name" rows={1} placeholder="Issue title" aria-label="Title" value={d.title} onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); (document.querySelector('.draft .prose') as HTMLElement)?.focus(); } }} />
                 <Writing key={again} value={d.description ?? ''} label="Description" hint="Add a description…" onChange={(md) => set({ description: md })} onSend={(how) => send(how === 'send+')} onEscape={shut} />
                 <div className="props"><Properties issue={d} on={subject} /></div>
                 <footer><span className="note">Tab past the text, then <Keys k="p" /> <Keys k="a" /> <Keys k="l" /> as anywhere, or <Keys k="mod+k" /></span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
@@ -122,16 +122,16 @@ function Create() {
 
 /** A decision that needs words. They're kept as you write them, so closing this loses nothing. */
 function Ask({ prompt: p }: { prompt: Prompt }) {
-    const [was] = useState(() => (drafts.get(p.slot) as string | null) ?? '');
-    const text = useRef(was);
+    const [words, setWords] = useState(() => (drafts.get(p.slot) as string | null) ?? '');
+    const text = useRef(words);
     const shut = () => { screen.prompt = null; changed(); setTimeout(nextAsk); };
     const leave = () => { shut(); p.left?.(text.current); };
-    const send = () => { if (p.need && !text.current.trim()) return; drafts.set(p.slot, null); shut(); p.done(text.current.trim()); };
+    const send = () => { if (p.need && !text.current.trim()) return; const over = p.over?.(); if (over) { shut(); toast(over, { detail: 'What you wrote was not sent. It’s kept.' }); return; } drafts.set(p.slot, null); shut(); p.done(text.current.trim()); };
     return (
         <div className="veil" onMouseDown={leave}>
             <section className="draft ask float" role="dialog" aria-modal="true" aria-label={p.title} onMouseDown={(e) => e.stopPropagation()} onKeyDown={within}>
                 <header><b>{p.title}</b></header>
-                <Writing value={was} focus label={p.title} hint={p.hint} onChange={(md) => { text.current = md; write(p.slot, p.issue, md); }} onSend={send} onEscape={leave} />
+                <Writing value={words} focus label={p.title} hint={p.hint} onChange={(md) => { text.current = md; setWords(md); write(p.slot, p.issue, md); }} onSend={send} onEscape={leave} />
                 <footer><span className="gap" /><button onClick={leave}>Cancel</button><button className="main" onClick={send}>{p.action} <Keys k="mod+enter" /></button></footer>
             </section>
         </div>

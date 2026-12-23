@@ -16,7 +16,7 @@ export interface MenuSpec {
     hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean;
 }
 export interface Subject { issues: Issue[]; apply: (patch: Patch | ((i: Issue) => Patch), label: string) => void }
-export interface Prompt { /** Where its words are kept, until they're sent. */ slot: string; issue: string; /** Closed without an answer. */ left?: (text: string) => void; title: string; hint: string; action: string; need: boolean; done: (text: string) => void }
+export interface Prompt { /** Where its words are kept, until they're sent. */ slot: string; issue: string; /** Closed without an answer. */ left?: (text: string) => void; /** Why there's nothing to ask any more. */ over?: () => string | null; title: string; hint: string; action: string; need: boolean; done: (text: string) => void }
 
 export const screen = {
     path: '', /** Goes up when a reply is put back to be edited. */ redraw: 0, menu: null as MenuSpec | null, draft: null as (Issue & { slot: string }) | null, prompt: null as Prompt | null,
@@ -107,11 +107,15 @@ export function ask(p: Prompt): boolean {
 const PAUSE = 700;
 let lastKey = 0, later = 0;
 export const pressed = () => { lastKey = Date.now(); };
+/** In the middle of writing something. */
+export const midSentence = () => writing() && Date.now() - lastKey < 1200;
 export function nextAsk() {
     clearTimeout(later);
     if (screen.prompt || !queue.length || screen.draft || screen.menu || writing()) return;
     const left = lastKey + PAUSE - Date.now();
     if (left > 0) { later = window.setTimeout(nextAsk, left); return; }
-    screen.prompt = queue.shift()!;
+    const p = queue.shift()!, over = p.over?.();
+    if (over) { toast(over); return nextAsk(); }
+    screen.prompt = p;
     changed();
 }

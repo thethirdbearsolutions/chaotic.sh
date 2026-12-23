@@ -1,6 +1,7 @@
 /** The one field for writing, and the one way writing is shown. */
 import { Extension } from '@tiptap/core';
 import { Placeholder } from '@tiptap/extensions';
+import { EditorState } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { data, issueOf } from './data.ts';
@@ -38,14 +39,17 @@ function Plain(p: Props) {
             onClick={(e) => { mouse.current = false; if (!(e.target as HTMLElement).closest('a, summary') && getSelection()?.isCollapsed !== false) start(); }}><Prose md={p.value} /></div>
     );
     return <>
-        <textarea ref={field} className="plain" aria-label={p.label} placeholder={p.hint} value={text} onChange={(e) => { setText(e.target.value); p.onChange(e.target.value, given.current); }} onBlur={() => { setText(null); p.onLeave?.(); }}
+        <textarea ref={field} className="plain" aria-label={p.label} placeholder={p.hint} value={text} onChange={(e) => { setText(e.target.value); p.onChange(e.target.value, given.current); }} onBlur={() => { if (away(field.current)) return; setText(null); p.onLeave?.(); }}
             onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && p.onSend) { e.preventDefault(); p.onSend(e.shiftKey || e.altKey ? 'send+' : 'send'); }
                 else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (p.onEscape) p.onEscape(); else field.current!.blur(); }
             }} />
-        <p className="note">Written as Markdown: it has a table, a picture or HTML, which the usual editor would lose.</p>
+        <p className="note">This is the Markdown itself: the usual editor can’t keep everything in it.</p>
     </>;
 }
+
+/** The window lost focus, not the field: it gets it back with the window, and nobody has left it. */
+const away = (el: Element | null) => !!el && document.activeElement === el;
 
 function Rich(props: Props) {
     const now = useRef(props);
@@ -88,7 +92,7 @@ function Rich(props: Props) {
             setAsk(m && c ? { q: m[1].toLowerCase(), from: from - m[1].length - 1, to: from, x: c.left, y: c.bottom } : null);
             setAt(0);
         },
-        onBlur: () => { setAsk(null); now.current.onLeave?.(); setLeft((n) => n + 1); },
+        onBlur: ({ editor: e }) => { setAsk(null); if (away(e.view.dom)) return; now.current.onLeave?.(); setLeft((n) => n + 1); },
     });
     // The editor's own way to focus waits for the next frame, and the first letters would run as commands.
     const focus = () => { editor.commands.setTextSelection(editor.state.doc.content.size); editor.view.focus(); };
@@ -97,7 +101,10 @@ function Rich(props: Props) {
     useEffect(() => {
         if (!editor || (editor.isFocused && editor.getMarkdown().trim() !== props.value.trim())) return;
         given.current = props.value;
-        if (editor.getMarkdown().trim() !== props.value.trim()) editor.commands.setContent(props.value, { contentType: 'markdown', emitUpdate: false });
+        if (editor.getMarkdown().trim() === props.value.trim()) return;
+        editor.commands.setContent(props.value, { contentType: 'markdown', emitUpdate: false });
+        // Undo is for what you wrote here. It must not take out what somebody else did.
+        editor.view.updateState(EditorState.create({ doc: editor.state.doc, plugins: editor.state.plugins }));
     }, [props.value, editor, left]);
     return <>
         <EditorContent editor={editor} />

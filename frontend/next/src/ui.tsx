@@ -116,6 +116,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const key = (e: React.KeyboardEvent) => {
         const move = (d: number) => { setAt((n) => (n + d + items.length) % Math.max(1, items.length)); e.preventDefault(); };
         e.stopPropagation(); e.nativeEvent.stopImmediatePropagation();
+        if (e.nativeEvent.isComposing) return;
         if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) move(1);
         else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) move(-1);
         else if (e.key === 'Enter') { e.preventDefault(); pick(items[at]); if (spec.many) { if (e.shiftKey) setQ(''); else show(null); } }

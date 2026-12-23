@@ -1,6 +1,6 @@
 /** One issue: on its own page, beside the inbox, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { answerOn, change, changes, childrenOf, data, flush, isOpen, loadThread, renamed, reply } from './data.ts';
+import { answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply } from './data.ts';
 import { COMMANDS, current, decision, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus } from './commands.tsx';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
@@ -57,7 +57,7 @@ function Title({ issue: i }: { issue: Issue }) {
     };
     useEffect(() => { current.editTitle = () => { el.current?.focus(); el.current?.setSelectionRange(9999, 9999); }; flush.add(save); return () => { flush.delete(save); save(); }; }, []);
     return <textarea ref={el} className="name" rows={1} value={mine?.text ?? i.title} aria-label="Title" spellCheck={false} onChange={(e) => setMine({ text: e.target.value.replace(/\n/g, ' '), over: mine?.over ?? i.title })} onBlur={save}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); el.current!.blur(); } else if (e.key === 'Escape') el.current!.blur(); }} />;
+        onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); el.current!.blur(); } else if (e.key === 'Escape') el.current!.blur(); }} />;
 }
 
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
@@ -136,10 +136,7 @@ function Thread({ issue: i }: { issue: Issue }) {
     const comments = data.comments.get(i.id), activity = data.activity.get(i.id);
     const [every, setEvery] = useState(false);
     const [text, setText] = useState(() => reply.get(i.id));
-    const editor = useRef<Hand>(null), words = useRef(text);
-    words.current = text;
-    // Another page may have started from these words and cleared them away. They're still on this screen, so they're kept.
-    useEffect(() => { const f = () => { if (words.current.trim()) reply.set(i.id, words.current); }; flush.add(f); return () => { flush.delete(f); }; }, [i.id]);
+    const editor = useRef<Hand>(null);
     const end = useRef<HTMLDivElement>(null);
     useEffect(() => { current.reply = () => { editor.current?.focus(); end.current?.scrollIntoView({ block: 'nearest' }); }; }, []);
     const bits = useMemo(() => {
@@ -165,6 +162,7 @@ function Thread({ issue: i }: { issue: Issue }) {
         <section className="thread">
             <h2>Activity {bits.length > folded.length && <button className="quiet" onClick={() => setEvery(true)}>Show {bits.length - folded.length} more {bits.length - folded.length === 1 ? 'change' : 'changes'}</button>}</h2>
             {data.unread.has(i.id) && <p className="event" role="alert"><span>What was said here could not be loaded. Trying again…</span></p>}
+            {!activity && !isNew(i.id) && !data.unread.has(i.id) && <p className="event loading"><span>Loading what was said…</span></p>}
             {folded.map((b) => b.c ? (
                 <div key={b.c.id} className="comment" data-unsent={b.c.unsent || undefined}><header><Face id={b.c.author_id} /><b>{who(b.c.author_id, b.c.author_name)}</b><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.c.content} /></div>
             ) : (

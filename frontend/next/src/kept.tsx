@@ -1,10 +1,10 @@
 /** What isn't on the server: on its way, held up, or refused and waiting for you. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Change } from './changes.ts';
 import { stillMe } from './server.ts';
 import { about, api, changed, changes, data, drafts, reconnect, reply, strays, toast, token } from './data.ts';
 import { draft } from './commands.tsx';
-import { openIssue, screen } from './screen.ts';
+import { midSentence, openIssue, screen } from './screen.ts';
 import type { Issue } from './types.ts';
 import { ago } from './words.ts';
 
@@ -28,7 +28,7 @@ export function Unsaved() {
             {kept.map((c) => <Kept key={c.id} change={c} />)}
             {lone.map((d) => <article key={d.slot}>
                 <p><b>{d.what}</b> <time>{ago(new Date(d.at).toISOString())}</time></p>
-                <p className="note">The ticket isn’t here any more.</p>
+                <p className="note">{d.why}</p>
                 <blockquote>{d.text}</blockquote>
                 <footer><button onClick={() => copy(d.text)}>Copy</button><span className="gap" /><button className="quiet" onClick={() => { drafts.drop(d.slot); changed(); }}>Throw away</button></footer>
             </article>)}
@@ -42,18 +42,19 @@ const copy = (text: string) => void navigator.clipboard?.writeText(text).then(()
 function Kept({ change: c }: { change: Change }) {
     const { what, issue, text } = about(c), clash = c.code === 'overtaken';
     const edit = () => {
+        let down = false;
         if (c.kind === 'issue' && c.does === 'make') {
             const { label_ids, ...fields } = c.to as Partial<Issue> & { label_ids?: string[] };
             // In a place of its own, so it replaces no other ticket you have begun.
-            draft({ ...fields, labels: data.labels.filter((l) => label_ids?.includes(l.id)) }, `new:again:${c.id}`);
+            down = draft({ ...fields, labels: data.labels.filter((l) => label_ids?.includes(l.id)) }, `new:again:${c.id}`);
         } else if (issue) {
             const begun = reply.get(changes.real(issue));
-            reply.set(changes.real(issue), begun ? `${text}\n\n${begun}` : text);
+            down = reply.set(changes.real(issue), begun ? `${text}\n\n${begun}` : text);
             screen.redraw++;
             openIssue(changes.real(issue)); changed();
         }
-        // Only now: by this time the words are written down somewhere else.
-        changes.discard(c.id);
+        // Only when the words are written down somewhere else.
+        if (down) changes.discard(c.id);
     };
     const canEdit = (c.kind === 'comment' && c.does === 'make') || (c.kind === 'issue' && c.does === 'make');
     return (
@@ -74,7 +75,9 @@ function Kept({ change: c }: { change: Change }) {
 
 /** The whole page before you're in; laid over it when a session runs out, so nothing on it is lost. */
 export function SignIn({ said, over }: { said: string; over?: boolean }) {
-    const [error, setError] = useState('');
+    const [error, setError] = useState(''), email = useRef<HTMLInputElement>(null);
+    // Not in the middle of a sentence: the rest of it would go in here.
+    useEffect(() => { const go = () => { if (midSentence()) return; clearInterval(t); email.current!.focus(); }, t = setInterval(go, 200); go(); return () => clearInterval(t); }, []);
     const form = (
         <form className={over ? 'signin float' : 'signin'} onSubmit={async (e) => {
             e.preventDefault();
@@ -88,7 +91,7 @@ export function SignIn({ said, over }: { said: string; over?: boolean }) {
         }}>
             <h1>Sign in to Chaotic</h1>
             {said && <p>{said}</p>}
-            <input name="email" type="email" placeholder="Email" aria-label="Email" autoComplete="username" autoFocus required />
+            <input name="email" type="email" placeholder="Email" aria-label="Email" autoComplete="username" ref={email} required />
             <input name="password" type="password" placeholder="Password" aria-label="Password" autoComplete="current-password" required />
             <button className="main">Sign in</button>
             {error && <p role="alert">{error}</p>}

@@ -116,6 +116,67 @@ const checks = {
         await want('a question doesn’t cut into a reply', async () => is((await text(q, '.reply .prose'))?.trim(), 'Shipping this today'));
         await press(q, 'Escape'); await want('it comes when you leave the reply', async () => is(await q.locator('.ask').count(), 1));
     },
+    async leaving() {
+        // Tab away and back, and a window that loses focus: neither ends what you were writing.
+        const p = await open(`/next/issue/${seed.rotate}`);
+        await press(p, '2'); await type(p, 'First part.'); await press(p, 'Tab'); await wait(200);
+        await want('a reason stays when you leave its field', async () => is((await text(p, '.ask .prose'))?.trim(), 'First part.'));
+        await press(p, 'Shift+Tab', 'Control+End'); await type(p, ' Second.');
+        await want('and you can go on with it', async () => is((await text(p, '.ask .prose'))?.trim(), 'First part. Second.'));
+        await press(p, 'Escape');
+        const i = await make('Two windows', { description: '| a |\n|---|\n| 1 |\n\nEnd.' }), q = await open(`/next/issue/${i.identifier}`);
+        await press(q, 'Shift+d'); await type(q, ' One.'); await q.evaluate(() => { const el = document.activeElement; el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); }); await wait(100); await type(q, ' is it');
+        await want('a Markdown field stays when the window loses focus', async () => is(await q.locator('textarea.plain').inputValue().catch(() => null), '| a |\n|---|\n| 1 |\n\nEnd. One. is it'));
+    },
+    async undo() {
+        const i = await make('Whose undo', { description: 'Mine.' }), p = await open(`/next/issue/${i.identifier}`);
+        for (const words of ['Mine. Bob’s.', 'Mine. Bob’s. More.']) { await call('bob', 'PATCH', `/issues/${i.id}`, { description: words }); await wait(500); }
+        await press(p, 'Shift+d', 'Control+z', 'Control+z', 'Escape'); await wait(700);
+        await want('undo in a description leaves what somebody else wrote', async () => is((await get(`/issues/${i.id}`)).description, 'Mine. Bob’s. More.'));
+        await press(p, 'Shift+d'); await type(p, ' Me.'); await press(p, 'Control+z', 'Escape'); await wait(700);
+        await want('and still takes back what you wrote', async () => is((await get(`/issues/${i.id}`)).description, 'Mine. Bob’s. More.'));
+    },
+    async peek() {
+        const i = await make('Peeked at', { priority: 'urgent' }), p = await open('/next/ENG/active');
+        for (let n = 0; n < 40 && (await p.evaluate(() => window.chaotic.targets()[0])) !== i.id; n++) await press(p, 'j');
+        await press(p, 'Space', 'r'); await type(p, 'I think th'); await call('bob', 'PATCH', `/issues/${i.id}`, { status: 'backlog' }); await wait(1500); await type(p, 'is is it');
+        await want('a reply in a peek stays when its ticket leaves the list', async () => is((await text(p, '.peek .reply .prose'))?.trim(), 'I think this is it'));
+        await want('and nothing else opened', async () => is(await p.locator('.menu').count(), 0));
+    },
+    async offline() {
+        const i = await make('Old name'), p = await open(`/next/issue/${i.identifier}`); await wait(2500);
+        await p.close(); await call('bob', 'PATCH', `/issues/${i.id}`, { title: 'New name' });
+        const q = await p.context().newPage(); await q.addInitScript(() => { window.WebSocket = class extends EventTarget { constructor() { super(); setTimeout(() => this.onclose?.({ code: 1006 }), 50); } close() {} static OPEN = 1; readyState = 3; }; });
+        await q.goto(`${base}/next/issue/${i.identifier}`); await q.waitForSelector('.app');
+        await want('without a live line, what’s new comes all the same', async () => is(await q.locator('textarea.name').inputValue().catch(() => null), 'New name'));
+        await call('bob', 'PATCH', `/issues/${i.id}`, { title: 'Newer name' });
+        await want('and goes on coming', async () => is(await q.locator('textarea.name').inputValue(), 'Newer name'));
+    },
+    async twodrafts() {
+        const p = await open('/next/ENG/active'); await press(p, 'c'); await type(p, 'From tab one');
+        const q = await open('/next/ENG/active', { ctx: p.context() }); await press(q, 'c'); await wait(200);
+        await want('a second tab doesn’t take a draft that’s being written', async () => is(await q.locator('.draft textarea').first().inputValue(), ''));
+        await type(q, 'From tab two'); await press(q, 'Control+Enter'); await wait(500);
+        await p.reload(); await p.waitForSelector('.app'); await wait(1000); await press(p, 'c'); await wait(200);
+        await want('and the first is still there after a reload', async () => is(await p.locator('.draft textarea').first().inputValue(), 'From tab one'));
+        await p.close(); await q.bringToFront(); await wait(300); await q.evaluate(() => dispatchEvent(new Event('focus'))); await wait(200); await press(q, 'c'); await wait(200);
+        await want('once its tab is closed, the other goes on with it', async () => is(await q.locator('.draft textarea').first().inputValue(), 'From tab one'));
+    },
+    async full() {
+        const i = await make('No room'), p = await open(`/next/issue/${i.identifier}`);
+        await p.route('**/comments', (r) => r.request().method() === 'POST' ? r.fulfill({ status: 400, json: { detail: 'No.' } }) : r.continue());
+        await press(p, 'r'); await type(p, 'Do not lose this'); await press(p, 'Control+Enter'); await p.waitForSelector('.kept');
+        await p.evaluate(() => { let s = 'x'.repeat(1 << 20), n = 0; while (s) try { localStorage.setItem(`fill${n++}`, s); } catch { s = s.slice(s.length / 2 + 1 | 0); if (s.length < 2) break; } });
+        await p.locator('.kept button', { hasText: 'Edit' }).click(); await wait(300);
+        await want('with the browser’s storage full, Edit loses nothing', async () => /Do not lose this/.test(await text(p, '.reply .prose')) && /Do not lose this/.test(await text(p, '.kept')) || await text(p, 'body'));
+    },
+    async late() {
+        const i = await make('Closed meanwhile', { estimate: 5 }); await call('ada', 'PATCH', `/issues/${i.id}`, { status: 'in_progress' });
+        const p = await open(`/next/issue/${i.identifier}`); await press(p, 's', '5'); await p.waitForSelector('.ask'); await type(p, 'What I did');
+        await call('bob', 'PATCH', `/issues/${i.id}`, { status: 'canceled' }); await wait(600); await press(p, 'Control+Enter'); await wait(800);
+        await want('an answer isn’t filed on a ticket canceled meanwhile', async () => is((await get(`/issues/${i.id}`)).status, 'canceled'));
+        await want('and its words are kept in sight', async () => /What I did/.test(await text(p, '.kept')) || await text(p, 'body'));
+    },
     async quick() {
         const i = await make('Quick hands', { description: 'Old.' }), p = await open(`/next/issue/${i.identifier}`);
         await p.keyboard.press('r'); await type(p, 'Half a word');
@@ -124,6 +185,8 @@ const checks = {
         await want('and goes on at the end', async () => is((await text(p, '.reply .prose'))?.trim(), 'Half a word more'));
         await press(p, 'Escape'); await p.keyboard.press('Shift+d'); await type(p, ' And new.');
         await want('so does a description', async () => is((await text(p, '.description .prose'))?.trim(), 'Old. And new.'));
+        const q = await open('/next/ENG/active'); await press(q, 'j'); await q.keyboard.press('r'); await type(q, 'it is mine');
+        await want('and a reply begun from a list', async () => is((await text(q, '.reply .prose'))?.trim(), 'it is mine'));
         await press(p, 'Escape'); await p.keyboard.press('c'); await type(p, 'pas a title');
         await want('and a new issue', async () => is(await p.locator('.draft textarea').first().inputValue(), 'pas a title'));
     },
@@ -159,6 +222,13 @@ const checks = {
         await want('a comment can’t dress up as part of the page', async () => is(await p.locator('.comment .prose [class], .comment .prose textarea').count(), 0));
         const q = await open(`/next/issue/${seed.rotate}`, { who: 'alice' }); await want('approving isn’t offered to somebody who can’t', async () => is(await q.locator('.decide').count(), 0));
         const r = await fetch(`${base}/static/next/index.html`); await want('the built page can’t be framed either', async () => /frame-ancestors/.test(r.headers.get('content-security-policy') ?? ''));
+    },
+    async removed() {
+        const p = await open('/next/ENG/active', { who: 'alice' }); await wait(2500);
+        const me = await p.evaluate(() => window.chaotic.data.me);
+        await call('ada', 'DELETE', `/teams/${seed.team}/members/${me}`);
+        // The page is told, and loads itself again.
+        await wait(2500); await want('somebody removed from the team is told, and shown none of its tickets', async () => /not in a team/.test(await text(p, 'body')) || (await text(p, 'body')).slice(0, 200));
     },
 };
 for (const [name, check] of Object.entries(checks)) {

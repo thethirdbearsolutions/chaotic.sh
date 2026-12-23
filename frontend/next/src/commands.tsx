@@ -2,6 +2,7 @@
  * The one list of things you can do and the keys that do them.
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
+import { flushSync } from 'react-dom';
 import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, named, redo, signOut, toast, undo, until } from './data.ts';
 import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
@@ -122,9 +123,12 @@ export function decision(): { kind: 'approval' | 'triage'; issue: Issue } | null
     if (where().view === 'triage' && i.status === 'backlog') return { kind: 'triage', issue: i };
     return null;
 }
+/** Not a new ticket any more: somebody has started on it, say. */
+const placed = () => { const on = targets().some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
 const first = () => {
     const d = decision();
     const ids = targets();
+    if (!d && placed()) return;
     at().hold = null;
     if (d?.kind === 'approval') decide(d.issue.id, data.approvals.get(d.issue.id)![0], true, '');
     else change(ids, { status: 'todo' }, 'accepted', true);
@@ -132,6 +136,7 @@ const first = () => {
 const second = () => {
     const d = decision();
     const ids = targets();
+    if (!d && placed()) return;
     at().hold = null;
     if (d?.kind === 'approval') { const a = data.approvals.get(d.issue.id)![0]; askNow({ slot: `back:${d.issue.id}/${a.ritual_id}`, issue: d.issue.id, title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) }); }
     else change(ids, { status: 'canceled' }, 'canceled', true);
@@ -140,7 +145,9 @@ const second = () => {
 gate.ask = (issue, rites, answer) => {
     const i = data.issues.get(issue)!, next = rites.find((r) => !r.attestation);
     if (!next) { toast(`${i.identifier} is waiting for approval`, { detail: data.approvals.get(issue)?.length ? 'Approve it first: open it and press 1.' : `${rites[0].name} has been answered, and someone has to approve it.`, bad: true }); return true; }
-    const now = ask({ slot: `ask:${issue}/${next.id}`, issue, title: `${i.identifier}: ${next.name}`, hint: next.prompt, action: 'Continue', need: true, done: (note) => answer(next, note),
+    const status = i.status;
+    const over = () => { const n = data.issues.get(changes.real(issue)); return !n ? `${i.identifier} was deleted meanwhile` : n.status !== status ? `${i.identifier} was moved to ${statusName[n.status]} meanwhile` : null; };
+    const now = ask({ over, slot: `ask:${issue}/${next.id}`, issue, title: `${i.identifier}: ${next.name}`, hint: next.prompt, action: 'Continue', need: true, done: (note) => answer(next, note),
         left: (text) => toast(`${i.identifier} stays ${statusName[i.status]}`, { detail: `${next.name} has to be answered first.${text.trim() ? ' What you wrote is kept for when you try again.' : ''}` }) });
     if (!now) toast(`${i.identifier} needs an answer first`, { detail: 'You will be asked when you finish what you are writing.' });
     return true;
@@ -163,15 +170,15 @@ export const COMMANDS: Command[] = [
     prop('epic', 'Set epic…', ['mod+shift+p'], <Icon is="parent" />, pickEpic),
     prop('sprint', 'Move to sprint…', ['shift+c'], <Icon is="sprint" />, pickSprint),
     prop('kind', 'Change type…', ['shift+t'], <Icon is="kind" />, pickKind),
-    { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => !!only() && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { openIssue(targets()[0], { ids: current.ids, title: current.title }); setTimeout(() => current.reply(), 60); } } },
+    { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => !!only() && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
     { id: 'edit', title: 'Edit title', keys: ['e'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.issue h1, .issue .name'), run: () => current.editTitle() },
     { id: 'describe', title: 'Edit description', keys: ['shift+d'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.description'), run: () => { current.describe(); } },
     { id: 'copyid', title: 'Copy issue ID', keys: ['mod+.'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => data.issues.get(t)!.identifier).join(', '), 'ID') },
     { id: 'copyurl', title: 'Copy issue link', keys: ['mod+shift+c'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => `${location.origin}/next/issue/${data.issues.get(t)!.identifier}`).join('\n'), 'Link') },
     { id: 'parent', title: 'Open its epic', keys: ['mod+shift+up'], section: 'Issue', icon: <Icon is="up" />, when: () => !!only()?.parent_id, run: () => openIssue(only()!.parent_id!) },
-    { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => draft({ parent_id: only()!.id }, `new:under:${only()!.id}`) },
+    { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => { draft({ parent_id: only()!.id }, `new:under:${only()!.id}`); } },
 
-    { id: 'create', title: 'New issue', keys: ['c'], section: 'Issues', icon: <Icon is="plus" />, run: () => draft() },
+    { id: 'create', title: 'New issue', keys: ['c'], section: 'Issues', icon: <Icon is="plus" />, run: () => { draft(); } },
     { id: 'search', title: 'Search issues…', keys: ['/'], section: 'Issues', icon: <Icon is="search" />, run: search },
     { id: 'filter', title: 'Filter…', keys: ['f'], section: 'Issues', icon: <Icon is="filter" />, when: inList, run: filter },
     { id: 'unfilter', title: 'Clear filters', keys: ['shift+f'], section: 'Issues', icon: <Icon is="x" />, when: () => inList() && !!at().filters.length, run: () => { at().filters = []; changed(); } },
@@ -255,30 +262,33 @@ const DRAFTED = ['project_id', 'title', 'description', 'status', 'priority', 'is
 /** Write down the new ticket you're filling in, in a place of its own. */
 export function keepDraft() {
     const d = screen.draft;
-    if (d) drafts.set(d.slot, d.title.trim() || d.description?.trim() ? Object.fromEntries(DRAFTED.map((f) => [f, d[f]])) : null);
+    return !d || drafts.set(d.slot, d.title.trim() || d.description?.trim() ? Object.fromEntries(DRAFTED.map((f) => [f, d[f]])) : null);
 }
-/** A new ticket. `slot` is where it's kept; plain "New issue" goes on with any you had begun. */
+/** A new ticket. Answers whether it's written down. `slot` is where it's kept; plain "New issue" goes on with any you had begun. */
 export function draft(fields: Partial<Issue> = {}, slot = 'new') {
     keepDraft();
     let kept = drafts.get(slot) as Partial<Issue> | null;
-    if (!kept && slot === 'new') { const other = drafts.all().find((d) => d.slot.startsWith('new:')); if (other) { slot = other.slot; kept = drafts.get(slot) as Partial<Issue>; } }
+    if (!kept && slot === 'new') for (const d of drafts.all()) if (!kept && d.slot.startsWith('new:')) { kept = drafts.get(d.slot) as Partial<Issue> | null; if (kept) slot = d.slot; }
     if (kept && !data.projects.some((x) => x.id === kept!.project_id)) kept = { ...kept, project_id: undefined };
     const p = data.projects.find((x) => x.id === (fields.project_id ?? kept?.project_id ?? data.issues.get(fields.parent_id ?? '')?.project_id)) ?? project();
-    if (!p) return;
+    if (!p) return false;
     const w = where();
     screen.draft = { id: 'draft', slot, identifier: p.key, number: 0, title: '', description: '', status: w.view === 'active' || w.view === 'sprint' ? 'todo' : 'backlog', priority: 'no_priority', issue_type: 'task', estimate: null,
         assignee_id: w.view === 'mine' ? data.me : null, creator_id: data.me, creator_name: null, sprint_id: w.view === 'sprint' ? activeSprint(p.id)?.id ?? null : null, parent_id: w.view === 'epic' ? issueOf(w.key!)?.id ?? null : null, labels: [], created_at: '', updated_at: '', completed_at: null,
         ...kept, ...fields, project_id: p.id };
-    keepDraft();
+    const down = keepDraft();
     screen.menu = null; changed();
+    return down;
 }
 
 /** Sign out, once what you did has gone. Whatever is left is asked about first. */
 async function leave() {
     flush.forEach((f) => f());
+    const refused = data.refused;
     changes.hurry();
     const left = () => changes.status().waiting;
     if (left()) { toast('Saving what you did…', { id: 'leaving' }); await until(() => !left() || changes.status().unreached || changes.status().signedOut, 6000); dismiss('leaving'); }
+    if (data.refused > refused) return;
     const n = left() + changes.kept().length, words = drafts.all().length;
     if (!n && !words) return signOut();
     const parts = [n && `${n} ${n === 1 ? 'change is' : 'changes are'} not saved`, words && `${words} ${words === 1 ? 'thing you wrote is' : 'things you wrote are'} not sent`].filter(Boolean).join(', ');
