@@ -161,6 +161,33 @@ describe('the description', () => {
         expect(left).not.toHaveBeenCalled();
     });
 
+    it('does so on a phone too, where the column is under the title', async () => {
+        vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {} }));
+        try {
+            await viewEpic('e1', false);
+            expect($('.detail-main .detail-fold')).toBeTruthy();
+            const answer = hold();
+            row('priority').click();
+            option('urgent').click();
+            open();
+            const typing = box();
+            await answer();
+            expect(document.activeElement).toBe(typing);
+            expect(document.querySelectorAll('#epic-detail-view .detail-sidebar')).toHaveLength(1);
+            expect($('.detail-main .epic-page-progress')).toBeTruthy();
+            // A shortcut or menu opens the folded fields; a redraw keeps the focus on the fold.
+            $('#cancel-description-edit').click();
+            row('estimate').click();
+            expect($('.detail-fold').open).toBe(true);
+            document.querySelector('.inline-dropdown')?.remove();
+            $('.detail-fold > summary').focus();
+            await viewEpic('e1', false);
+            expect(document.activeElement).toBe($('.detail-fold > summary'));
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('keeps a saved text when an older change is answered after it', async () => {
         const answer = hold();
         row('priority').click();

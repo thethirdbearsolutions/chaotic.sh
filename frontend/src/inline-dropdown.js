@@ -12,6 +12,7 @@ import { getGroupByValue } from './issues-filter.js';
 import { closeAllDropdowns, registerDropdownClickOutside, setDropdownKeyHandler, showToast, showApiError, markModalDirty } from './ui.js';
 import { getStatusIcon, getPriorityIcon, renderIssueRow, renderIssues } from './issue-list.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
+import { unfoldFor } from './detail-sidebar.js';
 import { renderLabelChips } from './issue-fields.js';
 import { registerActions } from './event-delegation.js';
 import { formatEstimate, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
@@ -206,6 +207,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
     closeAllDropdowns();
 
     const btn = anchorEl || event.currentTarget;
+    unfoldFor(btn);
     const rect = btn.getBoundingClientRect();
 
     const dropdown = document.createElement('div');
