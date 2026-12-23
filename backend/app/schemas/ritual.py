@@ -183,7 +183,8 @@ class RitualCreate(BaseModel):
     claim_before_approval: bool = False
     # Let whoever looks after the ticket's part answer it, never whoever did
     # the work (CHT-2456), and what to do when nobody can: `wait` for a team
-    # admin, or `pass` with a note that nobody else looked. Ticket rituals in
+    # admin, or `pass` with a note that nobody else looked, which any ticket
+    # without an owner does too. Ticket rituals in
     # review mode only; only a person signed in to the web app can turn it on.
     owner_review: OwnerReview | None = None
     conditions: dict | None = None  # Django-style conditions e.g. {"estimate__gte": 3}

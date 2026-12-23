@@ -451,3 +451,69 @@ async def test_it_does_not_pass_when_somebody_reviews_a_piece(part, crew, passin
     await part("Post", builds=["src/inbox", "src/auth"])
     await part("Bea", **({} if confirmed else {"headers": _headers(crew["Bea"])}), reviews=["src/inbox/mail.py"])
     assert not (await attest(crew["Post"]))["approved_at"]
+
+
+@pytest_asyncio.fixture
+async def kim(db, test_team):
+    """A member who is no admin, and created Post and Bea."""
+    from app.enums import TeamRole
+    from app.oxyde_models.team import OxydeTeamMember
+
+    kim = await OxydeUser.objects.create(email="kim@example.com", hashed_password="x", name="Kim")
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=kim.id, role=TeamRole.MEMBER)
+    return kim
+
+
+async def _created_by(kim, *agents, **more):
+    await OxydeUser.objects.filter(id__in=[a.id for a in agents]).update(parent_user_id=kim.id, **more)
+
+
+async def test_nobody_answers_through_an_agent_they_created(part, crew, kim, ticket, passing, attest, decide):
+    """They can make it a key. It waits, whatever the project chose."""
+    await _created_by(kim, crew["Post"])
+    answer = await attest(kim)
+    assert not answer["approved_at"]
+    assert answer["no_owner_because"].startswith("whoever did the work created Post, and nobody else")
+    await decide(crew["Post"], status=403)
+
+
+async def test_nor_through_a_reviewer_they_created(part, crew, kim, ticket, passing, attest, decide):
+    await part("Bea", reviews=["src"])
+    await _created_by(kim, crew["Bea"])
+    await OxydeIssue.objects.filter(id=ticket.id).update(assignee_id=crew["Post"].id)
+    await OxydeIssueActivity.objects.create(
+        issue_id=ticket.id, user_id=kim.id, activity_type="updated", field_name="assignee_id",
+        old_value=kim.id, new_value=crew["Post"].id)
+    assert not (await attest(crew["Post"]))["approved_at"]
+    await decide(crew["Bea"], status=403)
+
+
+async def test_nor_names_the_owner_through_one(part, crew, kim, attest, decide, edit):
+    await part("Bea", builds=["src/web"])
+    await _created_by(kim, crew["Post"])
+    await edit(crew["Post"], owner_id=crew["Bea"].id)
+    await attest(kim)
+    await decide(crew["Bea"], status=403)
+
+
+async def test_two_agents_of_one_person_review_each_other(part, crew, kim, attest, decide):
+    await _created_by(kim, crew["Ada"], crew["Post"])
+    assert (await attest(crew["Ada"]))["asked"] == ["Post"]
+    await decide(crew["Post"])
+
+
+@pytest.mark.parametrize("why", ["an admin", "inherited it"])
+async def test_a_creator_who_changes_nothing_by_it(part, crew, kim, attest, decide, why):
+    """An admin could answer anyway; whoever inherited an agent can't make it a key."""
+    from datetime import datetime, timezone
+
+    from app.enums import TeamRole
+    from app.oxyde_models.team import OxydeTeamMember
+
+    if why == "an admin":
+        await OxydeTeamMember.objects.filter(user_id=kim.id).update(role=TeamRole.ADMIN)
+        await _created_by(kim, crew["Post"])
+    else:
+        await _created_by(kim, crew["Post"], parent_inherited_at=datetime.now(timezone.utc))
+    assert (await attest(kim))["asked"] == ["Post"]
+    await decide(crew["Post"])

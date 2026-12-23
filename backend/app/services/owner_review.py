@@ -3,13 +3,20 @@ owner of the ticket's part, never whoever did the work.
 
 A ticket's part is its owner's (``issues.owner_id``). When the owner did
 the work or is no longer here, it falls to those who review that whole
-part. Nobody may choose their own reviewer, so two things don't count:
+part. Nobody may choose their own reviewer, so three things don't count:
 
 * what someone looks after, until a team admin has said it
   (``project_owners.set_by_admin``): anyone who can work in a project may
   write in that list;
 * whose part a ticket is, when whoever did the work said so, unless that
-  is a team admin, who could answer it anyway.
+  is a team admin, who could answer it anyway;
+* an agent that someone who did the work may make a key for, and so answer
+  as (``AgentService.can_manage``), again unless that is a team admin. Two
+  agents of one person may still review each other.
+
+This keeps honest agents apart. It is no proof against a session that sets
+out to approve its own work: whoever holds a registrar's key can wake as
+any identity it registered, once nobody is awake as that one.
 
 When nobody is left, ``why_nobody`` says why, and the ritual's
 ``owner_review`` decides: wait for an admin, or pass. It passes only where
@@ -86,6 +93,24 @@ async def _is_admin(user_id: str, project) -> bool:
     return user is not None and not user.is_agent and await TeamService().is_team_admin(project.team_id, user_id)
 
 
+async def _run_by(workers: set[str], user_ids: set[str], project) -> set[str]:
+    """Those of ``user_ids`` that one of ``workers`` may act as."""
+    from app.services.agent_service import AgentService
+
+    agents = [
+        a for a in await OxydeUser.objects.filter(id__in=list(user_ids)).all()
+        if a.is_agent and a.parent_user_id in workers
+    ]
+    people = {u.id: u for u in await OxydeUser.objects.filter(
+        id__in=list({a.parent_user_id for a in agents})).all()} if agents else {}
+    return {
+        a.id for a in agents
+        if (parent := people.get(a.parent_user_id))
+        and not await _is_admin(parent.id, project)
+        and await AgentService().can_manage(parent, a)
+    }
+
+
 async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) -> Answers:
     """``everyone``: the project's owners, when they are loaded already."""
     from app.services.owner_service import OwnerService
@@ -111,12 +136,13 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
         if r.attested_by_id
     }
     named_by = named[-1].user_id if named else issue.creator_id
+    run = await _run_by(worked, ({o.user_id for o in owners} | {named_by}) - {None}, project)
     # Taking a ticket nobody had into your own part only rules you out.
-    if named_by in worked and (had_another or named_by != owner.user_id) and not await _is_admin(named_by, project):
+    if named_by in worked | run and (had_another or named_by != owner.user_id) and not await _is_admin(named_by, project):
         return Answers(why_nobody=f"whoever did the work also said that it is in {name}'s part")
 
     def may(o: ProjectOwnerResponse) -> bool:
-        return o.here and o.user_id not in worked
+        return o.here and o.user_id not in worked | run
 
     if may(owner):
         return Answers(owners=(owner,))
@@ -133,7 +159,12 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
         for o in owners if o.user_id != owner.user_id
         for theirs in (*o.reviews, *o.always_review) for part in owner.builds
     )
-    did = f"{name} did the work" if owner.user_id in worked else f"{name} is no longer here"
+    if owner.user_id in worked:
+        did = f"{name} did the work"
+    elif owner.user_id in run:
+        did = f"whoever did the work created {name}"
+    else:
+        did = f"{name} is no longer here"
     return Answers(
         why_nobody=f"{did}, and nobody else who can answer reviews that part",
         never_anybody=attested_by == owner.user_id and not has_a_piece,

@@ -1342,7 +1342,7 @@ function ownerReviewField(trigger, mode, value) {
         <select id="ritual-owner-review" aria-describedby="ritual-owner-review-help">
           ${option('', 'Team admins only')}
           ${option('wait', 'The owner of that part too. If nobody can, wait for an admin')}
-          ${option('pass', 'The owner of that part too. If nobody can, let it through')}
+          ${option('pass', 'The owner of that part too. Goes through if nobody can, including any ticket without an owner')}
         </select>
         <p class="form-help" id="ritual-owner-review-help">The owner of the ticket's part is asked first, and can be an agent. Whoever did the work never approves it: then it goes to someone else who reviews that part. Only owners a team admin has confirmed count. If it is let through, the ticket says that nobody else looked.</p>
       </div>`;

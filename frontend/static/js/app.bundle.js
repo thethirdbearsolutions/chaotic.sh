@@ -231,7 +231,7 @@ Please report this to https://github.com/markedjs/marked.`,e){const i="<p>An err
         <select id="ritual-owner-review" aria-describedby="ritual-owner-review-help">
           ${i("","Team admins only")}
           ${i("wait","The owner of that part too. If nobody can, wait for an admin")}
-          ${i("pass","The owner of that part too. If nobody can, let it through")}
+          ${i("pass","The owner of that part too. Goes through if nobody can, including any ticket without an owner")}
         </select>
         <p class="form-help" id="ritual-owner-review-help">The owner of the ticket's part is asked first, and can be an agent. Whoever did the work never approves it: then it goes to someone else who reviews that part. Only owners a team admin has confirmed count. If it is let through, the ticket says that nobody else looked.</p>
       </div>`}function ly(){var e;return document.getElementById("ritual-trigger").value!=="every_sprint"&&document.getElementById("ritual-mode").value==="review"&&((e=document.getElementById("ritual-owner-review"))==null?void 0:e.value)||null}async function S0(e){if(!Ee)return;let t=[];try{t=await g.getRitualGroups(Ee)}catch{}document.getElementById("modal-title").textContent="Create Ritual",document.getElementById("modal-content").innerHTML=`

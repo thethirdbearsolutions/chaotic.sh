@@ -350,7 +350,7 @@ def register(cli):
                           "cannot close until a human approves, and a rejection undoes the claim)")
 
         if rit.get("owner_review"):
-            nobody = {"wait": "it waits for a team admin", "pass": "it passes, noted as not looked at"}
+            nobody = {"wait": "it waits for a team admin", "pass": "it passes, noted as not looked at, and so does any ticket without an owner"}
             console.print("  Owners answer: yes (whoever looks after the ticket's part, never whoever did the work; "
                           f"when nobody can, {esc(nobody.get(rit['owner_review'], rit['owner_review']))})")
 

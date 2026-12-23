@@ -111,7 +111,7 @@ class OwnerReview(str, Enum):
     answer it and nobody can (CHT-2456). None on the ritual: only a team
     admin answers."""
     WAIT = "wait"  # for a team admin, as every review does
-    PASS = "pass"  # let it through, saying that nobody else looked
+    PASS = "pass"  # let it through, saying so; any ticket without an owner too
 
 
 class SelectionMode(str, Enum):
