@@ -995,6 +995,18 @@ describe('the roster as one home', () => {
     expect(piper.textContent).toContain('Working on CHT-1 Ship it and 1 more');
   });
 
+  it('says a sleeping owner holds its ticket, not that it works on it', async () => {
+    const roster = await api.getTeamRoster();
+    api.getTeamRoster.mockResolvedValue(roster.map(e => (e.user_id === 'a-piper' ? { ...e, asleep: true } : e)));
+    api.getTeamIssues.mockResolvedValue([
+      { identifier: 'CHT-1', title: 'Ship it', assignee_id: 'a-piper', status: 'in_progress' },
+    ]);
+    await loadPeople();
+    const row = () => document.querySelector('.person-row[data-user-id="a-piper"]');
+    expect(row().textContent).toContain('Asleep, holding CHT-1 Ship it');
+    expect(row().querySelector('.status-dot')).toBeNull();
+  });
+
   it('still shows the roster when the working-on request fails', async () => {
     api.getTeamIssues.mockRejectedValue(new Error('down'));
     await loadPeople();

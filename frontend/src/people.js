@@ -267,7 +267,10 @@ function rowSub(entry) {
     if (issues.length) {
         const [first] = issues;
         const more = issues.length > 1 ? ` and ${issues.length - 1} more` : '';
-        return `<span class="status-dot status-dot-in_progress" aria-hidden="true"></span>Working on ${escapeHtml(first.identifier)} ${escapeHtml(first.title)}${more}`;
+        const what = `${escapeHtml(first.identifier)} ${escapeHtml(first.title)}${more}`;
+        // Nobody is awake to work on what a sleeping owner holds (CHT-2379).
+        if (entry.asleep) return `Asleep, holding ${what}`;
+        return `<span class="status-dot status-dot-in_progress" aria-hidden="true"></span>Working on ${what}`;
     }
     if (entry.is_agent) {
         const owner = entry.owner_name ? `Agent of ${escapeHtml(entry.owner_name)}` : 'Agent';
@@ -315,8 +318,10 @@ function isOnProject(entry, projectId) {
     return entry.project_id === projectId || !!holders?.ids?.has(entry.user_id);
 }
 
-/** Has someone a ticket in progress (in `projectId`, if one is given)? */
+/** Has someone a ticket in progress (in `projectId`, if one is given)?
+ * Not a sleeping owner: nobody is awake as it. */
 function isWorking(entry, projectId) {
+    if (entry.asleep) return false;
     const issues = working.get(entry.user_id) || [];
     return projectId ? issues.some(i => i.project_id === projectId) : issues.length > 0;
 }
