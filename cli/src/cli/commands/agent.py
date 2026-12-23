@@ -141,9 +141,7 @@ def register(cli):
         team_id = m.get_current_team()
 
         if project:
-            project_id = m.get_current_project()
-            if not project_id:
-                raise m.no_project_error("No project selected. Run 'chaotic project use <project_id>' first.")
+            project_id = m.need_project("No project selected. Run 'chaotic project use <key>' first.")
             result = _client().create_project_agent(project_id, name, can_register=registrar)
             scope_msg = f"project-scoped (project: {project_id[:8]}...)"
         else:

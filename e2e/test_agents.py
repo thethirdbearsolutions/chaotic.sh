@@ -183,11 +183,11 @@ class TestAutomaticSessionIdentity:
         """A profile with session_identity auto and this registrar key,
         as a cloud environment sets it: through the environment (the
         registrar key and server never come from a repository's .chaotic)."""
-        from cli import config as cli_config
+        from cli import config as cli_config, scope as cli_scope
 
         monkeypatch.setattr(cli_config, "GLOBAL_CONFIG_DIR", tmp_path)
         monkeypatch.setattr(cli_config, "load_local_config", lambda: {})
-        monkeypatch.setattr(cli_config, "get_current_team", lambda: None)
+        monkeypatch.setattr(cli_scope, "get_current_team", lambda: None)
         monkeypatch.setenv("CHAOTIC_SESSION_IDENTITY", "auto")
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session_id)
         monkeypatch.setenv("CHAOTIC_API_KEY", key)
@@ -292,7 +292,7 @@ class TestRegistrarKeyViaProxyHeader:
     def test_registers_through_the_proxy_header_and_writes_as_the_session(
         self, api_client, test_team, test_project, tmp_path, monkeypatch,
     ):
-        from cli import config as cli_config
+        from cli import config as cli_config, scope as cli_scope
         from cli import session_identity
 
         registrar = api_client.create_team_agent(test_team["id"], "Cloud registrar", can_register=True)
@@ -310,7 +310,7 @@ class TestRegistrarKeyViaProxyHeader:
         monkeypatch.setattr(httpx, "Client", lambda *a, **kw: real(*a, transport=InjectingProxy(), **kw))
         monkeypatch.setattr(cli_config, "GLOBAL_CONFIG_DIR", tmp_path)
         monkeypatch.setattr(cli_config, "load_local_config", lambda: {})
-        monkeypatch.setattr(cli_config, "get_current_team", lambda: None)
+        monkeypatch.setattr(cli_scope, "get_current_team", lambda: None)
         monkeypatch.setenv("CHAOTIC_SESSION_IDENTITY", "auto")
         monkeypatch.setenv("CHAOTIC_REGISTRAR_KEY_VIA", "header")
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", self.SESSION_ID)
