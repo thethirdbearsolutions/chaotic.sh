@@ -53,7 +53,8 @@ On a route marked ``@idempotent``, sent with the header:
      did before the refusal, as it does without a key).
    * A 4xx that only says how things stand right now (408, 409, 425,
      429: the sprint is in arrears or limbo, a ritual is pending, the
-     ticket is claimed, someone already decided): not stored. The claim
+     ticket is claimed, someone already decided), or that this
+     credential's policy forbids it: not stored. The claim
      is released in the same transaction, so a resend asks again.
    * A 5xx, or anything else that raises: the write rolls back and the
      claim is released, so a resend is a fresh attempt. A wait for the
@@ -117,8 +118,10 @@ from fastapi.routing import APIRoute
 from oxyde import IntegrityError
 
 from app.auth.actor import INTERACTIVE_HEADER
+from app.auth.authorize import PolicyDenied
 from app.api.deps import CurrentPrincipal, check_sign_in_again
 from app.db.transactions import atomic, run_to_end
+from app.db.write_guard import system_work
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.db import write_queue
 
@@ -174,8 +177,11 @@ def is_idempotent(fn) -> bool:
     return bool(getattr(fn, _ATTR, False))
 
 
-def _stored(status_code: int) -> bool:
-    return status_code < status.HTTP_500_INTERNAL_SERVER_ERROR and status_code not in _NOT_STORED
+def _stored(refusal: HTTPException) -> bool:
+    """A policy's refusal is about the credential, and a key belongs to
+    the person, who may resend with another (CHT-2466)."""
+    status_code = refusal.status_code
+    return not isinstance(refusal, PolicyDenied) and status_code < status.HTTP_500_INTERNAL_SERVER_ERROR and status_code not in _NOT_STORED
 
 
 def _refusal(status_code: int, error_code: str, message: str, retry: bool = False) -> HTTPException:
@@ -271,9 +277,15 @@ def _digest(request: Request, method: str, path: str, query: str, body) -> str:
         digest.update(part.encode("utf-8"))
         digest.update(b"\0")
     digest.update(body)
+    # Nor is an answer handed to a credential that is held to less than
+    # the one that got it: for another policy, it is another request.
+    policy = request.state.principal.policy_name
+    if policy != "write":
+        digest.update(b"\0" + policy.encode("utf-8"))
     return digest.hexdigest()
 
 
+@system_work("an Idempotency-Key's own record")
 async def _take(claim: _Claim, method: str, path: str, digest: str) -> None:
     """Claim the key for this request, in a transaction of its own (step
     1 of the module docstring); or raise what the resend gets instead."""
@@ -353,6 +365,7 @@ def _still_claimed(claim: _Claim):
     )
 
 
+@system_work("an Idempotency-Key's own record")
 async def _answer(claim: _Claim, *, status_code: int, refused: bool, body: str | None,
                   headers: dict[str, str]) -> None:
     """Store the answer, inside the write's transaction, if the claim is
@@ -369,7 +382,7 @@ async def _settle_refusal(claim: _Claim, exc: HTTPException) -> None:
     """Store a refusal that says something of the request, or drop the
     claim for one that says something of the moment. Inside the write's
     transaction: what it wrote before it was refused commits with this."""
-    if _stored(exc.status_code):
+    if _stored(exc):
         await _answer(
             claim, status_code=exc.status_code, refused=True,
             body=json.dumps(jsonable_encoder(exc.detail)), headers=dict(exc.headers or {}),
@@ -379,6 +392,7 @@ async def _settle_refusal(claim: _Claim, exc: HTTPException) -> None:
         raise _ClaimLost(claim.token) from exc
 
 
+@system_work("an Idempotency-Key's own record")
 async def _release(claim: _Claim) -> bool:
     """Drop this request's claim (a resend is then a fresh attempt).
     False when it was no longer this request's."""
@@ -403,6 +417,7 @@ async def _release_now(claim: _Claim) -> None:
         logger.exception("could not release idempotency claim %s; it will go stale", claim.token)
 
 
+@system_work("old Idempotency-Key records")
 async def sweep(now: datetime | None = None) -> None:
     """Clear answers past the replay window, and delete rows past the
     tombstone's retention (and claims that old)."""

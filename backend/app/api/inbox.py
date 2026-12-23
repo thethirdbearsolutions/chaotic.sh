@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from datetime import datetime, timedelta, timezone
 
 from app.auth.access import Access, is_registrar, reads, scopes_permit, writes
+from app.auth.authorize import authorize
 from app.api.paging import MAX_PAGE_NUMBER
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import CurrentPrincipal, CurrentUser, confined_project_id
@@ -498,6 +499,7 @@ async def reply_to_inbox_entry(
             },
         )
 
+    await authorize("inbox.update")  # it archives the entry; the comment asks for itself
     content = await inbox_service.reply_text(entry, reply_in.note.strip())
     if entry.issue_id:
         comment = await comment_on_issue(entry.issue_id, IssueCommentCreate(content=content), current_user)

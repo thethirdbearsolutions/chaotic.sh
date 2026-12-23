@@ -879,15 +879,18 @@ export function createChanges(o: Options) {
     /** Older pages' changes are all in: start sending. */
     function begin_() { begun = true; pump(); }
 
+    /** Send what is being held back so that you could take it back. From here on you can't. */
+    function hurry() { const now = Date.now(); for (const c of log) if (c.due > now) c.due = now; keep(); pump(); }
+
     const status = () => {
         const sent = log.filter((c) => c.state !== 'refused' && c.due <= Date.now());
-        return { waiting: sent.length, since: sent.length ? Math.min(...sent.map((c) => Math.max(c.made, c.due))) : null, unreached, signedOut, kept: kept().length };
+        return { waiting: sent.length, held: log.filter((c) => c.state !== 'refused').length - sent.length, since: sent.length ? Math.min(...sent.map((c) => Math.max(c.made, c.due))) : null, unreached, signedOut, kept: kept().length };
     };
     /** A truth and view for this kind of thing. Read them; never write. */
     const of = <T>(kind: string) => ({ view: view[kind] as ReadonlyMap<string, T>, truth: truth[kind] as ReadonlyMap<string, T> });
     /** Is any of it still on its way? */
     const pending = (kind: string, ref: string) => (byThing.get(name(kind, real(ref))) ?? []).some((c) => c.state !== 'refused');
 
-    return { of, ask, take, takeAll, lose, act, undo, redo, kept, group, retry, discard, resume, leaving, adopt, begin: begin_, status, pending, real };
+    return { of, ask, take, takeAll, lose, act, undo, redo, kept, group, retry, discard, resume, leaving, adopt, begin: begin_, hurry, status, pending, real };
 }
 export type Changes = ReturnType<typeof createChanges>;

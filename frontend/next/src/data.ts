@@ -1,0 +1,586 @@
+/**
+ * The one place that holds data, and every way a screen may change it.
+ *
+ * Everything a screen shows is read from memory here, so nothing waits for
+ * the network. Changes go through `changes.ts`, which shows them at once and
+ * sees to it that none is lost: what follows only says what each kind of
+ * thing is, where it lives on the server, and how to put what happened.
+ */
+import { useSyncExternalStore } from 'react';
+import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
+import { createDrafts, type Drafts } from './drafts.ts';
+import { createOutbox } from './outbox.ts';
+import { api, stillMe, token } from './server.ts';
+import type { Activity, Approval, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
+
+export { Refusal, api, token };
+
+// ---- telling React ----------------------------------------------------------
+let version = 0;
+const listeners = new Set<() => void>();
+/** Something on the screen is different. */
+export function changed() { version++; listeners.forEach((l) => l()); }
+export const useData = () => useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => version);
+/** The data itself is different, so what was worked out from it no longer holds. */
+function learned() { derived.clear(); changed(); }
+
+const derived = new Map<string, unknown>();
+/** Something worked out from the data, kept until the data changes. */
+export function derive<T>(key: string, make: () => T): T {
+    if (!derived.has(key)) derived.set(key, make());
+    return derived.get(key) as T;
+}
+function groupBy<T>(all: Iterable<T>, key: (x: T) => string | null) {
+    const by = new Map<string, T[]>();
+    for (const x of all) { const k = key(x); if (k) (by.get(k) ?? by.set(k, []).get(k)!).push(x); }
+    return by;
+}
+
+// ---- what each kind of thing is ------------------------------------------------
+/** What the server can't take back waits this long, so that you can. */
+const HOLD = 10_000;
+const orNull = (e: unknown) => { if (e instanceof Refusal && e.status === 404) return null; throw e; };
+const wrote = (what: { user_id?: string | null; user_name?: string | null; author_id?: string | null; author_name?: string | null }) => {
+    const id = what.user_id ?? what.author_id;
+    return id === data.me ? 'you, somewhere else' : data.people.get(id ?? '')?.name ?? what.user_name ?? what.author_name ?? 'somebody';
+};
+/** Every one of them: the route gives the first hundred unless asked for more, and the oldest first. */
+const commentsOf = (ref: string) => `/issues/${ref}/comments?limit=1000000`;
+const newest = <T extends { created_at: string }>(all: T[]) => all.sort((a, b) => b.created_at.localeCompare(a.created_at));
+const history = async (ref: string) => newest(await api<Activity[]>('GET', `/issues/${ref}/activities?limit=200`));
+
+const issue: Kind<Issue> = {
+    once: true,
+    words: ['title', 'description'],
+    get: (i, f) => (f === 'label_ids' ? i.labels.map((l) => l.id) : (i as any)[f]),
+    put(i, { label_ids, ...rest }) {
+        const now: Issue = { ...i, ...rest };
+        if (label_ids) now.labels = (label_ids as string[]).map((id) => i.labels.find((l) => l.id === id) ?? data.labels.find((l) => l.id === id)!).filter(Boolean);
+        if (rest.status === 'done' && i.status !== 'done') now.completed_at = new Date().toISOString();
+        return now;
+    },
+    draft: (ref, { label_ids, ...fields }) => issue.put!({
+        id: ref, identifier: 'New', number: Infinity, title: '', description: null, status: 'backlog', priority: 'no_priority', issue_type: 'task', estimate: null, assignee_id: null,
+        creator_id: data.me, creator_name: null, sprint_id: null, parent_id: null, labels: [], created_at: now(), updated_at: now(), completed_at: null, project_id: '',
+    }, { ...fields, label_ids: label_ids ?? [] }),
+    twin: (i, body) => i.creator_id === data.me && i.project_id === body.project_id && i.title === body.title,
+    read: (ref) => api<Issue>('GET', `/issues/${ref}`).catch(orNull),
+    async send(c, { label_ids, ...body }) {
+        const at = `/issues/${c.ref}`;
+        if (c.does === 'drop') return api('DELETE', at);
+        if (c.does === 'make') {
+            const { project_id, ...fields } = body;
+            return api('POST', `/projects/${project_id}/issues`, { ...fields, label_ids }, { key: c.key });
+        }
+        let answer: Issue | null = null;
+        // One label at a time: sending the whole list would wipe one that somebody else has just added.
+        const { add, drop } = (label_ids ?? { add: [], drop: [] }) as Moved;
+        for (const id of add) answer = await api('POST', `${at}/labels`, { label_id: id });
+        for (const id of drop) answer = await api('DELETE', `${at}/labels/${id}`);
+        if (!Object.keys(body).length) return answer;
+        const patch = (fields: Fields, key: string) => api<Issue>('PATCH', at, fields, { key });
+        return patch(body, c.key).catch(async (e) => {
+            // Taking back your own hand-over, before they have started. The server wants it put down first.
+            if (!(c.undoes && e instanceof Refusal && e.code === 'already_claimed')) throw e;
+            const acts = await history(c.ref), since = acts.slice(0, acts.findIndex((a) => a.field_name === 'assignee_id' && a.user_id === data.me) + 1);
+            if (!since.length || since.some((a) => a.user_id !== data.me)) throw e;
+            await patch({ assignee_id: null }, `${c.key}-down`);
+            return patch(body, `${c.key}-up`);
+        });
+    },
+    async touched(ref) {
+        const [acts, said] = await Promise.all([history(ref), api<Comment[]>('GET', commentsOf(ref))]).catch((e) => (orNull(e), [[], []] as [Activity[], Comment[]]));
+        const other = acts.find((a) => a.user_id !== data.me) ?? said.find((c) => c.author_id !== data.me);
+        return other ? wrote(other) : null;
+    },
+    async by(ref, field) {
+        const last = (await history(ref)).find((a) => a.field_name === field);
+        return last ? wrote(last) : null;
+    },
+};
+const comment: Kind<Comment> = {
+    // The server has no way to ask for one comment, and nobody else can work on yours.
+    once: true, read: null, touched: null, words: ['content'],
+    draft: (ref, body) => ({ id: ref, issue_id: '', content: '', ...body, author_id: data.me, author_name: null, created_at: now(), unsent: true }),
+    twin: (c, body) => c.author_id === data.me && c.issue_id === body.issue_id && c.content.trim() === (body.content as string).trim(),
+    async send(c, { issue_id, content }) {
+        const at = `/issues/${issue_id}/comments`;
+        if (c.does === 'drop') return api('DELETE', `${at}/${c.ref}`);
+        const sent = await api<Comment & { warnings?: string[] }>('POST', at, { content }, { key: c.key });
+        if (sent.warnings?.length) toast('Your comment is posted, but not everybody was told', { detail: sent.warnings.join(' ') });
+        return sent;
+    },
+};
+/** Somebody's answer to work that waits for approval. */
+const decision: Kind<Decision> = {
+    once: true, read: null, touched: null, words: ['note'], hold: HOLD,
+    async send(c, { verdict, note }) {
+        const [on, ritual] = c.ref.split('/');
+        await api('POST', `/rituals/${ritual}/${verdict}/${on}`, note ? { note } : {}, { key: c.key });
+        later(`decided${on}`, async () => { await load.needs(); await loadThread(on); });
+        return null;
+    },
+};
+/** What a ritual wants to hear before a ticket may move. */
+const answer: Kind = {
+    once: true, read: null, touched: null, words: ['note'], hold: 0,
+    async send(c, { ritual_id, issue_id, mode, note }) {
+        await api('POST', `/rituals/${ritual_id}/${mode === 'gate' ? 'complete-issue' : 'attest-issue'}/${issue_id}`, { note }, { key: c.key });
+        refresh('needs');
+        return null;
+    },
+};
+const entry: Kind<Entry> = {
+    once: true, read: null, touched: null, hold: (to) => ('archived_at' in to ? HOLD : 0),
+    send: (c, body) => api('POST', `/inbox/${c.ref}/${body.archived_at ? 'archive' : 'read'}`, undefined, { key: c.key }),
+};
+const over = (s: Sprint) => !!s.closing || s.limbo || s.status === 'completed';
+const sprint: Kind<Sprint> = {
+    once: true, touched: null, hold: HOLD,
+    get: (s, f) => (f === 'closing' ? over(s) : (s as any)[f]),
+    read: (ref) => api<Sprint>('GET', `/sprints/${ref}`).catch(orNull),
+    async send(c) { const s = await api<Sprint>('POST', `/sprints/${c.ref}/close`, undefined, { key: c.key }); refresh('sprints', 'issues'); return s; },
+};
+const now = () => new Date().toISOString();
+
+let outbox: ReturnType<typeof createOutbox> | undefined;
+export const changes = createChanges({
+    kinds: { issue, comment, decision, answer, entry, sprint },
+    changed: learned, news,
+    save: (log, closing) => void outbox?.save(log, closing), taken: () => outbox?.taken() ?? null,
+    // Every kind here that can be looked at is one the server tells us about.
+    wait: true, live: () => data.live,
+});
+const views = {
+    issue: changes.of<Issue>('issue'), comment: changes.of<Comment>('comment'), decision: changes.of<Decision>('decision'),
+    entry: changes.of<Entry>('entry'), sprint: changes.of<Sprint>('sprint'),
+};
+
+// ---- the data ---------------------------------------------------------------
+export const data = {
+    ready: false, live: false, signedOut: false, /** How many changes the server has turned down. */ refused: 0,
+    /** Goes up each time everything has been asked for again. */
+    caught: 0, /** Threads that could not be loaded. */ unread: new Set<string>(), me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
+    projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
+    blockers: new Map<string, string[]>(), activity: new Map<string, Activity[]>(), relations: new Map<string, Relation[]>(),
+    issues: views.issue.view,
+    get byKey() { return derive('byKey', () => new Map([...views.issue.view.values()].map((i) => [i.identifier, i.id]))); },
+    get sprints() { return derive('sprints', () => [...views.sprint.view.values()]); },
+    get comments() { return derive('comments', () => groupBy(views.comment.view.values(), (c) => c.issue_id)); },
+    /** Work waiting for your answer. One you have answered is gone from here at once. */
+    get approvals() { return derive('approvals', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at && data.decides), (d) => d.issue_id)); },
+    /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
+    get decides() { const i = data.people.get(data.me); return !!i && !i.is_agent && (i.role === 'owner' || i.role === 'admin'); },
+    get inbox() {
+        return derive('inbox', () => [...views.entry.view.values()].filter((e) => !e.archived_at
+            && !(['review_requested', 'gate_pending'].includes(e.kind) && views.decision.view.get(`${e.issue_id}/${e.ritual_id}`)?.verdict)));
+    },
+};
+
+export const activeSprint = (project: string) => data.sprints.find((s) => s.project_id === project && s.status === 'active');
+/** By its key, or by the name it had before the server gave it one. */
+export const issueOf = (key: string) => data.issues.get(data.byKey.get(key) ?? changes.real(key));
+export const childrenOf = (id: string) => derive('children', () => groupBy(data.issues.values(), (i) => i.parent_id)).get(id) ?? [];
+export const isOpen = (i: Issue) => i.status !== 'done' && i.status !== 'canceled';
+export const openBlockers = (id: string) => (data.blockers.get(id) ?? []).filter((b) => { const i = data.issues.get(b); return i && isOpen(i); });
+export const isNew = (id: string) => id.startsWith('new:');
+
+// ---- asking the server ------------------------------------------------------------
+const load = {
+    async issues() {
+        const asked = changes.ask();
+        changes.takeAll('issue', await api<Issue[]>('GET', `/issues?team_id=${data.team.id}&limit=20000`), asked, () => true);
+    },
+    async people() { data.people = new Map((await api<Person[]>('GET', `/teams/${data.team.id}/roster`)).map((p) => [p.user_id, p])); },
+    async labels() { data.labels = (await api<Label[]>('GET', `/teams/${data.team.id}/labels?limit=1000`)).sort((a, b) => a.name.localeCompare(b.name)); },
+    /** The inbox and what waits for approval, together: an entry goes when its question has been answered. */
+    async needs() {
+        const asked = changes.ask();
+        const [entries, waiting] = await Promise.all([
+            api<Entry[]>('GET', `/inbox?team_id=${data.team.id}&limit=200`),
+            Promise.all(data.projects.map((p) => api<{ issue_id: string; pending_approvals: Approval[] }[]>('GET', `/rituals/pending-approvals?project_id=${p.id}`))),
+        ]);
+        changes.takeAll('entry', entries, asked, () => true);
+        changes.takeAll('decision', waiting.flat().flatMap((w) => w.pending_approvals.map((a) => ({ ...a, id: `${w.issue_id}/${a.ritual_id}`, issue_id: w.issue_id, verdict: null, note: null }))), asked, () => true);
+    },
+    async sprints() {
+        const asked = changes.ask();
+        changes.takeAll('sprint', (await Promise.all(data.projects.map((p) => api<Sprint[]>('GET', `/projects/${p.id}/sprints`)))).flat(), asked, () => true);
+    },
+    async blockers() {
+        const q = await api<{ issues: Issue[] }>('GET', `/teams/${data.team.id}/issues/query?limit=500&where=${encodeURIComponent('status!=done,canceled blocked_by!=')}`);
+        const pairs = await Promise.all(q.issues.map(async (i) => {
+            const rel = await api<Relation[]>('GET', `/issues/${i.id}/relations`);
+            return [i.id, rel.filter((r) => r.relation_type === 'blocked_by').map((r) => (r.issue_id === i.id ? r.related_issue_id : r.issue_id))] as const;
+        }));
+        data.blockers = new Map(pairs);
+    },
+    /** The newest words in the team, so the inbox can quote them without asking. */
+    async talk() {
+        const asked = changes.ask();
+        for (const c of (await api<Comment[]>('GET', `/issues/comments?team_id=${data.team.id}&limit=200`)).reverse()) changes.take('comment', c, asked);
+    },
+};
+type Loads = keyof typeof load;
+const soon = new Map<string, number>();
+function later(key: string, run: () => Promise<unknown>, ms = 150) {
+    clearTimeout(soon.get(key));
+    // Asked again until it's answered: nothing else would say that what's shown is old.
+    soon.set(key, window.setTimeout(() => run().then(learned, (e) => { unheard(e); if (!(e instanceof Refusal && e.status >= 400 && e.status < 500)) later(key, run, Math.min(30000, Math.max(1000, ms * 2))); }), ms));
+}
+/** Did a question go unanswered because we're signed out? */
+function unheard(e: unknown) { if (e instanceof Refusal && e.status === 401) { data.signedOut = true; changed(); } }
+const refresh = (...parts: Loads[]) => parts.forEach((p) => later(p, load[p]));
+
+/** One issue's thread: comments, history, relations. */
+export async function loadThread(id: string) {
+    if (isNew(id)) return;
+    try { await threadOf(id); } catch (e) { data.unread.add(id); unheard(e); changed(); throw e; }
+}
+async function threadOf(id: string) {
+    const asked = changes.ask();
+    const [comments, activity, relations] = await Promise.all([
+        api<Comment[]>('GET', commentsOf(id)), api<Activity[]>('GET', `/issues/${id}/activities?limit=200`), api<Relation[]>('GET', `/issues/${id}/relations`),
+    ]);
+    changes.takeAll('comment', comments, asked, (c: Comment) => c.issue_id === id);
+    data.activity.set(id, activity.sort((a, b) => a.created_at.localeCompare(b.created_at)));
+    data.relations.set(id, relations);
+    data.unread.delete(id);
+    learned();
+}
+
+const LAST = 'chaotic_next_me';
+export async function start() {
+    try { data.me = (await api<{ id: string }>('GET', '/auth/me')).id; localStorage.setItem(LAST, data.me); } catch (e) {
+        // No server: open on what was here last time, and send what is done when it's back.
+        if (!(e instanceof Refusal && e.status === 0 && localStorage.getItem(LAST))) throw e;
+        data.me = localStorage.getItem(LAST)!;
+    }
+    const full = () => toast('This browser has no room left', { detail: 'What you do now is lost if you close this tab before it’s saved.', bad: true, id: 'full' });
+    outbox = createOutbox(data.me, { full });
+    drafts = createDrafts(data.me, { full });
+    await drafts.look();
+    const kept = await shelf.read(data.me);
+    const chosen = localStorage.getItem('chaotic_next_team');
+    if (kept && (!chosen || kept.data.team.id === chosen)) {
+        Object.assign(data, kept.data);
+        for (const [kind, things] of Object.entries(kept.things)) for (const t of things as unknown[]) changes.take(kind, t);
+        await outbox.take(changes.adopt); changes.begin();
+        data.ready = true; learned();
+        return void connect();
+    }
+    // The first visit has nothing to show yet, so it waits, and says so if it can't.
+    await findTeam();
+    // The line first: what happens while the lists load is then heard, not missed.
+    connect();
+    await until(() => data.caught > 0 || data.signedOut, 4000);
+    if (!data.caught) await catchUp();
+    await outbox.take(changes.adopt); changes.begin();
+    data.ready = true; learned();
+    const was = left();
+    if (was) toast(`You are no longer in ${was}`, { detail: `This is ${data.team.name}.`, bad: true });
+}
+/** Wait for something on this page to come true, but not for ever. */
+export const until = (yes: () => boolean, ms: number) => new Promise<boolean>((ok) => {
+    const over = (is: boolean) => { listeners.delete(look); clearTimeout(t); ok(is); }, look = () => { if (yes()) over(true); }, t = setTimeout(() => over(yes()), ms);
+    listeners.add(look); look();
+});
+const askTeams = async () => { data.teams = await api<{ id: string; name: string }[]>('GET', '/teams'); };
+/** Which team to show: the one you chose, or the first. */
+async function findTeam() {
+    await askTeams();
+    const team = data.teams.find((t) => t.id === (localStorage.getItem('chaotic_next_team') ?? data.team.id)) ?? data.teams[0];
+    if (!team) { const was = left(); throw new Refusal(was ? `You are no longer in ${was}, and you are not in a team besides it.` : 'You are not in a team yet. Make one in the current app first.', 404); }
+    data.team = { id: team.id, name: team.name };
+}
+async function catchUp() {
+    data.projects = await api<Project[]>('GET', `/teams/${data.team.id}/projects`);
+    await Promise.all([load.issues(), load.people(), load.labels(), load.needs(), load.sprints(), load.talk()]);
+    data.caught++;
+    learned();
+    load.blockers().then(learned, () => {});
+    later('keep', () => shelf.write(data.me, {
+        things: Object.fromEntries(Object.entries(views).map(([kind, v]) => [kind, [...v.truth.values()]])),
+        data: { team: data.team, projects: data.projects, people: data.people, labels: data.labels },
+    }), 1500);
+}
+
+/** Yesterday's copy, so the next visit opens on something true enough. */
+const shelf = {
+    open: () => new Promise<IDBObjectStore>((ok, no) => {
+        const r = indexedDB.open('chaotic-next', 2);
+        r.onupgradeneeded = () => { if (r.result.objectStoreNames.contains('kept')) r.result.deleteObjectStore('kept'); r.result.createObjectStore('kept'); };
+        r.onsuccess = () => ok(r.result.transaction('kept', 'readwrite').objectStore('kept'));
+        r.onerror = () => no(r.error);
+    }),
+    read: (key: string) => shelf.open().then((s) => new Promise<any>((ok) => { const r = s.get(key); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); })).catch(() => null),
+    write: (key: string, value: unknown) => shelf.open().then((s) => { s.put(value, key); }).catch(() => {}),
+};
+
+// ---- live -------------------------------------------------------------------
+let tries = 0, line: WebSocket | undefined, calling = 0;
+const wait = () => Math.min(30000, 500 * 2 ** ++tries) * (0.5 + Math.random() / 2);
+/**
+ * Open the line, then ask for everything: in that order, nothing that happens
+ * meanwhile is missed. `live` means both have worked. If the asking fails, the
+ * line stays open and we ask again. If the line can't be opened, we ask all
+ * the same, each time we try it: what's shown is then a little old, not
+ * yesterday's.
+ */
+function connect() {
+    clearTimeout(calling);
+    const ws = line = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?team_id=${data.team.id}`, ['chaotic', `chaotic.bearer.${token.get()}`]);
+    const catching = async () => {
+        const mine = () => ws === line && !data.signedOut, open = ws.readyState === WebSocket.OPEN;
+        try {
+            // Not in that team any more: what this browser kept of it goes too.
+            if (!open || !data.teams.length) await askTeams();
+            if (!data.teams.some((t) => t.id === data.team.id)) return void leaveTeam();
+            if (!mine()) return;
+            await catchUp();
+            if (!mine()) return;
+            changes.resume();
+            if (ws.readyState === WebSocket.OPEN) { tries = 0; data.live = true; changed(); return; }
+        } catch (e) { unheard(e); }
+        // If the line has closed meanwhile, its closing has already seen to the next try.
+        if (mine() && open && ws.readyState === WebSocket.OPEN) calling = window.setTimeout(catching, wait());
+        else if (mine() && !open) calling = window.setTimeout(connect, wait());
+    };
+    let opened = false;
+    ws.onopen = () => { opened = true; void catching(); };
+    ws.onmessage = (m) => hear(JSON.parse(m.data));
+    // Neither open nor refused: some proxies just say nothing.
+    const slow = setTimeout(() => { if (ws.readyState === WebSocket.CONNECTING) ws.close(); }, 5000);
+    ws.onclose = (e) => {
+        clearTimeout(slow);
+        if (ws !== line) return;
+        clearTimeout(calling);
+        data.live = false; changed();
+        // It worked and broke off: open it again. Refused, or told to go: ask why, and for what's new.
+        if (opened && e.code !== 4001 && e.code !== 4003) calling = window.setTimeout(connect, wait()); else void catching();
+    };
+}
+/** The team this page was in until a moment ago, told once it has loaded again. */
+const LEFT = 'chaotic_next_left', left = () => { const was = sessionStorage.getItem(LEFT); sessionStorage.removeItem(LEFT); return was; };
+async function leaveTeam() {
+    flush.forEach((f) => f());
+    // What another tab has chosen meanwhile stays chosen.
+    if (localStorage.getItem('chaotic_next_team') === data.team.id) localStorage.removeItem('chaotic_next_team');
+    sessionStorage.setItem(LEFT, data.team.name);
+    await shelf.write(data.me, null);
+    location.reload();
+}
+/** The line may be back, or somebody has signed in again: don't wait for the next try. */
+export function reconnect() {
+    data.signedOut = false;
+    changes.resume();
+    if (!data.ready || (data.live && line?.readyState === WebSocket.OPEN)) return;
+    const old = line;
+    line = undefined; old?.close();
+    connect();
+}
+function hear(m: { type: string; entity: string; data: any }) {
+    const { type, entity, data: d } = m;
+    if (entity === 'issue') {
+        if (type === 'deleted') { const was = data.issues.get(d.id); if (was) gone.set(d.id, was.identifier); changes.lose('issue', d.id); }
+        else if (d.identifier && d.title && 'description' in d) changes.take('issue', { ...views.issue.truth.get(d.id), ...d });
+        else if (d.id) later(`issue${d.id}`, async () => { const asked = changes.ask(), i = await issue.read!(d.id); if (i) changes.take('issue', i, asked); });
+        if (type === 'updated') refresh('sprints', 'needs');
+    } else if (entity === 'comment' && d.issue_id) {
+        later(`thread${d.issue_id}`, () => loadThread(d.issue_id));
+    } else if (entity === 'activity' && d.issue_id) {
+        if (data.activity.has(d.issue_id)) later(`thread${d.issue_id}`, () => loadThread(d.issue_id));
+        refresh('needs');
+    } else if (entity === 'relation') refresh('blockers');
+    else if (entity === 'inbox') refresh('needs');
+    else if (entity === 'sprint') refresh('sprints');
+    else if (entity === 'label') refresh('labels');
+    else if (entity === 'ritual' || entity === 'attestation') refresh('needs');
+}
+
+// ---- a page that goes ------------------------------------------------------------
+/** Whoever has words that aren't a change yet puts how to save them here. */
+export const flush = new Set<() => void>();
+addEventListener('visibilitychange', () => { if (document.hidden) flush.forEach((f) => f()); });
+addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); drafts?.closing(true); });
+// About to be used: whose words may it go on with?
+addEventListener('focus', () => void drafts?.look());
+// Brought back whole by the Back button.
+addEventListener('pageshow', (e) => { if (!e.persisted) return; drafts?.closing(false); reconnect(); });
+// Somebody signed in or out in another tab, or in today's app. Is it still you?
+addEventListener('storage', async (e) => {
+    if (e.key !== 'chaotic_token' || !data.me || !token.changed()) return;
+    if (!token.get()) { data.signedOut = true; return changed(); }
+    // Unreachable: this page sends nothing until it knows, and asks to be signed in.
+    const still = await stillMe(data.me).catch(() => null);
+    if (still) reconnect(); else if (still === false) location.reload(); else { data.signedOut = true; changed(); }
+});
+/** Leave nothing of yours in this browser. */
+export async function signOut() {
+    flush.clear();
+    drafts.clear();
+    await outbox?.clear();
+    localStorage.removeItem(LAST);
+    await shelf.write(data.me, null);
+    token.set(''); location.assign('/next');
+}
+/** Nobody is signed in: no copy of anybody's tickets stays here. What they were writing does, for them alone. */
+export const forget = () => shelf.open().then((s) => { s.clear(); }).catch(() => {});
+addEventListener('online', reconnect);
+
+/** What is being written, letter by letter, until it's sent. */
+export let drafts: Drafts;
+/** The words for one ticket: a reply, or why you send it back. They know its name, should it be deleted. */
+const onTicket = (id: string) => ({ team: data.team.id, name: nameOf(id) });
+export const write = (slot: string, id: string, text: string) => drafts.set(slot, text, onTicket(id));
+export const reply = { get: (id: string) => (drafts.get(`reply:${id}`) as string | null) ?? '', set: (id: string, text: string) => write(`reply:${id}`, id, text) };
+/** A ticket got its number, and what was being written on it goes along. */
+export function renamed(from: string, to: string) { for (const d of drafts.all()) if (d.slot.endsWith(`:${from}`)) drafts.move(d.slot, d.slot.replace(from, to)); }
+/** Words that nothing else on the page would show: their ticket has gone, say. `open` is the slot being written in now. */
+export function strays(open?: string) {
+    if (!data.caught) return [];
+    return drafts.all().flatMap((d) => {
+        const at = d.slot.indexOf(':'), what = d.slot.slice(0, at), id = d.slot.slice(at + 1).split('/')[0];
+        if (!['reply', 'back', 'ask'].includes(what) || !d.about || d.slot === open) return [];
+        const title = `${what === 'reply' ? 'Your reply on' : 'What you wrote about'} ${d.about.name}`;
+        const lone = (why: string) => [{ slot: d.slot, what: title, why, text: String(d.value), at: d.at }];
+        if (d.about.team !== data.team.id) return !data.teams.length || data.teams.some((t) => t.id === d.about!.team) ? [] : lone('You are not in that team any more.');
+        const now = changes.real(id);
+        if (now !== id) renamed(id, now);
+        const i = data.issues.get(now), rite = d.slot.split('/')[1];
+        // Still something you can go back to, or are writing in now.
+        const useful = !!i && (what === 'reply' || (what === 'back' ? !!data.approvals.get(now)?.some((a) => a.ritual_id === rite) : isOpen(i)));
+        // What you did a moment ago isn't settled yet.
+        if (useful || changes.pending('issue', now) || (rite && changes.pending('decision', `${now}/${rite}`))) return [];
+        return lone(!i ? 'The ticket isn’t here any more.' : what === 'back' ? 'It has been decided since.' : 'The ticket has been closed since.');
+    });
+}
+
+// ---- saying what happened ----------------------------------------------------
+export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean }
+export const toasts: Toast[] = [];
+const fading = new Map<string, number>();
+export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
+    const t: Toast = { id: String(Math.random()), text, ...more };
+    // One piece of news at a time; a refusal stays until it has been read.
+    for (const old of [...toasts]) if (old.id === t.id || !old.bad) toasts.splice(toasts.indexOf(old), 1);
+    toasts.push(t); changed();
+    clearTimeout(fading.get(t.id));
+    fading.set(t.id, window.setTimeout(() => dismiss(t.id), t.bad ? 9000 : 5000));
+    return t.id;
+}
+export function dismiss(id: string) { fading.delete(id); const at = toasts.findIndex((t) => t.id === id); if (at >= 0) { toasts.splice(at, 1); changed(); } }
+
+const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s);
+/** What a deleted ticket was called. */
+const gone = new Map<string, string>();
+export const nameOf = (id: string) => { const i = data.issues.get(changes.real(id)) ?? views.issue.truth.get(changes.real(id)); return !i ? gone.get(id) ?? 'an issue' : isNew(i.id) ? `“${short(i.title)}”` : i.identifier; };
+export const named = (ids: string[]) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} issues`);
+/** The server names people by their ids. */
+const readable = (s: string) => s.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.people.get(id)?.name ?? 'someone');
+const FIELD: Record<string, string> = { assignee_id: 'assignee', sprint_id: 'sprint', parent_id: 'epic', issue_type: 'type', label_ids: 'labels' };
+/** What a change was about, in a few words. */
+export function about(c: Change): { what: string; issue: string | null; text: string } {
+    const of = c.kind === 'issue' ? c.ref : c.kind === 'decision' ? c.ref.split('/')[0] : (c.to.issue_id as string | undefined) ?? null;
+    const on = of ? nameOf(of) : '', s = (f: string) => (typeof c.to[f] === 'string' ? c.to[f] as string : '');
+    switch (c.kind) {
+        case 'issue': return c.does === 'make' ? { what: `New issue “${short(s('title'))}”`, issue: null, text: s('description') }
+            : { what: c.does === 'drop' ? `Deleting ${on}` : `The ${Object.keys(c.to).map((f) => FIELD[f] ?? f).join(' and ')} of ${on}`, issue: of, text: s('description') || s('title') };
+        case 'comment': return { what: c.does === 'drop' ? `Taking back your comment on ${on}` : `Your comment on ${on}`, issue: of, text: s('content') };
+        case 'decision': return { what: `Your decision on ${on}`, issue: of, text: s('note') };
+        case 'answer': return { what: `Your answer on ${on} for ${s('ritual')}`, issue: of, text: s('note') };
+        case 'entry': return { what: 'Putting it away', issue: null, text: '' };
+        default: return { what: 'Closing the sprint', issue: null, text: '' };
+    }
+}
+function whyNot(l: Left): string {
+    const { what } = about(l.change), why = readable(l.why ?? '');
+    if (l.reason === 'refused') return why;
+    if (l.reason === 'final') return `${what} had already gone out, and can’t be taken back.`;
+    if (l.reason === 'elsewhere') return `${what} is being saved by another open page.`;
+    if (l.reason === 'gone') return `${what}: it isn’t there any more.`;
+    if (!l.fields?.length) return `${l.by ?? 'Somebody'} has worked on it since, so it stays.`;
+    return `${what} was changed by ${l.by ?? 'somebody else'} since, so it stays as they left it.`;
+}
+/** Told by `changes` when a step was undone, or when part of one didn't happen. */
+function news(step: Step) {
+    if (step.turn !== 'undid') data.refused += step.left.filter((l) => l.reason === 'refused').length;
+    if (step.left.length && step.left.every((l) => l.reason === 'elsewhere')) return void toast('This page was away for a while, so another open one is saving what was waiting here', { id: 'elsewhere' });
+    const { left, turn, label } = step, more = [...new Set(left.map(whyNot))];
+    const detail = [...more.slice(0, 2), ...(more.length > 2 ? [`And ${more.length - 2} more.`] : [])].join(' ') || undefined;
+    const held = left.find((l) => l.code === 'ticket_rituals_pending');
+    if (held && turn !== 'undid' && left.length === 1) dismiss(step.id);
+    if (held && turn !== 'undid' && left.length === 1 && gate.ask?.(held.change.ref, (held.detail as any)?.pending_rituals ?? [], (rite, note) => {
+        const issue_id = held.change.ref, on = `issue:${issue_id}`;
+        act(label, [{ kind: 'answer', make: { issue_id, ritual_id: rite.id, ritual: rite.name, mode: rite.approval_mode, note }, line: on }, { kind: 'issue', ref: issue_id, set: held.change.to }]);
+    })) return;
+    if (turn === 'undid' || turn === 'redid') {
+        const none = !step.changes.length;
+        const part = left.length > 0;
+        // What it was comes first: “Undone: moved to Canceled” reads as if it had just been canceled.
+        toast(`${label}: ${none ? (turn === 'undid' ? 'could not undo' : 'could not do again') : turn === 'undid' ? (part ? 'only partly undone' : 'undone') : part ? 'only partly done again' : 'done again'}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
+        return;
+    }
+    // The list of what isn't saved says it already, and stays.
+    if (left.every((l) => l.kept)) return dismiss(step.id);
+    const kept = left.some((l) => l.kept), n = left.length, whole = n > 1 && n >= step.changes.length + n;
+    const first = about(left[0].change).what;
+    toast(n > 1 ? (whole ? `Not saved: ${label}` : `${n} of ${step.changes.length + n} were not saved: ${label}`) : `${first} was not saved`, { id: step.id, bad: true, detail: `${detail ?? ''}${kept ? ' What you wrote is kept.' : ''}`.trim() });
+}
+
+// ---- changing things --------------------------------------------------------
+/** Do it, as one step with one undo. `say`: put up a line about it. */
+function act(label: string, parts: Part[], say = true, detail?: string) {
+    const step = changes.act(label, parts);
+    if (!step) return null;
+    // An Undo button only ever means the last thing you did.
+    for (const old of toasts.filter((t) => t.undo)) dismiss(old.id);
+    if (say) toast(label, { id: step.id, undo: true, detail });
+    return step;
+}
+export function undo() { if (!changes.undo()) toast('Nothing to undo'); }
+export function redo() { if (!changes.redo()) toast('Nothing to redo'); }
+
+/** Set by the screen: how to ask for the words a ritual wants before a ticket may move. */
+export interface Rite { id: string; name: string; prompt: string; approval_mode: string; attestation: unknown }
+export const gate = { ask: null as null | ((issue: string, rites: Rite[], answer: (rite: Rite, note: string) => void) => boolean) };
+
+/** Change one issue or many. `say` puts up a toast; many always do, and so does closing one, which takes it off the list. `was`: what somebody was looking at as they wrote. */
+export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false, was?: Patch) {
+    const parts: Part[] = [];
+    for (const id of ids) {
+        const i = data.issues.get(changes.real(id));
+        if (i) parts.push({ kind: 'issue', ref: i.id, set: typeof make === 'function' ? make(i) : make, was });
+        // Somebody deleted it while you were writing. It can't be saved, but the words are kept.
+        else if (was && typeof make !== 'function') parts.push({ kind: 'issue', ref: changes.real(id), set: make, was });
+    }
+    const moves = parts.filter((p) => 'set' in p && data.issues.has(p.ref) && Object.entries(p.set).some(([f, v]) => JSON.stringify(v) !== JSON.stringify(issue.get!(data.issues.get(p.ref)!, f))));
+    return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1 || moves.some((p) => 'set' in p && ['done', 'canceled'].includes(p.set.status as string)));
+}
+
+export function create(project: string, fields: Patch & { title: string }) {
+    const label = `“${short(fields.title)}” created`, step = act(label, [{ kind: 'issue', make: { ...fields, project_id: project } }])!;
+    // Its number comes from the server, a moment later.
+    const early = step.changes[0]?.ref;
+    void step.settled.then(() => { const id = step.changes[0]?.ref; if (early && id && id !== early) renamed(early, id); const t = toasts.find((x) => x.id === step.id && x.text === label); if (t && id && !isNew(id)) { t.text = `${nameOf(id)} created`; t.detail = fields.title; changed(); } });
+    return step;
+}
+
+/** Answer on an issue; hand it back to whoever gave it to you, and put away what asked. One key, one undo. */
+export function answerOn(id: string, content: string, back: string | null, asked: Entry[]) {
+    const line = `issue:${id}`, label = `${nameOf(id)} ${back ? `answered and handed back to ${data.people.get(back)?.name ?? 'them'}` : asked.length ? 'answered' : 'commented on'}`;
+    return act(label, [
+        { kind: 'comment', make: { issue_id: id, content }, line },
+        ...(back ? [{ kind: 'issue', ref: id, set: { assignee_id: back } }] : []),
+        ...asked.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() }, line })),
+    ]);
+}
+export function decide(id: string, a: Approval, yes: boolean, note: string) {
+    const verdict = !yes ? 'reject-issue' : a.approval_mode === 'gate' ? 'complete-issue' : 'approve-issue';
+    act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null } }]);
+}
+export const archive = (entries: Entry[], label: string) => act(label, entries.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() } })));
+export function markRead(entries: Entry[]) {
+    changes.act('read', entries.filter((e) => !e.read_at).map((e) => ({ kind: 'entry', ref: e.id, set: { read_at: now() } })), { forget: true });
+}
+export const closeSprint = (s: Sprint) => act(`${s.name} closed`, [{ kind: 'sprint', ref: s.id, set: { closing: true } }]);

@@ -1,5 +1,6 @@
 """Authentication API routes."""
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from app.db.write_guard import system_work
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
 from app.auth.actor import get_current_actor
@@ -74,7 +75,8 @@ async def signup(user_in: UserCreate, request: Request) -> UserResponse:
     holders = await user_service.find_by_email_ignoring_case(user_in.email)
     try:
         if not holders:
-            user = await user_service.create(user_in)
+            with system_work("signing up: nobody to ask about yet"):
+                user = await user_service.create(user_in)
         elif not EmailService().is_configured():
             # Nothing can prove the mailbox, so nothing is replaced.
             raise EmailTakenError(user_in.email)
