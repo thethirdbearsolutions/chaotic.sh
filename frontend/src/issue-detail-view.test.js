@@ -2364,12 +2364,12 @@ describe('issue-detail-view', () => {
             api.getIssue.mockClear();
             const pending = viewIssueByPath('TEST-1');
             shown().innerHTML = 'the document';
-            history.pushState(null, '', '/document/d-1');
+            History.prototype.pushState.call(history, null, '', '/document/d-1');
             reply();
             expect(await pending).toBe(false);
             expect(api.getIssue).not.toHaveBeenCalled();
             expect(shown().textContent).toBe('the document');
-            history.replaceState(null, '', before);
+            History.prototype.replaceState.call(history, null, '', before);
         });
 
         it('does not repeat an odd address back as a name', async () => {
