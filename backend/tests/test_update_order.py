@@ -1,7 +1,7 @@
 """What `IssueService.update` writes, in which order, and what it sends
 only once that is saved (CHT-2535). A log has every write, commit and
-send, and what a transaction locks and reads before its first write: the
-checks nobody may overtake. Reads outside a transaction are not in it."""
+send, and what a transaction locks and reads before it writes the ticket:
+the checks nobody may overtake. Reads outside a transaction are not in it."""
 import re
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -36,11 +36,12 @@ class Order(Writes):
 
     def __init__(self):
         super().__init__(at=0, how=Exception)
-        self.checking = False  # in a transaction that has written nothing yet
+        self.checking = False  # in a transaction, the ticket not written yet
 
     def next(self, what):
         super().next(what)
-        self.checking = what == "begin" or self.checking and what.startswith(("lock", "read"))
+        ends = what == "commit" or what.lower().startswith("update issues")
+        self.checking = what == "begin" or self.checking and not ends
 
     def statement(self, ir):
         before = self.seen
@@ -122,6 +123,9 @@ async def test_a_close_that_files_the_ticket_and_empties_its_epic(world):
         "begin",
         "lock",
         "update ticket_limbo",
+        "read issues",
+        "read issues",
+        "read ritual_attestations",
         "update issues: completed_at, parent_id, status, updated_at",
         "insert issue_activities STATUS_CHANGED",
         "insert issue_activities UPDATED",
@@ -145,6 +149,7 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "begin",
         "lock",
         "update ticket_limbo",
+        "read issues",
         "update issues: assignee_id",
         "update issues: assignee_id, claimed_at, description, lease_expires_at, parent_id, status, title, updated_at",
         "delete issue_labels",
@@ -178,6 +183,7 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "read team_members",
         "read inbox_entries",
         "insert inbox_entries CHILDREN_CLOSED",
+        "read inbox_entries",
         "commit",
         "send inbox created",
     ]
@@ -267,6 +273,7 @@ async def test_moving_the_last_open_ticket_to_another_parent(world):
         "read team_members",
         "read inbox_entries",
         "insert inbox_entries CHILDREN_CLOSED",
+        "read inbox_entries",
         "commit",
         "send inbox created",
     ]
