@@ -1,12 +1,15 @@
-"""What may be started now: the one place for the rules of ready.
+"""What may be started now: the one place for a project's rules of ready.
 
-They are said twice here, side by side. ``list_ready_issues`` asks them
-of every ticket at once, in SQL; ``refuse_not_ready`` asks them of the
-one ticket somebody starts, and says which rule refused it. A project
-sets two of them: labels that keep a ticket from being started
-(CHT-2150), and whether only todo is ready (CHT-2357, CHT-2452). The
-list leaves out more than a start refuses: epics and blocked tickets
-aren't offered, but whoever names one can start it.
+A project sets two: labels that keep a ticket from being started
+(CHT-2150), and whether only todo is ready (CHT-2357, CHT-2452). They are
+said twice here, side by side. ``list_ready_issues`` asks them of every
+ticket at once, in SQL; ``refuse_not_ready`` asks them of the one ticket
+somebody starts, and says which rule refused it.
+
+Otherwise the two differ on purpose. The list leaves out epics, blocked
+tickets, those in review and, unless asked, assigned ones, all of which
+can be started by name. And a ticket it offers can still be refused: by a
+full or waiting sprint, a ritual, or a missing estimate or assignee.
 """
 from __future__ import annotations
 

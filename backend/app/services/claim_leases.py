@@ -1,7 +1,7 @@
 """Claims that ran out. An agent holds a ticket under a lease; when it
-passes, the next read of the ticket puts it back to todo, still assigned
-(CHT-1246, CHT-2009). Nothing runs on a clock: every read that could
-show a stale claim calls this first."""
+passes, the ticket goes back to todo, still assigned unless its owner can
+no longer hold it (CHT-1246, CHT-2009). Nothing runs on a clock: the
+reads that would show a stale claim release it first."""
 from __future__ import annotations
 
 import logging
@@ -25,7 +25,7 @@ async def release_expired_leases(
     """Lazily auto-release issues whose claim lease has expired (CHT-1246).
 
     No cron: this is called inline at the top of every read path that
-    could otherwise surface a stale claim -- list_ready_issues below,
+    could otherwise surface a stale claim -- list_ready_issues in ready_rules,
     plus get_by_id/the identifier lookup/list_issues/team-activity-feed
     callers in api/issues.py -- same lazy, on-read, loud shape as
     RitualService._cleanup_orphaned_ticket_limbo's orphan cleanup.

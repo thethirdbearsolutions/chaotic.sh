@@ -227,7 +227,6 @@ async def test_ready_requires_team_access(client, auth_headers2, test_team, db):
 
 @pytest.mark.asyncio
 async def test_list_ready_issues_service_requires_scope(db):
-    service = IssueService()
     with pytest.raises(ValueError):
         await ready_rules.list_ready_issues()
 
@@ -332,7 +331,6 @@ async def test_third_party_assign_to_in_progress_grants_no_lease(client, auth_he
 
 @pytest.mark.asyncio
 async def test_release_expired_lease_reverts_and_logs_activity(db, test_project, test_issue, test_user):
-    service = IssueService()
     test_issue.status = IssueStatus.IN_PROGRESS
     test_issue.assignee_id = test_user.id
     test_issue.lease_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
@@ -366,7 +364,6 @@ async def test_release_expired_leases_team_scoped(db, test_team, test_project, t
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
     )
 
-    service = IssueService()
     released = await claim_leases.release_expired_leases(team_id=test_team.id)
 
     assert {i.id for i in released} == {expired.id}
@@ -404,7 +401,6 @@ async def test_no_lease_issue_is_untouched(db, test_project, test_user):
 
 @pytest.mark.asyncio
 async def test_release_expired_leases_service_requires_scope(db):
-    service = IssueService()
     with pytest.raises(ValueError):
         await claim_leases.release_expired_leases()
 
@@ -482,7 +478,6 @@ async def test_ready_query_shows_issue_after_lease_expires_same_call(client, aut
 
 @pytest.mark.asyncio
 async def test_release_lease_if_expired_returns_same_object_when_not_expired(db, test_project, test_user):
-    service = IssueService()
     issue = await _make_issue(
         test_project, test_user, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id,
         lease_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
@@ -493,7 +488,6 @@ async def test_release_lease_if_expired_returns_same_object_when_not_expired(db,
 
 @pytest.mark.asyncio
 async def test_release_lease_if_expired_handles_none():
-    service = IssueService()
     assert await claim_leases.release_lease_if_expired(None) is None
 
 
@@ -808,7 +802,6 @@ async def test_assignee_scoped_list_releases_expired_lease(client, auth_headers,
 async def test_release_sweep_is_bounded_by_scan_limit(db, test_project, test_user):
     """scan_limit caps the work done on any one read; the remainder
     drains on the next read instead of stalling this one."""
-    service = IssueService()
     past = datetime.now(timezone.utc) - timedelta(minutes=1)
     for _ in range(3):
         await _make_issue(

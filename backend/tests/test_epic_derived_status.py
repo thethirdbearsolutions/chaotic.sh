@@ -5,8 +5,9 @@ child is in progress, in review or done; todo when any child is todo; else
 backlog. It never closes itself. Setting its status by hand pins it;
 `status_follows_children: true` unpins it.
 """
-from app.services import claim_leases
 import pytest
+
+from app.services import claim_leases
 
 
 async def _create(client, headers, project_id, **fields):

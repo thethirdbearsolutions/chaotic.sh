@@ -1,5 +1,5 @@
-"""What a refused change to a ticket raises. The API turns each into an
-answer; services raise them without importing one another."""
+"""A claim or close refused because the ticket lacks something its project
+asks for first. They import nothing, so any service can raise them."""
 from __future__ import annotations
 
 
