@@ -138,7 +138,7 @@ async def delete_template(template_id: str, current_user: CurrentUser):
 
 
 @router.post("/templates/{template_id}/apply", response_model=TemplateApplyReport)
-@writes("project.configure", "ritual.configure")
+@writes("project.configure", "ritual.configure", "sprint.modify")
 async def apply_template(
     template_id: str,
     apply_in: TemplateApplyRequest,

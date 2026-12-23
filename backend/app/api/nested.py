@@ -332,7 +332,7 @@ async def list_project_sprints(
 
 
 @router.post("/projects/{project_id}/rituals", response_model=RitualResponse, status_code=status.HTTP_201_CREATED)
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def create_project_ritual(
     project_id: str, ritual_in: RitualCreate, current_user: CurrentUser,
     by_person: PersonSignedIn,

@@ -31,14 +31,16 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, status
 
 from app.auth.access import Access, access_of, actions_of
-from app.auth.actor import ActorContext, get_current_actor
 from app.auth.field_actions import Need
 from app.auth.policy import Decision, EffectivePolicy, PolicyContext, PolicyRuleError
+
+if TYPE_CHECKING:  # it imports the services, which import this
+    from app.auth.actor import ActorContext
 
 # Allowed whatever the policy says: giving up authority never widens it,
 # and a read-only token must be able to sign out (CHT-1439, Q1).
@@ -82,6 +84,8 @@ def _denied(decision: Decision, effective: EffectivePolicy) -> PolicyDenied:
 
 
 def _actor() -> ActorContext:
+    from app.auth.actor import get_current_actor
+
     actor = get_current_actor()
     if actor is None:
         raise NoActorContext("authorize() was called outside a request: nobody is recorded as acting")
@@ -220,3 +224,18 @@ async def authorize(needs: str | Need | Iterable[Need], subject: Any = None, *, 
         actor.ledger.actions.add(need.action)
     # A write that changes nothing was still asked about.
     actor.ledger.asked = True
+
+
+async def authorize_consequence(needs: str | Need | Iterable[Need], subject: Any) -> None:
+    """``authorize``, for what a write sets off further in: the close or
+    claim that the last answer to a ritual lets through, or the sprint that
+    moves on. Only the service knows, so it asks, inside the transaction
+    that saves the answer: a no undoes the whole request.
+
+    The route has asked about the write itself first, and that fails with
+    no actor. So none here is the server's own work, which has no
+    credential to ask about."""
+    from app.auth.actor import get_current_actor
+
+    if get_current_actor() is not None:
+        await authorize(needs, subject)
