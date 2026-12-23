@@ -42,9 +42,7 @@ WHERE_DESC = (
 # The one HTTP-only parameter. Present on a tool's schema only when the
 # bound backend's Capabilities.team_param is True (registry.bind).
 TEAM_FIELD_DESC = (
-    "Team id, key, or name (only needed to disambiguate when this API "
-    "key's user has access to more than one team). Defaults to this API "
-    "key's only accessible team, if there's exactly one."
+    "Team id, key, or name. Only needed when this key can see several teams."
 )
 
 
