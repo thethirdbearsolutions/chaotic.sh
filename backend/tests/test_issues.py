@@ -1,6 +1,7 @@
 """Tests for issue endpoints."""
 import pytest
 import pytest_asyncio
+from app.services import issue_lists
 from app.services import issue_relations
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
@@ -931,14 +932,14 @@ async def test_apply_sort_random(db, test_project, test_user):
     service = IssueService()
 
     # Test random sort returns all issues (shuffled)
-    issues = await service.list_by_project(test_project.id, sort_by="random")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="random")
     assert len(issues) == 5
 
     # Test other sorts return all issues
-    issues = await service.list_by_project(test_project.id, sort_by="created", order="asc")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="created", order="asc")
     assert len(issues) == 5
 
-    issues = await service.list_by_project(test_project.id, sort_by="priority", order="desc")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="priority", order="desc")
     assert len(issues) == 5
 
 
@@ -1119,17 +1120,17 @@ async def test_list_by_project_with_filters(db, test_project, test_user):
     service = IssueService()
 
     # Test status filter
-    issues = await service.list_by_project(test_project.id, statuses=[IssueStatus.TODO])
+    issues = await issue_lists.list_issues(project_id=test_project.id, statuses=[IssueStatus.TODO])
     assert len(issues) == 1
     assert issues[0].identifier == f"{test_project.key}-201"
 
     # Test priority filter
-    issues = await service.list_by_project(test_project.id, priorities=[IssuePriority.LOW])
+    issues = await issue_lists.list_issues(project_id=test_project.id, priorities=[IssuePriority.LOW])
     assert len(issues) == 1
     assert issues[0].identifier == f"{test_project.key}-202"
 
     # Test sort by priority
-    issues = await service.list_by_project(test_project.id, sort_by="priority", order="asc")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="priority", order="asc")
     assert len(issues) >= 3
 
 
@@ -1526,7 +1527,7 @@ async def test_unified_list_issues_service_requires_scope(db):
     service = IssueService()
 
     with pytest.raises(ValueError, match="Must provide either project_id or team_id"):
-        await service.list_issues()
+        await issue_lists.list_issues()
 
 
 @pytest.mark.asyncio

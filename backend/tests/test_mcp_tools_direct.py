@@ -2163,7 +2163,7 @@ class TestCompactListing:
     async def test_python_sorted_keys_probe_by_offset(self, test_project):
         """priority/status are re-sorted in Python after SQL LIMIT; the page
         must be the same rows as before the truncation probe existed."""
-        from app.services.issue_service import _SORT_PYTHON_KEYS
+        from app.services.issue_lists import _SORT_PYTHON_KEYS
         assert set(tools.OFFSET_PROBE_SORT_KEYS) == set(_SORT_PYTHON_KEYS), (
             "OFFSET_PROBE_SORT_KEYS must name exactly the service's Python-sorted keys"
         )
