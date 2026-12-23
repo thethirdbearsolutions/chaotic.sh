@@ -5,7 +5,7 @@ from urllib.parse import quote
 import click
 from rich.markdown import Markdown
 from rich.panel import Panel
-from ..output import Fail, yes_option
+from ..output import yes_option
 from ..markup import Table, esc, markup
 
 from ..principals import principal_markup
@@ -30,40 +30,6 @@ def markdown_link_text(title) -> str:
 def _main():
     """Late-bind to cli.main for test mock compatibility."""
     return sys.modules['cli.main']
-
-
-# The CLI's own code (cli/README.md), not the server's: the server says
-# only "Project not found" (CHT-1976).
-STALE_CURRENT_PROJECT = "stale_current_project"
-
-
-def _stale_current_project(m, team_id: str):
-    """Say why the current project was not found and what to do, then
-    exit 1 (CHT-1976): the server answers a project of another team with
-    404 "Project not found", and the profile's current project is most
-    likely another team's. Under ``--json``, one error object with the
-    CLI's ``error_code``, as `require_project` emits ``no_project``."""
-    try:
-        team = _client().get_team(team_id)
-        team_name = (team.get("key") or team.get("name")) if isinstance(team, dict) else None
-    except Exception:  # only the wording depends on it
-        team_name = None
-    where = f"in team {team_name}" if team_name else "in the current team"
-    message = (
-        f"Project not found {where}: your current project may belong to another team. "
-        "Run `chaotic project use <key>` to pick one of this team's projects, "
-        "`chaotic team use <team>` to switch to the project's team, or pass --project or --all."
-    )
-    raise Fail(message, STALE_CURRENT_PROJECT)
-
-
-def _is_project_not_found(e) -> bool:
-    """The 404 the project filter answers, not another one the listing
-    can give (a sprint deleted since it was resolved: "Sprint not found")."""
-    if getattr(e, "status_code", None) != 404:
-        return False
-    detail = getattr(e, "detail", None)
-    return (detail if isinstance(detail, str) else str(e)) == "Project not found"
 
 
 def register(cli):
@@ -104,17 +70,9 @@ def register(cli):
                 console.print("[yellow]Warning: --sprint ignored (no project context)[/yellow]")
 
         if project_id:
-            try:
-                documents = _client().get_documents(
-                    m.get_current_team(), project_id=project_id, sprint_id=sprint_id, search=search,
-                )
-            except m.APIError as e:
-                # A current project of another team answers 404 (CHT-1976).
-                # A --project is resolved in the current team, so only the
-                # profile's project gets this hint.
-                if project or not _is_project_not_found(e):
-                    raise
-                _stale_current_project(m, m.get_current_team())
+            documents = _client().get_documents(
+                m.get_current_team(), project_id=project_id, sprint_id=sprint_id, search=search,
+            )
         else:
             # Team-wide, which a project-scoped agent is refused: it lists
             # its own project instead (CHT-1949).
@@ -170,7 +128,7 @@ def register(cli):
             project_id = m.resolve_project_id(project)
         elif not is_global:
             # Default to current project if set
-            project_id = m.get_current_project()
+            project_id = m.current_or_keys_project()
 
         if sprint:
             proj = project_id or m.get_current_project()
@@ -448,7 +406,8 @@ def register(cli):
         elif is_global:
             data["project_id"] = None
         if sprint:
-            proj = m.get_current_project()
+            # A --project names whose sprint it is.
+            proj = data.get("project_id") or m.get_current_project()
             if proj:
                 data["sprint_id"] = m.resolve_sprint_id(sprint, proj)
             else:

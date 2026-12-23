@@ -40,3 +40,4 @@ What we rejected and why. The most useful section for future readers.
 * [ADR-0008](0008-api-key-principal-and-holder.md): An API key names its principal and its holder (CHT-1537)
 * [ADR-0009](0009-one-module-rotates-sprints.md): One module closes, holds and rotates sprints (CHT-1409)
 * [ADR-0010](0010-rest-error-envelope.md): Every API error carries the MCP envelope, beside `detail` (CHT-2475)
+* [ADR-0011](0011-one-module-for-a-waiting-move.md): One module keeps a start or a close that waits on somebody (CHT-2540)

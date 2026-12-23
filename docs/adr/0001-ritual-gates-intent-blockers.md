@@ -80,7 +80,7 @@ Lifecycle:
 
 * **Exclusive intent lock per `(issue, type)`** is enforced at the DB
   layer (partial UNIQUE) and re-checked at the app layer via
-  `_enforce_exclusive_intent_lock`. Concurrent claimants race-safely
+  `waiting_move.hold`. Concurrent claimants race-safely
   via `atomic()` + `IntegrityError` recovery — the loser raises
   `IntentInFlightError` (HTTP 409) instead of corrupting the state
   machine.
@@ -109,11 +109,11 @@ Lifecycle:
 
 **Code shape:**
 
-* `RitualService._clear_ticket_limbo` takes the `OxydeRitual` object
+* `waiting_move.answered` takes the `OxydeRitual` object
   directly (callers always have it in scope) and is scoped by
   `ritual.trigger` — a CLAIM ritual's blockers only resolve under
   CLAIM intents, never CLOSE.
-* `IssueService._open_intent_with_limbo` is the single intent-open
+* `waiting_move.ask` is the single intent-open
   path; `_check_ticket_rituals` and `_check_claim_rituals` both
   delegate to it.
 * Pending rituals fall into one of three approval modes

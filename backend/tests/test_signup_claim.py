@@ -398,6 +398,7 @@ class TestReplaceable:
             ("inbox_entries", "issue_id"),
             ("inbox_entries", "document_id"),
             ("inbox_entries", "ritual_id"),
+            ("inbox_entries", "comment_id"),
             ("issue_activities", "comment_id"),
             ("issue_aliases", "project_id"),
             ("projects", "default_epic_id"),

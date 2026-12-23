@@ -564,7 +564,8 @@ class TestAttachmentsBackup:
                 unfinished = system.upgrade_journal.Unfinished("a" * 40, "b" * 40, backup, "changing", 0)
                 upgrade._leave_new_version(ServerOps.real(), unfinished, "it was used", None, "127.0.0.1")
             elif message == "rollback interrupted":
-                upgrade._start_after_interrupted_rollback(ServerOps.real(), None, "127.0.0.1", backup)
+                upgrade._start_after_interrupted_rollback(upgrade._Window(
+                    ServerOps.real(), None, "127.0.0.1", True, None, backup, [upgrade.MIGRATE]))
             else:
                 upgrade._roll_back(ServerOps.real(), "a" * 40, backup)
         [command] = re.findall(r"chaotic (system backup --restore [^'\n]*)", capsys.readouterr().out)

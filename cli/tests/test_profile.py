@@ -696,12 +696,33 @@ class TestAmbiguityUnderJson:
         assert "Multiple profiles found" in body["error"] and "claude" in body["error"]
         assert "Multiple profiles found" in result.stderr
 
+    @pytest.mark.parametrize("args", [
+        ["auth", "change-password"], ["auth", "signup", "--name", "Ada", "--email", "a@example.com"],
+        ["issue", "create", "T", "--description", "-"],
+    ])
+    def test_nothing_is_asked_for_first(self, two_profiles, monkeypatch, args):
+        """Not a password, nor the text on stdin."""
+        import click
+        from click.testing import CliRunner
+        from cli.commands import auth
+        from cli.main import cli
+
+        def ask(*a, **kw):
+            raise AssertionError("asked")
+
+        monkeypatch.setattr(click, "prompt", ask)
+        monkeypatch.setattr("click.core.prompt", ask)
+        monkeypatch.setattr(auth, "_interactive", lambda: True)
+        result = CliRunner().invoke(cli, args, input="text")
+
+        assert result.exit_code == 1 and "Multiple profiles found" in result.stderr, result.output
+
     def test_in_process_callers_get_the_exception(self, two_profiles):
         """standalone_mode=False propagates it, with its code, rather
         than a bare SystemExit."""
-        from cli.main import cli, ProfileAmbiguousError
+        from cli.main import cli, ProfileAmbiguityError
 
-        with pytest.raises(ProfileAmbiguousError) as exc:
+        with pytest.raises(ProfileAmbiguityError) as exc:
             cli.main(["auth", "whoami"], standalone_mode=False)
         assert exc.value.exit_code == 1 and exc.value.error_code == "profile_ambiguous"
 
@@ -1149,7 +1170,7 @@ class TestDefaultProfileAndHelp:
         import cli.config as config
         config.defer_profile_ambiguity_check()
         for _ in range(2):
-            with pytest.raises(config.ProfileAmbiguousError):
+            with pytest.raises(config.ProfileAmbiguityError):
                 config.get_global_config_file()
 
     def test_profile_show_default_shows_config_json(self, home):
@@ -1196,9 +1217,110 @@ class TestDefaultProfileAndHelp:
 
     def test_help_after_double_dash_is_not_help(self, home):
         from cli.main import cli
-        result = CliRunner().invoke(cli, ["issue", "list", "--", "--help"])
-        assert result.exit_code != 0
+        result = CliRunner().invoke(cli, ["issue", "view", "--", "--help"])
+        assert result.exit_code == 1
         assert "Multiple profiles found" in result.output
+
+    @pytest.mark.parametrize("args", [
+        ["issue"], ["issue", "lst"], ["issue", "list", "--bogus"], ["issue", "-h"], ["-h"], ["issue", "comment"],
+        ["issue", "list", "--", "--help"], ["await", "issues", "--bogus"], ["lst"], ["system"], ["inbox", "lst"],
+    ])
+    def test_usage_is_the_same_with_no_profile_chosen(self, home, args):
+        """CHT-2339."""
+        from cli.main import cli
+        chosen = CliRunner().invoke(cli, ["-p", "default", *args])
+        import cli.config as config
+        config.set_profile(None)
+        unchosen = CliRunner().invoke(cli, args)
+        assert (unchosen.exit_code, unchosen.output) == (chosen.exit_code, chosen.output)
+        assert "sage:" in unchosen.output
+
+    @pytest.mark.parametrize("args", [
+        [], ["inbox"], ["quota"], ["status"], ["await", "issues"], ["config", "show"], ["auth", "logout"],
+        ["auth", "set-key", "ck_x"], ["project", "use", "APP"], ["init"], ["quickstart"], ["mcp"],
+    ])
+    def test_a_command_refuses_before_its_own_code(self, home, args, monkeypatch):
+        from cli.main import cli
+        monkeypatch.setenv("CHAOTIC_API_KEY", "ck_env")
+        before = {f.name: f.read_text() for f in home.iterdir()}
+        result = CliRunner().invoke(cli, args)
+        assert result.exit_code == 1 and result.stdout == ""
+        assert result.stderr.startswith("Error: Multiple profiles found")
+        assert {f.name: f.read_text() for f in home.iterdir()} == before
+
+    @pytest.mark.parametrize("args", [["profile", "list"], ["profile", "show", "bot"]])
+    def test_managing_profiles_needs_no_choice(self, home, args):
+        from cli.main import cli
+        assert CliRunner().invoke(cli, args).exit_code == 0
+
+    def test_none_is_active_until_one_is_chosen(self, home):
+        """CHT-2335."""
+        from cli.main import cli
+        rows = json.loads(CliRunner().invoke(cli, ["profile", "list", "--json"]).stdout)
+        assert [(r["name"], r["active"]) for r in rows] == [("bot", False), ("default", False)]
+        assert "No profile is chosen" in CliRunner().invoke(cli, ["profile", "list"]).output
+        result = CliRunner().invoke(cli, ["profile", "current", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error_code"] == "profile_ambiguous"
+
+    @pytest.mark.parametrize("args,env,source", [
+        (["-p", "bot"], None, "--profile"), (["--profile", "bot"], None, "--profile"),
+        (["-p", "bot"], "default", "--profile"), ([], "bot", "CHAOTIC_PROFILE"),
+    ])
+    def test_current_says_what_chose_it(self, home, args, env, source):
+        from cli.main import cli
+        result = CliRunner(env={"CHAOTIC_PROFILE": env}).invoke(cli, [*args, "profile", "current", "--json"])
+        data = json.loads(result.stdout)
+        assert (data["name"], data["source"]) == ("bot", source)
+
+    def test_the_only_profile_is_the_active_one(self, home):
+        from cli.main import cli
+        (home / "config.json").unlink()
+        data = json.loads(CliRunner().invoke(cli, ["profile", "current", "--json"]).stdout)
+        assert (data["name"], data["source"]) == ("bot", "only_profile")
+        import cli.config as config
+        config.set_profile(None)
+        rows = json.loads(CliRunner().invoke(cli, ["profile", "list", "--json"]).stdout)
+        assert [(r["name"], r["active"]) for r in rows] == [("bot", True)]
+
+    @pytest.mark.parametrize("args,env,named", [
+        (["-p", "nope", "issue", "list"], None, "--profile nope"),
+        (["issue", "list"], "Default", "CHAOTIC_PROFILE=Default"),
+        (["-p", "nope", "profile", "current"], None, "--profile nope"),
+    ])
+    def test_a_profile_that_isnt_there(self, home, args, env, named):
+        """CHT-2336."""
+        from cli.main import cli
+        result = CliRunner(env={"CHAOTIC_PROFILE": env}).invoke(cli, [*args, "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        name = named.replace("=", " ").split()[1]
+        assert body == {
+            "error": f"Profile '{name}' not found ({named}). Available profiles: bot, default. "
+                     f"To make it, run 'chaotic profile create {name}'.",
+            "error_code": "profile_not_found",
+        }
+
+    def test_status_names_a_profile_that_isnt_there(self, home):
+        from cli.main import cli
+        result = CliRunner().invoke(cli, ["-p", "nope", "status"])
+        assert result.exit_code == 0
+        assert "Profile 'nope' not found (--profile nope)" in " ".join(result.output.split())
+        data = json.loads(CliRunner().invoke(cli, ["-p", "nope", "status", "--json"]).stdout)
+        assert (data["authenticated"], data["user_error_code"]) == (False, "profile_not_found")
+
+    def test_a_new_profile_can_still_be_logged_in_to(self, home):
+        from cli.main import cli
+        with patch("cli.main.client.get_me", return_value={"id": "u", "name": "Bo", "email": "b@x.example"}):
+            result = CliRunner().invoke(cli, ["-p", "fresh", "auth", "set-key", "ck_fresh"])
+        assert "not found" not in result.output
+        assert json.loads((home / "fresh.json").read_text())["api_key"] == "ck_fresh"
+
+    def test_a_key_in_the_environment_needs_no_profile_file(self, home, monkeypatch):
+        import cli.main as main
+        monkeypatch.setenv("CHAOTIC_API_KEY", "ck_env")
+        with patch("cli.main.client.get_me", return_value={"id": "u", "name": "Bo", "email": "b@x.example"}):
+            assert CliRunner().invoke(main.cli, ["-p", "nope", "auth", "whoami"]).exit_code == 0
 
     def test_help_with_a_profile_chosen(self, home):
         from cli.main import cli

@@ -120,6 +120,10 @@ IDEMPOTENT_ROUTES = (
     ("POST", "/rituals/{ritual_id}/complete-issue/{issue_id}"),
     ("POST", "/rituals/{ritual_id}/approve-issue/{issue_id}"),
     ("POST", "/rituals/{ritual_id}/reject-issue/{issue_id}"),
+    ("POST", "/rituals/{ritual_id}/attest"),
+    ("POST", "/rituals/{ritual_id}/attest-issue/{issue_id}"),
+    ("POST", "/sprints/{sprint_id}/close"),
+    ("POST", "/documents/{document_id}/comments"),
 )
 
 
@@ -129,9 +133,19 @@ def route_pattern(template: str) -> str:
     return "^" + re.sub(r"\\\{[^/{}]+\\\}", "[^/]+", re.escape(template)) + "$"
 
 
+REPLAYED_HEADER = "Idempotent-Replayed"
+# Routes that refuse (400) a write already done: that sprint is closed,
+# that limbo is over. A server that did not keep the first attempt's key
+# (older than CHT-2548, or it was when the first attempt came) answers a
+# resend so, and "closed already" read as "not closed" has the caller
+# close the next sprint too.
+_REFUSED_ONCE_DONE = ("/sprints/{sprint_id}/close", "/rituals/{ritual_id}/attest")
+
 _IDEMPOTENT_PATTERNS = tuple(
     (method, re.compile(route_pattern(template))) for method, template in IDEMPOTENT_ROUTES
 )
+
+_REFUSED_ONCE_DONE_PATTERNS = tuple(re.compile(route_pattern(template)) for template in _REFUSED_ONCE_DONE)
 
 # Failures where the request never reached the server: any write may be
 # sent again. (ConnectTimeout is a TimeoutException: test this first.)
@@ -337,9 +351,18 @@ class _WriteAttempts:
     def settle(self, response):
         """The final answer, or WriteOutcomeUnknown when an attempt may
         have landed and this answer does not say."""
-        if self.lost is not None and not _settles(response):
+        if self.lost is not None and not (_settles(response) and self._not_already_done(response)):
             raise self.unknown()
         return response
+
+    def _not_already_done(self, response) -> bool:
+        """False for a 400 that may only mean that the lost attempt did
+        the write (_REFUSED_ONCE_DONE); a replayed one is that attempt's
+        own answer."""
+        if response.status_code != 400 or _header(response, REPLAYED_HEADER):
+            return True
+        bare = self.path.split("?", 1)[0]
+        return not any(pattern.match(bare) for pattern in _REFUSED_ONCE_DONE_PATTERNS)
 
 
 def disposition_filename(header: str | None) -> str | None:
@@ -612,7 +635,7 @@ class Client:
         cause, so name the current team and how to change it (CHT-1283).
         """
         import os
-        from cli.config import TEAM_ENV, get_current_team
+        from cli.scope import TEAM_ENV, get_current_team
 
         # Building an error must never raise its own (PR #585 review).
         try:
@@ -629,16 +652,21 @@ class Client:
 
     @staticmethod
     def _switch_hint(detail: dict) -> str | None:
-        """The `team use` / `project use` steps that make a refused project
-        current, "" when it already is, or None when the current team or
-        project could not be read.
+        """The steps that make a refused project current, "" when it
+        already is, or None when the current team or project could not be
+        read: `team use` and `project use`, or, where a variable overrides
+        what those save, setting it (CHT-2215).
 
         Project keys are unique only within a team, and identifier lookups
         span every team the caller belongs to, so a refusal can name a
         project the current team does not hold, or holds a different
         project under the same key (CHT-1270 review).
         """
-        from cli.config import get_current_project, get_current_team
+        from cli.scope import ScopeError, get_current_project, get_current_team, variable
+
+        def step(kind, key):
+            name, set_to = variable(kind)
+            return f"`export {name}={key}`" if set_to else f"`chaotic {kind} use {key}`"
 
         # Building an error must never raise its own (CHT-2144). With
         # CHAOTIC_PROJECT set, the first read of the current project asks
@@ -651,6 +679,8 @@ class Client:
         for what, read in (("team", get_current_team), ("project", get_current_project)):
             try:
                 current.append(read())
+            except ScopeError:
+                current.append(None)  # what is chosen can't be used
             except Exception as exc:
                 logger.debug("No switch hint: reading the current %s failed: %r", what, exc)
                 return None
@@ -658,9 +688,9 @@ class Client:
         steps = []
         team_id = detail.get("team_id")
         if team_id and team_id != current_team:
-            steps.append(f"`chaotic team use {team_id}`")
+            steps.append(step("team", team_id))
         if detail.get("project_id") != current_project:
-            steps.append(f"`chaotic project use {detail['project_key']}`")
+            steps.append(step("project", detail["project_key"]))
         return " then ".join(steps)
 
     @classmethod
@@ -696,7 +726,7 @@ class Client:
                 f"If it enters limbo instead, complete project {key}'s rituals with "
                 f"`chaotic ritual pending`, with {key} as your current project."
             )
-        if "team use" in switch:
+        if "team use" in switch or "CHAOTIC_TEAM=" in switch:
             # Another team: --project KEY would resolve in the current team.
             close = f"{switch}, then `chaotic sprint close{sprint_ref}`"
         return (
@@ -1042,8 +1072,9 @@ class Client:
         return self._request("POST", f"/teams/{team_id}/projects", data)
 
     def get_projects(
-        self, team_id: str, limit: int | None = None, skip: int | None = None, *, as_configured: bool = False,
+        self, team_id: str, limit: int | None = 1000, skip: int | None = None, *, as_configured: bool = False,
     ) -> list:
+        """All of them: the server sends 100 unless asked for more (CHT-2292)."""
         path = self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit)
         return self._request("GET", path, **({"as_configured": True} if as_configured else {}))
 

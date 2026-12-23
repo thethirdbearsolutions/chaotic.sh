@@ -6,7 +6,7 @@ import pytest
 
 from app.enums import InboxEntryKind, IssueStatus, LimboType
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.services import epics
+from app.services import epics, waiting_move
 from app.services.inbox_service import InboxService
 from app.services.issue_service import IssueService
 from app.services.notices import SubIssuesDone, tell
@@ -34,7 +34,7 @@ async def _epic_with_child(client, auth_headers, test_project):
 @pytest.mark.asyncio
 async def test_intent_closing_the_last_child_tells_the_epic_owner(client, auth_headers, test_project, test_user, agent_user, db):
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     entries = await _entries(epic["id"])
     assert [e.recipient_user_id for e in entries] == [test_user.id]
     assert epic["identifier"] in entries[0].title
@@ -46,7 +46,7 @@ async def test_intent_closing_the_last_child_tells_the_epic_owner(client, auth_h
 async def test_no_entry_while_another_child_is_open(client, auth_headers, test_project, agent_user, db):
     epic, child = await _epic_with_child(client, auth_headers, test_project)
     await _create(client, auth_headers, test_project.id, title="Still open", parent_id=epic["id"])
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     assert await _entries(epic["id"]) == []
 
 
@@ -85,7 +85,7 @@ async def test_the_owner_who_approved_the_gate_is_told(client, auth_headers, tes
     """The usual case: the epic's owner approves the gate that closes its
     last child. The approve call returns no parent_prompt (review 1)."""
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, test_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, test_user.id)
     assert [e.recipient_user_id for e in await _entries(epic["id"])] == [test_user.id]
 
 
@@ -108,7 +108,7 @@ async def test_a_deactivated_assignee_falls_back_to_the_creator(client, auth_hea
     assert (await client.patch(f"/api/issues/{epic['id']}", headers=auth_headers,
                                json={"assignee_id": agent_user.id})).status_code == 200
     await OxydeUser.objects.filter(id=agent_user.id).update(is_active=False)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, None)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, None)
     assert [e.recipient_user_id for e in await _entries(epic["id"])] == [test_user.id]
 
 
@@ -117,7 +117,7 @@ async def test_someone_no_longer_in_the_team_is_not_told(client, auth_headers, t
     from app.oxyde_models.team import OxydeTeamMember
     epic, child = await _epic_with_child(client, auth_headers, test_project)
     await OxydeTeamMember.objects.filter(user_id=test_user.id, team_id=test_project.team_id).delete()
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, None)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, None)
     assert await _entries(epic["id"]) == []
 
 
@@ -125,7 +125,7 @@ async def test_someone_no_longer_in_the_team_is_not_told(client, auth_headers, t
 async def test_a_read_entry_still_counts_until_resolved(client, auth_headers, test_project, agent_user, db):
     from datetime import datetime, timezone
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     await OxydeInboxEntry.objects.filter(issue_id=epic["id"]).update(read_at=datetime.now(timezone.utc))
     await epics.notify_children_closed(epic["id"], agent_user.id, "was closed when its gate cleared")
     assert len(await _entries(epic["id"])) == 1
@@ -134,7 +134,7 @@ async def test_a_read_entry_still_counts_until_resolved(client, auth_headers, te
 @pytest.mark.asyncio
 async def test_entry_resolves_when_the_epic_is_canceled(client, auth_headers, test_project, agent_user, db):
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     assert (await client.patch(f"/api/issues/{epic['id']}", headers=auth_headers, json={"status": "canceled"})).status_code == 200
     assert await _entries(epic["id"], resolved_at=None) == []
 
@@ -158,26 +158,26 @@ async def test_assignee_is_told_rather_than_creator(client, auth_headers, agent_
     await OxydeUser.objects.filter(id=agent_user.id).update(parent_user_id=test_user.id)
     assert (await client.patch(f"/api/issues/{epic['id']}", headers=auth_headers,
                                json={"assignee_id": agent_user.id})).status_code == 200
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, None)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, None)
     assert sorted(e.recipient_user_id for e in await _entries(epic["id"])) == sorted([agent_user.id, test_user.id])
 
 
 @pytest.mark.asyncio
 async def test_one_open_entry_per_recipient(client, auth_headers, test_project, test_user, agent_user, db):
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     # Reopen and close again by intent: still one open entry.
     issue = await IssueService().get_by_id(child["id"])
     from app.schemas.issue import IssueUpdate
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.TODO), user_id=test_user.id)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     assert len(await _entries(epic["id"], resolved_at=None)) == 1
 
 
 @pytest.mark.asyncio
 async def test_entry_resolves_when_the_epic_closes(client, auth_headers, test_project, agent_user, db):
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     assert len(await _entries(epic["id"], resolved_at=None)) == 1
     assert (await client.patch(f"/api/issues/{epic['id']}", headers=auth_headers, json={"status": "done"})).status_code == 200
     assert await _entries(epic["id"], resolved_at=None) == []
@@ -186,7 +186,7 @@ async def test_entry_resolves_when_the_epic_closes(client, auth_headers, test_pr
 @pytest.mark.asyncio
 async def test_entry_resolves_when_more_work_is_added(client, auth_headers, test_project, agent_user, db):
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     assert len(await _entries(epic["id"], resolved_at=None)) == 1
     await _create(client, auth_headers, test_project.id, title="One more", parent_id=epic["id"])
     assert await _entries(epic["id"], resolved_at=None) == []
@@ -196,7 +196,7 @@ async def test_entry_resolves_when_more_work_is_added(client, auth_headers, test
 async def test_a_closed_epic_is_not_asked_about(client, auth_headers, test_project, agent_user, db):
     epic, child = await _epic_with_child(client, auth_headers, test_project)
     assert (await client.patch(f"/api/issues/{epic['id']}", headers=auth_headers, json={"status": "done"})).status_code == 200
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     assert await _entries(epic["id"]) == []
 
 
@@ -317,9 +317,9 @@ async def test_a_resolved_entry_does_not_block_a_new_one(client, auth_headers, t
     from datetime import datetime, timezone
 
     epic, child = await _epic_with_child(client, auth_headers, test_project)
-    await IssueService().apply_intent_transition(child["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     await OxydeInboxEntry.objects.filter(issue_id=epic["id"]).update(resolved_at=datetime.now(timezone.utc))
     other = await _create(client, auth_headers, test_project.id, title="Another", parent_id=epic["id"])
-    await IssueService().apply_intent_transition(other["id"], LimboType.CLOSE, agent_user.id)
+    await waiting_move.apply(other["id"], LimboType.CLOSE, agent_user.id)
     assert len(await _entries(epic["id"])) == 2
     assert len(await _entries(epic["id"], resolved_at=None)) == 1
