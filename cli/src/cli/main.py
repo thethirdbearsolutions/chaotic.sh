@@ -2,38 +2,32 @@
 """Chaotic CLI - Command-line interface for Chaotic issue tracker."""
 import functools
 import os
-import shutil
-import subprocess
 import sys
-import webbrowser
-from pathlib import Path
+import webbrowser  # noqa: F401 - `issue open` and `doc open`, through cli.main (see below)
 
 import click
 import httpx
 from rich.panel import Panel
 
 from .config import (
-    load_local_config,
-    set_token, get_token, set_api_url, get_api_url, get_web_url,
-    set_current_team, set_current_project,
-    get_api_key, set_api_key, find_local_config, get_local_config_path,
-    load_config, get_global_config_file, DEFAULT_PORT,
-    set_profile, get_effective_profile,
-    check_profile_ambiguity,
+    load_local_config, get_token, get_api_url, get_api_key, find_local_config, load_config,
+    get_global_config_file, set_profile, get_effective_profile, check_profile_ambiguity,
     defer_profile_ambiguity_check, require_profile_choice, missing_profile,
 )
 # Not used in this module, but command modules late-bind them through
 # `sys.modules['cli.main']` (and tests patch them there), so they are part
 # of this module's surface.
 from .config import (  # noqa: F401 - re-exported for late-binding command modules
-    load_global_config, save_global_config,
+    set_token, set_api_url, set_api_key, get_web_url, set_current_team, set_current_project,
+    get_local_config_path, load_global_config, save_global_config,
     get_profile, list_profiles, non_file_profiles, profile_loads, profile_source, ProfileError,
     ProfileAmbiguityError, not_a_file_error,
 )
-from .scope import get_current_team, get_current_project, default_team, default_project, need_project
+from .scope import get_current_team, need_project
 # The command modules' too, through cli.main (see above).
 from .scope import (  # noqa: F401
-    ScopedProjectGone, ScopeError, chosen_project, current_or_keys_project, key_project, resolve_project, resolve_project_id, usable_project,
+    ScopedProjectGone, ScopeError, chosen_project, current_or_keys_project, default_project, default_team,
+    get_current_project, key_project, resolve_project, resolve_project_id, usable_project,
 )
 from chaotic_mcp_tools import names
 from chaotic_mcp_tools.errors import code_for_status
