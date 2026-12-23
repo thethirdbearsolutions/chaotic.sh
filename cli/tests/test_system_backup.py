@@ -476,11 +476,13 @@ class TestCutOffHalfway:
             system.create_backup()
         assert _count(good) == 2050 and system.attachments_backup_for(good).exists()
 
-    def test_what_an_older_cli_left_of_an_archive_goes_too(self, data):
+    def test_what_an_older_cli_left_of_an_archive_goes_too(self, data, capsys):
         left = data / "attachments.backup-20260101-000000.tar.partial"
         left.write_bytes(b"half")
+        (data / "chaotic.db.backup-20260101-000000").write_bytes(b"whole")
         system.create_backup()
         assert not left.exists()
+        assert "The backup 20260101-000000 has no attachments" in capsys.readouterr().out
 
     def test_a_rename_that_fails_leaves_nothing(self, data, monkeypatch):
         real = os.replace
@@ -508,6 +510,23 @@ class TestCutOffHalfway:
         named = data / "chaotic.db.backup-before-journal"
         system.create_backup().rename(named)
         assert system.list_backups() == [named]
+
+    def test_what_sqlite_keeps_beside_a_backup_is_not_one(self, data):
+        """Another program has it open; or its own database is gone."""
+        backup = system.create_backup()
+        for name in (f"{backup.name}-wal", f"{backup.name}-shm", "chaotic.db.backup-20260101-000000-journal"):
+            (data / name).write_bytes(b"not a database")
+        assert system.list_backups() == [backup]
+
+    def test_one_that_may_still_be_being_made_is_not_called_cut_off(self, data, monkeypatch):
+        """An older CLI beside this one, waiting for the database."""
+        from click.testing import CliRunner
+
+        monkeypatch.setattr(system, "is_server_installed", lambda: True)
+        monkeypatch.setattr(system, "_upgrade_lock_taken", lambda: True)
+        (data / "chaotic.db.backup-20260101-000000").write_bytes(b"")
+        out = CliRunner().invoke(system.system, ["backup", "--list"]).output
+        assert "may still be making a backup" in out and "delete" not in out
 
     @pytest.mark.parametrize("timestamp", ["20260101-000000", "20260101-000000-journal", "latest"])
     @pytest.mark.parametrize("half_copied", [b"half", b""])

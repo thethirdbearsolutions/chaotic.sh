@@ -1949,13 +1949,14 @@ _PARTIAL_NAME = re.compile(
     rf"|attachments\.backup-{_STAMP}\.tar\.partial"  # as an older CLI called it
 )
 _MADE_BY_US = re.compile(rf"chaotic\.db\.backup-{_STAMP}")
+_SIDE_FILE = re.compile(rf"chaotic\.db\.backup-{_STAMP}-(?:journal|wal|shm)")  # SQLite's
 
 
 def _clear_partial_backups() -> None:
     """Delete what backups that were cut off halfway left behind (CHT-2397),
     best effort. None can still be being made: every command that makes
     one holds the upgrade lock."""
-    for path in DATA_DIR.iterdir():
+    for path in DATA_DIR.glob("*"):
         name = _PARTIAL_NAME.fullmatch(path.name)
         if not name:
             continue
@@ -1966,7 +1967,11 @@ def _clear_partial_backups() -> None:
                 attachments_backup_for(path.with_name(name[1])).unlink(missing_ok=True)
             path.unlink(missing_ok=True)
         except OSError:
-            pass
+            continue
+        database = path.name.removeprefix("attachments.").removesuffix(".tar.partial")
+        if path.suffix == ".partial" and path.with_name(f"chaotic.db.{database}").exists():
+            console.print(f"[yellow]The backup {esc(database.removeprefix('backup-'))} has no attachments: "
+                          "it was cut off while they were archived.[/yellow]")
 
 
 def _journal_of(backup: Path) -> Path:
@@ -1986,9 +1991,10 @@ def list_backups() -> list[Path]:
     """List all complete backups, sorted newest first."""
     if not DATA_DIR.exists():
         return []
-    left_out = {path for backup in _cut_off_backups() for path in (backup, _journal_of(backup), *_sidecars(backup))}
+    cut_off = _cut_off_backups()
     return sorted(
-        (p for p in DATA_DIR.glob("chaotic.db.backup-*") if p not in left_out),
+        (p for p in DATA_DIR.glob("chaotic.db.backup-*")
+         if p not in cut_off and not _SIDE_FILE.fullmatch(p.name)),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
@@ -5587,7 +5593,12 @@ def system_backup(list_mode, restore_timestamp):
 
     if list_mode:
         backups = list_backups()
-        for half in _cut_off_backups():
+        cut_off = _cut_off_backups()
+        if cut_off and _upgrade_lock_taken():
+            console.print("[yellow]Another `chaotic system` command is running, "
+                          "and may still be making a backup.[/yellow]")
+            cut_off = []
+        for half in cut_off:
             stamp = esc(half.name.removeprefix("chaotic.db.backup-"))
             if half.stat().st_size == 0:
                 console.print(f"[yellow]Left out: {stamp} is empty, so it was cut off. You can delete it:[/yellow]")
