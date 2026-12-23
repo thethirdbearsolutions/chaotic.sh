@@ -2017,16 +2017,28 @@ def list_backups() -> list[Path]:
 # one, which no version of `system backup --list` takes for a backup.
 _UNFINISHED_BACKUP = "chaotic.db.unfinished-backup-"
 _SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
-# A database that a restore by hand replaced (CHT-2499). Not a backup's name,
-# for older versions too: `latest` must not mean it, and it must not push a
-# backup out.
+# A database that a restore by hand (CHT-2499) or a failed upgrade (CHT-2555)
+# replaced. Not a backup's name, for older versions too: `latest` must not
+# mean it, and it must not push a backup out.
 _REPLACED = "chaotic.db.replaced-"
 
 
 def list_replaced() -> list[Path]:
-    """The databases that restores replaced, newest first."""
+    """The databases that restores and failed upgrades replaced, newest first."""
     return sorted((path for path in DATA_DIR.glob(f"{_REPLACED}*") if not path.name.endswith(_SQLITE_COMPANIONS)),
                   key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def _too_new(backup_path: Path) -> bool:
+    """A database with migrations that the installed version does not have:
+    its server refuses to start on it (CHT-2555). False if that cannot be told."""
+    try:
+        known = {path.stem for path in (SERVER_DIR / "backend" / "migrations").glob("[0-9]*.py")}
+        with contextlib.closing(sqlite3.connect(f"{backup_path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            applied = {row[0] for row in conn.execute("SELECT name FROM oxyde_migrations")}
+    except (OSError, sqlite3.Error):
+        return False
+    return bool(known and applied - known)
 
 
 def _cut_off(backup_path: Path) -> bool:
@@ -2195,6 +2207,8 @@ def _keep_database() -> Path | None:
     may be why it is being replaced, and most of it may still be readable."""
     if not DATABASE_PATH.exists() or DATABASE_PATH.stat().st_size == 0:
         return None
+    if holder := _database_lock_holder(DATABASE_PATH):
+        raise OSError(holder)  # a file being written to cannot be copied
     _clear_unfinished_backups()
     now = int(time.time())
     while os.path.lexists(kept := DATA_DIR / (_REPLACED + time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)))):
@@ -2417,7 +2431,7 @@ def _database_lock_holder(db_path: Path, timeout: float = RESTORE_LOCK_TIMEOUT) 
 
 def cleanup_old_backups(keep: int = MAX_BACKUPS):
     """Remove old backups, keeping only the most recent N, and as many of
-    the databases that restores replaced.
+    the databases that were replaced.
 
     This is best-effort cleanup - individual file deletion failures
     (permissions, file in use, etc.) are silently ignored.
@@ -4842,7 +4856,15 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         if not backups:
             console.print("[red]No backups found.[/red]")
             raise SystemExit(1)
-        backup_path = backups[0]
+        backup_path = next((b for b in backups if not _too_new(b)), None)
+        for newer in backups[:backups.index(backup_path)] if backup_path else []:
+            console.print(f"[yellow]Skipping {esc(newer.name)}: it is from a newer version, and the installed one "
+                          "cannot start on it.[/yellow]")
+        if backup_path is None:
+            console.print("[red]Every backup is from a newer version, and the installed one cannot start on them. "
+                          "Nothing was changed.[/red]")
+            console.print("'chaotic system backup --list' shows them. To put one back all the same, name it by its time.")
+            raise SystemExit(1)
     else:
         # Older versions told people to use the file's name (CHT-2445).
         name = restore_timestamp.removeprefix("chaotic.db.")
@@ -4852,6 +4874,9 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
             console.print(f"[red]Backup not found: {esc(restore_timestamp)}[/red]")
             console.print("Run 'chaotic system backup --list' to see available backups.")
             raise SystemExit(1)
+        if _too_new(backup_path):
+            console.print("[yellow]This database is from a newer version than the installed one: the server cannot start "
+                          "on it until it is upgraded to that version.[/yellow]")
 
     console.print(f"Restoring from {esc(backup_path.name)}...")
 
@@ -4860,6 +4885,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
     host = server_info.get("host", "127.0.0.1")
 
     was_running, done = False, "The database was NOT restored."
+    replaced_before = list_replaced()
     # Whoever reads this may stop reading (`| head`): then go on all the same.
     _let_output_close()
     try:
@@ -4932,6 +4958,12 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
                 console.print("[green]OK[/green]")
             else:
                 console.print("[yellow]TIMEOUT[/yellow]")
+                if not _print_service_state(server_ops.for_command(), port, host):
+                    undo = [path for path in list_replaced() if path not in replaced_before]
+                    if undo:
+                        console.print("To undo this restore: chaotic system backup --restore "
+                                      f"{esc(undo[0].name.removeprefix('chaotic.db.'))}")
+                    raise SystemExit(1)
         if attachments_failed:
             raise SystemExit(1)
     except KeyboardInterrupt:
@@ -4958,7 +4990,8 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
 
     Without options, creates a new backup.
     Use --list to see available backups.
-    Use --restore to restore from a backup. The database it replaces is
+    Use --restore to restore from a backup; 'latest' is the newest one the
+    installed version can start on. The database it replaces is
     kept, and named; if it cannot be kept, nothing is replaced unless you
     add --no-copy.
     """
@@ -4974,23 +5007,24 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
             console.print("[yellow]No backups found.[/yellow]")
             return
 
-        console.print("[bold]Available backups:[/bold]")
-        for i, backup in enumerate(backups):
+        too_new_markup = " [yellow](from a newer version: the installed one cannot start on it)[/yellow]"
+        console.print("[bold]Available backups (times are UTC):[/bold]")
+        latest = next((b for b in backups if not _too_new(b)), None)  # as --restore has it
+        for backup in backups:
             size_mb = backup.stat().st_size / (1024 * 1024)
             # Extract timestamp from filename
             timestamp = backup.name.replace("chaotic.db.backup-", "")
-            age_markup = ""
-            if i == 0:
-                age_markup = " [dim](latest)[/dim]"
+            age_markup = " [dim](latest)[/dim]" if backup == latest else too_new_markup if _too_new(backup) else ""
             archive = attachments_backup_for(backup)
             files_note = ""
             if archive.exists():
                 files_note = f", attachments {archive.stat().st_size / (1024 * 1024):.1f} MB"
             console.print(f"  {esc(timestamp)}  ({size_mb:.1f} MB{esc(files_note)}){age_markup}")
         if replaced:
-            console.print("[bold]Databases that a restore replaced:[/bold]")
+            console.print("[bold]Set aside when a restore or a failed upgrade put another one back:[/bold]")
         for path in replaced:
-            console.print(f"  {esc(path.name.removeprefix('chaotic.db.'))}  ({path.stat().st_size / (1024 * 1024):.1f} MB)")
+            age_markup = too_new_markup if _too_new(path) else ""
+            console.print(f"  {esc(path.name.removeprefix('chaotic.db.'))}  ({path.stat().st_size / (1024 * 1024):.1f} MB){age_markup}")
         return
 
     # CHT-1977: never replace the database under an upgrade's migrate, nor

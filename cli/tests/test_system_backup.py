@@ -5,6 +5,7 @@ The server runs SQLite in WAL mode. Committed transactions sit in
 server is up produced backups missing recent writes, and restoring a
 copy next to a stale WAL would replay that WAL onto the restored file.
 """
+import contextlib
 import hashlib
 import io
 import os
@@ -888,9 +889,59 @@ class TestWhatARestoreReplacesIsKept:
 
         restore()
         lines = CliRunner().invoke(system.system, ["backup", "--list"]).output.splitlines()
-        assert lines[0] == "Available backups:" and "(latest)" in lines[1]
-        assert lines[2] == "Databases that a restore replaced:"
+        assert lines[0] == "Available backups (times are UTC):" and "(latest)" in lines[1]
+        assert lines[2] == "Set aside when a restore or a failed upgrade put another one back:"
         assert self._kept()[0].name.removeprefix("chaotic.db.") in lines[3]
+
+    @pytest.fixture
+    def newer(self, restore, monkeypatch, tmp_path):
+        """A backup, the newest, with a migration the checkout does not have (CHT-2555)."""
+        migrations = tmp_path / "server" / "backend" / "migrations"
+        migrations.mkdir(parents=True)
+        for name in ("0001_first.py", "__init__.py"):
+            (migrations / name).write_text("")
+        monkeypatch.setattr(system, "SERVER_DIR", tmp_path / "server")
+
+        def applied(path, *names):
+            with contextlib.closing(sqlite3.connect(path)) as conn:
+                conn.execute("CREATE TABLE oxyde_migrations (name TEXT)")
+                conn.executemany("INSERT INTO oxyde_migrations VALUES (?)", [(name,) for name in names])
+                conn.commit()
+        path = system.create_backup()
+        applied(path, "0001_first", "0002_second")
+        applied(restore.backup, "0001_first")
+        os.utime(restore.backup, (1_000_000_000, 1_000_000_000))
+        return path
+
+    def test_latest_passes_over_one_from_a_newer_version(self, restore, newer):
+        output = restore()
+        assert f"Skipping {newer.name}" in output and _count(restore.db) == 50
+
+    def test_latest_changes_nothing_if_all_are(self, restore, newer):
+        restore.backup.unlink()
+        assert "Every backup is from a newer version" in restore(exit_code=1)
+        assert _count(restore.db) == 1 and not self._kept()
+
+    def test_one_that_is_named_is_restored_with_a_warning(self, restore, newer):
+        assert "is from a newer version" in restore(system._backup_stamp(newer))
+        assert len(self._kept()) == 1
+
+    def test_the_list_marks_them(self, restore, newer):
+        from click.testing import CliRunner
+
+        lines = CliRunner().invoke(system.system, ["backup", "--list"], env={"COLUMNS": "200"}).output.splitlines()
+        assert "from a newer version" in lines[1] and "(latest)" not in lines[1]
+        assert "(latest)" in lines[2] and "newer" not in lines[2]
+
+    def test_one_the_server_does_not_start_on_says_how_to_go_back(self, restore, monkeypatch):
+        running = iter([True])
+        monkeypatch.setattr(system, "is_service_running", lambda: next(running, False))
+        for name, answer in (("stop_service", True), ("wait_for_service_stop", True), ("start_service", True),
+                             ("health_check", False)):
+            monkeypatch.setattr(system, name, lambda *_, answer=answer, **__: answer)
+        output = restore(exit_code=1)
+        assert "Server is DOWN" in output
+        assert f"To undo this restore: chaotic system backup --restore {self._kept()[0].name.removeprefix('chaotic.db.')}" in output
 
     @pytest.fixture
     def full_disk(self, monkeypatch):

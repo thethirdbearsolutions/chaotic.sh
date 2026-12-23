@@ -147,6 +147,9 @@ def _roll_back(
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
     else:
         console.print("[yellow]Rolled back to previous version.[/yellow]")
+    if backup_path is not None and restored:
+        console.print("Your data is back as it was before the upgrade. There is nothing to restore.")
+        console.print(f"  [dim]It came from the backup {esc(backup_path)}[/dim]")
     # Until the old version answers it is not over. But if all was put back
     # before and this start did not help either, its trouble is its own, and
     # a newer version may be the cure.
@@ -204,7 +207,8 @@ def _put_database_back(ops: ServerOps, backup_path: Path, port: int | None, host
         _say_how_to_finish(None, backup_path)
         return False
     if not _keep_what_is_replaced(ops):
-        return False  # it said why, and what to do
+        _say_how_to_finish(None, backup_path)
+        return False
     try:
         restored = ops.db.restore_backup(backup_path, port=port, host=host)
     except Exception as e:  # noqa: BLE001 -- the old code must still be restarted
@@ -220,23 +224,22 @@ def _put_database_back(ops: ServerOps, backup_path: Path, port: int | None, host
 def _keep_what_is_replaced(ops: ServerOps) -> bool:
     """Before a rollback puts the backup back: if the new version may have
     taken requests, keep a copy of the database and name it. False if it
-    could not be kept: then the backup must not go back (CHT-2369)."""
+    could not be kept, which it says: then the backup must not go back (CHT-2369)."""
     entry = upgrade_journal.read()
     if not _system.DATABASE_PATH.exists() or (entry and not upgrade_journal.may_have_served(ops, entry.to_commit)):
         return True
     try:
-        kept = ops.db.create_backup(attachments=False)
-        if kept is None:
-            raise _system.BackupError("no copy was made")
+        kept = ops.db.keep_database()
         # First its name, then the mark: with the server stopped it is now
         # decided, and a kill from here on is still followed by the restore,
         # unless a server gets in between.
-        console.print(f"[yellow]The new version may have been used for a moment. The database as it was then is "
-                      f"kept in {esc(kept)}.[/yellow]")
+        if kept is not None:  # else the file is empty
+            console.print("[yellow]The new version may have been used for a moment. Its database is set aside in "
+                          f"{esc(kept)}. You need it only if something written in that moment is missing.[/yellow]")
         upgrade_journal.not_served_yet()
-    except (_system.BackupError, OSError) as e:
+    except OSError as e:
         console.print(f"[red]NOT restoring the database backup: the database as it is now could not be kept "
-                      f"({esc(e)}). Free some space and run 'chaotic system upgrade --yes' again.[/red]")
+                      f"({esc(e)}). Put that right first; if the disk is full, free some space.[/red]")
         return False
     return True
 

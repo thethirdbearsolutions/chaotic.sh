@@ -108,9 +108,12 @@ chaotic system start
   installs it at the end. The CLI that turns this on must have
   `auto-upgrade`, so the first upgrade to a version with it is by hand.
 - **Backups rotate.** Every upgrade makes one and only the newest 5 are kept,
-  those you made by hand included. The databases that a restore replaced
-  (listed apart, as `replaced-...`) are counted apart: the newest 5 of them too.
-  Copy one elsewhere to keep it.
+  those you made by hand included. The databases that a restore or a
+  failed upgrade replaced (listed apart, as `replaced-...`) are counted apart:
+  the newest 5 of them too. Copy one elsewhere to keep it.
+- **`--restore latest`** is the newest backup that the installed version can
+  start on. It is never a `replaced-...` one, and it passes over backups from a
+  newer version, which `--list` marks.
 - **It runs at low priority**, and if memory runs out it is what dies, not the
   server. Building takes about 350 MB beside the server.
 - **Environment.** The timer remembers the `PATH` of the shell that turned it
