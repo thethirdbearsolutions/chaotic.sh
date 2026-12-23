@@ -23,8 +23,12 @@
 
 package sh.chaotic.api.apis
 
+import sh.chaotic.api.models.AttachmentCreated
 import sh.chaotic.api.models.AttachmentResponse
+import sh.chaotic.api.models.AttachmentsClear
+import sh.chaotic.api.models.AttachmentsCleared
 import sh.chaotic.api.models.HTTPValidationError
+import sh.chaotic.api.models.ProjectAttachments
 
 import sh.chaotic.api.infrastructure.*
 import io.ktor.client.HttpClientConfig
@@ -41,6 +45,40 @@ import io.ktor.http.ParametersBuilder
         httpClientEngine,
         httpClientConfig,
     ) {
+
+        /**
+        * POST /api/projects/{project_id}/attachments/clear
+        * Clear Project Attachments
+        * Delete the files on tickets closed before &#x60;&#x60;closed_before&#x60;&#x60;, or, unless &#x60;&#x60;dry_run&#x60;&#x60; is false, only say what would go (CHT-2409). For a team admin, and a person: the files are other people&#39;s work, so an agent may not decide it. A file that an open ticket or a document still links to is kept. Nothing ever does this by itself.
+         * @param projectId  
+         * @param attachmentsClear  
+         * @return AttachmentsCleared
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun clearProjectAttachmentsApiProjectsProjectIdAttachmentsClearPost(projectId: kotlin.String, attachmentsClear: AttachmentsClear): HttpResponse<AttachmentsCleared> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = attachmentsClear
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/api/projects/{project_id}/attachments/clear".replace("{" + "project_id" + "}", "$projectId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
 
         /**
         * DELETE /api/attachments/{attachment_id}
@@ -145,16 +183,58 @@ import io.ktor.http.ParametersBuilder
             }
 
         /**
+        * GET /api/projects/{project_id}/attachments
+        * List Project Attachments
+        * How much of its attachment space a project uses, and its files with the ticket each is on (CHT-2409). The totals cover the whole project, whatever the filter.
+         * @param projectId  
+         * @param sort Largest first, or oldest first. (optional, default to Sort.size)
+         * @param closed Only files on done or canceled tickets (true), or only on open ones (false). (optional)
+         * @param skip How many rows to skip before the page. (optional, default to 0)
+         * @param limit The most rows to return. (optional, default to 50)
+         * @return ProjectAttachments
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun listProjectAttachmentsApiProjectsProjectIdAttachmentsGet(projectId: kotlin.String, sort: kotlin.String? = Sort.size, closed: kotlin.Boolean? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50): HttpResponse<ProjectAttachments> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = 
+                    io.ktor.client.utils.EmptyContent
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+            sort?.apply { localVariableQuery["sort"] = listOf("$sort") }
+            closed?.apply { localVariableQuery["closed"] = listOf("$closed") }
+            skip?.apply { localVariableQuery["skip"] = listOf("$skip") }
+            limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/api/projects/{project_id}/attachments".replace("{" + "project_id" + "}", "$projectId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
         * POST /api/issues/{issue_id}/attachments
         * Upload Attachment
-        * Attach a file to an issue: the raw bytes as the request body (not multipart), its display name in &#x60;&#x60;filename&#x60;&#x60;. PNG, JPEG, GIF, WebP, PDF or UTF-8 plain text, recognised by its bytes (415 otherwise), at most 10 MiB (413 &#x60;&#x60;attachment_too_large&#x60;&#x60;), within the project&#39;s quota (409 &#x60;&#x60;attachment_quota_exceeded&#x60;&#x60;, which a resend under the same key asks again). &#x60;&#x60;comment_id&#x60;&#x60; names a comment of the caller&#39;s on this issue the file belongs to; without it the file is attached to the issue alone. Honours &#x60;&#x60;Idempotency-Key&#x60;&#x60;: a resend stores the file once.
+        * Attach a file to an issue: the raw bytes as the request body (not multipart), its display name in &#x60;&#x60;filename&#x60;&#x60;. PNG, JPEG, GIF, WebP, PDF or UTF-8 plain text, recognised by its bytes (415 otherwise), at most 10 MiB (413 &#x60;&#x60;attachment_too_large&#x60;&#x60;), within the project&#39;s quota (409 &#x60;&#x60;attachment_quota_exceeded&#x60;&#x60;, which a resend under the same key asks again). &#x60;&#x60;comment_id&#x60;&#x60; names a comment of the caller&#39;s on this issue the file belongs to; without it the file is attached to the issue alone. Honours &#x60;&#x60;Idempotency-Key&#x60;&#x60;: a resend stores the file once. When the project&#39;s attachment space is nearly full, &#x60;&#x60;warnings&#x60;&#x60; says so.
          * @param issueId  
          * @param filename  (optional)
          * @param commentId  (optional)
-         * @return AttachmentResponse
+         * @return AttachmentCreated
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun uploadAttachmentApiIssuesIssueIdAttachmentsPost(issueId: kotlin.String, filename: kotlin.String? = null, commentId: kotlin.String? = null): HttpResponse<AttachmentResponse> {
+        open suspend fun uploadAttachmentApiIssuesIssueIdAttachmentsPost(issueId: kotlin.String, filename: kotlin.String? = null, commentId: kotlin.String? = null): HttpResponse<AttachmentCreated> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 

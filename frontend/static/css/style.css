@@ -5646,6 +5646,14 @@ body.theme-light .create-issue-modal .create-issue-option input[type="date"] { c
     color: var(--text-secondary);
 }
 
+.space-list-header span { white-space: nowrap; }
+
+.space-list-header select {
+    width: auto;
+    padding-top: 6px;
+    padding-bottom: 6px;
+}
+
 .space-files {
     list-style: none;
     margin: 0 0 12px;
