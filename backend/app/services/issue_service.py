@@ -3543,7 +3543,7 @@ class IssueService:
         skip: int = 0,
         limit: int = 50,
         project_id: str | None = None,
-        status: str | None = None,
+        statuses: list[IssueStatus] | None = None,
     ) -> list[OxydeIssue]:
         """Search issues by title, description, or identifier."""
         pattern = f"%{query}%"
@@ -3557,9 +3557,9 @@ class IssueService:
             conditions.append("i.project_id = ?")
             params.append(project_id)
 
-        if status:
-            conditions.append("i.status = ?")
-            params.append(status.upper())
+        if statuses:
+            conditions.append(f"i.status IN ({', '.join('?' * len(statuses))})")
+            params.extend(s.name for s in statuses)
 
         where_clause = " AND ".join(conditions)
         rows = await execute_raw(

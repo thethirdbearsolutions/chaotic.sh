@@ -3330,7 +3330,7 @@ async def test_remove_label_cross_team(
     # A team the caller is not in: its label answers like a missing one
     # (CHT-1785).
     assert response.status_code == 404
-    assert response.json() == {"detail": "Label not found"}
+    assert response.json()["detail"] == "Label not found"
 
 
 @pytest.mark.asyncio

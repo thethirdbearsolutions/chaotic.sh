@@ -8,5 +8,9 @@
       "loc": ["body", "password"],
       "msg": "Field required"
     }
-  ]
+  ],
+  "error": {
+    "message": "email: Field required\npassword: Field required",
+    "error_code": "validation_error"
+  }
 }

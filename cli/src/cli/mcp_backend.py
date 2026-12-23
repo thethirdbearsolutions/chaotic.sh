@@ -655,6 +655,15 @@ class RestBackend:
     async def clear_pace(self, project_id: str | None) -> dict:
         return await self._call(self._client().clear_pace, project_id)
 
+    async def list_owners(self, project_id: str) -> list:
+        return await self._call(self._client().get_owners, project_id)
+
+    async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
+        return await self._call(self._client().set_owner, project_id, user_id, **change)
+
+    async def clear_owner(self, project_id: str, user_id: str) -> None:
+        await self._call(self._client().clear_owner, project_id, user_id)
+
     async def report_quota(self, used_percent: float, resets_at, free_reset_until) -> dict:
         return await self._call(self._client().report_quota, used_percent, resets_at, free_reset_until)
 

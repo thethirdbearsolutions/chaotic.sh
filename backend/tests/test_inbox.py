@@ -1061,7 +1061,8 @@ class TestInboxApi:
         missing = await client.post("/api/inbox/does-not-exist/read", headers=auth_headers)
         # Answers exactly like a missing entry (CHT-1785).
         assert resp.status_code == missing.status_code == 404
-        assert resp.json() == missing.json() == {"detail": "Inbox entry not found"}
+        assert resp.json() == missing.json()
+        assert resp.json()["detail"] == "Inbox entry not found"
 
     async def test_mark_read_404_for_missing_entry(self, client, db, auth_headers):
         resp = await client.post("/api/inbox/does-not-exist/read", headers=auth_headers)
@@ -1175,7 +1176,8 @@ class TestInboxArchive:
         missing = await client.post("/api/inbox/does-not-exist/archive", headers=auth_headers)
         # Answers exactly like a missing entry (CHT-1785).
         assert resp.status_code == missing.status_code == 404
-        assert resp.json() == missing.json() == {"detail": "Inbox entry not found"}
+        assert resp.json() == missing.json()
+        assert resp.json()["detail"] == "Inbox entry not found"
 
     async def test_archive_endpoint_nonexistent_404(self, client, db, auth_headers):
         resp = await client.post(
