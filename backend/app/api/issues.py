@@ -1400,11 +1400,11 @@ async def update_issue(
     409 ``changed_since`` has ``changed``, their names, and ``issue``, the
     ticket as it is now.
     """
-    if issue_in.expect is None:
-        return await _attest_or_update(issue_id, issue_in, current_user)
     expect = issue_in.expect
     issue_in = issue_in.model_copy(update={"expect": None})
     issue_in.model_fields_set.discard("expect")
+    if expect is None:
+        return await _attest_or_update(issue_id, issue_in, current_user)
     refusal = None
     # One transaction, so nobody changes the ticket between the look and
     # the write.
