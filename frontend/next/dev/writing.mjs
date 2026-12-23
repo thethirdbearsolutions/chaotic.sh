@@ -10,18 +10,20 @@ const call = async (who, method, path, body) => {
 };
 const get = (path) => call('ada', 'GET', path), make = (title, more = {}, by = 'ada') => call(by, 'POST', `/projects/${seed.project}/issues`, { title, status: 'todo', estimate: 1, ...more });
 const browser = await chromium.launch(), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-let bad = 0;
+let bad = 0, pages = [];
 async function open(path, { ctx, who = 'ada', before } = {}) {
     ctx ??= await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const p = await ctx.newPage();
     p.setDefaultTimeout(4000);
+    p.on('crash', () => { bad++; console.log('BAD  the page crashed'); });
+    pages.push(p);
     p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
-    await p.goto(`${base}/health`); await p.evaluate((t) => localStorage.setItem('chaotic_token', t), seed.tok[who]);
+    // The team is named, because some checks give people a second one, and a new browser opens the first listed.
+    await p.goto(`${base}/health`); await p.evaluate(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok[who], seed.team]);
     await before?.(p);
     await p.goto(base + path); await p.waitForSelector('.app'); await wait(1200);
     return p;
 }
-const chosen = (p) => p.evaluate((id) => localStorage.setItem('chaotic_next_team', id), seed.team);
 const press = async (p, ...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
 const type = (p, words) => p.keyboard.type(words);
 const text = (p, where) => p.locator(where).first().innerText({ timeout: 300 }).catch(() => null);
@@ -151,7 +153,7 @@ const checks = {
     },
     async teams() {
         const other = await call('ada', 'POST', '/teams', { name: 'Second', key: 'SEC' });
-        const p = await open(`/next/issue/${seed.csv}`, { before: chosen }); await press(p, 'r'); await type(p, 'Half a');
+        const p = await open(`/next/issue/${seed.csv}`); await press(p, 'r'); await type(p, 'Half a');
         await p.evaluate((id) => localStorage.setItem('chaotic_next_team', id), other.id); await p.evaluate(() => { window.stayed = true; const W = WebSocket; window.WebSocket = class extends EventTarget { static OPEN = 1; static CONNECTING = 0; readyState = 3; constructor() { super(); setTimeout(() => this.onclose?.({ code: 1006 }), 20); } close() {} }; window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); window.chaotic.data.live = false; dispatchEvent(new Event('online')); });
         await wait(3000); await want('choosing another team in one tab doesn’t move the others', async () => (await p.evaluate(() => window.stayed)) === true && /Half a/.test(await text(p, '.reply .prose')));
     },
@@ -173,7 +175,7 @@ const checks = {
     async offline() {
         const i = await make('Old name'), p = await open(`/next/issue/${i.identifier}`); await wait(2500);
         await p.close(); await call('bob', 'PATCH', `/issues/${i.id}`, { title: 'New name' });
-        const q = await p.context().newPage(); await q.addInitScript(() => { window.WebSocket = class extends EventTarget { constructor() { super(); setTimeout(() => this.onclose?.({ code: 1006 }), 50); } close() {} static OPEN = 1; readyState = 3; }; });
+        const q = await p.context().newPage(); q.setDefaultTimeout(4000); await q.addInitScript(() => { window.WebSocket = class extends EventTarget { constructor() { super(); setTimeout(() => this.onclose?.({ code: 1006 }), 50); } close() {} static OPEN = 1; readyState = 3; }; });
         await q.goto(`${base}/next/issue/${i.identifier}`); await q.waitForSelector('.app');
         await want('without a live line, what’s new comes all the same', async () => is(await q.locator('textarea.name').inputValue().catch(() => null), 'New name'));
         await call('bob', 'PATCH', `/issues/${i.id}`, { title: 'Newer name' });
@@ -253,7 +255,7 @@ const checks = {
     async removed() {
         const out = async (p) => call('ada', 'DELETE', `/teams/${seed.team}/members/${await p.evaluate(() => window.chaotic.data.me)}`);
         await call('alice', 'POST', '/teams', { name: 'Her own', key: 'OWN' });
-        const p = await open(`/next/issue/${seed.csv}`, { who: 'alice', before: chosen }); await press(p, 'r'); await type(p, 'Half an answer'); await wait(1500); await out(p);
+        const p = await open(`/next/issue/${seed.csv}`, { who: 'alice' }); await press(p, 'r'); await type(p, 'Half an answer'); await wait(1500); await out(p);
         await want('somebody removed from a team, with another of their own, is told', async () => /no longer in Lumen Labs/.test(await text(p, '.toasts')) || (await text(p, 'body')).slice(0, 200));
         await want('and finds what they were writing', async () => /Half an answer/.test(await text(p, '.kept')) || await text(p, 'body'));
         const q = await open('/next/ENG/active', { who: 'bob' }); await wait(1500); await out(q);
@@ -262,8 +264,12 @@ const checks = {
 };
 for (const [name, check] of Object.entries(checks)) {
     if (only.length && !only.includes(name)) continue;
-    try { await check(); } catch (e) { bad++; console.log('BAD ', name, e.message.slice(0, 300)); }
-    for (const c of browser.contexts()) await c.close();
+    const before = bad; pages = [];
+    // A page or a server that never answers is a failure, not something to wait for.
+    const late = (what, ms) => new Promise((_, no) => setTimeout(() => no(new Error(`${what} took over ${ms / 1000} s`)), ms).unref());
+    try { await Promise.race([check(), late(name, 60_000)]); } catch (e) { bad++; console.log('BAD ', name, e.message.slice(0, 300)); }
+    if (bad > before) for (const p of pages) console.log('     on', p.url(), '\n    ', JSON.stringify(await Promise.race([text(p, 'body'), late('reading the page', 3000)]).catch((e) => e.message))?.slice(0, 700));
+    await Promise.race([Promise.all(browser.contexts().map((c) => c.close())), late('closing the pages', 10_000)]).catch((e) => { bad++; console.log('BAD ', name, e.message); });
 }
-await browser.close();
+await Promise.race([browser.close(), wait(5000)]);
 process.exit(bad ? 1 : 0);
