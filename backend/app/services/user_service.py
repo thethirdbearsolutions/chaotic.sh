@@ -626,7 +626,7 @@ class UserService:
         if user.is_agent:
             raise ValueError("an agent is deactivated with AgentService, not UserService.deactivate")
         async with revoking():
-            # First statement: the writer lock, so nothing read below can
+            # Under the writer lock, so nothing read below can
             # change before the writes (CHT-1411), and a second call sees
             # the first one's result.
             await take_writer_lock()
@@ -687,12 +687,11 @@ class UserService:
         agent_service = AgentService()
         passed: dict[tuple[str, str], list[tuple[OxydeUser, int, bool]]] = {}
         async with revoking():
-            # First statement: SQLite's writer lock, so the sole-owner check
+            # Under SQLite's writer lock, so the sole-owner check
             # below and the deletes after it are one step. An owner leaving
             # at the same moment either commits first, and is seen here, or
             # waits, and then finds this account gone and is refused as the
-            # last owner (CHT-1865). Taken before any read: a transaction
-            # that has read cannot wait for the lock (CHT-1411).
+            # last owner (CHT-1865).
             await take_writer_lock()
             sole = await TeamService().sole_owned_team_ids(user.id)
             if sole:

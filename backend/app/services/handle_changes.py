@@ -61,7 +61,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from app.db.transactions import take_writer_lock  # noqa: F401 -- app.api imports it from here
+from app.db.transactions import take_writer_lock  # app.api imports it from here, too
 from app.services.mention_handles import MentionDirectory, team_agents_ever, team_principals
 
 logger = logging.getLogger(__name__)
