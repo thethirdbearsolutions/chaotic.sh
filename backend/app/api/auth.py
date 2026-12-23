@@ -1,5 +1,5 @@
 """Authentication API routes."""
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
 from app.auth.actor import get_current_actor
@@ -94,7 +94,7 @@ async def signup(user_in: UserCreate, request: Request) -> UserResponse:
 
 @router.post("/login", response_model=Token)
 @writes("session.create")
-async def login(user_in: UserLogin, request: Request):
+async def login(user_in: UserLogin, request: Request, response: Response):
     """Login and get access token.
 
     401 "Incorrect email or password" for a wrong address or password.
@@ -107,8 +107,10 @@ async def login(user_in: UserLogin, request: Request):
     an hour, even with the right password: past
     ``SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`` (default 30) from one source
     address, or ``SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`` (default 50)
-    at one account from anywhere it has not signed in from lately. It says
-    nothing about whether the account exists (CHT-2349).
+    at one account from anywhere. It says nothing about whether the
+    account exists. A successful sign-in sets a cookie for that account;
+    a sign-in that brings it back is held to a cap of its own instead, so
+    strangers cannot keep a browser out that has signed in (CHT-2349).
     """
     if is_agent_address(user_in.email):
         raise HTTPException(
@@ -122,7 +124,7 @@ async def login(user_in: UserLogin, request: Request):
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
-        attempt = sign_in_limits.Attempt(user_in.email, request.client.host if request.client else None)
+        attempt = sign_in_limits.Attempt(user_in.email, request.client.host if request.client else None, request.cookies)
     except VerificationRefused as refused:
         raise _refusal(refused) from refused
     try:
@@ -131,7 +133,8 @@ async def login(user_in: UserLogin, request: Request):
         attempt.take_back()
         raise
     if user:
-        attempt.succeeded()
+        attempt.take_back()
+        sign_in_limits.remember_device(response, user_in.email, secure=request.url.scheme == "https")
     else:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -184,21 +184,28 @@ Failed sign-ins are capped per hour (CHT-2349). Successful ones never count.
 - **From one source address** (an IPv4 address or an IPv6 /64):
   `SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`, default 30.
 - **At one account, from all sources together**:
-  `SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`, default 50. A source that
-  signed in to that account in the last 30 days is exempt, so strangers
-  cannot keep the owner out of an address the owner uses. They can keep the
-  owner from signing in somewhere new while they go on guessing. API keys,
-  app sessions and browsers already signed in are not affected.
+  `SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`, default 50.
+- **A browser that has signed in to the account** in the last 180 days
+  brings a cookie that says so. It has a cap of its own (30 again) and
+  neither of the others, so strangers cannot keep the owner out of a browser
+  they use, whatever its network address and after a server restart too.
+  The cookie opens nothing without the password. Changing `SECRET_KEY`
+  voids it.
+
+While strangers go on guessing at an account, its owner cannot sign in with
+the password in a new browser, or with `chaotic auth login`. API keys, app
+sessions and browsers already signed in are not affected.
 
 Past a cap, sign-in answers 429 `sign_in_rate_limited` with `Retry-After`,
 for the right password too, and in the same words whether or not the account
-exists. The counts, and which sources are known, are kept in memory per
-server process, so a restart clears them.
+exists. The counts are kept in memory per server process, so a restart
+clears them.
 
 Behind a reverse proxy that does not pass on the client's address, or that
 `FORWARDED_ALLOW_IPS` does not trust, every client looks like the proxy. If
-that is a loopback address, only the cap per account applies; otherwise one
-client's 30 failures block sign-in for everyone for up to an hour.
+that is a loopback address, or there is none (a Unix socket), only the cap
+per account applies. Otherwise one client's 30 failures block sign-in in new
+browsers for everyone for up to an hour.
 
 ## Signup says whether an address has an account
 

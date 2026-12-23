@@ -85,7 +85,7 @@ KNOWN: dict[str, Setting] = {
     "SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR": Setting(
         "count", "50",
         "Most failed password sign-ins at one account in an hour, from all addresses together. Past it, only "
-        "an address that signed in to the account in the last 30 days still can."),
+        "a browser that has signed in to the account before still can."),
     "CHAOTIC_ATTACHMENTS_DIR": Setting(
         "text", "",
         "Where the server keeps attachment files. Empty: attachments/ beside the database. "

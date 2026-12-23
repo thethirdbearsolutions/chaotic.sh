@@ -3236,10 +3236,12 @@ class IssueService:
         rows = OxydeIssueActivity.objects.filter(issue_id=comment.issue_id, activity_type=ActivityType.COMMENTED)
         if await rows.filter(comment_id=comment.id).update(new_value=text):
             return
-        # A row from before CHT-2247 names no comment. It was written with
-        # it, just after: the first with this text from then on is the one.
+        # A row from before CHT-2247 names no comment, but it was written in
+        # the same moment, just after it. Not matched by text: that may
+        # have been edited since, or be another comment's as well.
         row = await rows.filter(
-            comment_id=None, user_id=comment.author_id, new_value=comment.content, created_at__gte=comment.created_at,
+            comment_id=None, user_id=comment.author_id, created_at__gte=comment.created_at,
+            created_at__lt=comment.created_at + timedelta(seconds=2),
         ).order_by("created_at", "id").first()
         if row is not None:
             await OxydeIssueActivity.objects.filter(id=row.id).update(new_value=text)

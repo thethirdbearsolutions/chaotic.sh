@@ -49,14 +49,23 @@ async def test_a_row_from_before_rows_named_their_comment(client, comments, test
     assert {r.field_name: r.new_value for r in rows} == {"first": "+1", "second": None}
 
 
-async def test_an_old_row_edited_before_the_fix_is_not_mistaken_for_another(client, comments, test_issue, auth_headers):
-    """Nothing matches it any more, so nothing is touched."""
-    one = await comments("before")
+async def test_an_old_row_whose_comment_was_edited_before_the_fix(client, comments, test_issue, auth_headers):
+    """Found by when it was written: another comment has the text now."""
+    secret = await comments("SECRET")
+    await comments("+1")
+    await OxydeIssueActivity.objects.filter(issue_id=test_issue.id).update(comment_id=None)
+    await OxydeIssueComment.objects.filter(id=secret).update(content="+1")
+    assert (await client.delete(f"{comments.url}/{secret}", headers=auth_headers)).status_code == 204
+    assert sorted(await _feed(client, test_issue, auth_headers), key=str) == ["+1", None]
+
+
+async def test_a_comment_with_no_row_touches_no_other(client, comments, test_issue, auth_headers):
+    one = await comments("mine")
     await OxydeIssueActivity.objects.filter(comment_id=one).update(comment_id=None)
     row = await OxydeIssueComment.objects.get(id=one)
-    await OxydeIssueComment.objects.filter(id=one).update(content="after", created_at=row.created_at - timedelta(days=1))
+    await OxydeIssueComment.objects.filter(id=one).update(created_at=row.created_at - timedelta(minutes=1))
     assert (await client.delete(f"{comments.url}/{one}", headers=auth_headers)).status_code == 204
-    assert await _feed(client, test_issue, auth_headers) == ["before"]
+    assert await _feed(client, test_issue, auth_headers) == ["mine"]
 
 
 async def test_both_or_neither(client, comments, test_issue, auth_headers, monkeypatch):

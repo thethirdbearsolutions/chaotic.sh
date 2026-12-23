@@ -26,8 +26,9 @@ def caps(monkeypatch):
 @pytest_asyncio.fixture
 async def sign_in(client, test_user):
     """Sign in from a source address: `await sign_in(password, ip)`."""
-    async def go(password=WRONG, ip="192.0.2.1", email=test_user.email):
-        async with AsyncClient(transport=ASGITransport(app=app, client=(ip, 1)), base_url="http://test") as c:
+    async def go(password=WRONG, ip="192.0.2.1", email=test_user.email, browser=None):
+        async with AsyncClient(transport=ASGITransport(app=app, client=(ip, 1)), base_url="http://test",
+                               cookies=browser) as c:
             return await c.post("/api/auth/login", json={"email": email, "password": password})
     return go
 
@@ -73,16 +74,40 @@ async def test_a_missing_account_gets_the_same_answers(sign_in):
     assert await answers("nobody@example.com", "198.51.100") == await answers("test@example.com", "203.0.113")
 
 
-async def test_the_owner_still_gets_in_from_where_they_have_signed_in(sign_in):
-    assert (await sign_in(RIGHT, ip="192.0.2.50")).status_code == 200
+async def test_a_browser_that_signed_in_is_not_held_up_by_strangers(sign_in):
+    browser = (await sign_in(RIGHT)).cookies
     for n in range(ACCOUNT_CAP):
         await sign_in(ip=f"198.51.100.{n}")
-    assert (await sign_in(RIGHT, ip="192.0.2.51")).status_code == 429
-    assert (await sign_in(RIGHT, ip="192.0.2.50")).status_code == 200
-    # but guesses from there are held to its own cap
     for _ in range(IP_CAP):
-        assert (await sign_in(ip="192.0.2.50")).status_code == 401
-    assert (await sign_in(RIGHT, ip="192.0.2.50")).status_code == 429
+        await sign_in(ip="192.0.2.1", email="other@example.com")
+    assert (await sign_in(RIGHT)).status_code == 429
+    assert (await sign_in(RIGHT, browser=browser)).status_code == 200
+    assert (await sign_in(RIGHT, browser=browser, ip="127.0.0.1")).status_code == 200
+    # Guesses made with it are held to a cap of its own.
+    for _ in range(IP_CAP):
+        assert (await sign_in(browser=browser)).status_code == 401
+    assert (await sign_in(RIGHT, browser=browser)).status_code == 429
+
+
+async def test_the_cookie(sign_in, monkeypatch):
+    answer = await sign_in(RIGHT)
+    said = answer.headers["set-cookie"]
+    assert "HttpOnly" in said and "SameSite=strict" in said and "Path=/api/auth/login" in said
+    assert "test" not in said  # not whose it is
+    assert "set-cookie" not in (await sign_in()).headers
+    name, value = next(iter(answer.cookies.items()))
+    account = "test@example.com"
+    assert sign_in_limits._device({name: value}, account)
+    device, expires, signature = value.split(".")
+    other = sign_in_limits._cookie_name("other@example.com")
+    for cookies, whose in [
+        ({}, account), ({name: "x"}, account), ({name: "a.b.c"}, account), ({name: "é.1.é"}, account),
+        ({name: f"{device}.{int(expires) + 1}.{signature}"}, account),
+        ({other: value}, "other@example.com"),  # good for its own account only
+    ]:
+        assert sign_in_limits._device(cookies, whose) is None
+    monkeypatch.setattr(sign_in_limits.time, "time", lambda: int(expires))
+    assert sign_in_limits._device({name: value}, account) is None
 
 
 async def test_success_is_never_counted(sign_in):
@@ -95,7 +120,7 @@ async def test_many_at_once_do_not_slip_past(sign_in):
     assert sorted(r.status_code for r in answers) == [401] * IP_CAP + [429] * IP_CAP * 3
 
 
-async def test_a_loopback_source_has_no_cap_of_its_own_and_is_nobody_s(sign_in):
+async def test_a_loopback_source_has_no_cap_of_its_own(sign_in):
     """Every client is 127.0.0.1 behind a proxy that hides them."""
     assert (await sign_in(RIGHT, ip="127.0.0.1")).status_code == 200
     for n in range(IP_CAP + 1):
