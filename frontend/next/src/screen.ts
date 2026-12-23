@@ -4,10 +4,10 @@ import type { Line } from './desk.ts';
 import type { Issue, Patch } from './types.ts';
 
 export type Grouping = 'status' | 'priority' | 'assignee' | 'epic' | 'none';
-export type Ordering = 'priority' | 'created' | 'updated';
+export type Ordering = 'match' | 'priority' | 'created' | 'updated';
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, what you'd done by then, and when it was last changed for you. */ last?: Line | null; acts?: number; swapped?: number }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** Search: the order it found them in, which stays while you work on them. */ /** The desk: the line you're on as it last was, what you'd done by then, and when it was last changed for you. */ last?: Line | null; acts?: number; swapped?: number }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
@@ -15,6 +15,8 @@ export interface Item {
 }
 export interface MenuSpec {
     hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean;
+    /** What it found is a list too: Shift+Enter opens it, and Shift+Down with the item you're on and the next one selected. Answers how many there are, or null. */
+    list?: { count: (q: string) => number; open: (q: string, from?: string) => void };
 }
 export interface Subject { issues: Issue[]; apply: (patch: Patch | ((i: Issue) => Patch), label: string) => void }
 export interface Prompt { /** Where its words are kept, until they're sent. */ slot: string; issue: string; /** Closed without an answer. */ left?: (text: string) => void; /** Why there's nothing to ask any more. */ over?: () => string | null; title: string; hint: string; action: string; need: boolean; done: (text: string) => void }
@@ -35,10 +37,11 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'issue'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue'; project?: string; key?: string }
 export function where(path = screen.path): Where {
     const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map(decodeURIComponent);
     if (a === 'issue' && b) return { view: 'issue', key: b };
+    if (a === 'search') return { view: 'search', key: b ?? '' };
     if (a === 'mine') return { view: 'mine' };
     if (!a || a === 'inbox') return { view: 'desk' };
     return { view: (b as Where['view']) || 'active', project: a, key: c };
@@ -60,7 +63,7 @@ export function arrive() {
     if (w.view === 'issue') { const i = issueOf(w.key!); if (i) screen.project = data.projects.find((p) => p.id === i.project_id)?.key ?? screen.project; }
     changed();
 }
-export const listKey = (w: Where) => `${w.view}/${w.project ?? ''}${w.view === 'epic' ? `/${w.key}` : ''}`;
+export const listKey = (w: Where) => `${w.view}/${w.project ?? ''}${w.key && w.view !== 'issue' ? `/${w.key}` : ''}`;
 export const project = () => data.projects.find((p) => p.key === screen.project) ?? data.projects[0];
 
 export function openIssue(id: string, from?: { ids: string[]; title: string }) {

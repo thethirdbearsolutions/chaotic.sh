@@ -9,9 +9,11 @@
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
 import { desk, life } from './desk.ts';
+import { patch as send, send as sendAll } from './batch.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, stillMe, token } from './server.ts';
+import { count } from './words.ts';
 import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
 
 export { Refusal, api, token };
@@ -52,6 +54,8 @@ const history = async (ref: string) => newest(await api<Activity[]>('GET', `/iss
 
 const issue: Kind<Issue> = {
     once: true,
+    // Labels go one by one.
+    together: (c) => c.does === 'set' && !('label_ids' in c.to),
     words: ['title', 'description'],
     get: (i, f) => (f === 'label_ids' ? i.labels.map((l) => l.id) : (i as any)[f]),
     put(i, { label_ids, ...rest }) {
@@ -79,7 +83,7 @@ const issue: Kind<Issue> = {
         for (const id of add) answer = await api('POST', `${at}/labels`, { label_id: id });
         for (const id of drop) answer = await api('DELETE', `${at}/labels/${id}`);
         if (!Object.keys(body).length) return answer;
-        const patch = (fields: Fields, key: string) => api<Issue>('PATCH', at, fields, { key });
+        const patch = (fields: Fields, key: string) => send(c.ref, fields, key);
         return patch(body, c.key).catch(async (e) => {
             // Taking back your own hand-over, before they have started. The server wants it put down first.
             if (!(c.undoes && e instanceof Refusal && e.code === 'already_claimed')) throw e;
@@ -452,7 +456,7 @@ function hear(m: { type: string; entity: string; data: any }) {
 /** Whoever has words that aren't a change yet puts how to save them here. */
 export const flush = new Set<() => void>();
 addEventListener('visibilitychange', () => { if (document.hidden) flush.forEach((f) => f()); });
-addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); drafts?.closing(true); });
+addEventListener('pagehide', () => { flush.forEach((f) => f()); changes.leaving(); sendAll(true); drafts?.closing(true); });
 // About to be used: whose words may it go on with?
 addEventListener('focus', () => void drafts?.look());
 // Brought back whole by the Back button.
@@ -511,7 +515,7 @@ export function strays(open?: string) {
 }
 
 // ---- saying what happened ----------------------------------------------------
-export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean }
+export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean; /** Tickets it's about, to go on with. */ these?: string[] }
 export const toasts: Toast[] = [];
 const fading = new Map<string, number>();
 export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
@@ -520,7 +524,7 @@ export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
     for (const old of [...toasts]) if (old.id === t.id || !old.bad) toasts.splice(toasts.indexOf(old), 1);
     toasts.push(t); changed();
     clearTimeout(fading.get(t.id));
-    fading.set(t.id, window.setTimeout(() => dismiss(t.id), t.bad ? 9000 : 5000));
+    fading.set(t.id, window.setTimeout(() => dismiss(t.id), t.these ? 30_000 : t.bad ? 9000 : 5000));
     return t.id;
 }
 export function dismiss(id: string) { fading.delete(id); const at = toasts.findIndex((t) => t.id === id); if (at >= 0) { toasts.splice(at, 1); changed(); } }
@@ -556,12 +560,19 @@ function whyNot(l: Left): string {
     if (!l.fields?.length) return `${l.by ?? 'Somebody'} has worked on it since, so it stays.`;
     return `${what} was changed by ${l.by ?? 'somebody else'} since, so it stays as they left it.`;
 }
+/** Why some of it didn't happen, each reason once, with the tickets it's about unless it's about every one. */
+function reasons(left: Left[], all: boolean): string[] {
+    const by = new Map<string, string[]>();
+    for (const l of left) { const why = whyNot(l), on = about(l.change).issue, key = l.reason === 'refused' && l.change.kind === 'issue' && on ? [nameOf(on)] : []; by.set(why, [...(by.get(why) ?? []), ...key]); }
+    const said = [...by].map(([why, keys]) => (left.length < 2 || !keys.length || (all && by.size === 1) ? why : `${some(keys)}: ${why}`));
+    return [...said.slice(0, 3), ...(said.length > 3 ? [`And ${count(said.length - 3, 'more reason')}.`] : [])];
+}
+const some = (keys: string[]) => (keys.length < 6 ? keys.join(', ') : `${keys.slice(0, 4).join(', ')} and ${keys.length - 4} more`);
 /** Told by `changes` when a step was undone, or when part of one didn't happen. */
 function news(step: Step) {
     if (step.turn !== 'undid') data.refused += step.left.filter((l) => l.reason === 'refused').length;
     if (step.left.length && step.left.every((l) => l.reason === 'elsewhere')) return void toast('This page was away for a while, so another open one is saving what was waiting here', { id: 'elsewhere' });
-    const { left, turn, label } = step, more = [...new Set(left.map(whyNot))];
-    const detail = [...more.slice(0, 2), ...(more.length > 2 ? [`And ${more.length - 2} more.`] : [])].join(' ') || undefined;
+    const { left, turn, label } = step, detail = reasons(left, !step.changes.length).join('\n') || undefined;
     const held = left.find((l) => l.code === 'ticket_rituals_pending');
     if (held && turn !== 'undid' && left.length === 1) dismiss(step.id);
     if (held && turn !== 'undid' && left.length === 1 && gate.ask?.(held.change.ref, (held.detail as any)?.pending_rituals ?? [], (rite, note) => {
@@ -577,9 +588,10 @@ function news(step: Step) {
     }
     // The list of what isn't saved says it already, and stays.
     if (left.every((l) => l.kept)) return dismiss(step.id);
-    const kept = left.some((l) => l.kept), n = left.length, whole = n > 1 && n >= step.changes.length + n;
+    const kept = left.some((l) => l.kept), n = left.length, whole = n > 1 && !step.changes.length;
+    const these = n > 1 && left.every((l) => l.change.kind === 'issue' && l.change.does === 'set') ? left.map((l) => l.change.ref) : undefined;
     const first = about(left[0].change).what;
-    toast(n > 1 ? (whole ? `Not saved: ${label}` : `${n} of ${step.changes.length + n} were not saved: ${label}`) : `${first} was not saved`, { id: step.id, bad: true, detail: `${detail ?? ''}${kept ? ' What you wrote is kept.' : ''}`.trim() });
+    toast(n > 1 ? (whole ? `Not saved: ${label}` : `${n} of ${step.changes.length + n} were not saved: ${label}`) : `${first} was not saved`, { id: step.id, bad: true, these, detail: `${detail ?? ''}${kept ? ' What you wrote is kept.' : ''}`.trim() });
 }
 
 // ---- changing things --------------------------------------------------------
@@ -598,7 +610,10 @@ export function redo() { if (!changes.redo()) toast('Nothing to redo'); }
 
 /** Set by the screen: how to ask for the words a ritual wants before a ticket may move. */
 export interface Rite { id: string; name: string; prompt: string; approval_mode: string; attestation: unknown }
-export const gate = { ask: null as null | ((issue: string, rites: Rite[], answer: (rite: Rite, note: string) => void) => boolean) };
+export const gate = {
+    /** Select these in the list in front of you. Answers whether they're all in it; `ask`: only that. */
+    pick: null as null | ((ids: string[], ask?: boolean) => boolean),
+    ask: null as null | ((issue: string, rites: Rite[], answer: (rite: Rite, note: string) => void) => boolean) };
 
 /** Change one issue or many. `say` puts up a toast; many always do, and so does closing one, which takes it off the list. `was`: what somebody was looking at as they wrote. */
 export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false, was?: Patch) {

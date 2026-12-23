@@ -7,7 +7,7 @@ import { activeSprint, archive, change, changed, changes, childrenOf, closeSprin
 import { movedTo } from './desk.ts';
 import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
-import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
+import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
 
 // ---- the thing in front of you -----------------------------------------------
@@ -78,22 +78,39 @@ export function find(q: string, most = 50) {
     // Half remembered means one of the words may be wrong.
     return exact.length || words.length < 2 ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
 }
-const search = (): MenuSpec => ({ hint: 'Search issues…', wide: true, ranked: true, items: (q) => {
+/** What was found, as a list like any other. `from`: with this one and the next selected. */
+const found: MenuSpec['list'] = {
+    count: (q) => find(q, Infinity).length,
+    open(q, from) {
+        const words = q.trim().replace(/\s+/g, ' '), ids = find(q, Infinity).map((i) => i.id), n = Math.max(0, ids.indexOf(from ?? ''));
+        Object.assign(place(`search//${words}`), { ids, focus: ids[from === undefined ? n : Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(from === undefined ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
+        show(null);
+        go(`/next/search/${encodeURIComponent(words)}`);
+    },
+};
+const search = (): MenuSpec => ({ hint: 'Search issues…', wide: true, ranked: true, list: found, items: (q) => {
     const hits = find(q);
     return hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), q ? undefined : 'Recently changed'));
 } });
 
-const addFilter = (field: string, label: string, values: Item[]): Item => ({ id: field, label, icon: values[0]?.icon, run: () => ({ hint: `${label} is…`, many: true, at: document.querySelector('[data-part=filter]')?.getBoundingClientRect(), items: () => {
+const toggle = (field: string, label: string, v: { id: string; label: string }) => {
+    const p = at(), now = p.filters.find((x) => x.field === field), had = now?.values.some((x) => x.id === v.id);
+    const next = had ? now!.values.filter((x) => x.id !== v.id) : [...(now?.values ?? []), { id: v.id, label: v.label }];
+    p.filters = next.length ? (now ? p.filters.map((x) => (x === now ? { ...x, values: next } : x)) : [...p.filters, { field, label, not: false, values: next }]) : p.filters.filter((x) => x !== now);
+    p.scroll = 0;
+};
+const addFilter = (field: string, label: string, values: Item[]): Item & { values: Item[] } => ({ id: field, label, icon: values[0]?.icon, run: () => ({ hint: `${label} is…`, many: true, at: document.querySelector('[data-part=filter]')?.getBoundingClientRect(), items: () => {
     const f = at().filters.find((x) => x.field === field);
-    return values.map((v) => ({ ...v, checked: !!f?.values.some((x) => x.id === v.id), run: () => {
-        const p = at(), now = p.filters.find((x) => x.field === field), had = now?.values.some((x) => x.id === v.id);
-        const next = had ? now!.values.filter((x) => x.id !== v.id) : [...(now?.values ?? []), { id: v.id, label: v.label }];
-        p.filters = next.length ? (now ? p.filters.map((x) => (x === now ? { ...x, values: next } : x)) : [...p.filters, { field, label, not: false, values: next }]) : p.filters.filter((x) => x !== now);
-        p.scroll = 0;
-    } }));
-} }) });
+    return values.map((v) => ({ ...v, checked: !!f?.values.some((x) => x.id === v.id), run: () => toggle(field, label, v) }));
+} }), values: values.map((v) => ({ ...v, id: `${field}:${v.id}`, label: `${label}: ${v.label}`, checked: !!at().filters.find((x) => x.field === field)?.values.some((x) => x.id === v.id), run: () => toggle(field, label, v) })) });
 const nothing = () => {};
-const filter = (): MenuSpec => ({ hint: 'Filter by…', at: document.querySelector('[data-part=filter]')?.getBoundingClientRect(), items: () => [
+/** What to filter by; or, once you type, the values themselves, and the words in a title. */
+const filter = (): MenuSpec => ({ hint: 'Filter by… or words in the title', at: document.querySelector('[data-part=filter]')?.getBoundingClientRect(), ranked: true, items: (q) => {
+    const fields = filters(), words = q.trim().replace(/\s+/g, ' ');
+    if (!words) return fields;
+    return [...rank([...fields, ...fields.flatMap((f) => f.values)], q).slice(0, 8), { id: 'title', label: `Title has “${words}”`, icon: <Icon is="search" />, run: () => { at().filters = at().filters.filter((f) => f.field !== 'title'); toggle('title', 'Title', { id: words, label: words }); } }];
+} });
+const filters = () => [
     addFilter('status', 'Status', STATUS.map(([id, label]) => ({ id, label, icon: <StatusIcon is={id} />, run: nothing }))),
     addFilter('assignee_id', 'Assignee', [...folk().map((p) => ({ id: p.user_id, label: p.name, icon: <Face id={p.user_id} />, run: nothing })), { id: '', label: 'No assignee', icon: <Face id={null} />, run: nothing }]),
     addFilter('priority', 'Priority', PRIORITY.map(([id, label]) => ({ id, label, icon: <PriorityIcon is={id} />, run: nothing }))),
@@ -101,10 +118,10 @@ const filter = (): MenuSpec => ({ hint: 'Filter by…', at: document.querySelect
     addFilter('issue_type', 'Type', KIND.map(([id, label]) => ({ id, label, icon: <Icon is="kind" />, run: nothing }))),
     addFilter('parent_id', 'Epic', [...data.issues.values()].filter((i) => i.issue_type === 'epic' && i.project_id === project()?.id).map((e) => ({ id: e.id, label: e.title, icon: <StatusIcon is={e.status} />, run: nothing }))),
     addFilter('creator_id', 'Creator', folk().map((p) => ({ id: p.user_id, label: p.name, icon: <Face id={p.user_id} />, run: nothing }))),
-] });
+];
 const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.querySelector('[data-part=display]')?.getBoundingClientRect(), items: () => [
-    ...([['status', 'Status'], ['priority', 'Priority'], ['assignee', 'Assignee'], ['epic', 'Epic'], ['none', 'Nothing']] as [Grouping, string][]).map(([id, label]) => ({ id: `g${id}`, section: 'Group by', label, words: 'group', checked: (at().group ?? 'status') === id, run: () => { at().group = id; } })),
-    ...([['priority', 'Priority'], ['created', 'Newest'], ['updated', 'Last changed']] as [Ordering, string][]).map(([id, label]) => ({ id: `o${id}`, section: 'Order by', label, words: 'order', checked: (at().order ?? 'priority') === id, run: () => { at().order = id; } })),
+    ...([['status', 'Status'], ['priority', 'Priority'], ['assignee', 'Assignee'], ['epic', 'Epic'], ['none', 'Nothing']] as [Grouping, string][]).map(([id, label]) => ({ id: `g${id}`, section: 'Group by', label, words: 'group', checked: (at().group ?? (where().view === 'search' ? 'none' : 'status')) === id, run: () => { at().group = id; } })),
+    ...([...(where().view === 'search' ? [['match', 'Best match']] : []), ['priority', 'Priority'], ['created', 'Newest'], ['updated', 'Last changed']] as [Ordering, string][]).map(([id, label]) => ({ id: `o${id}`, section: 'Order by', label, words: 'order', checked: (at().order ?? (where().view === 'search' ? 'match' : 'priority')) === id, run: () => { at().order = id; } })),
 ] });
 
 // ---- commands ----------------------------------------------------------------------
@@ -239,12 +256,14 @@ export const COMMANDS: Command[] = [
     { id: 'pick', title: 'Select', keys: ['x'], section: 'Moving', hide: true, when: inList, run: () => { if (!at().focus) current.move(1); const p = at(); if (!p.focus) return; if (!p.picked.delete(p.focus!)) p.picked.add(p.focus!); p.picked = new Set(p.picked); changed(); } },
     { id: 'grow', title: 'Select the next one too', keys: ['shift+down', 'shift+j'], section: 'Moving', hide: true, when: inList, run: () => current.move(1, true) },
     { id: 'shrink', title: 'Select the previous one too', keys: ['shift+up', 'shift+k'], section: 'Moving', hide: true, when: inList, run: () => current.move(-1, true) },
-    { id: 'pickall', title: 'Select everything', keys: ['mod+a'], section: 'Moving', hide: true, when: inList, run: () => { at().picked = new Set(current.ids); changed(); } },
+    { id: 'pickall', title: 'Select everything shown', keys: ['mod+a'], section: 'Issues', icon: <Icon is="check" />, when: inList, run: () => { at().picked = new Set(current.ids); changed(); } },
     { id: 'back', title: 'Back', keys: ['escape'], section: 'Moving', hide: true, run: () => {
         if (screen.help) screen.help = false;
         else if (screen.peek) screen.peek = false;
         else if (onIssue()) return leaveIssue();
         else if (at().picked.size) at().picked = new Set();
+        // Where you searched from.
+        else if (where().view === 'search') { if (history.state?.depth) history.back(); else go('/next'); return; }
         else return;
         changed();
     } },
@@ -272,7 +291,7 @@ export function box(): MenuSpec {
     const first: Item[] = usable.map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: c.run }));
     const deep: Item[] = s ? ([[pickStatus, 'Status'], [pickPriority, 'Priority'], [pickAssignee, 'Assign to'], [pickLabels, 'Label'], [pickEstimate, 'Estimate'], [pickKind, 'Type'], [pickSprint, 'Sprint'], [pickEpic, 'Epic']] as [Picker, string][])
         .flatMap(([make, word]) => make(s).items('').map((i) => ({ ...i, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
-    return { hint: 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, items: (q) => {
+    return { hint: 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, items: (q) => {
         const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
         if (!words.length) return first;
         const fit = [...first, ...deep].map((i, n) => {
@@ -368,6 +387,11 @@ export function onKey(e: KeyboardEvent) {
     const next = c.run();
     if (next) show(next);
 }
+gate.pick = (ids, only) => {
+    const now = ids.map(changes.real), here = inList() && now.every((id) => current.ids.includes(id));
+    if (here && !only) { at().picked = new Set(now); at().focus = now[0]; changed(); }
+    return here;
+};
 export const keyOf = (id: string) => COMMANDS.find((c) => c.id === id)?.keys?.[0];
 export { childrenOf, statusName, kindName, plain };
 export type { Status, Priority };

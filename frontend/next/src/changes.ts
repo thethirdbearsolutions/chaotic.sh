@@ -49,6 +49,8 @@ export interface Kind<T = any> {
     words?: string[];
     /** The server can't take this back. It shows at once, and goes out this many milliseconds later; 0 is at once. */
     hold?: number | ((to: Fields) => number | undefined);
+    /** `send` gathers changes like this into fewer requests, so any number may be sent at once. */
+    together?(change: Change): boolean;
     /** Who has worked on it since it was made, if anyone: then undo won't delete it. `null`: nobody else could have. */
     touched: ((ref: string) => Promise<string | null>) | null;
     /** Who last changed this field, to say so by name. */
@@ -138,7 +140,7 @@ interface Options {
     live?(kind: string): boolean;
 }
 
-/** So many at once: a browser queues more than this anyway. */
+/** So many requests at once: a browser queues more than this anyway. */
 const ABREAST = 6;
 /** Older than this, look before sending: somebody may have been there since. */
 const STALE = 10_000;
@@ -415,19 +417,21 @@ export function createChanges(o: Options) {
     async function send(c: Change) {
         c.state = 'sending';
         flying++;
+        let one = 1;
         try {
             // Most changes need no look first, and leave in the same tick as the key press.
             const fine = clear(c);
             if (fine !== true && !(await fine)) return;
             // The page closed while we looked: `leaving` has sent it, or left it.
             if (closed || inFlight.has(c) || !log.includes(c)) return;
+            if (o.kinds[c.kind].together?.(c)) { flying--; one = 0; }
             const asked = ask(), again = c.tried, answer = await go(c);
             all(() => settle(c, answer, asked, again));
             unreached = false; tries = 0;
         } catch (e) {
             failed(c, e);
         } finally {
-            flying--;
+            flying -= one;
             if (c.state === 'sending' && !inFlight.has(c)) c.state = 'waiting';
             pump();
         }

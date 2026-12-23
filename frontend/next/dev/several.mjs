@@ -1,0 +1,89 @@
+/** Finding tickets and changing them together, by keyboard, checked against a freshly seeded server: node next/dev/several.mjs seed.json [shots-dir] */
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const seed = JSON.parse(readFileSync(process.argv[2], 'utf8')), base = process.env.BASE ?? 'http://127.0.0.1:24399', shots = process.argv[3];
+const call = async (method, path, body) => (await fetch(`${base}/api${path}`, { method, headers: { Authorization: `Bearer ${seed.tok.ada}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })).json();
+const get = (path) => call('GET', path);
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript((t) => localStorage.setItem('chaotic_token', t), seed.tok.ada);
+let p = await ctx.newPage(), bad = 0;
+p.on('pageerror', (e) => { bad++; console.log('page error', e.message); });
+const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await p.waitForTimeout(60); } };
+const type = async (t) => { await p.keyboard.type(t); await p.waitForTimeout(60); };
+const want = async (what, f) => { let got; for (let n = 0; n < 20; n++) { got = await f(); if (got === true) break; await p.waitForTimeout(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
+const shot = (name) => shots && p.screenshot({ path: `${shots}/${name}.png` });
+const chip = () => p.locator('.picked b').innerText({ timeout: 300 }).catch(() => 'none');
+const toast = () => p.locator('.toast').innerText({ timeout: 300 }).catch(() => 'none');
+const rows = () => p.locator('.row').count();
+const sent = []; p.on('request', (r) => { if (r.method() !== 'GET' && r.url().includes('/issues')) sent.push(new URL(r.url()).pathname); });
+
+// Six about one thing, scattered; and seventy more.
+const made = [];
+for (const [n, t] of ['Lantern is slow to light', 'Dim the lantern at night', 'Broken lantern glass', 'Lantern: oil gauge', 'Move lantern settings', 'Lantern in the hall'].entries()) made.push(await call('POST', `/projects/${seed.project}/issues`, { title: t, status: ['backlog', 'todo', 'in_progress'][n % 3], priority: 'low' }));
+const crowd = [];
+for (let n = 0; n < 70; n++) crowd.push(await call('POST', `/projects/${seed.project}/issues`, { title: `Candle number ${n}`, priority: 'low' }));
+const now = (all) => Promise.all(all.map((i) => get(`/issues/${i.id}`)));
+const every = async (all, yes) => { const s = await now(all); return s.every(yes) || s.map((i) => `${i.status}/${i.priority}`).join(' ').slice(0, 300); };
+
+await p.goto(`${base}/next`); await p.waitForSelector('.letter'); await p.waitForTimeout(1200);
+// ---- from search
+await press('/'); await type('lantern'); await shot('1-search');
+await want('search offers its results as a list', async () => (await p.locator('.found').innerText()).includes('Open all 6 as a list'));
+await press('Shift+Enter');
+await want('and opens them as one', async () => (await rows()) === 6 && (await p.locator('.bar h1').innerText()) === '“lantern”');
+await press('x');
+await want('one selected: the bar offers the rest', async () => (await p.locator('.picked').innerText()).includes('Select all 6'));
+await press('Control+a'); await want('one key selects them all', async () => (await chip()) === '6 selected'); await shot('2-selected');
+sent.length = 0;
+await press('p', '2');
+await want('one change', () => every(made, (i) => i.priority === 'high'));
+await want('in one request', async () => (sent.length === 1 && sent[0].endsWith('/issues/batch')) || sent);
+await want('none of them moved or left', async () => (await rows()) === 6 && (await chip()) === '6 selected');
+await press('Control+z'); await want('one undo', () => every(made, (i) => i.priority === 'low'));
+await press('Control+Shift+z'); await want('and done again', () => every(made, (i) => i.priority === 'high'));
+await press('Escape', 'Escape'); await want('Escape goes back to where you searched from', async () => new URL(p.url()).pathname === '/next' || p.url());
+await press('/'); await type('lantern'); await press('Shift+ArrowDown');
+await want('Shift+Down in search selects the first two', async () => (await chip()) === '2 selected' && (await rows()) === 6);
+await press('Shift+ArrowDown'); await want('and goes on selecting', async () => (await chip()) === '3 selected');
+await p.reload(); await p.waitForSelector('.row'); await want('the list has an address of its own', async () => (await rows()) === 6);
+await press('Control+k'); await type('lantern oil'); await press('Shift+Enter'); await want('the command box does the same', async () => (await rows()) === 1);
+await press('/'); await type('50% / #a?b'); await press('Shift+Enter'); await want('nothing found opens nothing', async () => (await p.locator('.menu').count()) === 1); await press('Escape');
+
+// ---- from a filter
+await press('g', 'e'); await press('f'); await type('lantern'); await shot('3-filter'); await press('Enter');
+await want('a list is filtered by words in the title', async () => (await rows()) === 6 && (await p.locator('.chip').innerText()).replace(/\s+/g, ' ').includes('Title has lantern')); await shot('4-filtered');
+await press('f'); await type('todo'); await press('Enter');
+await want('and by a value, typed straight away', async () => (await rows()) === 2 || [await rows(), await p.locator('.chip').allInnerTexts()]);
+await press('Shift+F'); await press('f'); await type('candle'); await press('Enter', 'Control+a');
+await want('everything the filter shows, far more than fits the screen', async () => (await chip()) === '70 selected'); await shot('5-seventy');
+sent.length = 0;
+await press('s', '2'); await want('seventy at once', () => every(crowd, (i) => i.status === 'todo'));
+await want('in two requests', async () => (sent.length === 2 && sent.every((x) => x.endsWith('/batch'))) || sent);
+await press('Control+z'); await want('and back with one key', () => every(crowd, (i) => i.status === 'backlog'));
+
+// ---- when some are refused
+let say = null;
+await p.route('**/issues/batch', async (r) => {
+    const { changes } = r.request().postDataJSON(), no = new Set(say(changes));
+    const fine = changes.filter((c) => !no.has(c)), res = fine.length ? await (await fetch(r.request().url(), { method: 'POST', headers: r.request().headers(), body: JSON.stringify({ changes: fine }) })).json() : { results: [] };
+    await r.fulfill({ json: { results: changes.map((c) => (no.has(c) ? { issue_id: c.issue_id, saved: false, replayed: false, issue: null, status: 409, detail: { message: 'The sprint is over its budget. Close it first.', error_code: 'sprint_in_arrears' } } : res.results.shift())) } });
+});
+await press('Escape', 'Shift+F', 'f'); await type('lantern'); await press('Enter', 'Control+a');
+say = (all) => all.slice(-2);
+await press('p', '1'); await want('two refused: it says which, and why', async () => { const t = await toast(); return (/2 of 6 were not saved: 6 issues set to Urgent/.test(t) && new RegExp(`${seed.key ?? '[A-Z]+'}-\\d+, [A-Z]+-\\d+: The sprint is over`).test(t)) || t; }); await shot('6-refused');
+await want('they look as they were', async () => { const s = (await now(made)).filter((i) => i.priority !== 'urgent'); return (s.length === 2 && s.every((i) => i.priority === 'high')) || s.length; });
+await p.getByRole('button', { name: 'Select them' }).click(); await want('and a button selects just those', async () => (await chip()) === '2 selected' || chip());
+say = () => []; await press('p', '1'); await want('to try again', () => every(made, (i) => i.priority === 'urgent'));
+await press('Control+a'); say = (all) => all; await press('p', '4'); await want('all refused: said once', async () => { const t = await toast(); return (/Not saved: 6 issues set to Low\s+The sprint is over/.test(t)) || t; });
+await press('Control+z'); await want('undo passes over it, to the change before', async () => { const s = (await now(made)).map((i) => i.priority).sort().join(); return s === 'high,high,urgent,urgent,urgent,urgent' || s; });
+await p.unroute('**/issues/batch');
+
+// ---- the page closes at once
+await press('Escape', 'Shift+F', 'f'); await type('candle'); await press('Enter', 'Control+a');
+await p.keyboard.press('p'); await p.keyboard.press('1'); await p.close({ runBeforeUnload: false });
+p = await ctx.newPage(); await p.goto(`${base}/next`); await p.waitForSelector('.letter');
+await want('closing the page on seventy loses none', () => every(crowd, (i) => i.priority === 'urgent'));
+await browser.close();
+process.exit(bad ? 1 : 0);

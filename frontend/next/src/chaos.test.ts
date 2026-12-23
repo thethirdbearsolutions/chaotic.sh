@@ -79,7 +79,7 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
         const here = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A) => { const r = await f(...a).catch((e) => { if (mine !== page) return new Promise<R>(() => {}); throw e; }); return mine === page ? r : new Promise<R>(() => {}); };
         app = createChanges({
             kinds: { note: {
-                send: here(send), words: ['text'], once: true, touched: null,
+                send: here(send), words: ['text'], once: true, touched: null, together: () => about.others,
                 read: here(async (id: string) => { line(); await pause(); const n = copy(notes.get(id) ?? null); await pause(); return n; }),
                 draft: (id, body) => ({ id, mood: 'm0', text: '', tags: [], updated_at: '', ...body }), twin: (n: Note, body) => n.text === body.text,
             }, verdict: { send: here(decide), read: null, once: true, touched: null, hold: 1500 } },

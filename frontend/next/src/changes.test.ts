@@ -59,7 +59,7 @@ const moved = (n: Note, body: Fields) => ({ ...body, ...(body.tags ? { tags: [..
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const no = (why = 'The budget is spent.', status = 409, code = '') => new Refusal(why, status, code);
 
-let server: Server, app: Changes, news: Step[], disk: string, commented: string | null, about: { once: boolean; wait: boolean; live: boolean };
+let server: Server, app: Changes, news: Step[], disk: string, commented: string | null, about: { once: boolean; wait: boolean; live: boolean; together: boolean };
 /** Taken before the clock is faked, which stops this one too. */
 const clock = performance.now.bind(performance);
 /** A page. Give it what an earlier one left on disk and it carries on from there. */
@@ -71,7 +71,7 @@ function page() {
                 send: (c, body) => server.write(c, body), read: (id) => server.read(id), words: ['title', 'text'],
                 draft: (id, body) => ({ id, title: '', mood: 'calm', text: '', tags: [], author: 'ada', updated_at: '', ...body }),
                 twin: (n: Note, body) => n.author === 'ada' && n.text === body.text,
-                touched: async () => commented, by: async () => 'Bo', once: about.once,
+                touched: async () => commented, by: async () => 'Bo', once: about.once, together: () => about.together,
             },
             verdict: { send: async (c, body) => { await server.write({ ...c, does: 'set', ref: 'a' }, { mood: String(body.say) }); return null; }, hold: 7000, words: ['why'], read: null, once: true, touched: null },
         },
@@ -86,7 +86,7 @@ const left = () => news.flatMap((s) => s.left);
 
 beforeEach(() => {
     vi.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') });
-    server = new Server(); commented = null; disk = '[]'; about = { once: true, wait: false, live: false };
+    server = new Server(); commented = null; disk = '[]'; about = { once: true, wait: false, live: false, together: false };
     app = page();
     app.take('note', server.add({ id: 'a', title: 'Bread', text: 'Flour' }));
     app.take('note', server.add({ id: 'b', title: 'Soup' }));
@@ -1112,6 +1112,23 @@ describe('quietly', () => {
         server.write = async (c, b) => { most = Math.max(most, ++now); try { return await write(c, b); } finally { now--; } };
         app.act('many', Array.from({ length: 20 }, (_, n) => ({ kind: 'note', make: { text: `${n}` } }))); await after(1000);
         expect([most, server.writes.length]).toEqual([6, 20]);
+    });
+    it('but any number, where they go together', async () => {
+        about.together = true;
+        let most = 0, now = 0;
+        const write = server.write.bind(server);
+        server.write = async (c, b) => { most = Math.max(most, ++now); try { return await write(c, b); } finally { now--; } };
+        for (let n = 0; n < 20; n++) app.take('note', server.add({ id: `m${n}` }));
+        const all = Array.from({ length: 20 }, (_, n) => ({ kind: 'note', ref: `m${n}`, set: { mood: 'glad' } }));
+        app.act('many', all); await vi.advanceTimersByTimeAsync(0);
+        expect(most).toBe(20);
+        await after(1000); expect(app.status().waiting).toBe(0);
+        // What has to look first still looks at six at a time; and the count comes out right.
+        app.undo(); await after(2000);
+        expect([...server.notes.values()].filter((n) => n.mood === 'glad')).toHaveLength(0);
+        about.together = false; most = 0;
+        app.act('again', all); await after(2000);
+        expect([most, app.status().waiting]).toEqual([6, 0]);
     });
     it('looks before sending what has waited a while', async () => {
         server.script = [{ back: 12_000 }];
