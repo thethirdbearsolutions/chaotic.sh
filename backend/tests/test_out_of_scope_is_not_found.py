@@ -282,6 +282,8 @@ ROUTES = [
     ("POST", "/api/issues/{own_issue}/attachments?filename=x.txt&comment_id={comment}", None, "comment"),
     ("GET", "/api/attachments/{attachment}/content", None, "attachment"),
     ("DELETE", "/api/attachments/{attachment}", None, "attachment"),
+    ("GET", "/api/projects/{project}/attachments", None, "project"),
+    ("POST", "/api/projects/{project}/attachments/clear", {"closed_before": "2026-01-01T00:00:00Z"}, "project"),
     # Relations, either end out of scope.
     ("GET", "/api/issues/{issue}/relations", None, "issue"),
     ("POST", "/api/issues/{issue}/relations", {"related_issue_id": "{own_issue}"}, "issue"),

@@ -47,6 +47,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param icon 
  * @param createdAt 
  * @param updatedAt 
+ * @param url 
  * @param authorName 
  * @param author 
  * @param sprintId 
@@ -82,6 +83,9 @@ data class DocumentResponse (
 
     @SerialName(value = "updated_at")
     val updatedAt: kotlin.String,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @SerialName(value = "author_name")
     val authorName: kotlin.String? = null,

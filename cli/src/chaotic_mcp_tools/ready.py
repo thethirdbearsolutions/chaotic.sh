@@ -17,6 +17,16 @@ def todo_only(project: dict) -> bool:
     return project.get("ready_statuses") == TODO_ONLY
 
 
+def labels_message(projects: list[dict]) -> str | None:
+    """What an empty answer says where the backlog counts too: which
+    labels are left out, if any (CHT-2150)."""
+    names = list(dict.fromkeys(n for p in projects for n in p.get("never_ready_labels") or []))
+    if not names:
+        return None
+    quoted = ", ".join(f"'{n}'" for n in names)
+    return f"Nothing is ready. Tickets labelled {quoted} are left out until someone takes the label off."
+
+
 def keeps_labels_out(project: dict) -> bool:
     """Whether some label's tickets are never ready in ``project`` (CHT-2150)."""
     return bool(project.get("never_ready_labels"))

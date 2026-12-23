@@ -1931,6 +1931,7 @@ export async function editDescription(issueId, host = ticketPageHost) {
                 setDescriptionDraft(issueId, stored, description);
             }
             showToast('Description updated', 'success');
+            showMentionWarnings(updated);
             // Re-render only while this editor is still the one on screen:
             // someone who moved on meanwhile, to another issue or to a list
             // (which only hides the detail view), is not pulled back

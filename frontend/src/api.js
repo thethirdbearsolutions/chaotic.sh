@@ -484,6 +484,12 @@ export class ApiClient {
         return this.request('POST', `/issues/${issueId}/attachments?filename=${name}`, file, { headers });
     }
 
+    // What a project's files take, and a page of them (CHT-2409).
+    async getProjectAttachments(projectId, params = {}) {
+        const query = new URLSearchParams(params).toString();
+        return this.request('GET', `/projects/${projectId}/attachments${query ? `?${query}` : ''}`);
+    }
+
     async deleteAttachment(attachmentId) {
         return this.request('DELETE', `/attachments/${encodeURIComponent(attachmentId)}`);
     }
@@ -744,8 +750,8 @@ export class ApiClient {
         return this.request('POST', `/teams/${teamId}/labels`, data);
     }
 
-    async getLabels(teamId) {
-        return this.request('GET', `/teams/${teamId}/labels`);
+    async getLabels(teamId, { limit } = {}) {
+        return this.request('GET', `/teams/${teamId}/labels${limit ? `?limit=${limit}` : ''}`);
     }
 
     async getLabel(labelId) {

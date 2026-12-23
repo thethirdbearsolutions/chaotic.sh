@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import random
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from oxyde import execute_raw, IntegrityError
@@ -312,6 +313,7 @@ CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 # The reason an INTENT_CANCELED row gives when its ticket was canceled
 # (CHT-2193); the feeds show it after "Canceled the pending close".
 TICKET_CANCELED_REASON = "ticket canceled"
+NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 
 
 class ParentProjectChangedError(Exception):
@@ -482,6 +484,10 @@ def identifier_lookup_sql(scope_clause: str) -> str:
         f"JOIN projects p ON i.project_id = p.id WHERE a.identifier = ? AND {scope_clause} "
         "ORDER BY via LIMIT 1"
     )
+
+
+#: How many earlier versions of a description say who it told already.
+EARLIER_DESCRIPTIONS = 100
 
 
 class IssueService:
@@ -1161,6 +1167,14 @@ class IssueService:
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return await is_eligible_project_member(user, project.team_id, project.id)
 
+    async def _claim_is_held(self, issue, intent_id: str | None) -> bool:
+        """Whether a never-ready label stops a cleared claim intent."""
+        intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
+        if self._may_resume(issue, intent.requested_by_id if intent else None):
+            return False
+        project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+        return bool(project and await self._never_ready_among(project, await self._label_ids_of(issue.id)))
+
     async def apply_intent_transition(
         self, issue_id: str, limbo_type: "LimboType", user_id: str,
         intent_id: str | None = None,
@@ -1195,10 +1209,19 @@ class IssueService:
         if issue.status == new_status:
             return
 
+        ended = None
         if issue.status == IssueStatus.CANCELED:
             # A canceled ticket is not claimed or closed by its rituals
             # clearing: the intent ends instead (PR #720 review 1). Covers
             # a ticket canceled while its intent was open before CHT-2193.
+            ended = TICKET_CANCELED_REASON
+        elif limbo_type == LimboType.CLAIM and await self._claim_is_held(issue, intent_id):
+            # Nor is one started that a label keeps out (CHT-2150): the
+            # label came after the intent, or a close opened it, since a
+            # ticket never claimed passes its claim rituals first. The
+            # rituals stay passed, so the close can be asked for again.
+            ended = NEVER_READY_REASON
+        if ended:
             intents = await OxydeTicketLimbo.objects.filter(
                 issue_id=issue.id, limbo_type=limbo_type,
             ).all()
@@ -1208,11 +1231,11 @@ class IssueService:
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue.id, user_id=user_id,
                     activity_type=ActivityType.INTENT_CANCELED,
-                    new_value=limbo_type.value, field_name=TICKET_CANCELED_REASON,
+                    new_value=limbo_type.value, field_name=ended,
                 )
             await self._broadcast_intent_event(
                 issue, user_id, limbo_type, ActivityType.INTENT_CANCELED,
-                extra={"reason": TICKET_CANCELED_REASON},
+                extra={"reason": ended},
             )
             return
 
@@ -1517,14 +1540,28 @@ class IssueService:
         return [r["label_id"] for r in rows]
 
     @staticmethod
-    async def _refuse_never_ready(what: str, project, label_ids: list[str]) -> None:
-        """Refuse to start a ticket that has one of its project's
-        never-ready labels (CHT-2150)."""
+    async def _never_ready_among(project, label_ids: list[str]) -> list[str]:
+        """The project's never-ready labels (CHT-2150) among these, by name."""
         never = json.loads(project.never_ready_labels or "[]")
         if not never or not label_ids:
-            return
+            return []
         labels = await OxydeLabel.objects.filter(id__in=list(label_ids)).all()
-        held = [f"'{label.name}'" for label in labels if label.name in never]
+        return [label.name for label in labels if label.name in never]
+
+    @staticmethod
+    def _may_resume(issue, user_id: str | None) -> bool:
+        """Whether moving this ticket to in progress goes on with work
+        already under way, which a never-ready label does not stop: it
+        comes back from review, or its holder, whose claim lapsed, takes
+        it up again."""
+        return issue.status == IssueStatus.IN_REVIEW or (
+            issue.claimed_at is not None and user_id is not None and issue.assignee_id == user_id
+        )
+
+    async def _refuse_never_ready(self, what: str, project, label_ids: list[str]) -> None:
+        """Refuse to start a ticket that has one of its project's
+        never-ready labels (CHT-2150)."""
+        held = [f"'{name}'" for name in await self._never_ready_among(project, label_ids)]
         if held:
             raise LabelNotReadyError(
                 f"{what} has the label {', '.join(held)}, which {project.key} keeps from being started. "
@@ -1533,9 +1570,10 @@ class IssueService:
 
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
-        is_human_request: bool = True
+        is_human_request: bool = True, warnings: list[str] | None = None,
     ) -> OxydeIssue:
-        """Create a new issue."""
+        """Create a new issue. `warnings`, when given, gets what the author
+        should know about @handles in the description (CHT-2270)."""
         project_id = project.id
         project_key = project.key
 
@@ -1673,7 +1711,9 @@ class IssueService:
                         await self._deduct_from_sprint_budget(issue, creator_id)
 
                 await self.rederive_parents([issue.parent_id], creator_id)
-                await self._notify_on_create(issue, project, creator_id)
+                said = await self._notify_on_create(issue, project, creator_id)
+                if warnings is not None:
+                    warnings.extend(said)
                 # Reload with relations
                 return await self.get_by_id(issue.id)
 
@@ -1716,8 +1756,11 @@ class IssueService:
         is_human_request: bool = True,
         skip_ritual_check: bool = False,
         gate_intent_id: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeIssue:
-        """Update an issue and log activity.
+        """Update an issue and log activity. `warnings`, when given, gets
+        what the editor should know about @handles they added to the
+        description (CHT-2270).
 
         skip_ritual_check is used by the one-step intent transition: once
         an intent's limbo has fully cleared (rituals satisfied by
@@ -1758,9 +1801,10 @@ class IssueService:
         # concurrent edit had already moved away from would otherwise
         # put the row back without a revision saying so. An issue with
         # no history (created outside the service) falls back to the row.
+        description_before = await self._recorded_description(issue) if "description" in update_data else None
         description_changed = (
             "description" in update_data
-            and update_data["description"] != await self._recorded_description(issue)
+            and update_data["description"] != description_before
         )
 
         # Track changes for activity log
@@ -1835,9 +1879,9 @@ class IssueService:
             # Then ticket-level rituals (CHT-145)
             if new_status == IssueStatus.IN_PROGRESS and old_status != IssueStatus.IN_PROGRESS:
                 # Whoever asks, a person included: someone has to take the
-                # label off first (CHT-2150). Not under skip_ritual_check,
-                # like the assignee check below.
-                if project and not skip_ritual_check:
+                # label off first (CHT-2150). Under skip_ritual_check
+                # apply_intent_transition has asked already.
+                if project and not skip_ritual_check and not self._may_resume(issue, user_id):
                     await self._refuse_never_ready(
                         issue.identifier, project,
                         issue_in.label_ids if issue_in.label_ids is not None
@@ -2105,7 +2149,7 @@ class IssueService:
                 await OxydeIssueActivity.objects.create(**act_data)
 
             if description_changed:
-                await self._snapshot_description_revision(issue, user_id)
+                revision = await self._snapshot_description_revision(issue, user_id)
 
             # Deduct from sprint budget inside transaction (CHT-974 review fix)
             if needs_budget_deduction:
@@ -2160,45 +2204,91 @@ class IssueService:
                 logger.exception(
                     "Failed to write assignment inbox entry for issue=%s", issue.id,
                 )
+                new_assignee_id = None  # not told, so a mention may tell them
+        if description_changed:
+            said = await self._notify_description_edit(issue, user_id, revision, description_before, new_assignee_id)
+            if warnings is not None:
+                warnings.extend(said)
 
         # Reload with relations
         return await self.get_by_id(issue.id)
 
-    async def _notify_on_create(self, issue: OxydeIssue, project, creator_id: str) -> None:
+    async def _notify_on_create(self, issue: OxydeIssue, project, creator_id: str) -> list[str]:
         """Inbox entries a new issue owes (CHT-2201): the assignee gets the
         "assigned you" entry a later reassignment would give them, and
         @mentions in the description notify as a comment's do. The
         assignee is told once, by the assignment, not again by a mention.
         Best-effort, like every other notification: the issue exists
-        whatever happens here."""
-        from app.services.inbox_service import InboxService
+        whatever happens here. Returns the author's warnings."""
         from app.services.user_service import UserService
 
         try:
             author = await UserService().get_by_id(creator_id)
         except Exception:
             logger.exception("Failed to load the creator of new issue=%s", issue.id)
-            return
+            return []
+        told = None
         if issue.assignee_id:
             try:
                 await self._notify_assignment(issue, creator_id, issue.assignee_id, project=project, actor=author)
+                told = issue.assignee_id
             except Exception:
                 logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
-        if not issue.description or author is None:
-            return
+        return await self._notify_description_mentions(issue, project, author, told=told)
+
+    async def _notify_description_mentions(
+        self, issue: OxydeIssue, project, author, *, before: Sequence[str | None] = (), told: str | None = None,
+    ) -> list[str]:
+        """Tell whoever the description @mentions, by a comment's rules; for
+        an edit, only people no earlier text in `before` (newest first)
+        mentions (CHT-2270). `told` just
+        got an assignment entry, so no second one. Returns the author's
+        warnings about handles that reached nobody. Best-effort."""
+        from app.services.inbox_service import InboxService, from_first_added_mention
+
+        if not issue.description or author is None or project is None:
+            return []
+        warnings: list[str] = []
         try:
             inbox = InboxService()
-            recipient_ids, _warnings = await inbox.resolve_mentions(
+            recipient_ids, warnings = await inbox.resolve_mentions(
                 content=issue.description, team_id=project.team_id, author=author,
-                project_id=issue.project_id,
+                project_id=issue.project_id, before=before, what="description",
             )
-            recipient_ids = [i for i in recipient_ids if i != issue.assignee_id]
             await inbox.write_mention_entries(
-                recipient_ids=recipient_ids, content=issue.description,
+                recipient_ids=[i for i in recipient_ids if i != told],
+                content=from_first_added_mention(issue.description, before[0]) if before else issue.description,
                 team_id=project.team_id, author=author, issue=issue,
             )
         except Exception:
-            logger.exception("Failed to write mention inbox entries for new issue=%s", issue.id)
+            logger.exception("Failed to write mention inbox entries for issue=%s", issue.id)
+        return warnings
+
+    async def _notify_description_edit(
+        self, issue: OxydeIssue, user_id: str | None, revision: OxydeIssueDescriptionRevision,
+        before: str | None, told: str | None,
+    ) -> list[str]:
+        """_notify_description_mentions for an edit by `user_id`, which made
+        `revision`. The revisions before it say who was told already, so of
+        several edits at once that add the same person, one tells them;
+        `before` stands in when the issue had none."""
+        from app.services.inbox_service import adds_mentions
+        from app.services.user_service import UserService
+
+        if not adds_mentions(issue.description, before):
+            return []
+        try:
+            author = await UserService().get_by_id(user_id) if user_id else None
+            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+            earlier = await OxydeIssueDescriptionRevision.objects.filter(
+                issue_id=issue.id, version__lt=revision.version,
+            ).order_by("-version").limit(EARLIER_DESCRIPTIONS).all()
+        except Exception:
+            logger.exception("Failed to load who edited the description of issue=%s", issue.id)
+            return []
+        return await self._notify_description_mentions(
+            issue, project, author, before=[r.description for r in earlier] or [before], told=told,
+        )
 
     async def _notify_assignment(
         self, issue, actor_id: str | None, assignee_id: str, *, project=None, actor=None,
@@ -2909,15 +2999,23 @@ class IssueService:
             "(i.status = 'TODO' OR (i.status = 'BACKLOG' AND p.ready_statuses != 'TODO'))",
             # Epics are containers, not startable work (finding 5).
             "i.issue_type != 'EPIC'",
-            # Nor what a label keeps out, in the projects that say so (CHT-2150).
-            """NOT EXISTS (
-                SELECT 1 FROM json_each(p.never_ready_labels) never
-                JOIN labels l ON l.name = never.value
-                JOIN issue_labels il ON il.label_id = l.id
-                WHERE il.issue_id = i.id
-            )""",
         ]
         params: list = []
+        # Nor what a label keeps out, in the projects that say so
+        # (CHT-2150). Read once, from the settings: `issue_labels` has no
+        # index by issue, so asking it per ticket is quadratic.
+        held = """i.id NOT IN (
+            SELECT il.issue_id FROM projects hp
+            JOIN json_each(hp.never_ready_labels) never
+            JOIN labels l ON l.team_id = hp.team_id AND l.name = never.value
+            JOIN issue_labels il ON il.label_id = l.id
+            JOIN issues h ON h.id = il.issue_id AND h.project_id = hp.id
+            WHERE hp.never_ready_labels IS NOT NULL AND """ + ("hp.id = ?" if project_id else "hp.team_id = ?") + ")"
+        params.append(project_id or team_id)
+        if assignee_id and assignee_id != "any":
+            # Its holder may resume what they had started (_may_resume).
+            held = f"({held} OR i.claimed_at IS NOT NULL)"
+        conditions.append(held)
         if project_id:
             conditions.append("i.project_id = ?")
             params.append(project_id)
@@ -3393,28 +3491,38 @@ class IssueService:
         """Get label by ID."""
         return await OxydeLabel.objects.get_or_none(id=label_id)
 
-    async def update_label(self, label, label_in: LabelUpdate) -> OxydeLabel:
-        """Update a label."""
+    async def update_label(self, label, label_in: LabelUpdate) -> tuple[OxydeLabel, list]:
+        """Update a label. Also returns the projects whose settings named
+        it and follow its rename."""
         update_data = label_in.model_dump(exclude_unset=True)
-        old_name = label.name
+        renamed_in: list = []
         async with atomic():
+            # Its name now, not as read before this: another rename may
+            # have landed since, and the projects hold that one (CHT-2150).
+            await self._take_relation_write_lock()
+            now = await OxydeLabel.objects.get_or_none(id=label.id)
+            old_name = now.name if now else label.name
             for field, value in update_data.items():
                 setattr(label, field, value)
             await label.save(update_fields=set(update_data.keys()))
             if label.name != old_name:
                 from app.services.project_service import ProjectService
-                await ProjectService.rename_never_ready_label(label.team_id, old_name, label.name)
+                renamed_in = await ProjectService.rename_never_ready_label(label.team_id, old_name, label.name)
         await label.refresh()
-        return label
+        return label, renamed_in
 
-    async def delete_label(self, label) -> None:
-        """Delete a label."""
+    async def delete_label(self, label) -> list:
+        """Delete a label. Returns the projects whose settings named it."""
         from app.services.project_service import ProjectService
 
         async with atomic():
+            await self._take_relation_write_lock()
+            now = await OxydeLabel.objects.get_or_none(id=label.id)
             await OxydeIssueLabel.objects.filter(label_id=label.id).delete()
             await label.delete()
-            await ProjectService.rename_never_ready_label(label.team_id, label.name, None)
+            return await ProjectService.rename_never_ready_label(
+                label.team_id, now.name if now else label.name, None,
+            )
 
     async def list_labels(
         self, team_id: str, skip: int = 0, limit: int = 100

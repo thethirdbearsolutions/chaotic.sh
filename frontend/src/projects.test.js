@@ -63,6 +63,8 @@ vi.mock('./api.js', () => ({
   },
 }));
 
+vi.mock('./project-attachments.js', () => ({ loadProjectAttachments: vi.fn() }));
+
 // Mock ui module
 vi.mock('./ui.js', () => ({
     showApiError: vi.fn(),

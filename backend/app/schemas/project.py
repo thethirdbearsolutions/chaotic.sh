@@ -23,6 +23,7 @@ class ProjectCreate(BaseModel):
     require_assignee_on_claim: bool = False
     require_epic_on_close: bool = False
     ready_statuses: ReadyStatuses = ReadyStatuses.BACKLOG_AND_TODO
+    never_ready_labels: list[str] = Field(default=[], max_length=50)
 
 
 class ProjectUpdate(BaseModel):

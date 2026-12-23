@@ -191,6 +191,8 @@ def register(cli):
             return
         scope = "sprint" if sprint_id else ("project" if project_id else "global")
         console.print(f"[green]Document created ({esc(scope)}): {esc(result['title'])}[/green]", soft_wrap=True)
+        if result.get("url"):
+            console.print(f"[dim]{esc(result['url'])}[/dim]", highlight=False, soft_wrap=True)
         # The id is what links to it from markdown (CHT-2120), so say it
         # here rather than send people to `doc list` (CHT-2183).
         doc_id = result.get("id")
@@ -242,6 +244,8 @@ def register(cli):
             title=f"{esc(d.get('icon') or '')} {esc(d['title'])}".strip(),
             subtitle=subtitle_markup
         ))
+        if d.get("url"):
+            console.print(f"[dim]{esc(d['url'])}[/dim]", highlight=False, soft_wrap=True)
 
         # Show linked issues
         linked_issues = _client().get_document_issues(d['id'])

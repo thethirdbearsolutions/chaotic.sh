@@ -11,6 +11,7 @@ import { registerActions } from './event-delegation.js';
 
 const INPUT = 'ps-never-ready-labels';
 let labels = [];
+let labelsTeam = null;
 let latest = 0;
 
 const input = () => document.getElementById(INPUT);
@@ -35,10 +36,13 @@ export function renderNeverReadyLabels() {
 export async function loadNeverReadyLabels(teamId) {
     if (!input()) return;
     const request = ++latest;
+    // Another team's labels are no choice here, not even for a moment.
+    if (teamId !== labelsTeam) labels = [];
+    labelsTeam = teamId;
     renderNeverReadyLabels();
     let found;
     try {
-        found = await api.getLabels(teamId) || [];
+        found = await api.getLabels(teamId, { limit: 1000 }) || [];
     } catch {
         return; // The chosen ones still show, and can be removed.
     }
@@ -51,7 +55,8 @@ function choose(names) {
     input().value = JSON.stringify(names);
     renderNeverReadyLabels();
     // Drawing replaced the control that was used.
-    document.getElementById(`${INPUT}-add`).focus();
+    const add = document.getElementById(`${INPUT}-add`);
+    (add.disabled ? document.querySelector(`#${INPUT}-list button`) : add)?.focus();
 }
 
 registerActions({

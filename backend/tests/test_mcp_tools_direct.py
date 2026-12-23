@@ -343,6 +343,7 @@ class TestIssueUpdateAttest:
 class TestIssueCommentAssignTo:
     async def test_comment_with_assign_to(self, test_issue, test_user):
         result = await tools.issue_comment(test_issue.identifier, content="hi", assign_to="me")
+        assert result["url"].endswith(f"/issue/{test_issue.identifier}")
         assert result["content"] == "hi"
         updated = await tools.issue_view(test_issue.identifier)
         assert updated["assignee_id"] == test_user.id

@@ -13,16 +13,18 @@ copy, used by both transports.
 """
 from __future__ import annotations
 
+# `url` is the page a person can open: a ticket mentioned to one should
+# be a link (CHT-1871).
 # `assignee`/`author`/`source_user` are principal summaries ({id, name,
 # is_agent, owner_id, owner_name}, CHT-1500): the `*_name` beside each is
 # what a tool input takes, the summary says whether it is a person or an
 # agent and, for an agent, whose.
 COMPACT_ISSUE_FIELDS = (
-    "identifier", "title", "status", "priority", "issue_type", "estimate",
+    "identifier", "url", "title", "status", "priority", "issue_type", "estimate",
     "assignee_name", "assignee", "sprint_name", "parent_identifier", "labels", "updated_at",
 )
 COMPACT_DOCUMENT_FIELDS = (
-    "id", "title", "icon", "project_id", "sprint_id", "author_name", "author", "labels", "updated_at",
+    "id", "url", "title", "icon", "project_id", "sprint_id", "author_name", "author", "labels", "updated_at",
 )
 COMPACT_PROJECT_FIELDS = (
     "id", "key", "name", "description", "issue_count", "estimate_scale",
@@ -30,7 +32,7 @@ COMPACT_PROJECT_FIELDS = (
     "human_rituals_required", "ready_statuses", "never_ready_labels",
 )
 COMPACT_INBOX_FIELDS = (
-    "id", "kind", "title", "issue_identifier", "document_title", "source_user_name",
+    "id", "kind", "title", "url", "issue_identifier", "document_title", "source_user_name",
     "source_user", "created_at", "read_at",
 )
 # Kinds whose compact inbox row also carries `body`: a human's answer to

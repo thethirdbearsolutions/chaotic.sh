@@ -7,7 +7,7 @@ cannot see answers exactly like a missing one. The bytes are served
 only with a credential: there is no public or signed address.
 """
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -16,12 +16,18 @@ from fastapi.responses import FileResponse, Response
 from app.api.deps import CurrentUser
 from app.api.idempotency import HEADER as IDEMPOTENCY_HEADER
 from app.api.idempotency import IdempotentRoute, idempotent
-from app.api.visibility import visible_attachment, visible_issue
+from app.api.paging import SkipParam
+from app.api.visibility import visible_attachment, visible_issue, visible_project
 from app.auth.access import reads, writes
+from app.auth.actor import is_human_request
 from app.config import get_settings
-from app.schemas.attachment import AttachmentResponse
+from app.enums import IssueStatus
+from app.schemas.attachment import (
+    AttachmentCreated, AttachmentResponse, AttachmentsClear, AttachmentsCleared, ProjectAttachment, ProjectAttachments,
+)
 from app.services.attachment_service import (
     MAX_FILENAME,
+    NEARLY_FULL,
     RASTER_IMAGE_TYPES,
     TEXT_TYPE,
     AttachmentRefused,
@@ -35,6 +41,8 @@ from app.services.team_service import TeamService
 
 # Routes under /issues/{issue_id}, and under /attachments/{attachment_id}.
 issue_router = APIRouter(route_class=IdempotentRoute)
+# Under /projects/{project_id}.
+project_router = APIRouter()
 router = APIRouter()
 
 # What a downloaded file may do once it is opened on its own: nothing. It
@@ -90,20 +98,17 @@ async def _refuse_oversized_body(request: Request) -> None:
         raise _refusal(too_large(max_bytes))
 
 
-async def _responses(attachments) -> list[AttachmentResponse]:
-    return await fill_principals([
-        AttachmentResponse(
-            id=a.id, issue_id=a.issue_id, comment_id=a.comment_id, uploader_id=a.uploader_id,
-            filename=a.filename, content_type=a.content_type, size=a.size, sha256=a.sha256,
-            url=attachment_url(a.id), created_at=a.created_at,
-        )
-        for a in attachments
-    ])
+def _fields(a) -> dict:
+    return {
+        "id": a.id, "issue_id": a.issue_id, "comment_id": a.comment_id, "uploader_id": a.uploader_id,
+        "filename": a.filename, "content_type": a.content_type, "size": a.size, "sha256": a.sha256,
+        "url": attachment_url(a.id), "created_at": a.created_at,
+    }
 
 
 @issue_router.post(
     "/{issue_id}/attachments",
-    response_model=AttachmentResponse,
+    response_model=AttachmentCreated,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(_refuse_oversized_body)],
 )
@@ -115,7 +120,7 @@ async def upload_attachment(
     current_user: CurrentUser,
     filename: Annotated[str | None, Query(max_length=_FILENAME_QUERY_MAX)] = None,
     comment_id: Annotated[str | None, Query()] = None,
-) -> AttachmentResponse:
+) -> AttachmentCreated:
     """Attach a file to an issue: the raw bytes as the request body (not
     multipart), its display name in ``filename``. PNG, JPEG, GIF, WebP,
     PDF or UTF-8 plain text, recognised by its bytes (415 otherwise), at
@@ -123,7 +128,7 @@ async def upload_attachment(
     quota (409 ``attachment_quota_exceeded``, which a resend under the same key asks again). ``comment_id`` names a
     comment of the caller's on this issue the file belongs to; without it the file is
     attached to the issue alone. Honours ``Idempotency-Key``: a resend
-    stores the file once."""
+    stores the file once. When the project's attachment space is nearly full, ``warnings`` says so."""
     return await attach_file(issue_id, current_user, request.stream(), filename=filename, comment_id=comment_id)
 
 
@@ -134,7 +139,7 @@ async def attach_file(
     chunks: AsyncIterator[bytes],
     filename: str | None = None,
     comment_id: str | None = None,
-) -> AttachmentResponse:
+) -> AttachmentCreated:
     """What ``upload_attachment`` does with the body, for a caller that
     has the bytes some other way: the in-process MCP server, whose
     ``issue_attach`` takes them as base64 (CHT-1996). The same checks,
@@ -149,14 +154,17 @@ async def attach_file(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
             )
+    service = AttachmentService()
     try:
-        attachment = await AttachmentService().upload(
+        attachment = await service.upload(
             issue=issue, project_id=project.id, uploader_id=current_user.id,
             chunks=chunks, filename=filename, comment_id=comment_id,
         )
     except AttachmentRefused as refused:
         raise _refusal(refused) from refused
-    (response,) = await _responses([attachment])
+    (response,) = await fill_principals([
+        AttachmentCreated(**_fields(attachment), warnings=await service.space_warnings(project.id)),
+    ])
     return response
 
 
@@ -165,7 +173,80 @@ async def attach_file(
 async def list_attachments(issue_id: str, current_user: CurrentUser) -> list[AttachmentResponse]:
     """The files attached to an issue, oldest first."""
     issue, _project = await visible_issue(current_user, issue_id)
-    return await _responses(await AttachmentService.list_for_issue(issue.id))
+    return await fill_principals([
+        AttachmentResponse(**_fields(a)) for a in await AttachmentService.list_for_issue(issue.id)
+    ])
+
+
+@project_router.get("/{project_id}/attachments", response_model=ProjectAttachments)
+@reads
+async def list_project_attachments(
+    project_id: str,
+    current_user: CurrentUser,
+    sort: Annotated[Literal["size", "oldest"], Query(description="Largest first, or oldest first.")] = "size",
+    closed: Annotated[bool | None, Query(
+        description="Only files on done or canceled tickets (true), or only on open ones (false).",
+    )] = None,
+    skip: SkipParam = 0,
+    limit: Annotated[int, Query(ge=1, le=500, description="The most files to return.")] = 50,
+) -> ProjectAttachments:
+    """How much of its attachment space a project uses, and its files with
+    the ticket each is on (CHT-2409). The totals cover the whole project,
+    whatever the filter."""
+    project = await visible_project(current_user, project_id)
+    service = AttachmentService()
+    count, used, closed_count, closed_bytes = await service.project_totals(project.id)
+    quota = get_settings().attachment_project_quota_bytes
+    rows = await service.list_for_project(project.id, sort=sort, closed=closed, skip=skip, limit=limit)
+    return ProjectAttachments(
+        used_bytes=used, limit_bytes=quota, nearly_full=used >= quota * NEARLY_FULL,
+        count=count, closed_count=closed_count, closed_bytes=closed_bytes,
+        attachments=await fill_principals([
+            ProjectAttachment(
+                **_fields(a), issue_identifier=issue.identifier, issue_title=issue.title,
+                issue_status=issue.status,
+                issue_closed=issue.status in (IssueStatus.DONE, IssueStatus.CANCELED),
+            )
+            for a, issue in rows
+        ]),
+    )
+
+
+@project_router.post("/{project_id}/attachments/clear", response_model=AttachmentsCleared)
+@writes("attachment.delete")
+async def clear_project_attachments(
+    project_id: str, clear: AttachmentsClear, current_user: CurrentUser,
+) -> AttachmentsCleared:
+    """Delete the files on tickets closed before ``closed_before``, or,
+    unless ``dry_run`` is false, only say what would go (CHT-2409). For a
+    team admin, and a person: the files are other people's work, so an
+    agent may not decide it, nor a script or an agent signed in as a
+    person (``X-Chaotic-Interactive``, which only the deleting call
+    needs). A file that something else still links to is kept. Nothing
+    ever does this by itself."""
+    project = await visible_project(current_user, project_id)
+    if current_user.is_agent:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a person can clear a project's old attachments, not an agent",
+        )
+    if not await TeamService().is_team_admin(project.team_id, current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only a team admin can clear a project's old attachments",
+        )
+    if not clear.dry_run and not is_human_request():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a person at a terminal can clear a project's old attachments: "
+                   "run `chaotic project clear-attachments` there yourself",
+        )
+    service = AttachmentService()
+    result = await service.clear_closed(project, clear.closed_before, dry_run=clear.dry_run)
+    return AttachmentsCleared(
+        dry_run=clear.dry_run, count=result.count, bytes=result.bytes, issue_count=result.issue_count,
+        kept_count=result.kept_count, used_bytes=await service.project_usage(project.id),
+        limit_bytes=get_settings().attachment_project_quota_bytes,
+    )
 
 
 def _content_disposition(disposition: str, filename: str) -> str:

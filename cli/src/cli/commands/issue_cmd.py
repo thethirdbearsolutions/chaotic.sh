@@ -18,16 +18,18 @@ from chaotic_mcp_tools.attachments import (
     attachment_markdown,
     read_local_file,
     removal_note,
+    lift_warnings,
     with_attachment_lines,
 )
 from chaotic_mcp_tools.tools.issues import ALREADY_ASSIGNED
-from chaotic_mcp_tools.ready import count_wheres, keeps_labels_out, nothing_ready_message, todo_only
+from chaotic_mcp_tools.ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
 from .quota_cmd import print_quota_line
 from .ritual_cmd import print_approval_note
 from .shared import (
     _warn_off_scale_estimate,
+    _warn_unreached_mentions,
     _report_close_followups,
     _client,
     apply_ritual_attestations,
@@ -38,6 +40,7 @@ from .shared import (
     print_ritual_prompt,
     resolve_content_value,
     team_wide_or_agent_project,
+    size_text,
 )
 
 
@@ -69,21 +72,11 @@ def _outcome_unknown(e: Exception) -> bool:
     return isinstance(detail, dict) and detail.get("error_code") == OUTCOME_UNKNOWN
 
 
-def _size_text(n) -> str:
-    if not isinstance(n, int):
-        return "?"
-    if n >= 1024 * 1024:
-        return f"{n / (1024 * 1024):.1f} MiB"
-    if n >= 1024:
-        return f"{n / 1024:.1f} KiB"
-    return f"{n} B"
-
-
 def _print_attachments(attachments) -> None:
     for a in attachments:
         console.print(
             f"  \u2022 {esc(a.get('filename'))} [dim]({esc(a.get('content_type'))}, "
-            f"{esc(_size_text(a.get('size')))}, id {esc(a.get('id'))})[/dim]"
+            f"{esc(size_text(a.get('size')))}, id {esc(a.get('id'))})[/dim]"
         )
 
 
@@ -416,9 +409,10 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
             projects = [_client().get_project(project_id)]
         else:
             projects = _client().get_projects(scope["team_id"], limit=1000)
+        everywhere = projects
         projects = [p for p in projects if todo_only(p)]
         if not projects:
-            return None
+            return labels_message(everywhere)
         if not project_id:
             ids = [p["id"] for p in projects]
         totals = [
@@ -926,6 +920,7 @@ def register(cli):
                 data["sprint_id"] = m.resolve_sprint_id(sprint, project_id)
         result = _client().create_issue(project_id, title, **data)
         _warn_off_scale_estimate(project_id, data.get("estimate"))
+        _warn_unreached_mentions(result)
 
         if parent:
             console.print(f"[green]Sub-issue created: {esc(result['identifier'])} - {esc(result['title'])} (parent: {esc(parent)})[/green]")
@@ -933,6 +928,8 @@ def register(cli):
             console.print(f"[green]Issue created: {esc(result['identifier'])} - {esc(result['title'])} (epic: {esc(epic)})[/green]")
         else:
             console.print(f"[green]Issue created: {esc(result['identifier'])} - {esc(result['title'])}[/green]")
+        if result.get("url"):
+            console.print(f"[dim]{esc(result['url'])}[/dim]", soft_wrap=True)
 
         # Create relations if specified. Must run unconditionally, before
         # any --json return, or --json silently drops --blocked-by/--relates-to
@@ -1039,6 +1036,9 @@ def register(cli):
                 pass
 
             console.print(Panel("\n".join(panel_lines_markup), title=esc(iss["identifier"])))
+            if iss.get("url"):
+                # Outside the panel, so that a long address stays whole.
+                console.print(f"[dim]{esc(iss['url'])}[/dim]", soft_wrap=True)
 
             console.print("\n[dim]Description:[/dim]")
             description = iss.get('description') or 'No description'
@@ -1375,7 +1375,9 @@ def register(cli):
 
         if data:
             try:
-                _report_close_followups(_client().update_issue(iss["id"], **data))
+                updated = _client().update_issue(iss["id"], **data)
+                _report_close_followups(updated)
+                _warn_unreached_mentions(updated)
             except m.APIError as e:
                 # Say what already happened, and that no relation was sent.
                 done = [w for w, did in (("rituals were attested", attested), ("labels changed", labels_modified)) if did]
@@ -1428,8 +1430,10 @@ def register(cli):
             })
 
         if m.is_json_output():
-            updated = _client().get_issue_by_identifier(identifier)
-            m.output_json(updated)
+            shown = _client().get_issue_by_identifier(identifier)
+            if data and updated.get("warnings"):
+                shown["warnings"] = updated["warnings"]  # said once, to the write (CHT-2270)
+            m.output_json(shown)
             return
         console.print(f"[green]Issue {esc(identifier)} updated.[/green]")
 
@@ -1645,7 +1649,10 @@ def register(cli):
                 raise click.ClickException(f"The comment was not posted: {e}" + (f" ({note})." if note else ".")) from e
             raise _noted(m, e, "The comment was not posted: ", note) from e
         console.print(f"[green]Comment added to {esc(identifier)} with {esc(len(uploaded))} attachment(s).[/green]")
+        nearly_full = lift_warnings(uploaded)
         comment = _warn_if_already_assigned(comment, iss, assign_to, assignee_id)
+        if nearly_full:
+            comment = {**comment, "warnings": [*(comment.get("warnings") or []), *nearly_full]}
         for warning in comment.get("warnings") or []:
             console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
         return {**comment, "attachments": uploaded}
@@ -1707,6 +1714,10 @@ def register(cli):
             attached.append({**attachment, "markdown": attachment_markdown(attachment)})
             console.print(f"[green]Attached {esc(attachment['filename'])} to {esc(identifier)}[/green] [dim]({esc(attachment['id'])})[/dim]")
             console.print(f"  {esc(attachment_markdown(attachment))}")
+        # Once, after the last file: each upload past 90% carries it.
+        latest = next((a["warnings"] for a in reversed(attached) if a.get("warnings")), [])
+        for warning in latest:
+            console.print(f"[yellow]Warning: {esc(warning)}[/yellow]")
         return attached
 
     @issue.command("attachments")

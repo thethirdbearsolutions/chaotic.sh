@@ -28,6 +28,7 @@ import sh.chaotic.api.models.DocumentResponse
 import sh.chaotic.api.models.EpicProgressResponse
 import sh.chaotic.api.models.HTTPValidationError
 import sh.chaotic.api.models.IssueCreate
+import sh.chaotic.api.models.IssueCreateResponse
 import sh.chaotic.api.models.IssueQueryResponse
 import sh.chaotic.api.models.IssueResponse
 import sh.chaotic.api.models.LabelCreate
@@ -62,10 +63,10 @@ import io.ktor.http.ParametersBuilder
         * Create an issue (CHT-1223). Replaces &#x60;&#x60;POST /issues?project_id&#x3D;...&#x60;&#x60;.  This is the exact scenario the taste-pass finding named: creating an issue used to split the entity across a query param (project_id) and the body (everything else). No &#x60;&#x60;GET&#x60;&#x60; route here -- see module docstring; &#x60;&#x60;GET /issues&#x60;&#x60; keeps its original query-param shape.
          * @param projectId  
          * @param issueCreate  
-         * @return IssueResponse
+         * @return IssueCreateResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun createProjectIssueApiProjectsProjectIdIssuesPost(projectId: kotlin.String, issueCreate: IssueCreate): HttpResponse<IssueResponse> {
+        open suspend fun createProjectIssueApiProjectsProjectIdIssuesPost(projectId: kotlin.String, issueCreate: IssueCreate): HttpResponse<IssueCreateResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 

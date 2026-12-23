@@ -276,6 +276,12 @@ class TestNothingChosen:
         assert self._run(cli_runner).output.strip() == "No ready issues."
         client.query_issues.assert_not_called()
 
+    def test_a_label_kept_out_is_named_where_the_backlog_counts(self, cli_runner, mock_dependencies):
+        """CHT-2150."""
+        client = self._client(ready_statuses=None)
+        client.get_project.return_value["never_ready_labels"] = ["ideas"]
+        assert "Tickets labelled 'ideas' are left out" in " ".join(self._run(cli_runner).output.split())
+
     def test_a_failed_count_is_not_an_error(self, cli_runner, mock_dependencies):
         from cli.main import APIError
 

@@ -44,6 +44,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param createdAt 
  * @param relatedIssueIdentifier 
  * @param relatedIssueTitle 
+ * @param url 
  * @param relatedIssueStatus 
  * @param direction 
  */
@@ -71,6 +72,9 @@ data class IssueRelationResponse (
 
     @SerialName(value = "related_issue_title")
     val relatedIssueTitle: kotlin.String? = null,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @Contextual @SerialName(value = "related_issue_status")
     val relatedIssueStatus: IssueStatus? = null,
