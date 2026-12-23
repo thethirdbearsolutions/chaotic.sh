@@ -727,11 +727,13 @@ class InboxService:
             # at least one entry after them, even past `limit`. So the
             # cursor for the next page is an ordinary entry, whose place
             # does not change when a decision is made between the two.
+            # raw: counts by INBOX_RANK, an expression over another table
             ahead = await execute_raw(
                 f"SELECT COUNT(*) AS n FROM inbox_entries WHERE {' AND '.join(where)} AND {INBOX_RANK} = 1", params,
             )
             if ahead[0]["n"]:
                 limit = max(limit, ahead[0]["n"] + 1)
+        # raw: orders by INBOX_RANK, an expression over another table
         rows = await execute_raw(
             f"SELECT id FROM inbox_entries WHERE {' AND '.join(where)} "
             f"ORDER BY {INBOX_RANK} DESC, created_at DESC, id DESC LIMIT ? OFFSET ?",
@@ -780,6 +782,7 @@ class InboxService:
             params += [at, at, row_id]
         sql += "ORDER BY updated_at, id LIMIT ?"
         params.append(limit + 1)
+        # raw: the cursor compares two columns at once
         ids = [row["id"] for row in await execute_raw(sql, params)]
         if not ids:
             return []
