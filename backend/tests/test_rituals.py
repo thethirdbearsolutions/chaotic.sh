@@ -10,7 +10,7 @@ from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
-from app.enums import RitualTrigger, ApprovalMode, SprintStatus, LimboType
+from app.enums import IssueStatus, RitualTrigger, ApprovalMode, SprintStatus, LimboType
 from app.services.ritual_service import RitualService
 from app.schemas.ritual import RitualCreate, RitualUpdate
 
@@ -6332,60 +6332,132 @@ class TestCleanupOrphanedTicketLimbo:
 
 
 @pytest.mark.asyncio
-class TestDefensiveLimboHandling:
-    """Tests for defensive error handling in gate/review completion (CHT-885)."""
+class TestAttestationIsSavedWhole:
+    """An attestation, a gate's completion and an approval each save their
+    limbo rows with them, or save nothing and say so (CHT-2391). They used
+    to answer a success and only log that the limbo rows were lost."""
 
-    async def test_gate_completion_succeeds_even_if_limbo_clear_fails(self, db, test_project, test_issue, test_user):
-        """complete_gate_ritual_for_issue should still return attestation if _clear_ticket_limbo fails."""
-        from unittest.mock import AsyncMock, patch
-        service = RitualService()
+    @pytest.fixture
+    async def limbo_refuses(self, db):
+        """The database itself refuses every write to the limbo rows."""
+        from oxyde import execute_raw
 
-        ritual = await OxydeRitual.objects.create(
-            project_id=test_project.id,
-            name="gate-limbo-fail",
-            prompt="Gate",
-            trigger=RitualTrigger.TICKET_CLOSE,
-            approval_mode=ApprovalMode.GATE,
-            note_required=False,
-        )
+        async def refuse():
+            for verb in ("INSERT", "UPDATE"):
+                await execute_raw(
+                    f"CREATE TRIGGER refuse_{verb} BEFORE {verb} ON ticket_limbo_blockers "
+                    "BEGIN SELECT RAISE(ABORT, 'limbo refused'); END"
+                )
 
-        with patch.object(service, '_clear_ticket_limbo', new_callable=AsyncMock, side_effect=Exception("DB error")):
-            result = await service.complete_gate_ritual_for_issue(
-                ritual=ritual,
-                issue_id=test_issue.id,
-                user_id=test_user.id,
+        async def allow():
+            for verb in ("INSERT", "UPDATE"):
+                await execute_raw(f"DROP TRIGGER IF EXISTS refuse_{verb}")
+
+        refuse.allow = allow
+        yield refuse
+        await allow()
+
+    async def _ask_to_close(self, issue, user):
+        from app.schemas.issue import IssueUpdate
+        from app.services.issue_service import IssueService, TicketRitualsError
+
+        with pytest.raises(TicketRitualsError):
+            await IssueService().update(
+                issue, IssueUpdate(status=IssueStatus.DONE), user_id=user.id, is_human_request=False,
             )
 
-        assert result is not None
-        assert result.ritual_id == ritual.id
-        assert result.approved_at is not None
+    async def _nothing_saved(self, issue):
+        assert await OxydeRitualAttestation.objects.filter(issue_id=issue.id).count() == 0
+        assert await self._activity(issue) == []
 
-    async def test_approve_for_issue_succeeds_even_if_limbo_clear_fails(self, db, test_project, test_issue, test_user):
-        """approve_for_issue should still return attestation if _clear_ticket_limbo fails."""
-        from unittest.mock import AsyncMock, patch
+    async def _activity(self, issue):
+        from app.enums import ActivityType
+        from app.oxyde_models.issue import OxydeIssueActivity
+
+        rows = await OxydeIssueActivity.objects.filter(issue_id=issue.id).all()
+        return [r.activity_type for r in rows
+                if r.activity_type in (ActivityType.RITUAL_ATTESTED, ActivityType.RITUAL_APPROVED)]
+
+    async def test_a_standalone_attest(self, test_issue, test_user, make_ritual, limbo_refuses):
+        ritual = await make_ritual(approval_mode=ApprovalMode.AUTO)
+        await limbo_refuses()
+        with pytest.raises(Exception, match="limbo refused"):
+            await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+        await self._nothing_saved(test_issue)
+        assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id).count() == 0
+
+        # Nothing half-done is in the way of trying again.
+        await limbo_refuses.allow()
+        attestation = await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+        assert attestation.approved_at is not None
+        [intent] = await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id).all()
+        assert intent.cleared_at is not None
+
+    async def test_an_attest_someone_waits_for(self, test_issue, test_user, make_ritual, limbo_refuses):
+        """The rejection it answers stays outstanding too."""
+        from app.oxyde_models.ritual import OxydeRitualRejection
+
+        ritual = await make_ritual(approval_mode=ApprovalMode.AUTO)
+        await self._ask_to_close(test_issue, test_user)
+        await OxydeRitualRejection.objects.create(ritual_id=ritual.id, issue_id=test_issue.id, note="no")
+        await limbo_refuses()
+        with pytest.raises(Exception, match="limbo refused"):
+            await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+        await self._nothing_saved(test_issue)
+        assert await RitualService().outstanding_rejection(ritual.id, test_issue.id) is not None
+        assert (await OxydeIssue.objects.get(id=test_issue.id)).status != IssueStatus.DONE
+
+        await limbo_refuses.allow()
+        await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+        assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.DONE
+
+    async def test_a_gate_completion(self, test_issue, test_user, make_ritual, limbo_refuses):
+        ritual = await make_ritual(approval_mode=ApprovalMode.GATE)
+        await self._ask_to_close(test_issue, test_user)
+        await limbo_refuses()
+        with pytest.raises(Exception, match="limbo refused"):
+            await RitualService().complete_gate_ritual_for_issue(ritual, test_issue.id, test_user.id, note="ok")
+        await self._nothing_saved(test_issue)
+
+        await limbo_refuses.allow()
+        await RitualService().complete_gate_ritual_for_issue(ritual, test_issue.id, test_user.id, note="ok")
+        assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.DONE
+
+    async def test_an_approval(self, test_issue, test_user, make_ritual, limbo_refuses):
+        from app.enums import ActivityType
+
+        ritual = await make_ritual(approval_mode=ApprovalMode.REVIEW)
+        await self._ask_to_close(test_issue, test_user)
         service = RitualService()
+        attestation = await service.attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+        await limbo_refuses()
+        with pytest.raises(Exception, match="limbo refused"):
+            await service.approve_for_issue(attestation, test_user.id)
+        saved = await service.get_issue_attestation(ritual.id, test_issue.id)
+        assert saved.approved_at is None
+        assert await self._activity(test_issue) == [ActivityType.RITUAL_ATTESTED]
 
-        ritual = await OxydeRitual.objects.create(
-            project_id=test_project.id,
-            name="review-limbo-fail",
-            prompt="Review",
-            trigger=RitualTrigger.TICKET_CLOSE,
-            approval_mode=ApprovalMode.REVIEW,
-        )
+        await limbo_refuses.allow()
+        await service.approve_for_issue(saved, test_user.id)
+        assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.DONE
 
-        attestation = await OxydeRitualAttestation.objects.create(
-            ritual_id=ritual.id,
-            issue_id=test_issue.id,
-            attested_by=test_user.id,
-            attested_at=datetime.now(timezone.utc),
-        )
+    async def test_a_move_that_is_refused_does_not_undo_the_attestation(
+        self, test_issue, test_user, make_ritual, monkeypatch,
+    ):
+        """The ticket's own move is a second act, after the commit."""
+        from app.services.issue_service import IssueService
 
-        with patch.object(service, '_clear_ticket_limbo', new_callable=AsyncMock, side_effect=Exception("DB error")):
-            result = await service.approve_for_issue(attestation, test_user.id)
+        ritual = await make_ritual(approval_mode=ApprovalMode.AUTO)
+        await self._ask_to_close(test_issue, test_user)
 
-        assert result is not None
-        assert result.approved_at is not None
-        assert result.approved_by == test_user.id
+        async def refused(*args, **kwargs):
+            raise RuntimeError("the move was refused")
+
+        monkeypatch.setattr(IssueService, "apply_intent_transition", refused)
+        await RitualService().attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+        assert await OxydeRitualAttestation.objects.filter(issue_id=test_issue.id).count() == 1
+        [intent] = await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id).all()
+        assert intent.cleared_at is not None
 
 
 @pytest.mark.asyncio
