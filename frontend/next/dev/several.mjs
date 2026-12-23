@@ -72,7 +72,7 @@ await p.route('**/issues/batch', async (r) => {
 });
 await press('Escape', 'Shift+F', 'f'); await type('lantern'); await press('Enter', 'Control+a');
 say = (all) => all.slice(-2);
-await press('p', '1'); await want('two refused: it says which, and why', async () => { const t = await toast(); return (/2 of 6 were not saved: 6 issues set to Urgent/.test(t) && new RegExp(`${seed.key ?? '[A-Z]+'}-\\d+, [A-Z]+-\\d+: The sprint is over`).test(t)) || t; }); await shot('6-refused');
+await press('p', '1'); await want('two refused: it says which, and why', async () => { const t = await toast(); return (/6 issues set to Urgent, but 2 of them were not/.test(t) && new RegExp(`${seed.key ?? '[A-Z]+'}-\\d+, [A-Z]+-\\d+: The sprint is over`).test(t)) || t; }); await shot('6-refused');
 await want('they look as they were', async () => { const s = (await now(made)).filter((i) => i.priority !== 'urgent'); return (s.length === 2 && s.every((i) => i.priority === 'high')) || s.length; });
 await p.getByRole('button', { name: 'Select them' }).click(); await want('and a button selects just those', async () => (await chip()) === '2 selected' || chip());
 say = () => []; await press('p', '1'); await want('to try again', () => every(made, (i) => i.priority === 'urgent'));

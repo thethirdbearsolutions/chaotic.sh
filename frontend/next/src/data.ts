@@ -591,7 +591,7 @@ function news(step: Step) {
     const kept = left.some((l) => l.kept), n = left.length, whole = n > 1 && !step.changes.length;
     const these = n > 1 && left.every((l) => l.change.kind === 'issue' && l.change.does === 'set') ? left.map((l) => l.change.ref) : undefined;
     const first = about(left[0].change).what;
-    toast(n > 1 ? (whole ? `Not saved: ${label}` : `${n} of ${step.changes.length + n} were not saved: ${label}`) : `${first} was not saved`, { id: step.id, bad: true, these, detail: `${detail ?? ''}${kept ? ' What you wrote is kept.' : ''}`.trim() });
+    toast(n > 1 ? (whole ? `Not saved: ${label}` : `${label}, but ${n} of them were not`) : `${first} was not saved`, { id: step.id, bad: true, these, detail: `${detail ?? ''}${kept ? ' What you wrote is kept.' : ''}`.trim() });
 }
 
 // ---- changing things --------------------------------------------------------
