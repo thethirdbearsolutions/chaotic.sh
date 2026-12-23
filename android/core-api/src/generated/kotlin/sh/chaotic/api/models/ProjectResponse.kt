@@ -57,6 +57,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param updatedAt 
  * @param requireAssigneeOnClaim 
  * @param requireEpicOnClose 
+ * @param requireOwners 
  * @param defaultEpicId 
  * @param readyStatuses 
  * @param neverReadyLabels 
@@ -118,6 +119,9 @@ data class ProjectResponse (
 
     @SerialName(value = "require_epic_on_close")
     val requireEpicOnClose: kotlin.Boolean? = false,
+
+    @SerialName(value = "require_owners")
+    val requireOwners: kotlin.Boolean? = false,
 
     @SerialName(value = "default_epic_id")
     val defaultEpicId: kotlin.String? = null,
