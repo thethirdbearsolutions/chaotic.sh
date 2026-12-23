@@ -196,13 +196,21 @@ def describe(teammate: Teammate, everyone: list[Teammate]) -> str:
     return f"{teammate.name or teammate.email or 'unnamed'} ({', '.join(parts)})"
 
 
+_AMBIGUOUS = "Ambiguous: "
+
+
+def is_ambiguous(message: object) -> bool:
+    """Was a name refused because it fits several, not because it fits nobody?"""
+    return str(message).startswith(_AMBIGUOUS)
+
+
 def ambiguous_message(who: str, matches: list[Teammate], teammates: Iterable[Teammate]) -> str:
     """Why `who` was refused: whom it fits, those here first."""
     everyone = list(teammates)
     listed = sorted(matches, key=lambda t: not t.here)[:MAX_LISTED]
     more = f"; and {len(matches) - len(listed)} more" if len(matches) > len(listed) else ""
     return (
-        f"Ambiguous: '{who}' matches more than one teammate: "
+        f"{_AMBIGUOUS}'{who}' matches more than one teammate: "
         + "; ".join(describe(t, everyone) for t in listed)
         + more + ". Pass one of those ids."
     )

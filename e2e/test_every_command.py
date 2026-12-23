@@ -85,6 +85,7 @@ epic create --title 'Epic one' => epic=identifier
 epic list
 epic show {epic}
 issue create 'One' --parent {epic} => one=identifier
+owner tell APP-1 src/inbox/send.py
 issue create 'Two' => two=identifier
 issue create 'Three' => three=identifier
 issue create 'Four' => four=identifier

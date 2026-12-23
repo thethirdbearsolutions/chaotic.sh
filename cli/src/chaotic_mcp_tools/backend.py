@@ -101,8 +101,8 @@ class Backend(Protocol):
         eligible for the project (a project-scoped agent only from its
         own project, never a deactivated account), and a filter resolves
         what the ``where`` language does, deactivated members included
-        (CHT-1839). The stdio side ignores both and leaves the rule to
-        the API."""
+        (CHT-1839). The stdio side prefers those same principals for an
+        assignment and leaves refusing the others to the API."""
 
     async def resolve_sprint(self, value: str, project_id: str) -> str:
         """'current', 'next', a name, a number, an id or id prefix -> sprint id."""
@@ -341,7 +341,11 @@ class Backend(Protocol):
 
     async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
         """``PATCH /projects/{id}/owners/{user_id}``: ``rule``, ``builds``,
-        ``reviews``; only what is passed changes. Returns the owner."""
+        ``reviews``, ``always_review``; only what is passed changes. Returns the owner."""
+
+    async def tell_owners(self, issue_id: str, files: list[str], review: bool) -> dict:
+        """``POST /issues/{id}/tell-owners``: whom a change's files belong
+        to, each now told in their inbox."""
 
     async def clear_owner(self, project_id: str, user_id: str) -> None:
         """``DELETE /projects/{id}/owners/{user_id}``."""

@@ -330,7 +330,10 @@ class RestBackend:
         # Among the members and agents of `team_id`, the team the caller
         # resolved (team_for_project / resolve_team, which apply the
         # CHT-1687 only-team fallback), not the profile's current team.
-        return await self._call(_main().resolve_assignee_id, value, team_id or await self._require_team())
+        return await self._call(
+            _main().resolve_assignee_id, value, team_id or await self._require_team(),
+            project_id if purpose == "assign" else None,
+        )
 
     async def resolve_sprint(self, value: str, project_id: str) -> str:
         return await self._call(_main().resolve_sprint_id, value, project_id)
@@ -657,6 +660,9 @@ class RestBackend:
 
     async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
         return await self._call(self._client().set_owner, project_id, user_id, **change)
+
+    async def tell_owners(self, issue_id: str, files: list[str], review: bool) -> dict:
+        return await self._call(self._client().tell_owners, issue_id, files, review=review)
 
     async def clear_owner(self, project_id: str, user_id: str) -> None:
         await self._call(self._client().clear_owner, project_id, user_id)

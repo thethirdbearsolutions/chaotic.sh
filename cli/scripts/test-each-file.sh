@@ -36,7 +36,7 @@ export PER_FILE_TIMEOUT logdir
 # shellcheck disable=SC2016  # $1, $logdir expand in the worker shell
 printf '%s\0' "${files[@]}" | xargs -0 -P "$JOBS" -I{} bash -c '
   log="$logdir/$(printf %s "$1" | tr / _)"
-  if timeout -k 10 "$PER_FILE_TIMEOUT" uv run --no-sync pytest -q -p no:cacheprovider "$1" >"$log.out" 2>&1; then
+  if timeout -k 10 "$PER_FILE_TIMEOUT" uv run --no-sync pytest -q -n 0 -p no:cacheprovider "$1" >"$log.out" 2>&1; then
     : >"$log.ok"
   else
     echo "$?" >"$log.rc"
