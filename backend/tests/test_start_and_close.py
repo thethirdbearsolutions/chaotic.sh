@@ -2,9 +2,11 @@
 or closes (CHT-2603)."""
 import pytest
 
-from app.enums import ApprovalMode, IssueStatus, LimboType, RitualTrigger, UnestimatedHandling
-from app.oxyde_models.issue import OxydeIssue, OxydeTicketLimbo
+from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger, UnestimatedHandling
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueLabel, OxydeTicketLimbo
+from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.ritual import OxydeRitual
+from app.oxyde_models.user import OxydeUser
 from app.services import start_and_close, waiting_move
 from app.services.issue_errors import RequirementMissingError
 
@@ -76,3 +78,24 @@ async def test_an_estimate_is_asked_for_before_any_ritual(ways, test_project, st
         code, said = await way(status)
         assert code == 400 and "stimate" in said
     assert not await OxydeTicketLimbo.objects.count()
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_start_is_judged_by_who_asked_for_it(
+    agent_user, test_user, test_team, test_project, test_issue,
+):
+    """The holder of a lapsed claim may take a held-back ticket up again,
+    whoever answers, and though they can no longer be assigned it."""
+    test_project.never_ready_labels = '["Later"]'
+    await test_project.save(update_fields={"never_ready_labels"})
+    label = await OxydeLabel.objects.create(team_id=test_team.id, name="Later")
+    await OxydeIssueLabel.objects.create(issue_id=test_issue.id, label_id=label.id)
+    await OxydeIssue.objects.filter(id=test_issue.id).update(assignee_id=agent_user.id, status=IssueStatus.TODO)
+    await OxydeIssueActivity.objects.create(
+        issue_id=test_issue.id, user_id=agent_user.id, activity_type=ActivityType.LEASE_EXPIRED)
+    intent = await OxydeTicketLimbo.objects.create(
+        issue_id=test_issue.id, requested_by_id=agent_user.id, move_due=True, limbo_type=LimboType.CLAIM)
+    await OxydeUser.objects.filter(id=agent_user.id).update(is_active=False)
+
+    assert await waiting_move.finish(test_issue.id, intent, test_user.id) is None
+    assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.IN_PROGRESS
