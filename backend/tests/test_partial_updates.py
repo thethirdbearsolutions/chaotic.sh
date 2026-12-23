@@ -20,7 +20,7 @@ SOMETHING = {
     "artifact": "url", "conditions": {"estimate__gte": 3}, "percentage": 40,
 }
 # Commands rather than stored fields: null is "not asked".
-COMMANDS = {"label_ids", "lease_seconds", "status_follows_children", "budget_follows_default"}
+COMMANDS = {"attest", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default"}
 # Refused with a sentence instead (app/schemas/user.py clean_name).
 REFUSED = {"name": {"/api/users/me", "/api/agents/{agent_id}"}}
 # Bodies whose only fields are required.
