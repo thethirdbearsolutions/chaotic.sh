@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import signal
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
@@ -125,10 +126,7 @@ def _roll_back(
         checked_out, err = ops.git.checkout_version(current_commit, force=True)
         checkout_failed = not checked_out
         if checkout_failed:
-            console.print(
-                f"[red]Could not check out the previous commit {esc(current_commit[:7])}"
-                f"{f': {escape(err)}' if err else ''}. The server checkout is still on the new code.[/red]"
-            )
+            _say_checkout_failed(current_commit, err)
     if service_update is not None and (service_update.status == "updated" or service_update.socket_change):
         if checkout_failed:
             # Like the database below: the new code is what will run, so
@@ -291,50 +289,134 @@ def _hangups_ignored():
                 pass
 
 
-def _on_window_interrupt(
-    ops: ServerOps, window: dict, current_commit: str | None, backup_path: Path | None,
-    port: int | None = None, host: str = "127.0.0.1", was_running: bool = True,
-    progress: dict | None = None,
-) -> None:
+# What an upgrade does to the server, in order. Up to JOURNAL nothing of the
+# server's is changed. One that fails at CHECKOUT takes a shorter way back:
+# whatever is added after it needs a step of its own.
+STOP, BACKUP, JOURNAL = "stop", "backup", "journal"
+UNDO, CHECKOUT, MIGRATE, SERVICE_FILE = "undo", "checkout", "migrate", "service file"
+START, ANSWER = "start", "answer"
+
+
+@dataclass
+class _Window:
+    """From the stop until the new version has answered: which steps have
+    begun, what they left to go back to, and the one way back (CHT-1390).
+
+    A step is written down before it runs, so one that fails or is
+    interrupted halfway is undone too."""
+    ops: ServerOps
+    port: int | None
+    host: str
+    was_running: bool
+    commit: str | None  # to go back to
+    backup: Path | None = None  # to put back, once the database was touched
+    begun: list[str] = field(default_factory=list)
+    # Finishing an upgrade that was killed: any of its steps may have run.
+    finishing: bool = False
+    stay: tuple | None = None  # why it must not go back, if so: see _leave_new_version
+    service_update: _system.ServiceFileUpdate | None = None
+    progress: dict = field(default_factory=dict)  # see run_migrations
+    going_back: bool = False
+
+    def begin(self, step: str) -> None:
+        self.begun.append(step)
+
+    @property
+    def changed(self) -> bool:
+        return any(step not in (STOP, BACKUP, JOURNAL) for step in self.begun)
+
+    @property
+    def restore(self) -> Path | None:
+        """The backup, if the database may no longer be as it was."""
+        touched = UNDO in self.begun or MIGRATE in self.begun or (self.finishing and self.changed)
+        return self.backup if touched and not self.stay else None
+
+    def unwind(self) -> None:
+        """Leave the server as the upgrade found it, whichever step failed.
+
+        Not the steps in reverse: what runs is stopped, then the code goes
+        back, and only if that worked the service file and the database,
+        which the new code needs as they are; then the dependencies and the
+        start (_roll_back)."""
+        if not self.changed:
+            self._start_if_it_was_running()
+            return
+        self.going_back = True
+        if self.stay:
+            with _hangups_ignored():
+                _leave_new_version(self.ops, *self.stay, self.port, self.host)
+            return
+        # SIGTERM (a reboot) and SIGHUP wait for it: cut short, it leaves
+        # the server down, or old code on a migrated database (CHT-1461).
+        with _hangups_ignored():
+            if self.begun[-1] == CHECKOUT and UNDO not in self.begun and not self.finishing:
+                self._undo_checkout()
+            else:
+                console.print("Rolling back...")
+                _roll_back(self.ops, self.commit, self.restore, port=self.port, host=self.host,
+                           was_running=self.was_running, service_update=self.service_update,
+                           cli=_cli_state(self.progress))
+        self.going_back = False  # finished: no later "rollback interrupted" (review M3)
+
+    def _undo_checkout(self) -> None:
+        """Nothing but the code changed, and nothing ran on it."""
+        back = False
+        if self.commit:
+            console.print("Rolling back...")
+            back, err = self.ops.git.checkout_version(self.commit, force=True)
+            if back:
+                upgrade_journal.end(undone=True)
+            else:
+                _say_checkout_failed(self.commit, err)
+                console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes this.")
+            auto_upgrade.rolled_back(back)
+        self.was_running |= not back  # not as it was found: better up than down
+        self._start_if_it_was_running()
+
+    def _start_if_it_was_running(self) -> None:
+        if self.was_running and not self.ops.service.start_service():
+            console.print("[red]CRITICAL: Failed to restart the server. Manual intervention required.[/red]")
+        _system._print_service_state(self.ops, self.port, self.host)
+
+
+def _say_checkout_failed(commit: str, err: str | None) -> None:
+    console.print(
+        f"[red]Could not check out the previous commit {esc(commit[:7])}"
+        f"{f': {escape(err)}' if err else ''}. The server checkout is still on the new code.[/red]"
+    )
+
+
+def _on_window_interrupt(window: _Window) -> None:
     """Ctrl-C, a hang-up or SIGTERM between the upgrade's stop and the new
     version answering (CHT-2054, CHT-2055). Never leaves the server down behind deploy.hold:
 
-    - nothing changed yet (the stop, the backup): the server is started
-      again if it was running, and the gate opened if it was not;
-    - the checkout or the migrations began: rolled back like any failure;
-    - a rollback was already running, or another interrupt arrives while
+    - it goes back like any failure (_Window.unwind);
+    - unless it was going back already, or another interrupt arrives while
       this one is handled (sshd sends SIGHUP, then SIGTERM): no second
       rollback. The server is started on whatever is checked out, and the
-      gate is opened in any case, so a request is never held forever.
+      gate is opened in any case, so a request is never held forever;
+    - or the new version is up and --no-backup left nothing to go back to:
+      the old code would refuse the migrated database.
     """
-    # The database backup is restored only once migrations may have
-    # touched the database (review M1): a checkout alone left it as it was.
-    restore = backup_path if window.get("migrating") and not window.get("stay") else None
+    ops = window.ops
+    if ANSWER in window.begun and not window.going_back and window.backup is None and window.progress.get("migrate_started"):
+        console.print("\n[yellow]Interrupted. The new version was started but not checked, and there is no "
+                      "backup to go back to, so it is left running. Check 'chaotic system status'.[/yellow]")
+        return
     with _hangups_ignored():
         try:
             console.print("\n[yellow]Interrupted (Ctrl-C, the terminal closed, or the process was told to stop).[/yellow]")
             upgrade_journal.not_its_fault()
-            if window.get("rolling_back"):
+            if window.going_back:
                 console.print("[red]The rollback was interrupted.[/red]")
-                _start_after_interrupted_rollback(ops, port, host, restore, current_commit)
+                _start_after_interrupted_rollback(window)
                 return
-            if window.get("changed") and window.get("stay"):
-                _leave_new_version(ops, *window["stay"], port, host)
-                return
-            if window.get("changed"):
-                console.print("Rolling back...")
-                window["rolling_back"] = True
-                _roll_back(ops, current_commit, restore, port=port, host=host, was_running=was_running,
-                           service_update=window.get("service_update"), cli=_cli_state(progress or {}))
-                return
-            console.print("Nothing was changed.")
-            if was_running:
-                if not ops.service.start_service():
-                    console.print("[red]CRITICAL: Failed to restart the server. Manual intervention required.[/red]")
-            _system._print_service_state(ops, port, host)
+            if not window.changed:
+                console.print("Nothing was changed.")
+            window.unwind()
         except KeyboardInterrupt:
             console.print("\n[red]Interrupted again.[/red]")
-            _start_after_interrupted_rollback(ops, port, host, restore, current_commit)
+            _start_after_interrupted_rollback(window)
         finally:
             # A start above already opened the gate. Behind chaotic.socket
             # an open gate lets the next request start the server even if
@@ -345,20 +427,27 @@ def _on_window_interrupt(
                 ops.service.release_deploy_gate()
 
 
-def _start_after_interrupted_rollback(ops: ServerOps, port: int | None, host: str, backup_path: Path | None = None,
-                                      commit: str | None = None) -> None:
+def _start_after_interrupted_rollback(window: _Window) -> None:
     """Start the server on whatever is checked out, once, and say what
     state it is in; a further interrupt is swallowed (CHT-2054)."""
-    console.print("[red]Starting the server on whatever is checked out; check it with "
-                  "'chaotic system status' and 'chaotic system logs'.[/red]")
-    if backup_path is not None:
+    entry = upgrade_journal.read()
+    if entry and entry.phase == upgrade_journal.ROLLED_BACK:
+        if window.backup is None and window.progress.get("migrate_started"):
+            console.print("[red]The old code was back already, but the database was changed for the new version and "
+                          "there is no backup from before. Starting the server.[/red]")
+        else:
+            console.print("The old version and its data were back already. Starting the server.")
+    else:
+        console.print("[red]Starting the server on whatever is checked out; check it with "
+                      "'chaotic system status' and 'chaotic system logs'.[/red]")
+    if window.restore is not None and not (entry and entry.phase == upgrade_journal.ROLLED_BACK):
         # The rollback may have stopped before the restore (review I3).
         console.print("[red]The database may not have been put back.[/red]")
-        _say_how_to_finish(commit, backup_path)
+        _say_how_to_finish(window.commit, window.restore)
     try:
-        if not ops.service.start_service():
+        if not window.ops.service.start_service():
             console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
-        _system._print_service_state(ops, port, host)
+        _system._print_service_state(window.ops, window.port, window.host)
     except KeyboardInterrupt:
         console.print("[red]The start was interrupted too. Run 'chaotic system start'.[/red]")
 
@@ -798,32 +887,15 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     # failure. A rollback already under way is not started twice. The window
     # ends once the new version has answered as itself: until then nothing
     # has shown that it works (CHT-1461).
-    backup_path = None
-    # What a failure goes back to: where this run started, or, finishing
-    # one that was killed, where that one did (CHT-2369).
-    rollback_commit, rollback_backup = current_commit, None
+    window = _Window(ops, port, host, was_running, current_commit)
     if unfinished is not None:
-        rollback_commit = unfinished.from_commit
-        auto_upgrade.phase("finishing an earlier upgrade", from_commit=rollback_commit)
-    progress: dict = {}
-    window = {"changed": False, "migrating": False, "rolling_back": False, "service_update": None, "started": False,
-              "stay": None}  # why a failure must not go back, if so
-
-    def _window_roll_back(*args, **kwargs) -> None:
-        window["rolling_back"] = True
-        if window["stay"]:
-            with _hangups_ignored():
-                _leave_new_version(ops, *window["stay"], port, host)
-            return
-        console.print("Rolling back...")
-        # SIGTERM (a reboot) and SIGHUP wait for it: cut short, it leaves
-        # the server down, or old code on a migrated database (CHT-1461).
-        with _hangups_ignored():
-            _roll_back(ops, *args, **kwargs)
-        window["rolling_back"] = False  # finished: no later "rollback interrupted" (review M3)
-
+        # A failure goes back to where the one that was killed started
+        # (CHT-2369), not to where this run did.
+        window.commit, window.finishing = unfinished.from_commit, True
+        auto_upgrade.phase("finishing an earlier upgrade", from_commit=window.commit)
     auto_upgrade.phase("stopping the server", stopped=must_stop)
     try:
+        window.begin(STOP)
         if must_stop:
             console.print("Stopping server..." if was_running else f"Stopping server (service state '{esc(state)}')...")
             if gated:
@@ -842,15 +914,16 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         if unfinished is not None:
             way_back = upgrade_journal.way_back(ops, unfinished)
             if isinstance(way_back, str):
-                window["stay"], rollback_backup, fresh = (unfinished, way_back), unfinished.backup, False
+                window.stay, window.backup, fresh = (unfinished, way_back), unfinished.backup, False
                 console.print(f"[yellow]If this fails, the old version is not put back: {esc(way_back)}.[/yellow]")
             else:
-                rollback_backup, fresh = way_back.restore, way_back.as_it_is
+                window.backup, fresh = way_back.restore, way_back.as_it_is
 
         console.print()
 
         # Backup database (now safe since server is stopped)
         backup_path = None
+        window.begin(BACKUP)
         auto_upgrade.phase("backing up the database")
         if not no_backup and _system.DATABASE_PATH.exists():
             console.print("Backing up database...")
@@ -859,9 +932,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             except _system.BackupError as e:
                 console.print(f"[red]{esc(e)}[/red]")
                 console.print("Nothing was changed. Fix the backup problem or pass --no-backup deliberately.")
-                if was_running:
-                    ops.service.start_service()
-                _system._print_service_state(ops, port, host)
+                window.unwind()
                 raise SystemExit(1)
             if backup_path:
                 console.print(f"  [dim]{esc(backup_path)}[/dim]")
@@ -871,7 +942,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             lap("backup")
 
         if fresh:
-            rollback_backup = backup_path
+            window.backup = backup_path
 
         if already_current:
             console.print("Already on latest code. Running migrations...")
@@ -880,50 +951,33 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             console.print(f"Checking out {esc(target_version)}...")
             # The commit staging prepared, not the ref: a ref that moved since
             # would check out code nobody synced or built (PR #504 review).
+            window.begin(JOURNAL)
             try:
-                upgrade_journal.begin(rollback_commit, target_commit, rollback_backup, fresh=fresh,
+                upgrade_journal.begin(window.commit, target_commit, window.backup, fresh=fresh,
                                       service=unfinished.service if unfinished else None, earlier=superseded)
             except OSError as e:
                 console.print(f"[red]Could not write {esc(_system.UPGRADE_JOURNAL)}: {esc(e)}[/red]")
                 console.print("Nothing was changed.")
-                if was_running:
-                    ops.service.start_service()
-                _system._print_service_state(ops, port, host)
+                window.unwind()
                 raise SystemExit(1)
-            window["changed"] = True
-            # What a killed upgrade migrated is undone with the rest.
-            window["migrating"] = unfinished is not None
             if undoing:
-                window["migrating"] = True
+                window.begin(UNDO)
                 console.print("Undoing database changes the older version does not have...")
                 undone, message = downgrade.undo(undoing)
                 if not undone:
                     console.print(f"[red]{escape(message)}[/red]")
-                    _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running)
+                    window.unwind()
                     raise SystemExit(1)
                 console.print(f"  [dim]{escape(message)}[/dim]")
                 lap("undo")
+            window.begin(CHECKOUT)
             auto_upgrade.phase("checking out the new version", changed=True)
             ok, err = ops.git.checkout_version(target_commit, force=True)
             if not ok:
                 console.print(f"[red]Failed to checkout version.[/red]")
                 if err:
                     console.print(f"  [dim]{esc(err)}[/dim]")
-                # Rollback
-                if unfinished is not None or undoing:
-                    _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running)
-                    raise SystemExit(1)
-                window["rolling_back"] = True
-                if current_commit:
-                    console.print("Rolling back...")
-                    back = ops.git.checkout_version(current_commit, force=True)[0]
-                    if back:
-                        upgrade_journal.end(undone=True)
-                    auto_upgrade.rolled_back(back)
-                if was_running:
-                    if not ops.service.start_service():
-                        console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
-                _system._print_service_state(ops, port, host)
+                window.unwind()
                 raise SystemExit(1)
             lap("checkout")
 
@@ -931,10 +985,10 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         # reinstalled once the new server is up, outside the window (CHT-2000).
         console.print("Syncing dependencies and running migrations...")
         auto_upgrade.phase("syncing its dependencies", stopped=True, changed=True)
-        window["changed"] = window["migrating"] = True
+        window.begin(MIGRATE)
         interrupted = False
         try:
-            success, message = ops.db.run_migrations(fake_initial=fake_initial, progress=progress, reinstall=False)
+            success, message = ops.db.run_migrations(fake_initial=fake_initial, progress=window.progress, reinstall=False)
         except KeyboardInterrupt:
             # run_command has already stopped the command's whole process
             # group; undo the rest like any other failure (review M1).
@@ -944,14 +998,14 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             success, message = False, f"Could not run a command: {e}"
         if not success:
             unrecorded = _system._UNRECORDED_MIGRATION in message
-            if unrecorded and rollback_backup is not None and not window["stay"]:
+            if unrecorded and window.backup is not None and not window.stay:
                 # The rollback below restores the backup, which undoes the
                 # migration as well, so its "record it with --fake" advice
                 # would record a migration the restored database never ran.
                 message = _system._without_record_advice(message)
             # escape(): the message carries the command's own output.
             console.print(f"[red]{escape(message)}[/red]")
-            if unrecorded and rollback_backup is not None and not window["stay"]:
+            if unrecorded and window.backup is not None and not window.stay:
                 console.print(
                     "The rollback below restores the database backup taken before this upgrade, which undoes "
                     "that migration too, so do not record it by hand. If the restore succeeds, fix the cause "
@@ -964,8 +1018,8 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             # previous checkout, the backup (under _roll_back's guards), the
             # previous code restarted and checked. What to do next is said
             # first, so the last line is the server's state.
-            migrate_started = progress.get("migrate_started", False)
-            if rollback_backup is None and _system.DATABASE_PATH.exists() and not window["stay"]:
+            migrate_started = window.progress.get("migrate_started", False)
+            if window.backup is None and _system.DATABASE_PATH.exists() and not window.stay:
                 if migrate_started:
                     console.print(
                         "[red]No database backup was taken (--no-backup), so the database will NOT be "
@@ -983,8 +1037,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
                     console.print("No migration ran, so the database was not changed.")
             if not interrupted:
                 console.print("Fix the issue above, then run 'chaotic system upgrade --yes' again.")
-            _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
-                       cli=_cli_state(progress))
+            window.unwind()
             raise SystemExit(130 if interrupted else 1)
         console.print(f"  [dim]{escape(message)}[/dim]")
         lap("sync+migrate")
@@ -1005,6 +1058,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         # Regenerate the service file while the server is down (CHT-1476):
         # install and reconfigure were the only writers, so fixes to the unit
         # never reached existing installs. No-op when nothing differs.
+        window.begin(SERVICE_FILE)
         console.print("Checking service file...")
         # Settings never stop an upgrade (PR #349 review): an entry the server
         # would refuse is named and left out of the regenerated file (which
@@ -1014,13 +1068,13 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             bad_settings = server_settings.invalid_settings(server_info)
             settings_errors, _ = server_settings.check(server_info)
             with _signals_deferred():
-                service_update = window["service_update"] = ops.service.reconcile_service_file(
+                service_update = window.service_update = ops.service.reconcile_service_file(
                     port, host, server_info.get("secret_key", ""), settings=server_settings.valid_settings(server_info),
                     socket_ok=ops.git.justfile_serves_socket())
                 upgrade_journal.service_file(service_update)
         except Exception as e:  # noqa: BLE001
             bad_settings, settings_errors = [], []
-            service_update = window["service_update"] = _system.ServiceFileUpdate("skipped", reason=f"checking server settings failed ({type(e).__name__})")
+            service_update = window.service_update = _system.ServiceFileUpdate("skipped", reason=f"checking server settings failed ({type(e).__name__})")
         _report_service_file_update(service_update)
         if service_update.socket_change == "created":
             console.print(f"  [dim]Added {esc(_system.get_socket_file_path())}: from the next upgrade on, requests "
@@ -1044,23 +1098,22 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             console.print("Starting server (it was not running before the upgrade)...")
         else:
             console.print("Starting server...")
+        window.begin(START)
         auto_upgrade.phase("starting the new version", blame=True)
         upgrade_journal.phase(upgrade_journal.STARTING)
         if not ops.service.start_service():
             console.print("[red]Failed to start server.[/red]")
-            _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
-                       service_update=service_update, cli=_cli_state(progress))
+            window.unwind()
             raise SystemExit(1)
-        window["started"] = True
         lap("start")
+        window.begin(ANSWER)
 
         # Health check
         console.print("Waiting for health check...", end=" ")
         if not ops.probe.health_check(port, host=host):
             console.print("[red]FAILED[/red]")
             console.print("\nHealth check failed.")
-            _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
-                              service_update=service_update, cli=_cli_state(progress))
+            window.unwind()
             raise SystemExit(1)
         console.print("[green]OK[/green]")
 
@@ -1081,8 +1134,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
                     f"\nPort {esc(port)} is answering, but with {esc(served or 'no commit')}, not "
                     f"{esc(new_commit[:7])}: the new process did not take over."
                 )
-                _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
-                           service_update=service_update, cli=_cli_state(progress))
+                window.unwind()
                 raise SystemExit(1)
             if matched is None:
                 # A server too old to report git_sha (before 4a9db89) or a
@@ -1098,13 +1150,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
                 console.print("[green]OK[/green]")
         lap("health")
     except KeyboardInterrupt:
-        if window["started"] and not window["rolling_back"] and rollback_backup is None and progress.get("migrate_started"):
-            # --no-backup: the old code would refuse the migrated database.
-            console.print("\n[yellow]Interrupted. The new version was started but not checked, and there is no "
-                          "backup to go back to, so it is left running. Check 'chaotic system status'.[/yellow]")
-            raise SystemExit(130)
-        _on_window_interrupt(ops, window, rollback_commit, rollback_backup, port=port, host=host,
-                             was_running=was_running, progress=progress)
+        _on_window_interrupt(window)
         raise SystemExit(130)
     if down_since is not None:
         steps = ", ".join(f"{step} {seconds:.1f}s" for step, seconds in window_steps)
@@ -1127,12 +1173,12 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     console.print("Reinstalling the CLI...")
     auto_upgrade.phase(auto_upgrade.CLI)
     auto_upgrade.server_upgraded(current_commit, target_commit)
-    cli_ok, cli_message, cli_interrupted = ops.release.reinstall_cli_after_upgrade(progress)
+    cli_ok, cli_message, cli_interrupted = ops.release.reinstall_cli_after_upgrade(window.progress)
     if cli_ok:
         console.print(f"  [dim]{escape(cli_message)}[/dim]")
     else:
         console.print(f"[red]{escape(cli_message)}[/red]")
-        _system._print_cli_not_updated(progress)
+        _system._print_cli_not_updated(window.progress)
     version_after = ops.probe.get_remote_version(port, host=host)
     if version_after and version_after.get("git_dirty"):
         console.print("[yellow]Warning: the server checkout has uncommitted changes (git_dirty).[/yellow]")
@@ -1145,7 +1191,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     else:
         console.print(f"[bold green]Upgraded to {esc(new_version)}[/bold green]")
     console.print(_system._mcp_reconnect_markup(version_before, version_after))
-    ops.release.print_closing_path_cli_warning(progress)
+    ops.release.print_closing_path_cli_warning(window.progress)
     if not cli_ok:
         console.print("[red]The CLI was not updated; see above.[/red]")
         raise SystemExit(130 if cli_interrupted else 1)

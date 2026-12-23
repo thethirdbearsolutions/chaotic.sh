@@ -140,7 +140,13 @@ def _go_back(server, monkeypatch, undo=(True, "undid"), args=(), yes=True, ask=(
 
     def note(name, value):
         return dict(side_effect=lambda *a, **k: steps.append((name, a[0] if a else None)) or value)
-    monkeypatch.setattr(downgrade, "undo", lambda plan: steps.append(("undo", plan.back_to)) or undo)
+
+    def undoing(plan):
+        steps.append(("undo", plan.back_to))
+        if undo is KeyboardInterrupt:
+            raise undo
+        return undo
+    monkeypatch.setattr(downgrade, "undo", undoing)
     commits = iter([NEWER])
     backup = system.DATABASE_PATH.with_name("backup")
     backup.write_text("")
@@ -168,6 +174,12 @@ class TestSystemUpgrade:
         assert result.exit_code == 1 and "it broke" in result.output
         assert [s[0] for s in steps] == ["stop", "backup", "undo", "stop", "checkout", "restore", "start"]
         assert ("checkout", NEWER) in steps
+
+    def test_and_if_undoing_is_interrupted(self, server, monkeypatch):
+        """Halfway: neither version starts on the database as it is then."""
+        result, steps, _ = _go_back(server, monkeypatch, undo=KeyboardInterrupt)
+        assert result.exit_code == 130
+        assert [s[0] for s in steps] == ["stop", "backup", "undo", "stop", "checkout", "restore", "start"]
 
     def test_and_if_the_checkout_fails(self, server, monkeypatch):
         outcomes = iter([(False, "disk"), (True, None)])

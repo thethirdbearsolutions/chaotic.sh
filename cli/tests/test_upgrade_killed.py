@@ -633,7 +633,7 @@ class TestAStuckVersion:
     def test_unless_someone_interrupted_it(self, database, backup):
         _killed(STARTING, backup, failed=[OLD, NEW])
         with patch.object(system, "_print_service_state"):
-            upgrade._on_window_interrupt(ServerOps.real(), {}, OLD, None, was_running=False)
+            upgrade._on_window_interrupt(upgrade._Window(ServerOps.real(), None, "127.0.0.1", False, OLD))
         assert upgrade_journal.read().failed == [OLD]
 
 
@@ -1078,3 +1078,131 @@ class TestAMigrateThatAbortedOnceDone:
     def test_any_other_failure_is_one(self, migrate, database):
         database("0001", "0002")
         assert migrate(1)[0] is False
+
+
+# What an upgrade calls that changes the server, in the order it does, and
+# what each answers when it fails.
+_FAILING = {
+    "stop_service": False, "create_backup": system.BackupError("no room"), "checkout_version": (False, "boom"),
+    "run_migrations": (False, "bad migration"), "reconcile_service_file": OSError("read-only"),
+    "start_service": False, "health_check": False, "verify_deployed_commit": (False, "fffffff")}
+
+
+class TestTheOneWayBack:
+    """CHT-1390: whatever stops an upgrade, and wherever, what is left is
+    the old version with its own database, or the new one with its own."""
+
+    @pytest.mark.parametrize("was_running", [True, False])
+    @pytest.mark.parametrize("how", ["fails", "is interrupted"])
+    @pytest.mark.parametrize("step", _FAILING)
+    def test_from_every_step(self, database, backup, step, how, was_running):
+        calls, code, data, up = [], [OLD], ["old"], [was_running]
+
+        def called(name, answer, change=lambda *a: None):
+            def call(*args, **kwargs):
+                calls.append(name)
+                if name == step and calls.count(name) == 1:
+                    if how == "is interrupted":
+                        raise KeyboardInterrupt
+                    if isinstance(_FAILING[name], Exception):
+                        raise _FAILING[name]
+                    return _FAILING[name]
+                change(*args)
+                return answer
+            return call
+
+        def migrate():
+            database("0001", "0002")
+            data[0] = "new"
+
+        def restore(*args):
+            assert code == [OLD], "the new code needs the database as it is"
+            assert not up[0], "the database is in use"
+            data[0] = "old"
+
+        result, _ = _upgrade(
+            args=(),
+            is_service_running=dict(side_effect=lambda: up[0]),
+            service_state=dict(return_value="active" if was_running else "inactive"),
+            cleanup_old_backups=dict(return_value=None),
+            get_current_commit=dict(side_effect=lambda: code[0]),
+            **_STOPPED,
+            **{name: dict(side_effect=call) for name, call in {
+                "stop_service": called("stop_service", True, lambda *a: up.__setitem__(0, False)),
+                "create_backup": called("create_backup", backup),
+                "checkout_version": called("checkout_version", (True, None), lambda to: code.__setitem__(0, to)),
+                "run_migrations": called("run_migrations", (True, "ok"), lambda: migrate()),
+                "reconcile_service_file": called("reconcile_service_file", system.ServiceFileUpdate("unchanged")),
+                "restore_backup": called("restore_backup", True, restore),
+                "start_service": called("start_service", True, lambda *a: up.__setitem__(0, True)),
+                "health_check": called("health_check", True),
+                "verify_deployed_commit": called("verify_deployed_commit", (True, NEW))}.items()})
+
+        if step not in calls:
+            assert step == "stop_service" and not was_running
+            return
+        went_on = step == "reconcile_service_file" and how == "fails"  # it uses the file as it is
+        assert (code[0], data[0]) == ((NEW, "new") if went_on else (OLD, "old"))
+        assert result.exit_code == (0 if went_on else 130 if how == "is interrupted" else 1), result.output
+        # Started again; but one that was down stays down if nothing had changed.
+        assert up[0] or (not was_running and step in ("create_backup", "checkout_version"))
+        assert upgrade_journal.read() is None
+
+    @pytest.mark.parametrize("was_running", [True, False])
+    @pytest.mark.parametrize("first", [KeyboardInterrupt, OSError])
+    def test_when_the_old_code_cannot_be_put_back_what_is_there_is_started(self, database, backup, first, was_running):
+        def checkout(*args, **kwargs):
+            if m_calls.append(args) or len(m_calls) > 1 or first is OSError:
+                return False, "disk full"
+            raise first
+        m_calls = []
+        result, m = _upgrade(args=(), is_service_running=dict(return_value=was_running),
+                             create_backup=dict(return_value=backup), cleanup_old_backups=dict(return_value=None),
+                             checkout_version=dict(side_effect=checkout), **_STOPPED)
+        assert result.exit_code == (130 if first is KeyboardInterrupt else 1), result.output
+        m["start_service"].assert_called_once()
+        assert "Next, run 'chaotic system upgrade --yes'" in _flat(result.output)
+        assert upgrade_journal.read().phase == CHANGING
+
+    def test_putting_only_the_code_back_is_a_complete_way_back(self, database, backup):
+        """The nightly run's record says so."""
+        with patch.object(auto_upgrade, "rolled_back") as said:
+            _upgrade(args=(), create_backup=dict(return_value=backup), cleanup_old_backups=dict(return_value=None),
+                     checkout_version=dict(side_effect=iter([(False, "boom"), (True, None)])), **_STOPPED)
+        said.assert_called_once_with(True)
+
+    def test_interrupted_when_all_is_back_it_does_not_send_anybody_to_the_backup(self, database, backup):
+        """That would lose what is written on the old version from here on."""
+        starts = iter([True, KeyboardInterrupt, True])  # the new one, the old one, the old one again
+        result, m = _upgrade(args=(), create_backup=dict(return_value=backup), cleanup_old_backups=dict(return_value=None),
+                             start_service=dict(side_effect=starts), health_check=dict(side_effect=iter([False, True])),
+                             **_STOPPED)
+        out = _flat(result.output)
+        assert result.exit_code == 130 and m["start_service"].call_count == 3, out
+        assert "The old version and its data were back already." in out
+        assert "may not have been put back" not in out and "--restore" not in out
+
+    def test_interrupted_without_a_backup_it_does_not_say_the_data_is_back(self, database):
+        def migrate(fake_initial=False, progress=None, reinstall=True):
+            progress["migrate_started"] = True
+            return True, "ok"
+        result, _ = _upgrade(run_migrations=dict(side_effect=migrate), health_check=dict(side_effect=iter([False, True])),
+                             start_service=dict(side_effect=iter([True, KeyboardInterrupt, True])), **_STOPPED)
+        out = _flat(result.output)
+        assert "its data were back" not in out and "there is no backup from before" in out
+
+    def test_without_a_backup_a_start_that_was_interrupted_is_not_taken_for_one_that_worked(self, database):
+        def migrate(fake_initial=False, progress=None, reinstall=True):
+            progress["migrate_started"] = True
+            return True, "ok"
+        result, m = _upgrade(run_migrations=dict(side_effect=migrate),
+                             start_service=dict(side_effect=iter([KeyboardInterrupt, True])), **_STOPPED)
+        assert result.exit_code == 130 and "left running" not in _flat(result.output)
+        assert m["start_service"].call_count == 2
+
+    def test_the_service_file_goes_back_when_there_is_no_journal_to_say_so(self, tmp_path):
+        rewritten = system.ServiceFileUpdate("updated", tmp_path / "unit", tmp_path / "unit.bak")
+        _, m = _upgrade(get_current_commit=dict(return_value=None), health_check=dict(return_value=False),
+                        reconcile_service_file=dict(return_value=rewritten), load_server_json=dict(return_value={"port": 24267, "secret_key": "x"}),
+                        restore_service_file=dict(return_value=True), **_STOPPED)
+        m["restore_service_file"].assert_called_once_with(rewritten)
