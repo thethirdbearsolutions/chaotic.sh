@@ -13,6 +13,7 @@ import json
 
 import pytest
 
+from cli.scope import NoTeamToDefault
 from cli.commands import await_cmd
 from cli.commands.shared import parse_duration
 
@@ -1130,10 +1131,16 @@ class TestClickExitCodeContract:
         return root
 
     def _patch_common(self, monkeypatch, events=None, team="team_1"):
+        def no_team():
+            raise NoTeamToDefault()
+
         monkeypatch.setattr(await_cmd, "_resolve_principal_id", lambda: "me")
         monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
             "get_current_team": staticmethod(lambda: team),
+            "default_team": staticmethod(no_team),
             "get_current_project": staticmethod(lambda: "proj_1"),
+            "need_project": staticmethod(lambda message: "proj_1"),
+            "has_credential": staticmethod(lambda: True),
         }))
         monkeypatch.setattr(await_cmd, "_client", lambda: type("C", (), {
             "get_team_activities": lambda self, **kw: list(events or []),
@@ -1575,6 +1582,8 @@ class TestDocScopeForProjectScopedKeys:
         monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
             "get_current_team": staticmethod(lambda: "team_1"),
             "get_current_project": staticmethod(lambda: None),
+            "need_project": staticmethod(lambda message: None),
+            "has_credential": staticmethod(lambda: True),
             "key_project": staticmethod(lambda: _key_project(me or {})),
             "resolve_team_id": staticmethod(lambda value: value),
         }))
@@ -1650,6 +1659,8 @@ class TestServerSideNarrowing:
         monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
             "get_current_team": staticmethod(lambda: "team_1"),
             "get_current_project": staticmethod(lambda: "proj_1"),
+            "need_project": staticmethod(lambda message: "proj_1"),
+            "has_credential": staticmethod(lambda: True),
         }))
         monkeypatch.setattr(await_cmd, "_client", lambda: Client())
 
@@ -1723,6 +1734,8 @@ class TestServerSideNarrowing:
         monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
             "get_current_team": staticmethod(lambda: "team_1"),
             "get_current_project": staticmethod(lambda: "proj_1"),
+            "need_project": staticmethod(lambda message: "proj_1"),
+            "has_credential": staticmethod(lambda: True),
             "key_project": staticmethod(lambda: None),
         }))
         monkeypatch.setattr(await_cmd, "_client", lambda: Client())
