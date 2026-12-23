@@ -417,12 +417,14 @@ def _meanwhile(monkeypatch, change):
     default-epic checks run inside the write's transaction, so a change
     made from them would join that transaction rather than race it."""
     import app.api.projects as projects_api
+    from app.db.write_guard import system_work
 
     real = projects_api.visible_project
 
     async def read_then_change(user, project_id):
         project = await real(user, project_id)
-        await change()
+        with system_work("another request, played by a test"):
+            await change()
         return project
 
     monkeypatch.setattr(projects_api, "visible_project", read_then_change)
