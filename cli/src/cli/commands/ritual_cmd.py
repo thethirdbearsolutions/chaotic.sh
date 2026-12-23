@@ -1070,9 +1070,7 @@ def register(cli):
 
         if ticket:
             # Ticket-level limbo clearing
-            from cli.commands.shared import resolve_issue_id
-            team_id = m.get_current_team()
-            issue_id = resolve_issue_id(ticket, team_id)
+            issue_id = _client().get_issue_by_identifier(ticket)["id"]
 
             if not yes:
                 console.print(f"[yellow]Warning: This will force-clear ticket limbo for {esc(ticket)}.[/yellow]")

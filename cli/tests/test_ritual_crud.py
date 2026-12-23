@@ -355,6 +355,26 @@ class TestRitualForceClear:
         assert result.exit_code == 0
         assert 'not in limbo' in result.output.lower()
 
+    def test_one_ticket(self, cli_runner):
+        """CHT-2578: it crashed on an import."""
+        from cli.main import cli, client
+
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i-1", "identifier": "APP-1"})
+        client.force_clear_ticket_limbo = MagicMock(return_value={"cleared_count": 2})
+        result = cli_runner.invoke(cli, ['ritual', 'force-clear', '--ticket', 'APP-1', '-y'])
+        assert result.exit_code == 0, result.output
+        client.force_clear_ticket_limbo.assert_called_once_with("i-1")
+        assert 'Cleared 2' in result.output
+
+    def test_one_ticket_asks_first(self, cli_runner):
+        from cli.main import cli, client
+
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i-1", "identifier": "APP-1"})
+        client.force_clear_ticket_limbo = MagicMock()
+        result = cli_runner.invoke(cli, ['ritual', 'force-clear', '--ticket', 'APP-1'], input='n\n')
+        assert 'Cancelled' in result.output
+        client.force_clear_ticket_limbo.assert_not_called()
+
 
 class TestRitualGroupList:
     """Tests for ritual group list command."""
