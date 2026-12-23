@@ -315,6 +315,102 @@ class TestARollbackCutShort:
         assert upgrade_journal.read().phase == ROLLING_BACK
 
 
+class TestTheRepairDoesNotLookHung:
+    """CHT-2450: it took three minutes, nearly all of them silent."""
+
+    def test_it_says_at_once_what_it_found(self, database, backup):
+        _killed(ROLLING_BACK, backup)
+        result, _ = _again()
+        assert result.output.startswith("Found an upgrade that was not finished.")
+
+    def test_it_waits_for_an_answer_once(self, database, backup):
+        database("0001", "0002")
+        _killed(ROLLING_BACK, backup)
+        waits = []
+        _again(health_check=dict(side_effect=lambda *a, **k: waits.append(k.get("already_running", False))))
+        assert waits == [True, False]  # then for the one it has started itself
+
+    @pytest.mark.parametrize("gated, stopped, waits", [(True, True, False), (True, False, True), (False, True, True)])
+    def test_it_does_not_wait_for_a_start_that_waits_for_it(self, database, backup, monkeypatch, gated, stopped, waits):
+        """Behind chaotic.socket the next request starts the service again,
+        which then stands at the gate this run holds."""
+        database("0001", "0002")
+        _killed(ROLLING_BACK, backup)
+        monkeypatch.setattr(system, "_deploy_gate_fd", None)
+
+        def hold(*a, **k):
+            system._deploy_gate_fd = os.open(os.devnull, os.O_RDONLY)
+            return True
+        settled = []
+        monkeypatch.setattr(system, "release_deploy_gate", lambda: setattr(system, "_deploy_gate_fd", None))
+        _, m = _again(socket_mode_installed=dict(return_value=gated), hold_deploy_gate=dict(side_effect=hold),
+                      _roll_back=dict(side_effect=lambda *a, **k: settled.append("rolled back")),
+                      stop_service=dict(return_value=stopped),
+                      wait_for_service_settled=dict(side_effect=lambda *a, **k: settled.append("waited") or "inactive"))
+        assert settled == (["waited"] if waits else []) + ["rolled back"]
+
+    @pytest.fixture
+    def silent_server(self, monkeypatch):
+        """Nothing on the port. Time passes only while waiting."""
+        clock = [1000.0]
+        monkeypatch.setattr(system.time, "time", lambda: clock[0])
+        monkeypatch.setattr(system.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: (_ for _ in ()).throw(ConnectionRefusedError()))
+        monkeypatch.setattr(system, "get_os", lambda: "linux")
+
+        def shows(*said):
+            answers = list(said)
+            monkeypatch.setattr(system, "run_command", lambda cmd, **k: subprocess.CompletedProcess(
+                cmd, 0, answers.pop(0) if len(answers) > 1 else answers[0], ""))
+            return clock
+        return shows
+
+    @pytest.mark.parametrize("said, seconds", [
+        ("SubState=auto-restart\nNRestarts=6\n", 0),
+        ("SubState=auto-restart\nNRestarts=1\n", 30),  # it may only have started too early
+        ("SubState=running\nNRestarts=6\n", 30),  # this start may be the good one
+        ("SubState=start-pre\nNRestarts=6\n", 30),
+        ("", 30), ("NRestarts=many\nSubState=failed\n", 30)])
+    def test_it_does_not_wait_for_one_that_keeps_crashing(self, silent_server, capsys, said, seconds):
+        clock = silent_server(said)
+        assert system.health_check(1, already_running=True) is False
+        assert clock[0] - 1000 == pytest.approx(seconds, abs=0.5)
+        out = capsys.readouterr().out
+        assert out.count("The server does not answer. Giving it up to 30 seconds") == 1
+        assert ("keeps crashing" in out) == (seconds == 0)
+
+    def test_it_gives_up_when_the_next_start_crashes_too(self, silent_server):
+        clock = silent_server("SubState=running\nNRestarts=3\n", "SubState=auto-restart\nNRestarts=3\n")
+        assert system.health_check(1, already_running=True) is False
+        assert clock[0] - 1000 < 3
+
+    def test_one_just_started_gets_its_full_time(self, silent_server, capsys):
+        clock = silent_server("SubState=auto-restart\nNRestarts=6\n")
+        assert system.health_check(1) is False
+        assert clock[0] - 1000 >= 30 and capsys.readouterr().out == ""
+
+
+class TestWhatAFailedRollbackSays:
+    @pytest.mark.parametrize("why, checked_out", [("checkout", False), ("in use", True), ("restore", True)])
+    def test_where_the_data_is_and_the_one_command(self, database, backup, why, checked_out):
+        """And every step by hand, in order (CHT-2448)."""
+        database("0001", "0002")
+        _killed(ROLLING_BACK, backup)
+        result, _ = _again(checkout_version=dict(return_value=(why != "checkout", "disk")),
+                           database_in_use=dict(return_value=why == "in use"),
+                           restore_backup=dict(return_value=False))
+        out = _flat(result.output)
+        assert f"Your data is safe: the database from before this upgrade is in {backup}." in out
+        assert "Next, run 'chaotic system upgrade --yes'" in out
+        steps = ["system stop", "git reset --hard", "just sync", "backup --restore 1", "system start"]
+        by_hand = out[out.index("Or by hand:"):]
+        found = [by_hand.find(step) for step in steps]
+        if checked_out:
+            assert found[1] == found[2] == -1
+            found = [i for i in found if i != -1]
+        assert -1 not in found and found == sorted(found)
+
+
 class TestNoWriteIsLost:
     """The database was moved to the new version, and somebody used it."""
 

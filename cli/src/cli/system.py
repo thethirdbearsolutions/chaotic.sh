@@ -1677,13 +1677,37 @@ def _health_url(port: int, host: str = "localhost") -> str:
 HEALTH_POLL_INTERVAL_SEC = 0.2
 
 
-def health_check(port: int, timeout: int = 30, host: str = "localhost") -> bool:
-    """Poll the server health endpoint until it responds or timeout."""
+# A server that systemd has restarted this often, and that has died again,
+# is not about to answer (CHT-2450).
+_CRASHED_TOO_OFTEN = 3
+
+
+def _keeps_crashing() -> bool:
+    """systemd is waiting to restart a server that has died time and again.
+    While it is starting once more, not yet: that start may be the good one."""
+    if get_os() != "linux":
+        return False
+    try:
+        shown = run_command(["systemctl", "--user", "show", SYSTEMD_SERVICE, "-p", "SubState", "-p", "NRestarts"],
+                            check=False, timeout=5).stdout or ""
+        said = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+        return (said.get("SubState") in ("auto-restart", "failed")
+                and int(said.get("NRestarts") or 0) >= _CRASHED_TOO_OFTEN)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return False
+
+
+def health_check(port: int, timeout: int = 30, host: str = "localhost", already_running: bool = False) -> bool:
+    """Poll the server health endpoint until it responds or timeout.
+
+    `already_running`: nobody has just started it, so say what is being
+    waited for, and do not wait for one that only keeps crashing."""
     import urllib.request
     import http.client
 
     url = _health_url(port, host)
-    start = time.time()
+    start = next_look = time.time()
+    told = False
 
     while time.time() - start < timeout:
         try:
@@ -1696,6 +1720,15 @@ def health_check(port: int, timeout: int = 30, host: str = "localhost") -> bool:
             # chaotic.socket after a failed start) raises from
             # getresponse() unwrapped (PR #520 review).
             pass
+        if already_running:
+            if not told:
+                told = True
+                console.print(f"The server does not answer. Giving it up to {esc(timeout)} seconds...")
+            if time.time() >= next_look:
+                if _keeps_crashing():
+                    console.print("It keeps crashing, so there is no point in waiting.")
+                    return False
+                next_look = time.time() + 1
         time.sleep(HEALTH_POLL_INTERVAL_SEC)
 
     return False
@@ -4465,6 +4498,26 @@ def _report_service_file_update(update: ServiceFileUpdate) -> None:
                           "(systemctl --user edit chaotic) so future upgrades can update the unit.[/dim]")
 
 
+def _by_hand(commit: str | None, backup_path: Path) -> str:
+    """Every step of going back to `commit` and the database it had, in
+    order. The dependencies before the start: the old code does not run on
+    the new version's (CHT-2448). `commit` None: it is checked out already."""
+    code = (f"'git reset --hard {commit}' in {SERVER_DIR}, 'just sync' there, " if commit else "")
+    return (f"'chaotic system stop', {code}'chaotic system backup --restore {_backup_stamp(backup_path)}', "
+            "then 'chaotic system start'")
+
+
+def _say_how_to_finish(commit: str | None, backup_path: Path) -> None:
+    """The database did not go back. Where it is, the one command that
+    finishes the rollback, and the same by hand."""
+    console.print(f"Your data is safe: the database from before this upgrade is in {esc(backup_path)}.")
+    if upgrade_journal.read() is not None:
+        console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes putting the old version back.")
+        console.print(f"[dim]Or by hand: {esc(_by_hand(commit, backup_path))}.[/dim]")
+    else:
+        console.print(f"[bold]Next[/bold]: {esc(_by_hand(commit, backup_path))}.")
+
+
 def _roll_back(
     current_commit: str | None, backup_path: Path | None,
     port: int | None = None, host: str = "127.0.0.1", was_running: bool = True,
@@ -4537,24 +4590,21 @@ def _roll_back(
     restored = backup_path is None
     if backup_path:
         if checkout_failed:
-            console.print(
-                f"[red]NOT restoring the database backup: the checkout is still on the new code, which "
-                f"would refuse the old schema. Once the previous commit is checked out "
-                f"(git reset --hard {esc(current_commit)} in {esc(SERVER_DIR)}), restore by hand: "
-                f"chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
-            )
+            console.print("[red]NOT restoring the database backup: the checkout is still on the new code, which "
+                          "would refuse the old database.[/red]")
+            _say_how_to_finish(current_commit, backup_path)
         elif database_in_use(port, host):
             console.print(
                 f"[red]NOT restoring the database backup: something is still running against it"
-                f"{esc(f' (port {port} is in use)' if port is not None else '')}. "
-                f"Stop it, then restore by hand: chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
+                f"{esc(f' (port {port} is in use)' if port is not None else '')}. Stop it first.[/red]"
             )
+            _say_how_to_finish(None, backup_path)
         elif not (stopped and state in _STOPPED_STATES):
             console.print(
                 f"[red]NOT restoring the database backup: the server did not stop cleanly "
-                f"(service state '{esc(state)}'), so it may still have the database open. "
-                f"Stop it, then restore by hand: chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
+                f"(service state '{esc(state)}'), so it may still have the database open. Stop it first.[/red]"
             )
+            _say_how_to_finish(None, backup_path)
         elif not _keep_what_is_replaced():
             pass  # it said why, and what to do
         else:
@@ -4564,11 +4614,9 @@ def _roll_back(
                 console.print(f"[red]{escape(f'{type(e).__name__}: {e}')}[/red]")
                 restored = False
             if not restored:
-                console.print(f"[red]Database restore failed. Backup is at {esc(backup_path)}[/red]")
-                console.print(
-                    "[red]Stop whatever still has the database open, then restore by hand: 'chaotic system stop', "
-                    f"'chaotic system backup --restore {esc(_backup_stamp(backup_path))}', "
-                    "then 'chaotic system start'.[/red]")
+                console.print("[red]The database backup was not put back. If something still has the database "
+                              "open, stop it first.[/red]")
+                _say_how_to_finish(None, backup_path)
     if checked_out:
         whole = _resync_for_rollback(current_commit, cli, abandoned_commit) and whole
     complete = checked_out and restored and whole
@@ -4626,9 +4674,8 @@ def _leave_new_version(unfinished: "upgrade_journal.Unfinished", why: str, port:
     console.print(f"[red]The old version is not put back: {esc(why)}.[/red]")
     if unfinished.backup is not None and unfinished.backup.exists():
         console.print(
-            "To go back all the same, losing what was written since: 'chaotic system stop', "
-            f"'git reset --hard {esc(unfinished.from_commit)}' in {esc(SERVER_DIR)}, 'just sync' there, "
-            f"'chaotic system backup --restore {esc(_backup_stamp(unfinished.backup))}', then 'chaotic system start'.")
+            "To go back all the same, losing what was written since: "
+            f"{esc(_by_hand(unfinished.from_commit, unfinished.backup))}.")
     console.print("Once there is a newer version, 'chaotic system upgrade' moves on to it "
                   "(with --version origin/<branch> if this server follows a branch).")
     if not start_service():
@@ -4714,7 +4761,7 @@ def _on_window_interrupt(
             upgrade_journal.not_its_fault()
             if window.get("rolling_back"):
                 console.print("[red]The rollback was interrupted.[/red]")
-                _start_after_interrupted_rollback(port, host, restore)
+                _start_after_interrupted_rollback(port, host, restore, current_commit)
                 return
             if window.get("changed") and window.get("stay"):
                 _leave_new_version(*window["stay"], port, host)
@@ -4732,7 +4779,7 @@ def _on_window_interrupt(
             _print_service_state(port, host)
         except KeyboardInterrupt:
             console.print("\n[red]Interrupted again.[/red]")
-            _start_after_interrupted_rollback(port, host, restore)
+            _start_after_interrupted_rollback(port, host, restore, current_commit)
         finally:
             # A start above already opened the gate. Behind chaotic.socket
             # an open gate lets the next request start the server even if
@@ -4743,18 +4790,16 @@ def _on_window_interrupt(
                 release_deploy_gate()
 
 
-def _start_after_interrupted_rollback(port: int | None, host: str, backup_path: Path | None = None) -> None:
+def _start_after_interrupted_rollback(port: int | None, host: str, backup_path: Path | None = None,
+                                      commit: str | None = None) -> None:
     """Start the server on whatever is checked out, once, and say what
     state it is in; a further interrupt is swallowed (CHT-2054)."""
     console.print("[red]Starting the server on whatever is checked out; check it with "
                   "'chaotic system status' and 'chaotic system logs'.[/red]")
     if backup_path is not None:
         # The rollback may have stopped before the restore (review I3).
-        console.print(
-            f"[red]The database may not have been restored. The backup taken before this upgrade is "
-            f"{esc(backup_path)}: once the previous version is checked out, restore it with "
-            f"'chaotic system backup --restore {esc(_backup_stamp(backup_path))}'.[/red]"
-        )
+        console.print("[red]The database may not have been put back.[/red]")
+        _say_how_to_finish(commit, backup_path)
     try:
         if not start_service():
             console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
@@ -4846,8 +4891,13 @@ def _finish_rollback(unfinished: "upgrade_journal.Unfinished", yes: bool) -> Non
         with _hangups_ignored():
             # It may have been used up to here, the wait at the prompt included.
             was_running = is_service_running()
-            stop_service(keep_socket=socket_mode_installed())
-            wait_for_service_settled()
+            console.print("Stopping the server...")
+            stopped = stop_service(keep_socket=socket_mode_installed())
+            if not (stopped and _deploy_gate_fd is not None):
+                wait_for_service_settled()
+            # Else a request has it starting again already, but it stays at
+            # the gate held here: waiting for that would be waiting for
+            # ourselves, until the time is up (CHT-2450).
             way_back = upgrade_journal.way_back(unfinished)
             if isinstance(way_back, str):
                 # As it was found: what follows may still end without a change.

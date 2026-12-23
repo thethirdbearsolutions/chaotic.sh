@@ -67,6 +67,11 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- A backup that was cut off halfway, by a power cut say, is no longer listed as if it were whole, and the next backup clears it away. `chaotic system backup --restore` also checks a backup before it replaces your database, and refuses one that is damaged (CHT-2397).
+- Two backups made in the same second no longer overwrite each other (CHT-2449).
+- When an upgrade fails and the old version can't be put back completely, the message now says that your data is safe and where it is, and gives the one command to run next: `chaotic system upgrade --yes`. The steps by hand are all there too, including the one that was missing (CHT-2448).
+- Running `chaotic system upgrade` again to repair a failed upgrade no longer sits silent for up to three minutes. It says at once what it found and what it is waiting for, and doesn't wait for a server that keeps crashing (CHT-2450).
+- A first `chaotic system install` no longer crashes partway on a machine whose Python isn't the one the server uses (CHT-2422).
 - A request cut off at the wrong moment could make the server lose other people's changes: they were answered as saved, but never reached the database. That can no longer happen. The fix is in the server (CHT-2389).
 - Attesting a ticket's ritual, completing its gate or approving its review is now saved whole or not at all. Before, part of it could be lost while the answer said it had worked. The fix is in the server (CHT-2391).
 - In the web app, an answer you were writing in **Answer and reassign** is no longer lost when the ticket is closed or given to someone else meanwhile: it is kept in the ticket's comment box, and a message says so (CHT-2410).
