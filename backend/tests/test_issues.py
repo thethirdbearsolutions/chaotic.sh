@@ -1,6 +1,9 @@
 """Tests for issue endpoints."""
 import pytest
 import pytest_asyncio
+from app.services import issue_history
+from app.services import issue_lists
+from app.services import issue_relations
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.enums import IssueStatus, IssuePriority, TeamRole
@@ -913,8 +916,7 @@ async def test_search_works_with_project_filter_via_list_endpoint(client, auth_h
 
 @pytest.mark.asyncio
 async def test_apply_sort_random(db, test_project, test_user):
-    """Test list_by_project with random sorting returns results (exercises shuffle path)."""
-    from app.services.issue_service import IssueService
+    """A project's issues in random order come back results (exercises shuffle path)."""
     from app.oxyde_models.issue import OxydeIssue
 
     # Create multiple issues
@@ -927,24 +929,24 @@ async def test_apply_sort_random(db, test_project, test_user):
             creator_id=test_user.id,
         )
 
-    service = IssueService()
 
     # Test random sort returns all issues (shuffled)
-    issues = await service.list_by_project(test_project.id, sort_by="random")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="random")
     assert len(issues) == 5
 
     # Test other sorts return all issues
-    issues = await service.list_by_project(test_project.id, sort_by="created", order="asc")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="created", order="asc")
     assert len(issues) == 5
 
-    issues = await service.list_by_project(test_project.id, sort_by="priority", order="desc")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="priority", order="desc")
     assert len(issues) == 5
 
 
 @pytest.mark.asyncio
 async def test_check_sprint_limbo_blocks_operations(db, test_project, test_user):
     """Test that sprint limbo blocks issue operations."""
-    from app.services.issue_service import IssueService, SprintInLimboError
+    from app.services import sprint_gate
+    from app.services.sprint_gate import SprintInLimboError
     from app.oxyde_models.sprint import OxydeSprint
     from app.enums import SprintStatus
     from app.oxyde_models.ritual import OxydeRitual
@@ -966,11 +968,9 @@ async def test_check_sprint_limbo_blocks_operations(db, test_project, test_user)
         trigger=RitualTrigger.EVERY_SPRINT,
     )
 
-    service = IssueService()
-
     # Should raise SprintInLimboError
     with pytest.raises(SprintInLimboError) as exc_info:
-        await service._check_sprint_limbo(test_project.id)
+        await sprint_gate.refuse_if_stopped(test_project.id)
 
     assert "limbo" in str(exc_info.value).lower()
     assert "test-ritual" in str(exc_info.value)
@@ -979,7 +979,8 @@ async def test_check_sprint_limbo_blocks_operations(db, test_project, test_user)
 @pytest.mark.asyncio
 async def test_check_sprint_arrears_blocks_operations(db, test_project, test_user):
     """Test that sprint arrears blocks issue operations."""
-    from app.services.issue_service import IssueService, SprintInArrearsError
+    from app.services import sprint_gate
+    from app.services.sprint_gate import SprintInArrearsError
     from app.oxyde_models.sprint import OxydeSprint
     from app.enums import SprintStatus
 
@@ -992,11 +993,9 @@ async def test_check_sprint_arrears_blocks_operations(db, test_project, test_use
         points_spent=15,  # Over budget!
     )
 
-    service = IssueService()
-
     # Should raise SprintInArrearsError
     with pytest.raises(SprintInArrearsError) as exc_info:
-        await service._check_sprint_arrears(test_project.id)
+        await sprint_gate.refuse_if_stopped(test_project.id)
 
     assert "arrears" in str(exc_info.value).lower()
     assert exc_info.value.budget == 10
@@ -1022,7 +1021,7 @@ async def test_deduct_refusal_names_project_and_sprint(db, test_project, test_us
     )
 
     with pytest.raises(SprintInArrearsError) as exc_info:
-        await IssueService()._deduct_from_sprint_budget(test_issue, test_user.id)
+        await IssueService()._charge_sprint(test_issue, test_user.id)
 
     assert exc_info.value.project_id == test_project.id
     assert exc_info.value.project_key == test_project.key
@@ -1084,7 +1083,6 @@ async def test_check_ticket_rituals_humans_can_skip(db, test_project, test_user,
 @pytest.mark.asyncio
 async def test_list_by_project_with_filters(db, test_project, test_user):
     """Test listing issues with various filters."""
-    from app.services.issue_service import IssueService
     from app.oxyde_models.issue import OxydeIssue
     from app.enums import IssueStatus, IssuePriority
 
@@ -1117,20 +1115,19 @@ async def test_list_by_project_with_filters(db, test_project, test_user):
         creator_id=test_user.id,
     )
 
-    service = IssueService()
 
     # Test status filter
-    issues = await service.list_by_project(test_project.id, statuses=[IssueStatus.TODO])
+    issues = await issue_lists.list_issues(project_id=test_project.id, statuses=[IssueStatus.TODO])
     assert len(issues) == 1
     assert issues[0].identifier == f"{test_project.key}-201"
 
     # Test priority filter
-    issues = await service.list_by_project(test_project.id, priorities=[IssuePriority.LOW])
+    issues = await issue_lists.list_issues(project_id=test_project.id, priorities=[IssuePriority.LOW])
     assert len(issues) == 1
     assert issues[0].identifier == f"{test_project.key}-202"
 
     # Test sort by priority
-    issues = await service.list_by_project(test_project.id, sort_by="priority", order="asc")
+    issues = await issue_lists.list_issues(project_id=test_project.id, sort_by="priority", order="asc")
     assert len(issues) >= 3
 
 
@@ -1251,7 +1248,7 @@ async def test_list_activities(db, test_project, test_user, test_issue):
     await service.update(test_issue, update, user_id=test_user.id)
 
     # List activities
-    activities = await service.list_activities(test_issue.id)
+    activities = await issue_history.list_activities(test_issue.id)
     assert len(activities) >= 2
 
 
@@ -1269,7 +1266,7 @@ async def test_list_team_activities(db, test_team, test_project, test_user, test
     await service.update(test_issue, update, user_id=test_user.id)
 
     # List team activities
-    activities = await service.list_team_activities(test_team.id, limit=10)
+    activities = await issue_history.list_team_activities(test_team.id, limit=10)
     assert len(activities) >= 1
 
 
@@ -1307,17 +1304,17 @@ async def test_list_team_activities_filtered_by_project(db, test_team, test_proj
     await service.update(issue2, update, user_id=test_user.id)
 
     # Unfiltered: should see activities from both projects
-    all_activities = await service.list_team_activities(test_team.id, limit=50)
+    all_activities = await issue_history.list_team_activities(test_team.id, limit=50)
     assert len(all_activities) >= 2
 
     # Filtered to project 1: should only see test_project activities
-    proj1_activities = await service.list_team_activities(test_team.id, limit=50, project_id=test_project.id)
+    proj1_activities = await issue_history.list_team_activities(test_team.id, limit=50, project_id=test_project.id)
     assert len(proj1_activities) >= 1
     for a in proj1_activities:
         assert a.issue.project_id == test_project.id
 
     # Filtered to project 2: should only see project2 activities
-    proj2_activities = await service.list_team_activities(test_team.id, limit=50, project_id=project2.id)
+    proj2_activities = await issue_history.list_team_activities(test_team.id, limit=50, project_id=project2.id)
     assert len(proj2_activities) >= 1
     for a in proj2_activities:
         assert a.issue.project_id == project2.id
@@ -1482,7 +1479,7 @@ async def test_list_issues_with_sprint_filter(client, auth_headers, test_project
 async def test_unified_list_issues_with_project_and_assignee(client, auth_headers, test_project, test_user, db):
     """Test unified list_issues: assignee filter now works with project scope (CHT-453).
 
-    Previously assignee_id was only available via list_by_team, not list_by_project.
+    Previously assignee_id was only available for a team, not a project.
     """
     from app.oxyde_models.issue import OxydeIssue
 
@@ -1522,12 +1519,10 @@ async def test_unified_list_issues_service_requires_scope(db):
 
     Defense-in-depth: service layer validates scope even though API layer also does.
     """
-    from app.services.issue_service import IssueService
 
-    service = IssueService()
 
     with pytest.raises(ValueError, match="Must provide either project_id or team_id"):
-        await service.list_issues()
+        await issue_lists.list_issues()
 
 
 @pytest.mark.asyncio
@@ -4381,7 +4376,7 @@ class TestBlockingCycleCheckIsAtomic:
         from app.enums import IssueRelationType
         from app.oxyde_models.issue import OxydeIssueRelation
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService, RelationCycleError
+        from app.services.issue_relations import RelationCycleError
 
         x = await self._issue(test_project, test_user, "x")
         y = await self._issue(test_project, test_user, "y")
@@ -4398,7 +4393,7 @@ class TestBlockingCycleCheckIsAtomic:
                 [str(uuid.uuid4()), y.id, x.id, IssueRelationType.BLOCKS.name, datetime.now(timezone.utc).isoformat()],
                 client=tx,
             )
-            ours = asyncio.create_task(IssueService().create_relation(
+            ours = asyncio.create_task(issue_relations.create_relation(
                 x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
             ))
             await asyncio.sleep(0.5)
@@ -4416,15 +4411,13 @@ class TestBlockingCycleCheckIsAtomic:
         from app.enums import IssueRelationType
         from app.oxyde_models.issue import OxydeIssueRelation
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService
 
         x = await self._issue(test_project, test_user, "x")
         y = await self._issue(test_project, test_user, "y")
-        service = IssueService()
-        first = await service.create_relation(
+        first = await issue_relations.create_relation(
             x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
         )
-        again = await service.create_relation(
+        again = await issue_relations.create_relation(
             x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
         )
         assert again.id == first.id
@@ -4437,13 +4430,12 @@ class TestBlockingCycleCheckIsAtomic:
         from oxyde import atomic
         from app.enums import IssueRelationType
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService
 
         x = await self._issue(test_project, test_user, "x")
         y = await self._issue(test_project, test_user, "y")
         with pytest.raises(RuntimeError, match="own transaction"):
             async with atomic():
-                await IssueService().create_relation(
+                await issue_relations.create_relation(
                     x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
                 )
 

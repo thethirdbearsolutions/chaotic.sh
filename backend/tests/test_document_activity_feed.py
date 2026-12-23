@@ -8,6 +8,7 @@ import pytest
 
 from app.oxyde_models.project import OxydeProject
 from app.schemas.document import DocumentCreate
+from app.services import issue_history
 from app.services.document_service import DocumentService
 
 pytestmark = pytest.mark.asyncio
@@ -37,9 +38,9 @@ async def test_project_feed_pages(db, test_team, test_project, test_user):
     for i in range(5):
         await _doc(test_team.id, test_user.id, f"doc {i}", test_project.id)
     service = DocumentService()
-    whole = await service.list_team_activities(test_team.id, 0, 50, project_id=test_project.id)
-    first = await service.list_team_activities(test_team.id, 0, 2, project_id=test_project.id)
-    second = await service.list_team_activities(test_team.id, 2, 2, project_id=test_project.id)
+    whole = await issue_history.list_team_activities(test_team.id, 0, 50, project_id=test_project.id)
+    first = await issue_history.list_team_activities(test_team.id, 0, 2, project_id=test_project.id)
+    second = await issue_history.list_team_activities(test_team.id, 2, 2, project_id=test_project.id)
     assert [a.id for a in first + second] == [a.id for a in whole[:4]]
 
 

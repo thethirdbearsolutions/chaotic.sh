@@ -66,14 +66,66 @@ def test_status_says_so_too(ask):
     assert said["project_config_file"].endswith("/.chaotic")
 
 
-def test_a_server_that_cant_answer_refuses_nothing(ask, monkeypatch):
-    def down(*a, **kw):
-        raise httpx.ReadTimeout("slow")
+@pytest.mark.parametrize("answer,code", [
+    (httpx.Response(503, json={"detail": "Busy"}), "server_error"),
+    (httpx.Response(404, json={"detail": "Not Found"}), "not_found"),
+    (httpx.Response(404, html="<html>no such page</html>"), "not_the_api"),
+    (httpx.ReadTimeout("slow"), "timeout"),
+])
+def test_an_unchecked_project_is_not_used(ask, monkeypatch, answer, code):
+    """Whose it is isn't known, so nothing goes there; the error is the
+    server's or the proxy's own, not "no longer exists"."""
+    from test_scope_table import Server
 
-    row = [("folder", ("team-eng", "p-app"))]
-    monkeypatch.setattr(ask.main.client, "get_project", down, raising=False)
-    ask(row, "issue", "list")
-    assert ask.server.listed == ["p-app"]
+    real, asked = Server.__call__, []
+
+    def serve(self, request):
+        if request.url.path != "/api/projects/p-app":
+            return real(self, request)
+        asked.append(1)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(Server, "__call__", serve)
+    for args in (["issue", "list"], ["issue", "create", "A title"]):
+        asked.clear()
+        said = ask([("folder", ("team-eng", "p-app"))], *args)
+        assert said["error_code"] == code and "saved project" not in said["error"]
+        assert ask.server.listed == [] and len(asked) == 1
+
+
+def test_a_scoped_key_whose_saved_project_is_gone(ask, monkeypatch):
+    """`project use` could not put that right."""
+    from test_scope_table import CALLERS
+
+    teams, _, me = CALLERS["agent of APP"]
+    monkeypatch.setitem(CALLERS, "agent of APP", (teams, [], me))
+    said = ask([("folder", ("team-eng", "p-app"))], "issue", "list", caller="agent of APP")
+    assert said["error_code"] == "scoped_project_gone"
+
+
+@pytest.mark.parametrize("row,shown", [
+    ([("folder", ("team-eng", "p-run"))], ("team-eng", "p-run")),
+    ([("CHAOTIC_TEAM", ("team-ops", None)), ("folder", ("team-eng", "p-app"))], ("team-ops", None)),
+])
+def test_config_show_says_what_is_set(ask, monkeypatch, row, shown):
+    """Usable or not, and without asking whose the project is."""
+    monkeypatch.setattr(ask.main.client, "get_project", None, raising=False)
+    said = ask(row, "config", "show")
+    assert (said["team_id"], said["project_id"]) == shown
+
+
+def test_sprint_update_by_name_needs_the_project(ask):
+    assert ask(RUN_IN_ENG, "sprint", "update", "current", "--name", "X")["error_code"] == "stale_current_project"
+
+
+def test_a_scoped_keys_document_goes_to_its_project(ask, monkeypatch):
+    made = []
+    monkeypatch.setattr(ask.main.client, "create_document",
+                        lambda *a, **kw: made.append(kw.get("project_id")) or {"id": "d-1", "title": "T"}, raising=False)
+    ask([("folder", ("team-eng", None))], "doc", "create", "T", caller="agent of APP")
+    assert made == ["p-app"]
 
 
 def test_a_variable_that_names_no_project_stops_only_what_reads_it(ask):
@@ -166,6 +218,34 @@ def test_await_waits_where_other_commands_work(waits, row, args, caller, expecte
 def test_await_refuses_a_choice_that_cant_be_used(waits):
     code, said = waits(RUN_IN_ENG, "issues")
     assert code == 1 and said.startswith("await: Your saved project, Runbooks (RUN) in ./.chaotic, is in team")
+
+
+def test_await_with_a_refused_key(waits, monkeypatch):
+    from cli import main
+
+    def refuse(**kw):
+        raise main.APIError("Invalid API key", 401)
+
+    monkeypatch.setattr(main.client, "get_teams", refuse, raising=False)
+    code, said = waits([], "team")
+    assert code == 1 and said.startswith("await: ") and "Traceback" not in said
+
+
+def test_await_tries_a_busy_server_again(waits, monkeypatch):
+    from cli import main
+    from cli.commands import await_cmd
+
+    real, tries = main.client.get_me, []
+
+    def busy_once(**kw):
+        tries.append(1)
+        if len(tries) == 1:
+            raise main.APIError("Busy", 503)
+        return real(**kw)
+
+    monkeypatch.setattr(main.client, "get_me", busy_once, raising=False)
+    monkeypatch.setattr(await_cmd.time, "sleep", lambda s: None)
+    assert waits([("folder", ("team-eng", None))], "issues", caller="agent of APP") == ("team-eng", "p-app")
 
 
 def test_await_signed_out(waits, monkeypatch):

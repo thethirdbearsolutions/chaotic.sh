@@ -40,6 +40,7 @@ from chaotic_mcp_tools import (
     validation_payload,
 )
 from chaotic_mcp_tools.expected import EXPECTED_TEAM_SCOPED, toolset_diff
+from chaotic_mcp_tools.shapes import with_budget_state
 
 
 class FakeBackend:
@@ -1414,7 +1415,12 @@ class TestLabelBody:
 
 
 class TestSprintBody:
-    async def test_budget_state_is_derived(self, fake):
+    def test_the_server_has_the_last_word(self):
+        said = {"budget": 5, "points_spent": 9, "in_arrears": False, "arrears_by": 0, "points_remaining": 3}
+        state = with_budget_state(said)
+        assert (state["in_arrears"], state["arrears_by"], state["points_remaining"]) == (False, 0, 3)
+
+    async def test_an_older_server_leaves_it_to_us(self, fake):
         result = await _tools(fake)["sprint_current"]()
         assert result["in_arrears"] is False and result["points_remaining"] == 6
         listed = await _tools(fake)["sprint_list"]()

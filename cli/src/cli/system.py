@@ -2055,7 +2055,12 @@ def _clear_unfinished_backups() -> None:
     without it, one of these could be another command's, being written."""
     cut_off = [path for path in DATA_DIR.glob("chaotic.db.backup-*")
                if not path.name.endswith(_SQLITE_COMPANIONS) and _cut_off(path)]
-    leftovers = [*DATA_DIR.glob(f"{_UNFINISHED_BACKUP}*"), *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
+    unfinished = list(DATA_DIR.glob(f"{_UNFINISHED_BACKUP}*"))
+    # One killed just before it got its name has its archive under the final
+    # name (CHT-2507). The archive first: a kill in here must not lose track of it.
+    named = [get_backup_path(path.name.removeprefix(_UNFINISHED_BACKUP)) for path in unfinished]
+    archives = [attachments_backup_for(backup) for backup in named if not os.path.lexists(backup)]
+    leftovers = [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
                  *(path.with_name(path.name + "-journal") for path in cut_off)]
     for path in leftovers:
         try:
@@ -2124,7 +2129,6 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     _clear_unfinished_backups()
     backup_path = _new_backup_path()
     unfinished = backup_path.with_name(_UNFINISHED_BACKUP + _backup_stamp(backup_path))
-    archive = None
     deadline = time.monotonic() + timeout
 
     def _check_deadline(_status, _remaining, _total):
@@ -2154,12 +2158,16 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
         with open(unfinished, "rb") as f:
             os.fsync(f.fileno())
         if attachments:
-            archive = backup_attachments(backup_path, store)
+            backup_attachments(backup_path, store)
         os.replace(unfinished, backup_path)
     except BaseException as e:
-        # Never leave a half-written backup behind.
-        for path in (unfinished, *([archive] if archive else []), *(unfinished.with_name(unfinished.name + end) for end in _SQLITE_COMPANIONS)):
-            path.unlink(missing_ok=True)
+        # Never leave a half-written backup behind; but an interrupt can also
+        # arrive when it has its name, and then it is whole. The archive
+        # first, as in _clear_unfinished_backups.
+        if not backup_path.exists():
+            for path in (attachments_backup_for(backup_path), unfinished,
+                         *(unfinished.with_name(unfinished.name + end) for end in _SQLITE_COMPANIONS)):
+                path.unlink(missing_ok=True)
         if isinstance(e, (sqlite3.Error, TimeoutError, OSError)):
             raise BackupError(f"Backup failed: {e}") from e
         raise

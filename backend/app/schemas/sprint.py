@@ -76,6 +76,13 @@ class SprintResponse(BaseModel):
     # the field.
     budget_explicit: bool = False
     points_spent: int
+    # Worked out by the server so that clients need not (CHT-2510), and
+    # always sent. The defaults are for a client generated from this
+    # schema: null means the server predates the fields.
+    in_arrears: bool | None = None
+    arrears_by: int | None = None
+    # Negative in arrears; null when there is no budget.
+    points_remaining: int | None = None
     limbo: bool
     created_at: DateTimeUTC
     updated_at: DateTimeUTC

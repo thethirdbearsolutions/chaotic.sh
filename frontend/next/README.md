@@ -1,0 +1,67 @@
+# The next web app
+
+It will live at `/next`, beside the current one (CHT-2473). So far there is no
+screen, only the part every screen will stand on.
+
+```bash
+npm ci
+npm run check     # types
+npm test
+DAYS=5000 npx vitest run src/chaos.test.ts     # a longer look; FROM=6 DAYS=1 for one bad day
+```
+
+## Every change goes through one place
+
+`src/changes.ts` keeps three things apart, for any kind of thing:
+
+| | |
+|---|---|
+| **truth** | the server's copy, as last heard |
+| **log** | what you did that the server hasn't answered, or refused |
+| **view** | truth with the log laid over it: all a screen ever reads |
+
+What follows from that, each with its tests:
+
+- **It shows at once.** A page load, a push or a late answer only touches the
+  truth, so none of them can cover what you just did.
+- **Two quick changes end on the second.** Changes to one thing go out one at a
+  time, in order.
+- **Refused words are kept.** They leave the screen (the server doesn't have
+  them), and wait in `kept()` until you send them again or throw them away.
+  What was to follow them, like handing the ticket back, waits with them.
+- **Undo looks first.** Anything that could go over somebody else's work (undo,
+  text, a change that waited while the line was down) reads the server's copy
+  before it's sent. If someone has been there since, it stops and says who.
+  Between that look and the change arriving there's still a moment in which
+  they can slip in; closing it takes the server.
+- **A closed tab loses nothing.** What's waiting is sent as the page goes, and
+  is written down (`src/outbox.ts`) in case it didn't arrive; the next page
+  sees to the rest. A closing page can't look first, so undo and edited text go
+  then only if the page was hearing of other people's changes to that kind of
+  thing (`live`). What stands together (a reply, then a change) goes one part
+  at a time, so the rest waits too.
+  Otherwise they wait for the next page.
+- **Done once.** Each change has an `Idempotency-Key`. Not every route on the
+  server knows about those, so each kind says whether its own do (`once`).
+  Where they don't, and there's no way to look, a change whose answer was lost
+  is kept and you're asked, never sent twice.
+- **What the server can't take back waits** a few seconds before it goes, so
+  undo works until then. After that undo says no, and touches nothing else.
+- **Your words go out under your name.** If anybody signs in beside the page or
+  on it, it sends nothing more until the server has said it's still you.
+
+A new kind of thing is one entry in `kinds`: how to send it, how to read it,
+which of its fields are somebody's words. A `null` for `read` or `touched` gives
+up a safeguard, so it has to be written out.
+
+## Wiring a page
+
+1. `createOutbox(user)`, then `createChanges({ save: outbox.save, taken: outbox.taken, wait: true, live, … })`.
+2. Load what's needed: `const asked = changes.ask()` before each question, and
+   `takeAll` (a whole list) or `take` (one thing, or a page of a list) with it after.
+3. `await outbox.take(changes.adopt)`, then `changes.begin()`. Nothing is sent before that.
+4. `pagehide`: `changes.leaving()`. `pageshow` with `persisted`, and `online`: `changes.resume()`.
+5. After signing in again, and on `storage` for the token: `await stillMe(user)`.
+   True: `resume()`. False: reload, for it's somebody else's page now.
+6. Signing out: `await outbox.clear()`, after asking about anything still waiting.
+   Another open page of the same person keeps what it's showing.
