@@ -11,10 +11,12 @@ import pytest
 
 from app.enums import (
     ActivityType, ApprovalMode, IssueRelationType, IssueStatus, IssueType, ReadyStatuses, RitualTrigger,
+    SprintStatus,
 )
 from app.mcp_server import context, tools
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueRelation
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueRelation, OxydeTicketLimbo
 from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.ritual import RitualCreate
 from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
@@ -173,6 +175,26 @@ class TestChosenBeforeStarted:
     async def test_it_can_still_be_closed(self, client, interactive_headers, backlog):
         assert (await _move(client, interactive_headers, backlog, status="done")).status_code == 200
 
+    async def test_it_can_be_closed_past_a_claim_ritual(
+        self, client, agent_headers, test_project, backlog,
+    ):
+        """Answering the ritual doesn't start it; the close asked for again goes through."""
+        ritual = await RitualService().create(
+            RitualCreate(name="plan", prompt="Plan?", trigger=RitualTrigger.TICKET_CLAIM,
+                         approval_mode=ApprovalMode.AUTO), test_project.id)
+        assert (await _move(client, agent_headers, backlog, status="done")).status_code == 409
+        r = await client.post(
+            f"/api/rituals/{ritual.id}/attest-issue/{backlog.id}", headers=agent_headers, json={"note": "Planned"})
+        assert r.status_code < 300, r.text
+        assert (await OxydeIssue.objects.get(id=backlog.id)).status == IssueStatus.BACKLOG
+        assert (await _move(client, agent_headers, backlog, status="done")).status_code == 200
+
+    async def test_a_spent_budget_is_said_first(self, client, auth_headers, test_project, backlog):
+        await OxydeSprint.objects.create(
+            project_id=test_project.id, name="Sprint 1", status=SprintStatus.ACTIVE, budget=1, points_spent=5)
+        r = await _move(client, auth_headers, backlog, status="in_progress")
+        assert r.status_code == 409 and "arrears" in r.text.lower(), r.text
+
     async def test_work_under_way_goes_on(self, client, auth_headers, test_project, filed):
         """Also through review, whoever brings it back, and after a lapse."""
         issue = filed["backlog"]
@@ -191,9 +213,15 @@ class TestChosenBeforeStarted:
         (["in_review"], False),
         (["todo", "backlog"], False),
         (["todo", "in_progress", "backlog", "in_review"], False),
+        (["canceled"], False),
+        (["done"], False),
+        (["canceled", "in_review"], False),
+        (["todo", "backlog", "canceled"], False),
         (["todo", "in_review"], True),
+        (["todo", "canceled"], True),
+        (["todo", "in_progress", "in_review", "done"], True),
     ])
-    async def test_review_is_no_way_round(self, client, auth_headers, backlog, path, starts):
+    async def test_no_other_status_is_a_way_round(self, client, auth_headers, backlog, path, starts):
         for status in path:
             assert (await _move(client, auth_headers, backlog, status=status)).status_code == 200
         r = await _move(client, auth_headers, backlog, status="in_progress")
@@ -222,7 +250,25 @@ class TestChosenBeforeStarted:
         assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.BACKLOG
         [ended] = [a for a in await OxydeIssueActivity.objects.filter(issue_id=issue.id).all()
                    if a.activity_type == ActivityType.INTENT_CANCELED]
-        assert ended.field_name == "it is still in the backlog, and nobody has chosen it"
+        assert ended.field_name == "nobody has chosen it from the backlog"
+
+    async def test_a_refused_start_asks_nobody_for_anything(
+        self, client, agent_headers, test_project, backlog,
+    ):
+        """Refused before the claim ritual: no request opens, nothing is recorded."""
+        await RitualService().create(
+            RitualCreate(name="plan", prompt="Plan?", trigger=RitualTrigger.TICKET_CLAIM,
+                         approval_mode=ApprovalMode.REVIEW), test_project.id)
+        before = await OxydeIssueActivity.objects.filter(issue_id=backlog.id).count()
+        assert (await _move(client, agent_headers, backlog, status="in_progress")).status_code == 400
+        assert await OxydeIssueActivity.objects.filter(issue_id=backlog.id).count() == before
+        assert not await OxydeTicketLimbo.objects.filter(issue_id=backlog.id).exists()
+
+    async def test_an_epic_still_follows_its_children(self, client, auth_headers, test_project, test_user, backlog):
+        epic = await _make_issue(test_project, test_user, status=IssueStatus.BACKLOG, issue_type=IssueType.EPIC)
+        for change in ({"parent_id": epic.id}, {"status": "todo"}, {"status": "in_progress"}):
+            assert (await _move(client, auth_headers, backlog, **change)).status_code == 200
+        assert (await OxydeIssue.objects.get(id=epic.id)).status == IssueStatus.IN_PROGRESS
 
     async def test_the_tool_says_the_same(self, test_user, backlog):
         token = context.current_mcp_principal.set(api_key_principal(test_user))

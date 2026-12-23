@@ -2237,7 +2237,8 @@ def register(cli):
         todo the next time anyone reads or lists the issue; it stays
         assigned to you, and anyone else's 'issue start' takes it over.
         Pending claim rituals can be attested inline with repeated
-        --attest 'name:note'.
+        --attest 'name:note'. Where the project counts only todo as ready,
+        a backlog issue is refused until someone moves it to todo.
         """
         lease_seconds = parse_duration(lease_spec, flag_name="--lease")
         iss = _client().get_issue_by_identifier(identifier)

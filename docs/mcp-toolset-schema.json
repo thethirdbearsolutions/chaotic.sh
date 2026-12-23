@@ -787,7 +787,7 @@
           },
           "status": {
             "default": "backlog",
-            "description": "Initial status.",
+            "description": "Initial status. Not in_progress where the project's `ready_statuses` is `todo`.",
             "enum": [
               "backlog",
               "todo",
@@ -1443,7 +1443,7 @@
               }
             ],
             "default": null,
-            "description": "New status.",
+            "description": "New status. in_progress is refused where issue_start would refuse it, e.g. for a backlog ticket in a project whose `ready_statuses` is `todo`.",
             "title": "Status"
           },
           "title": {

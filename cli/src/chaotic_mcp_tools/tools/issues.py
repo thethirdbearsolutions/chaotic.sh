@@ -351,7 +351,9 @@ async def issue_create(
     backend: Backend,
     title: Annotated[str, Field(description="Issue title.")],
     description: Annotated[str | None, Field(description="Issue description (markdown).")] = None,
-    status: Annotated[STATUS_VALUES, Field(description="Initial status.")] = "backlog",
+    status: Annotated[STATUS_VALUES, Field(description=(
+        "Initial status. Not in_progress where the project's `ready_statuses` is `todo`."
+    ))] = "backlog",
     priority: Annotated[PRIORITY_VALUES, Field(description="Priority.")] = "no_priority",
     issue_type: Annotated[
         str,
@@ -525,7 +527,10 @@ async def _validate_new_parent(backend: Backend, iss: dict, identifier: str, par
 async def issue_update(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
-    status: Annotated[STATUS_VALUES | None, Field(description="New status.")] = None,
+    status: Annotated[STATUS_VALUES | None, Field(description=(
+        "New status. in_progress is refused where issue_start would refuse it, "
+        "e.g. for a backlog ticket in a project whose `ready_statuses` is `todo`."
+    ))] = None,
     priority: Annotated[PRIORITY_VALUES | None, Field(description="New priority.")] = None,
     estimate: Annotated[int | None, Field(description="New story point estimate.")] = None,
     assignee: Annotated[

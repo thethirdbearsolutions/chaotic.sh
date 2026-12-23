@@ -356,7 +356,7 @@ _HOLDER_CLAIMED = """i.assignee_id = (
 )"""
 
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
-NOT_CHOSEN_REASON = "it is still in the backlog, and nobody has chosen it"  # CHT-2452
+NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
 CLAIM_UNREVIEWED_REASON = "its claim is still waiting for review"  # CHT-1379
 CLAIM_REJECTED_REASON = "its claim was rejected"  # CHT-1379
 
@@ -1768,16 +1768,7 @@ class IssueService:
         return [label.name for label in labels if label.name in never]
 
     @staticmethod
-    async def _in_review_from(issue) -> str | None:
-        """The status a ticket in review was in before, or None if its
-        history has none (it was filed there)."""
-        rows = await execute_raw(
-            "SELECT old_value FROM issue_activities WHERE issue_id = ? AND activity_type = 'STATUS_CHANGED' "
-            "ORDER BY created_at DESC LIMIT 1", [issue.id],
-        )
-        return rows[0]["old_value"] if rows else None
-
-    async def _may_resume(self, issue, user_id: str | None) -> bool:
+    async def _may_resume(issue, user_id: str | None) -> bool:
         """Whether moving this ticket to in progress goes on with work
         already under way, which a never-ready label does not stop: it
         went from in progress to review and comes back, or its holder,
@@ -1785,7 +1776,11 @@ class IssueService:
         ``claimed_at`` outlives the claim, so it would let anyone restart a
         ticket that was started once and put back."""
         if issue.status == IssueStatus.IN_REVIEW:
-            return await self._in_review_from(issue) == activity_value(IssueStatus.IN_PROGRESS)
+            rows = await execute_raw(
+                "SELECT old_value FROM issue_activities WHERE issue_id = ? AND activity_type = 'STATUS_CHANGED' "
+                "ORDER BY created_at DESC LIMIT 1", [issue.id],
+            )
+            return bool(rows) and rows[0]["old_value"] == activity_value(IssueStatus.IN_PROGRESS)
         if user_id is None or issue.assignee_id != user_id:
             return False
         return bool(await execute_raw(
@@ -1798,13 +1793,25 @@ class IssueService:
         if await self._may_resume(issue, user_id):
             return
         await self._refuse_never_ready(issue.identifier, project, label_ids)
-        # Review is no way round: a ticket sent there straight from the
-        # backlog, or filed there, was never chosen either.
-        if issue.status == IssueStatus.BACKLOG or (
-            issue.status == IssueStatus.IN_REVIEW
-            and await self._in_review_from(issue) in (None, activity_value(IssueStatus.BACKLOG))
-        ):
+        if project.ready_statuses == ReadyStatuses.TODO and not await self._was_chosen(issue):
             self._refuse_not_chosen(issue.identifier, project)
+
+    @staticmethod
+    async def _was_chosen(issue) -> bool:
+        """Whether someone moved the ticket out of the backlog to work on
+        (CHT-2452). Review, done and canceled are no way round: what counts
+        is the last of backlog, todo and in progress it was in, and a ticket
+        filed straight into one of them was in none."""
+        if issue.status in (IssueStatus.TODO, IssueStatus.IN_PROGRESS):
+            return True
+        if issue.status == IssueStatus.BACKLOG:
+            return False
+        rows = await execute_raw(
+            "SELECT old_value FROM issue_activities WHERE issue_id = ? AND activity_type = 'STATUS_CHANGED' "
+            "AND old_value IN (?, ?, ?) ORDER BY created_at DESC LIMIT 1",
+            [issue.id, *(activity_value(s) for s in (IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS))],
+        )
+        return bool(rows) and rows[0]["old_value"] != activity_value(IssueStatus.BACKLOG)
 
     @staticmethod
     def _refuse_not_chosen(what: str, project, choose: str = "move it to todo") -> None:

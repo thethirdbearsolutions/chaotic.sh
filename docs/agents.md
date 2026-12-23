@@ -79,7 +79,8 @@ follow the same setting, and `--all-projects` applies each project's own.
   it (`chaotic issue update ENG-123 --status todo`): anyone can, and the
   ticket's activity shows who did and when. Do it for a ticket you were
   asked to work on, not to get at one you'd like. A ticket can't be filed
-  in progress either, and sending it to review first is no way round.
+  in progress either, and going through review, done or canceled first is
+  no way round.
   Closing or canceling a backlog ticket still works, and so does going on
   with work already under way: a lapsed claim goes back to `todo`, and a
   ticket that was in progress can come back from review.
