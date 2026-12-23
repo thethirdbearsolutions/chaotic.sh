@@ -1,14 +1,28 @@
 # The next web app
 
-It will live at `/next`, beside the current one (CHT-2473). So far there is no
-screen, only the part every screen will stand on.
+It lives at `/next`, beside the current one and not linked from it (CHT-2473).
+So far: the desk, lists, the sprint, triage and the ticket, all by keyboard.
 
 ```bash
 npm ci
 npm run check     # types
 npm test
 DAYS=5000 npx vitest run src/chaos.test.ts     # a longer look; FROM=6 DAYS=1 for one bad day
+npm run build     # into ../static/next, which the backend serves at /next
+dev/check.sh      # what it promises, in a real browser, on made-up data
 ```
+
+## The desk
+
+`/next` opens on it. `src/desk.ts` decides what's on it, from the data alone:
+what **needs you** (whoever it stops comes first), what is **in your hands**,
+what is **worth a look** (an agent gone quiet, urgent work nobody has, a project
+where most of what got finished nobody asked for), and what happened **while you
+were away**. A ticket is on it once, however many notices it has.
+
+Two things on it the server doesn't know, so they're kept in this browser: when
+you were last here (two hours without a key or a click counts as away), and
+lines you put away that aren't notices. Those come back when something changes.
 
 ## Every change goes through one place
 

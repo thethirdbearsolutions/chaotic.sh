@@ -1,0 +1,94 @@
+/** What the desk promises, by keyboard, on a fresh server: node next/dev/desk.mjs seed.json */
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const seed = JSON.parse(readFileSync(process.argv[2], 'utf8')), base = process.env.BASE ?? 'http://127.0.0.1:24399';
+const call = async (who, method, path, body) => {
+    const r = await fetch(`${base}/api${path}`, { method, headers: { Authorization: `Bearer ${seed.tok[who]}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+    return r.status === 204 ? null : r.json();
+};
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+let bad = 0;
+const want = async (what, f) => { let got; for (let n = 0; n < 25; n++) { got = await f(); if (got === true) break; await wait(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
+const is = (a, b) => JSON.stringify(a) === JSON.stringify(b) || { got: a, not: b };
+const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const hours = (n) => new Date(Date.now() - n * 3600e3).toISOString();
+async function open(path = '/next') {
+    const p = await ctx.newPage(); p.setDefaultTimeout(4000);
+    p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
+    await p.goto(`${base}/health`); await p.evaluate(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok.ada, seed.team]);
+    await p.goto(base + path); await p.waitForSelector('.app'); await wait(1500);
+    return p;
+}
+const press = async (p, ...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
+const on = (p) => p.evaluate(() => document.querySelector('.letter[data-focus] .title')?.textContent);
+const lines = (p, part) => p.evaluate((x) => window.chaotic.data.desk.filter((l) => l.part === x).map((l) => l.title), part);
+const to = async (p, words) => { for (let n = 0; n < 40 && !(await on(p))?.includes(words); n++) await press(p, 'j'); if (!(await on(p))?.includes(words)) throw new Error(`no line ${words}`); };
+const text = (p, sel) => p.locator(sel).first().innerText({ timeout: 300 }).catch(() => null);
+const late = setTimeout(() => { console.log('BAD  took over 3 minutes'); process.exit(1); }, 180_000);
+
+try {
+    const p = await open();
+    await want('it opens on whoever is stopped by you', async () => is(await on(p), 'Stream large CSV exports instead of building them in memory'));
+    await want('with what was asked beside what was done', async () => (/A 200 MB export/.test(await text(p, '.beside')) && /did not test/.test(await text(p, '.theirs'))) || await text(p, '.beside'));
+    await press(p, '1');
+    await want('approved: the next one takes its place', async () => is(await on(p), 'Rotate signing keys without signing everyone out'));
+    await press(p, 'Control+z');
+    await want('undone: it is back', async () => (await lines(p, 'needs')).some((t) => t.startsWith('Stream large')) || await lines(p, 'needs'));
+
+    await to(p, 'Keep failed webhook'); await press(p, 'r'); await p.keyboard.type('Seven days.'); await press(p, 'Control+Enter');
+    await want('answered: it goes down to what is in your hands', async () => (await lines(p, 'yours')).some((t) => t.startsWith('Keep failed')) || await lines(p, 'yours'));
+    await want('and you stay up here, on the next one', async () => is(await on(p), 'Connect an agent in one step'));
+
+    await press(p, 'r'); await p.keyboard.type('I will tr');
+    for (const e of (await call('ada', 'GET', `/inbox?team_id=${seed.team}&limit=200`)).filter((x) => x.title?.includes('Connect an agent') || JSON.stringify(x).includes('the new flow'))) await call('ada', 'POST', `/inbox/${e.id}/archive`);
+    await wait(900); await p.keyboard.type('y it.');
+    await want('a line that leaves while you write takes nothing with it', async () => is((await text(p, '.reply .prose'))?.trim(), 'I will try it.'));
+    await press(p, 'Escape', 'j');
+
+    await to(p, 'has drifted');
+    await want('drift says what was not asked for', async () => /was not asked for/.test(await text(p, '.issue .page')));
+    await press(p, 'Enter');
+    await want('Enter goes through its tickets', async () => /1 of 4/.test(await text(p, '.bar')) || await text(p, '.bar'));
+    await press(p, 'j'); await want('and J to the next', async () => /2 of 4/.test(await text(p, '.bar')) || await text(p, '.bar'));
+    await press(p, 'Escape'); await want('Escape comes back to the line', async () => /has drifted/.test(await on(p)) || await on(p));
+    await press(p, 'Backspace'); await want('put away', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
+    await wait(500); await p.reload(); await p.waitForSelector('.letter'); await wait(1500);
+    await want('it stays away after a reload', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
+    await to(p, 'Alert before the disk'); await press(p, 'Backspace'); await wait(200); await press(p, 'Control+z');
+    await want('and undo brings one back', async () => (await lines(p, 'look')).includes('Alert before the disk is full') || await lines(p, 'look'));
+    await to(p, 'you can skip'); await press(p, 'Backspace');
+    await want('what you can skip goes in one key', async () => is((await lines(p, 'rest')).some((t) => /skip/.test(t)), false));
+    // It's sent after the ten seconds in which undo can still take it back.
+    const skipped = async () => (await call('ada', 'GET', `/inbox?team_id=${seed.team}&limit=200`)).filter((e) => e.kind === 'assignment' && /ENG-(148|127)$/.test(e.title)).length;
+    const before = await skipped(); await wait(9000);
+    await want('and on the server, once undo can no longer take it back', async () => is([before, await skipped()], [2, 0]));
+
+    // Writing in a description when an approval comes for it.
+    const i = await call('ada', 'POST', `/projects/${seed.project}/issues`, { title: 'Approval on its way', description: 'Plan.', estimate: 5, status: 'todo' });
+    await call('moss', 'PATCH', `/issues/${i.id}`, { assignee_id: (await call('moss', 'GET', '/auth/me')).id }); await call('moss', 'PATCH', `/issues/${i.id}`, { status: 'in_progress' });
+    const q = await open(`/next/issue/${i.identifier}`); await press(q, 'Shift+d', 'Control+End'); await q.keyboard.type(' Half a w');
+    const rite = (await call('ada', 'GET', `/projects/${seed.project}/rituals`)).find((r) => r.name === 'code-review');
+    await call('moss', 'POST', `/rituals/${rite.id}/attest-issue/${i.id}`, { note: 'All done.' });
+    await want('an approval that comes while you write', async () => /All done/.test(await text(q, '.theirs')) || await text(q, '.issue'));
+    await q.keyboard.type('ord.'); await want('leaves you writing', async () => is((await text(q, '.description .prose'))?.trim(), 'Plan. Half a word.'));
+    await q.close();
+
+    // Somebody spends the sprint.
+    const sprint = (await call('ada', 'GET', `/projects/${seed.project}/sprints`)).find((x) => x.status === 'active');
+    const big = await call('bob', 'POST', `/projects/${seed.project}/issues`, { title: 'A big one', estimate: 2, status: 'todo' });
+    await call('ada', 'PATCH', `/sprints/${sprint.id}`, { budget: 11 }); await call('bob', 'PATCH', `/issues/${big.id}`, { status: 'in_progress' }); await call('bob', 'PATCH', `/issues/${big.id}`, { status: 'done' });
+    await want('a spent sprint comes first', async () => is((await lines(p, 'needs'))[0], 'Engine has stopped'));
+    for (let n = 0; n < 20; n++) await press(p, 'k');
+    await press(p, '1'); await want('1 closes it', async () => is((await lines(p, 'needs')).includes('Engine has stopped'), false));
+    await want('on the server too', async () => { await wait(500); return is((await call('ada', 'GET', `/sprints/${sprint.id}`)).status, 'completed'); });
+
+    // Back after three hours.
+    await p.evaluate((at) => { for (const k of Object.keys(localStorage)) if (k.startsWith('chaotic_next_seen:')) localStorage.setItem(k, JSON.stringify(at)); }, { since: hours(30), last: hours(3) });
+    await p.reload(); await p.waitForSelector('.letter'); await wait(1000);
+    await want('news is what happened since you were last here', async () => { const h = await p.evaluate(() => (Date.now() - Date.parse(window.chaotic.data.since)) / 3600e3); return Math.abs(h - 3) < 0.1 || h; });
+} catch (e) { bad++; console.log('BAD ', e.message.slice(0, 400)); for (const p of ctx.pages()) console.log('     ', p.url(), JSON.stringify(await text(p, 'body'))?.slice(0, 600)); }
+clearTimeout(late);
+await Promise.race([browser.close(), wait(5000)]);
+process.exit(bad ? 1 : 0);
