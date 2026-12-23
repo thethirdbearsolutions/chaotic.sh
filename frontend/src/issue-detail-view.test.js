@@ -30,6 +30,7 @@ vi.mock('./ui.js', () => ({
     showApiError: vi.fn(),
     showToast: vi.fn(),
     showMentionWarnings: vi.fn(),
+    isModalOpen: vi.fn(() => false),
     showModal: vi.fn(),
     closeModal: vi.fn(),
 }));
@@ -2261,6 +2262,38 @@ describe('issue-detail-view', () => {
             api.getIssue.mockRejectedValueOnce(new Error('offline'));
             expect(await viewIssueByPath('TEST-9')).toBe(false);
             expect(shown().querySelector('[data-action="retry-issue-path"]')).not.toBeNull();
+        });
+
+        it('says not found when the issue went between the two requests', async () => {
+            api.getIssueByIdentifier.mockResolvedValueOnce({ id: 'issue-9' });
+            api.getIssue.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-9 not found');
+        });
+
+        it('says so on Back to an issue deleted since, which the history names by id', async () => {
+            const { pathname } = window.location;
+            history.replaceState({}, '', '/issue/TEST-9');
+            api.getIssue.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+            await viewIssue('issue-9', false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-9 not found');
+            expect(document.activeElement).toBe(shown().querySelector('.empty-state-cta'));
+            history.replaceState({}, '', pathname);
+        });
+
+        it.each([['fails', false], ['answers', true]])('a lookup the reader has left paints nothing when it %s late', async (_how, ok) => {
+            let settle;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise((resolve, reject) => {
+                settle = () => (ok ? resolve({ id: 'issue-9' }) : reject(new Error('offline')));
+            }));
+            const loading = viewIssueByPath('TEST-9');
+            abandonIssueLoad();
+            shown().innerHTML = 'another page';
+            api.getIssue.mockClear();
+            settle();
+            expect(await loading).toBe(false);
+            expect(shown().innerHTML).toBe('another page');
+            expect(api.getIssue).not.toHaveBeenCalled();
         });
     });
 

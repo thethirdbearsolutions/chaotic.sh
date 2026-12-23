@@ -3,6 +3,7 @@
  * Extracted from app.js for better testability and maintainability.
  */
 
+import { followLatest } from './latest-load.js';
 import { api } from './api.js';
 import { showApiError } from './ui.js';
 import { escapeHtml, escapeAttr, formatTimeAgo, formatStatus } from './utils.js';
@@ -113,7 +114,7 @@ let loadMyIssuesRequestId = 0;
 /**
  * Load issues assigned to the current user.
  */
-export async function loadMyIssues() {
+async function loadMyIssuesOnce() {
     const currentTeam = getCurrentTeam();
     const currentUser = getCurrentUser();
 
@@ -181,7 +182,7 @@ export async function loadMyIssues() {
  */
 let dashboardActivityRequestId = 0;
 
-export async function loadDashboardActivity({ showLoading = true } = {}) {
+async function loadDashboardActivityOnce({ showLoading = true } = {}) {
     const currentTeam = getCurrentTeam();
 
     if (!currentTeam) return;
@@ -405,7 +406,7 @@ let lastSprintData = [];
 // Which team/project the expanded state belongs to: a new scope starts collapsed.
 let lastSprintScope = null;
 
-export async function loadSprintStatus() {
+async function loadSprintStatusOnce() {
     const container = document.getElementById('dashboard-sprint-status');
     if (!container) return;
 
@@ -693,3 +694,21 @@ registerActions({
     },
     // view-document action is registered in documents.js
 });
+
+const loadMyIssuesLatest = followLatest(loadMyIssuesOnce);
+/** loadMyIssuesOnce, settled once the newest load has painted. */
+export function loadMyIssues() {
+    return loadMyIssuesLatest();
+}
+
+const loadDashboardActivityLatest = followLatest(loadDashboardActivityOnce);
+/** loadDashboardActivityOnce, settled once the newest load has painted. */
+export function loadDashboardActivity(options) {
+    return loadDashboardActivityLatest(options);
+}
+
+const loadSprintStatusLatest = followLatest(loadSprintStatusOnce);
+/** loadSprintStatusOnce, settled once the newest load has painted. */
+export function loadSprintStatus() {
+    return loadSprintStatusLatest();
+}

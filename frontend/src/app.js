@@ -901,7 +901,9 @@ document.addEventListener('keydown', createKeyboardHandler({
     },
     // CHT-1215: lets bare 'p'/'c' defer to the issue detail view's own
     // Priority/focus-comment-box actions instead of Projects/Create Issue.
-    isDetailViewActive: () => !document.getElementById('issue-detail-view')?.classList.contains('hidden'),
+    // Not when it says the issue is missing: there is no issue to act on.
+    isDetailViewActive: () => !document.getElementById('issue-detail-view')?.classList.contains('hidden')
+        && !document.querySelector('#issue-detail-view .issue-unavailable'),
     // CHT-1873: Escape on issue detail goes back, as the Back button does,
     // once no menu is left for it to close.
     isMenuOpen: isAnyMenuOpen,

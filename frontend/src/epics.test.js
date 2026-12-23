@@ -30,7 +30,8 @@ vi.mock('./ui.js', () => ({
     showMentionWarnings: vi.fn(),
 }));
 
-import { setCurrentTeam, setCurrentProject, getSelectedEpicIndex, setSelectedEpicIndex, setProjects } from './state.js';
+import { setCurrentTeam, setCurrentProject, getSelectedEpicIndex, setSelectedEpicIndex } from './state.js';
+import { setProjects } from './projects.js';
 import { loadEpics, showCreateEpicModal, renderEpics, renderSprintStrip, getCurrentEpics, resetEpicsViewState, pctLabel } from './epics.js';
 import { api } from './api.js';
 import { navigateToEpicByIdentifier } from './router.js';
