@@ -474,7 +474,7 @@ class TestFailedMigrationRollsBack:
         assert result.exit_code == 1
         out = _flat(result.output)
         assert "NOT restoring the database backup" in out
-        assert f"--restore {backup.name}" in out
+        assert f"--restore {backup.name.removeprefix('chaotic.db.backup-')}" in out
         m["restore_backup"].assert_not_called()
         assert m["checkout_version"].call_args_list[-1].args == (_COMMITS[0],)
 
@@ -1008,7 +1008,7 @@ class TestRollbackResync:
         assert "Could not check out the previous commit 19ae385: fatal: Unable to create" in out
         assert "still on the new code" in out
         assert "NOT restoring the database backup: the checkout is still on the new code" in out
-        assert f"--restore {backup.name}" in out
+        assert f"--restore {backup.name.removeprefix('chaotic.db.backup-')}" in out
         m["restore_backup"].assert_not_called()
         m["resync_checkout"].assert_not_called()
         assert m["start_service"].call_count == 2
@@ -1543,7 +1543,7 @@ class TestRollBackRestoreGuard:
         restore.assert_not_called()
         assert "NOT restoring the database backup: the server did not stop cleanly" in out
         assert "'deactivating'" in out
-        assert f"--restore {backup.name}" in out
+        assert f"--restore {backup.name.removeprefix('chaotic.db.backup-')}" in out
 
     def test_failed_stop_does_not_restore(self, tmp_path):
         restore, out, _ = self._roll_back(tmp_path, stopped=False, settled="inactive")
