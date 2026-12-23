@@ -155,7 +155,7 @@ async def _validate_owner(owner_id: str | None, project, current_owner_id: str |
     if not await OwnerService().is_here(project, owner_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Owner not found",
+            detail="Owner not found: a ticket's owner must be someone who looks after part of its project.",
         )
 
 

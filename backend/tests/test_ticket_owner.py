@@ -54,7 +54,7 @@ async def test_changing_it_is_in_the_history(client, auth_headers, create, owner
 async def test_only_someone_with_a_part_owns_a_ticket(client, auth_headers, create, owners, test_user2, test_project):
     for who in (test_user2.id, "nobody-by-this-id", ""):
         r = await create(owner_id=who)
-        assert (r.status_code, r.json()["detail"]) == (400, "Owner not found"), who
+        assert (r.status_code, r.json()["detail"].split(":")[0]) == (400, "Owner not found"), who
     ticket = (await create(owner_id=owners.id)).json()
     r = await client.patch(f"/api/issues/{ticket['id']}", headers=auth_headers, json={"owner_id": test_user2.id})
     assert r.status_code == 400
