@@ -622,7 +622,7 @@ def _process_worker(home, log, start, results):
 
     si._whoami = lambda credential, api_url: {"is_agent": True, "can_register": True, "name": "R"}
 
-    def slow_register(ref, credential, api_url, team_id, me):
+    def slow_register(ref, credential, api_url, team_id, me, wake):
         with open(log, "a") as f:
             f.write(f"{os.getpid()}\n")
         time.sleep(0.3)

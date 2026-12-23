@@ -43,6 +43,14 @@ The rules:
    No ``/auth/me`` as the registrar (the header authenticates nothing
    else), so the server names the identity after its registrar.
 
+6. ``chaotic wake <ref>`` makes this session a lasting *owner* instead
+   (CHT-2358): ``app:search`` rather than ``claude-code:session:<id>``.
+   The choice is kept per session (``owner_path``), so the CLI and a
+   running ``chaotic mcp`` both follow it until ``chaotic sleep``. An
+   owner has one session at a time: the server refuses to wake one that
+   another session is awake as, and a session that has been replaced
+   stops with an error instead of registering again (``session_key``).
+
 Off by default: without the setting, or without ``CLAUDE_CODE_SESSION_ID``,
 nothing here runs and the configured credential is used as before.
 """
@@ -216,12 +224,20 @@ def set_mode(value: str) -> None:
 
 def active_ref() -> str | None:
     """The external_ref to act as, or None when session identity is off
-    or this is not a Claude Code session."""
+    or this is not a Claude Code session. The owner this session woke as
+    (`chaotic wake`), else its own `claude-code:session:<id>`."""
     if getattr(_suspension, "on", False):
         return None
     session_id = os.environ.get(SESSION_ENV)
     if not session_id:
         return None
+    owner = current_owner()
+    if owner:
+        # Waking turned it on for this session; only an explicit "off"
+        # (one command as the configured key) turns it off again.
+        if os.environ.get(MODE_ENV) is not None and mode() == "off":
+            return None
+        return owner
     if mode() != "auto":
         return None
     ref = REF_PREFIX + session_id.strip()
@@ -231,6 +247,174 @@ def active_ref() -> str | None:
             f"at most {REF_MAX - len(REF_PREFIX)} characters). {NO_FALLBACK}"
         )
     return ref
+
+
+def is_owner(ref: str) -> bool:
+    """Is `ref` a lasting owner's, not one session's own identity?"""
+    return not ref.startswith(REF_PREFIX)
+
+
+def session_tag() -> str:
+    """What the server knows this session by when it is awake as an owner:
+    a digest, because a session id is a capability (docs/agents.md)."""
+    return hashlib.sha256((os.environ.get(SESSION_ENV) or "").strip().encode()).hexdigest()[:24]
+
+
+def owner_path() -> Path:
+    """Where this session remembers the owner it woke as."""
+    return sessions_dir() / f"{session_tag()}.owner.json"
+
+
+def current_owner() -> str | None:
+    """The owner this session woke as, or None."""
+    ref = (read_cache(owner_path()) or {}).get("external_ref")
+    return ref if isinstance(ref, str) and ref else None
+
+
+def owner_name(ref: str) -> str:
+    """The name a new owner starts with: `app:search` is Search."""
+    return ref.rsplit(":", 1)[-1].replace("-", " ").replace("_", " ").strip().title()[:NAME_MAX] or ref
+
+
+def _owner_fields(ref: str, wake: str) -> dict:
+    """What registering an owner adds to the body. An older server
+    ignores all of it."""
+    if not is_owner(ref):
+        return {}
+    return {"session": session_tag(), "session_label": _workspace_label()[:NAME_MAX], "wake": wake}
+
+
+def _owner_record_fields(ref: str, reg: dict) -> dict:
+    """What an owner's cached record adds: whether the server keeps
+    sessions apart (it echoes `session`), and since when nobody else has
+    been heard from as it."""
+    if not is_owner(ref):
+        return {}
+    return {
+        "one_session": reg.get("session") == session_tag(), "asleep_since": reg.get("asleep_since"),
+        "created": bool(reg.get("created")),
+    }
+
+
+def _refuse_if_replaced(record: dict | None, ref: str, failed_key: str | None) -> None:
+    """On a server older than CHT-2358 nothing keeps two sessions apart
+    but this: a 401 for an owner's key that has not expired means someone
+    else registered it since, and registering again would only take it
+    back. A newer server is asked instead (`wake: renew`), and says who."""
+    if not failed_key or not is_owner(ref) or not record or record.get("api_key") != failed_key:
+        return
+    if record.get("one_session"):
+        return
+    expires = _parse_time(record.get("expires_at"))
+    if expires is not None and expires <= datetime.now(timezone.utc):
+        return
+    message = f"This session's key for {record.get('agent_name') or ref} was revoked: another session has probably woken as it."
+    raise SessionIdentityError(
+        f"{message} {_replaced_advice(ref)}", status_code=409,
+        detail={"error_code": "identity_replaced", "message": message},
+    )
+
+
+def _replaced_advice(ref: str) -> str:
+    return (
+        f"Stop working as {ref} here. `chaotic sleep` makes this session itself again; "
+        f"`chaotic wake {ref} --take-over` takes it back, and stops the other session."
+    )
+
+
+@contextmanager
+def _explaining_a_held_owner(ref: str):
+    """Add what to do to the server's refusal of an owner someone else has."""
+    try:
+        yield
+    except SessionIdentityError as exc:
+        code = exc.detail.get("error_code") if isinstance(exc.detail, dict) else None
+        if code == "identity_replaced":
+            advice = _replaced_advice(ref)
+        elif code == "identity_awake":
+            advice = (
+                f"Don't work as {ref} here while it is. If that session is gone, or should stop, "
+                f"run `chaotic wake {ref} --take-over`."
+            )
+        else:
+            raise
+        message = exc.detail.get("message") or str(exc)
+        raise SessionIdentityError(f"{message} {advice}", status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def wake(ref: str, *, take_over: bool = False) -> dict:
+    """Make this session the lasting owner `ref`: register it as awake
+    here, then remember the choice. Returns the cached record. Refused,
+    with nothing changed, while another session is awake as it, unless
+    `take_over`."""
+    ref = ref.strip()
+    if not (os.environ.get(SESSION_ENV) or "").strip():
+        raise SessionIdentityError(f"Only a Claude Code session can wake as an owner: {SESSION_ENV} is not set.")
+    if not ref or len(ref) > REF_MAX or not all("!" <= c <= "~" for c in ref):
+        raise SessionIdentityError(
+            f"An owner's ref is printable ASCII with no spaces, at most {REF_MAX} characters, like app:search."
+        )
+    if not is_owner(ref):
+        raise SessionIdentityError(f"{ref} is one session's own identity, not a lasting owner.")
+    if os.environ.get(MODE_ENV) is not None and mode() == "off":
+        raise SessionIdentityError(f"{MODE_ENV} is off here, so this session cannot wake as an owner.")
+    before = current_owner()
+    credential, api_url = registrar_settings()
+    session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep")
+    record = _owner_record(ref, api_url, credential)
+    write_cache(owner_path(), {"external_ref": ref})
+    if before and before != ref:
+        _let_go(before, credential, api_url)
+    return record
+
+
+def sleep() -> str | None:
+    """Stop being the owner this session woke as: revoke its key, so the
+    next session can wake at once, and forget the choice. Returns the
+    owner's ref, or None when this session is not one. If another session
+    has taken over, only the choice is forgotten."""
+    ref = current_owner()
+    if ref is None:
+        return None
+    credential, api_url = registrar_settings()
+    _let_go(ref, credential, api_url)
+    owner_path().unlink(missing_ok=True)
+    return ref
+
+
+def _owner_slots(ref: str, api_url: str, credential: str | None) -> list[Path]:
+    """Every slot this session may keep `ref`'s key in: an agent
+    registrar's has no team, a person's has one."""
+    if not credential:
+        return [cache_path(ref, api_url, HEADER_FP, None)]
+    fp = fingerprint(credential)
+    teams = dict.fromkeys((None, _hinted_team(ref, api_url, fp), _config.get_current_team()))
+    return [cache_path(ref, api_url, fp, team) for team in teams]
+
+
+def _owner_record(ref: str, api_url: str, credential: str | None) -> dict:
+    records = [r for r in map(read_cache, _owner_slots(ref, api_url, credential)) if r]
+    return max(records, key=lambda r: str(r.get("registered_at")), default={})
+
+
+def _let_go(ref: str, credential: str | None, api_url: str) -> None:
+    """Revoke this session's own key for `ref` and drop it from the cache.
+    A 401 or 404 means it is already gone. Any other failure keeps the
+    key, so `chaotic sleep` can be run again."""
+    for slot in _owner_slots(ref, api_url, credential):
+        record = read_cache(slot)
+        if not record:
+            continue
+        key, key_id = record.get("api_key"), record.get("api_key_id")
+        if key and key_id:
+            header = {"Authorization": f"Bearer {key}"} if credential else {KEY_HEADER: key}
+            with httpx.Client(timeout=_registrar_timeout()) as client:
+                response = client.request("DELETE", f"{api_url}/api-keys/{key_id}", headers=header)
+            if not response.is_success and response.status_code not in (401, 404):
+                raise SessionIdentityError(
+                    f"Could not put {ref} to sleep: {_server_error(response)[0]}", status_code=response.status_code,
+                )
+        slot.unlink(missing_ok=True)
 
 
 def missing_session_notice() -> str | None:
@@ -263,7 +447,11 @@ def cache_path(ref: str, api_url: str, registrar_fp: str, team_id: str | None) -
     (each registration revokes the identity's previous key, and counts
     against the registrar's hourly cap). The team matters for a person
     acting as registrar, who registers in the current team."""
-    slot = "\n".join((ref, api_url, registrar_fp, team_id or ""))
+    parts = (ref, api_url, registrar_fp, team_id or "")
+    if is_owner(ref):
+        # Two sessions on one machine never share an owner's key.
+        parts += (session_tag(),)
+    slot = "\n".join(parts)
     return sessions_dir() / f"{hashlib.sha256(slot.encode()).hexdigest()[:16]}.json"
 
 
@@ -609,7 +797,9 @@ def _registrar_team(credential: str, api_url: str) -> str:
     )
 
 
-def _register(ref: str, credential: str, api_url: str, team_id: str | None, me: dict) -> dict:
+def _register(
+    ref: str, credential: str, api_url: str, team_id: str | None, me: dict, wake: str = "renew",
+) -> dict:
     """Register `ref` with the registrar `credential` (`me` is its
     /auth/me). The label goes as `default_name`, which names a new
     identity and never renames an existing one, so a rename by hand
@@ -636,9 +826,11 @@ def _register(ref: str, credential: str, api_url: str, team_id: str | None, me: 
                 f"session_identity is auto but no team is selected (`chaotic team use`). {NO_FALLBACK}"
             )
         body["team_id"] = team_id
-    chosen = chosen_name()
-    body["default_name"] = chosen or default_name(me.get("name") or "Claude Code")
-    with _blaming_chosen_name(chosen):
+    chosen = None if is_owner(ref) else chosen_name()
+    body["default_name"] = chosen or (
+        owner_name(ref) if is_owner(ref) else default_name(me.get("name") or "Claude Code"))
+    body.update(_owner_fields(ref, wake))
+    with _blaming_chosen_name(chosen), _explaining_a_held_owner(ref):
         reg = _registrar_call("POST", f"{api_url}/agents/register", credential, body)
     agent = reg.get("agent") or {}
     if not reg.get("api_key"):
@@ -655,20 +847,24 @@ def _register(ref: str, credential: str, api_url: str, team_id: str | None, me: 
         "agent_id": agent.get("id"),
         "agent_name": agent.get("name"),
         "registered_at": datetime.now(timezone.utc).isoformat(),
+        **_owner_record_fields(ref, reg),
     }
 
 
-def _register_via_header(ref: str, api_url: str) -> dict:
+def _register_via_header(ref: str, api_url: str, wake: str = "renew") -> dict:
     """Register `ref` with the registrar key the proxy injects (CHT-1906).
     No generated default_name: without /auth/me this process does not
     know the registrar's name, and the server's own default names it.
     `CHAOTIC_SESSION_NAME` still goes as default_name (CHT-1918)."""
     body: dict = {"external_ref": ref}
-    name = chosen_name()
+    name = None if is_owner(ref) else chosen_name()
     if name:
         body["default_name"] = name
+    elif is_owner(ref):
+        body["default_name"] = owner_name(ref)
+    body.update(_owner_fields(ref, wake))
     try:
-        with _blaming_chosen_name(name):
+        with _blaming_chosen_name(name), _explaining_a_held_owner(ref):
             reg = _registrar_call("POST", f"{api_url}/agents/register", None, body)
     except SessionIdentityError as exc:
         if exc.status_code == 422 and "team_id" in str(exc):
@@ -695,16 +891,19 @@ def _register_via_header(ref: str, api_url: str) -> dict:
         "agent_id": agent.get("id"),
         "agent_name": agent.get("name"),
         "registered_at": datetime.now(timezone.utc).isoformat(),
+        **_owner_record_fields(ref, reg),
     }
 
 
-def _session_key_via_header(ref: str, api_url: str, failed_key: str | None) -> str:
+def _session_key_via_header(ref: str, api_url: str, failed_key: str | None, wake: str | None = None) -> str:
     """`session_key` in header mode: one slot per (session, server), the
     same lock and cache rules, and no team (only an agent registrar can
     register without one, and a proxied secret is an agent's key)."""
     slot = cache_path(ref, api_url, HEADER_FP, None)
 
     def cached(trusted=True):
+        if wake:
+            return None  # waking always asks the server
         record = read_cache(slot) if trusted else None
         if usable(record, ref, api_url, HEADER_FP, None) and record["api_key"] != failed_key:
             return record["api_key"]
@@ -719,7 +918,8 @@ def _session_key_via_header(ref: str, api_url: str, failed_key: str | None) -> s
             key = cached(trusted)
             if key:
                 return key
-            record = _register_via_header(ref, api_url)
+            _refuse_if_replaced(read_cache(slot) if trusted else None, ref, failed_key)
+            record = _register_via_header(ref, api_url, wake or "renew")
             write_cache(slot, record)
             return record["api_key"]
     except OSError as exc:
@@ -728,10 +928,17 @@ def _session_key_via_header(ref: str, api_url: str, failed_key: str | None) -> s
         ) from exc
 
 
-def session_key(ref: str, credential: str | None, api_url: str, *, failed_key: str | None = None) -> str:
+def session_key(
+    ref: str, credential: str | None, api_url: str, *, failed_key: str | None = None, wake: str | None = None,
+) -> str:
     """The key to send for this session. With `failed_key` (the key a 401
     just refused), a cached key equal to it is not used: another process
     may already have replaced it, otherwise this one registers again.
+
+    `wake` (`if_asleep` or `take_over`, from `chaotic wake`) skips the
+    cache and asks the server for the owner `ref`. Without it an owner is
+    only ever renewed, which the server refuses once another session has
+    woken as it: a replaced session stops here rather than taking it back.
 
     Slots: an agent registrar registers in its own team whatever the
     local current team is, so its slot leaves the team out (otherwise
@@ -740,7 +947,7 @@ def session_key(ref: str, credential: str | None, api_url: str, *, failed_key: s
     in the current team, so theirs includes it. Which one applies is
     known from the cache, or from /auth/me when registering."""
     if not credential and registrar_key_via() == "header":
-        return _session_key_via_header(ref, api_url, failed_key)
+        return _session_key_via_header(ref, api_url, failed_key, wake)
     if not credential:
         raise SessionIdentityError(
             "session_identity is auto but no registrar key is configured "
@@ -772,7 +979,7 @@ def session_key(ref: str, credential: str | None, api_url: str, *, failed_key: s
         return cache_path(ref, api_url, fp, team_id) if team_id else None
 
     def cached(trusted=True):
-        if not trusted:
+        if not trusted or wake:
             return None
         record = read_cache(agent_slot)
         if usable(record, ref, api_url, fp, None) and record["api_key"] != failed_key:
@@ -794,6 +1001,8 @@ def session_key(ref: str, credential: str | None, api_url: str, *, failed_key: s
             key = cached(trusted)
             if key:
                 return key
+            for path in filter(None, (agent_slot, person_slot())) if trusted else ():
+                _refuse_if_replaced(read_cache(path), ref, failed_key)
             # No usable key: the remembered team was only a pointer to one.
             # Register in the configured team, or the one the teams list
             # says now (review M1: a stale hint must not pick the team).
@@ -817,7 +1026,7 @@ def session_key(ref: str, credential: str | None, api_url: str, *, failed_key: s
                     return key
             slot_team = None if me.get("is_agent") else team_id
             try:
-                new_record = _register(ref, credential, api_url, slot_team, me)
+                new_record = _register(ref, credential, api_url, slot_team, me, wake or "renew")
             except SessionIdentityError as exc:
                 definitive = exc.status_code is not None and 400 <= exc.status_code < 500 and exc.status_code != 429
                 if definitive and slot_team and not configured_team:
