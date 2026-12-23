@@ -41,10 +41,11 @@ class QuotaReport(BaseModel):
 
 
 class QuotaStatus(BaseModel):
-    """How the week stands. Everything but `stale` is null when nobody
-    has reported a reading in the last two weeks."""
+    """How the week stands. Everything but `line` and `stale` is null when
+    nobody has reported a reading in the last two weeks."""
 
-    # One or two sentences for whoever is about to pick up work.
+    # A few sentences for whoever is about to pick up work: first the pace
+    # the owner asked for (CHT-2372), then the quota. Null with neither.
     line: str | None = None
     used_percent: float | None = None
     resets_at: DateTimeUTC | None = None

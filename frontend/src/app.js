@@ -81,6 +81,7 @@ import {
     loadRitualsView,
 } from './rituals-view.js';
 import { loadApiKeys, showCreateApiKeyModal } from './api-keys.js';
+import { loadPace } from './pace.js';
 import { loadConnections } from './connected-apps.js';
 import { loadPushDevices } from './push-devices.js';
 import {
@@ -256,7 +257,7 @@ configureRouter({
 registerViews({
     // These two hand back their load, so Back restores the scroll position
     // once they have painted (CHT-2209).
-    'my-issues': () => Promise.all([loadSprintStatus(), loadMyIssues(), loadDashboardActivity()]),
+    'my-issues': () => Promise.all([loadPace(), loadSprintStatus(), loadMyIssues(), loadDashboardActivity()]),
     'inbox': ({ fromHistory = false } = {}) => {
         // /approvals lands here with ?kind=approvals (CHT-2032).
         applyInboxKindFromUrl();

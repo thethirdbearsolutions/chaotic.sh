@@ -643,8 +643,17 @@ class RestBackend:
     async def delete_avatar(self) -> dict:
         return await self._call(self._client().delete_avatar)
 
-    async def get_quota(self) -> dict:
-        return await self._call(self._client().get_quota)
+    async def get_quota(self, project_id: str | None = None) -> dict:
+        return await self._call(self._client().get_quota, project_id)
+
+    async def get_pace(self) -> dict:
+        return await self._call(self._client().get_pace)
+
+    async def set_pace(self, words: str, project_id: str | None, until) -> dict:
+        return await self._call(self._client().set_pace, words, project_id, until)
+
+    async def clear_pace(self, project_id: str | None) -> dict:
+        return await self._call(self._client().clear_pace, project_id)
 
     async def report_quota(self, used_percent: float, resets_at, free_reset_until) -> dict:
         return await self._call(self._client().report_quota, used_percent, resets_at, free_reset_until)

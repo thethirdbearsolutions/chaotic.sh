@@ -56,8 +56,13 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _when(at: datetime) -> str:
+def format_when(at: datetime) -> str:
     return f"{at:%a} {at.day} {at:%b %H:%M} UTC"
+
+
+def owner_id(user) -> str:
+    """Whose account ``user`` counts for: an agent's owner, else itself."""
+    return (user.parent_user_id if user.is_agent else None) or user.id
 
 
 def _span(delta: timedelta) -> str:
@@ -139,8 +144,10 @@ def _movement(run: list[OxydeQuotaReading], over: timedelta) -> tuple[float, tim
     return (moved, span) if enough else None
 
 
-def describe(rows: list[OxydeQuotaReading], now: datetime) -> QuotaStatus:
-    """``rows``: one person's readings, oldest first."""
+def describe(rows: list[OxydeQuotaReading], now: datetime, *, wished: bool = False) -> QuotaStatus:
+    """``rows``: one person's readings, oldest first. ``wished``: the
+    person has said how fast to go (CHT-2372), so the numbers stand
+    without advice that could contradict it."""
     if not rows or now - rows[-1].read_at > KEEP:
         return QuotaStatus()
     run = _this_week(rows)
@@ -155,7 +162,7 @@ def describe(rows: list[OxydeQuotaReading], now: datetime) -> QuotaStatus:
     status.free_reset_until = free
     if resets_at <= now:
         status.stale = True
-        status.line = f"The week's quota reset at {_when(resets_at)}; no reading since."
+        status.line = f"The week's quota reset at {format_when(resets_at)}; no reading since."
         return status
 
     if free and free > resets_at and resets_at - now < NOT_WORTH_IT:
@@ -164,37 +171,39 @@ def describe(rows: list[OxydeQuotaReading], now: datetime) -> QuotaStatus:
     left, to_go = 100 - used, until - now
     if left < 0.5 and free:
         status.line = (
-            f"The week's quota is used up until {_when(resets_at)} (in {_span(resets_at - now)}), but a free reset, "
-            f"good until {_when(free)}, fills it at once: ask the account's owner to use it."
+            f"The week's quota is used up until {format_when(resets_at)} (in {_span(resets_at - now)}), but a free reset, "
+            f"good until {format_when(free)}, fills it at once: ask the account's owner to use it."
         )
         return status
     if left < 0.5:
-        status.line = f"The week's quota is used up until {_when(resets_at)} (in {_span(to_go)})."
+        status.line = f"The week's quota is used up until {format_when(resets_at)} (in {_span(to_go)})."
         return status
 
     gone = 100 * (1 - (resets_at - now) / WEEK)
     read = f" (read {_span(age)} ago)" if status.stale else ""
     text = [
         f"Week's quota: {used:.0f}% used{read}, {max(0, gone):.0f}% of the week gone. "
-        f"{left:.0f}% left until {_when(until)}"
+        f"{left:.0f}% left until {format_when(until)}"
         + (f", about {left / (to_go / DAY):.0f}% a day." if to_go > DAY else f" (in {_span(to_go)}).")
     ]
 
     if free:
         text.append(
-            f"No need to slow down: a free reset, good until {_when(free)}, fills the week again, "
+            f"{'A' if wished else 'No need to slow down: a'} free reset, good until {format_when(free)}, "
+            "fills the week again, "
             "unless it has been used by now."
         )
         if until == free and to_go <= DAY:
             text.append("What is left then is lost: ask the account's owner to use it just before.")
     if age <= FORECAST_FROM:
-        text += _forecast(run, resets_at, now, status.stale, free)
+        text += _forecast(run, resets_at, now, status.stale, free, wished)
     status.line = " ".join(text)
     return status
 
 
 def _forecast(
     run: list[OxydeQuotaReading], resets_at: datetime, now: datetime, stale: bool, free: datetime | None,
+    wished: bool = False,
 ) -> list[str]:
     """What to do about the week, if the rate it is going at says anything.
     What is left is lost at the reset, or when a ``free`` one in hand
@@ -220,7 +229,7 @@ def _forecast(
         if to_go - lasts < max(HOUR, to_go / 10):
             continue
         at = newest.read_at + lasts
-        when = f"about {_when(at)}, {_span(resets_at - at)} before the reset" if at > now else "about now"
+        when = f"about {format_when(at)}, {_span(resets_at - at)} before the reset" if at > now else "about now"
         if free:
             return [
                 f"At the rate of the last {_span(span)} it runs out {when}: "
@@ -228,7 +237,9 @@ def _forecast(
             ]
         return [
             f"At the rate of the last {_span(span)} it runs out {when}: "
-            "finish what's in hand before starting more."
+            # Being stopped halfway is what does the harm, at any pace.
+            + ("push work as you go, so that none is lost." if wished
+               else "finish what's in hand before starting more.")
         ]
     movement = recent or day
     if last_day and movement is not None and not stale and until - now >= HOUR:
@@ -236,8 +247,8 @@ def _forecast(
         unused = left - (moved + 1) * (to_go / span)
         if unused >= WORTH_USING:
             return [
-                f"At the rate of the last {_span(span)} at least {unused:.0f}% goes unused: "
-                "if chosen work is waiting, go faster."
+                f"At the rate of the last {_span(span)} at least {unused:.0f}% goes unused"
+                + ("." if wished else ": if chosen work is waiting, go faster.")
             ]
     return []
 
@@ -245,13 +256,39 @@ def _forecast(
 class QuotaService:
     """Readings are kept per person; an agent reads and reports its owner's."""
 
-    @staticmethod
-    def _owner_id(user) -> str:
-        return (user.parent_user_id if user.is_agent else None) or user.id
+    async def status(self, user, now: datetime | None = None, project_id: str | None = None) -> QuotaStatus:
+        """How the week stands, after what its owner said about the pace
+        (app.services.pace_service): for ``project_id`` the one wish that
+        counts there, else every one that counts somewhere."""
+        from app.services import pace_service
+        from app.services.user_service import UserService
 
-    async def status(self, user, now: datetime | None = None) -> QuotaStatus:
         now = now or _utcnow()
-        return describe(await self._rows(self._owner_id(user), now), now)
+        rows = await self._rows(owner_id(user), now)
+        paces = [
+            p for p in await pace_service.PaceService().current(user, now)
+            if not p.covered and (project_id is None or p.project_id in (None, project_id))
+        ]
+        if project_id is not None:
+            # A project's own, when it still counts, was said after the one for everything.
+            paces = paces[-1:]
+        if not paces:
+            return describe(rows, now)
+        # A wish that holds wherever this is read takes the place of the
+        # quota line's own advice; one for some projects only does not.
+        everywhere = project_id is not None or paces[0].project_id is None
+        status = describe(rows, now, wished=everywhere)
+        owner = await UserService().get_by_id(owner_id(user))
+        text = pace_service.lines(paces, owner.name)
+        if status.line:
+            text += [status.line] if everywhere else ["Elsewhere, go by the quota.", status.line]
+        status.line = " ".join(text)
+        return status
+
+    async def next_reset(self, user, now: datetime) -> datetime | None:
+        """When the week resets, if a reading has said so."""
+        resets_at = describe(await self._rows(owner_id(user), now), now).resets_at
+        return resets_at if resets_at and resets_at > now else None
 
     @staticmethod
     async def _rows(owner_id: str, now: datetime) -> list[OxydeQuotaReading]:
@@ -263,10 +300,10 @@ class QuotaService:
 
     async def report(self, user, reading: QuotaReport, now: datetime | None = None) -> QuotaStatus:
         now = now or _utcnow()
-        owner_id = self._owner_id(user)
+        account = owner_id(user)
         resets_at = reading.resets_at
         if resets_at is None:
-            last = await OxydeQuotaReading.objects.filter(user_id=owner_id).order_by("-read_at").first()
+            last = await OxydeQuotaReading.objects.filter(user_id=account).order_by("-read_at").first()
             if last is None or last.resets_at <= now:
                 raise HTTPException(422, "Say when the week resets too (resets_at): no reset still ahead is known.")
             resets_at = last.resets_at
@@ -278,10 +315,10 @@ class QuotaService:
         if free is not None and free > now + FREE_AT_MOST:
             raise HTTPException(422, "That free reset is more than 90 days ahead; check its expiry (free_reset_until).")
         async with atomic():
-            await self._store(owner_id, reading, resets_at, now)
+            await self._store(account, reading, resets_at, now)
         status = await self.status(user, now)
         if free is not None and free <= now:
-            status.line += f" No free reset is counted: {_when(free)} has passed."
+            status.line += f" No free reset is counted: {format_when(free)} has passed."
         return status
 
     async def _store(self, owner_id: str, reading: QuotaReport, resets_at: datetime, now: datetime) -> None:

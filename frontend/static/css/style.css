@@ -12793,6 +12793,63 @@ body.theme-light .lease-lapsed { color: #9a6700; }
     .inbox-row-resolved .inbox-row-title { min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; overflow: hidden; }
 }
 
+/* =================================
+   Pace: how fast you asked for work to go (CHT-2372)
+   ======================================== */
+.pace-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-sm);
+    text-align: left;
+    cursor: pointer;
+}
+.pace-row:hover {
+    background: var(--bg-hover);
+}
+.pace-scope {
+    font-weight: 600;
+}
+.pace-words,
+.pace-list li > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.pace-until {
+    color: var(--text-muted);
+}
+.pace-list {
+    margin: 0 0 16px;
+    padding: 0;
+    list-style: none;
+}
+.pace-list li {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-size: var(--font-sm);
+}
+.pace-list .btn {
+    margin: 0;
+    flex: none;
+    width: auto;
+}
+#pace-until-other {
+    margin-top: 8px;
+}
+=======
 /* In a narrow window the side column sits under the title, its fields folded
    into one line (CHT-1773, detail-sidebar.js). */
 :is(#issue-detail-view, #epic-detail-view) .detail-main > .detail-sidebar {

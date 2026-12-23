@@ -15,12 +15,12 @@ def _main():
     return sys.modules['cli.main']
 
 
-def print_quota_line(client):
-    """The week's quota in one line, after `issue ready` and `issue start`
-    (stderr under --json). Silent when no reading is known or it cannot
+def print_quota_line(client, project_id=None):
+    """The pace asked for and the week's quota in one line, after `issue ready` and `issue start`
+    (stderr under --json). Silent when nothing is known or it cannot
     be had: it must not fail the command it follows."""
     try:
-        line = quota_line(client.get_quota(), ASK_CLI)
+        line = quota_line(client.get_quota(project_id), ASK_CLI)
     except Exception:  # noqa: BLE001 - the command's own work is done
         return
     if line:

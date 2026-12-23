@@ -397,8 +397,20 @@ class FakeBackend:
         self._rec("delete_avatar")
         return {"id": "user-me", "name": "Ada", "avatar_url": None}
 
-    async def get_quota(self):
-        self._rec("get_quota")
+    async def get_pace(self):
+        self._rec("get_pace")
+        return {"paces": [], "note": None}
+
+    async def set_pace(self, words, project_id, until):
+        self._rec("set_pace", words, project_id, until)
+        return {"paces": [], "note": None}
+
+    async def clear_pace(self, project_id):
+        self._rec("clear_pace", project_id)
+        return {"paces": [], "note": None}
+
+    async def get_quota(self, project_id=None):
+        self._rec("get_quota", project_id)
         return {"line": None, "stale": False}
 
     async def report_quota(self, used_percent, resets_at, free_reset_until):
@@ -590,6 +602,7 @@ class TestBoundary:
         "team_member": {"who": "@ada"},
         "profile_update": {"bio": "b"},
         "quota_report": {"used_percent": 36},
+        "pace_set": {"words": "steady", "all_projects": True},
     }
 
     def test_every_tool_is_guarded(self):
