@@ -12871,7 +12871,7 @@ a.logbook-run-head:hover .logbook-run-title {
 
 .review-chip {
     display: inline-flex;
-    gap: 6px;
+    gap: 10px;
     overflow: hidden;
     background: rgba(210, 153, 34, 0.16);
     color: #e3b341;
