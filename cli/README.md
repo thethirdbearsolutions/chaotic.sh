@@ -824,6 +824,7 @@ registers them; the canonical descriptions and schemas are in
 | `label_list` | `label list` |
 | `activity_recent` | `activity` |
 | `project_list` | `project list` |
+| `pace_set` | `pace` |
 | `quota_report` | `quota report` |
 | `server_info` | `system status` (Commit / MCP lines, from `GET /api/version`); `system auto-upgrade status` |
 

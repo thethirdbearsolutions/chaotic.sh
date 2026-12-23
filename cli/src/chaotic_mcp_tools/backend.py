@@ -317,9 +317,21 @@ class Backend(Protocol):
 
     # -- weekly quota (CHT-2371) --------------------------------------------------
 
-    async def get_quota(self) -> dict:
-        """``GET /users/me/quota``: how the caller's (for an agent, its
-        owner's) weekly AI quota stands. ``line`` is None with no reading."""
+    async def get_quota(self, project_id: str | None = None) -> dict:
+        """``GET /users/me/quota``: the pace the caller (for an agent, its
+        owner) asked for in this project, or everywhere, and how their
+        weekly AI quota stands. ``line`` is None with neither."""
+
+    async def get_pace(self) -> dict:
+        """``GET /users/me/pace`` (CHT-2372): ``{"paces": [...], "note"}``,
+        those that have not ended."""
+
+    async def set_pace(self, words: str, project_id: str | None, until: str | int | None) -> dict:
+        """``PUT /users/me/pace``: for one project, or None for everything.
+        ``until`` None: the week's reset. Returns as ``get_pace``."""
+
+    async def clear_pace(self, project_id: str | None) -> dict:
+        """``DELETE /users/me/pace``. Returns as ``get_pace``."""
 
     async def report_quota(
         self, used_percent: float, resets_at: str | int | None, free_reset_until: str | int | None,

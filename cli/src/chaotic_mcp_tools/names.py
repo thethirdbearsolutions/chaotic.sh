@@ -14,6 +14,7 @@ tells them apart.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,6 +24,10 @@ MIN_ID_PREFIX = 4
 SHOWN_ID_LEN = 8
 # How many teammates one refusal lists.
 MAX_LISTED = 6
+
+# A word and the first 8 (or all 32) hex digits of an id, as
+# app.services.mention_handles builds it. No name can claim one.
+_ID_HANDLE = re.compile(r"@?[a-z0-9-]+\.([0-9a-f]{32}|[0-9a-f]{8})")
 
 _ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
@@ -57,6 +62,10 @@ def fold_name(name: str | None) -> str:
     return " ".join((name or "").split()).casefold()
 
 
+def _hex(teammate_id: str) -> str:
+    return teammate_id.replace("-", "").lower()
+
+
 def _fold_email(email: str | None) -> str:
     # ASCII letters only, as the server compares addresses (CHT-1804).
     return (email or "").strip().translate(_ASCII_FOLD)
@@ -72,9 +81,10 @@ def find(
 ) -> list[Teammate]:
     """The teammates `who` names: none, one, or several to refuse.
 
-    An exact id first. Then an email, a name or an @handle (with or
-    without its @), among those `prefer` accepts and, only if that finds
-    nobody, among everyone. Last, the start of an id.
+    An exact id, id handle (``search.01d00000``) or email first. Then an
+    email in another case, a name or an @handle (with or without its @),
+    among those `prefer` accepts and, only if that finds nobody, among
+    everyone. Last, the start of an id.
 
     `prefer`: who counts first, those here by default. ``None`` counts
     everyone alike, for an action that cannot be undone.
@@ -88,35 +98,47 @@ def find(
         return []
     if exact := [t for t in everyone if t.id == value]:
         return exact
+    # These name one teammate wherever they are, so nobody here takes them:
+    # an id handle, and an address spelled as it is stored.
+    if handle := _ID_HANDLE.fullmatch(value.lower()):
+        if owners := [t for t in everyone if _hex(t.id).startswith(handle[1])]:
+            return owners
+    if spelled := [t for t in everyone if t.email == value]:
+        return spelled
     pools = [everyone] if prefer is None else [[t for t in everyone if prefer(t)], everyone]
-    for pool in pools:
-        if named := _named(pool, value, claimants):
-            return named
-    if len(value) < min_id_prefix:
-        return []
-    return [t for t in everyone if t.id.startswith(value.lower())]
+    named = _named(pools, value, claimants)
+    starts = [t for t in everyone if t.id.startswith(value.lower())] if len(value) >= min_id_prefix else []
+    if named and len(value) >= SHOWN_ID_LEN:
+        # A refusal tells people to pass the start of an id this long, so
+        # a name that looks like one must not quietly take its place.
+        return named + [t for t in starts if t not in named]
+    return named or starts
 
 
-def _named(pool: list[Teammate], value: str, claimants) -> list[Teammate]:
-    is_handle = value.startswith("@")
-    if "@" in value and not is_handle:
-        matches = [t for t in pool if t.email and _fold_email(t.email) == _fold_email(value)]
-        # Any case, but an exact spelling wins over a folded one.
-        if found := [t for t in matches if t.email == value] or matches:
-            return found
+def _named(pools: list[list[Teammate]], value: str, claimants) -> list[Teammate]:
     token = value.removeprefix("@")
+    folded = fold_name(token)
+    named_by = claimants(token) if claimants is not None else None
 
-    def by_name() -> list[Teammate]:
-        folded = fold_name(token)
+    def by_email(pool: list[Teammate]) -> list[Teammate]:
+        return [t for t in pool if t.email and _fold_email(t.email) == _fold_email(value)]
+
+    def by_name(pool: list[Teammate]) -> list[Teammate]:
         return [t for t in pool if folded and fold_name(t.name) == folded]
 
-    def by_handle() -> list[Teammate]:
-        if claimants is not None:
-            ids = claimants(token)
-            return [t for t in pool if t.id in ids]
+    def by_handle(pool: list[Teammate]) -> list[Teammate]:
+        if named_by is not None:
+            return [t for t in pool if t.id in named_by]
         return [t for t in pool if t.handle and t.handle.casefold() == token.casefold()]
 
-    return by_handle() or by_name() if is_handle else by_name() or by_handle()
+    if value.startswith("@"):
+        # Typed as a handle: whoever has that handle, here or away, before
+        # anyone who is only called that.
+        steps = [(by_handle, pool) for pool in pools] + [(by_name, pool) for pool in pools]
+    else:
+        kinds = [by_email, by_name, by_handle] if "@" in value else [by_name, by_handle]
+        steps = [(kind, pool) for pool in pools for kind in kinds]
+    return next((found for kind, pool in steps if (found := kind(pool))), [])
 
 
 def _when(value: datetime | str) -> str | None:

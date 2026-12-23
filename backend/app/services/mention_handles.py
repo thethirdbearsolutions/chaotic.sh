@@ -62,7 +62,8 @@ A token means whoever is here now (CHT-2408, the rule for every name:
 no weak word, so a pile of old sessions does not make ``@claude``
 ambiguous, and it keeps a handle of its own only while nobody here claims
 the same one: a new session named "Search" takes ``@search`` over from
-last week's. A deactivated person keeps theirs on the same terms. A
+last week's. A person renamed into the word does not (the date rule
+above), so then ``@search`` reaches neither. A deactivated person keeps theirs on the same terms. A
 lasting owner is never idle, only asleep.
 
 Handles are derived from names and ids; all that is stored is when a
@@ -350,6 +351,15 @@ class MentionDirectory:
             return {user_id} if user_id else set()
         claims = self._claims.get(handle, {})
         here = {i: weak for i, weak in claims.items() if i not in self._away}
+        away_agents = {i for i in claims if i in self._away and self._people[i].is_agent}
+        if away_agents and all(here.values()):
+            # A rename takes no handle from an agent, not even one that is
+            # away (CHT-1740): a person renamed into the word is not here
+            # for it.
+            here = {
+                i: weak for i, weak in here.items()
+                if self._people[i].is_agent or self._predates_agents(i, handle, away_agents)
+            }
         claims = here or claims
         if all(claims.values()):
             people = {i for i in claims if not self._people[i].is_agent}

@@ -265,7 +265,7 @@ function mentionRow(item) {
     if (item.isAgent) {
         const kind = document.createElement('span');
         kind.className = 'mention-kind';
-        kind.textContent = 'agent';
+        kind.textContent = item.asleep ? 'agent · asleep' : 'agent';
         name.append(' ', kind);
     }
     const handle = document.createElement('span');

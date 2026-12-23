@@ -629,3 +629,13 @@ class TestPersonCheckedInTheWrite:
         with pytest.raises(NotAnOwnerCandidate):
             await TeamService().update_member_role(member, TeamRole.OWNER, actor_id="x")
         assert await _role(test_team.id, test_user2.id) == TeamRole.MEMBER
+
+
+async def test_the_member_list_says_who_is_deactivated(client, auth_headers, test_team, test_user2):
+    """CHT-2408: a name counts them only when nobody here has it, so the
+    CLI has to be told."""
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+    await _deactivate(test_user2)
+    rows = (await client.get(f"/api/teams/{test_team.id}/members", headers=auth_headers)).json()
+    assert {r["user_id"]: r["is_active"] for r in rows}[test_user2.id] is False
+    assert sum(r["is_active"] for r in rows) == len(rows) - 1

@@ -48,6 +48,24 @@ class TestFind:
         other = Teammate("cafe0000-1", "Other", is_agent=True)
         assert find([other, cafe], "cafe") == [cafe]
 
+    def test_a_name_like_the_id_a_refusal_shows_is_refused(self):
+        """PR #764 review, 5: the message says to pass that id."""
+        named = Teammate("99990000-1", "01d00000", is_agent=True)
+        assert ids(find([OLD, NEW, named], "01d00000")) == [named.id, OLD.id]
+
+    @pytest.mark.parametrize("who", ["@search.01d00000", "search.01d00000", "@Search.01D00000"])
+    def test_no_name_takes_an_id_handle(self, who):
+        """PR #764 review, 3."""
+        squatter = Teammate("99990000-1", "search.01d00000", handle="search-01d00000", is_agent=True)
+        assert find([OLD, NEW, squatter], who) == [OLD]
+        assert find([OLD, NEW, squatter], who, claimants=lambda token: {OLD.id}) == [OLD]
+
+    def test_a_typed_handle_goes_to_who_has_it_before_who_is_called_it(self):
+        called = Teammate("b0700000-1", "old-search", handle="other", is_agent=True)
+        away = Teammate("b0800000-1", "Old Search", handle="old-search", is_agent=True, idle=True)
+        assert find([called, away], "@old-search") == [away]
+        assert find([called, away], "old-search") == [called]
+
     def test_a_here_teammates_handle_beats_an_away_ones_name(self):
         bot = Teammate("b0700000-1", "Search Bot", handle="search", is_agent=True)
         assert find([OLD, bot], "search") == [bot]
@@ -58,6 +76,10 @@ class TestFind:
         assert find([ALICE], "ALICE@Example.com") == [ALICE]
         assert find([upper, lower], "bob@example.com") == [lower]
         assert len(find([upper, lower], "BOB@example.com")) == 2
+        # Deactivated or not (PR #764 review, 6).
+        gone = Teammate("x3000000-1", "Bo", email="bob@example.com", active=False)
+        assert find([upper, gone], "bob@example.com") == [gone]
+        assert find([upper, gone], "BOB@example.com") == [upper]
 
     def test_nothing_is_nobody(self):
         assert find([ALICE, Teammate("n0000000-1")], "  ") == []
@@ -148,6 +170,36 @@ class TestTheCli:
         said = " ".join(result.output.split())
         assert "id 01d00000, @sage.01d00000, agent, owner Alice, last used 2026-03-01 09:30 UTC, idle" in said
         assert "id 4e300000" in said
+
+    def test_deactivate_passes_over_one_already_deactivated(self, api, run):
+        """PR #764 review, 4."""
+        api.get_team_agents.return_value = [GONE_SAGE, NEW_SAGE]
+        result = run("--yes", "agent", "deactivate", "Sage")
+        assert result.exit_code == 0, result.output
+        api.deactivate_agent.assert_called_once_with(NEW_SAGE["id"])
+
+    def test_a_deactivated_person_is_away(self, api):
+        """PR #764 review, 2."""
+        from cli.main import resolve_assignee_id
+
+        def member(id, **fields):
+            return {"id": f"row-{id}", "user_id": id, "user_name": "Alice", "user_email": f"{id}@example.com", **fields}
+
+        api.get_team_members.return_value = [member("a1", is_active=False), member("a2", is_active=True)]
+        assert resolve_assignee_id("Alice", "team-1") == "a2"
+        api.get_team_members.return_value.pop()
+        assert resolve_assignee_id("Alice", "team-1") == "a1"
+
+    @pytest.mark.parametrize("command", ["remove-member", "transfer-ownership"])
+    def test_a_member_command_asks_about_somebody_by_name(self, api, run, monkeypatch, command):
+        """PR #764 review, 9: the word typed may be a short handle."""
+        asked = []
+        monkeypatch.setattr("cli.main.confirm_action", lambda text: asked.append(text) or False)
+        api.get_team_members.return_value = [
+            {"user_id": "b0b00000-1", "user_name": "Bob Smith", "user_email": "bob@example.com", "mention_handle": "bob"},
+        ]
+        assert run("team", command, "bob").exit_code == 0
+        assert "Bob Smith (id b0b00000, @bob, person)" in asked[0]
 
     def test_whois_takes_the_one_here_and_tells_two_apart(self, api, run):
         def entry(agent):

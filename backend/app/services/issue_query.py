@@ -33,7 +33,6 @@ from datetime import date, datetime, time, timedelta, timezone
 from functools import reduce
 from typing import get_args
 
-from chaotic_mcp_tools import names
 from oxyde import Q, execute_raw
 from pydantic import ValidationError
 
@@ -74,7 +73,7 @@ from app.schemas.issue_query import (
     QueryRow,
 )
 from app.services.issue_service import _PRIORITY_ORDER, _STATUS_ORDER, _get_order
-from app.services.teammates import find_teammates
+from app.services.teammates import TeammateLookup
 
 MAX_WHERE_LENGTH = 4000
 MAX_ORDER_LENGTH = 200
@@ -703,6 +702,7 @@ class _Compiler:
         self.scope = scope
         self.now = now
         self._principals = None
+        self._teammates: TeammateLookup | None = None
         self._projects = None
         self._sprints = None
         self._labels = None
@@ -752,7 +752,7 @@ class _Compiler:
         if kind == "enum":
             ids = [spec.enum(v) for v in vals]  # members: the filter stores .name
         elif kind == "user":
-            ids = [await self._user(v) for v in vals]
+            ids = [await self._user(v) for v in dict.fromkeys(vals)]
         elif kind == "project":
             ids = [await self._project(v) for v in vals]
         elif kind == "sprint":
@@ -806,11 +806,14 @@ class _Compiler:
             self._principals = await filter_principals(self.scope.team_id, self._confined_to)
         if any(u.id == value for u in self._principals):
             return value
-        matches, everyone = await find_teammates(self._principals, self.scope.team_id, value)
+        if self._teammates is None:
+            # Once per query: it works out the whole team's handles.
+            self._teammates = await TeammateLookup.load(self._principals, self.scope.team_id)
+        matches = self._teammates.find(value)
         if len(matches) == 1:
             return matches[0].id
         if len(matches) > 1:
-            raise QueryError(names.ambiguous_message(value, matches, everyone))
+            raise QueryError(self._teammates.ambiguous(value, matches))
         hint = " (for no assignee, write `assignee=` with no value)" if lowered in ("unassigned", "none") else ""
         raise QueryError(f"no one on this team is '{value}'{hint}")
 

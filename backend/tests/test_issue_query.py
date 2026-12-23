@@ -875,6 +875,26 @@ async def test_an_ambiguous_name_is_400(client, auth_headers, test_project, test
     assert test_user.id[:8] in detail and test_user2.id[:8] in detail
 
 
+@pytest.mark.asyncio
+async def test_many_names_load_the_team_once(client, auth_headers, test_project, test_user, monkeypatch):
+    """PR #764 review, 1: working out a team's handles is the slow part,
+    so a query does it once however many people it names."""
+    from app.services import teammates
+
+    built = []
+
+    class Counted(teammates.MentionDirectory):
+        def __init__(self, *args, **kwargs):
+            built.append(1)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(teammates, "MentionDirectory", Counted)
+    r = await _query(client, auth_headers, f"projects/{test_project.id}",
+                     where='assignee="test user",@test,"Test  User" or creator="TEST USER"')
+    assert r.status_code == 200, r.text
+    assert len(built) == 1
+
+
 # ============================================================================
 # Regressions from the review of PR #418
 # ============================================================================

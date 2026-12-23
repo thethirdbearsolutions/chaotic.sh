@@ -48,6 +48,7 @@ EXPECTED_TOOLS: dict[str, bool] = {
     "issue_update": False,
     "issue_view": False,
     "label_list": True,
+    "pace_set": True,
     "project_list": True,
     "quota_report": False,
     "ritual_attest": True,
@@ -79,7 +80,9 @@ _PREFIX_TO_GROUP = {
     "issue": "issues", "doc": "docs", "sprint": "sprints", "ritual": "rituals", "inbox": "inbox",
     "team": "team", "profile": "team",
 }
-OTHER_TOOLS: frozenset[str] = frozenset({"label_list", "activity_recent", "project_list", "quota_report", "server_info"})
+OTHER_TOOLS: frozenset[str] = frozenset({
+    "label_list", "activity_recent", "project_list", "pace_set", "quota_report", "server_info",
+})
 
 
 def group_of(name: str) -> str:

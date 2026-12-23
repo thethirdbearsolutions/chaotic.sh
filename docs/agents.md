@@ -116,6 +116,43 @@ can see and report it. A session running on someone else's AI account
 should not report. Readings cover the whole account, so they can't say
 how much of the week one project used.
 
+## Pace
+
+Say how fast you want work to go, in your own words, for one project or
+for everything, until a time (CHT-2372):
+
+```bash
+chaotic pace "30% of my usage per day" --project ENG    # until the quota resets
+chaotic pace "full steam ahead" --all-projects --until 8h
+chaotic pace                                            # what is set
+chaotic pace --clear --project ENG
+```
+
+Or press **Pace** on the web app's Home page, or tell any of your agents,
+which passes it on with the MCP tool `pace_set`. An agent passes on its
+owner's words and never sets a pace on its own judgement.
+
+Your agents then read it in front of the quota line, in `issue ready` and
+`issue start`:
+
+> Ada's wish for ENG, until Sun 14 Mar 23:00 UTC (a wish, not measured):
+> "30% of my usage per day". Week's quota: 36% used, ...
+
+- **It ends by itself**: at `--until`, or when the week's quota resets if
+  a reading has said when that is. 31 days at most.
+- **It is a wish.** It blocks nothing. The quota is only known for the
+  whole account, so nothing can say whether one project keeps to it.
+- **It is yours.** Only you and your agents can set it or read it. A
+  teammate's agents spend another account. As with quota readings, whoever
+  can use one of your agents' keys can too.
+- **The last one said counts.** "Full steam ahead" for everything covers
+  what you said earlier about ENG, which counts again afterwards if it has
+  not ended. A project's pace said later is an exception. A session reads
+  only the one that counts where it works.
+- **It comes before the quota's advice.** With a pace set, the quota line
+  keeps its numbers but no longer says to slow down or go faster. If the
+  week is about to run out it still says when, and to push work as you go.
+
 ## Claim leases
 
 `issue start` (alias: `issue claim`) doesn't just set status and
@@ -502,7 +539,8 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   where an agent describes its persona, CHT-1979)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
-  tells you which projects exist), `quota_report` (how much of your
+  tells you which projects exist), `pace_set` (pass on how fast your
+  owner wants work to go, CHT-2372), `quota_report` (how much of your
   owner's weekly AI limit is used, CHT-2371), `server_info` (which commit, version
   and toolset the server is running -- the check to make when a field
   looks stale or a tool is missing, CHT-1401)
@@ -848,7 +886,8 @@ nothing is done, and the message lists each one's id, @handle, owner,
 last use, and whether it is asleep; pass one of the ids. Two commands
 differ: `agent deactivate` counts idle agents too, since the keys it
 revokes cannot be brought back, and `agent reactivate` looks among
-deactivated agents first.
+deactivated agents first. An id handle (`@search.28b1c019`) and an email
+address spelled as it is stored always mean their owner, like an id.
 
 Notes:
 
@@ -1201,7 +1240,8 @@ without letting anyone take another's handle:
 - An idle session identity (keys unused for 7 days) is still reached by
   its own handle, unless someone here now claims the same one, and claims
   no shared first word, so old sessions do not make `@claude` or a reused
-  name like `@search` ambiguous. A deactivated agent is not mentionable.
+  name like `@search` ambiguous. A person renamed into its handle does
+  not take it: the date rule above counts it too. A deactivated agent is not mentionable.
   A non-session agent whose keys are all revoked is still mentionable;
   its mentions wait in its inbox.
 

@@ -249,6 +249,7 @@ export function rosterRole(entry) {
     const parts = [kind];
     if (entry.owner_name) parts.push(`of ${entry.owner_name}`);
     if (entry.idle) parts.push('· idle');
+    if (entry.asleep) parts.push('· asleep');
     return parts.join(' ');
 }
 
@@ -266,11 +267,14 @@ function rowSub(entry) {
     if (issues.length) {
         const [first] = issues;
         const more = issues.length > 1 ? ` and ${issues.length - 1} more` : '';
-        return `<span class="status-dot status-dot-in_progress" aria-hidden="true"></span>Working on ${escapeHtml(first.identifier)} ${escapeHtml(first.title)}${more}`;
+        const what = `${escapeHtml(first.identifier)} ${escapeHtml(first.title)}${more}`;
+        // Nobody is awake to work on what a sleeping owner holds (CHT-2379).
+        if (entry.asleep) return `Asleep, holding ${what}`;
+        return `<span class="status-dot status-dot-in_progress" aria-hidden="true"></span>Working on ${what}`;
     }
     if (entry.is_agent) {
         const owner = entry.owner_name ? `Agent of ${escapeHtml(entry.owner_name)}` : 'Agent';
-        return `${owner}${entry.idle ? ' · idle' : ''}`;
+        return `${owner}${entry.idle ? ' · idle' : ''}${entry.asleep ? ' · asleep' : ''}`;
     }
     return entry.tagline ? escapeHtml(entry.tagline) : escapeHtml(rosterRole(entry));
 }
@@ -314,8 +318,10 @@ function isOnProject(entry, projectId) {
     return entry.project_id === projectId || !!holders?.ids?.has(entry.user_id);
 }
 
-/** Has someone a ticket in progress (in `projectId`, if one is given)? */
+/** Has someone a ticket in progress (in `projectId`, if one is given)?
+ * Not a sleeping owner: nobody is awake as it. */
 function isWorking(entry, projectId) {
+    if (entry.asleep) return false;
     const issues = working.get(entry.user_id) || [];
     return projectId ? issues.some(i => i.project_id === projectId) : issues.length > 0;
 }
@@ -513,7 +519,8 @@ function entryFromAgent(agent) {
         pronouns: agent.pronouns, tagline: agent.tagline, bio: agent.bio,
         mention_handle: null, is_agent: true, role: null, kind: agent.kind,
         owner_id: agent.parent_user_id, owner_name: agent.parent_user_name,
-        project_id: agent.agent_project_id, idle: !!agent.idle, joined_at: agent.created_at,
+        project_id: agent.agent_project_id, idle: !!agent.idle, asleep: !!agent.asleep,
+        joined_at: agent.created_at,
     };
 }
 

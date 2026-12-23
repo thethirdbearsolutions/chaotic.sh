@@ -67,8 +67,7 @@ def _require_ref(ref: str) -> str:
 def _resolve_agent(agents: list, ref: str, *, prefer=names.is_here) -> dict:
     """The one agent `ref` names: an ID, an ID prefix, a name or an
     @handle, by the rule every surface shares (CHT-2408). `prefer`: who
-    counts first; None counts every agent alike, idle ones included, for
-    a command that ends the agent."""
+    counts first; a command that ends the agent counts idle ones too."""
     everyone = [_main().agent_teammate(a) for a in agents]
     matches = names.find(everyone, ref, prefer=prefer, min_id_prefix=1)
     if not matches:
@@ -439,7 +438,7 @@ def register(cli):
         # Its keys cannot be brought back, so a name an idle agent shares is
         # refused rather than taken to mean the one that is here (CHT-2408).
         agent_obj = _resolve_agent(
-            _client().get_team_agents(m.get_current_team()), agent_ref, prefer=None,
+            _client().get_team_agents(m.get_current_team()), agent_ref, prefer=lambda a: a.active,
         )
 
         if not m.confirm_action(

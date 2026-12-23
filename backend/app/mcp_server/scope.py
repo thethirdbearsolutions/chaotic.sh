@@ -35,14 +35,14 @@ from __future__ import annotations
 
 from typing import Literal
 
-from chaotic_mcp_tools import ToolInputError, names
+from chaotic_mcp_tools import ToolInputError
 
 from app.oxyde_models.user import OxydeUser as User
 from app.services.issue_query import filter_principals
 from app.services.mention_handles import team_users
 from app.services.project_service import ProjectService
 from app.services.team_service import TeamService, eligible_on_project_work
-from app.services.teammates import find_teammates
+from app.services.teammates import TeammateLookup
 
 
 class ToolContextError(ToolInputError):
@@ -293,9 +293,10 @@ async def resolve_assignee(
                 is_member=not u.is_agent,
             )
         ]
-    matches, everyone = await find_teammates(candidates, team_id, assignee)
+    lookup = await TeammateLookup.load(candidates, team_id)
+    matches = lookup.find(assignee)
     if len(matches) > 1:
-        raise ToolContextError(names.ambiguous_message(assignee, matches, everyone))
+        raise ToolContextError(lookup.ambiguous(assignee, matches))
     if matches:
         return matches[0].id
 

@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import click
+from chaotic_mcp_tools import names
+
 from .. import config as cfg
 from ..local_host import is_local_host
 from ..markup import Table, esc
@@ -713,12 +715,13 @@ def register(cli):
     def team_remove_member(user):
         """Remove a member from the team.
 
-        USER can be a user ID, name, or email.
+        USER can be a user ID, name, email or @handle.
         """
         m = _main()
         team_id = m.get_current_team()
-        user_id = m.resolve_assignee_id(user)
-        if not m.confirm_action(f"Remove this member from the team?"):
+        who = m.resolve_teammate(user)
+        user_id = who.id
+        if not m.confirm_action(f"Remove {names.describe(who, [who])} from the team?"):
             raise SystemExit(0)
         _client().remove_member(team_id, user_id)
         console.print(f"[green]Member removed from team.[/green]")
@@ -748,7 +751,7 @@ def register(cli):
     def team_transfer_ownership(user):
         """Hand the current team on to another member (owners only).
 
-        USER (a user ID, name, or email) becomes an owner and you become
+        USER (a user ID, name, email or @handle) becomes an owner and you become
         an admin, in one step, so the team always has an owner. USER must
         be a person who is a member of the team, not an agent. To add an
         owner without stepping down: `chaotic team role USER owner`.
@@ -757,8 +760,9 @@ def register(cli):
         """
         m = _main()
         team_id = m.get_current_team()
-        user_id = m.resolve_assignee_id(user)
-        if not m.confirm_action("Make this member an owner and step down to admin?"):
+        who = m.resolve_teammate(user)
+        user_id = who.id
+        if not m.confirm_action(f"Make {names.describe(who, [who])} an owner and step down to admin?"):
             raise SystemExit(0)
         member = _client().transfer_ownership(team_id, user_id)
         if m.is_json_output():
@@ -775,16 +779,16 @@ def register(cli):
     def team_role(user, role):
         """Change a team member's role.
 
-        USER can be a user ID, name, email, or "me". Only an owner can
+        USER can be a user ID, name, email, @handle or "me". Only an owner can
         make a member an owner or change an owner's role, and a team
         always keeps an owner: an owner steps down (`chaotic team role me
         admin`) only while another owner remains (CHT-1848).
         """
         m = _main()
         team_id = m.get_current_team()
-        user_id = m.resolve_assignee_id(user)
-        _client().update_member_role(team_id, user_id, role)
-        console.print(f"[green]Member role updated to {esc(role)}.[/green]")
+        who = m.resolve_teammate(user)
+        _client().update_member_role(team_id, who.id, role)
+        console.print(f"[green]{esc(who.name or who.email or who.id)}: member role updated to {esc(role)}.[/green]")
 
     @team.command("invitations")
     @_main().json_option

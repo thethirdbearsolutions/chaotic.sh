@@ -75,6 +75,8 @@ class TeamMemberResponse(BaseModel):
     joined_at: DateTimeUTC
     user_name: str | None = None
     user_email: str | None = None
+    # False for a deactivated account, which stays a member.
+    is_active: bool = True
     # The @handle that mentions exactly this member in the team (CHT-1731);
     # null where not computed.
     mention_handle: str | None = None

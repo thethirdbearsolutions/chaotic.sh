@@ -165,6 +165,7 @@ async def list_team_members(
             joined_at=m.joined_at,
             user_name=m.user and m.user.name,
             user_email=m.user and m.user.email,
+            is_active=m.user is None or bool(m.user.is_active),
             mention_handle=directory.handle_for(m.user_id),
         )
         for m in members

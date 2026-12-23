@@ -783,12 +783,17 @@ def resolve_project_id(identifier: str) -> str:
 def resolve_assignee_id(assignee_value: str, team_id: str | None = None) -> str:
     """Resolve an assignee string to a user/agent ID, among the members
     and agents of ``team_id`` (the current team when not given)."""
+    return resolve_teammate(assignee_value, team_id).id
+
+
+def resolve_teammate(assignee_value: str, team_id: str | None = None) -> names.Teammate:
+    """``resolve_assignee_id``, with who it is, to name them in a prompt."""
     if not assignee_value:
         raise click.ClickException("Assignee is required.")
 
     if assignee_value.lower() == "me":
         user = client.get_me()
-        return user["id"]
+        return names.Teammate(id=user["id"], name=user.get("name") or "", email=user.get("email"))
 
     team_id = team_id or get_current_team()
     if not team_id:
@@ -802,6 +807,7 @@ def resolve_assignee_id(assignee_value: str, team_id: str | None = None) -> str:
             name=member.get("user_name") or member.get("name") or "",
             email=member.get("user_email") or member.get("email"),
             handle=member.get("mention_handle"),
+            active=member.get("is_active", True),
         )
         for member in client.get_team_members(team_id)
     ] + [agent_teammate(agent) for agent in client.get_team_agents(team_id)]
@@ -815,7 +821,7 @@ def resolve_assignee_id(assignee_value: str, team_id: str | None = None) -> str:
         # In the message, not printed: `chaotic mcp` calls this too, and its
         # stdout is the protocol channel (CHT-1951).
         raise click.ClickException(names.ambiguous_message(assignee_value, matches, everyone))
-    return matches[0].id
+    return matches[0]
 
 
 def agent_teammate(agent: dict) -> names.Teammate:
@@ -2083,6 +2089,7 @@ from .commands import await_cmd as _await_mod
 from .commands import mcp_cmd as _mcp_mod
 from .commands import inbox_cmd as _inbox_mod
 from .commands import quota_cmd as _quota_mod
+from .commands import pace_cmd as _pace_mod
 from .commands import template_cmd as _template_mod
 from .commands import wake_cmd as _wake_mod
 
@@ -2102,6 +2109,7 @@ _await_mod.register(cli)
 _mcp_mod.register(cli)
 _inbox_mod.register(cli)
 _quota_mod.register(cli)
+_pace_mod.register(cli)
 _template_mod.register(cli)
 _wake_mod.register(cli)
 

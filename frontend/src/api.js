@@ -135,6 +135,25 @@ export class ApiClient {
         return this.request('POST', '/auth/email-verification/confirm', { code });
     }
 
+    // How fast you want work to go, in your own words (CHT-2372), and how
+    // the week's AI quota stands (CHT-2371).
+    async getPace() {
+        return this.request('GET', '/users/me/pace');
+    }
+
+    async setPace({ words, project_id = null, until = null }) {
+        return this.request('PUT', '/users/me/pace', { words, project_id, until });
+    }
+
+    async clearPace(projectId = null) {
+        const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+        return this.request('DELETE', `/users/me/pace${query}`);
+    }
+
+    async getQuota() {
+        return this.request('GET', '/users/me/quota');
+    }
+
     // Change your own password, confirmed with the current one (CHT-2136).
     async changePassword(currentPassword, newPassword) {
         return this.request('POST', '/auth/password', {

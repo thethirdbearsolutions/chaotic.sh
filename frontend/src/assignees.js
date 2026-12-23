@@ -16,6 +16,7 @@ function normalizeMemberAssignee(member) {
         email: member.user_email || member.email || null,
         mention_handle: member.mention_handle || null,
         is_agent: false,
+        is_active: member.is_active !== false,
         parent_user_id: null,
         parent_user_name: null,
     };
@@ -34,6 +35,7 @@ function normalizeAgentAssignee(agent) {
         kind: agent.kind || null,
         registered_by_id: agent.registered_by_id || null,
         idle: agent.idle === true,
+        // A lasting owner no session is awake as (CHT-2379): said, never hidden.
         asleep: agent.asleep === true,
         is_active: agent.is_active !== false,
     };
@@ -169,10 +171,9 @@ export function formatAssigneeName(assignee) {
 export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
     const base = escapeHtml(assignee.name || assignee.email || 'Unknown');
     // Two of one name are told apart by handle, in the owner's place so
-    // that a narrow menu does not cut it off, and an owner nobody is
-    // awake as says so (CHT-2408).
+    // that a narrow menu does not cut it off (CHT-2408).
     const apart = assignee.namesake && assignee.mention_handle
-        ? ` · @${escapeHtml(assignee.mention_handle)}${assignee.asleep ? ' · asleep' : ''}`
+        ? ` · @${escapeHtml(assignee.mention_handle)}`
         : '';
     if (!assignee.is_agent) {
         return `${base}${apart}`;
@@ -183,7 +184,7 @@ export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
     // identity under its registrar, CHT-1501).
     const depth = indentAgent === true ? 1 : Number(indentAgent) || 0;
     const prefix = depth ? `${'&nbsp;&nbsp;'.repeat(depth)}- ` : '';
-    return `${prefix}${base}${parent}`;
+    return `${prefix}${base}${parent}${assignee.asleep ? ' · asleep' : ''}`;
 }
 
 /**

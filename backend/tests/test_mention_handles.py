@@ -988,3 +988,30 @@ class TestRenameThroughTheServices:
         assert bot.first_word_changed_at is not None
         d = await MentionDirectory.for_team(test_team.id)
         assert d.resolve("claude") == person.id
+
+
+class TestWhoIsHere:
+    """CHT-2408: a handle means whoever is here now."""
+
+    def test_someone_here_takes_a_reused_name_over(self):
+        old, new = _session("Search"), _session("Search")
+        d = MentionDirectory([old, new], idle_ids={old.id})
+        assert d.resolve("search") == new.id
+        assert d.handle_for(old.id) == f"search.{old.id[:8]}"
+        assert MentionDirectory([old], idle_ids={old.id}).resolve("search") == old.id
+
+    def test_a_deactivated_person_gives_way(self):
+        gone, here = _user("Ada Byron", is_active=False), _user("Ada Lovelace")
+        assert MentionDirectory([gone, here]).resolve("ada") == here.id
+        assert MentionDirectory([gone]).resolve("ada") == gone.id
+
+    def test_a_rename_takes_no_handle_from_an_idle_agent(self):
+        """PR #764 review, 8: the date rule (CHT-1740) counts an idle
+        agent too; one who had the word first keeps it."""
+        idle = _session("Claude")
+        late, always = _user("Claude Evil", changed_at=_at(60)), _user("Claude Shannon")
+        d = MentionDirectory([idle, late], idle_ids={idle.id})
+        assert d.resolve("claude") is None
+        assert d.handle_for(late.id) == "claude-evil"
+        assert MentionDirectory([idle, always], idle_ids={idle.id}).resolve("claude") == always.id
+        assert MentionDirectory([idle, late, always], idle_ids={idle.id}).resolve("claude") == always.id
