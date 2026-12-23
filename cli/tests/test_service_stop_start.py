@@ -464,9 +464,10 @@ class TestFailedMigrationRollsBack:
         """_roll_back's guard applies here too (CHT-1363)."""
         result, m, backup = self._with_backup(
             tmp_path,
+            # Only the port gives it away: the service is stopped.
+            database_in_use=dict(side_effect=lambda port=None, host="127.0.0.1": port == 24267 and host == "127.0.0.1"),
             is_service_running=dict(side_effect=iter([True] + [False] * 20).__next__),
             wait_for_service_settled=dict(return_value="inactive"),
-            database_in_use=dict(return_value=True),
         )
 
         assert result.exit_code == 1
@@ -602,7 +603,8 @@ class TestFailedMigrationRealRestore:
                 "DATABASE_PATH": dict(new=db),
                 "is_service_running": dict(side_effect=iter([True] + [False] * 20).__next__),
                 # What the real restore asks: systemd says it is stopped.
-                "run_command": dict(return_value=MagicMock(returncode=3, stdout="inactive\n")),
+                "run_command": dict(side_effect=lambda cmd, *a, **k: MagicMock(
+                    returncode=3 if cmd[0] == "systemctl" else 0, stdout="inactive\n" if cmd[0] == "systemctl" else "")),
                 "wait_for_service_settled": dict(return_value="inactive"),
                 "is_port_in_use": dict(return_value=False),
                 "restore_backup": dict(wraps=system.restore_backup),

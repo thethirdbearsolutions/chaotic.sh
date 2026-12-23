@@ -1,7 +1,7 @@
 """A ServerOps for tests (CHT-1389): the upgrade is handed its
 collaborators, so a test hands it these and patches none of them."""
 from contextlib import ExitStack
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, NonCallableMock, create_autospec, patch
 
 from click.testing import CliRunner
 
@@ -15,12 +15,15 @@ _PARTS = {name: part for part, names in (
 
 def fake_ops(**collaborators) -> tuple[ServerOps, dict]:
     """The real ServerOps but for `collaborators`: each the keywords of a
-    MagicMock to stand in for the one of that name. And those mocks."""
+    mock to stand in for the one of that name. And those mocks."""
     ops, mocks = ServerOps.real(), {}
     for name, how in collaborators.items():
         plain = name.lstrip("_")
-        mocks[name] = MagicMock(**how)
-        setattr(getattr(ops, _PARTS[plain]), plain, mocks[name])
+        part = getattr(ops, _PARTS[plain])
+        # Called with what the real one does not take, it fails like that one.
+        real = getattr(part, plain)
+        mocks[name] = MagicMock(**how) if isinstance(real, NonCallableMock) else create_autospec(real, **how)
+        setattr(part, plain, mocks[name])
     return ops, mocks
 
 
