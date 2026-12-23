@@ -31,16 +31,10 @@ import {
 import { holdsNewIssueFiles } from './new-issue-files.js';
 
 const actions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
-// jsdom's files can't be read into a buffer.
-File.prototype.arrayBuffer = function () {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsArrayBuffer(this);
-    });
-};
-const flush = () => new Promise(r => setTimeout(r, 25)); // FileReader needs a few turns
+// jsdom's files can't be read into a buffer. Answers at once, so that no
+// test depends on how busy the machine is.
+File.prototype.arrayBuffer = async function () { return new ArrayBuffer(this.size); };
+const flush = () => new Promise(r => setTimeout(r, 0));
 const png = (name = 'shot.png', body = 'x') => new File([body], name, { type: 'image/png', lastModified: 1 });
 const $ = (id) => document.getElementById(id);
 const listed = () => [...document.querySelectorAll('.create-issue-file-name')].map(e => e.textContent);
