@@ -8,6 +8,8 @@ Identical on both transports because it is built in exactly one place.
 """
 from __future__ import annotations
 
+import re
+
 # The server's 404 text for an issue that is missing or out of reach
 # (backend app/api/visibility.py, visible_issue).
 ISSUE_NOT_FOUND_DETAIL = "Issue not found"
@@ -61,18 +63,51 @@ class TransportError(Exception):
         self.error_code = error_code
 
 
-_STATUS_CODES = {
-    400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict",
-    413: "too_large", 422: "validation_error", 429: "rate_limited",
+# Refusals whose `detail` is only text, and that a client has reason to
+# tell from others of their status. The words are the server's
+# (backend app/api/visibility.py and the routes).
+CODE_BY_DETAIL = {
+    "Not authorized to access this team": "team_hidden",
+    "This identity is scoped to one project and cannot use team-wide data. "
+    "Ask for its own project's data instead, or use a team-scoped key": "project_scoped",
+    "Email already registered": "email_taken",
+    "Team key already exists": "key_taken",
+    "Project key already exists in this team": "key_taken",
+}
+# "Issue not found" is issue_not_found, and so on: for a row named in the
+# path (404) or in the body (400). Also "Labels not found: a, b" and
+# "Ritual group 'x' not found in this project".
+_ROW_NOT_FOUND = re.compile(
+    r"([A-Z][A-Za-z]*?(?: [a-z]+)*?)s?(?: '[^']*')? not found(?: in this [a-z]+)?\.?(?:: .*)?", re.DOTALL,
+)
+# Any other, by status.
+CODE_BY_STATUS = {
+    400: "bad_request",
+    401: "not_authenticated",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    409: "conflict",
+    410: "gone",
+    413: "too_large",
+    422: "validation_error",
+    429: "too_many_requests",
+    503: "unavailable",
 }
 
 
-def code_for_status(http_status: int | None) -> str:
-    """The ``error_code`` for a refusal the server gave no code of its own,
-    so a caller always has one to switch on (CHT-2470)."""
+def code_for(http_status: int | None, detail=None) -> str:
+    """The ``error_code`` of a refusal that carries none in its detail:
+    the server's REST errors, both MCP servers and the CLI all name it
+    here, so they agree (ADR-0010, CHT-2470, CHT-2536)."""
     if http_status is None:
         return "request_failed"
-    return _STATUS_CODES.get(http_status) or ("server_error" if http_status >= 500 else "request_failed")
+    if isinstance(detail, str):
+        if detail in CODE_BY_DETAIL:
+            return CODE_BY_DETAIL[detail]
+        if http_status in (400, 404) and (row := _ROW_NOT_FOUND.fullmatch(detail)):
+            return row[1].lower().replace(" ", "_") + "_not_found"
+    return CODE_BY_STATUS.get(http_status, "unexpected" if http_status >= 500 else "refused")
 
 
 def error_envelope(message: str, error_code: str | None = None, **extra) -> dict:
@@ -140,7 +175,7 @@ def backend_error_payload(e: BackendError) -> dict:
     else:
         payload = {"message": e.message if e.message is not None else str(detail)}
     # Always one to switch on (CHT-2536).
-    payload["error_code"] = payload.get("error_code") or code_for_status(e.http_status)
+    payload["error_code"] = payload.get("error_code") or code_for(e.http_status, detail)
     if e.http_status is not None:
         payload.setdefault("http_status", e.http_status)
     return payload

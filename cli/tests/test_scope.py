@@ -67,7 +67,7 @@ def test_status_says_so_too(ask):
 
 
 @pytest.mark.parametrize("answer,code", [
-    (httpx.Response(503, json={"detail": "Busy"}), "server_error"),
+    (httpx.Response(503, json={"detail": "Busy"}), "unavailable"),
     (httpx.Response(404, json={"detail": "Not Found"}), "not_found"),
     (httpx.Response(404, html="<html>no such page</html>"), "not_the_api"),
     (httpx.ReadTimeout("slow"), "timeout"),
@@ -255,7 +255,7 @@ def test_await_signed_out(waits, monkeypatch):
     assert code == 1 and said.startswith("await: Not authenticated.")
 
 
-@pytest.mark.parametrize("status,signed_in,code", [(401, False, "unauthorized"), (503, True, "server_error")])
+@pytest.mark.parametrize("status,signed_in,code", [(401, False, "not_authenticated"), (503, True, "unavailable")])
 def test_status_does_not_call_a_refused_key_signed_in(ask, monkeypatch, status, signed_in, code):
     """CHT-2284."""
     def refuse(**kw):

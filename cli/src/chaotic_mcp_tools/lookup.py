@@ -54,7 +54,7 @@ def _by_prefix(rows, value: str) -> list:
 
 
 def _called(rows, value: str, field: str) -> list:
-    return [r for r in rows if value and _get(r, field).lower() == value.lower()]
+    return [r for r in rows if value and _get(r, field).strip().lower() == value.strip().lower()]
 
 
 def find_document(documents, value: str):

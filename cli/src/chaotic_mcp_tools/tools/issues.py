@@ -671,10 +671,10 @@ def _with_note(e: Exception, prefix: str, note: str) -> Exception:
     server's structured detail (its error_code above all)."""
     if isinstance(e, TransportError):
         return TransportError(f"{prefix}{e}" + (f" ({note})." if note else ""), e.error_code)
-    message = backend_error_payload(e)["message"].rstrip(".")
+    payload = backend_error_payload(e)
+    message = payload["message"].rstrip(".")
     full = f"{prefix}{message}" + (f" ({note})." if note else ".")
-    detail = {**e.detail, "message": full} if isinstance(e.detail, dict) else {"message": full}
-    return BackendError(full, e.http_status, detail)
+    return BackendError(full, e.http_status, {**payload, "message": full})
 
 
 def _unanswered(e: Exception) -> bool:
