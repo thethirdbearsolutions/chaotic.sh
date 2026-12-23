@@ -96,13 +96,16 @@ fails if it changes existing data and says it does not, or says nothing.
   `chaotic.db.not-served` from beside the database before its first request,
   and without that file the backup does not go back by itself: the new
   version stays, even one that starts but does not work, and the command says
-  how to go back by hand. The nightly run then takes a newer version as soon
-  as there is one. When an upgrade fails its last check, the database it replaces is
+  how to go back by hand. The next upgrade, nightly or by hand, takes a newer
+  version as soon as there is one. The nightly run never starts one again that
+  it has seen fail. When an upgrade fails its last check, the database it replaces is
   kept as a backup and named.
 - **The version that does the repair must know how.** The first upgrade to a
   version with this repair is still run by the older command, and an older
   command ignores what a newer one left. After a cut in that one, install the
   new command as below, then upgrade.
+- **If git says a `.lock` file exists** after a cut that came before the server
+  was changed, remove that file, or wait: after an hour the next upgrade does.
 - **If the `chaotic` command itself was cut off** while it was being replaced,
   first run `uv tool install --force --reinstall ~/.chaotic/server/cli`.
 - **A `systemctl stop` is safe**: the upgrade puts the old version back first.

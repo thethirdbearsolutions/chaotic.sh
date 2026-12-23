@@ -133,6 +133,7 @@ class TestTheJournal:
                 pytest.raises(OSError):
             upgrade_journal.begin(OLD, "other", backup)
         assert (upgrade_journal.read() and upgrade_journal.read().to_commit) == (NEW if before else None)
+        assert not upgrade_journal.not_served_file().exists()
 
     @pytest.mark.parametrize("content", ["", "{", "[]", '{"from_commit": 1}', json.dumps(
         {"from_commit": "a", "to_commit": "b", "backup": None, "phase": "later", "at": 1})])
@@ -191,10 +192,31 @@ class TestTheNextUpgradeFinishesIt:
     @pytest.mark.parametrize("phase", [STARTING, ROLLING_BACK, ROLLED_BACK])
     def test_but_not_with_files_of_another_version_in_the_checkout(self, database, backup, monkeypatch, phase):
         """git moves HEAD last: a reset cut short does not show in it."""
+        if phase == ROLLING_BACK:  # it works: finished, not undone
+            database("0001", "0002")
         _killed(phase, backup)
         monkeypatch.setattr(system, "_git_query", lambda args: subprocess.CompletedProcess(args, 0, " M a.py\n", ""))
         _, m = _again(health_check=dict(return_value=True))
-        assert _checkouts(m)
+        assert _checkouts(m) == [NEW]
+
+    def test_a_web_app_built_here_is_not_another_version(self, tmp_path, monkeypatch):
+        """Every upgrade with npm puts its own build over the committed one."""
+        git = ["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-C", str(tmp_path)]
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        files = [tmp_path / system.FRONTEND_BUNDLE, tmp_path / system.FRONTEND_BUNDLE.with_name(
+            system.FRONTEND_SIDE_BUNDLES[0]), tmp_path / "a.py"]
+        for path in files:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("1")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", "one"], check=True)
+        monkeypatch.setattr(system, "_git_query", lambda args: subprocess.run(
+            [*git, *args], capture_output=True, text=True))
+        for path in files[:2]:
+            path.write_text("2")
+        assert upgrade_journal._checkout_is_whole()
+        files[2].write_text("2")
+        assert not upgrade_journal._checkout_is_whole()
 
     def test_nor_while_the_new_version_was_being_put_in_place(self, database, backup):
         """It started by itself, but its web app and service file are old."""
@@ -432,6 +454,56 @@ class TestNoWriteIsLost:
         m["checkout_version"].assert_not_called()
 
 
+class TestAStuckVersion:
+    """It starts, does not work, and may have been used, so it stays."""
+
+    def _upgrade_by_hand(self, newest="fixed", version=(), **overrides):
+        with patch.object(system, "get_latest_version", return_value=newest):
+            return _again(resolve_commit=dict(side_effect=lambda ref: ref),
+                          is_ancestor=dict(side_effect=lambda older, newer: older == NEW and newer != NEW),
+                          get_latest_version=dict(return_value=newest), **overrides)
+
+    @pytest.mark.parametrize("phase", [STARTING, ROLLING_BACK])
+    def test_a_newer_version_is_taken_by_hand_too(self, database, backup, phase):
+        database("0001", "0002")
+        _killed(phase, backup, served=True, failed=[NEW])
+        result, m = self._upgrade_by_hand()
+        assert result.exit_code == 0, result.output
+        assert _checkouts(m) == ["fixed"]
+        assert upgrade_journal.read() is None
+
+    def test_without_one_it_is_tried_again(self, database, backup):
+        database("0001", "0002")
+        _killed(STARTING, backup, served=True, failed=[NEW])
+        _, m = self._upgrade_by_hand(newest=NEW)
+        assert _checkouts(m) == [NEW]
+
+    def test_not_one_that_can_be_undone(self, database, backup):
+        database("0001", "0002")
+        _killed(STARTING, backup, failed=[NEW])
+        _, m = self._upgrade_by_hand(run_migrations=dict(return_value=(False, "no")))
+        assert _checkouts(m) == [NEW, OLD]
+
+    def test_not_one_that_works(self, database, backup):
+        database("0001", "0002")
+        _killed(CHANGING, backup, served=True, failed=[NEW])
+        _, m = self._upgrade_by_hand(health_check=dict(return_value=True))
+        assert _checkouts(m) == [NEW]
+
+    def test_a_version_counts_as_failed_from_when_it_runs(self, database, backup):
+        seen = []
+        _upgrade(args=(), create_backup=dict(return_value=backup), cleanup_old_backups=dict(return_value=None),
+                 run_migrations=dict(side_effect=lambda **_: seen.append(upgrade_journal.read().failed) or (True, "ok")),
+                 start_service=dict(side_effect=lambda *a, **k: seen.append(upgrade_journal.read().failed) or True))
+        assert seen == [[], [NEW]]
+
+    def test_unless_someone_interrupted_it(self, database, backup):
+        _killed(STARTING, backup, failed=[OLD, NEW])
+        with patch.object(system, "_print_service_state"):
+            system._on_window_interrupt({}, OLD, None, was_running=False)
+        assert upgrade_journal.read().failed == [OLD]
+
+
 class TestTheWayBack:
     def _back(self, backup, phase=CHANGING):
         return upgrade_journal.way_back(Unfinished(OLD, NEW, backup, phase, 0))
@@ -452,6 +524,7 @@ class TestTheWayBack:
             monkeypatch.setattr(auto_upgrade, "_applied_migrations", lambda: None)
         upgrade_journal.not_served_yet()
         assert "could not be read" in self._back(backup)
+        assert self._back(backup, ROLLED_BACK).as_it_is  # that one was put back already
 
     def test_a_database_migrated_since_the_rollback_is_not_given_to_the_old_version(self, database, backup):
         database("0001", "0002")
@@ -518,21 +591,56 @@ class TestTheNightlyRun:
 
         def migrations(**_):
             seen.extend(upgrade_journal.backups_needed())
+            auto_upgrade.phase("updating the database", blame=True)
             return False, "no"
         with patch.object(auto_upgrade, "check_holds"):
             self._tonight(resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
                           is_ancestor=dict(side_effect=lambda older, newer: older == NEW),
-                          run_migrations=dict(side_effect=migrations))
+                          run_migrations=dict(side_effect=migrations), health_check=dict(return_value=False))
         assert seen == [_FRESH, backup]
         entry = upgrade_journal.read()
         assert (entry.from_commit, entry.to_commit, entry.backup) == (OLD, NEW, backup)
         assert upgrade_journal.may_have_served(NEW)
 
+        assert set(entry.failed) >= {NEW, "newest"}
+
+        # Neither is started again, night after night; a third one is.
+        def tonight(newest):
+            return self._tonight(resolve_commit=dict(side_effect=lambda ref: newest if "/" in ref else ref),
+                                 is_ancestor=dict(side_effect=lambda older, newer: older == NEW and newer != NEW),
+                                 health_check=dict(return_value=False))
+        for _ in range(2):
+            _, m, _, record = tonight("newest")
+            assert (_checkouts(m), record["outcome"]) == ([], "held")
+            m["stop_service"].assert_not_called()
+        with patch.object(auto_upgrade, "check_holds"):
+            _, m, _, _ = tonight("third")
+            assert _checkouts(m)[0] == "third"
+            assert set(upgrade_journal.read().failed) >= {NEW, "newest"}
+            # The nightly record names only the last one that failed.
+            assert _checkouts(tonight("newest")[1]) == []
+
+    def test_nor_when_its_checkout_fails(self, database, backup):
+        database("0001", "0002")
+        _killed(STARTING, backup, served=True, failed=[NEW])
+        with patch.object(auto_upgrade, "check_holds"):
+            self._tonight(resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
+                          is_ancestor=dict(side_effect=lambda older, newer: older == NEW),
+                          checkout_version=dict(side_effect=[(False, "No space"), (True, "")]))
+        assert upgrade_journal.read().backup == backup
+
+    def test_killed_too_it_still_knows_the_version_that_worked(self, database, backup):
+        _killed(STARTING, backup, failed=[NEW])
+        first = upgrade_journal.read()
+        upgrade_journal.begin(NEW, "newest", _FRESH, earlier=first)
+        upgrade_journal.begin(NEW, "newest", _FRESH, fresh=False)  # finished by the next run
+        assert upgrade_journal.backups_needed() == [_FRESH, backup]
+
     def test_nor_is_a_newer_one_taken_from_a_half_undone_checkout(self, database, backup):
         database("0001", "0002")
         _killed(ROLLING_BACK, backup, served=True)
         self._died(failed_commit=NEW, failed_at="2026-01-01T00:00:00Z", failed_step="starting the new version")
-        _, m, _, _ = self._tonight(get_current_commit=dict(return_value=OLD),
+        _, m, _, _ = self._tonight(get_current_commit=dict(return_value=OLD), is_ancestor=dict(return_value=True),
                                    resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref))
         assert _checkouts(m) == [NEW]
 

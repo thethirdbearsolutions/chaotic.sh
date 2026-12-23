@@ -27,7 +27,7 @@ import json
 import os
 import sys
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from . import auto_upgrade
@@ -62,6 +62,9 @@ class Unfinished:
     # An unfinished one (as a dict) that this one was started on top of: it
     # still knows the last version that worked, if this one fails too.
     earlier: dict | None = None
+    # Versions that have run here (migrations, or the server) and have not
+    # been shown to work.
+    failed: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -114,8 +117,9 @@ def begin(from_commit: str | None, to_commit: str, backup: Path | None, *, fresh
         return
     before = read()
     kept = _as_json(earlier) if earlier else before.earlier if before else None
+    failed = [*(before.failed if before else []), *([earlier.to_commit] if earlier else [])]
     try:
-        _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time(), service, kept))
+        _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time(), service, kept, failed))
         if fresh:
             not_served_yet()
     except OSError:
@@ -131,6 +135,21 @@ def begin(from_commit: str | None, to_commit: str, backup: Path | None, *, fresh
 def phase(name: str) -> None:
     """The upgrade (or rollback) in the journal, if any, got to `name`."""
     _update(phase=name)
+
+
+def tried() -> None:
+    """The new version's own code runs from here on. It counts as failed
+    until the journal ends."""
+    entry = read()
+    if entry is not None and entry.to_commit not in entry.failed:
+        _update(failed=[*entry.failed, entry.to_commit])
+
+
+def not_its_fault() -> None:
+    """Someone interrupted it."""
+    entry = read()
+    if entry is not None:
+        _update(failed=[commit for commit in entry.failed if commit != entry.to_commit])
 
 
 def service_file(update: "_system.ServiceFileUpdate") -> None:
@@ -160,6 +179,7 @@ def service_file_update(entry: Unfinished | None) -> "_system.ServiceFileUpdate 
         return None
     said = entry.service
     if said.get("path") and _content(Path(said["path"])) != said.get("written"):
+        console.print(f"[yellow]{esc(said['path'])} was changed since the upgrade, so it is left as it is.[/yellow]")
         return None
     update = _system.ServiceFileUpdate(
         str(said.get("status")), Path(said["path"]) if said.get("path") else None,
@@ -190,7 +210,7 @@ def end(undone: bool = False) -> None:
         if undone and entry is not None and (earlier := _parse(entry.earlier)):
             # Its database was in use before this one began.
             not_served_file().unlink(missing_ok=True)
-            _write(earlier)
+            _write(replace(earlier, failed=list(dict.fromkeys([*earlier.failed, *entry.failed]))))
             return
         _system.UPGRADE_JOURNAL.unlink(missing_ok=True)
         _system._fsync_dir(_system.UPGRADE_JOURNAL.parent)
@@ -243,7 +263,8 @@ def backups_needed() -> list[Path]:
 def _parse(data) -> Unfinished | None:
     try:
         entry = Unfinished(data["from_commit"], data["to_commit"], Path(data["backup"]) if data["backup"] else None,
-                           data["phase"], float(data["at"]), data.get("service"), data.get("earlier"))
+                           data["phase"], float(data["at"]), data.get("service"), data.get("earlier"),
+                           [c for c in data.get("failed") or [] if isinstance(c, str)])
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     commits = all(isinstance(c, str) and _system.validate_git_ref(c) for c in (entry.from_commit, entry.to_commit))
@@ -260,8 +281,10 @@ def answers(commit: str | None) -> bool:
 
 def _checkout_is_whole() -> bool:
     """git moves HEAD last (or first), so a reset that was cut short leaves
-    files of another version under it."""
-    changed = _system._git_query(["status", "--porcelain", "--untracked-files=no"])
+    files of another version under it. The web bundles are committed, and
+    every upgrade puts its own build over them."""
+    changed = _system._git_query(["status", "--porcelain", "--untracked-files=no", "--", ".",
+                                  ":(exclude)frontend/static/js/*.bundle.js"])
     return changed is not None and changed.returncode == 0 and not changed.stdout.strip()
 
 
@@ -290,10 +313,21 @@ def find(current_commit: str | None) -> Unfinished | None:
 def should_undo(entry: Unfinished) -> bool:
     """Whether to go back rather than on: a rollback was under way, or this
     is the nightly run and the new version was already running (its migrations,
-    then itself) when an earlier one died, so it may be what killed it. Not
+    then itself) when an earlier one died, so it may be what killed it. Never
     if it works now."""
-    return entry.phase in (ROLLING_BACK, ROLLED_BACK) or (
-        auto_upgrade.failed_before(entry.to_commit) and not answers(entry.to_commit))
+    return not auto_upgrade._answers_as(entry.to_commit) and (
+        entry.phase in (ROLLING_BACK, ROLLED_BACK) or (auto_upgrade.unattended() and _failed(entry)))
+
+
+def _failed(entry: Unfinished) -> bool:
+    return entry.to_commit in entry.failed or auto_upgrade.failed_before(entry.to_commit)
+
+
+def is_stuck(entry: Unfinished, current_commit: str | None) -> bool:
+    """The new version is in place, has not been shown to work, and going
+    back would lose data. A newer one may be the cure."""
+    return (current_commit == entry.to_commit and _failed(entry) and not auto_upgrade._answers_as(entry.to_commit)
+            and isinstance(way_back(entry), str))
 
 
 def way_back(entry: Unfinished) -> WayBack | str:
@@ -309,6 +343,8 @@ def way_back(entry: Unfinished) -> WayBack | str:
     applied = auto_upgrade._applied_migrations()
     old, new = migrations_at(entry.from_commit), migrations_at(entry.to_commit)
     if applied is None or old is None or new is None:
+        if entry.phase == ROLLED_BACK:  # it was put back
+            return WayBack(entry.from_commit, None, as_it_is=True)
         return "which version the database belongs to could not be read"
     if applied <= old:
         return WayBack(entry.from_commit, None, as_it_is=True)

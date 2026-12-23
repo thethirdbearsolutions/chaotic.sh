@@ -126,6 +126,8 @@ def write_record(outcome: str, *, from_commit: str | None = None, to_commit: str
 
 def phase(name: str, *, from_commit: str | None = None, to_commit: str | None = None,
           stopped: bool = False, changed: bool = False, blame: bool = False) -> None:
+    if blame:
+        _system.upgrade_journal.tried()
     if _run is None:
         return
     write = _run.phase == LOCK or blame
@@ -277,6 +279,14 @@ def failed_before(commit: str) -> bool:
     """Whether an earlier nightly run got as far as starting `commit` and
     failed, or died."""
     return _run is not None and _run.failed["failed_commit"] == commit
+
+
+def nothing_newer(commit: str) -> None:
+    """The version on the server does not work, going back would lose data,
+    and there is no other to move to. Returns if all it took was a start."""
+    if _run is not None and not (_system.start_service() and _answers_as(commit)):
+        _stop("held", "The version on it was tried and does not work, and going back would lose data. A newer version "
+                      "will be taken. To try this one again, run `chaotic system upgrade --yes` on the server.")
 
 
 def lock_busy() -> None:

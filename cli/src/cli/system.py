@@ -4486,7 +4486,9 @@ def _roll_back(
     # a newer version may be the cure.
     auto_upgrade.rolled_back(complete)
     answering = _print_service_state(port, host)
-    if complete and (answering or (before is not None and before.phase == upgrade_journal.ROLLED_BACK)):
+    # Nor can one be expected to answer that was stuck before (`earlier`).
+    if complete and (answering or (before is not None and (
+            before.phase == upgrade_journal.ROLLED_BACK or before.earlier))):
         upgrade_journal.end(undone=True)
 
 
@@ -4525,6 +4527,7 @@ def _leave_new_version(unfinished: "upgrade_journal.Unfinished", why: str, port:
             "To go back all the same, losing what was written since: 'chaotic system stop', "
             f"'git reset --hard {esc(unfinished.from_commit)}' in {esc(SERVER_DIR)}, 'just sync' there, "
             f"'chaotic system backup --restore {esc(unfinished.backup.name)}', then 'chaotic system start'.")
+    console.print("Once there is a newer version, 'chaotic system upgrade' moves on to it.")
     if not start_service():
         console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
     _print_service_state(port, host)
@@ -4605,6 +4608,7 @@ def _on_window_interrupt(
     with _hangups_ignored():
         try:
             console.print("\n[yellow]Interrupted (Ctrl-C, the terminal closed, or the process was told to stop).[/yellow]")
+            upgrade_journal.not_its_fault()
             if window.get("rolling_back"):
                 console.print("[red]The rollback was interrupted.[/red]")
                 _start_after_interrupted_rollback(port, host, restore)
@@ -4894,12 +4898,15 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     if unfinished is not None:
         if upgrade_journal.should_undo(unfinished):
             _finish_rollback(unfinished, yes)
-            # It cannot be undone, and has failed to work before. A newer
-            # version may be the cure, so do not stay with this one.
-            if (auto_upgrade.failed_before(unfinished.to_commit) and current_commit == unfinished.to_commit
-                    and auto_upgrade.fetch(target_version)
-                    and resolve_commit(target_version) not in (None, unfinished.to_commit)):
+        if upgrade_journal.is_stuck(unfinished, current_commit) and auto_upgrade.fetch(target_version):
+            newer = resolve_commit(target_version or get_latest_version() or "origin/main")
+            if (newer and upgrade_direction(current_commit, newer) == "forward"
+                    and not (auto_upgrade.unattended() and newer in unfinished.failed)):
+                console.print(f"[yellow]An earlier upgrade to {esc(describe_commit(unfinished.to_commit))} was cut "
+                              "short, and that version does not work. Moving on to a newer one.[/yellow]")
                 superseded, unfinished = unfinished, None
+            else:
+                auto_upgrade.nothing_newer(unfinished.to_commit)
     if unfinished is not None:
         console.print(f"[yellow]An earlier upgrade to {esc(describe_commit(unfinished.to_commit))} was cut short. "
                       "Finishing it.[/yellow]")
@@ -5225,7 +5232,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                     console.print("Rolling back...")
                     back = checkout_version(current_commit, force=True)[0]
                     if back:
-                        upgrade_journal.end()
+                        upgrade_journal.end(undone=True)
                     auto_upgrade.rolled_back(back)
                 if was_running:
                     if not start_service():
